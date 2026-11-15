@@ -46,6 +46,21 @@ CREATE TABLE IF NOT EXISTS financial_facts (
  PRIMARY KEY(cik,taxonomy,tag,unit,start_date,end_date,accession,frame)
 );
 CREATE INDEX IF NOT EXISTS idx_facts_pit ON financial_facts(cik,tag,filed_date);
+CREATE TABLE IF NOT EXISTS listing_snapshots (
+ snapshot_id TEXT PRIMARY KEY, created_at TEXT NOT NULL,
+ nasdaq_sha256 TEXT NOT NULL, other_sha256 TEXT NOT NULL,
+ sec_snapshot_id TEXT NOT NULL, nasdaq_file_time TEXT NOT NULL,
+ other_file_time TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS listing_observations (
+ snapshot_id TEXT NOT NULL REFERENCES listing_snapshots(snapshot_id),
+ ticker TEXT NOT NULL, exchange TEXT NOT NULL, security_name TEXT NOT NULL,
+ etf TEXT NOT NULL, test_issue TEXT NOT NULL,
+ classification TEXT NOT NULL, reason TEXT NOT NULL,
+ cik TEXT REFERENCES issuers(cik), source_file TEXT NOT NULL,
+ PRIMARY KEY(snapshot_id,ticker,exchange)
+);
+CREATE INDEX IF NOT EXISTS idx_listing_class ON listing_observations(snapshot_id,classification);
 """
 
 
@@ -55,6 +70,10 @@ def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
+    columns = {row[1] for row in db.execute("PRAGMA table_info(listing_snapshots)")}
+    for column in ("nasdaq_file_time", "other_file_time"):
+        if column not in columns:
+            db.execute(f"ALTER TABLE listing_snapshots ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
     return db
 
 

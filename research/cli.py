@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .batch import ingest_batch
 from .database import connect, import_companyfacts, import_submissions, import_tickers
+from .listings import build_universe, download_directories, export_universe
 from .sec import SECClient, cik10
 
 
@@ -35,6 +36,15 @@ def parser() -> argparse.ArgumentParser:
     export = sub.add_parser("export", help="Export ticker observations as CSV")
     export.add_argument("--out", type=Path, required=True)
     export.add_argument("--snapshot", help="SHA-256 snapshot ID; default latest by retrieval timestamp")
+    universe = sub.add_parser("build-universe", help="Classify current exchange listings against SEC tickers")
+    universe.add_argument("--nasdaq-file", type=Path, help="Local Nasdaq-listed directory snapshot")
+    universe.add_argument("--other-file", type=Path, help="Local other-exchange directory snapshot")
+    universe.add_argument("--out", type=Path, default=Path("data/exports/universe.csv"))
+    filtered = sub.add_parser("export-universe", help="Export a saved listing snapshot, optionally by issuer SIC")
+    filtered.add_argument("--snapshot", required=True)
+    filtered.add_argument("--sic-prefix")
+    filtered.add_argument("--classification", choices=["candidate_common", "excluded", "review"])
+    filtered.add_argument("--out", type=Path, required=True)
     return p
 
 
@@ -69,6 +79,20 @@ def main(argv: list[str] | None = None) -> int:
                           for table in ("issuers", "security_observations", "filings", "financial_facts", "sources")}
             elif args.command == "export":
                 result = export_snapshot(db, args.out, args.snapshot)
+            elif args.command == "export-universe":
+                result = {"rows": export_universe(db, args.snapshot, args.out,
+                                                   args.sic_prefix, args.classification),
+                          "output": str(args.out)}
+            elif args.command == "build-universe":
+                if bool(args.nasdaq_file) != bool(args.other_file):
+                    raise ValueError("Provide both directory files or neither")
+                if args.nasdaq_file:
+                    nasdaq_path, other_path = args.nasdaq_file, args.other_file
+                else:
+                    if args.offline:
+                        raise ValueError("Offline build requires --nasdaq-file and --other-file")
+                    nasdaq_path, other_path = download_directories(args.cache / "listings", args.contact)
+                result = build_universe(db, nasdaq_path, other_path, args.out)
             else:
                 client = SECClient(args.contact, args.cache)
                 if args.command == "sync-tickers":

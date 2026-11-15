@@ -5,12 +5,14 @@ import contextlib
 import io
 import tempfile
 import unittest
+import sqlite3
 from pathlib import Path
 
 from research.cli import export_snapshot, main
 from research.batch import ingest_batch, latest_candidates
 from research.database import connect, import_companyfacts, import_submissions, import_tickers
 from research.sec import SECClient, cik10
+from research.listings import build_universe, classify, export_universe, read_directory
 
 
 def meta(data, url="https://www.sec.gov/files/company_tickers.json"):
@@ -158,3 +160,60 @@ class PipelineTests(unittest.TestCase):
                 ingest_batch(db, client, limit=1001)
             with self.assertRaises(ValueError):
                 ingest_batch(db, client, offset=-1)
+
+    def test_exchange_classification_snapshot_and_sector_export(self):
+        nasdaq = self.path / "nasdaqlisted.txt"
+        other = self.path / "otherlisted.txt"
+        nasdaq.write_text(
+            "Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares\n"
+            "AAPL|Apple Inc. Common Stock|Q|N|N|100|N|N\n"
+            "AAAU|Physical Gold ETF|G|N|N|100|Y|N\n"
+            "AAC-UN|Acquisition Units|G|N|N|100|N|N\n"
+            "TEST|Test Corp Common Stock|G|Y|N|100|N|N\n"
+            "File Creation Time: 1115202612:00|||||||\n")
+        other.write_text(
+            "ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol\n"
+            "MSFT|Microsoft Corporation Common Stock|N|MSFT|N|100|N|MSFT\n"
+            "UNK|Unknown Holdings|N|UNK|N|100|N|UNK\n"
+            "PREF|Preferred Shares of Example|N|PREF|N|100|N|PREF\n"
+            "File Creation Time: 1115202612:00|||||||\n")
+        with connect(self.path / "universe.db") as db:
+            import_tickers(db, TICKERS, meta(TICKERS))
+            import_submissions(db, SUBMISSIONS, meta(SUBMISSIONS))
+            report = build_universe(db, nasdaq, other, self.path / "full.csv")
+            self.assertEqual(report["listings"], 7)
+            self.assertTrue(report["nasdaq_file_time"].startswith("2026-11-15"))
+            self.assertEqual((report["candidate_common"], report["excluded"], report["review"]), (2, 4, 1))
+            rerun = build_universe(db, nasdaq, other, self.path / "again.csv")
+            self.assertEqual(rerun["snapshot_id"], report["snapshot_id"])
+            self.assertEqual(db.execute("SELECT count(*) FROM listing_observations").fetchone()[0], 7)
+            with (self.path / "full.csv").open() as f:
+                rows = {row["ticker"]: row for row in csv.DictReader(f)}
+            self.assertEqual(sum(row["classification"] == "candidate_common" for row in rows.values()),
+                             report["candidate_common"])
+            self.assertEqual(rows["AAPL"]["classification"], "candidate_common")
+            self.assertEqual(rows["AAAU"]["reason"], "etf_flag")
+            self.assertEqual(rows["AAC-UN"]["classification"], "excluded")
+            self.assertEqual(rows["UNK"]["classification"], "review")
+            self.assertEqual(export_universe(db, report["snapshot_id"], self.path / "sector.csv", "357"), 1)
+            self.assertEqual(export_universe(db, report["snapshot_id"], self.path / "candidates.csv",
+                                             classification="candidate_common"), 2)
+            self.assertEqual(classify({"name": "Acme Acquisition Corp Class A Ordinary Shares",
+                                       "etf": "N", "test": "N"}),
+                             ("review", "acquisition_company_requires_separate_model"))
+
+    def test_listing_validation_prevents_partial_import(self):
+        path = self.path / "bad.txt"
+        path.write_text("Symbol|Security Name|Test Issue|ETF\nA|A Common Stock|N|Q\n")
+        with self.assertRaises(ValueError):
+            read_directory(path, "nasdaq")
+
+    def test_existing_listing_snapshot_schema_migrates(self):
+        database = self.path / "old.db"
+        with sqlite3.connect(database) as db:
+            db.execute("CREATE TABLE listing_snapshots(snapshot_id TEXT PRIMARY KEY, created_at TEXT, "
+                       "nasdaq_sha256 TEXT, other_sha256 TEXT, sec_snapshot_id TEXT)")
+        with connect(database) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(listing_snapshots)")}
+            self.assertIn("nasdaq_file_time", columns)
+            self.assertIn("other_file_time", columns)
