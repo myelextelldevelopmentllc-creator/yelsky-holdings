@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from research.cli import export_snapshot, main
-from research.batch import ingest_batch
+from research.batch import ingest_batch, latest_candidates
 from research.database import connect, import_companyfacts, import_submissions, import_tickers
 from research.sec import SECClient, cik10
 
@@ -141,6 +141,9 @@ class PipelineTests(unittest.TestCase):
 
         with connect(self.path / "batch.db") as db:
             import_tickers(db, TICKERS, meta(TICKERS))
+            self.assertEqual(latest_candidates(db, 1, 0), ["0000320193"])
+            self.assertEqual(latest_candidates(db, 1, 1), ["0000789019"])
+            self.assertEqual(latest_candidates(db, 1, 2), [])
             client = FixtureClient()
             result = ingest_batch(db, client, limit=2, sic_prefix="357", facts=True)
             self.assertEqual(result["candidates"], 2)
@@ -153,3 +156,5 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(again["skipped_existing"], 0)  # empty filing fixtures are not proof of an import
             with self.assertRaises(ValueError):
                 ingest_batch(db, client, limit=1001)
+            with self.assertRaises(ValueError):
+                ingest_batch(db, client, offset=-1)

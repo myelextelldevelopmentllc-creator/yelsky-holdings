@@ -27,6 +27,7 @@ def parser() -> argparse.ArgumentParser:
     ingest.add_argument("--no-facts", action="store_true")
     batch = sub.add_parser("batch-ingest", help="Automatically ingest a bounded SEC ticker-map sample")
     batch.add_argument("--limit", type=int, default=25, help="Number of CIKs to examine, 1-1000")
+    batch.add_argument("--offset", type=int, default=0, help="Number of CIKs to skip in CIK order")
     batch.add_argument("--sic-prefix", help="Filter by SEC issuer SIC prefix, after reading submissions")
     batch.add_argument("--facts", action="store_true", help="Also import XBRL facts for matching issuers")
     batch.add_argument("--skip-existing", action="store_true", help="Reuse existing SIC/filings and facts")
@@ -74,7 +75,8 @@ def main(argv: list[str] | None = None) -> int:
                     data, metadata = client.tickers(offline=args.offline)
                     result = import_tickers(db, data, metadata)
                 elif args.command == "batch-ingest":
-                    result = ingest_batch(db, client, limit=args.limit, sic_prefix=args.sic_prefix,
+                    result = ingest_batch(db, client, limit=args.limit, offset=args.offset,
+                                          sic_prefix=args.sic_prefix,
                                           facts=args.facts, skip_existing=args.skip_existing,
                                           offline=args.offline,
                                           progress=lambda n, total, cik: print(f"{n}/{total} {cik}", file=sys.stderr))

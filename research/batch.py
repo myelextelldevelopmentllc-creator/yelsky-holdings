@@ -5,9 +5,11 @@ from .database import import_companyfacts, import_submissions
 from .sec import cik10
 
 
-def latest_candidates(db, limit: int) -> list[str]:
+def latest_candidates(db, limit: int, offset: int = 0) -> list[str]:
     if limit < 1 or limit > 1000:
         raise ValueError("--limit must be between 1 and 1000")
+    if offset < 0:
+        raise ValueError("--offset must be zero or greater")
     snapshot = db.execute(
         "SELECT snapshot_id FROM security_observations WHERE exchange='' "
         "GROUP BY snapshot_id ORDER BY MAX(observed_at) DESC,snapshot_id DESC LIMIT 1"
@@ -16,10 +18,12 @@ def latest_candidates(db, limit: int) -> list[str]:
         raise ValueError("Run sync-tickers before batch-ingest")
     return [row[0] for row in db.execute(
         "SELECT DISTINCT cik FROM security_observations "
-        "WHERE snapshot_id=? AND exchange='' ORDER BY cik LIMIT ?", (snapshot[0], limit))]
+        "WHERE snapshot_id=? AND exchange='' ORDER BY cik LIMIT ? OFFSET ?",
+        (snapshot[0], limit, offset))]
 
 
-def ingest_batch(db, client, *, limit: int = 25, sic_prefix: str | None = None,
+def ingest_batch(db, client, *, limit: int = 25, offset: int = 0,
+                 sic_prefix: str | None = None,
                  facts: bool = False, skip_existing: bool = False, offline: bool = False,
                  progress=None) -> dict:
     """Examine up to `limit` issuer CIKs; optionally import facts for SIC matches.
@@ -29,8 +33,8 @@ def ingest_batch(db, client, *, limit: int = 25, sic_prefix: str | None = None,
     """
     if sic_prefix is not None and (not sic_prefix.isdigit() or not 1 <= len(sic_prefix) <= 4):
         raise ValueError("--sic-prefix must be 1 to 4 digits")
-    candidates = latest_candidates(db, limit)
-    result = {"candidates": len(candidates), "submissions_imported": 0,
+    candidates = latest_candidates(db, limit, offset)
+    result = {"offset": offset, "candidates": len(candidates), "submissions_imported": 0,
               "facts_imported": 0, "skipped_existing": 0, "sic_matches": 0,
               "failures": []}
     for number, cik in enumerate(candidates, start=1):
