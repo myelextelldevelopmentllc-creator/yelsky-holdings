@@ -22,6 +22,61 @@ def latest_candidates(db, limit: int, offset: int = 0) -> list[str]:
         (snapshot[0], limit, offset))]
 
 
+def universe_candidates(db, limit: int, offset: int = 0, sic_prefix: str | None = None) -> tuple[str, list[str]]:
+    """Page unique CIKs in the latest classified common-share universe."""
+    if not 1 <= limit <= 1000 or offset < 0:
+        raise ValueError("--limit must be 1-1000 and --offset must be nonnegative")
+    if sic_prefix and (not sic_prefix.isdigit() or len(sic_prefix) > 4):
+        raise ValueError("--sic-prefix must be 1-4 digits")
+    snapshot = db.execute("SELECT snapshot_id FROM listing_snapshots "
+                          "ORDER BY created_at DESC,snapshot_id DESC LIMIT 1").fetchone()
+    if not snapshot:
+        raise ValueError("Run build-universe before ingest-candidates")
+    query = ("SELECT DISTINCT l.cik FROM listing_observations l "
+             "LEFT JOIN issuers i ON i.cik=l.cik WHERE l.snapshot_id=? "
+             "AND l.classification='candidate_common' AND l.cik IS NOT NULL")
+    params = [snapshot[0]]
+    if sic_prefix:
+        query += " AND i.sic LIKE ?"
+        params.append(sic_prefix + "%")
+    query += " ORDER BY l.cik LIMIT ? OFFSET ?"
+    params.extend((limit, offset))
+    return snapshot[0], [row[0] for row in db.execute(query, params)]
+
+
+def ingest_candidates(db, client, *, limit: int = 25, offset: int = 0,
+                      sic_prefix: str | None = None, offline: bool = False,
+                      progress=None) -> dict:
+    """Import missing submissions and facts for a bounded page of candidates."""
+    snapshot, candidates = universe_candidates(db, limit, offset, sic_prefix)
+    result = {"snapshot_id": snapshot, "offset": offset, "candidates": len(candidates),
+              "submissions_imported": 0, "facts_imported": 0, "skipped_existing": 0,
+              "failures": []}
+    for number, cik in enumerate(candidates, 1):
+        try:
+            existing = db.execute("SELECT 1 FROM filings WHERE cik=? LIMIT 1", (cik,)).fetchone()
+            if not existing:
+                submissions, source = client.submissions(cik, offline=offline)
+                if cik10(submissions["cik"]) != cik:
+                    raise ValueError("Submissions CIK does not match request")
+                import_submissions(db, submissions, source)
+                result["submissions_imported"] += 1
+            facts_existing = db.execute("SELECT 1 FROM financial_facts WHERE cik=? LIMIT 1", (cik,)).fetchone()
+            if not facts_existing:
+                facts, source = client.companyfacts(cik, offline=offline)
+                if cik10(facts["cik"]) != cik:
+                    raise ValueError("Companyfacts CIK does not match request")
+                import_companyfacts(db, facts, source)
+                result["facts_imported"] += 1
+            if existing and facts_existing:
+                result["skipped_existing"] += 1
+        except (OSError, ValueError, KeyError, RuntimeError) as error:
+            result["failures"].append({"cik": cik, "error": str(error)})
+        if progress:
+            progress(number, len(candidates), cik)
+    return result
+
+
 def ingest_batch(db, client, *, limit: int = 25, offset: int = 0,
                  sic_prefix: str | None = None,
                  facts: bool = False, skip_existing: bool = False, offline: bool = False,

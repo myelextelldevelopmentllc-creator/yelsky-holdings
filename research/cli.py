@@ -6,11 +6,13 @@ import csv
 import json
 import os
 import sys
+from datetime import date
 from pathlib import Path
 
-from .batch import ingest_batch
+from .batch import ingest_batch, ingest_candidates
 from .database import connect, import_companyfacts, import_submissions, import_tickers
 from .listings import build_universe, download_directories, export_universe
+from .report import build_report
 from .sec import SECClient, cik10
 
 
@@ -32,6 +34,10 @@ def parser() -> argparse.ArgumentParser:
     batch.add_argument("--sic-prefix", help="Filter by SEC issuer SIC prefix, after reading submissions")
     batch.add_argument("--facts", action="store_true", help="Also import XBRL facts for matching issuers")
     batch.add_argument("--skip-existing", action="store_true", help="Reuse existing SIC/filings and facts")
+    candidates = sub.add_parser("ingest-candidates", help="Import financial facts for classified common-share candidates")
+    candidates.add_argument("--limit", type=int, default=25, help="Maximum unique CIKs, 1-1000")
+    candidates.add_argument("--offset", type=int, default=0, help="CIKs to skip in latest universe")
+    candidates.add_argument("--sic-prefix", help="Only issuers with previously loaded matching SIC")
     sub.add_parser("status", help="Show database counts")
     export = sub.add_parser("export", help="Export ticker observations as CSV")
     export.add_argument("--out", type=Path, required=True)
@@ -45,6 +51,11 @@ def parser() -> argparse.ArgumentParser:
     filtered.add_argument("--sic-prefix")
     filtered.add_argument("--classification", choices=["candidate_common", "excluded", "review"])
     filtered.add_argument("--out", type=Path, required=True)
+    report = sub.add_parser("research-report", help="Create a standalone research dashboard and CSV")
+    report.add_argument("--out", type=Path, default=Path("data/exports/research.html"))
+    report.add_argument("--as-of", default=date.today().isoformat(), help="Decision date, YYYY-MM-DD")
+    report.add_argument("--market-caps", type=Path, help="Optional ticker,as_of,market_cap_usd CSV for value screen")
+    report.add_argument("--sic-prefix", help="Limit to previously loaded SEC SIC prefix")
     return p
 
 
@@ -83,6 +94,8 @@ def main(argv: list[str] | None = None) -> int:
                 result = {"rows": export_universe(db, args.snapshot, args.out,
                                                    args.sic_prefix, args.classification),
                           "output": str(args.out)}
+            elif args.command == "research-report":
+                result = build_report(db, args.out, args.as_of, args.market_caps, args.sic_prefix)
             elif args.command == "build-universe":
                 if bool(args.nasdaq_file) != bool(args.other_file):
                     raise ValueError("Provide both directory files or neither")
@@ -104,6 +117,10 @@ def main(argv: list[str] | None = None) -> int:
                                           facts=args.facts, skip_existing=args.skip_existing,
                                           offline=args.offline,
                                           progress=lambda n, total, cik: print(f"{n}/{total} {cik}", file=sys.stderr))
+                elif args.command == "ingest-candidates":
+                    result = ingest_candidates(db, client, limit=args.limit, offset=args.offset,
+                                               sic_prefix=args.sic_prefix, offline=args.offline,
+                                               progress=lambda n, total, cik: print(f"{n}/{total} {cik}", file=sys.stderr))
                 else:
                     submissions, metadata = client.submissions(args.cik, offline=args.offline)
                     if cik10(submissions["cik"]) != args.cik:
