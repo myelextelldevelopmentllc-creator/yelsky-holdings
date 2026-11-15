@@ -1,0 +1,88 @@
+"""Command-line entry point; no network activity at import time."""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import sys
+from pathlib import Path
+
+from .database import connect, import_companyfacts, import_submissions, import_tickers
+from .sec import SECClient, cik10
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="erl", description="SEC issuer and filing ingestion")
+    p.add_argument("--db", type=Path, default=Path("data/research.sqlite3"))
+    p.add_argument("--cache", type=Path, default=Path("data/raw/sec"))
+    p.add_argument("--contact", default=os.getenv("SEC_CONTACT"),
+                   help="Actual contact email required for SEC requests (or SEC_CONTACT)")
+    p.add_argument("--offline", action="store_true", help="Use cached responses only")
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("sync-tickers", help="Snapshot SEC ticker/CIK discovery map")
+    ingest = sub.add_parser("ingest", help="Import one issuer's recent submissions and companyfacts")
+    ingest.add_argument("cik", help="Numeric SEC central index key")
+    ingest.add_argument("--no-facts", action="store_true")
+    sub.add_parser("status", help="Show database counts")
+    export = sub.add_parser("export", help="Export ticker observations as CSV")
+    export.add_argument("--out", type=Path, required=True)
+    export.add_argument("--snapshot", help="SHA-256 snapshot ID; default latest by retrieval timestamp")
+    return p
+
+
+def export_snapshot(db, output: Path, snapshot: str | None) -> dict:
+    if snapshot is None:
+        row = db.execute("SELECT snapshot_id FROM security_observations WHERE exchange='' "
+                         "GROUP BY snapshot_id ORDER BY MAX(observed_at) DESC,snapshot_id DESC LIMIT 1").fetchone()
+        if not row:
+            raise ValueError("No SEC ticker snapshot exists; run sync-tickers first")
+        snapshot = row[0]
+    records = db.execute("SELECT s.cik,s.ticker,i.name,s.source,s.observed_at,s.classification "
+                         "FROM security_observations s JOIN issuers i USING(cik) "
+                         "WHERE s.snapshot_id=? AND s.exchange='' ORDER BY s.ticker,s.cik", (snapshot,)).fetchall()
+    if not records:
+        raise ValueError("Snapshot has no SEC ticker observations")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["cik", "ticker", "issuer_name", "source", "observed_at_utc", "classification"])
+        writer.writerows(records)
+    return {"snapshot_id": snapshot, "rows": len(records), "output": str(output)}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        if args.command == "ingest":
+            args.cik = cik10(args.cik)
+        with connect(args.db) as db:
+            if args.command == "status":
+                result = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                          for table in ("issuers", "security_observations", "filings", "financial_facts", "sources")}
+            elif args.command == "export":
+                result = export_snapshot(db, args.out, args.snapshot)
+            else:
+                client = SECClient(args.contact, args.cache)
+                if args.command == "sync-tickers":
+                    data, metadata = client.tickers(offline=args.offline)
+                    result = import_tickers(db, data, metadata)
+                else:
+                    submissions, metadata = client.submissions(args.cik, offline=args.offline)
+                    if cik10(submissions["cik"]) != args.cik:
+                        raise ValueError("Submissions CIK does not match request")
+                    result = import_submissions(db, submissions, metadata)
+                    if not args.no_facts:
+                        facts, fact_metadata = client.companyfacts(args.cik, offline=args.offline)
+                        if cik10(facts["cik"]) != args.cik:
+                            raise ValueError("Companyfacts CIK does not match request")
+                        result.update(import_companyfacts(db, facts, fact_metadata))
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0
+    except (OSError, ValueError, KeyError, RuntimeError, json.JSONDecodeError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

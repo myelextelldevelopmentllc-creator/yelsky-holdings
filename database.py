@@ -1,0 +1,150 @@
+"""SQLite schema and ingestion. Preserve all SEC fact versions by accession."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+SCHEMA = """
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS issuers (
+ cik TEXT PRIMARY KEY CHECK(length(cik)=10), name TEXT NOT NULL,
+ sic TEXT, entity_type TEXT, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS security_observations (
+ snapshot_id TEXT NOT NULL, cik TEXT NOT NULL REFERENCES issuers(cik),
+ ticker TEXT NOT NULL, exchange TEXT NOT NULL DEFAULT '',
+ source TEXT NOT NULL, observed_at TEXT NOT NULL,
+ classification TEXT NOT NULL DEFAULT 'unverified',
+ PRIMARY KEY(snapshot_id,cik,ticker,exchange)
+);
+CREATE INDEX IF NOT EXISTS idx_security_ticker ON security_observations(ticker);
+CREATE TABLE IF NOT EXISTS sources (
+ sha256 TEXT PRIMARY KEY, url TEXT NOT NULL, cache_path TEXT NOT NULL,
+ retrieved_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS filings (
+ cik TEXT NOT NULL REFERENCES issuers(cik), accession TEXT NOT NULL,
+ form TEXT NOT NULL, filing_date TEXT NOT NULL, report_date TEXT,
+ acceptance_datetime TEXT, primary_document TEXT,
+ source_sha256 TEXT NOT NULL REFERENCES sources(sha256),
+ PRIMARY KEY(cik,accession)
+);
+CREATE INDEX IF NOT EXISTS idx_filings_date ON filings(filing_date);
+CREATE TABLE IF NOT EXISTS financial_facts (
+ cik TEXT NOT NULL REFERENCES issuers(cik), taxonomy TEXT NOT NULL, tag TEXT NOT NULL,
+ unit TEXT NOT NULL, start_date TEXT NOT NULL DEFAULT '', end_date TEXT NOT NULL,
+ value_json TEXT NOT NULL, accession TEXT NOT NULL, form TEXT NOT NULL,
+ filed_date TEXT NOT NULL, fiscal_year INTEGER, fiscal_period TEXT,
+ frame TEXT NOT NULL DEFAULT '', source_sha256 TEXT NOT NULL REFERENCES sources(sha256),
+ PRIMARY KEY(cik,taxonomy,tag,unit,start_date,end_date,accession,frame)
+);
+CREATE INDEX IF NOT EXISTS idx_facts_pit ON financial_facts(cik,tag,filed_date);
+"""
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    db.executescript(SCHEMA)
+    return db
+
+
+def record_source(db: sqlite3.Connection, metadata: dict) -> None:
+    db.execute("INSERT OR IGNORE INTO sources VALUES (?,?,?,?)",
+               (metadata["sha256"], metadata["url"], metadata["cache_path"], metadata["retrieved_at"]))
+
+
+def import_tickers(db: sqlite3.Connection, data: dict, metadata: dict) -> dict:
+    """SEC typeahead map: current associations, NOT a verified common-stock universe."""
+    if not isinstance(data, dict) or not data:
+        raise ValueError("SEC ticker map is empty or malformed")
+    rows = []
+    for item in data.values():
+        if not isinstance(item, dict) or not {"cik_str", "ticker", "title"} <= item.keys():
+            raise ValueError("Malformed SEC ticker entry")
+        from .sec import cik10
+        rows.append((cik10(item["cik_str"]), str(item["ticker"]).strip().upper(), str(item["title"]).strip()))
+    if any(not ticker or not name for _, ticker, name in rows):
+        raise ValueError("Missing ticker or issuer name")
+    snapshot = metadata["sha256"]
+    with db:
+        record_source(db, metadata)
+        for cik, ticker, name in rows:
+            db.execute("INSERT INTO issuers(cik,name,updated_at) VALUES(?,?,?) "
+                       "ON CONFLICT(cik) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at",
+                       (cik, name, utcnow()))
+            db.execute("INSERT OR IGNORE INTO security_observations"
+                       "(snapshot_id,cik,ticker,exchange,source,observed_at) VALUES(?,?,?,?,?,?)",
+                       (snapshot, cik, ticker, "", metadata["url"], metadata["retrieved_at"]))
+    return {"issuer_count": len(set(cik for cik, _, _ in rows)), "ticker_observations": len(rows),
+            "snapshot_id": snapshot}
+
+
+def import_submissions(db: sqlite3.Connection, data: dict, metadata: dict) -> dict:
+    from .sec import cik10
+    cik = cik10(data["cik"])
+    name = str(data["name"]).strip()
+    if not name:
+        raise ValueError("SEC submission has no issuer name")
+    tickers, exchanges = data.get("tickers", []), data.get("exchanges", [])
+    if len(tickers) != len(exchanges):
+        raise ValueError("Ticker and exchange arrays have different lengths")
+    recent = data.get("filings", {}).get("recent", {})
+    required = ("accessionNumber", "form", "filingDate")
+    size = len(recent.get("accessionNumber", []))
+    if any(len(recent.get(key, [])) != size for key in required):
+        raise ValueError("Inconsistent SEC filing columns")
+    with db:
+        record_source(db, metadata)
+        db.execute("INSERT INTO issuers(cik,name,sic,entity_type,updated_at) VALUES(?,?,?,?,?) "
+                   "ON CONFLICT(cik) DO UPDATE SET name=excluded.name,sic=excluded.sic,"
+                   "entity_type=excluded.entity_type,updated_at=excluded.updated_at",
+                   (cik, name, str(data.get("sic") or ""), data.get("entityType"), utcnow()))
+        for ticker, exchange in zip(tickers, exchanges):
+            db.execute("INSERT OR IGNORE INTO security_observations"
+                       "(snapshot_id,cik,ticker,exchange,source,observed_at) VALUES(?,?,?,?,?,?)",
+                       (metadata["sha256"], cik, str(ticker).upper(), str(exchange),
+                        metadata["url"], metadata["retrieved_at"]))
+        for index in range(size):
+            def col(key):
+                values = recent.get(key, [])
+                return values[index] if index < len(values) else None
+            db.execute("INSERT OR REPLACE INTO filings VALUES(?,?,?,?,?,?,?,?)",
+                       (cik, col("accessionNumber"), col("form"), col("filingDate"),
+                        col("reportDate"), col("acceptanceDateTime"), col("primaryDocument"), metadata["sha256"]))
+    return {"cik": cik, "recent_filings": size, "ticker_observations": len(tickers),
+            "older_files_remaining": len(data.get("filings", {}).get("files", []))}
+
+
+def import_companyfacts(db: sqlite3.Connection, data: dict, metadata: dict) -> dict:
+    from .sec import cik10
+    cik = cik10(data["cik"])
+    facts = data.get("facts")
+    if not isinstance(facts, dict):
+        raise ValueError("SEC companyfacts has no facts object")
+    rows = []
+    for taxonomy, tags in facts.items():
+        for tag, item in tags.items():
+            for unit, observations in item.get("units", {}).items():
+                for point in observations:
+                    if not all(k in point for k in ("end", "val", "accn", "form", "filed")):
+                        raise ValueError(f"Incomplete SEC fact {taxonomy}:{tag}")
+                    rows.append((cik, taxonomy, tag, unit, point.get("start") or "", point["end"],
+                                 json.dumps(point["val"], allow_nan=False), point["accn"], point["form"],
+                                 point["filed"], point.get("fy"), point.get("fp"), point.get("frame") or "",
+                                 metadata["sha256"]))
+    with db:
+        record_source(db, metadata)
+        db.execute("INSERT INTO issuers(cik,name,updated_at) VALUES(?,?,?) "
+                   "ON CONFLICT(cik) DO NOTHING", (cik, str(data.get("entityName") or cik), utcnow()))
+        db.executemany("INSERT OR REPLACE INTO financial_facts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    return {"cik": cik, "facts_imported": len(rows)}
