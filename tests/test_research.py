@@ -97,7 +97,10 @@ class ResearchTests(unittest.TestCase):
                           summary["growth_screened"], summary["value_screened"]), (2, 2, 2, 1))
         html = out.read_text()
         self.assertIn('"snapshot_id":"' + snap, html)
-        self.assertIn("Research universe", html)
+        self.assertIn("Find the signal", html)
+        self.assertIn("YELSKY HOLDINGS", html)
+        self.assertIn("Download CSV", html)
+        self.assertIn('id="next"', html)
         with out.with_suffix(".csv").open() as file:
             rows = {row["ticker"]: row for row in csv.DictReader(file)}
         self.assertEqual(rows["MSFT"]["value_reason"], "stale_market_cap")

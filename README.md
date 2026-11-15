@@ -1,4 +1,4 @@
-# Equity Research Lab
+# YELSKY HOLDINGS
 
 First working local version: discover exchange-listed common-share candidates, ingest SEC filings and annual XBRL financials, screen by quality, growth, or value, and open a standalone research dashboard. Python 3.11+, SQLite and the standard library are enough. No paid API key is required.
 
@@ -16,6 +16,12 @@ python3 -m research.cli research-report --out data/exports/research.html
 ```
 
 Download `data/exports/research.html` from the Codespaces explorer and open it in a browser. Alternatively, run `python3 -m http.server 8000` in Codespaces and open the forwarded port at `/data/exports/research.html`. Its companion `data/exports/research.csv` holds the screen results. No server is needed for a downloaded file, and there is no manual company selection.
+
+The dashboard opens on the quality screen with only covered companies shown.
+Switch between quality, growth, and value; filter by SIC group or coverage;
+search by name or ticker; and page through the results. Selecting a company
+opens its metrics, screen status, and SEC filing evidence. Download CSV exports
+the full report, including candidates that still need data.
 
 Run `ingest-candidates --limit 25 --offset 25`, then `--offset 50`, and so on to process more. You can raise the limit to 100 (maximum 1000). The offset pages through unique CIKs in the latest classified universe, not the whole SEC ticker map. Re-run a page to retry failures. Inspect the command's `failures` array: a batch can partially succeed. Record the listing snapshot ID because offsets may shift after a new universe build. The tool does not fetch all 4,000+ candidates in one command by default.
 
@@ -60,4 +66,13 @@ Annual metric extraction uses `us-gaap` USD facts in 10-K and 10-K/A, periods of
 
 `--as-of` filters filing availability; the current universe still consists of today's listings and is **not** a historical security master. Do not use these scores for historical backtesting or assume all listed stocks are included. No historical delisted coverage, market cap feed, liquidity screen or live price charts exist yet. Review Nasdaq Trader data terms before redistributing directory-derived rows on a public site.
 
-More details: [docs/architecture.md](docs/architecture.md). Run all tests with `python3 -m unittest discover -s tests -v`.
+### Daloopa data
+
+Daloopa offers standardized, source-linked fundamentals through a commercial
+API. Its free plan does not include API access; an API key must be arranged
+with sales. This free project continues using SEC facts and does not request or
+embed Daloopa credentials. If you later obtain access and appropriate usage
+rights, a server-side import can preserve Daloopa source references alongside
+SEC facts. Do not put an API key in the standalone HTML or in Git.
+
+Run all tests with `python3 -m unittest discover -s tests -v`.

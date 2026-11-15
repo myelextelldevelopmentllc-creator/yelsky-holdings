@@ -1,21 +1,184 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Equity Research Lab | Research universe</title>
-<style>
-:root{font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:#e8edf5;background:#0a1220;font-size:15px}*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit}button,select{cursor:pointer}.shell{max-width:1390px;margin:auto;padding:32px 24px 65px}.brand{font-size:12px;font-weight:800;letter-spacing:.16em;color:#8bd8c2}.top{display:flex;justify-content:space-between;gap:24px;align-items:flex-start;border-bottom:1px solid #29394b;padding-bottom:30px}h1{font-size:clamp(32px,5vw,55px);letter-spacing:-.05em;line-height:1.05;margin:17px 0}p{color:#a4b3c5;line-height:1.5}.date{border:1px solid #33465b;background:#122338;border-radius:12px;padding:14px 18px;white-space:nowrap;color:#b4c8d8}.date strong{display:block;color:white}.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:25px 0}.stat{background:#132237;border:1px solid #294052;border-radius:14px;padding:18px}.stat b{display:block;font-size:28px;margin-bottom:5px}.stat span{font-size:12px;color:#a8b8c9}.panel{background:#101d2e;border:1px solid #273a4f;border-radius:17px;overflow:hidden}.tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:17px}.tools input,.tools select{background:#0b1727;color:#eaf3f8;border:1px solid #395066;border-radius:9px;padding:10px 12px}.tools input{min-width:230px;flex:1}.tools select{min-width:150px}.tools label{color:#b3c4d2;font-size:13px}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:850px}th{text-align:left;font-size:11px;color:#93a9b9;letter-spacing:.07em;text-transform:uppercase;background:#14253a;padding:13px 17px}td{border-top:1px solid #24374b;padding:13px 17px;font-size:13px}tbody tr:hover{background:#192d43}td small{display:block;color:#8298ac;margin-top:3px}.score{display:inline-block;min-width:43px;text-align:center;padding:6px 8px;background:#173f39;color:#a1eed2;border-radius:7px;font-weight:700}.muted{color:#7890a5}.name{max-width:290px}.link{background:none;color:#a8e9d8;border:0;text-align:left;padding:0;font-weight:700}.foot{margin-top:20px;font-size:12px;color:#889caf}.detail{position:fixed;inset:0;background:#050b14c9;display:none;justify-content:flex-end;z-index:4}.detail.open{display:flex}.drawer{background:#111f31;width:min(560px,100%);height:100%;padding:28px;overflow:auto;border-left:1px solid #375067}.close{float:right;border:1px solid #4a647c;background:#192c42;color:white;border-radius:7px;padding:7px 12px}.drawer h2{margin-top:42px}.drawer h3{border-top:1px solid #31465c;padding-top:17px}.kv{display:flex;justify-content:space-between;border-bottom:1px solid #263b4e;gap:15px;padding:9px 0;color:#b3c5d3}.kv strong{color:#f3f7fa;text-align:right}.pill{font-size:12px;color:#b1eed9;background:#184134;border-radius:5px;padding:4px 8px}.notice{border-left:3px solid #e4be76;background:#2b2a27;padding:12px 15px;margin-top:22px;color:#ddd1b6;font-size:13px}.empty{padding:30px;color:#9fb5c7}a{color:#9ee6d7}@media(max-width:700px){.top{display:block}.date{display:inline-block}.stats{grid-template-columns:repeat(2,1fr)}.shell{padding:22px 14px}.tools>*{flex:1}}
-</style></head><body><main class="shell"><div class="top"><div><div class="brand">EQUITY RESEARCH LAB / V1</div><h1>Research universe</h1><p>Explore exchange listed common-share candidates. Compare simple, explainable financial screens and inspect the underlying filing dates.</p></div><div class="date">Data cutoff<strong id="asof"></strong></div></div>
-<section class="stats"><div class="stat"><b id="candidates"></b><span>Common-share candidates</span></div><div class="stat"><b id="quality"></b><span>Quality screened</span></div><div class="stat"><b id="growth"></b><span>Growth screened</span></div><div class="stat"><b id="value"></b><span>Value screened</span></div></section>
-<section class="panel"><div class="tools"><input id="search" aria-label="Search companies" placeholder="Search ticker or company"><label>Screen <select id="strategy"><option value="quality">Quality</option><option value="growth">Growth</option><option value="value">Value</option></select></label><label>Coverage <select id="coverage"><option value="all">All candidates</option><option value="screened">Screened only</option><option value="pending">Needs data</option></select></label><label>Industry <select id="industry"><option value="all">All SIC groups</option></select></label></div>
-<div class="tablewrap"><table><thead><tr><th>Company</th><th>Exchange</th><th>SIC</th><th>Fiscal year end</th><th id="scorehead">Quality</th><th>Coverage</th></tr></thead><tbody id="body"></tbody></table></div><div class="empty" id="empty" hidden>No matching companies.</div></section>
-<p class="foot" id="foot"></p><p class="foot">Research aid only. Scores are heuristic screens, not investment recommendations. Listing data is a current snapshot; historical backtesting, liquidity, and security verification are outside this version.</p></main>
-<div class="detail" id="detail" role="dialog" aria-modal="true" aria-label="Company research"><div class="drawer"><button class="close" id="close">Close</button><div id="detailcontent"></div></div></div>
-<script>const report=/*REPORT_DATA*/null;
-const $=id=>document.getElementById(id),fmt=n=>n==null?'—':new Intl.NumberFormat('en-US',{maximumFractionDigits:1,notation:Math.abs(n)>=1e9?'compact':'standard'}).format(n),pct=n=>n==null?'—':(n*100).toFixed(1)+'%',usd=n=>n==null?'—':'$'+new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:2}).format(n),line=(label,value)=>{let el=document.createElement('div');el.className='kv';let a=document.createElement('span'),b=document.createElement('strong');a.textContent=label;b.textContent=value;el.append(a,b);return el};
-$('asof').textContent=report.as_of;$('candidates').textContent=fmt(report.rows.length);for(let key of ['quality','growth','value'])$(key).textContent=fmt(report.rows.filter(r=>r.screens[key].score!==null).length);
-let groups=[...new Set(report.rows.map(r=>r.sic.slice(0,2)).filter(Boolean))].sort();for(let group of groups){let option=document.createElement('option');option.value=group;option.textContent='SIC '+group;$('industry').append(option)}
-function show(row){let box=$('detailcontent');box.replaceChildren();let title=document.createElement('h2');title.textContent=row.ticker+' · '+row.name;box.append(title);box.append(line('CIK',row.cik),line('Exchange',row.exchange),line('SIC',row.sic||'Unknown'),line('Annual period end',row.period_end||'No facts'),line('Prior comparable period',row.prior_end||'Unavailable'),line('Revenue',usd(row.metrics.revenue)),line('Operating income',usd(row.metrics.operating_income)),line('Net income',usd(row.metrics.net_income)),line('Operating cash flow',usd(row.metrics.operating_cash)),line('Capital expenditure',usd(row.metrics.capex)),line('Free cash flow',usd(row.metrics.free_cash_flow)),line('Market cap input',usd(row.market_cap_usd)),line('Market cap date',row.market_cap_date||'Not supplied'));
-for(let key of ['quality','growth','value']){let heading=document.createElement('h3');heading.textContent=key[0].toUpperCase()+key.slice(1)+' · '+(row.screens[key].score??'Needs data');box.append(heading,line('Status',row.screens[key].reason));for(let [name,value] of Object.entries(row.screens[key].signals)){let label=name.replaceAll('_',' ');let formatted=name.includes('growth')||name.includes('margin')||name.includes('yield')||name.includes('to_assets')?pct(value):name==='free_cash_flow'?usd(value):fmt(value);box.append(line(label,formatted))}}
-let h=document.createElement('h3');h.textContent='Filing evidence';box.append(h);for(let [name,e] of Object.entries(row.evidence))box.append(line(name.replaceAll('_',' '),e.tag+' · filed '+e.filed+' · '+e.accession));if(!Object.keys(row.evidence).length)box.append(line('Status','No eligible annual US GAAP facts'));let note=document.createElement('div');note.className='notice';note.textContent='Check the original filing, security type, and business model before using these figures. Scores use the next calendar day after filing and current listing membership.';box.append(note);$('detail').classList.add('open')}
-function render(){let key=$('strategy').value,query=$('search').value.trim().toLowerCase(),coverage=$('coverage').value,group=$('industry').value;let rows=report.rows.filter(r=>(r.ticker+' '+r.name).toLowerCase().includes(query)&&(group==='all'||r.sic.startsWith(group))&&(coverage==='all'||(coverage==='screened')===(r.screens[key].score!==null)));rows.sort((a,b)=>(b.screens[key].score??-1)-(a.screens[key].score??-1)||a.ticker.localeCompare(b.ticker));$('scorehead').textContent=key[0].toUpperCase()+key.slice(1);let body=$('body');body.replaceChildren();for(let row of rows.slice(0,500)){let tr=document.createElement('tr');let company=document.createElement('td'),button=document.createElement('button');button.className='link';button.textContent=row.ticker;button.onclick=()=>show(row);company.append(button);let name=document.createElement('small');name.textContent=row.name;company.append(name);tr.append(company);for(let val of [row.exchange,row.sic||'—',row.period_end||'—']){let td=document.createElement('td');td.textContent=val;tr.append(td)}let score=document.createElement('td'),badge=document.createElement('span');badge.className=row.screens[key].score===null?'muted':'score';badge.textContent=row.screens[key].score??'—';score.append(badge);tr.append(score);let reason=document.createElement('td');reason.textContent=row.screens[key].reason.replaceAll('_',' ');tr.append(reason);body.append(tr)}$('empty').hidden=rows.length!==0;$('foot').textContent=`Showing ${Math.min(rows.length,500)} of ${rows.length} matching candidates · Listing snapshot ${report.nasdaq_file_time} / ${report.other_file_time} · ${report.snapshot_id.slice(0,12)} · Value requires an as-of market-cap CSV.`}
-for(let id of ['search','strategy','coverage','industry'])$(id).addEventListener(id==='search'?'input':'change',render);$('close').onclick=()=>$('detail').classList.remove('open');$('detail').onclick=e=>{if(e.target===$('detail'))$('detail').classList.remove('open')};document.addEventListener('keydown',e=>{if(e.key==='Escape')$('detail').classList.remove('open')});render();
-</script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>YELSKY HOLDINGS — Research Universe</title>
+  <style>
+    :root {
+      --bg:#091321;--sidebar:#0b1829;--surface:#101f32;--surface-2:#14263b;
+      --border:#273a4e;--border-soft:#203247;--ink:#f6f3e9;--text:#c4d0d9;
+      --muted:#8da0af;--gold:#d8b878;--gold-soft:#292b2d;--teal:#76cbb7;
+      font:14px/1.5 Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+      color:var(--ink);background:var(--bg);
+    }
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0}
+    button,input,select{font:inherit}button{cursor:pointer}a{color:inherit;text-decoration:none}
+    .app{display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh}
+    .sidebar{background:var(--sidebar);border-right:1px solid var(--border-soft);padding:31px 18px;display:flex;flex-direction:column;gap:36px;position:sticky;top:0;height:100vh}
+    .identity{display:flex;align-items:center;gap:11px;padding:0 9px}
+    .mark{width:35px;height:35px;border:1px solid #a58b5b;background:#2b302e;color:var(--gold);border-radius:10px;display:grid;place-items:center;font-weight:750;font-family:Georgia,serif;font-size:19px}
+    .identity strong{display:block;font-size:13px;letter-spacing:.045em}.identity small{display:block;color:var(--muted);letter-spacing:.08em;font-size:10px}
+    .side-label,.eyebrow{font-size:10px;letter-spacing:.17em;text-transform:uppercase;font-weight:750;color:var(--gold)}
+    .side-label{padding:0 13px;margin:0 0 10px}
+    .side-nav{display:grid;gap:5px}.side-nav a{display:flex;gap:12px;align-items:center;color:#a9bac7;padding:11px 13px;border-radius:9px;font-weight:600}
+    .side-nav a:hover,.side-nav a.active{color:var(--ink);background:#1a2e43}.side-nav a.active{box-shadow:inset 3px 0 var(--gold)}
+    .nav-icon{width:19px;text-align:center;color:var(--gold);font-size:16px}
+    .side-bottom{margin-top:auto;padding:16px 13px;border:1px solid var(--border);background:#112238;border-radius:12px}
+    .side-bottom span{display:block;color:var(--muted);font-size:11px}.side-bottom strong{display:block;font-size:12px;margin:5px 0}.side-bottom small{color:#94a7b7}
+    .main{min-width:0;padding:0 clamp(22px,4vw,62px) 58px}
+    .topline{min-height:70px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border-soft);gap:16px;color:var(--muted);font-size:12px}
+    .topline strong{color:var(--text);font-weight:600}.topline .right{display:flex;align-items:center;gap:12px}
+    .dot{width:7px;height:7px;border-radius:50%;background:var(--teal);display:inline-block;box-shadow:0 0 0 4px #76cbb722}
+    .hero{padding:48px 0 35px;display:flex;align-items:flex-end;justify-content:space-between;gap:22px}
+    h1{font-family:Georgia,"Times New Roman",serif;letter-spacing:-.044em;font-weight:500;font-size:clamp(36px,4vw,56px);line-height:1.06;margin:12px 0 15px}
+    .hero p{color:var(--muted);margin:0;max-width:600px;font-size:14px}
+    .btn{border:1px solid #536575;color:var(--ink);background:#172b40;border-radius:9px;padding:10px 15px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:9px;font-weight:650;font-size:12px}
+    .btn:hover{border-color:var(--gold);background:#22384b}.btn.primary{background:var(--gold);border-color:var(--gold);color:#192333}.btn.primary:hover{background:#ead099}
+    .summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:4px 0 33px}
+    .metric-card{background:linear-gradient(145deg,#15283c,#102034);border:1px solid var(--border);border-radius:13px;padding:19px 20px;min-height:127px}
+    .metric-card:first-child{border-color:#725f45;background:linear-gradient(135deg,#20313d,#161f2d)}
+    .metric-card .label{color:var(--muted);font-size:12px}.metric-card .number{display:block;font:500 31px/1.2 Georgia,serif;margin:11px 0 6px}
+    .metric-card .sub{color:#94a8b7;font-size:11px}.track{height:3px;background:#2c4252;border-radius:6px;margin-top:14px;overflow:hidden}
+    .track i{display:block;background:var(--gold);height:100%;width:var(--progress,0%);border-radius:6px}.metric-card:nth-child(3) .track i{background:var(--teal)}
+    .section-title{display:flex;justify-content:space-between;align-items:baseline;gap:15px;margin:0 0 15px}
+    .section-title h2{margin:0;font-size:17px;letter-spacing:-.015em}.section-title p{margin:0;color:var(--muted);font-size:12px}
+    .strategy-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:26px}
+    .strategy{border:1px solid var(--border);background:#102136;color:var(--text);border-radius:12px;text-align:left;padding:17px 18px;min-height:112px}
+    .strategy:hover{background:#182d43}.strategy.active{border-color:var(--gold);background:linear-gradient(135deg,#242e35,#17283a);box-shadow:inset 0 3px var(--gold)}
+    .strategy .heading{display:flex;align-items:center;justify-content:space-between;color:var(--ink);font-weight:700;font-size:14px}
+    .strategy .count{font-size:11px;color:var(--gold)}.strategy small{display:block;color:var(--muted);line-height:1.45;margin-top:11px;max-width:265px}
+    .workbench{border:1px solid var(--border);background:var(--surface);border-radius:14px;overflow:hidden}
+    .bench-header{padding:21px 22px 17px;display:flex;align-items:center;justify-content:space-between;gap:15px;border-bottom:1px solid var(--border-soft)}
+    .bench-header h2{font-size:17px;margin:0 0 3px}.bench-header p{font-size:12px;color:var(--muted);margin:0}
+    .count-pill{color:var(--gold);background:#d8b87815;border:1px solid #8c775359;padding:5px 10px;border-radius:20px;white-space:nowrap;font-size:11px;font-weight:700}
+    .filters{padding:16px 20px;display:grid;grid-template-columns:minmax(210px,2fr) repeat(3,minmax(128px,1fr));gap:10px}
+    .field{position:relative}.field input,.field select{width:100%;border:1px solid #354a5e;background:#0d1b2c;color:var(--ink);border-radius:8px;padding:11px 12px;outline:none;min-height:42px}
+    .field input{padding-left:34px}.field input::placeholder{color:#8497a8}.field input:focus,.field select:focus{border-color:var(--gold);box-shadow:0 0 0 3px #d8b87822}
+    .search-glyph{position:absolute;top:11px;left:13px;color:var(--muted);font-size:16px}
+    .tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:830px}
+    th{background:#14263a;border-top:1px solid var(--border-soft);border-bottom:1px solid var(--border-soft);color:#91a3b2;font-size:10px;letter-spacing:.12em;text-transform:uppercase;text-align:left;padding:13px 19px;white-space:nowrap}
+    td{border-bottom:1px solid #203348;padding:13px 19px;font-size:12px;color:var(--text)}
+    tbody tr:hover{background:#182d41}tbody tr:last-child td{border-bottom:0}
+    td.numeric,th.numeric{text-align:right;font-variant-numeric:tabular-nums}
+    .company{display:flex;align-items:center;gap:11px;min-width:220px}.symbol{background:#21374c;border:1px solid #3a5264;color:#e8d2a5;width:34px;height:34px;border-radius:8px;display:grid;place-items:center;flex:none;font:600 14px Georgia,serif}
+    .company button{background:none;border:0;color:var(--ink);font-weight:700;padding:0;display:block;text-align:left}.company button:hover{text-decoration:underline;text-decoration-color:var(--gold)}
+    .company small{color:var(--muted);display:block;max-width:250px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+    .score-cell{display:flex;align-items:center;justify-content:flex-end;gap:10px}.mini-track{width:54px;height:5px;background:#304458;border-radius:6px;overflow:hidden}.mini-track i{display:block;background:var(--gold);width:var(--progress);height:100%}
+    .score-cell strong{color:var(--ink);min-width:24px;text-align:right}.pending{color:#8297a7}
+    .status{color:#abc0cf}.status.ok{color:var(--teal)}.status::before{content:"";display:inline-block;width:6px;height:6px;background:#758da0;border-radius:50%;margin-right:8px;vertical-align:2px}.status.ok::before{background:var(--teal)}
+    .pagination{border-top:1px solid var(--border-soft);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;color:var(--muted);font-size:12px}
+    .page-actions{display:flex;align-items:center;gap:8px}.page-actions button{background:#172b40;border:1px solid #354a5e;border-radius:7px;color:var(--text);padding:6px 12px}.page-actions button:disabled{opacity:.4;cursor:default}
+    .empty{padding:53px 25px;text-align:center;color:var(--muted)}.empty strong{display:block;color:var(--ink);font-size:16px;margin-bottom:6px}
+    .note{background:#14263a;border:1px solid var(--border);border-radius:12px;padding:18px 21px;margin-top:22px;display:flex;align-items:flex-start;gap:16px}
+    .note .star{font:28px Georgia,serif;color:var(--gold)}.note strong{display:block}.note p{color:var(--muted);margin:4px 0 0;font-size:12px}
+    .method{margin-top:37px;padding-top:25px;border-top:1px solid var(--border-soft)}.method h2{font:500 26px Georgia,serif;margin:9px 0}.method p{color:var(--muted);max-width:840px;font-size:13px}
+    .method-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:20px}
+    .method-grid article{border:1px solid var(--border);padding:17px 18px;border-radius:10px;background:#102136}.method-grid h3{font-size:13px;margin:0 0 7px}.method-grid p{margin:0;font-size:12px}
+    .footer{border-top:1px solid var(--border-soft);margin-top:34px;padding-top:19px;color:#8599a9;font-size:11px;line-height:1.6}
+    .overlay{position:fixed;inset:0;background:#030912c9;z-index:10;display:none;justify-content:flex-end}.overlay.open{display:flex}
+    .drawer{background:#0f1d30;border-left:1px solid #45596c;width:min(610px,100%);height:100%;overflow:auto;padding:29px clamp(22px,3vw,39px)}
+    .drawer-top{display:flex;justify-content:space-between;align-items:center;gap:12px}.drawer-top span{color:var(--gold);font-size:10px;letter-spacing:.15em;font-weight:750}.drawer-top button{border:1px solid #435a6c;background:#1a2e43;color:var(--ink);border-radius:7px;padding:6px 10px}
+    .drawer h2{font:500 32px/1.15 Georgia,serif;margin:20px 0 4px}.drawer-sub{color:var(--muted);font-size:13px;margin:0 0 23px}
+    .drawer-score{background:#182b3e;border:1px solid #3d5366;border-radius:11px;padding:16px;display:flex;align-items:center;gap:16px}
+    .ring{height:68px;width:68px;border-radius:50%;display:grid;place-items:center;flex:none;background:conic-gradient(var(--gold) var(--progress),#34495a 0)}
+    .ring span{background:#182b3e;border-radius:50%;width:53px;height:53px;display:grid;place-items:center;font-weight:750;font-size:16px}
+    .drawer-score strong{display:block;font-size:13px}.drawer-score small{color:var(--muted)}
+    .drawer h3{font-size:11px;text-transform:uppercase;letter-spacing:.13em;color:var(--gold);margin:29px 0 10px}
+    .kv{display:flex;justify-content:space-between;gap:20px;padding:10px 0;border-bottom:1px solid #26394d;color:#9eb1c0;font-size:12px}.kv strong{color:var(--ink);font-weight:600;text-align:right;overflow-wrap:anywhere}
+    .evidence{font-size:11px}.drawer-notice{margin:24px 0 10px;padding:13px 15px;border-left:2px solid var(--gold);background:#262b31;color:#c5c2b8;font-size:12px}
+    [hidden]{display:none!important}
+    @media(max-width:1100px){.app{grid-template-columns:190px minmax(0,1fr)}.summary{grid-template-columns:repeat(2,1fr)}.strategy-grid{gap:8px}.filters{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:760px){.app{display:block}.sidebar{height:auto;position:static;padding:14px 20px;display:flex;flex-direction:row;align-items:center;justify-content:space-between}.side-section,.side-bottom{display:none}.main{padding:0 17px 32px}.topline{min-height:53px}.hero{padding:33px 0 25px;display:block}.hero .btn{margin-top:20px}.strategy-grid{grid-template-columns:1fr}.strategy{min-height:0}.filters{grid-template-columns:1fr 1fr}.filters .field:first-child{grid-column:1/-1}.method-grid{grid-template-columns:1fr}.section-title{display:block}.section-title p{margin-top:5px}}
+    @media(max-width:480px){.summary{gap:8px}.metric-card{padding:13px;min-height:105px}.metric-card .number{font-size:25px}.topline .right{font-size:10px}.filters{grid-template-columns:1fr}.filters .field:first-child{grid-column:auto}.pagination{align-items:flex-start;flex-direction:column}}
+  </style>
+</head>
+<body>
+<div class="app" id="universe">
+  <aside class="sidebar">
+    <div class="identity"><div class="mark">Y</div><div><strong>YELSKY HOLDINGS</strong><small>RESEARCH WORKSPACE</small></div></div>
+    <div class="side-section"><p class="side-label">Workspace</p><nav class="side-nav" aria-label="Navigation">
+      <a class="active" href="#universe"><span class="nav-icon">◫</span>Universe</a>
+      <a href="#methodology"><span class="nav-icon">◇</span>Methodology</a>
+    </nav></div>
+    <div class="side-bottom"><span>Source snapshot</span><strong id="side-date"></strong><small id="side-hash"></small></div>
+  </aside>
+  <main class="main">
+    <div class="topline"><div>WORKSPACE <span aria-hidden="true">/</span> <strong>Universe</strong></div><div class="right"><span class="dot"></span> SEC filing data <span aria-hidden="true">·</span> As of <strong id="asof"></strong></div></div>
+    <section class="hero"><div><span class="eyebrow">The research desk</span><h1>Find the signal<br>in the filings.</h1><p>A focused starting point for exploring listed companies. Compare transparent screens, then inspect the evidence behind each number.</p></div><a id="download" class="btn primary" download>↓ &nbsp; Download CSV</a></section>
+    <section class="summary" aria-label="Research coverage">
+      <div class="metric-card"><span class="label">Candidate universe</span><strong class="number" id="candidates">—</strong><span class="sub">Provisional common shares</span></div>
+      <div class="metric-card"><span class="label">Quality coverage</span><strong class="number" id="quality">—</strong><span class="sub" id="quality-pct">—</span><div class="track"><i id="quality-track"></i></div></div>
+      <div class="metric-card"><span class="label">Growth coverage</span><strong class="number" id="growth">—</strong><span class="sub" id="growth-pct">—</span><div class="track"><i id="growth-track"></i></div></div>
+      <div class="metric-card"><span class="label">Value coverage</span><strong class="number" id="value">—</strong><span class="sub" id="value-pct">—</span><div class="track"><i id="value-track"></i></div></div>
+    </section>
+    <div class="section-title"><h2>Choose a research lens</h2><p>Each screen ranks only companies with enough data.</p></div>
+    <section class="strategy-grid" aria-label="Research strategies">
+      <button type="button" class="strategy active" data-strategy="quality" aria-pressed="true"><span class="heading">Quality <span class="count" id="quality-count"></span></span><small>Profitability, cash generation, and balance sheet strength.</small></button>
+      <button type="button" class="strategy" data-strategy="growth" aria-pressed="false"><span class="heading">Growth <span class="count" id="growth-count"></span></span><small>Revenue and cash flow momentum across comparable years.</small></button>
+      <button type="button" class="strategy" data-strategy="value" aria-pressed="false"><span class="heading">Value <span class="count" id="value-count"></span></span><small>Cash flow and earnings yield when a dated market cap is supplied.</small></button>
+    </section>
+    <section class="workbench" aria-labelledby="screen-title">
+      <div class="bench-header"><div><h2 id="screen-title">Quality screen</h2><p id="screen-subtitle">Companies with enough annual SEC facts, ordered by score.</p></div><span class="count-pill" id="match-count"></span></div>
+      <div class="filters">
+        <label class="field"><span class="search-glyph" aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search company or ticker" aria-label="Search company or ticker"></label>
+        <label class="field"><select id="industry" aria-label="Filter SIC industry group"><option value="all">All SIC groups</option></select></label>
+        <label class="field"><select id="coverage" aria-label="Filter data coverage"><option value="screened">Screened only</option><option value="all">All candidates</option><option value="pending">Needs data</option></select></label>
+        <label class="field"><select id="sort" aria-label="Sort companies"><option value="score">Highest score</option><option value="ticker">Ticker A–Z</option><option value="revenue">Highest revenue</option><option value="fcf">Highest cash flow</option></select></label>
+      </div>
+      <div class="tablewrap"><table><thead><tr><th>Company</th><th>Exchange</th><th>SIC</th><th class="numeric">Revenue</th><th class="numeric">Free cash flow</th><th class="numeric" id="score-head">Quality</th><th>Data status</th></tr></thead><tbody id="rows"></tbody></table></div>
+      <div id="empty" class="empty" hidden><strong>No companies match these filters</strong><span>Try all candidates or a different screen. Scores appear after enough financial facts are loaded.</span></div>
+      <div class="pagination"><span id="page-summary"></span><div class="page-actions"><button type="button" id="previous">Previous</button><span id="page-number"></span><button type="button" id="next">Next</button></div></div>
+    </section>
+    <section class="note"><span class="star">✦</span><div><strong>Research starts here, not ends here.</strong><p>A score is a sorting aid. Verify the original filing, security type, and business model before drawing a conclusion. The current listing snapshot cannot be used for historical backtests.</p></div></section>
+    <section class="method" id="methodology"><span class="eyebrow">How it works</span><h2>Methods you can inspect.</h2><p>Each score is a 0–100 heuristic computed from available annual US GAAP facts filed before the data cutoff. Missing or incomparable figures remain unscored. The value lens also needs a recent, user-supplied market cap.</p>
+      <div class="method-grid"><article><h3>01 / Discover</h3><p>Current exchange directories are matched to SEC identifiers. Eligible common-share names form a provisional candidate pool.</p></article><article><h3>02 / Normalize</h3><p>Annual filings are compared by period and filing date. The detail view lists the tags and accessions used.</p></article><article><h3>03 / Compare</h3><p>Separate quality, growth, and value screens rank covered companies. Financial and utility SICs need dedicated models.</p></article></div>
+    </section>
+    <div class="footer" id="provenance"></div>
+  </main>
+</div>
+<div id="overlay" class="overlay" role="dialog" aria-modal="true" aria-label="Company research details" aria-hidden="true"><div class="drawer"><div class="drawer-top"><span>COMPANY RESEARCH</span><button type="button" id="close">Close ✕</button></div><div id="drawer-content"></div></div></div>
+<script>
+const report=/*REPORT_DATA*/null;
+const $=id=>document.getElementById(id);
+const fmt=n=>n==null?'—':new Intl.NumberFormat('en-US',{maximumFractionDigits:0}).format(n);
+const money=n=>n==null?'—':'$'+new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(n);
+const percent=n=>n==null?'—':(n*100).toFixed(1)+'%';
+const describe=s=>({screened:'Screened',insufficient_facts:'More financial data needed',annual_us_gaap_facts:'Annual facts unavailable',sic_not_loaded:'Industry data pending',specialized_accounting_requires_separate_model:'Specialized model needed',market_cap_required:'Market cap needed',stale_market_cap:'Market cap out of date',invalid_market_cap:'Invalid market cap',future_market_cap:'Future market cap excluded'})[s]||s.replaceAll('_',' ');
+const labels={revenue:'Revenue',operating_income:'Operating income',net_income:'Net income',operating_cash:'Operating cash flow',capex:'Capital expenditure',free_cash_flow:'Free cash flow',assets:'Total assets',liabilities:'Total liabilities',operating_margin:'Operating margin',cash_conversion:'Cash conversion',liabilities_to_assets:'Liabilities / assets',revenue_growth:'Revenue growth',operating_cash_growth:'Operating cash flow growth',operating_income_growth:'Operating income growth',free_cash_flow_yield:'Free cash flow yield',earnings_yield:'Earnings yield'};
+const count={};for(const k of ['quality','growth','value'])count[k]=report.rows.filter(r=>r.screens[k].score!==null).length;
+$('asof').textContent=report.as_of;$('candidates').textContent=fmt(report.rows.length);
+for(const k of ['quality','growth','value']){$(k).textContent=fmt(count[k]);$(k+'-count').textContent=fmt(count[k])+' covered';$(k+'-pct').textContent=percent(report.rows.length?count[k]/report.rows.length:0)+' of candidates';$(k+'-track').style.setProperty('--progress',percent(report.rows.length?count[k]/report.rows.length:0))}
+$('side-date').textContent=report.nasdaq_file_time?.slice(0,10)||'Unavailable';$('side-hash').textContent=report.snapshot_id?.slice(0,12)||'No snapshot';
+$('provenance').textContent='Decision cutoff '+report.as_of+' · Directory snapshot '+report.nasdaq_file_time+' / '+report.other_file_time+' · Snapshot ID '+report.snapshot_id+'. Current listings only; no historical survivorship adjustment. Screens are research aids, not investment recommendations.';
+const csvUrl=new URL(location.href);csvUrl.pathname=csvUrl.pathname.replace(/\.html$/i,'.csv');$('download').href=csvUrl.href;
+let groups=[...new Set(report.rows.map(r=>r.sic.slice(0,2)).filter(Boolean))].sort();for(const group of groups){const opt=document.createElement('option');opt.value=group;opt.textContent='SIC '+group;$('industry').append(opt)}
+let strategy='quality',page=0;const pageSize=25;
+function line(label,value,extra=''){const el=document.createElement('div');el.className='kv '+extra;const a=document.createElement('span'),b=document.createElement('strong');a.textContent=label;b.textContent=value;el.append(a,b);return el}
+function heading(text){const el=document.createElement('h3');el.textContent=text;return el}
+function openRow(row){const box=$('drawer-content');box.replaceChildren();const title=document.createElement('h2');title.textContent=row.ticker;const sub=document.createElement('p');sub.className='drawer-sub';sub.textContent=row.name+' · '+row.exchange+' · SIC '+(row.sic||'Unknown');box.append(title,sub);
+  const card=document.createElement('div');card.className='drawer-score';const ring=document.createElement('div');ring.className='ring';const current=row.screens[strategy];ring.style.setProperty('--progress',(current.score??0)+'%');const value=document.createElement('span');value.textContent=current.score??'—';ring.append(value);const desc=document.createElement('div'),strong=document.createElement('strong'),small=document.createElement('small');strong.textContent=strategy[0].toUpperCase()+strategy.slice(1)+' score';small.textContent=describe(current.reason);desc.append(strong,small);card.append(ring,desc);box.append(card);
+  box.append(heading('Company and periods'),line('SEC CIK',row.cik),line('Annual period end',row.period_end||'Unavailable'),line('Prior comparable period',row.prior_end||'Unavailable'),line('Market cap input',money(row.market_cap_usd)),line('Market cap date',row.market_cap_date||'Not supplied'));
+  box.append(heading('Financial figures'));for(const key of ['revenue','operating_income','net_income','operating_cash','capex','free_cash_flow','assets','liabilities'])box.append(line(labels[key],money(row.metrics[key])));
+  for(const key of ['quality','growth','value']){box.append(heading(key[0].toUpperCase()+key.slice(1)+' / '+describe(row.screens[key].reason)));for(const [name,val] of Object.entries(row.screens[key].signals)){const format=name.includes('growth')||name.includes('margin')||name.includes('yield')||name.includes('to_assets')?percent:name==='free_cash_flow'?money:val==null?()=> '—':v=>Number(v).toFixed(2);box.append(line(labels[name]||name,format(val)))}}
+  box.append(heading('Filing evidence'));const evidence=Object.entries(row.evidence);if(!evidence.length)box.append(line('Status','No eligible annual US GAAP facts'));for(const [key,item] of evidence)box.append(line(labels[key]||key,item.tag+' · '+item.filed+' · '+item.accession,'evidence'));
+  const notice=document.createElement('div');notice.className='drawer-notice';notice.textContent='Check original filings before making a decision. SEC facts are eligible the next calendar day after filing; the listing universe is current, not historical.';box.append(notice);$('overlay').classList.add('open');$('overlay').setAttribute('aria-hidden','false');$('close').focus()
+}
+function render(){const q=$('search').value.trim().toLowerCase(),group=$('industry').value,coverage=$('coverage').value,sort=$('sort').value;let filtered=report.rows.filter(r=>(r.ticker+' '+r.name).toLowerCase().includes(q)&&(group==='all'||r.sic.startsWith(group))&&(coverage==='all'||(coverage==='screened')===(r.screens[strategy].score!==null)));
+  filtered.sort((a,b)=>{if(sort==='ticker')return a.ticker.localeCompare(b.ticker);if(sort==='revenue')return(b.metrics.revenue??-Infinity)-(a.metrics.revenue??-Infinity)||a.ticker.localeCompare(b.ticker);if(sort==='fcf')return(b.metrics.free_cash_flow??-Infinity)-(a.metrics.free_cash_flow??-Infinity)||a.ticker.localeCompare(b.ticker);return(b.screens[strategy].score??-1)-(a.screens[strategy].score??-1)||a.ticker.localeCompare(b.ticker)});
+  const totalPages=Math.max(1,Math.ceil(filtered.length/pageSize));page=Math.min(page,totalPages-1);const start=page*pageSize,visible=filtered.slice(start,start+pageSize),body=$('rows');body.replaceChildren();$('screen-title').textContent=strategy[0].toUpperCase()+strategy.slice(1)+' screen';$('score-head').textContent=strategy[0].toUpperCase()+strategy.slice(1);$('screen-subtitle').textContent='Companies with enough annual SEC facts, ordered by '+(sort==='score'?'score':sort==='ticker'?'ticker':sort==='revenue'?'revenue':'free cash flow')+'.';$('match-count').textContent=fmt(filtered.length)+' matches';$('empty').hidden=filtered.length!==0;
+  for(const row of visible){const tr=document.createElement('tr'),company=document.createElement('td'),wrap=document.createElement('div'),icon=document.createElement('span'),info=document.createElement('div'),button=document.createElement('button'),name=document.createElement('small');wrap.className='company';icon.className='symbol';icon.textContent=row.ticker[0]||'•';button.textContent=row.ticker;button.type='button';button.onclick=()=>openRow(row);name.textContent=row.name;info.append(button,name);wrap.append(icon,info);company.append(wrap);tr.append(company);
+    for(const val of [row.exchange,row.sic||'—',money(row.metrics.revenue),money(row.metrics.free_cash_flow)]){const td=document.createElement('td');td.textContent=val;if(val===money(row.metrics.revenue)||val===money(row.metrics.free_cash_flow))td.className='numeric';tr.append(td)}
+    const td=document.createElement('td');td.className='numeric';if(row.screens[strategy].score!==null){const wrapper=document.createElement('div'),track=document.createElement('span'),fill=document.createElement('i'),value=document.createElement('strong');wrapper.className='score-cell';track.className='mini-track';fill.style.setProperty('--progress',row.screens[strategy].score+'%');track.append(fill);value.textContent=row.screens[strategy].score.toFixed(0);wrapper.append(track,value);td.append(wrapper)}else{td.className+=' pending';td.textContent='—'}tr.append(td);
+    const status=document.createElement('td'),mark=document.createElement('span');mark.className='status'+(row.screens[strategy].score!==null?' ok':'');mark.textContent=describe(row.screens[strategy].reason);status.append(mark);tr.append(status);body.append(tr)}
+  $('page-summary').textContent=filtered.length?'Showing '+fmt(start+1)+'–'+fmt(start+visible.length)+' of '+fmt(filtered.length):'Showing 0 companies';$('page-number').textContent=(page+1)+' / '+totalPages;$('previous').disabled=page===0;$('next').disabled=page>=totalPages-1
+}
+for(const btn of document.querySelectorAll('[data-strategy]'))btn.addEventListener('click',()=>{strategy=btn.dataset.strategy;page=0;for(const item of document.querySelectorAll('[data-strategy]')){const active=item===btn;item.classList.toggle('active',active);item.setAttribute('aria-pressed',String(active))}render()});
+for(const id of ['search','industry','coverage','sort'])$(id).addEventListener(id==='search'?'input':'change',()=>{page=0;render()});
+$('previous').onclick=()=>{if(page>0){page--;render()}};$('next').onclick=()=>{page++;render()};
+function close(){const overlay=$('overlay');overlay.classList.remove('open');overlay.setAttribute('aria-hidden','true')}
+$('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))close()};document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});render();
+</script>
+</body>
+</html>
