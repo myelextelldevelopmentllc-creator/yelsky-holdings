@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from research.cli import export_snapshot, main
+from research.batch import ingest_batch
 from research.database import connect, import_companyfacts, import_submissions, import_tickers
 from research.sec import SECClient, cik10
 
@@ -120,3 +121,35 @@ class PipelineTests(unittest.TestCase):
 
     def test_cli_offline_integration(self):
         check_cli_offline_integration(self.path)
+
+    def test_batch_discovers_without_manual_ciks_and_filters_sic(self):
+        class FixtureClient:
+            def __init__(self):
+                self.calls = []
+
+            def submissions(self, cik, *, offline=False):
+                self.calls.append(("submissions", cik))
+                item = dict(SUBMISSIONS)
+                item["cik"] = cik
+                item["sic"] = "3571" if cik == "0000320193" else "6021"
+                item["filings"] = {"recent": {}}
+                return item, meta(item, f"https://data.sec.gov/submissions/CIK{cik}.json")
+
+            def companyfacts(self, cik, *, offline=False):
+                self.calls.append(("facts", cik))
+                return FACTS, meta(FACTS)
+
+        with connect(self.path / "batch.db") as db:
+            import_tickers(db, TICKERS, meta(TICKERS))
+            client = FixtureClient()
+            result = ingest_batch(db, client, limit=2, sic_prefix="357", facts=True)
+            self.assertEqual(result["candidates"], 2)
+            self.assertEqual(result["submissions_imported"], 2)
+            self.assertEqual(result["sic_matches"], 1)
+            self.assertEqual(result["facts_imported"], 1)
+            self.assertEqual(result["failures"], [])
+            self.assertEqual(len(client.calls), 3)
+            again = ingest_batch(db, client, limit=2, sic_prefix="357", facts=True, skip_existing=True)
+            self.assertEqual(again["skipped_existing"], 0)  # empty filing fixtures are not proof of an import
+            with self.assertRaises(ValueError):
+                ingest_batch(db, client, limit=1001)
