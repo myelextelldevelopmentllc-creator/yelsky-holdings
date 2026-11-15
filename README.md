@@ -14,6 +14,7 @@ python -m pip install -e .
 export SEC_CONTACT='Your Name your-real-email@domain.com'
 python -m research.cli sync-tickers
 python -m research.cli ingest 320193
+python -m research.cli batch-ingest --limit 25 --facts --skip-existing
 python -m research.cli status
 python -m research.cli export --out data/exports/sec_ticker_observations.csv
 python -m unittest discover -s tests -v
@@ -23,7 +24,17 @@ Use `--db` and `--cache` before the subcommand to change the default data paths.
 `--offline` replays cached responses. `ingest --no-facts` skips companyfacts when
 the issuer does not have XBRL facts. A cache response is reused for 24 hours.
 Only import CIKs you choose; the program does not request thousands of companies
-by default. A real contact email in the SEC User-Agent is required for network
+by default. `batch-ingest` automatically selects CIKs from the latest SEC ticker
+snapshot in CIK order. `--limit` bounds the number *examined*, not the number
+passing `--sic-prefix`. For example, `--sic-prefix 35` imports companyfacts
+only for issuers whose SEC SIC begins with 35; it still retrieves submissions
+for previously unknown candidates. Omit `--facts` to collect issuer metadata
+and recent filings first. Use `--skip-existing` to resume without refetching
+issuers with previously imported filings and SIC. Batch runs stop at 1000 CIKs
+by design. The SEC recommends nightly bulk archives for an all-issuer rebuild;
+this small-batch command is for incremental development, not an efficient
+8,000-issuer initial load. SIC is a rough industry code, not a complete sector
+taxonomy. A real contact email in the SEC User-Agent is required for network
 requests. The 0.2 second minimum interval is deliberately below the SEC's
 10 requests per second ceiling. HTTP 429 and temporary server errors are retried.
 
