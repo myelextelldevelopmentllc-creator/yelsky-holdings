@@ -79,9 +79,14 @@
         "fcf_margin": 0.10,
         "cash_conversion": 0.10
       }
+    },
+    "event_driven": {
+      "description": "SEC catalyst-filing monitor ranked by filing recency; manual event review required, not a probability or return score.",
+      "scope": "all",
+      "min_weight_coverage": 1.0,
+      "weights": {
+        "event_recency": 1.0
+      }
     }
-  },
-  "unavailable_strategies": {
-    "event_driven": "Needs a sourced, dated catalyst dataset and event-specific probabilities; no such data source is integrated."
   }
 }

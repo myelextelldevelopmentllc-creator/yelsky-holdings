@@ -80,7 +80,7 @@ def parser() -> argparse.ArgumentParser:
     price.add_argument("--ticker", help="Required when CSV lacks Ticker column")
     price.add_argument("--exchange", help="Disambiguate duplicate ticker listings")
     sub.add_parser("price-status", help="Show stored price coverage and adjustment policies")
-    model = sub.add_parser("build-model", help="Generate editable SEC-sourced Excel DCF for a ticker")
+    model = sub.add_parser("build-model", help="Generate an editable SEC-sourced valuation workbook for a ticker")
     model.add_argument("ticker")
     model.add_argument("--as-of", default=date.today().isoformat())
     model.add_argument("--exchange", help="Disambiguate listings")

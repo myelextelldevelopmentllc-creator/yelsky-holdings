@@ -1,6 +1,6 @@
 # YELSKY HOLDINGS
 
-Local research workbench: discover listed common-share candidates, ingest SEC filings and annual XBRL facts, save configurable quality/growth/value percentile runs, inspect a standalone dashboard, test a historical price CSV, and generate an editable Excel DCF for an operating company. Core screening uses Python 3.11+, SQLite and the standard library. Excel generation requires the optional `openpyxl` package. No paid API key is required for the SEC workflow.
+Local equity-research workbench: discover listed common-share candidates, ingest SEC filings and annual XBRL facts, save configurable percentile screens, inspect a standalone dashboard, test a historical price CSV, and generate editable Excel operating or sector valuation scenarios. Core screening uses Python 3.11+, SQLite and the standard library. Excel generation requires the optional `openpyxl` package. No paid API key is required for the SEC workflow.
 
 ## Quick start in GitHub Codespaces
 
@@ -22,12 +22,12 @@ python3 -m research.cli build-model AAPL --as-of "$AS_OF" --out data/exports/mod
 Download `data/exports/research.html` from the Codespaces explorer and open it in a browser. Alternatively, run `python3 -m http.server 8000` in Codespaces and open the forwarded port at `/data/exports/research.html`. Its companion `data/exports/research.csv` holds the screen results. No server is needed for a downloaded file, and there is no manual company selection.
 
 The dashboard opens on the quality screen with only covered companies shown.
-Switch between quality, growth, and value; filter by SIC group or coverage;
+Switch between configured strategies; filter by SIC group or coverage;
 search by name or ticker; and page through the results. Selecting a company
 opens its metrics, screen status, and SEC filing evidence. Download CSV exports
 the full report, including candidates that still need data.
 
-The strategy weights are in `config/screens.json`; each configured metric is a peer percentile, and incomplete coverage is shown rather than assigned a zero. Available saved screens include quality, growth, value, GARP, deep value, turnaround, and a quantitative composite. The dashboard renders configured strategies from saved runs. Event-driven is explicitly unavailable until a sourced, dated catalyst dataset is integrated; financial statements alone cannot establish event probabilities. `run-screens` saves the source snapshot, factor values, cohort, score, rank and exclusions. Inspect the strategy-specific CSVs for every candidate and factor component. Company search now offers a source-linked DCF and an EV/EBITDA exit-multiple scenario. The EV/EBITDA multiple is an editable analyst input, not a market-derived comparable; missing depreciation/amortization leaves its default EBITDA margin unavailable. Bank, insurer, REIT, biotech, cyclical, and distressed model methods remain future work. Full usage and the path to scheduled hosting are in [Operations](docs/operations.md).
+The strategy weights are in `config/screens.json`; each configured metric is a peer percentile, and incomplete coverage is shown rather than assigned a zero. Available saved screens include quality, growth, value, GARP, deep value, turnaround, a quantitative composite, and a filing-based event monitor. The event monitor ranks recent SEC catalyst-related filing recency; it does not classify the event's merits or estimate event probabilities, so inspect the filings manually. `run-screens` saves the source snapshot, factor values, cohort, score, rank and exclusions. Inspect the strategy-specific CSVs for every candidate and factor component. Company search now offers a source-linked operating-company DCF and an EV/EBITDA exit-multiple scenario; sector models include bank/insurer residual income, a REIT FFO proxy, biotech cash runway plus analyst-entered rNPV, and a utility dividend-discount scenario. These are first-pass, source-limited models, not institutional-grade valuation coverage; review each model's warnings. Full usage and the path to scheduled hosting are in [Operations](docs/operations.md).
 
 Run `ingest-candidates --limit 25 --offset 25`, then `--offset 50`, and so on to process more. You can raise the limit to 100 (maximum 1000). The offset pages through unique CIKs in the latest classified universe, not the whole SEC ticker map. Re-run a page to retry failures. Inspect the command's `failures` array: a batch can partially succeed. Record the listing snapshot ID because offsets may shift after a new universe build. The tool does not fetch all 4,000+ candidates in one command by default.
 
@@ -59,7 +59,7 @@ The value screen needs an as-of market cap from within 30 calendar days, free ca
 
 - **Quality** default: estimated ROIC (30%), FCF consistency (25%), operating margin stability (20%), liabilities/assets (15%), and cash conversion (10%).
 - **Growth** default: one-year revenue growth (30%), three-year revenue CAGR (25%), operating cash growth (20%), gross margin (15%), and one-year FCF growth (10%).
-- **Value** default: FCF yield (40%), earnings yield (30%), liabilities/assets (20%), and cash/assets (10%); market cap must be supplied and dated.
+- **Value** default: FCF yield (30%), earnings yield (25%), EBITDA yield (15%), liabilities/assets (20%), and cash/assets (10%); market cap must be supplied and dated.
 
 Saved scores are bounded 0–100 peer percentile rankings. Observed weights are renormalized if the configured minimum coverage is met; otherwise the candidate has an exclusion reason. They are research priorities, not predictions or a combined buy list. Without `run-screens`, the earlier heuristic screen remains as a labeled fallback. The dashboard supports ticker/name search, SIC group and coverage filters, and company details with factor percentiles, tags, filing dates and accessions. Banks, insurers, REITs, pre-revenue biotech and utilities need separate models and stay outside generic runs.
 
@@ -69,7 +69,7 @@ Saved scores are bounded 0–100 peer percentile rankings. Observed weights are 
 
 `ingest-candidates` imports recent SEC submissions and XBRL companyfacts, skipping CIKs with already loaded filings and facts. The SQLite database and raw cache are under `data/` and excluded from Git. Use `--db` and `--cache` **before** a subcommand to select paths; `--offline` replays cached SEC responses. A real contact email is required for SEC requests; the client enforces a 0.2 second minimum interval and retries temporary server failures. For an all-issuer rebuild, prefer SEC bulk data rather than thousands of individual API calls.
 
-`bulk-ingest` accepts the SEC nightly `submissions.zip` and `companyfacts.zip` files for the full candidate universe. It imports a selective seven-year set of annual standard tags to limit disk use, records ZIP fingerprints and individual source hashes, and reports CIKs without XBRL. See [Operations](docs/operations.md) for the official URLs and commands. Its nightly data is a snapshot, not a streaming feed.
+`bulk-ingest` accepts the SEC nightly `submissions.zip` and `companyfacts.zip` files for the full candidate universe. It imports a selective seven-year set of annual standard tags plus recent selected catalyst filings, records ZIP fingerprints and individual source hashes, and reports CIKs without XBRL. See [Operations](docs/operations.md) for the official URLs and commands. Its nightly data is a snapshot, not a streaming feed.
 
 Annual metric extraction uses `us-gaap` USD facts in 10-K and 10-K/A, periods of 330–380 days, and a prior period 330–400 days earlier. It selects preferred standard tags and the latest observation filed before the decision cutoff. Filing information becomes eligible the **next calendar day**. Open original filings to verify fiscal changes, restatements, industry exceptions and accounting comparability. The SEC submissions endpoint only includes recent filings in its main response; older submission archive files are not fetched by this V1.
 

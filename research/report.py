@@ -51,8 +51,9 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     rows = db.execute(query, params).fetchall()
     # Prefer the latest reproducible percentile run for each lens at this exact
     # cutoff and listing snapshot. Old V1 heuristics remain visible if no run exists.
-    from .screening import classify_business
+    from .screening import classify_business, recent_event_filings
     from .model import _assumptions
+    from .sector_models import model_spec
     saved = {}
     screen_configs = {}
     run_ids = {}
@@ -84,6 +85,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             cache[cik] = annual_metrics(db, cik, as_of)
         metrics = cache[cik]
         cap, cap_date = prices.get(listing["ticker"], (None, None))
+        event_evidence = recent_event_filings(db, cik, as_of)
         screens = evaluate(metrics, cap, cap_date, as_of, listing["sic"] or "")
         for name in saved:
             screens.setdefault(name, {"score": None, "reason": "screen_not_run", "signals": {}})
@@ -99,17 +101,22 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         category = classify_business(listing["sic"] or "", listing["security_name"], metrics["values"].get("revenue"))
         model = {"reason": "Recent annual revenue, operating income and free cash flow are required"}
         values = metrics["values"]
-        if category != "operating":
-            model = {"reason": "This business category needs a specialized valuation model"}
-        elif (metrics["period_end"] and 0 <= (date.fromisoformat(as_of) - date.fromisoformat(metrics["period_end"])).days <= 540
-              and all(values.get(k) is not None for k in ("revenue", "operating_income", "free_cash_flow")) and values["revenue"] > 0):
+        fresh_financials = (metrics["period_end"] and
+                            0 <= (date.fromisoformat(as_of) - date.fromisoformat(metrics["period_end"])).days <= 540)
+        if not fresh_financials:
+            model = {"reason": "Recent annual SEC facts are required for a model"}
+        elif category != "operating":
+            model = model_spec(category, values, metrics["prior"])
+        elif (all(values.get(k) is not None for k in ("revenue", "operating_income", "free_cash_flow"))
+              and values["revenue"] > 0):
             defaults, warnings = _assumptions(values, None)
-            model = {"defaults": defaults, "warnings": warnings}
+            model = {"model_type": "operating_dcf", "defaults": defaults, "warnings": warnings}
         results.append({"category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
                         "metrics": metrics["values"], "missing": metrics["missing"],
-                        "evidence": metrics["evidence"], "market_cap_usd": cap,
+                        "evidence": metrics["evidence"], "event_evidence": event_evidence,
+                        "market_cap_usd": cap,
                         "market_cap_date": cap_date, "screens": screens})
     output.parent.mkdir(parents=True, exist_ok=True)
     strategy_names = list(dict.fromkeys([*screen_configs, *unavailable_strategies]))

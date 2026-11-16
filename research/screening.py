@@ -7,7 +7,7 @@ import math
 import statistics
 import uuid
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from .database import sync_securities, utcnow
@@ -23,7 +23,25 @@ FACTORS = {
     "capex_intensity": "lower", "asset_turnover": "higher", "cash_to_assets": "higher",
     "earnings_yield": "higher", "fcf_yield": "higher",
     "ebitda_yield": "higher",
+    "event_recency": "higher",
 }
+EVENT_FORMS = {
+    "8-K", "8-K/A", "SC 13D", "SC 13D/A", "S-4", "S-4/A",
+    "DEFM14A", "DEFM14A/A", "13E-3", "13E-3/A", "425",
+}
+
+
+def recent_event_filings(db, cik: str, as_of: str, window_days: int = 90) -> list[dict]:
+    cutoff = date.fromisoformat(as_of) - timedelta(days=1)
+    earliest = cutoff - timedelta(days=window_days - 1)
+    placeholders = ",".join("?" for _ in EVENT_FORMS)
+    rows = db.execute(
+        "SELECT form,filing_date,accession,primary_document FROM filings "
+        f"WHERE cik=? AND form IN ({placeholders}) AND filing_date BETWEEN ? AND ? "
+        "ORDER BY filing_date DESC,accession DESC LIMIT 10",
+        [cik, *sorted(EVENT_FORMS), earliest.isoformat(), cutoff.isoformat()],
+    ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def _div(a, b, positive=True):
@@ -134,7 +152,9 @@ def load_config(path: Path) -> dict:
     for name, spec in config["strategies"].items():
         weights = spec.get("weights") if isinstance(spec, dict) else None
         coverage = spec.get("min_weight_coverage") if isinstance(spec, dict) else None
+        scope = spec.get("scope", "operating") if isinstance(spec, dict) else None
         if (not isinstance(name, str) or not name or not isinstance(weights, dict) or not weights
+                or not isinstance(scope, str) or scope not in {"operating", "all"}
                 or not isinstance(spec.get("description", ""), str)
                 or any(k not in FACTORS or not isinstance(v, (int, float)) or isinstance(v, bool)
                        or not math.isfinite(v) or v <= 0 for k, v in weights.items())
@@ -175,12 +195,13 @@ def run_screens(db, config_path: Path, as_of: str, output: Path,
     ticker_counts = defaultdict(int)
     for listing in listings:
         ticker_counts[listing["ticker"]] += 1
-    metric_cache = {}
+    metric_cache, event_cache = {}, {}
     candidates = []
     for row in listings:
         cik = row["cik"]
         if cik not in metric_cache:
             metric_cache[cik] = annual_metrics(db, cik, as_of)
+            event_cache[cik] = recent_event_filings(db, cik, as_of)
         metric = metric_cache[cik]
         cap, cap_date = (prices.get(row["ticker"], (None, None))
                          if ticker_counts[row["ticker"]] == 1 else (None, None))
@@ -190,22 +211,30 @@ def run_screens(db, config_path: Path, as_of: str, output: Path,
                            "cik": cik, "sic": row["sic"] or "", "period_end": metric["period_end"],
                            "category": classify_business(row["sic"] or "", row["security_name"],
                                                          metric["values"].get("revenue")),
+                           "event_evidence": event_cache[cik],
                            "factors": calculate_factors(metric, cap)})
     output.parent.mkdir(parents=True, exist_ok=True)
     summaries = []
     for name in selected:
         spec = config["strategies"][name]
         weights = spec["weights"]
-        eligible = [row for row in candidates if row["category"] == "operating" and row["sic"]
-                    and row["period_end"] and
-                    0 <= (date.fromisoformat(as_of) - date.fromisoformat(row["period_end"])).days <= 540]
+        all_categories = spec.get("scope", "operating") == "all"
+        if all_categories:
+            eligible = [row for row in candidates if row["event_evidence"]]
+        else:
+            eligible = [row for row in candidates if row["category"] == "operating" and row["sic"]
+                        and row["period_end"] and
+                        0 <= (date.fromisoformat(as_of) - date.fromisoformat(row["period_end"])).days <= 540]
         by_group = defaultdict(list)
         for row in eligible:
             by_group[row["sic"][:2]].append(row)
         result_rows = []
         for row in candidates:
             reason = None
-            if row["category"] != "operating":
+            if all_categories:
+                if not row["event_evidence"]:
+                    reason = "no_recent_catalyst_filing"
+            elif row["category"] != "operating":
                 reason = row["category"]
             elif not row["period_end"]:
                 reason = "annual_facts_missing"
@@ -214,23 +243,37 @@ def run_screens(db, config_path: Path, as_of: str, output: Path,
             cohort = by_group[row["sic"][:2]]
             cohort_name = "sic_" + row["sic"][:2]
             if len(cohort) < config["min_peers"]:
-                cohort, cohort_name = eligible, "all_operating"
+                cohort, cohort_name = eligible, "all_issuers" if all_categories else "all_operating"
             components = {}
+            factors = dict(row["factors"])
+            if all_categories and row["event_evidence"]:
+                latest = date.fromisoformat(row["event_evidence"][0]["filing_date"])
+                age = (date.fromisoformat(as_of) - latest).days
+                factors["event_recency"] = max(0.0, (90 - age) / 90)
             for factor, weight in weights.items():
-                if factor not in row["factors"]:
+                if factor not in factors:
                     continue
-                peers = [peer["factors"][factor] for peer in cohort if factor in peer["factors"]]
+                peer_factors = []
+                for peer in cohort:
+                    peer_value = peer["factors"].get(factor)
+                    if factor == "event_recency" and peer["event_evidence"]:
+                        latest = date.fromisoformat(peer["event_evidence"][0]["filing_date"])
+                        peer_age = (date.fromisoformat(as_of) - latest).days
+                        peer_value = max(0.0, (90 - peer_age) / 90)
+                    if peer_value is not None:
+                        peer_factors.append(peer_value)
+                peers = peer_factors
                 if len(peers) < config["min_peers"]:
                     continue
-                components[factor] = {"value": row["factors"][factor], "percentile":
-                                      _percentile(row["factors"][factor], peers, FACTORS[factor]),
+                components[factor] = {"value": factors[factor], "percentile":
+                                      _percentile(factors[factor], peers, FACTORS[factor]),
                                       "weight": weight, "peers": len(peers)}
             covered = sum(item["weight"] for item in components.values())
             if not reason and covered + 1e-8 < spec["min_weight_coverage"]:
                 reason = "insufficient_factor_coverage"
             score = (round(sum(item["weight"] * item["percentile"] for item in components.values()) /
                            covered, 2) if not reason else None)
-            result_rows.append(dict(row, score=score, reason=reason,
+            result_rows.append(dict(row, factors=factors, score=score, reason=reason,
                                     cohort=cohort_name, components=components, available_weight=round(covered, 4)))
         ranked = sorted((r for r in result_rows if r["score"] is not None),
                         key=lambda r: (-r["score"], r["ticker"], r["security_id"]))
@@ -242,12 +285,14 @@ def run_screens(db, config_path: Path, as_of: str, output: Path,
                         json.dumps({"strategy": spec, "unavailable_strategies":
                                     config.get("unavailable_strategies", {}),
                                     "min_peers": config["min_peers"],
-                                    "factor_version": "annual-us-gaap-v1",
+                                    "factor_version": "annual-us-gaap-v2-filing-recency-v1",
                                     "missing_policy": "renormalize_observed_weights_after_coverage"},
                                    sort_keys=True),
                         utcnow(), len(result_rows), len(ranked)))
             db.executemany("INSERT INTO factor_values VALUES(?,?,?,?,?)",
-                           [(run_id, r["security_id"], factor, value, r["period_end"])
+                           [(run_id, r["security_id"], factor, value,
+                             r["event_evidence"][0]["filing_date"]
+                             if factor == "event_recency" and r["event_evidence"] else r["period_end"])
                             for r in result_rows for factor, value in r["factors"].items()])
             db.executemany("INSERT INTO screen_results VALUES(?,?,?,?,?,?,?)",
                            [(run_id, r["security_id"], r["score"], ranks.get(r["security_id"]),

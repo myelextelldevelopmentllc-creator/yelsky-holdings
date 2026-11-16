@@ -15,6 +15,44 @@ function scenarioDCF(revenue,a){
   return {forecast,terminal,enterprise,equity,perShare:a.shares>0?equity/a.shares:null,
     exitEbitda,exitEnterprise,exitEquity,exitPerShare:exitEquity!==null&&a.shares>0?exitEquity/a.shares:null};
 }
+function sectorScenario(type,facts,a){
+  const bounds={
+    residual_income:{roe:[-2,2],cost_of_equity:[.01,1],terminal_growth:[-.05,.1],retention_rate:[0,1],years:[1,15],shares:[0,1e15]},
+    ffo_multiple:{ffo_growth:[-.5,1],exit_ffo_multiple:[0,100],discount_rate:[.01,1],years:[1,15],shares:[0,1e15]},
+    rnpv_runway:{annual_cash_burn:[0,1e15],pipeline_rnpv:[0,1e15],cash:[0,1e15],debt:[0,1e15],shares:[0,1e15]},
+    dividend_discount:{dividend_per_share:[0,1e9],dividend_growth:[-.5,1],cost_of_equity:[.01,1],terminal_growth:[-.5,.99],years:[1,15],shares:[0,1e15]}
+  }[type];
+  if(!bounds||Object.keys(a).length!==Object.keys(bounds).length)throw Error('Model assumptions are invalid.');
+  for(const [key,[lo,hi]] of Object.entries(bounds))if(!Number.isFinite(a[key])||a[key]<lo||a[key]>hi||(key==='years'&&!Number.isInteger(a[key])))throw Error('Invalid '+key.replaceAll('_',' ')+'.');
+  if(type==='residual_income'){
+    if(!(facts.equity>0))throw Error('Positive reported equity is required.');
+    if(a.cost_of_equity<=a.terminal_growth)throw Error('Cost of equity must exceed terminal growth.');
+    let book=facts.equity,pv=0;const forecast=[];
+    for(let year=1;year<=a.years;year++){const ri=(a.roe-a.cost_of_equity)*book,discounted=ri/(1+a.cost_of_equity)**year;forecast.push({year,beginning_book:book,residual_income:ri,present_value:discounted});pv+=discounted;book*=1+a.roe*a.retention_rate;}
+    const last=forecast.at(-1).residual_income,terminal=last*(1+a.terminal_growth)/(a.cost_of_equity-a.terminal_growth);
+    const equityValue=facts.equity+pv+terminal/(1+a.cost_of_equity)**a.years;
+    return {forecast,equity_value:equityValue,per_share:a.shares>0?equityValue/a.shares:null};
+  }
+  if(type==='ffo_multiple'){
+    const ffo=facts.net_income+facts.depreciation_amortization;
+    if(!Number.isFinite(ffo)||ffo<=0)throw Error('Positive net-income-plus-D&A FFO proxy is required.');
+    const projected=ffo*(1+a.ffo_growth)**a.years,equityValue=projected*a.exit_ffo_multiple/(1+a.discount_rate)**a.years;
+    return {base_ffo:ffo,projected_ffo:projected,equity_value:equityValue,per_share:a.shares>0?equityValue/a.shares:null};
+  }
+  if(type==='rnpv_runway'){
+    const runway=a.annual_cash_burn>0?a.cash/a.annual_cash_burn:null,netCash=a.cash-a.debt,equityValue=netCash+a.pipeline_rnpv;
+    return {cash_runway_years:runway,net_cash:netCash,equity_value:equityValue,per_share:a.shares>0?equityValue/a.shares:null};
+  }
+  if(type==='dividend_discount'){
+    if(a.cost_of_equity<=a.terminal_growth)throw Error('Cost of equity must exceed terminal growth.');
+    if(a.dividend_per_share<=0)return {forecast:[],per_share:null,equity_value:null};
+    const forecast=[];let payment=a.dividend_per_share,pv=0;
+    for(let year=1;year<=a.years;year++){payment*=1+a.dividend_growth;const discounted=payment/(1+a.cost_of_equity)**year;forecast.push({year,dividend_per_share:payment,present_value:discounted});pv+=discounted;}
+    const terminal=payment*(1+a.terminal_growth)/(a.cost_of_equity-a.terminal_growth),perShare=pv+terminal/(1+a.cost_of_equity)**a.years;
+    return {forecast,per_share:perShare,equity_value:a.shares>0?perShare*a.shares:null};
+  }
+  throw Error('This valuation model is not available.');
+}
 function weightedScenario(screen,weights,minimum){
   // Keep the saved run's eligibility and peer population fixed.
   if(screen.score===null)return null;
@@ -30,6 +68,16 @@ function appendModel(box,row){
   const panel=document.createElement('section');panel.className='workbench';box.append(panel);
   const link=document.createElement('a');link.href='https://www.sec.gov/edgar/browse/?CIK='+encodeURIComponent(row.cik);link.target='_blank';link.rel='noopener noreferrer';link.textContent='Verify SEC filings ↗';panel.append(link);
   if(!row.model?.defaults){panel.append(line('Model unavailable',row.model?.reason||'Rebuild this report to include model inputs.'));return;}
+  if(row.model.model_type&&row.model.model_type!=='operating_dcf'){
+    const note=document.createElement('p');note.textContent=row.model.warnings.join(' ');panel.append(note);
+    const form=document.createElement('form'),grid=document.createElement('div');grid.className='workbench-grid';form.append(grid);panel.append(form);const inputs={};
+    for(const [key,value] of Object.entries(row.model.defaults)){const label=document.createElement('label'),input=document.createElement('input');label.textContent=key.replaceAll('_',' ');input.type='number';input.step=key==='years'?'1':'any';input.required=true;input.value=value;label.append(input);grid.append(label);inputs[key]=input;}
+    const result=document.createElement('div');result.setAttribute('aria-live','polite');panel.append(result);let current=null;
+    function calculateModel(){try{if(Object.values(inputs).some(i=>i.value.trim()===''))throw Error('Complete all assumptions.');const a=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,Number(i.value)]));current={a,...sectorScenario(row.model.model_type,row.metrics,a)};result.replaceChildren(...Object.entries(current).filter(([k])=>k!=='a'&&k!=='forecast').map(([k,v])=>line(k.replaceAll('_',' '),typeof v==='number'?(k.endsWith('years')?v.toFixed(1)+' years':money(v)):v===null?'Not available':String(v))));}catch(e){current=null;result.textContent=e.message;}}
+    form.addEventListener('input',calculateModel);form.onsubmit=e=>e.preventDefault();calculateModel();
+    panel.append(action('Download model CSV',()=>{calculateModel();if(!current)return;const lines=[['Sector model',row.ticker],['Model type',row.model.model_type],['Decision cutoff',report.as_of],...Object.entries(current.a),...Object.entries(current).filter(([k])=>k!=='a').map(([k,v])=>[k,JSON.stringify(v)]),['Source','https://www.sec.gov/edgar/browse/?CIK='+row.cik]];const csv=lines.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');saveDownload(csv,row.ticker+'-'+row.model.model_type+'.csv','text/csv');}));
+    return;
+  }
   const note=document.createElement('p');note.textContent='Editable operating-company DCF and EV/EBITDA exit-multiple scenarios based on annual SEC facts through '+report.as_of+'. The exit multiple is an analyst input, not a sourced peer multiple. Cash flow conversion is an approximation of FCFF. Assumptions are scenarios, not company guidance. '+row.model.warnings.join(' ');panel.append(note);
   const form=document.createElement('form'),grid=document.createElement('div');grid.className='workbench-grid';form.append(grid);panel.append(form);const inputs={};
   for(const [key,value] of Object.entries(row.model.defaults)){const label=document.createElement('label'),input=document.createElement('input');label.textContent=key.replaceAll('_',' ')+(key==='shares'?' (0 = unknown)':'');input.type='number';input.step=key==='years'?'1':'any';input.required=true;input.value=value;label.append(input);grid.append(label);inputs[key]=input;}

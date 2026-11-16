@@ -10,6 +10,7 @@ from research.database import connect, import_companyfacts, import_submissions, 
 from research.listings import build_universe
 from research.metrics import annual_metrics
 from research.report import build_report
+from research.screening import run_screens
 from research.strategies import evaluate
 
 from test_pipeline import TICKERS, SUBMISSIONS, meta
@@ -120,6 +121,7 @@ class ResearchTests(unittest.TestCase):
         payload = json.loads(html.split("const report=", 1)[1].split(";\nconst $", 1)[0])
         apple = next(row for row in payload["rows"] if row["ticker"] == "AAPL")
         self.assertEqual(apple["category"], "operating")
+        self.assertEqual(apple["model"]["model_type"], "operating_dcf")
         self.assertIn("defaults", apple["model"])
         self.assertEqual(apple["model"]["defaults"]["shares"], 0)
         self.assertIn("Download model CSV", html)
@@ -128,6 +130,28 @@ class ResearchTests(unittest.TestCase):
         build_report(self.db, out, "2029-01-01")
         payload = json.loads(out.read_text().split("const report=", 1)[1].split(";\nconst $", 1)[0])
         self.assertTrue(all("defaults" not in row["model"] for row in payload["rows"]))
+
+    def test_event_factor_uses_filing_date(self):
+        submissions = dict(SUBMISSIONS)
+        submissions.update({
+            "cik": 320193, "name": "Apple Inc.", "sic": "3571",
+            "tickers": ["AAPL"], "exchanges": ["NASDAQ"],
+            "filings": {"recent": {
+                "accessionNumber": ["event-accession"],
+                "form": ["8-K"], "filingDate": ["2026-11-10"],
+                "reportDate": [""], "acceptanceDateTime": [""],
+                "primaryDocument": ["event.htm"],
+            }},
+        })
+        import_submissions(self.db, submissions, meta(submissions))
+        config = Path(__file__).parent.parent / "config" / "screens.json"
+        run_screens(self.db, config, "2026-11-15", self.path / "events.csv",
+                    strategy="event_driven")
+        factor = self.db.execute(
+            "SELECT f.period_end FROM factor_values f JOIN securities s USING(security_id) "
+            "WHERE f.factor='event_recency' AND s.ticker='AAPL'"
+        ).fetchone()
+        self.assertEqual(factor["period_end"], "2026-11-10")
 
     def test_cli_report_and_bad_prices(self):
         out = self.path / "cli.html"

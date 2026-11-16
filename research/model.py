@@ -1,4 +1,4 @@
-"""Source-linked, editable operating-company DCF workbook generated from SEC facts."""
+"""Source-linked, editable company valuation workbooks generated from SEC facts."""
 from __future__ import annotations
 
 import json
@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .metrics import annual_metrics
 from .screening import classify_business
+from .sector_models import build_workbook as build_sector_workbook
 
 RANGES = {
     "revenue_growth": (-0.3, 0.5), "operating_margin": (-1, 1),
@@ -96,12 +97,13 @@ def build_model(db, ticker: str, as_of: str, output: Path,
     metrics = annual_metrics(db, listing["cik"], as_of)
     category = classify_business(listing["sic"] or "", listing["security_name"],
                                  metrics["values"].get("revenue"))
-    if category != "operating":
-        raise ValueError(f"{category} needs a specialized model; generic DCF was not generated")
     values = dict(metrics["values"])
     if (metrics["period_end"] is None or
             (date.fromisoformat(as_of) - date.fromisoformat(metrics["period_end"])).days > 540):
         raise ValueError("Recent annual SEC facts are required for the model")
+    if category != "operating":
+        return build_sector_workbook(listing["ticker"], category, as_of, metrics["period_end"],
+                                     values, metrics["evidence"], output, overrides, metrics["prior"])
     if any(values.get(key) is None for key in
            ("revenue", "operating_income", "free_cash_flow")) or values["revenue"] <= 0:
         raise ValueError("Model needs SEC revenue, operating income and cash flow/capex facts")

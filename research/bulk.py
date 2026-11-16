@@ -12,7 +12,11 @@ from .metrics import TAGS
 from .sec import cik10
 
 MAX_ENTRY_BYTES = 80_000_000
-SUBMISSION_FORMS = {"10-K", "10-K/A", "10-Q", "10-Q/A", "20-F", "20-F/A"}
+SUBMISSION_FORMS = {
+    "10-K", "10-K/A", "10-Q", "10-Q/A", "20-F", "20-F/A",
+    "8-K", "8-K/A", "SC 13D", "SC 13D/A", "S-4", "S-4/A",
+    "DEFM14A", "DEFM14A/A", "13E-3", "13E-3/A", "425",
+}
 FACT_FORMS = {"10-K", "10-K/A"}
 
 

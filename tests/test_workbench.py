@@ -64,10 +64,15 @@ class WorkbenchTests(unittest.TestCase):
             facts["cik"] = int(cik)
             facts["facts"]["us-gaap"]["OperatingIncomeLoss"]["units"]["USD"][1]["val"] = 120 * margin
             import_companyfacts(self.db, facts, meta(facts))
+            source = self.db.execute("SELECT source_sha256 FROM filings WHERE cik=? LIMIT 1",
+                                     (cik,)).fetchone()[0]
             with self.db:
                 self.db.execute("INSERT INTO listing_observations VALUES(?,?,?,?,?,?,?,?,?,?)",
                                 (self.snapshot, ticker, "NASDAQ", "Example Common Stock", "N", "N",
                                  "candidate_common", "test", cik, "nasdaqlisted.txt"))
+                self.db.execute("INSERT INTO filings VALUES(?,?,?,?,?,?,?,?)",
+                                (cik, f"event-{cik}", "8-K", f"2026-11-{number + 1:02d}",
+                                 f"2026-11-{number:02d}", None, "current.htm", source))
         config = self.root / "config.json"
         config.write_text(json.dumps({
             "min_peers": 5,
@@ -76,13 +81,17 @@ class WorkbenchTests(unittest.TestCase):
                             "weights": {"operating_margin": 1}},
                 "garp": {"description": "Growth at a reasonable price", "min_weight_coverage": 1,
                          "weights": {"revenue_growth_1y": .5, "fcf_yield": .5}},
+                "event_driven": {"description": "Recent SEC catalyst filings", "scope": "all",
+                                 "min_weight_coverage": 1, "weights": {"event_recency": 1}},
             },
-            "unavailable_strategies": {"event_driven": "Needs dated catalyst data."},
         }))
         result = run_screens(self.db, config, "2026-11-15", self.root / "screens.csv")
         run = result["runs"][0]
         self.assertEqual((run["candidates"], run["scored"]), (7, 6))
-        self.assertEqual([item["strategy"] for item in result["runs"]], ["quality", "garp"])
+        self.assertEqual([item["strategy"] for item in result["runs"]],
+                         ["quality", "garp", "event_driven"])
+        event_run = result["runs"][2]
+        self.assertEqual(event_run["scored"], 5)
         self.assertEqual(self.db.execute("SELECT count(*) FROM factor_values WHERE run_id=?",
                                          (run["run_id"],)).fetchone()[0] > 6, True)
         ranked = self.db.execute("SELECT s.ticker,r.score,r.rank FROM screen_results r "
@@ -94,10 +103,11 @@ class WorkbenchTests(unittest.TestCase):
         report = build_report(self.db, output, "2026-11-15")
         self.assertEqual(report["score_method"]["quality"], "percentile")
         self.assertEqual(report["score_method"]["garp"], "percentile")
-        self.assertEqual(report["screened_counts"]["garp"], 0)
+        self.assertEqual(report["score_method"]["event_driven"], "percentile")
+        self.assertEqual(report["screened_counts"]["event_driven"], 5)
         self.assertIn(run["run_id"], output.read_text())
         self.assertIn("event_driven", output.read_text())
-        self.assertIn("dated catalyst data", output.read_text())
+        self.assertIn("event-", output.read_text())
         with (self.root / "screens_quality.csv").open() as file:
             self.assertEqual(len(list(csv.DictReader(file))), 7)
 
