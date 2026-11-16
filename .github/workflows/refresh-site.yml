@@ -33,7 +33,10 @@ jobs:
       - name: Install project and Excel support
         run: python3 -m pip install '.[modeling]'
       - name: Check project
-        run: python3 -m unittest discover -s tests -q
+        run: |
+          python3 -m unittest discover -s tests -q
+          node tests/test_workbench_js.cjs
+          node tests/test_valuation_js.cjs
       - name: Download official nightly SEC archives
         run: |
           test -n "$SEC_CONTACT" || { echo 'Set the SEC_CONTACT repository secret'; exit 1; }

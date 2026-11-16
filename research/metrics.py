@@ -16,6 +16,16 @@ TAGS = {
     "assets": ("Assets",),
     "liabilities": ("Liabilities",),
     "gross_profit": ("GrossProfit",),
+    "cost_of_revenue": ("CostOfRevenue", "CostOfGoodsAndServicesSold"),
+    "research_development": ("ResearchAndDevelopmentExpense",),
+    "selling_general_administrative": ("SellingGeneralAndAdministrativeExpense",),
+    "interest_expense": ("InterestExpenseNonOperating", "InterestExpense"),
+    "current_assets": ("AssetsCurrent",),
+    "current_liabilities": ("LiabilitiesCurrent",),
+    "property_plant_equipment": ("PropertyPlantAndEquipmentNet",),
+    "retained_earnings": ("RetainedEarningsAccumulatedDeficit",),
+    "investing_cash": ("NetCashProvidedByUsedInInvestingActivities",),
+    "financing_cash": ("NetCashProvidedByUsedInFinancingActivities",),
     "pretax_income": ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"),
     "tax_expense": ("IncomeTaxExpenseBenefit",),
     "equity": ("StockholdersEquity",),
@@ -24,7 +34,9 @@ TAGS = {
     "debt_noncurrent": ("LongTermDebtNoncurrent",),
 }
 ANNUAL = {"revenue", "operating_income", "net_income", "operating_cash", "capex",
-          "depreciation_amortization", "gross_profit", "pretax_income", "tax_expense"}
+          "depreciation_amortization", "gross_profit", "pretax_income", "tax_expense",
+          "cost_of_revenue", "research_development", "selling_general_administrative",
+          "interest_expense", "investing_cash", "financing_cash"}
 
 
 def annual_metrics(db, cik: str, as_of: str) -> dict:
@@ -91,7 +103,8 @@ def annual_metrics(db, cik: str, as_of: str) -> dict:
         item = {key: entries[end_date][1] for key, entries in values.items() if end_date in entries}
         if "operating_cash" in item and "capex" in item:
             item["free_cash_flow"] = item["operating_cash"] - item["capex"]
-        history.append({"period_end": end_date, "values": item})
+        history.append({"period_end": end_date, "values": item,
+                        "evidence": {key: entries[end_date][2] for key, entries in values.items() if end_date in entries}})
     current = history[0]["values"]
     previous = history[1]["values"] if prior else {}
     evidence = {key: entries[period][2] for key, entries in values.items() if period in entries}
