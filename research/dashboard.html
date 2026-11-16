@@ -141,9 +141,18 @@
   </main>
 </div>
 <div id="overlay" class="overlay" role="dialog" aria-modal="true" aria-label="Company research details" aria-hidden="true"><div class="drawer"><div class="drawer-top"><span>COMPANY RESEARCH</span><button type="button" id="close">Close ✕</button></div><div id="drawer-content"></div></div></div>
+<div id="report-load-status" role="status" hidden style="padding:20px;margin:20px;background:#173452;color:white;border-radius:8px"></div>
 <script>
+(async()=>{
 const report=/*REPORT_DATA*/null;
 const $=id=>document.getElementById(id);
+if(report.row_chunks){
+  const status=$('report-load-status');status.hidden=false;status.textContent='Loading research data…';
+  const loaded=new Array(report.row_chunks.length);let next=0,completed=0;
+  async function worker(){while(next<report.row_chunks.length){const index=next++,chunk=report.row_chunks[index];const response=await fetch(chunk.path);if(!response.ok)throw Error('Research data request failed ('+response.status+').');const data=await response.json();if(data.build_id!==report.data_build_id||!Array.isArray(data.rows)||data.rows.length!==chunk.count)throw Error('Research data does not match this dashboard build.');loaded[index]=data.rows;status.textContent='Loading research data: '+(++completed)+' / '+loaded.length+' files';}}
+  const outcomes=await Promise.allSettled(Array.from({length:Math.min(4,report.row_chunks.length)},worker));const failed=outcomes.find(r=>r.status==='rejected');if(failed)throw failed.reason;report.rows=loaded.flat();if(report.rows.length!==report.row_count)throw Error('Research data is incomplete.');status.hidden=true;
+}
+
 const fmt=n=>n==null?'—':new Intl.NumberFormat('en-US',{maximumFractionDigits:0}).format(n);
 const money=n=>n==null?'—':'$'+new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(n);
 const percent=n=>n==null?'—':(n*100).toFixed(1)+'%';
@@ -188,6 +197,8 @@ function close(){const overlay=$('overlay');overlay.classList.remove('open');ove
 $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))close()};document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});render();
 /*WORKBENCH_CODE*/
 /*VALUATION_CODE*/
+window.yelskyReportReady=true;
+})().catch(error=>{const status=document.getElementById('report-load-status');status.hidden=false;status.setAttribute('role','alert');status.textContent='Unable to load the research dashboard: '+error.message+' Reload this page to retry.';});
 </script>
 </body>
 </html>

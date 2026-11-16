@@ -153,3 +153,9 @@ The valuation bridge separates forecast PV, terminal value and its PV, enterpris
 Presentation references for further review: [NYU Stern / Aswath Damodaran valuation spreadsheets](https://pages.stern.nyu.edu/~adamodar/spreads.html) and [Microsoft annual report](https://www.microsoft.com/investor/reports/ar25/index.html). Network access to these publications was blocked during implementation; no data or proprietary template was imported from them. The layout uses conventional financial-statement and valuation presentation.
 
 Validation: `python3 -m unittest discover -s tests -v`, `node tests/test_workbench_js.cjs`, and `node tests/test_valuation_js.cjs`. The Python suite opens the browser-generated Excel bytes with openpyxl and checks number formats, source links and missing-value cells.
+
+### Cloudflare asset-size protection
+
+Public refresh builds keep the HTML as an application shell and write screening data into `<report-stem>-data/chunk-*.json` assets, each bounded to 1 MiB. The dashboard loads these with four concurrent requests and verifies their build identifier and row counts before rendering. A failed request displays an error instead of silently showing an incomplete universe. Deploy the complete `data/site` directory, including both `index-data` and `index-financials`.
+
+The refresh validates every generated asset against Cloudflare's 25 MiB per-file limit before promoting the snapshot. A failure leaves the last successful local site in place. Local `research-report` exports keep their existing embedded screening data by default.

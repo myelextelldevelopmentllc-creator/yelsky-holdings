@@ -32,6 +32,21 @@ def _promote(staging: Path, site: Path) -> None:
         raise
 
 
+def validate_site_assets(site: Path, max_bytes: int = 25 * 1024 * 1024) -> dict:
+    """Reject an undeployable snapshot before replacing the last good local site."""
+    largest = 0
+    count = 0
+    for path in site.rglob("*"):
+        if not path.is_file():
+            continue
+        size = path.stat().st_size
+        if size > max_bytes:
+            raise ValueError(f"Asset {path.relative_to(site)} is {size} bytes; maximum is {max_bytes}. Keeping previous site")
+        largest = max(largest, size)
+        count += 1
+    return {"file_count": count, "largest_file_bytes": largest, "max_file_bytes": max_bytes}
+
+
 def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Path,
             *, as_of: str, config: Path = Path("config/screens.json"),
             site_dir: Path | None = None, nasdaq_file: Path | None = None,
@@ -77,7 +92,7 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
         if staging.exists():
             shutil.rmtree(staging)
         screens = run_screens(db, config, as_of, data_root / "exports" / "screens.csv")
-        report = build_report(db, staging / "index.html", as_of)
+        report = build_report(db, staging / "index.html", as_of, external_data=True)
         if len(screens["runs"]) < 3 or any(report["score_method"][name] != "percentile"
                                                for name in ("quality", "growth", "value")):
             raise ValueError("The public report does not contain all saved strategy runs")
@@ -95,6 +110,7 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
                     "companyfacts_zip_sha256": bulk["companyfacts_zip_sha256"],
                     "screen_runs": report["run_ids"]}
         (staging / "refresh.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    validate_site_assets(staging)
     _promote(staging, site_dir)
     return {"site": str(site_dir), "manifest": manifest, "quality_screened": report["quality_screened"],
             "growth_screened": report["growth_screened"], "value_screened": report["value_screened"]}
