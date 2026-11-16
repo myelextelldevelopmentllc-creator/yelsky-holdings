@@ -1,0 +1,247 @@
+diff --git a/docs/operations.md b/docs/operations.md
+index 806b46b..ebe2bee 100644
+--- a/docs/operations.md
++++ b/docs/operations.md
+@@ -126,3 +126,12 @@ Financials, insurers, REITs, pre-revenue biotech and utilities receive separate
+ 6. **Research and backtesting.** Add financial reconciliation, unit tests on representative industries, analyst review of generated models, disclosure of assumptions, and historical security membership/corporate actions before making performance claims. Publish methodology and source attribution with each dated report. Backtest only on point-in-time data with delisted securities and known publication lags.
+ 
+ Professional feeds (Bloomberg, FactSet, S&P Capital IQ, LSEG, Daloopa and FMP) can be adapters **only when account access, API entitlements and display/redistribution rights are confirmed**. A paid terminal login or free plan does not imply an API or permission to put its data on a public site. Store provider credentials as server-side secrets. Present any licensed data with its vendor-required attribution and permitted freshness.
++
++
++## Interactive browser workbench
++
++Regenerate the report after updating the code. The dashboard now shows a Customize weights panel. Changes reweight existing saved percentiles within the active strategy, retain the original eligibility exclusions, and enforce the saved factor coverage threshold. They are temporary browser scenarios; reset restores the saved results. Saved run metadata and the main CSV remain the original results.
++
++Search for a company and select its ticker to open an editable DCF scenario. Eligible operating companies use the SEC annual revenue and operating income with the same default assumptions as the Excel model. Adjust growth, margin, tax, cash conversion, discount rate, terminal growth, debt, shares and forecast years. Download model CSV exports assumptions, projected cash flows and valuation for Excel. It is a numerical scenario CSV, not the formula-based XLSX workbook available through `build-model`. Specialized businesses and stale or missing financials remain unavailable. No live quotes or licensed vendor integrations are implied.
++
++Run `python3 -m unittest discover -s tests -v` and `node tests/test_workbench_js.cjs` to validate. Refresh the generated HTML with `python3 -m research.cli research-report --out data/exports/research.html`. Cloudflare serves the separate validated `data/site` output; use the configured refresh workflow to rebuild and deploy it. Code pushes alone do not publish generated files.
+diff --git a/pyproject.toml b/pyproject.toml
+index 199139d..af1554a 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -19,7 +19,7 @@ erl = "research.cli:main"
+ include = ["research*"]
+ 
+ [tool.setuptools.package-data]
+-research = ["dashboard.html"]
++research = ["dashboard.html", "workbench.js"]
+ 
+ [tool.pytest.ini_options]
+ testpaths = ["tests"]
+diff --git a/research/dashboard.html b/research/dashboard.html
+index 3586ac9..12489ca 100644
+--- a/research/dashboard.html
++++ b/research/dashboard.html
+@@ -92,7 +92,8 @@
+     @media(max-width:1100px){.app{grid-template-columns:190px minmax(0,1fr)}.summary{grid-template-columns:repeat(2,1fr)}.strategy-grid{gap:8px}.filters{grid-template-columns:repeat(2,1fr)}}
+     @media(max-width:760px){.app{display:block}.sidebar{height:auto;position:static;padding:14px 20px;display:flex;flex-direction:row;align-items:center;justify-content:space-between}.side-section,.side-bottom{display:none}.main{padding:0 17px 32px}.topline{min-height:53px}.hero{padding:33px 0 25px;display:block}.hero .btn{margin-top:20px}.strategy-grid{grid-template-columns:1fr}.strategy{min-height:0}.filters{grid-template-columns:1fr 1fr}.filters .field:first-child{grid-column:1/-1}.method-grid{grid-template-columns:1fr}.section-title{display:block}.section-title p{margin-top:5px}}
+     @media(max-width:480px){.summary{gap:8px}.metric-card{padding:13px;min-height:105px}.metric-card .number{font-size:25px}.topline .right{font-size:10px}.filters{grid-template-columns:1fr}.filters .field:first-child{grid-column:auto}.pagination{align-items:flex-start;flex-direction:column}}
+-  </style>
++  .workbench{border:1px solid #45596c;border-radius:12px;padding:22px;margin:22px 0;background:#132438}.workbench label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted)}.workbench input{width:100%;box-sizing:border-box;padding:9px;background:#0f1d30;border:1px solid #526879;border-radius:6px;color:var(--ink)}.workbench-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}.workbench button,.workbench a{margin:12px 10px 0 0}.workbench p{font-size:13px;color:var(--muted)}
++</style>
+ </head>
+ <body>
+ <div class="app" id="universe">
+@@ -131,6 +132,7 @@
+       <div id="empty" class="empty" hidden><strong>No companies match these filters</strong><span>Try all candidates or a different screen. Scores appear after enough financial facts are loaded.</span></div>
+       <div class="pagination"><span id="page-summary"></span><div class="page-actions"><button type="button" id="previous">Previous</button><span id="page-number"></span><button type="button" id="next">Next</button></div></div>
+     </section>
++    <section id="workbench" class="workbench" aria-label="Customize screening"></section>
+     <section class="note"><span class="star">✦</span><div><strong>Research starts here, not ends here.</strong><p>A score is a sorting aid. Verify the original filing, security type, and business model before drawing a conclusion. The current listing snapshot cannot be used for historical backtests.</p></div></section>
+     <section class="method" id="methodology"><span class="eyebrow">How it works</span><h2>Methods you can inspect.</h2><p id="method-summary">Scores use filed annual US GAAP facts as of the stated cutoff. Missing or incomparable figures remain unscored. Value also needs a recent, verified market cap.</p>
+       <div class="method-grid"><article><h3>01 / Discover</h3><p>Current exchange directories are matched to SEC identifiers. Eligible common-share names form a provisional candidate pool.</p></article><article><h3>02 / Normalize</h3><p>Annual filings are compared by period and filing date. The detail view lists the tags and accessions used.</p></article><article><h3>03 / Compare</h3><p>Separate quality, growth, and value screens rank covered companies. Financial and utility SICs need dedicated models.</p></article></div>
+@@ -145,7 +147,7 @@ const $=id=>document.getElementById(id);
+ const fmt=n=>n==null?'—':new Intl.NumberFormat('en-US',{maximumFractionDigits:0}).format(n);
+ const money=n=>n==null?'—':'$'+new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(n);
+ const percent=n=>n==null?'—':(n*100).toFixed(1)+'%';
+-const describe=s=>({screened:'Screened',insufficient_facts:'More financial data needed',annual_us_gaap_facts:'Annual facts unavailable',annual_facts_missing:'Annual facts unavailable',stale_financials:'Annual facts out of date',insufficient_factor_coverage:'More factor data needed',bank_or_broker:'Bank / broker: separate model',insurer:'Insurer: separate model',reit:'REIT: separate model',pre_revenue_biotech:'Pre-revenue biotech: separate model',utility:'Utility: separate model',unknown_industry:'Industry data pending',sic_not_loaded:'Industry data pending',specialized_accounting_requires_separate_model:'Specialized model needed',market_cap_required:'Market cap needed',stale_market_cap:'Market cap out of date',invalid_market_cap:'Invalid market cap',future_market_cap:'Future market cap excluded'})[s]||(s||'Pending').replaceAll('_',' ');
++const describe=s=>({browser_scenario:'Custom scenario',screened:'Screened',insufficient_facts:'More financial data needed',annual_us_gaap_facts:'Annual facts unavailable',annual_facts_missing:'Annual facts unavailable',stale_financials:'Annual facts out of date',insufficient_factor_coverage:'More factor data needed',bank_or_broker:'Bank / broker: separate model',insurer:'Insurer: separate model',reit:'REIT: separate model',pre_revenue_biotech:'Pre-revenue biotech: separate model',utility:'Utility: separate model',unknown_industry:'Industry data pending',sic_not_loaded:'Industry data pending',specialized_accounting_requires_separate_model:'Specialized model needed',market_cap_required:'Market cap needed',stale_market_cap:'Market cap out of date',invalid_market_cap:'Invalid market cap',future_market_cap:'Future market cap excluded'})[s]||(s||'Pending').replaceAll('_',' ');
+ const labels={revenue:'Revenue',operating_income:'Operating income',net_income:'Net income',operating_cash:'Operating cash flow',capex:'Capital expenditure',free_cash_flow:'Free cash flow',assets:'Total assets',liabilities:'Total liabilities',operating_margin:'Operating margin',cash_conversion:'Cash conversion',liabilities_to_assets:'Liabilities / assets',revenue_growth:'Revenue growth',operating_cash_growth:'Operating cash flow growth',operating_income_growth:'Operating income growth',free_cash_flow_yield:'Free cash flow yield',earnings_yield:'Earnings yield'};
+ const count={};for(const k of ['quality','growth','value'])count[k]=report.rows.filter(r=>r.screens[k].score!==null).length;
+ $('asof').textContent=report.as_of;$('candidates').textContent=fmt(report.rows.length);
+@@ -153,7 +155,7 @@ for(const k of ['quality','growth','value']){$(k).textContent=fmt(count[k]);$(k+
+ $('side-date').textContent=report.nasdaq_file_time?.slice(0,10)||'Unavailable';$('side-hash').textContent=report.snapshot_id?.slice(0,12)||'No snapshot';
+ $('provenance').textContent='Decision cutoff '+report.as_of+' · Directory snapshot '+report.nasdaq_file_time+' / '+report.other_file_time+' · Snapshot ID '+report.snapshot_id+'. Current listings only; no historical survivorship adjustment. Screens are research aids, not investment recommendations.';
+ $('method-summary').textContent=Object.entries(report.score_method||{}).map(([name,method])=>name+': '+(method==='percentile'?'saved peer percentiles':'V1 heuristic')).join(' · ')+'. Scores are research priorities, not return forecasts. Percentile scores use configured weights normalized over observed factors when minimum coverage is met; inspect run and components in company details.';
+-const csvUrl=new URL(location.href);csvUrl.pathname=csvUrl.pathname.replace(/\.html$/i,'.csv');$('download').href=csvUrl.href;
++const csvUrl=new URL(location.href);csvUrl.pathname=csvUrl.pathname.endsWith('/')?csvUrl.pathname+'index.csv':csvUrl.pathname.replace(/\.html$/i,'.csv');$('download').href=csvUrl.href;
+ let groups=[...new Set(report.rows.map(r=>r.sic.slice(0,2)).filter(Boolean))].sort();for(const group of groups){const opt=document.createElement('option');opt.value=group;opt.textContent='SIC '+group;$('industry').append(opt)}
+ let strategy='quality',page=0;const pageSize=25;
+ function line(label,value,extra=''){const el=document.createElement('div');el.className='kv '+extra;const a=document.createElement('span'),b=document.createElement('strong');a.textContent=label;b.textContent=value;el.append(a,b);return el}
+@@ -164,6 +166,7 @@ function openRow(row){const box=$('drawer-content');box.replaceChildren();const
+   box.append(heading('Financial figures'));for(const key of ['revenue','operating_income','net_income','operating_cash','capex','free_cash_flow','assets','liabilities'])box.append(line(labels[key],money(row.metrics[key])));
+   for(const key of ['quality','growth','value']){const screen=row.screens[key];box.append(heading(key[0].toUpperCase()+key.slice(1)+' / '+describe(screen.reason)));if(screen.run_id){box.append(line('Saved run',screen.run_id),line('Peer cohort',screen.peer_cohort));if(screen.rank)box.append(line('Rank',String(screen.rank)));for(const [factor,component] of Object.entries(screen.components||{}))box.append(line(labels[factor]||factor,component.percentile+'th percentile · '+Math.round(component.weight*100)+'% weight · '+component.peers+' peers'))}else box.append(line('Method','V1 heuristic'));for(const [name,val] of Object.entries(screen.signals||{})){const format=name.includes('growth')||name.includes('margin')||name.includes('yield')||name.includes('to_assets')?percent:name==='free_cash_flow'?money:val==null?()=> '—':v=>Number(v).toFixed(2);box.append(line(labels[name]||name,format(val)))}}
+   box.append(heading('Filing evidence'));const evidence=Object.entries(row.evidence);if(!evidence.length)box.append(line('Status','No eligible annual US GAAP facts'));for(const [key,item] of evidence)box.append(line(labels[key]||key,item.tag+' · '+item.filed+' · '+item.accession,'evidence'));
++  appendModel(box,row);
+   const notice=document.createElement('div');notice.className='drawer-notice';notice.textContent='Check original filings before making a decision. SEC facts are eligible the next calendar day after filing; the listing universe is current, not historical.';box.append(notice);$('overlay').classList.add('open');$('overlay').setAttribute('aria-hidden','false');$('close').focus()
+ }
+ function render(){const q=$('search').value.trim().toLowerCase(),group=$('industry').value,coverage=$('coverage').value,sort=$('sort').value;let filtered=report.rows.filter(r=>(r.ticker+' '+r.name).toLowerCase().includes(q)&&(group==='all'||r.sic.startsWith(group))&&(coverage==='all'||(coverage==='screened')===(r.screens[strategy].score!==null)));
+@@ -180,6 +183,7 @@ for(const id of ['search','industry','coverage','sort'])$(id).addEventListener(i
+ $('previous').onclick=()=>{if(page>0){page--;render()}};$('next').onclick=()=>{page++;render()};
+ function close(){const overlay=$('overlay');overlay.classList.remove('open');overlay.setAttribute('aria-hidden','true')}
+ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))close()};document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});render();
++/*WORKBENCH_CODE*/
+ </script>
+ </body>
+ </html>
+diff --git a/research/report.py b/research/report.py
+index 7012aba..a8b64b8 100644
+--- a/research/report.py
++++ b/research/report.py
+@@ -51,13 +51,17 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
+     rows = db.execute(query, params).fetchall()
+     # Prefer the latest reproducible percentile run for each lens at this exact
+     # cutoff and listing snapshot. Old V1 heuristics remain visible if no run exists.
++    from .screening import classify_business
++    from .model import _assumptions
+     saved = {}
++    screen_configs = {}
+     run_ids = {}
+     for name in ("quality", "growth", "value"):
+-        run = db.execute("SELECT run_id FROM screen_runs WHERE strategy=? AND as_of=? "
++        run = db.execute("SELECT run_id,config_json FROM screen_runs WHERE strategy=? AND as_of=? "
+                          "AND snapshot_id=? ORDER BY created_at DESC,run_id DESC LIMIT 1",
+                          (name, as_of, snapshot["snapshot_id"])).fetchone()
+         if run:
++            screen_configs[name] = json.loads(run["config_json"])["strategy"]
+             run_ids[name] = run["run_id"]
+             saved[name] = {(r["ticker"], r["exchange"]): r for r in db.execute(
+                 "SELECT s.ticker,s.exchange,r.score,r.rank,r.exclusion_reason,"
+@@ -81,7 +85,16 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
+                                   "rank": outcome["rank"], "peer_cohort": outcome["peer_cohort"],
+                                   "components": json.loads(outcome["components_json"]),
+                                   "run_id": run_ids[name]})
+-        results.append({"ticker": listing["ticker"], "name": listing["security_name"],
++        category = classify_business(listing["sic"] or "", listing["security_name"], metrics["values"].get("revenue"))
++        model = {"reason": "Recent annual revenue, operating income and free cash flow are required"}
++        values = metrics["values"]
++        if category != "operating":
++            model = {"reason": "This business category needs a specialized valuation model"}
++        elif (metrics["period_end"] and 0 <= (date.fromisoformat(as_of) - date.fromisoformat(metrics["period_end"])).days <= 540
++              and all(values.get(k) is not None for k in ("revenue", "operating_income", "free_cash_flow")) and values["revenue"] > 0):
++            defaults, warnings = _assumptions(values, None)
++            model = {"defaults": defaults, "warnings": warnings}
++        results.append({"category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
+                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
+                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
+                         "metrics": metrics["values"], "missing": metrics["missing"],
+@@ -93,9 +106,10 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
+             "other_file_time": snapshot["other_file_time"], "price_source": str(price_csv) if price_csv else None,
+             "score_method": {name: ("percentile" if name in saved else "v1_heuristic")
+                              for name in ("quality", "growth", "value")},
+-            "run_ids": run_ids, "rows": results}
++            "run_ids": run_ids, "screen_configs": screen_configs, "rows": results}
+     template = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
+     payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
++    template = template.replace("/*WORKBENCH_CODE*/", (Path(__file__).parent / "workbench.js").read_text(encoding="utf-8"))
+     output.write_text(template.replace("/*REPORT_DATA*/null", payload), encoding="utf-8")
+     csv_path = output.with_suffix(".csv")
+     with csv_path.open("w", newline="", encoding="utf-8") as file:
+diff --git a/research/workbench.js b/research/workbench.js
+new file mode 100644
+index 0000000..87323e8
+--- /dev/null
++++ b/research/workbench.js
+@@ -0,0 +1,54 @@
++// Embedded into each report so downloaded dashboards also work offline.
++function scenarioDCF(revenue,a){
++  if(!Number.isFinite(revenue)||revenue<=0)throw Error('Positive annual revenue is required.');
++  const bounds={revenue_growth:[-.3,.5],operating_margin:[-1,1],tax_rate:[0,.6],fcff_to_nopat:[-5,5],discount_rate:[.01,1],terminal_growth:[-.05,.1],net_debt:[-1e15,1e15],shares:[0,1e15],years:[1,15]};
++  for(const [key,[lo,hi]] of Object.entries(bounds))if(!Number.isFinite(a[key])||a[key]<lo||a[key]>hi)throw Error('Invalid '+key.replaceAll('_',' ')+'.');
++  if(!Number.isInteger(a.years)||a.discount_rate<=a.terminal_growth)throw Error('Use whole forecast years and a discount rate above terminal growth.');
++  const forecast=[];let pv=0;
++  for(let year=1;year<=a.years;year++){revenue*=1+a.revenue_growth;const cash=revenue*a.operating_margin*(1-a.tax_rate)*a.fcff_to_nopat;const discounted=cash/(1+a.discount_rate)**year;pv+=discounted;forecast.push({year,revenue,cash,discounted});}
++  const terminal=forecast.at(-1).cash*(1+a.terminal_growth)/(a.discount_rate-a.terminal_growth);
++  const enterprise=pv+terminal/(1+a.discount_rate)**a.years,equity=enterprise-a.net_debt;
++  if(![enterprise,equity].every(Number.isFinite))throw Error('Scenario exceeds numeric limits.');
++  return {forecast,terminal,enterprise,equity,perShare:a.shares>0?equity/a.shares:null};
++}
++function weightedScenario(screen,weights,minimum){
++  // Keep the saved run's eligibility and peer population fixed.
++  if(screen.score===null)return null;
++  const total=Object.values(weights).reduce((a,b)=>a+b,0);let covered=0,score=0;
++  if(total<=0)return null;
++  for(const [factor,w] of Object.entries(weights)){const c=screen.components?.[factor];if(c){covered+=w;score+=w*c.percentile;}}
++  return covered>0&&covered/total+1e-8>=minimum?Math.round(score/covered*100)/100:null;
++}
++function saveDownload(text,name,type){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
++function action(text,fn){const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=text;b.onclick=fn;return b;}
++function appendModel(box,row){
++  box.append(heading('Build a financial model'));
++  const panel=document.createElement('section');panel.className='workbench';box.append(panel);
++  const link=document.createElement('a');link.href='https://www.sec.gov/edgar/browse/?CIK='+encodeURIComponent(row.cik);link.target='_blank';link.rel='noopener noreferrer';link.textContent='Verify SEC filings ↗';panel.append(link);
++  if(!row.model?.defaults){panel.append(line('Model unavailable',row.model?.reason||'Rebuild this report to include model inputs.'));return;}
++  const note=document.createElement('p');note.textContent='Editable operating-company DCF scenario based on annual SEC facts through '+report.as_of+'. Cash flow conversion is an approximation of FCFF. Assumptions are scenarios, not company guidance. '+row.model.warnings.join(' ');panel.append(note);
++  const form=document.createElement('form'),grid=document.createElement('div');grid.className='workbench-grid';form.append(grid);panel.append(form);const inputs={};
++  for(const [key,value] of Object.entries(row.model.defaults)){const label=document.createElement('label'),input=document.createElement('input');label.textContent=key.replaceAll('_',' ')+(key==='shares'?' (0 = unknown)':'');input.type='number';input.step=key==='years'?'1':'any';input.required=true;input.value=value;label.append(input);grid.append(label);inputs[key]=input;}
++  const result=document.createElement('div');result.setAttribute('aria-live','polite');panel.append(result);let current=null;
++  function calculate(){try{if(Object.values(inputs).some(i=>i.value.trim()===''))throw Error('Complete all assumptions.');const a=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,Number(i.value)]));current={a,...scenarioDCF(row.metrics.revenue,a)};result.replaceChildren(line('Enterprise value',money(current.enterprise)),line('Equity value',money(current.equity)),line('Value per share',current.perShare===null?'Enter verified diluted shares':money(current.perShare)));}catch(e){current=null;result.textContent=e.message;}}
++  form.addEventListener('input',calculate);form.onsubmit=e=>e.preventDefault();calculate();
++  panel.append(action('Download model CSV',()=>{calculate();if(!current)return;const lines=[['DCF scenario',row.ticker],['Decision cutoff',report.as_of],['Annual period',row.period_end],...Object.entries(current.a),['Year','Revenue USD','Approximate FCFF USD','Present value USD'],...current.forecast.map(f=>[f.year,f.revenue,f.cash,f.discounted]),['Enterprise value',current.enterprise],['Equity value',current.equity],['Per share',current.perShare??'Unknown'],['Source','https://www.sec.gov/edgar/browse/?CIK='+row.cik]];const csv=lines.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');saveDownload(csv,row.ticker+'-DCF-scenario.csv','text/csv');}));
++}
++function setupWeights(){
++  const panel=$('workbench');panel.replaceChildren(heading('Customize '+strategy+' weights'));
++  const info=document.createElement('p');info.textContent='Change factor weights to explore rankings using saved peer percentiles. Original exclusions stay in place; missing factors must meet the saved coverage threshold. Browser scenarios do not overwrite saved research runs. Data cutoff: '+report.as_of+'.';panel.append(info);
++  const spec=report.screen_configs?.[strategy];if(!spec){panel.append(line('Weights unavailable','Run screens and regenerate the report first.'));return;}
++  const grid=document.createElement('div');grid.className='workbench-grid';panel.append(grid);const inputs={};
++  for(const [key,w] of Object.entries(spec.weights)){const label=document.createElement('label'),input=document.createElement('input');label.textContent=key.replaceAll('_',' ')+' (%)';input.type='number';input.min=0;input.max=100;input.step='any';input.value=w*100;label.append(input);grid.append(label);inputs[key]=input;}
++  const status=document.createElement('p');status.setAttribute('aria-live','polite');panel.append(status);
++  panel.append(action('Apply custom weights',()=>{const weights=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,Number(i.value)]));if(Object.values(inputs).some(i=>i.value.trim()==='')||Object.values(weights).some(w=>!Number.isFinite(w)||w<0||w>100)||!Object.values(weights).some(w=>w>0)){status.textContent='Use weights from 0 to 100 with at least one positive weight.';return;}
++    for(const row of report.rows){const s=row.screens[strategy];s.score=weightedScenario(originalScreens.get(row)[strategy],weights,spec.min_weight_coverage);s.reason=s.score===null?(originalScreens.get(row)[strategy].reason==='screened'?'insufficient_factor_coverage':originalScreens.get(row)[strategy].reason):'browser_scenario';delete s.rank;}
++    status.textContent='Custom browser scenario applied. Saved run identifiers and CSV download refer to the original run. Reset to return to saved rankings.';page=0;render();
++  }),action('Reset saved rankings',()=>{for(const row of report.rows)row.screens[strategy]=structuredClone(originalScreens.get(row)[strategy]);page=0;render();setupWeights();}));
++}
++if(typeof document!=='undefined'){
++  const originalScreens=new Map(report.rows.map(r=>[r,structuredClone(r.screens)]));
++  // Retain original results for reversible browser-only scenarios.
++  globalThis.originalScreens=originalScreens;
++  setupWeights();for(const btn of document.querySelectorAll('[data-strategy]'))btn.addEventListener('click',setupWeights);
++}
+diff --git a/tests/test_research.py b/tests/test_research.py
+index 6ddfcbc..6c1be28 100644
+--- a/tests/test_research.py
++++ b/tests/test_research.py
+@@ -110,6 +110,23 @@ class ResearchTests(unittest.TestCase):
+         self.assertIsNone(evaluate(annual_metrics(self.db, "0000320193", "2026-11-15"),
+                                    sic="6021")["quality"]["score"])
+ 
++    def test_browser_model_payload_and_embedded_controls(self):
++        from datetime import date
++        out = self.path / "interactive.html"
++        build_report(self.db, out, "2026-11-15")
++        html = out.read_text()
++        payload = json.loads(html.split("const report=", 1)[1].split(";\nconst $", 1)[0])
++        apple = next(row for row in payload["rows"] if row["ticker"] == "AAPL")
++        self.assertEqual(apple["category"], "operating")
++        self.assertIn("defaults", apple["model"])
++        self.assertEqual(apple["model"]["defaults"]["shares"], 0)
++        self.assertIn("Download model CSV", html)
++        self.assertIn("Apply custom weights", html)
++        self.assertNotIn("/*WORKBENCH_CODE*/", html)
++        build_report(self.db, out, "2029-01-01")
++        payload = json.loads(out.read_text().split("const report=", 1)[1].split(";\nconst $", 1)[0])
++        self.assertTrue(all("defaults" not in row["model"] for row in payload["rows"]))
++
+     def test_cli_report_and_bad_prices(self):
+         out = self.path / "cli.html"
+         self.assertEqual(main(["--db", str(self.path / "research.db"), "research-report",
+diff --git a/tests/test_workbench_js.cjs b/tests/test_workbench_js.cjs
+new file mode 100644
+index 0000000..5032c10
+--- /dev/null
++++ b/tests/test_workbench_js.cjs
+@@ -0,0 +1,14 @@
++const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
++const context=vm.createContext({});vm.runInContext(fs.readFileSync('research/workbench.js','utf8'),context);
++const a={revenue_growth:0,operating_margin:.2,tax_rate:.25,fcff_to_nopat:1,discount_rate:.1,terminal_growth:0,net_debt:20,shares:10,years:5};
++context.a=a;
++const r=vm.runInContext('scenarioDCF(100,a)',context);
++assert.ok(Math.abs(r.enterprise-150)<1e-8);assert.ok(Math.abs(r.equity-130)<1e-8);assert.ok(Math.abs(r.perShare-13)<1e-8);
++assert.throws(()=>vm.runInContext('scenarioDCF(100,{...a,terminal_growth:.1})',context));
++assert.throws(()=>vm.runInContext('scenarioDCF(100,{...a,years:2.5})',context));
++assert.equal(vm.runInContext('scenarioDCF(100,{...a,shares:0}).perShare',context),null);
++context.screen={score:60,components:{a:{percentile:80},b:{percentile:20}}};
++assert.equal(vm.runInContext('weightedScenario(screen,{a:75,b:25},.7)',context),65);
++assert.equal(vm.runInContext('weightedScenario(screen,{a:10,c:90},.7)',context),null);
++assert.equal(vm.runInContext('weightedScenario({...screen,score:null},{a:100},.7)',context),null);
++console.log('DCF valuation, invalid assumptions, unknown shares, weighting, coverage and exclusions passed.');
