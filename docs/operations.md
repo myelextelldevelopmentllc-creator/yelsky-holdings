@@ -37,15 +37,15 @@ python3 -m research.cli bulk-ingest \
 
 The bulk importer streams one company JSON at a time from each local ZIP, selects SEC annual tags required by the engine for the past seven calendar years, retains SHA-256 archive fingerprints, and reports absent XBRL/failed CIKs. Use `--limit 25` to pilot first. These archives can be large; check Codespaces disk space before downloading. The importer is idempotent, but review errors and fact coverage before publishing. The SEC bulk snapshot is nightly; incremental API refreshes can add more recent filings between bulk builds.
 
-Edit `config/screens.json` to change strategy weights. Weights for each strategy must sum to 1. A run stores its snapshot, cutoff, config, factor values, coverage, peer cohort, scores, ranks, and exclusions in SQLite; its CSV is under `data/exports/`. A missing factor is omitted. The observed weights are normalized to 1 only when the configured minimum weight coverage is met; the CSV and dashboard show the factor percentiles. These are **research priorities**, not predictions.
+Edit `config/screens.json` to change strategy weights. Weights for each strategy must sum to 1. Quality, growth, value, GARP, deep value, turnaround, and quantitative composite screens use the available annual factors. Event-driven remains listed as unavailable until a sourced, dated catalyst dataset and event-specific assumptions are available; it must not receive a financial-factor-only proxy score. A run stores its snapshot, cutoff, config, factor values, coverage, peer cohort, scores, ranks, and exclusions in SQLite; its CSV is under `data/exports/`. A missing factor is omitted. The observed weights are normalized to 1 only when the configured minimum weight coverage is met; the CSV and dashboard show the factor percentiles. These are **research priorities**, not predictions.
 
-For a company scenario, copy a JSON file such as:
+For an operating-company scenario, copy a JSON file such as:
 
 ```json
 {"revenue_growth":0.07,"operating_margin":0.18,"tax_rate":0.24,"fcff_to_nopat":0.75,"discount_rate":0.11,"terminal_growth":0.02,"net_debt":1500000000,"shares":100000000,"years":5}
 ```
 
-Run `python3 -m research.cli build-model AAPL --assumptions assumptions.json --out data/exports/models/AAPL.xlsx`. The workbook has SEC source values and accessions, editable assumptions, forecast formulas, and a scenario DCF. It refuses a generic DCF for banks, insurers, REITs, pre-revenue biotech and utilities. A default discount rate or missing net debt is flagged; without verified shares, per-share value remains blank. The FCFF conversion is a simplified proxy and requires analyst review.
+Run `python3 -m research.cli build-model AAPL --assumptions assumptions.json --out data/exports/models/AAPL.xlsx`. The workbook has SEC source values and accessions, editable assumptions, forecast formulas, a scenario DCF, and an alternative EV/EBITDA exit-multiple scenario. The multiple is analyst supplied, not a sourced peer-comparable. Missing depreciation/amortization makes EBITDA unavailable unless an analyst supplies a margin. It refuses a generic DCF for banks, insurers, REITs, pre-revenue biotech and utilities. A default discount rate or missing net debt is flagged; without verified shares, per-share value remains blank. The FCFF conversion is a simplified proxy and requires analyst review. Sector-specific bank, insurer, REIT, biotech, cyclical, and distressed models are still not implemented.
 
 For a **price coverage pilot**, obtain a CSV you are permitted to use with `Date,Close` (and optional `Ticker,Adjusted_Close`). Then run:
 
@@ -126,3 +126,12 @@ Financials, insurers, REITs, pre-revenue biotech and utilities receive separate 
 6. **Research and backtesting.** Add financial reconciliation, unit tests on representative industries, analyst review of generated models, disclosure of assumptions, and historical security membership/corporate actions before making performance claims. Publish methodology and source attribution with each dated report. Backtest only on point-in-time data with delisted securities and known publication lags.
 
 Professional feeds (Bloomberg, FactSet, S&P Capital IQ, LSEG, Daloopa and FMP) can be adapters **only when account access, API entitlements and display/redistribution rights are confirmed**. A paid terminal login or free plan does not imply an API or permission to put its data on a public site. Store provider credentials as server-side secrets. Present any licensed data with its vendor-required attribution and permitted freshness.
+
+
+## Interactive browser workbench
+
+Regenerate the report after updating the code. The dashboard now shows a Customize weights panel. Changes reweight existing saved percentiles within the active strategy, retain the original eligibility exclusions, and enforce the saved factor coverage threshold. They are temporary browser scenarios; reset restores the saved results. Saved run metadata and the main CSV remain the original results.
+
+Search for a company and select its ticker to open editable DCF and EV/EBITDA exit-multiple scenarios. Eligible operating companies use SEC annual facts with the same base assumptions as the Excel model. The multiple is user-supplied, not sourced from market comparables; without reported depreciation/amortization, enter an EBITDA margin or leave this scenario unavailable. Download model CSV exports assumptions, projected cash flows and both valuation scenarios for Excel. It is a numerical scenario CSV, not the formula-based XLSX workbook available through `build-model`. Specialized businesses and stale or missing financials remain unavailable. No live quotes or licensed vendor integrations are implied.
+
+Run `python3 -m unittest discover -s tests -v` and `node tests/test_workbench_js.cjs` to validate. Refresh the generated HTML with `python3 -m research.cli research-report --out data/exports/research.html`. Cloudflare serves the separate validated `data/site` output; use the configured refresh workflow to rebuild and deploy it. Code pushes alone do not publish generated files.

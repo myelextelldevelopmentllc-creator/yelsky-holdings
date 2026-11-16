@@ -13,6 +13,7 @@ RANGES = {
     "revenue_growth": (-0.3, 0.5), "operating_margin": (-1, 1),
     "tax_rate": (0, 0.6), "fcff_to_nopat": (-5, 5),
     "discount_rate": (0.01, 1), "terminal_growth": (-0.05, 0.10),
+    "ev_ebitda_multiple": (0, 100), "ebitda_margin": (-1, 2),
     "net_debt": (-1e15, 1e15), "shares": (0, 1e15),
     "years": (1, 15),
 }
@@ -29,6 +30,11 @@ def _assumptions(values: dict, overrides: Path | None) -> tuple[dict, list[str]]
         warnings.append("Tax rate is an editable illustrative 25% assumption")
     nopat = ebit * (1 - effective_tax)
     fcf = values["free_cash_flow"]
+    depreciation = values.get("depreciation_amortization")
+    ebitda_margin = ((ebit + depreciation) / revenue
+                     if depreciation is not None and revenue > 0 else 0)
+    if depreciation is None:
+        warnings.append("EBITDA multiple scenario needs a filed depreciation/amortization fact or an analyst-supplied EBITDA margin")
     if nopat > 0:
         conversion = max(-5, min(5, fcf / nopat))
     else:
@@ -43,7 +49,9 @@ def _assumptions(values: dict, overrides: Path | None) -> tuple[dict, list[str]]
     defaults = {"revenue_growth": max(-.2, min(.2, growth)),
                 "operating_margin": ebit / revenue, "tax_rate": effective_tax,
                 "fcff_to_nopat": conversion, "discount_rate": .10,
-                "terminal_growth": .02, "net_debt": net_debt, "shares": 0, "years": 5}
+                "terminal_growth": .02, "ev_ebitda_multiple": 10.0,
+                "ebitda_margin": ebitda_margin,
+                "net_debt": net_debt, "shares": 0, "years": 5}
     warnings.append("Growth, discount rate and terminal growth are editable scenario assumptions")
     if overrides:
         user = json.loads(Path(overrides).read_text(encoding="utf-8"))
@@ -107,7 +115,7 @@ def build_model(db, ticker: str, as_of: str, output: Path,
     sources.title = "Sources"
     sources.append(["YELSKY HOLDINGS — SEC source facts", "Value / USD", "Period", "SEC tag", "Filed", "Accession"])
     source_keys = ["revenue", "operating_income", "net_income", "operating_cash", "capex",
-                   "free_cash_flow", "assets", "liabilities", "cash", "debt_current",
+                   "depreciation_amortization", "free_cash_flow", "assets", "liabilities", "cash", "debt_current",
                    "debt_noncurrent", "pretax_income", "tax_expense"]
     for key in source_keys:
         proof = metrics["evidence"].get(key, {})
@@ -130,6 +138,8 @@ def build_model(db, ticker: str, as_of: str, output: Path,
         ("net_debt", "Net debt USD", "SEC balances if complete, otherwise zero placeholder"),
         ("shares", "Diluted shares", "Enter verified share count for per-share scenario"),
         ("years", "Forecast years", "Generated at workbook creation"),
+        ("ev_ebitda_multiple", "Exit EV / EBITDA", "Editable analyst scenario; not a sourced peer multiple"),
+        ("ebitda_margin", "EBITDA margin", "SEC operating income plus depreciation/amortization when available"),
     ]
     for key, label, basis in labels:
         inputs.append([label, assumptions[key], basis])
@@ -140,7 +150,7 @@ def build_model(db, ticker: str, as_of: str, output: Path,
     forecast = wb.create_sheet("Forecast")
     forecast.append(["USD", "SEC base", *range(1, assumptions["years"] + 1)])
     for label in ("Revenue", "Operating income", "Cash taxes", "NOPAT", "FCFF proxy",
-                  "Discount factor", "Present value of FCFF"):
+                  "Discount factor", "Present value of FCFF", "EBITDA scenario"):
         forecast.append([label])
     forecast["B2"] = f"=Sources!B{source_row['revenue']}"
     forecast["B3"] = f"=Sources!B{source_row['operating_income']}"
@@ -157,6 +167,7 @@ def build_model(db, ticker: str, as_of: str, output: Path,
         forecast[f"{column}6"] = f"={column}5*Assumptions!$B$5"
         forecast[f"{column}7"] = f"=1/(1+Assumptions!$B$6)^{year}"
         forecast[f"{column}8"] = f"={column}6*{column}7"
+        forecast[f"{column}9"] = f"={column}2*Assumptions!$B$12"
 
     valuation = wb.create_sheet("Valuation")
     end = get_column_letter(assumptions["years"] + 2)
@@ -173,6 +184,11 @@ def build_model(db, ticker: str, as_of: str, output: Path,
     valuation.append(["Scenario DCF (USD)", "Formula / value"])
     for item in rows:
         valuation.append(list(item))
+    valuation.append(["Exit EV / EBITDA enterprise value",
+                      f'=IF(Forecast!{end}9>0,Forecast!{end}9*Assumptions!B11,"EBITDA unavailable")'])
+    valuation.append(["Exit EV / EBITDA equity value", '=IF(ISNUMBER(B10),B10-Assumptions!B8,"")'])
+    valuation.append(["Exit EV / EBITDA per share",
+                      '=IF(AND(ISNUMBER(B11),Assumptions!B9>0),B11/Assumptions!B9,"Enter verified shares")'])
     valuation.append(["Method", "FCFF proxy = NOPAT × editable conversion ratio; review cash, debt and shares"])
     valuation.append(["Source cutoff", as_of])
 
@@ -190,12 +206,14 @@ def build_model(db, ticker: str, as_of: str, output: Path,
             if isinstance(cell.value, (int, float)):
                 cell.number_format = "#,##0.00;[Red](#,##0.00)"
         if sheet == inputs:
-            for row in range(2, 11):
+            for row in range(2, 13):
                 cell = sheet.cell(row, 2)
                 cell.fill = PatternFill("solid", fgColor="EAF5F2")
                 cell.font = Font(color=accent, bold=True)
-                if row in (2, 3, 4, 5, 6, 7):
+                if row in (2, 3, 4, 5, 6, 7, 12):
                     cell.number_format = "0.0%"
+                elif row == 11:
+                    cell.number_format = "0.0x"
         if sheet == sources:
             sheet.column_dimensions["F"].width = 28
     for sheet in (forecast, valuation):

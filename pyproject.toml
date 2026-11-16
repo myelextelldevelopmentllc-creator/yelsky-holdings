@@ -19,7 +19,7 @@ erl = "research.cli:main"
 include = ["research*"]
 
 [tool.setuptools.package-data]
-research = ["dashboard.html"]
+research = ["dashboard.html", "workbench.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

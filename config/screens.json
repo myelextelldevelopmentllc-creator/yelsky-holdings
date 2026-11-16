@@ -2,6 +2,7 @@
   "min_peers": 5,
   "strategies": {
     "quality": {
+      "description": "Returns on capital, recurring free cash flow, margin stability, leverage, and cash conversion.",
       "min_weight_coverage": 0.7,
       "weights": {
         "roic_estimate": 0.30,
@@ -12,6 +13,7 @@
       }
     },
     "growth": {
+      "description": "Revenue, cash flow, free cash flow, and multi-year growth.",
       "min_weight_coverage": 0.6,
       "weights": {
         "revenue_growth_1y": 0.30,
@@ -22,13 +24,64 @@
       }
     },
     "value": {
+      "description": "Free cash flow and earnings yield with balance-sheet context; requires dated market capitalization.",
       "min_weight_coverage": 0.75,
       "weights": {
-        "fcf_yield": 0.40,
-        "earnings_yield": 0.30,
+        "fcf_yield": 0.30,
+        "earnings_yield": 0.25,
+        "ebitda_yield": 0.15,
         "liabilities_to_assets": 0.20,
         "cash_to_assets": 0.10
       }
+    },
+    "garp": {
+      "description": "Growth at a reasonable price: sustainable growth and cash/earnings yield.",
+      "min_weight_coverage": 0.6,
+      "weights": {
+        "revenue_cagr_3y": 0.30,
+        "revenue_growth_1y": 0.15,
+        "fcf_yield": 0.25,
+        "earnings_yield": 0.20,
+        "fcf_consistency": 0.10
+      }
+    },
+    "deep_value": {
+      "description": "Low valuation with cash generation and balance-sheet context; requires dated market capitalization.",
+      "min_weight_coverage": 0.7,
+      "weights": {
+        "fcf_yield": 0.30,
+        "earnings_yield": 0.20,
+        "ebitda_yield": 0.20,
+        "cash_to_assets": 0.15,
+        "liabilities_to_assets": 0.10,
+        "fcf_margin": 0.05
+      }
+    },
+    "turnaround": {
+      "description": "Improving revenue, operating cash flow, free cash flow, and cash-flow consistency.",
+      "min_weight_coverage": 0.6,
+      "weights": {
+        "revenue_growth_1y": 0.25,
+        "operating_cash_growth": 0.25,
+        "fcf_growth_1y": 0.25,
+        "fcf_consistency": 0.25
+      }
+    },
+    "quantitative": {
+      "description": "Configurable cross-sectional composite of profitability, growth, leverage, and cash-flow factors.",
+      "min_weight_coverage": 0.7,
+      "weights": {
+        "roic_estimate": 0.20,
+        "fcf_consistency": 0.15,
+        "revenue_cagr_3y": 0.15,
+        "operating_margin_stability": 0.15,
+        "liabilities_to_assets": 0.15,
+        "fcf_margin": 0.10,
+        "cash_conversion": 0.10
+      }
     }
+  },
+  "unavailable_strategies": {
+    "event_driven": "Needs a sourced, dated catalyst dataset and event-specific probabilities; no such data source is integrated."
   }
 }

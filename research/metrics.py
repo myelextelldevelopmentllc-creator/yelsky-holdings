@@ -11,6 +11,8 @@ TAGS = {
     "net_income": ("NetIncomeLoss",),
     "operating_cash": ("NetCashProvidedByUsedInOperatingActivities",),
     "capex": ("PaymentsToAcquirePropertyPlantAndEquipment",),
+    "depreciation_amortization": ("DepreciationDepletionAndAmortization",
+                                  "DepreciationDepletionAndAmortizationPropertyPlantAndEquipment"),
     "assets": ("Assets",),
     "liabilities": ("Liabilities",),
     "gross_profit": ("GrossProfit",),
@@ -22,7 +24,7 @@ TAGS = {
     "debt_noncurrent": ("LongTermDebtNoncurrent",),
 }
 ANNUAL = {"revenue", "operating_income", "net_income", "operating_cash", "capex",
-          "gross_profit", "pretax_income", "tax_expense"}
+          "depreciation_amortization", "gross_profit", "pretax_income", "tax_expense"}
 
 
 def annual_metrics(db, cik: str, as_of: str) -> dict:

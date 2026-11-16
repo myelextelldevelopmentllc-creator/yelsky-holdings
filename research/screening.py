@@ -22,6 +22,7 @@ FACTORS = {
     "operating_cash_growth": "higher", "fcf_growth_1y": "higher", "fcf_margin": "higher",
     "capex_intensity": "lower", "asset_turnover": "higher", "cash_to_assets": "higher",
     "earnings_yield": "higher", "fcf_yield": "higher",
+    "ebitda_yield": "higher",
 }
 
 
@@ -69,12 +70,21 @@ def calculate_factors(metrics: dict, market_cap: float | None = None) -> dict[st
         "roic_estimate": None,
         "earnings_yield": _div(get("net_income"), market_cap),
         "fcf_yield": _div(get("free_cash_flow"), market_cap),
+        "ebitda_yield": None,
     }
     for metric, factor in (("revenue", "revenue_growth_1y"),
                            ("operating_cash", "operating_cash_growth"),
                            ("free_cash_flow", "fcf_growth_1y")):
         ratio = _div(get(metric), prior.get(metric))
         f[factor] = ratio - 1 if ratio is not None else None
+    debt_current, debt_noncurrent, cash = (get("debt_current"), get("debt_noncurrent"), get("cash"))
+    depreciation = get("depreciation_amortization")
+    if (market_cap is not None and market_cap > 0 and
+            all(value is not None for value in (debt_current, debt_noncurrent, cash, depreciation,
+                                                 get("operating_income")))):
+        enterprise_value = market_cap + debt_current + debt_noncurrent - cash
+        if enterprise_value > 0:
+            f["ebitda_yield"] = (get("operating_income") + depreciation) / enterprise_value
     for years in (3, 5):
         if len(history) > years:
             older = history[years]["values"].get("revenue")
@@ -113,10 +123,19 @@ def load_config(path: Path) -> dict:
         raise ValueError("min_peers must be an integer of at least 5")
     if not config["strategies"]:
         raise ValueError("Configure at least one strategy")
+    unavailable = config.get("unavailable_strategies", {})
+    if not isinstance(unavailable, dict) or any(
+        not isinstance(name, str) or not name or not isinstance(reason, str) or not reason
+        for name, reason in unavailable.items()
+    ):
+        raise ValueError("unavailable_strategies must map strategy names to reasons")
+    if set(unavailable) & set(config["strategies"]):
+        raise ValueError("A strategy cannot be both available and unavailable")
     for name, spec in config["strategies"].items():
         weights = spec.get("weights") if isinstance(spec, dict) else None
         coverage = spec.get("min_weight_coverage") if isinstance(spec, dict) else None
         if (not isinstance(name, str) or not name or not isinstance(weights, dict) or not weights
+                or not isinstance(spec.get("description", ""), str)
                 or any(k not in FACTORS or not isinstance(v, (int, float)) or isinstance(v, bool)
                        or not math.isfinite(v) or v <= 0 for k, v in weights.items())
                 or abs(sum(weights.values()) - 1) > 1e-8
@@ -220,7 +239,9 @@ def run_screens(db, config_path: Path, as_of: str, output: Path,
         with db:
             db.execute("INSERT INTO screen_runs VALUES(?,?,?,?,?,?,?,?)",
                        (run_id, name, as_of, snapshot_id,
-                        json.dumps({"strategy": spec, "min_peers": config["min_peers"],
+                        json.dumps({"strategy": spec, "unavailable_strategies":
+                                    config.get("unavailable_strategies", {}),
+                                    "min_peers": config["min_peers"],
                                     "factor_version": "annual-us-gaap-v1",
                                     "missing_policy": "renormalize_observed_weights_after_coverage"},
                                    sort_keys=True),

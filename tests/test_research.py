@@ -22,6 +22,7 @@ def fixture_facts():
         ("NetIncomeLoss", 10, 16),
         ("NetCashProvidedByUsedInOperatingActivities", 15, 22),
         ("PaymentsToAcquirePropertyPlantAndEquipment", 5, 6),
+        ("DepreciationDepletionAndAmortization", 2, 3),
     ]:
         points = []
         for year, value in [(2025, a), (2026, b)]:
@@ -69,6 +70,7 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(current["values"]["revenue"], 120)
         self.assertEqual(current["prior"]["revenue"], 100)
         self.assertEqual(current["values"]["free_cash_flow"], 16)
+        self.assertEqual(current["values"]["depreciation_amortization"], 3)
         self.assertEqual(current["evidence"]["revenue"]["filed"], "2026-11-01")
         self.assertEqual(annual_metrics(self.db, "0000320193", "2026-12-03")["values"]["revenue"], 999)
 
@@ -109,6 +111,23 @@ class ResearchTests(unittest.TestCase):
         self.assertGreater(float(rows["AAPL"]["growth_score"]), 50)
         self.assertIsNone(evaluate(annual_metrics(self.db, "0000320193", "2026-11-15"),
                                    sic="6021")["quality"]["score"])
+
+    def test_browser_model_payload_and_embedded_controls(self):
+        from datetime import date
+        out = self.path / "interactive.html"
+        build_report(self.db, out, "2026-11-15")
+        html = out.read_text()
+        payload = json.loads(html.split("const report=", 1)[1].split(";\nconst $", 1)[0])
+        apple = next(row for row in payload["rows"] if row["ticker"] == "AAPL")
+        self.assertEqual(apple["category"], "operating")
+        self.assertIn("defaults", apple["model"])
+        self.assertEqual(apple["model"]["defaults"]["shares"], 0)
+        self.assertIn("Download model CSV", html)
+        self.assertIn("Apply custom weights", html)
+        self.assertNotIn("/*WORKBENCH_CODE*/", html)
+        build_report(self.db, out, "2029-01-01")
+        payload = json.loads(out.read_text().split("const report=", 1)[1].split(";\nconst $", 1)[0])
+        self.assertTrue(all("defaults" not in row["model"] for row in payload["rows"]))
 
     def test_cli_report_and_bad_prices(self):
         out = self.path / "cli.html"

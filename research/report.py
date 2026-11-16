@@ -51,18 +51,31 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     rows = db.execute(query, params).fetchall()
     # Prefer the latest reproducible percentile run for each lens at this exact
     # cutoff and listing snapshot. Old V1 heuristics remain visible if no run exists.
+    from .screening import classify_business
+    from .model import _assumptions
     saved = {}
+    screen_configs = {}
     run_ids = {}
+    unavailable_strategies = {}
+    runs = db.execute("SELECT strategy,run_id,config_json FROM screen_runs WHERE as_of=? "
+                      "AND snapshot_id=? ORDER BY created_at DESC,run_id DESC",
+                      (as_of, snapshot["snapshot_id"])).fetchall()
+    seen = set()
+    for run in runs:
+        name = run["strategy"]
+        if name in seen:
+            continue
+        seen.add(name)
+        config = json.loads(run["config_json"])
+        screen_configs[name] = config["strategy"]
+        unavailable_strategies.update(config.get("unavailable_strategies", {}))
+        run_ids[name] = run["run_id"]
+        saved[name] = {(r["ticker"], r["exchange"]): r for r in db.execute(
+            "SELECT s.ticker,s.exchange,r.score,r.rank,r.exclusion_reason,"
+            "r.peer_cohort,r.components_json FROM screen_results r "
+            "JOIN securities s ON s.security_id=r.security_id WHERE r.run_id=?", (run["run_id"],))}
     for name in ("quality", "growth", "value"):
-        run = db.execute("SELECT run_id FROM screen_runs WHERE strategy=? AND as_of=? "
-                         "AND snapshot_id=? ORDER BY created_at DESC,run_id DESC LIMIT 1",
-                         (name, as_of, snapshot["snapshot_id"])).fetchone()
-        if run:
-            run_ids[name] = run["run_id"]
-            saved[name] = {(r["ticker"], r["exchange"]): r for r in db.execute(
-                "SELECT s.ticker,s.exchange,r.score,r.rank,r.exclusion_reason,"
-                "r.peer_cohort,r.components_json FROM screen_results r "
-                "JOIN securities s ON s.security_id=r.security_id WHERE r.run_id=?", (run["run_id"],))}
+        screen_configs.setdefault(name, {})
     cache = {}
     results = []
     for listing in rows:
@@ -72,6 +85,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         metrics = cache[cik]
         cap, cap_date = prices.get(listing["ticker"], (None, None))
         screens = evaluate(metrics, cap, cap_date, as_of, listing["sic"] or "")
+        for name in saved:
+            screens.setdefault(name, {"score": None, "reason": "screen_not_run", "signals": {}})
         for name, recorded in saved.items():
             outcome = recorded.get((listing["ticker"], listing["exchange"]))
             if outcome is None:
@@ -81,29 +96,46 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                                   "rank": outcome["rank"], "peer_cohort": outcome["peer_cohort"],
                                   "components": json.loads(outcome["components_json"]),
                                   "run_id": run_ids[name]})
-        results.append({"ticker": listing["ticker"], "name": listing["security_name"],
+        category = classify_business(listing["sic"] or "", listing["security_name"], metrics["values"].get("revenue"))
+        model = {"reason": "Recent annual revenue, operating income and free cash flow are required"}
+        values = metrics["values"]
+        if category != "operating":
+            model = {"reason": "This business category needs a specialized valuation model"}
+        elif (metrics["period_end"] and 0 <= (date.fromisoformat(as_of) - date.fromisoformat(metrics["period_end"])).days <= 540
+              and all(values.get(k) is not None for k in ("revenue", "operating_income", "free_cash_flow")) and values["revenue"] > 0):
+            defaults, warnings = _assumptions(values, None)
+            model = {"defaults": defaults, "warnings": warnings}
+        results.append({"category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
                         "metrics": metrics["values"], "missing": metrics["missing"],
                         "evidence": metrics["evidence"], "market_cap_usd": cap,
                         "market_cap_date": cap_date, "screens": screens})
     output.parent.mkdir(parents=True, exist_ok=True)
+    strategy_names = list(dict.fromkeys([*screen_configs, *unavailable_strategies]))
+    score_method = {name: ("percentile" if name in saved else "v1_heuristic")
+                    for name in strategy_names if name not in unavailable_strategies}
+    for name in ("quality", "growth", "value"):
+        score_method.setdefault(name, "v1_heuristic")
     data = {"as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
             "nasdaq_file_time": snapshot["nasdaq_file_time"],
             "other_file_time": snapshot["other_file_time"], "price_source": str(price_csv) if price_csv else None,
-            "score_method": {name: ("percentile" if name in saved else "v1_heuristic")
-                             for name in ("quality", "growth", "value")},
-            "run_ids": run_ids, "rows": results}
+            "score_method": score_method, "run_ids": run_ids, "screen_configs": screen_configs,
+            "strategy_catalog": {name: spec.get("description", name.replace("_", " ").title())
+                                 for name, spec in screen_configs.items()},
+            "unavailable_strategies": unavailable_strategies, "rows": results}
     template = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
     payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
+    template = template.replace("/*WORKBENCH_CODE*/", (Path(__file__).parent / "workbench.js").read_text(encoding="utf-8"))
     output.write_text(template.replace("/*REPORT_DATA*/null", payload), encoding="utf-8")
     csv_path = output.with_suffix(".csv")
     with csv_path.open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
+        strategy_columns = [column for name in ("quality", "growth", "value", *strategy_names)
+                            for column in (f"{name}_score", f"{name}_reason")]
         writer.writerow(["ticker", "issuer_name", "exchange", "cik", "sic", "fiscal_period_end",
                          "revenue_usd", "free_cash_flow_usd", "market_cap_usd", "market_cap_date",
-                         "quality_score", "quality_reason", "growth_score", "growth_reason",
-                         "value_score", "value_reason"])
+                         *dict.fromkeys(strategy_columns)])
         for row in results:
             safe_name = row["name"]
             if safe_name.lstrip().startswith(("=", "+", "-", "@")):
@@ -112,11 +144,16 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                              row["period_end"], row["metrics"].get("revenue"),
                              row["metrics"].get("free_cash_flow"), row["market_cap_usd"],
                              row["market_cap_date"], *[
-                                 item for name in ("quality", "growth", "value")
-                                 for item in (row["screens"][name]["score"], row["screens"][name]["reason"])
+                                 item for name in dict.fromkeys(("quality", "growth", "value", *strategy_names))
+                                 for item in (row["screens"].get(name, {}).get("score"),
+                                              row["screens"].get(name, {}).get("reason",
+                                                                             unavailable_strategies.get(name, "not_run")))
                              ]])
+    screened_counts = {name: sum(row["screens"].get(name, {}).get("score") is not None
+                                 for row in results) for name in score_method}
     return {"html": str(output), "csv": str(csv_path), "as_of": as_of,
             "score_method": data["score_method"], "run_ids": run_ids,
+            "screened_counts": screened_counts,
             "candidates": len(results), "quality_screened": sum(r["screens"]["quality"]["score"] is not None for r in results),
             "growth_screened": sum(r["screens"]["growth"]["score"] is not None for r in results),
             "value_screened": sum(r["screens"]["value"]["score"] is not None for r in results)}

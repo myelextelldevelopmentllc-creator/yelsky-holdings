@@ -69,11 +69,20 @@ class WorkbenchTests(unittest.TestCase):
                                 (self.snapshot, ticker, "NASDAQ", "Example Common Stock", "N", "N",
                                  "candidate_common", "test", cik, "nasdaqlisted.txt"))
         config = self.root / "config.json"
-        config.write_text(json.dumps({"min_peers": 5, "strategies": {"quality": {
-            "min_weight_coverage": 1, "weights": {"operating_margin": 1}}}}))
+        config.write_text(json.dumps({
+            "min_peers": 5,
+            "strategies": {
+                "quality": {"description": "Quality", "min_weight_coverage": 1,
+                            "weights": {"operating_margin": 1}},
+                "garp": {"description": "Growth at a reasonable price", "min_weight_coverage": 1,
+                         "weights": {"revenue_growth_1y": .5, "fcf_yield": .5}},
+            },
+            "unavailable_strategies": {"event_driven": "Needs dated catalyst data."},
+        }))
         result = run_screens(self.db, config, "2026-11-15", self.root / "screens.csv")
         run = result["runs"][0]
         self.assertEqual((run["candidates"], run["scored"]), (7, 6))
+        self.assertEqual([item["strategy"] for item in result["runs"]], ["quality", "garp"])
         self.assertEqual(self.db.execute("SELECT count(*) FROM factor_values WHERE run_id=?",
                                          (run["run_id"],)).fetchone()[0] > 6, True)
         ranked = self.db.execute("SELECT s.ticker,r.score,r.rank FROM screen_results r "
@@ -84,7 +93,11 @@ class WorkbenchTests(unittest.TestCase):
         output = self.root / "dashboard.html"
         report = build_report(self.db, output, "2026-11-15")
         self.assertEqual(report["score_method"]["quality"], "percentile")
+        self.assertEqual(report["score_method"]["garp"], "percentile")
+        self.assertEqual(report["screened_counts"]["garp"], 0)
         self.assertIn(run["run_id"], output.read_text())
+        self.assertIn("event_driven", output.read_text())
+        self.assertIn("dated catalyst data", output.read_text())
         with (self.root / "screens_quality.csv").open() as file:
             self.assertEqual(len(list(csv.DictReader(file))), 7)
 
@@ -107,8 +120,12 @@ class WorkbenchTests(unittest.TestCase):
         from openpyxl import load_workbook
         wb = load_workbook(model)
         self.assertEqual(wb["Assumptions"]["B2"].value, .07)
+        self.assertEqual(wb["Assumptions"]["B11"].value, 10.0)
+        self.assertAlmostEqual(wb["Assumptions"]["B12"].value, 23 / 120)
         self.assertEqual(wb["Forecast"]["E6"].value, "=E5*Assumptions!$B$5")
+        self.assertEqual(wb["Forecast"]["E9"].value, "=E2*Assumptions!$B$12")
         self.assertEqual(wb["Valuation"]["B9"].value, '=IF(B8>0,B7/B8,"Enter shares")')
+        self.assertIn("Assumptions!B11", wb["Valuation"]["B10"].value)
         self.assertEqual(wb["Sources"]["F2"].value, "accession-2026")
         overrides.write_text(json.dumps({"discount_rate": .01, "terminal_growth": .02}))
         with self.assertRaises(ValueError):

@@ -1,0 +1,15 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const context=vm.createContext({});vm.runInContext(fs.readFileSync('research/workbench.js','utf8'),context);
+const a={revenue_growth:0,operating_margin:.2,tax_rate:.25,fcff_to_nopat:1,discount_rate:.1,terminal_growth:0,net_debt:20,shares:10,years:5,ev_ebitda_multiple:10,ebitda_margin:.25};
+context.a=a;
+const r=vm.runInContext('scenarioDCF(100,a)',context);
+assert.ok(Math.abs(r.enterprise-150)<1e-8);assert.ok(Math.abs(r.equity-130)<1e-8);assert.ok(Math.abs(r.perShare-13)<1e-8);
+assert.ok(Math.abs(r.exitEbitda-25)<1e-8);assert.ok(Math.abs(r.exitEnterprise-250)<1e-8);assert.ok(Math.abs(r.exitPerShare-23)<1e-8);
+assert.throws(()=>vm.runInContext('scenarioDCF(100,{...a,terminal_growth:.1})',context));
+assert.throws(()=>vm.runInContext('scenarioDCF(100,{...a,years:2.5})',context));
+assert.equal(vm.runInContext('scenarioDCF(100,{...a,shares:0}).perShare',context),null);
+context.screen={score:60,components:{a:{percentile:80},b:{percentile:20}}};
+assert.equal(vm.runInContext('weightedScenario(screen,{a:75,b:25},.7)',context),65);
+assert.equal(vm.runInContext('weightedScenario(screen,{a:10,c:90},.7)',context),null);
+assert.equal(vm.runInContext('weightedScenario({...screen,score:null},{a:100},.7)',context),null);
+console.log('DCF valuation, invalid assumptions, unknown shares, weighting, coverage and exclusions passed.');
