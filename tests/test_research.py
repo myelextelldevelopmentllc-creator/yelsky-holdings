@@ -153,6 +153,29 @@ class ResearchTests(unittest.TestCase):
         ).fetchone()
         self.assertEqual(factor["period_end"], "2026-11-10")
 
+    def test_statement_history_is_exported_separately_with_provenance(self):
+        extra = {"cik": 320193, "facts": {"us-gaap": {
+            "ResearchAndDevelopmentExpense": {"units": {"USD": [{
+                "start": "2025-10-01", "end": "2026-09-30", "val": 9,
+                "form": "10-K", "filed": "2026-11-01", "accn": "annual-rd"}]}},
+            "AssetsCurrent": {"units": {"USD": [{
+                "end": "2026-09-30", "val": 70, "form": "10-K",
+                "filed": "2026-11-01", "accn": "annual-assets"}]}}
+        }}}
+        import_companyfacts(self.db, extra, meta(extra))
+        out = self.path / "statements.html"
+        build_report(self.db, out, "2026-11-15")
+        payload = json.loads(out.read_text().split("const report=", 1)[1].split(";\nconst $", 1)[0])
+        apple = next(row for row in payload["rows"] if row["ticker"] == "AAPL")
+        self.assertNotIn("history", apple)
+        history = json.loads((out.parent / apple["history_path"]).read_text())
+        self.assertEqual(history["as_of"], "2026-11-15")
+        self.assertEqual(history["history"][0]["values"]["research_development"], 9)
+        self.assertEqual(history["history"][0]["values"]["current_assets"], 70)
+        self.assertEqual(history["history"][0]["evidence"]["research_development"]["accession"], "annual-rd")
+        self.assertIn("Financial models", out.read_text())
+        self.assertNotIn("/*VALUATION_CODE*/", out.read_text())
+
     def test_cli_report_and_bad_prices(self):
         out = self.path / "cli.html"
         self.assertEqual(main(["--db", str(self.path / "research.db"), "research-report",

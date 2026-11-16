@@ -79,6 +79,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         screen_configs.setdefault(name, {})
     cache = {}
     results = []
+    financial_histories = {}
     for listing in rows:
         cik = listing["cik"]
         if cik not in cache:
@@ -100,7 +101,10 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                                   "run_id": run_ids[name]})
         category = classify_business(listing["sic"] or "", listing["security_name"], metrics["values"].get("revenue"))
         model = {"reason": "Recent annual revenue, operating income and free cash flow are required"}
-        values = metrics["values"]
+        values = dict(metrics["values"])
+        prior_revenue = metrics["prior"].get("revenue")
+        if prior_revenue and prior_revenue > 0 and values.get("revenue") is not None:
+            values["revenue_growth"] = values["revenue"] / prior_revenue - 1
         fresh_financials = (metrics["period_end"] and
                             0 <= (date.fromisoformat(as_of) - date.fromisoformat(metrics["period_end"])).days <= 540)
         if not fresh_financials:
@@ -115,10 +119,11 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                 model = {"reason": "Generic DCF inputs need review: " + str(error)}
             else:
                 model = {"model_type": "operating_dcf", "defaults": defaults, "warnings": warnings}
+        financial_histories[cik] = metrics.get("history", [])
         results.append({"category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
-                        "metrics": metrics["values"], "missing": metrics["missing"],
+                        "metrics": metrics["values"], "history_path": f"{output.stem}-financials/{cik}.json", "missing": metrics["missing"],
                         "evidence": metrics["evidence"], "event_evidence": event_evidence,
                         "market_cap_usd": cap,
                         "market_cap_date": cap_date, "screens": screens})
@@ -128,6 +133,12 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                     for name in strategy_names if name not in unavailable_strategies}
     for name in ("quality", "growth", "value"):
         score_method.setdefault(name, "v1_heuristic")
+    financial_dir = output.parent / f"{output.stem}-financials"
+    financial_dir.mkdir(parents=True, exist_ok=True)
+    for cik, history in financial_histories.items():
+        if not cik.isdigit():
+            raise ValueError("Invalid financial history CIK")
+        (financial_dir / f"{cik}.json").write_text(json.dumps({"as_of": as_of, "snapshot_id": snapshot["snapshot_id"], "history": history}, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
     data = {"as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
             "nasdaq_file_time": snapshot["nasdaq_file_time"],
             "other_file_time": snapshot["other_file_time"], "price_source": str(price_csv) if price_csv else None,
@@ -138,6 +149,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     template = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
     payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
     template = template.replace("/*WORKBENCH_CODE*/", (Path(__file__).parent / "workbench.js").read_text(encoding="utf-8"))
+    template = template.replace("/*VALUATION_CODE*/", (Path(__file__).parent / "valuation.js").read_text(encoding="utf-8"))
     output.write_text(template.replace("/*REPORT_DATA*/null", payload), encoding="utf-8")
     csv_path = output.with_suffix(".csv")
     with csv_path.open("w", newline="", encoding="utf-8") as file:

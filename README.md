@@ -91,3 +91,8 @@ Run all tests with `python3 -m unittest discover -s tests -v`.
 After downloading the SEC nightly ZIPs, `python3 -m research.refresh --submissions-zip data/raw/sec/submissions.zip --facts-zip data/raw/sec/companyfacts.zip` rebuilds and validates `data/site/`. Preview locally with `python3 -m http.server 8000 --directory data/site`. The included GitHub Actions workflow can rebuild every weekday and deploy only a successful static snapshot to Cloudflare once its secrets and `ENABLE_PUBLIC_REFRESH=true` variable are configured. Start with a manual Actions run and inspect coverage and runtime. [Operations](docs/operations.md) has the exact setup.
 
 This is still a **dated snapshot**, not live quotes. Historical price ingestion is a source-tagged CSV pilot; a permitted automated price feed, durable incremental storage, Next.js front end and browser-based Excel model requests remain production milestones. The current database is not a survivorship-free historical security master; do not publish historical backtest claims from it.
+
+
+### On-page financial model workspace
+
+Open **Financial models** in the dashboard sidebar to review annual historical statement extracts, edit DCF assumptions, inspect forecast tables and valuation sensitivities, and download a formatted multi-sheet Excel snapshot. Missing data remains visible; unknown debt and diluted shares do not produce an assumed equity/per-share value. Deploy the entire generated site directory so on-demand historical data files are available. See [workspace methodology and limitations](docs/operations.md#financial-model-workspace).
