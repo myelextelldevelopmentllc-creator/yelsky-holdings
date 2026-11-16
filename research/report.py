@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import uuid
 from datetime import date
 from pathlib import Path
 
@@ -31,8 +32,40 @@ def read_prices(path: Path | None, as_of: str) -> dict[str, tuple[float, str]]:
     return prices
 
 
+def write_report_chunks(data: dict, output: Path, target_bytes: int = 1024 * 1024) -> dict:
+    """Keep the public HTML small; bound each independent JSON asset by bytes."""
+    if target_bytes < 512:
+        raise ValueError("Report chunk target must be at least 512 bytes")
+    directory = output.parent / f"{output.stem}-data"
+    directory.mkdir(parents=True, exist_ok=True)
+    build_id = uuid.uuid4().hex
+    chunks, pending = [], []
+    size = 0
+    def flush():
+        if not pending:
+            return
+        name = f"chunk-{len(chunks):04d}.json"
+        raw = '{"build_id":' + json.dumps(build_id) + ',"rows":[' + ','.join(pending) + ']}'
+        if len(raw.encode("utf-8")) > target_bytes:
+            raise ValueError("Report data chunk exceeds its size budget")
+        (directory / name).write_text(raw, encoding="utf-8")
+        chunks.append({"path": f"{directory.name}/{name}", "count": len(pending)})
+    for row in data["rows"]:
+        text = json.dumps(row, ensure_ascii=True, separators=(",", ":"))
+        row_size = len(text.encode("utf-8")) + 1
+        if row_size + 128 > target_bytes:
+            raise ValueError("A company record exceeds the report data size budget")
+        if pending and size + row_size + 128 > target_bytes:
+            flush()
+            pending, size = [], 0
+        pending.append(text)
+        size += row_size
+    flush()
+    return dict(data, rows=[], row_chunks=chunks, row_count=len(data["rows"]), data_build_id=build_id)
+
+
 def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
-                 sic_prefix: str | None = None) -> dict:
+                 sic_prefix: str | None = None, *, external_data: bool = False) -> dict:
     as_of = date.fromisoformat(as_of).isoformat()
     if sic_prefix and (not sic_prefix.isdigit() or len(sic_prefix) > 4):
         raise ValueError("SIC prefix must have 1-4 digits")
@@ -147,7 +180,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                                  for name, spec in screen_configs.items()},
             "unavailable_strategies": unavailable_strategies, "rows": results}
     template = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
-    payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
+    page_data = write_report_chunks(data, output) if external_data else data
+    payload = json.dumps(page_data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
     template = template.replace("/*WORKBENCH_CODE*/", (Path(__file__).parent / "workbench.js").read_text(encoding="utf-8"))
     template = template.replace("/*VALUATION_CODE*/", (Path(__file__).parent / "valuation.js").read_text(encoding="utf-8"))
     output.write_text(template.replace("/*REPORT_DATA*/null", payload), encoding="utf-8")

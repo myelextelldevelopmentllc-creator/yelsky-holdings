@@ -35,8 +35,13 @@ class RefreshTests(unittest.TestCase):
             result = refresh(root, client.contact, submissions, facts, **args)
             self.assertEqual(result["manifest"]["facts_coverage_pct"], 50)
             self.assertEqual(set(p.name for p in (root / "site").iterdir()),
-                             {"index.html", "index.csv", "index-financials", "refresh.json"})
+                             {"index.html", "index.csv", "index-financials", "index-data", "refresh.json"})
             original = (root / "site" / "index.html").read_bytes()
+            from unittest.mock import patch
+            with patch("research.refresh.validate_site_assets", side_effect=ValueError("Asset too large")):
+                with self.assertRaisesRegex(ValueError, "Asset too large"):
+                    refresh(root, client.contact, submissions, facts, **args)
+            self.assertEqual((root / "site" / "index.html").read_bytes(), original)
             with self.assertRaisesRegex(ValueError, "coverage"):
                 refresh(root, client.contact, submissions, facts,
                         **dict(args, min_facts_coverage=.75))

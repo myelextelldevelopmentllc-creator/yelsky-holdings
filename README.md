@@ -96,3 +96,6 @@ This is still a **dated snapshot**, not live quotes. Historical price ingestion 
 ### On-page financial model workspace
 
 Open **Financial models** in the dashboard sidebar to review annual historical statement extracts, edit DCF assumptions, inspect forecast tables and valuation sensitivities, and download a formatted multi-sheet Excel snapshot. Missing data remains visible; unknown debt and diluted shares do not produce an assumed equity/per-share value. Deploy the entire generated site directory so on-demand historical data files are available. See [workspace methodology and limitations](docs/operations.md#financial-model-workspace).
+
+
+Public refresh builds split screening data into small files to meet Cloudflare's per-asset size limit. The financial model workspace also includes week-to-ten-year financial scenario projections, with explicit assumptions and an Excel worksheet; these are not stock-price predictions.
