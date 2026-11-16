@@ -9,7 +9,7 @@ on:
         required: false
         default: false
   schedule:
-    - cron: '23 12 * * 1-5'
+    - cron: '23 * * * *'
 
 permissions:
   contents: read
@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 120
     env:
       SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+      MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -37,7 +38,26 @@ jobs:
           python3 -m unittest discover -s tests -q
           node tests/test_workbench_js.cjs
           node tests/test_valuation_js.cjs
+      - name: Fetch Massive Basic end-of-day prices when configured
+        run: |
+          if [ -n "$MASSIVE_API_KEY" ]; then
+            python3 -m research.massive
+          else
+            echo 'No market-data key configured; prices remain unavailable.'
+          fi
+      - name: Identify official SEC archive versions
+        id: archive-version
+        run: python3 scripts/sec_archive_cache_key.py
+      - name: Reuse unchanged official archives
+        id: sec-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/raw/sec/submissions.zip
+            data/raw/sec/companyfacts.zip
+          key: ${{ runner.os }}-sec-archives-v1-${{ steps.archive-version.outputs.key }}
       - name: Download official nightly SEC archives
+        if: steps.sec-cache.outputs.cache-hit != 'true'
         run: |
           test -n "$SEC_CONTACT" || { echo 'Set the SEC_CONTACT repository secret'; exit 1; }
           mkdir -p data/raw/sec
@@ -47,6 +67,17 @@ jobs:
           curl --fail --location --retry 3 --retry-all-errors --max-time 1800 \
             --user-agent "$SEC_CONTACT" --output data/raw/sec/companyfacts.zip \
             https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip
+      - name: Validate newly downloaded archives
+        if: steps.sec-cache.outputs.cache-hit != 'true'
+        run: |
+          python3 - <<'PYZIP'
+          import zipfile
+          for name in ('submissions', 'companyfacts'):
+              with zipfile.ZipFile(f'data/raw/sec/{name}.zip') as archive:
+                  bad = archive.testzip()
+                  if bad:
+                      raise SystemExit(f'{name}: damaged archive member {bad}')
+          PYZIP
       - name: Rebuild and validate site
         run: |
           python3 -m research.refresh \

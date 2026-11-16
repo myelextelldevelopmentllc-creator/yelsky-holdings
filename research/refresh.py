@@ -91,6 +91,9 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
             raise ValueError(f"SEC fact coverage {covered:.1%} below {min_facts_coverage:.1%}; keeping previous site")
         if staging.exists():
             shutil.rmtree(staging)
+        from .massive import read_eod, import_eod
+        daily_prices = read_eod(data_root / "raw" / "market" / "massive-eod.json", as_of)
+        price_summary = import_eod(db, daily_prices) if daily_prices else None
         screens = run_screens(db, config, as_of, data_root / "exports" / "screens.csv")
         report = build_report(db, staging / "index.html", as_of, external_data=True)
         if len(screens["runs"]) < 3 or any(report["score_method"][name] != "percentile"
@@ -108,7 +111,7 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
                     "other_file_time": universe["other_file_time"],
                     "submissions_zip_sha256": bulk["submissions_zip_sha256"],
                     "companyfacts_zip_sha256": bulk["companyfacts_zip_sha256"],
-                    "screen_runs": report["run_ids"]}
+                    "screen_runs": report["run_ids"], "market_prices": price_summary}
         (staging / "refresh.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     validate_site_assets(staging)
     _promote(staging, site_dir)

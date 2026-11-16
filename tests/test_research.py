@@ -176,6 +176,24 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("Financial models", out.read_text())
         self.assertNotIn("/*VALUATION_CODE*/", out.read_text())
 
+    def test_end_of_day_price_is_dated_and_not_a_market_cap(self):
+        from research.massive import import_eod
+        quote = {"close": 123.45, "as_of": "2026-11-13", "source": "Massive grouped daily bars", "currency": "USD", "adjustment_policy": "unadjusted"}
+        snapshot = {"mode": "end_of_day", "as_of": "2026-11-13", "retrieved_at_utc": "2026-11-15T12:00:00+00:00", "prices": {"AAPL": quote}}
+        cache = self.path / "raw" / "market" / "massive-eod.json"
+        cache.parent.mkdir(parents=True)
+        cache.write_text(json.dumps(snapshot))
+        summary = import_eod(self.db, snapshot)
+        self.assertEqual(summary["rows"], 1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM prices").fetchone()[0], 1)
+        out = self.path / "exports" / "report.html"
+        build_report(self.db, out, "2026-11-15")
+        payload = json.loads(out.read_text().split("const report=", 1)[1].split(";\nconst $", 1)[0])
+        apple = next(row for row in payload["rows"] if row["ticker"] == "AAPL")
+        self.assertEqual(apple["market_price"]["close"], 123.45)
+        self.assertIsNone(apple["market_cap_usd"])
+        self.assertIn("Previous daily close", out.read_text())
+
     def test_cli_report_and_bad_prices(self):
         out = self.path / "cli.html"
         self.assertEqual(main(["--db", str(self.path / "research.db"), "research-report",

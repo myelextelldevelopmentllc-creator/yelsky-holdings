@@ -99,3 +99,9 @@ Open **Financial models** in the dashboard sidebar to review annual historical s
 
 
 Public refresh builds split screening data into small files to meet Cloudflare's per-asset size limit. The financial model workspace also includes week-to-ten-year financial scenario projections, with explicit assumptions and an Excel worksheet; these are not stock-price predictions.
+
+
+The refresh workflow can rebuild hourly, reusing unchanged SEC archives. Open dashboards detect newer snapshots while preserving edited model inputs until the user chooses to reload. The **Model templates** tab exposes the implemented company-appropriate valuation methods. Delayed market prices are not yet connected; see the [provider setup and modeling roadmap](docs/market-data-plan.md).
+
+
+An optional Stocks Basic end-of-day connector reads the GitHub secret `MASSIVE_API_KEY`, fetches grouped daily bars, and publishes dated closes in the dashboard and model exports. Its live account entitlement still requires a successful test with the owner's key; no key or paid plan is bundled. See [Basic setup](docs/market-data-plan.md#basic-plan-end-of-day-connector).

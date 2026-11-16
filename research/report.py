@@ -73,6 +73,10 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     if not snapshot:
         raise ValueError("Run sync-tickers and build-universe before research-report")
     prices = read_prices(price_csv, as_of)
+    from .massive import read_eod
+    daily_prices = read_eod(output.parent.parent / "raw" / "market" / "massive-eod.json", as_of)
+    # refresh staging and exports both sit immediately below the configured data root.
+    quotes = daily_prices["prices"] if daily_prices else {}
     query = ("SELECT l.ticker,l.exchange,l.security_name,l.cik,i.sic "
              "FROM listing_observations l JOIN issuers i ON i.cik=l.cik "
              "WHERE l.snapshot_id=? AND l.classification='candidate_common'")
@@ -156,6 +160,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         results.append({"category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
+                        "market_price": quotes.get(listing["ticker"]),
                         "metrics": metrics["values"], "history_path": f"{output.stem}-financials/{cik}.json", "missing": metrics["missing"],
                         "evidence": metrics["evidence"], "event_evidence": event_evidence,
                         "market_cap_usd": cap,
@@ -192,6 +197,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                             for column in (f"{name}_score", f"{name}_reason")]
         writer.writerow(["ticker", "issuer_name", "exchange", "cik", "sic", "fiscal_period_end",
                          "revenue_usd", "free_cash_flow_usd", "market_cap_usd", "market_cap_date",
+                         "daily_close_usd", "daily_close_date", "daily_close_source",
                          *dict.fromkeys(strategy_columns)])
         for row in results:
             safe_name = row["name"]
@@ -200,7 +206,9 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             writer.writerow([row["ticker"], safe_name, row["exchange"], row["cik"], row["sic"],
                              row["period_end"], row["metrics"].get("revenue"),
                              row["metrics"].get("free_cash_flow"), row["market_cap_usd"],
-                             row["market_cap_date"], *[
+                             row["market_cap_date"], (row.get("market_price") or {}).get("close"),
+                             (row.get("market_price") or {}).get("as_of"),
+                             (row.get("market_price") or {}).get("source"), *[
                                  item for name in dict.fromkeys(("quality", "growth", "value", *strategy_names))
                                  for item in (row["screens"].get(name, {}).get("score"),
                                               row["screens"].get(name, {}).get("reason",
