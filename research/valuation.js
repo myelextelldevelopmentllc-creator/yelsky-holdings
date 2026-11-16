@@ -13,6 +13,33 @@ function modelProjection(revenue,a,mode='proxy'){
   if(![pv,terminalPV,enterprise].every(Number.isFinite))throw Error('Scenario exceeds numeric limits.');
   return {...result,forecast,pv,terminal,terminalPV,enterprise,equity:enterprise-a.net_debt,perShare:a.shares>0?(enterprise-a.net_debt)/a.shares:null};
 }
+const PROJECTION_PERIODS=[
+  {id:'week',label:'Next week',days:7},
+  {id:'month',label:'Next month',months:1},
+  {id:'three_months',label:'Next 3 months',months:3},
+  {id:'six_months',label:'Next 6 months',months:6},
+  {id:'twelve_months',label:'Next 12 months',months:12},
+  {id:'three_years',label:'Next 3 years',months:36},
+  {id:'five_years',label:'Next 5 years',months:60},
+  {id:'ten_years',label:'Next 10 years',months:120}
+];
+function projectTimePeriods(baseRevenue,a,asOf,mode='proxy'){
+  modelProjection(baseRevenue,a,mode); // Apply the same input validation as the DCF.
+  const start=new Date(asOf+'T00:00:00Z');
+  if(!Number.isFinite(start.getTime())||start.toISOString().slice(0,10)!==asOf)throw Error('Projection start date must be a valid YYYY-MM-DD date.');
+  return PROJECTION_PERIODS.map(period=>{
+    const end=new Date(start);let years;
+    if(period.days){end.setUTCDate(end.getUTCDate()+period.days);years=period.days/365.25;}
+    else{const day=start.getUTCDate();end.setUTCDate(1);end.setUTCMonth(end.getUTCMonth()+period.months);const lastDay=new Date(Date.UTC(end.getUTCFullYear(),end.getUTCMonth()+1,0)).getUTCDate();end.setUTCDate(Math.min(day,lastDay));years=period.months/12;}
+    const rate=Math.log1p(a.revenue_growth),annualRunRate=baseRevenue*Math.exp(rate*years);
+    // Integral of a smoothly compounded annual revenue run rate over the period.
+    const revenue=Math.abs(rate)<1e-12?baseRevenue*years:baseRevenue*Math.expm1(rate*years)/rate;
+    const ebit=revenue*a.operating_margin,nopat=ebit*(1-a.tax_rate);
+    const cash=mode==='bridge'?nopat+revenue*a.da_ratio-revenue*a.capex_ratio-(annualRunRate-baseRevenue)*a.nwc_ratio:nopat*a.fcff_to_nopat;
+    if(![annualRunRate,revenue,ebit,cash].every(Number.isFinite))throw Error('Projection exceeds numeric limits.');
+    return {id:period.id,label:period.label,endDate:end.toISOString().slice(0,10),years,annualRunRate,revenue,ebit,cash};
+  });
+}
 function xmlEscape(value){return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));}
 // Minimal OOXML writer: a real .xlsx workbook with typed cells and number formats.
 function storedZip(files){
@@ -40,7 +67,7 @@ function financialWorkbook(sections,company,asOf){
   }
   return storedZip(files);
 }
-function financialSections(row,a,result,mode,debtKnown,sharesKnown){
+function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
   const history=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence}]).slice(0,5).reverse();
   const groups=[['Income statement',[['Revenue','revenue'],['Cost of revenue','cost_of_revenue'],['Gross profit','gross_profit'],['Research and development','research_development'],['Selling, general and administrative','selling_general_administrative'],['Operating income','operating_income'],['Interest expense','interest_expense'],['Income before tax','pretax_income'],['Income tax expense','tax_expense'],['Net income','net_income']]],['Balance sheet',[['Cash and equivalents','cash'],['Current assets','current_assets'],['Property, plant and equipment, net','property_plant_equipment'],['Total assets','assets'],['Current liabilities','current_liabilities'],['Current portion of long-term debt','debt_current'],['Noncurrent long-term debt','debt_noncurrent'],['Total liabilities','liabilities'],["Stockholders’ equity",'equity'],['Retained earnings','retained_earnings']]],['Cash flow statement',[['Operating cash flow','operating_cash'],['Depreciation and amortization','depreciation_amortization'],['Capital expenditure (cash outlay)','capex'],['Investing cash flow','investing_cash'],['Financing cash flow','financing_cash'],['Free cash flow (CFO − capex)','free_cash_flow']]]];
   const sections=groups.map(([title,keys])=>({title,headers:['USD in millions',...history.map(h=>h.period_end||'Unavailable')],rows:keys.map(([name,key])=>({cells:[name,...history.map(h=>valueCell(h.values[key]))],total:['net_income','assets','liabilities','equity','free_cash_flow'].includes(key)}))}));
@@ -56,9 +83,14 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown){
     const growths=[-0.01,-0.005,0,.005,.01].map(d=>a.terminal_growth+d),discounts=[-.02,-.01,0,.01,.02].map(d=>a.discount_rate+d);
     sections.push({title:'Sensitivity',headers:['Enterprise value / discount rate',...growths.map(g=>valueCell(g,'percent'))],rows:discounts.map(d=>[valueCell(d,'percent'),...growths.map(g=>{try{return valueCell(modelProjection(row.metrics.revenue,{...a,discount_rate:d,terminal_growth:g},mode).enterprise);}catch{return valueCell(null);}})])});
   }
+  if(result&&asOf){
+    const periods=projectTimePeriods(row.metrics.revenue,a,asOf,mode);
+    sections.push({title:'Time-period projections',headers:['Financial scenario','Period end','End annual revenue run-rate ($m)','Revenue over period ($m)','EBIT over period ($m)',mode==='bridge'?'FCFF over period ($m)':'FCFF proxy over period ($m)'],rows:periods.map(p=>({id:p.id,cells:[p.label,p.endDate,valueCell(p.annualRunRate),valueCell(p.revenue),valueCell(p.ebit),valueCell(p.cash)]}))});
+  }
   const sources=[];
   for(const h of history)for(const [key,e] of Object.entries(h.evidence||{})){const accession=String(e.accession||'');sources.push([key.replaceAll('_',' '),h.period_end,e.tag,e.filed,accession,/^\d{10}-\d{2}-\d{6}$/.test(accession)?'https://www.sec.gov/Archives/edgar/data/'+Number(row.cik)+'/'+accession.replaceAll('-','')+'/'+accession+'-index.html':'']);}
   sources.push(['Methodology','Historical values are selected SEC facts, not complete audited statements. Missing figures remain blank.']);
+  sources.push(['Projection convention','Smooth annual growth, no seasonality; months use months/12 and the week uses 7/365.25 years. Not price forecasts or company guidance.']);
   sources.push(['Cash-flow method',mode==='bridge'?'NOPAT + D&A - capex - change in working capital; analyst assumptions':'FCFF proxy; CFO minus capex is not unlevered FCFF.']);
   if(!debtKnown)sources.push(['Missing input','Net debt is unknown; equity value is unavailable.']);
   if(!sharesKnown)sources.push(['Missing input','Verified diluted shares are unknown; per-share value is unavailable.']);
@@ -85,7 +117,7 @@ function renderValuationStudio(){
   if(!valuationCompany){root.append(valElement('div','Search for a company and choose Open model. Historical figures remain available even when valuation inputs are incomplete.','val-body'));return;}
   const row=valuationCompany,body=valElement('div',undefined,'val-body');root.append(body);
   const sectionsHost=document.createElement('div'),tabs=valElement('div',undefined,'val-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Financial model sections');body.append(tabs);
-  const pages=['Overview','Historical statements','Assumptions & forecast','Valuation & sensitivity','Sources'];let active='Overview';
+  const pages=['Overview','Historical statements','Assumptions & forecast','Time-period projections','Valuation & sensitivity','Sources'];let active='Overview',selectedPeriod='twelve_months';
   const allInputs={};let mode='proxy';const eligible=row.model?.model_type==='operating_dcf'&&row.model.defaults;
   if(eligible){for(const [k,v] of Object.entries(row.model.defaults))allInputs[k]=v;allInputs.da_ratio=Number.isFinite(row.metrics.depreciation_amortization)?row.metrics.depreciation_amortization/row.metrics.revenue:null;allInputs.capex_ratio=Number.isFinite(row.metrics.capex)?row.metrics.capex/row.metrics.revenue:null;allInputs.nwc_ratio=null;
     if(row.model.warnings.some(w=>w.startsWith('Net debt defaults')))allInputs.net_debt=null;allInputs.shares=null;}
@@ -104,7 +136,7 @@ function renderValuationStudio(){
   function recalculate(){
     let a={},result=null,error=null;const debtKnown=eligible&&inputs.net_debt.value.trim()!=='',sharesKnown=eligible&&inputs.shares.value.trim()!==''&&Number(inputs.shares.value)>0;
     if(eligible)try{for(const [k,i] of Object.entries(inputs)){if(!i.value.trim()){if(['net_debt','shares'].includes(k))a[k]=0;else if(['da_ratio','capex_ratio','nwc_ratio'].includes(k))a[k]=null;else throw Error('Complete '+(i.getAttribute('aria-label'))+'.');}else a[k]=Number(i.value)*Number(i.dataset.scale);}result=modelProjection(row.metrics.revenue,a,mode);}catch(e){error=e.message;}
-    sections=financialSections(row,a,result,mode,debtKnown,sharesKnown);current={a,result};sectionsHost.replaceChildren();output.replaceChildren();
+    sections=financialSections(row,a,result,mode,debtKnown,sharesKnown,report.as_of);current={a,result};sectionsHost.replaceChildren();output.replaceChildren();
     if(active==='Overview'){
       sectionsHost.append(valElement('h3','Investment model summary'),valElement('p','SEC annual period: '+(row.period_end||'Unavailable')+' · '+row.exchange+' · '+(row.category||'Unknown category').replaceAll('_',' '),'val-note'));
       const kpis=valElement('div',undefined,'val-kpis');for(const [label,value] of [['Annual revenue ($m)',valueCell(row.metrics.revenue)],['Operating margin',valueCell(row.metrics.revenue>0?row.metrics.operating_income/row.metrics.revenue:null,'percent')],['Free cash flow ($m)',valueCell(row.metrics.free_cash_flow)],['DCF enterprise value ($m)',valueCell(result?.enterprise)]]){const card=valElement('div',undefined,'val-kpi');card.append(valElement('span',label),valElement('strong',showValue(value)));kpis.append(card);}sectionsHost.append(kpis);
@@ -115,6 +147,18 @@ function renderValuationStudio(){
     if(row.history_warning)output.append(valElement('p',row.history_warning,'val-alert'));
     if(active==='Historical statements')for(const section of sections.slice(0,3))sectionsHost.append(renderFinancialTable(section));
     if(active==='Assumptions & forecast'){if(!eligible)sectionsHost.append(valElement('p','Generic DCF is unavailable for this company. Historical statements and sources remain accessible.','val-alert'));for(const s of sections.filter(s=>s.title==='DCF forecast'))sectionsHost.append(renderFinancialTable(s));}
+    if(active==='Time-period projections'){
+      sectionsHost.append(valElement('h3','Financial scenarios by time period'),valElement('p','Scenario start: '+report.as_of+' · Base SEC fiscal period: '+(row.period_end||'Unavailable')+'. Projections use the annual inputs in Assumptions & forecast, held constant across horizons.','val-note'));
+      if(!result)sectionsHost.append(valElement('p','Complete valid DCF assumptions for an eligible operating company to see these projections.','val-alert'));
+      else{
+        const control=valElement('label','Highlight a projection period'),select=document.createElement('select');select.setAttribute('aria-label','Projection time period');
+        for(const p of PROJECTION_PERIODS){const option=valElement('option',p.label);option.value=p.id;option.selected=p.id===selectedPeriod;select.append(option);}control.append(select);sectionsHost.append(control);select.onchange=()=>{selectedPeriod=select.value;recalculate();};
+        const period=PROJECTION_PERIODS.find(p=>p.id===selectedPeriod);
+        if(period.months>=12)sectionsHost.append(action('Use '+period.months/12+'-year DCF horizon',()=>{inputs.years.value=period.months/12;tab('Assumptions & forecast');}));
+        const table=sections.find(s=>s.title==='Time-period projections');sectionsHost.append(renderFinancialTable({...table,rows:table.rows.map(r=>({...r,total:r.id===selectedPeriod}))}));
+      }
+      sectionsHost.append(valElement('p','These are smoothed financial scenarios, not share-price targets, near-term trading signals, or management guidance. Revenue over a period is the integral of the modeled annual run-rate; it differs from the annual run-rate at the period end. Seasonality, quarterly actuals, acquisitions and shocks are not modeled. A week uses 7/365.25 years; month/year horizons use calendar months/12 with month-end dates clamped.','val-alert'));
+    }
     if(active==='Valuation & sensitivity'){for(const s of sections.filter(s=>['Valuation bridge','Sensitivity'].includes(s.title)))sectionsHost.append(renderFinancialTable(s));sectionsHost.append(valElement('p','Sensitivity shows enterprise value in USD millions: columns vary terminal growth and rows vary discount rate. Dashes mark unsupported scenarios. Exit multiples show future exit-year values separately from present values.','val-note'));}
     if(active==='Sources')sectionsHost.append(renderFinancialTable(sections.at(-1)));
     if(error)output.append(valElement('p',error,'val-alert'));

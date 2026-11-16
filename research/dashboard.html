@@ -109,6 +109,7 @@
     <div class="side-bottom"><span>Source snapshot</span><strong id="side-date"></strong><small id="side-hash"></small></div>
   </aside>
   <main class="main">
+    <div id="report-load-status" role="status" hidden style="padding:20px;margin:20px;background:#173452;color:white;border-radius:8px"></div>
     <div class="topline"><div>WORKSPACE <span aria-hidden="true">/</span> <strong>Universe</strong></div><div class="right"><span class="dot"></span> SEC filing data <span aria-hidden="true">·</span> As of <strong id="asof"></strong></div></div>
     <section class="hero"><div><span class="eyebrow">The research desk</span><h1>Find the signal<br>in the filings.</h1><p>A focused starting point for exploring listed companies. Compare transparent screens, then inspect the evidence behind each number.</p></div><a id="download" class="btn primary" download>↓ &nbsp; Download CSV</a></section>
     <section class="summary" aria-label="Research coverage">
@@ -141,7 +142,6 @@
   </main>
 </div>
 <div id="overlay" class="overlay" role="dialog" aria-modal="true" aria-label="Company research details" aria-hidden="true"><div class="drawer"><div class="drawer-top"><span>COMPANY RESEARCH</span><button type="button" id="close">Close ✕</button></div><div id="drawer-content"></div></div></div>
-<div id="report-load-status" role="status" hidden style="padding:20px;margin:20px;background:#173452;color:white;border-radius:8px"></div>
 <script>
 (async()=>{
 const report=/*REPORT_DATA*/null;

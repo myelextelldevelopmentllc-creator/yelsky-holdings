@@ -13,7 +13,8 @@ class ValuationExportTests(unittest.TestCase):
             path = Path(tmp) / "model.xlsx"
             subprocess.run(["node", "tests/test_valuation_js.cjs", str(path)], cwd=root, check=True)
             workbook = load_workbook(path)
-            self.assertEqual(len(workbook.sheetnames), 8)
+            self.assertEqual(len(workbook.sheetnames), 9)
+            self.assertIn("Time-period projections", workbook.sheetnames)
             self.assertEqual(workbook["DCF forecast"]["B7"].data_type, "n")
             self.assertAlmostEqual(workbook["DCF forecast"]["B7"].value, .00105)
             self.assertEqual(workbook["Assumptions"]["B7"].number_format, "0.0%")
