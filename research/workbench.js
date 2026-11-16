@@ -83,7 +83,7 @@ function appendModel(box,row){
 }
 
 function setupWeights(){
-  const panel=$('workbench');panel.replaceChildren(heading('Customize '+strategy+' weights'));
+  const panel=$('workbench');panel.replaceChildren(heading('Customize '+strategy.replaceAll('_',' ')+' weights'));
   const info=document.createElement('p');info.textContent='Change factor weights to explore rankings using saved peer percentiles. Original exclusions stay in place; missing factors must meet the saved coverage threshold. Browser scenarios do not overwrite saved research runs. Data cutoff: '+report.as_of+'.';panel.append(info);
   const spec=report.screen_configs?.[strategy];if(!spec?.weights){panel.append(line('Weights unavailable','Run screens and regenerate the report first.'));return;}
   const grid=document.createElement('div');grid.className='workbench-grid';panel.append(grid);const inputs={};

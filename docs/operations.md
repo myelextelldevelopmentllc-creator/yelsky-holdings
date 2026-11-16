@@ -175,3 +175,9 @@ The workflow checks official SEC archive ETag/Last-Modified metadata and reuses 
 Open dashboards check the published manifest every minute. A new snapshot reloads automatically unless numeric model inputs have been edited. In that case, a banner offers an explicit reload, leaving the edited model open. This does not persist edits across browser sessions.
 
 The Financial models workspace now has a **Model templates** tab. It offers historical statements, proxy DCF, explicit FCFF DCF, exit-multiple valuation, and the existing sector-specific models when the company has compatible facts. An integrated three-statement model and LBO are marked as planned, not presented as completed products. Price feeds remain disconnected until a provider account, endpoint entitlements and public-display permissions are verified.
+
+### Organized research interface
+
+The dashboard now separates screener, local watchlist, financial models, methodology, and data coverage into navigable views. Appearance and row-density controls persist in the browser. `/` focuses global search; stars save securities locally. Company briefs group screen details and filing evidence into expandable sections. Financial model overviews plot reported annual revenue/free cash flow rather than invented market-price history. The full source provenance and missing-data reasons are on **Data & coverage**.
+
+The redesign preserves the existing quote connector, projections, model calculations, exports, hourly workflow and chunked asset-size protection. UI browser checks run in a separate workflow on code changes rather than adding browser setup to every hourly data rebuild. See [design and validation notes](interface-design.md).

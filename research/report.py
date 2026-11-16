@@ -187,6 +187,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     template = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
     page_data = write_report_chunks(data, output) if external_data else data
     payload = json.dumps(page_data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
+    template = template.replace("/*DESIGN_CSS*/", (Path(__file__).parent / "design.css").read_text(encoding="utf-8"))
+    template = template.replace("/*INTERFACE_CODE*/", (Path(__file__).parent / "interface.js").read_text(encoding="utf-8"))
     template = template.replace("/*WORKBENCH_CODE*/", (Path(__file__).parent / "workbench.js").read_text(encoding="utf-8"))
     template = template.replace("/*VALUATION_CODE*/", (Path(__file__).parent / "valuation.js").read_text(encoding="utf-8"))
     output.write_text(template.replace("/*REPORT_DATA*/null", payload), encoding="utf-8")

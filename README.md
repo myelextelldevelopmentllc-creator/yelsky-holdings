@@ -105,3 +105,6 @@ The refresh workflow can rebuild hourly, reusing unchanged SEC archives. Open da
 
 
 An optional Stocks Basic end-of-day connector reads the GitHub secret `MASSIVE_API_KEY`, fetches grouped daily bars, and publishes dated closes in the dashboard and model exports. Its live account entitlement still requires a successful test with the owner's key; no key or paid plan is bundled. See [Basic setup](docs/market-data-plan.md#basic-plan-end-of-day-connector).
+
+
+The organized research interface provides a screener, a browser-local watchlist, a financial model workspace, methodology controls, and a dedicated coverage view. It supports light/dark appearance, row density, keyboard search and annual financial trend charts. [Interface design and browser checks](docs/interface-design.md).
