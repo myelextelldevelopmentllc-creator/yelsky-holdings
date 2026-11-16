@@ -6,13 +6,18 @@ import csv
 import json
 import os
 import sys
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 
 from .batch import ingest_batch, ingest_candidates
+from .bulk import import_bulk
 from .database import connect, import_companyfacts, import_submissions, import_tickers
 from .listings import build_universe, download_directories, export_universe
+from .model import build_model
+from .prices import POLICIES, import_price_csv
 from .report import build_report
+from .screening import run_screens
 from .sec import SECClient, cik10
 
 
@@ -38,6 +43,12 @@ def parser() -> argparse.ArgumentParser:
     candidates.add_argument("--limit", type=int, default=25, help="Maximum unique CIKs, 1-1000")
     candidates.add_argument("--offset", type=int, default=0, help="CIKs to skip in latest universe")
     candidates.add_argument("--sic-prefix", help="Only issuers with previously loaded matching SIC")
+    bulk = sub.add_parser("bulk-ingest", help="Import the current universe from downloaded SEC nightly ZIPs")
+    bulk.add_argument("--submissions-zip", type=Path, required=True)
+    bulk.add_argument("--facts-zip", type=Path, required=True)
+    bulk.add_argument("--as-of", default=date.today().isoformat())
+    bulk.add_argument("--limit", type=int, help="Optional 1-1000 company pilot; default all candidates")
+    bulk.add_argument("--offset", type=int, default=0)
     sub.add_parser("status", help="Show database counts")
     export = sub.add_parser("export", help="Export ticker observations as CSV")
     export.add_argument("--out", type=Path, required=True)
@@ -56,6 +67,25 @@ def parser() -> argparse.ArgumentParser:
     report.add_argument("--as-of", default=date.today().isoformat(), help="Decision date, YYYY-MM-DD")
     report.add_argument("--market-caps", type=Path, help="Optional ticker,as_of,market_cap_usd CSV for value screen")
     report.add_argument("--sic-prefix", help="Limit to previously loaded SEC SIC prefix")
+    screen = sub.add_parser("run-screens", help="Save percentile factors, exclusion reasons, rankings and CSVs")
+    screen.add_argument("--config", type=Path, default=Path("config/screens.json"))
+    screen.add_argument("--as-of", default=date.today().isoformat())
+    screen.add_argument("--market-caps", type=Path, help="Verified dated market caps, optional for value")
+    screen.add_argument("--strategy", help="One configured strategy; default all")
+    screen.add_argument("--out", type=Path, default=Path("data/exports/screens.csv"))
+    price = sub.add_parser("import-prices", help="Import a permitted historical Close CSV with explicit provenance")
+    price.add_argument("csv", type=Path)
+    price.add_argument("--source", required=True, help="Provider or URL, plus verify usage rights")
+    price.add_argument("--adjustment-policy", choices=sorted(POLICIES), required=True)
+    price.add_argument("--ticker", help="Required when CSV lacks Ticker column")
+    price.add_argument("--exchange", help="Disambiguate duplicate ticker listings")
+    sub.add_parser("price-status", help="Show stored price coverage and adjustment policies")
+    model = sub.add_parser("build-model", help="Generate editable SEC-sourced Excel DCF for a ticker")
+    model.add_argument("ticker")
+    model.add_argument("--as-of", default=date.today().isoformat())
+    model.add_argument("--exchange", help="Disambiguate listings")
+    model.add_argument("--assumptions", type=Path, help="JSON with editable model assumptions")
+    model.add_argument("--out", type=Path, required=True, help="Output .xlsx path")
     return p
 
 
@@ -84,10 +114,43 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "ingest":
             args.cik = cik10(args.cik)
-        with connect(args.db) as db:
+        with closing(connect(args.db)) as db, db:
             if args.command == "status":
                 result = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-                          for table in ("issuers", "security_observations", "filings", "financial_facts", "sources")}
+                          for table in ("issuers", "securities", "security_observations", "filings",
+                                        "financial_facts", "prices", "factor_values", "screen_runs",
+                                        "screen_results", "sources")}
+            elif args.command == "price-status":
+                current = db.execute("SELECT COUNT(*) FROM securities WHERE classification='candidate_common' "
+                                     "AND last_seen_snapshot_id=(SELECT snapshot_id FROM listing_snapshots "
+                                     "ORDER BY created_at DESC,snapshot_id DESC LIMIT 1)").fetchone()[0]
+                covered = db.execute("SELECT COUNT(DISTINCT p.security_id) FROM prices p "
+                                     "JOIN securities s ON s.security_id=p.security_id "
+                                     "WHERE s.classification='candidate_common' AND s.last_seen_snapshot_id="
+                                     "(SELECT snapshot_id FROM listing_snapshots "
+                                     "ORDER BY created_at DESC,snapshot_id DESC LIMIT 1)").fetchone()[0]
+                result = {"observations": db.execute("SELECT COUNT(*) FROM prices").fetchone()[0],
+                          "securities": db.execute("SELECT COUNT(DISTINCT security_id) FROM prices").fetchone()[0],
+                          "current_candidates": current, "current_candidates_with_prices": covered,
+                          "candidate_coverage_pct": round(100 * covered / current, 2) if current else 0,
+                          "sources": [dict(row) for row in db.execute(
+                              "SELECT source,adjustment_policy,COUNT(*) AS observations,"
+                              "MIN(price_date) AS earliest,MAX(price_date) AS latest "
+                              "FROM prices GROUP BY source,adjustment_policy ORDER BY source")]}
+            elif args.command == "import-prices":
+                result = import_price_csv(db, args.csv, source=args.source,
+                                          policy=args.adjustment_policy, ticker=args.ticker,
+                                          exchange=args.exchange)
+            elif args.command == "bulk-ingest":
+                result = import_bulk(db, args.submissions_zip, args.facts_zip,
+                                     as_of=args.as_of, limit=args.limit, offset=args.offset,
+                                     progress=lambda n, total, cik: print(f"{n}/{total} {cik}", file=sys.stderr))
+            elif args.command == "build-model":
+                result = build_model(db, args.ticker, args.as_of, args.out,
+                                     args.assumptions, args.exchange)
+            elif args.command == "run-screens":
+                result = run_screens(db, args.config, args.as_of, args.out,
+                                     args.market_caps, args.strategy)
             elif args.command == "export":
                 result = export_snapshot(db, args.out, args.snapshot)
             elif args.command == "export-universe":

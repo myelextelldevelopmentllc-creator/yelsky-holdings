@@ -61,6 +61,41 @@ CREATE TABLE IF NOT EXISTS listing_observations (
  PRIMARY KEY(snapshot_id,ticker,exchange)
 );
 CREATE INDEX IF NOT EXISTS idx_listing_class ON listing_observations(snapshot_id,classification);
+CREATE TABLE IF NOT EXISTS securities (
+ security_id INTEGER PRIMARY KEY, ticker TEXT NOT NULL, exchange TEXT NOT NULL,
+ cik TEXT REFERENCES issuers(cik), security_type TEXT NOT NULL,
+ classification TEXT NOT NULL, last_seen_snapshot_id TEXT NOT NULL REFERENCES listing_snapshots(snapshot_id),
+ UNIQUE(ticker,exchange)
+);
+CREATE INDEX IF NOT EXISTS idx_securities_cik ON securities(cik);
+CREATE TABLE IF NOT EXISTS prices (
+ security_id INTEGER NOT NULL REFERENCES securities(security_id), price_date TEXT NOT NULL,
+ source TEXT NOT NULL, raw_close REAL, adjusted_close REAL,
+ adjustment_policy TEXT NOT NULL, retrieved_at TEXT NOT NULL,
+ PRIMARY KEY(security_id,price_date,source),
+ CHECK(raw_close > 0 OR raw_close IS NULL),
+ CHECK(adjusted_close > 0 OR adjusted_close IS NULL)
+);
+CREATE TABLE IF NOT EXISTS screen_runs (
+ run_id TEXT PRIMARY KEY, strategy TEXT NOT NULL, as_of TEXT NOT NULL,
+ snapshot_id TEXT NOT NULL REFERENCES listing_snapshots(snapshot_id),
+ config_json TEXT NOT NULL, created_at TEXT NOT NULL,
+ candidate_count INTEGER NOT NULL, scored_count INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS factor_values (
+ run_id TEXT NOT NULL REFERENCES screen_runs(run_id),
+ security_id INTEGER NOT NULL REFERENCES securities(security_id),
+ factor TEXT NOT NULL, value REAL NOT NULL, period_end TEXT,
+ PRIMARY KEY(run_id,security_id,factor)
+);
+CREATE TABLE IF NOT EXISTS screen_results (
+ run_id TEXT NOT NULL REFERENCES screen_runs(run_id),
+ security_id INTEGER NOT NULL REFERENCES securities(security_id),
+ score REAL, rank INTEGER, exclusion_reason TEXT, peer_cohort TEXT NOT NULL,
+ components_json TEXT NOT NULL,
+ PRIMARY KEY(run_id,security_id)
+);
+CREATE INDEX IF NOT EXISTS idx_screen_rank ON screen_results(run_id,rank);
 """
 
 
@@ -80,6 +115,22 @@ def connect(path: Path) -> sqlite3.Connection:
 def record_source(db: sqlite3.Connection, metadata: dict) -> None:
     db.execute("INSERT OR IGNORE INTO sources VALUES (?,?,?,?)",
                (metadata["sha256"], metadata["url"], metadata["cache_path"], metadata["retrieved_at"]))
+
+
+def sync_securities(db: sqlite3.Connection, snapshot_id: str) -> int:
+    """Refresh the latest security identity while retaining immutable listing snapshots."""
+    rows = db.execute("SELECT ticker,exchange,cik,classification FROM listing_observations "
+                      "WHERE snapshot_id=?", (snapshot_id,)).fetchall()
+    with db:
+        db.executemany(
+            "INSERT INTO securities(ticker,exchange,cik,security_type,classification,last_seen_snapshot_id) "
+            "VALUES(?,?,?,?,?,?) ON CONFLICT(ticker,exchange) DO UPDATE SET "
+            "cik=excluded.cik,security_type=excluded.security_type,"
+            "classification=excluded.classification,last_seen_snapshot_id=excluded.last_seen_snapshot_id",
+            [(r["ticker"], r["exchange"], r["cik"],
+              "provisional_common" if r["classification"] == "candidate_common" else "unverified",
+              r["classification"], snapshot_id) for r in rows])
+    return len(rows)
 
 
 def import_tickers(db: sqlite3.Connection, data: dict, metadata: dict) -> dict:

@@ -13,8 +13,16 @@ TAGS = {
     "capex": ("PaymentsToAcquirePropertyPlantAndEquipment",),
     "assets": ("Assets",),
     "liabilities": ("Liabilities",),
+    "gross_profit": ("GrossProfit",),
+    "pretax_income": ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"),
+    "tax_expense": ("IncomeTaxExpenseBenefit",),
+    "equity": ("StockholdersEquity",),
+    "cash": ("CashAndCashEquivalentsAtCarryingValue",),
+    "debt_current": ("LongTermDebtCurrent",),
+    "debt_noncurrent": ("LongTermDebtNoncurrent",),
 }
-ANNUAL = {"revenue", "operating_income", "net_income", "operating_cash", "capex"}
+ANNUAL = {"revenue", "operating_income", "net_income", "operating_cash", "capex",
+          "gross_profit", "pretax_income", "tax_expense"}
 
 
 def annual_metrics(db, cik: str, as_of: str) -> dict:
@@ -67,16 +75,24 @@ def annual_metrics(db, cik: str, as_of: str) -> dict:
     periods = sorted({end for key in ANNUAL for end in values[key]}, reverse=True)
     if not periods:
         return {"period_end": None, "prior_end": None, "values": {}, "prior": {},
-                "evidence": {}, "missing": ["annual_us_gaap_facts"]}
+                "evidence": {}, "missing": ["annual_us_gaap_facts"], "history": []}
     period = periods[0]
-    prior = next((p for p in periods[1:] if 330 <= (date.fromisoformat(period) - date.fromisoformat(p)).days <= 400), None)
-    current = {key: entries[period][1] for key, entries in values.items() if period in entries}
-    previous = {key: entries[prior][1] for key, entries in values.items() if prior and prior in entries}
+    comparable = [period]
+    for candidate in periods[1:]:
+        if 330 <= (date.fromisoformat(comparable[-1]) - date.fromisoformat(candidate)).days <= 400:
+            comparable.append(candidate)
+        if len(comparable) >= 6:
+            break
+    prior = comparable[1] if len(comparable) > 1 else None
+    history = []
+    for end_date in comparable:
+        item = {key: entries[end_date][1] for key, entries in values.items() if end_date in entries}
+        if "operating_cash" in item and "capex" in item:
+            item["free_cash_flow"] = item["operating_cash"] - item["capex"]
+        history.append({"period_end": end_date, "values": item})
+    current = history[0]["values"]
+    previous = history[1]["values"] if prior else {}
     evidence = {key: entries[period][2] for key, entries in values.items() if period in entries}
-    if "operating_cash" in current and "capex" in current:
-        current["free_cash_flow"] = current["operating_cash"] - current["capex"]
-    if "operating_cash" in previous and "capex" in previous:
-        previous["free_cash_flow"] = previous["operating_cash"] - previous["capex"]
     missing = [key for key in TAGS if key not in current]
     return {"period_end": period, "prior_end": prior, "values": current, "prior": previous,
-            "evidence": evidence, "missing": missing}
+            "evidence": evidence, "missing": missing, "history": history}

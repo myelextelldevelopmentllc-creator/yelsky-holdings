@@ -9,6 +9,9 @@ description = "Local SEC equity research screens and standalone dashboard"
 requires-python = ">=3.11"
 dependencies = []
 
+[project.optional-dependencies]
+modeling = ["openpyxl>=3.1,<4"]
+
 [project.scripts]
 erl = "research.cli:main"
 

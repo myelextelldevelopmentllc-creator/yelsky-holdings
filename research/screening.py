@@ -1,0 +1,246 @@
+"""Versioned cross-sectional screens with inspectable factor percentiles."""
+from __future__ import annotations
+
+import csv
+import json
+import math
+import statistics
+import uuid
+from collections import defaultdict
+from datetime import date
+from pathlib import Path
+
+from .database import sync_securities, utcnow
+from .metrics import annual_metrics
+from .report import read_prices
+
+FACTORS = {
+    "roic_estimate": "higher", "fcf_consistency": "higher", "operating_margin_stability": "higher",
+    "liabilities_to_assets": "lower", "cash_conversion": "higher", "operating_margin": "higher",
+    "gross_margin": "higher", "net_margin": "higher", "return_on_assets": "higher",
+    "revenue_growth_1y": "higher", "revenue_cagr_3y": "higher", "revenue_cagr_5y": "higher",
+    "operating_cash_growth": "higher", "fcf_growth_1y": "higher", "fcf_margin": "higher",
+    "capex_intensity": "lower", "asset_turnover": "higher", "cash_to_assets": "higher",
+    "earnings_yield": "higher", "fcf_yield": "higher",
+}
+
+
+def _div(a, b, positive=True):
+    if a is None or b is None or (positive and b <= 0) or b == 0:
+        return None
+    value = a / b
+    return value if math.isfinite(value) else None
+
+
+def classify_business(sic: str, name: str, revenue: float | None) -> str:
+    name = name.lower()
+    if sic.startswith(("60", "61", "62")):
+        return "bank_or_broker"
+    if sic.startswith(("63", "64")):
+        return "insurer"
+    if sic == "6798" or "real estate investment trust" in name or " reit" in name:
+        return "reit"
+    if sic.startswith(("2834", "2836")) and (revenue is None or revenue <= 0):
+        return "pre_revenue_biotech"
+    if sic.startswith("49"):
+        return "utility"
+    return "operating" if sic else "unknown_industry"
+
+
+def calculate_factors(metrics: dict, market_cap: float | None = None) -> dict[str, float]:
+    current, prior = metrics["values"], metrics["prior"]
+    history = metrics.get("history", [])
+    get = current.get
+    revenue = get("revenue")
+    f = {
+        "operating_margin": _div(get("operating_income"), revenue),
+        "gross_margin": _div(get("gross_profit"), revenue),
+        "net_margin": _div(get("net_income"), revenue),
+        "fcf_margin": _div(get("free_cash_flow"), revenue),
+        "liabilities_to_assets": _div(get("liabilities"), get("assets")),
+        "cash_conversion": _div(get("operating_cash"), get("net_income")),
+        "return_on_assets": _div(get("net_income"), get("assets")),
+        "asset_turnover": _div(revenue, get("assets")),
+        "cash_to_assets": _div(get("cash"), get("assets")),
+        "capex_intensity": _div(get("capex"), revenue),
+        "revenue_growth_1y": None, "operating_cash_growth": None, "fcf_growth_1y": None,
+        "revenue_cagr_3y": None, "revenue_cagr_5y": None,
+        "fcf_consistency": None, "operating_margin_stability": None,
+        "roic_estimate": None,
+        "earnings_yield": _div(get("net_income"), market_cap),
+        "fcf_yield": _div(get("free_cash_flow"), market_cap),
+    }
+    for metric, factor in (("revenue", "revenue_growth_1y"),
+                           ("operating_cash", "operating_cash_growth"),
+                           ("free_cash_flow", "fcf_growth_1y")):
+        ratio = _div(get(metric), prior.get(metric))
+        f[factor] = ratio - 1 if ratio is not None else None
+    for years in (3, 5):
+        if len(history) > years:
+            older = history[years]["values"].get("revenue")
+            if revenue is not None and older and revenue > 0 and older > 0:
+                elapsed = (date.fromisoformat(history[0]["period_end"]) -
+                           date.fromisoformat(history[years]["period_end"])).days / 365.25
+                if years - .3 <= elapsed <= years + .3:
+                    f[f"revenue_cagr_{years}y"] = (revenue / older) ** (1 / elapsed) - 1
+    fcfs = [item["values"].get("free_cash_flow") for item in history[:5]]
+    if len(fcfs) >= 3 and all(x is not None for x in fcfs):
+        f["fcf_consistency"] = sum(x > 0 for x in fcfs) / len(fcfs)
+    margins = [_div(item["values"].get("operating_income"), item["values"].get("revenue"))
+               for item in history[:5]]
+    if len(margins) >= 3 and all(x is not None for x in margins):
+        # Negative volatility is oriented as "higher is better".
+        f["operating_margin_stability"] = -statistics.pstdev(margins)
+    pretax, tax = get("pretax_income"), get("tax_expense")
+    if pretax is not None and pretax > 0 and tax is not None and get("operating_income") is not None:
+        tax_rate = tax / pretax
+        if 0 <= tax_rate <= .6:
+            def capital(item):
+                if any(item.get(k) is None for k in ("debt_current", "debt_noncurrent", "equity", "cash")):
+                    return None
+                return item["debt_current"] + item["debt_noncurrent"] + item["equity"] - item["cash"]
+            current_cap, prior_cap = capital(current), capital(prior)
+            invested = (current_cap + prior_cap) / 2 if current_cap is not None and prior_cap is not None else current_cap
+            f["roic_estimate"] = _div(get("operating_income") * (1 - tax_rate), invested)
+    return {key: float(value) for key, value in f.items() if value is not None and math.isfinite(value)}
+
+
+def load_config(path: Path) -> dict:
+    config = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(config, dict) or not isinstance(config.get("strategies"), dict):
+        raise ValueError("Screen config needs a strategies object")
+    if not isinstance(config.get("min_peers"), int) or config["min_peers"] < 5:
+        raise ValueError("min_peers must be an integer of at least 5")
+    if not config["strategies"]:
+        raise ValueError("Configure at least one strategy")
+    for name, spec in config["strategies"].items():
+        weights = spec.get("weights") if isinstance(spec, dict) else None
+        coverage = spec.get("min_weight_coverage") if isinstance(spec, dict) else None
+        if (not isinstance(name, str) or not name or not isinstance(weights, dict) or not weights
+                or any(k not in FACTORS or not isinstance(v, (int, float)) or isinstance(v, bool)
+                       or not math.isfinite(v) or v <= 0 for k, v in weights.items())
+                or abs(sum(weights.values()) - 1) > 1e-8
+                or not isinstance(coverage, (int, float)) or isinstance(coverage, bool)
+                or not 0 < coverage <= 1):
+            raise ValueError(f"Invalid strategy configuration: {name}")
+    return config
+
+
+def _percentile(value: float, peers: list[float], direction: str) -> float:
+    less = sum(x < value for x in peers)
+    equal = sum(x == value for x in peers)
+    result = 100 * (less + equal / 2) / len(peers)
+    return round(result if direction == "higher" else 100 - result, 2)
+
+
+def run_screens(db, config_path: Path, as_of: str, output: Path,
+                market_caps: Path | None = None, strategy: str | None = None) -> dict:
+    as_of = date.fromisoformat(as_of).isoformat()
+    config = load_config(config_path)
+    selected = [strategy] if strategy else list(config["strategies"])
+    if any(s not in config["strategies"] for s in selected):
+        raise ValueError("Unknown strategy; choose from " + ", ".join(config["strategies"]))
+    snapshot = db.execute("SELECT snapshot_id FROM listing_snapshots "
+                          "ORDER BY created_at DESC,snapshot_id DESC LIMIT 1").fetchone()
+    if not snapshot:
+        raise ValueError("Run build-universe first")
+    snapshot_id = snapshot[0]
+    sync_securities(db, snapshot_id)
+    prices = read_prices(market_caps, as_of)
+    listings = db.execute("SELECT s.security_id,s.ticker,s.exchange,s.cik,i.sic,l.security_name "
+                          "FROM securities s JOIN issuers i ON i.cik=s.cik "
+                          "JOIN listing_observations l ON l.snapshot_id=s.last_seen_snapshot_id "
+                          "AND l.ticker=s.ticker AND l.exchange=s.exchange "
+                          "WHERE s.last_seen_snapshot_id=? AND s.classification='candidate_common' "
+                          "ORDER BY s.ticker,s.exchange", (snapshot_id,)).fetchall()
+    ticker_counts = defaultdict(int)
+    for listing in listings:
+        ticker_counts[listing["ticker"]] += 1
+    metric_cache = {}
+    candidates = []
+    for row in listings:
+        cik = row["cik"]
+        if cik not in metric_cache:
+            metric_cache[cik] = annual_metrics(db, cik, as_of)
+        metric = metric_cache[cik]
+        cap, cap_date = (prices.get(row["ticker"], (None, None))
+                         if ticker_counts[row["ticker"]] == 1 else (None, None))
+        if cap_date and (date.fromisoformat(as_of) - date.fromisoformat(cap_date)).days > 30:
+            cap = None
+        candidates.append({"security_id": row["security_id"], "ticker": row["ticker"],
+                           "cik": cik, "sic": row["sic"] or "", "period_end": metric["period_end"],
+                           "category": classify_business(row["sic"] or "", row["security_name"],
+                                                         metric["values"].get("revenue")),
+                           "factors": calculate_factors(metric, cap)})
+    output.parent.mkdir(parents=True, exist_ok=True)
+    summaries = []
+    for name in selected:
+        spec = config["strategies"][name]
+        weights = spec["weights"]
+        eligible = [row for row in candidates if row["category"] == "operating" and row["sic"]
+                    and row["period_end"] and
+                    0 <= (date.fromisoformat(as_of) - date.fromisoformat(row["period_end"])).days <= 540]
+        by_group = defaultdict(list)
+        for row in eligible:
+            by_group[row["sic"][:2]].append(row)
+        result_rows = []
+        for row in candidates:
+            reason = None
+            if row["category"] != "operating":
+                reason = row["category"]
+            elif not row["period_end"]:
+                reason = "annual_facts_missing"
+            elif (date.fromisoformat(as_of) - date.fromisoformat(row["period_end"])).days > 540:
+                reason = "stale_financials"
+            cohort = by_group[row["sic"][:2]]
+            cohort_name = "sic_" + row["sic"][:2]
+            if len(cohort) < config["min_peers"]:
+                cohort, cohort_name = eligible, "all_operating"
+            components = {}
+            for factor, weight in weights.items():
+                if factor not in row["factors"]:
+                    continue
+                peers = [peer["factors"][factor] for peer in cohort if factor in peer["factors"]]
+                if len(peers) < config["min_peers"]:
+                    continue
+                components[factor] = {"value": row["factors"][factor], "percentile":
+                                      _percentile(row["factors"][factor], peers, FACTORS[factor]),
+                                      "weight": weight, "peers": len(peers)}
+            covered = sum(item["weight"] for item in components.values())
+            if not reason and covered + 1e-8 < spec["min_weight_coverage"]:
+                reason = "insufficient_factor_coverage"
+            score = (round(sum(item["weight"] * item["percentile"] for item in components.values()) /
+                           covered, 2) if not reason else None)
+            result_rows.append(dict(row, score=score, reason=reason,
+                                    cohort=cohort_name, components=components, available_weight=round(covered, 4)))
+        ranked = sorted((r for r in result_rows if r["score"] is not None),
+                        key=lambda r: (-r["score"], r["ticker"], r["security_id"]))
+        ranks = {r["security_id"]: n for n, r in enumerate(ranked, 1)}
+        run_id = uuid.uuid4().hex
+        with db:
+            db.execute("INSERT INTO screen_runs VALUES(?,?,?,?,?,?,?,?)",
+                       (run_id, name, as_of, snapshot_id,
+                        json.dumps({"strategy": spec, "min_peers": config["min_peers"],
+                                    "factor_version": "annual-us-gaap-v1",
+                                    "missing_policy": "renormalize_observed_weights_after_coverage"},
+                                   sort_keys=True),
+                        utcnow(), len(result_rows), len(ranked)))
+            db.executemany("INSERT INTO factor_values VALUES(?,?,?,?,?)",
+                           [(run_id, r["security_id"], factor, value, r["period_end"])
+                            for r in result_rows for factor, value in r["factors"].items()])
+            db.executemany("INSERT INTO screen_results VALUES(?,?,?,?,?,?,?)",
+                           [(run_id, r["security_id"], r["score"], ranks.get(r["security_id"]),
+                             r["reason"], r["cohort"], json.dumps(r["components"], sort_keys=True))
+                            for r in result_rows])
+        csv_path = output.with_name(output.stem + "_" + name + ".csv")
+        with csv_path.open("w", newline="", encoding="utf-8") as file:
+            writer = csv.writer(file)
+            writer.writerow(["run_id", "as_of", "snapshot_id", "strategy", "rank", "ticker", "cik",
+                             "category", "score", "reason", "peer_cohort", "available_weight", "components_json"])
+            for r in sorted(result_rows, key=lambda r: (r["score"] is None, ranks.get(r["security_id"], 10**9), r["ticker"])):
+                writer.writerow([run_id, as_of, snapshot_id, name, ranks.get(r["security_id"]),
+                                 r["ticker"], r["cik"], r["category"], r["score"], r["reason"],
+                                 r["cohort"], r["available_weight"], json.dumps(r["components"], sort_keys=True)])
+        summaries.append({"strategy": name, "run_id": run_id, "candidates": len(result_rows),
+                          "scored": len(ranked), "output": str(csv_path)})
+    return {"snapshot_id": snapshot_id, "as_of": as_of, "runs": summaries}

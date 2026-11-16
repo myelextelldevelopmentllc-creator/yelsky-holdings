@@ -49,6 +49,20 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         params.append(sic_prefix + "%")
     query += " ORDER BY l.ticker,l.exchange"
     rows = db.execute(query, params).fetchall()
+    # Prefer the latest reproducible percentile run for each lens at this exact
+    # cutoff and listing snapshot. Old V1 heuristics remain visible if no run exists.
+    saved = {}
+    run_ids = {}
+    for name in ("quality", "growth", "value"):
+        run = db.execute("SELECT run_id FROM screen_runs WHERE strategy=? AND as_of=? "
+                         "AND snapshot_id=? ORDER BY created_at DESC,run_id DESC LIMIT 1",
+                         (name, as_of, snapshot["snapshot_id"])).fetchone()
+        if run:
+            run_ids[name] = run["run_id"]
+            saved[name] = {(r["ticker"], r["exchange"]): r for r in db.execute(
+                "SELECT s.ticker,s.exchange,r.score,r.rank,r.exclusion_reason,"
+                "r.peer_cohort,r.components_json FROM screen_results r "
+                "JOIN securities s ON s.security_id=r.security_id WHERE r.run_id=?", (run["run_id"],))}
     cache = {}
     results = []
     for listing in rows:
@@ -58,6 +72,15 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         metrics = cache[cik]
         cap, cap_date = prices.get(listing["ticker"], (None, None))
         screens = evaluate(metrics, cap, cap_date, as_of, listing["sic"] or "")
+        for name, recorded in saved.items():
+            outcome = recorded.get((listing["ticker"], listing["exchange"]))
+            if outcome is None:
+                continue
+            screens[name].update({"score": outcome["score"],
+                                  "reason": outcome["exclusion_reason"] or "screened",
+                                  "rank": outcome["rank"], "peer_cohort": outcome["peer_cohort"],
+                                  "components": json.loads(outcome["components_json"]),
+                                  "run_id": run_ids[name]})
         results.append({"ticker": listing["ticker"], "name": listing["security_name"],
                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
@@ -68,7 +91,9 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     data = {"as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
             "nasdaq_file_time": snapshot["nasdaq_file_time"],
             "other_file_time": snapshot["other_file_time"], "price_source": str(price_csv) if price_csv else None,
-            "rows": results}
+            "score_method": {name: ("percentile" if name in saved else "v1_heuristic")
+                             for name in ("quality", "growth", "value")},
+            "run_ids": run_ids, "rows": results}
     template = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
     payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
     output.write_text(template.replace("/*REPORT_DATA*/null", payload), encoding="utf-8")
@@ -91,6 +116,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                                  for item in (row["screens"][name]["score"], row["screens"][name]["reason"])
                              ]])
     return {"html": str(output), "csv": str(csv_path), "as_of": as_of,
+            "score_method": data["score_method"], "run_ids": run_ids,
             "candidates": len(results), "quality_screened": sum(r["screens"]["quality"]["score"] is not None for r in results),
             "growth_screened": sum(r["screens"]["growth"]["score"] is not None for r in results),
             "value_screened": sum(r["screens"]["value"]["score"] is not None for r in results)}

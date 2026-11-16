@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-from .database import utcnow
+from .database import utcnow, sync_securities
 
 DIRECTORIES = {
     "nasdaq": "https://www.nasdaqtrader.com/dynamic/symdir/nasdaqlisted.txt",
@@ -143,6 +143,7 @@ def build_universe(db, nasdaq_path: Path, other_path: Path, output: Path) -> dic
                    "other_file_time=excluded.other_file_time",
                    (snapshot_id, utcnow(), n_hash, o_hash, sec[0], n_time, o_time))
         db.executemany("INSERT OR IGNORE INTO listing_observations VALUES(?,?,?,?,?,?,?,?,?,?)", entries)
+    sync_securities(db, snapshot_id)
     export_universe(db, snapshot_id, output)
     return {"snapshot_id": snapshot_id, "classifier_version": CLASSIFIER_VERSION,
             "sec_snapshot_id": sec[0],

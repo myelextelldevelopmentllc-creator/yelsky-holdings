@@ -1,0 +1,65 @@
+name: Refresh YELSKY HOLDINGS research
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the validated snapshot to Cloudflare
+        type: boolean
+        required: false
+        default: false
+  schedule:
+    - cron: '23 12 * * 1-5'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yelsky-research-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_PUBLIC_REFRESH == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Check project
+        run: python3 -m unittest discover -s tests -q
+      - name: Download official nightly SEC archives
+        run: |
+          test -n "$SEC_CONTACT" || { echo 'Set the SEC_CONTACT repository secret'; exit 1; }
+          mkdir -p data/raw/sec
+          curl --fail --location --retry 3 --retry-all-errors --max-time 1800 \
+            --user-agent "$SEC_CONTACT" --output data/raw/sec/submissions.zip \
+            https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submissions.zip
+          curl --fail --location --retry 3 --retry-all-errors --max-time 1800 \
+            --user-agent "$SEC_CONTACT" --output data/raw/sec/companyfacts.zip \
+            https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip
+      - name: Rebuild and validate site
+        run: |
+          python3 -m research.refresh \
+            --submissions-zip data/raw/sec/submissions.zip \
+            --facts-zip data/raw/sec/companyfacts.zip \
+            --min-candidates 1000 --min-facts-coverage 0.5
+      - name: Save reviewable snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: yelsky-research-site
+          path: data/site/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Deploy validated static site
+        if: vars.ENABLE_PUBLIC_REFRESH == 'true' && (github.event_name == 'schedule' || inputs.deploy == true)
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4'
+          command: deploy

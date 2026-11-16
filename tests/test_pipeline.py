@@ -40,7 +40,7 @@ FACTS = {"cik": 320193, "entityName": "Apple Inc.", "facts": {"us-gaap": {
 
 
 def check_ingest_idempotence_and_point_in_time(tmp_path):
-    with connect(tmp_path / "research.db") as db:
+    with contextlib.closing(connect(tmp_path / "research.db")) as db, db:
         assert import_tickers(db, TICKERS, meta(TICKERS))["ticker_observations"] == 3
         for _ in range(2):
             assert import_submissions(db, SUBMISSIONS, meta(SUBMISSIONS))["older_files_remaining"] == 1
@@ -58,7 +58,7 @@ def check_ingest_idempotence_and_point_in_time(tmp_path):
 
 
 def check_validation_rolls_back_bad_snapshot(tmp_path):
-    with connect(tmp_path / "research.db") as db:
+    with contextlib.closing(connect(tmp_path / "research.db")) as db, db:
         with unittest.TestCase().assertRaises(ValueError):
             import_tickers(db, {"0": TICKERS["0"], "1": {"ticker": "X"}}, meta(TICKERS))
         assert db.execute("SELECT count(*) FROM issuers").fetchone()[0] == 0
@@ -100,7 +100,7 @@ def check_cli_offline_integration(tmp_path):
         assert main(flags + ["ingest", "320193"]) == 0
         assert main(flags + ["export", "--out", str(tmp_path / "out.csv")]) == 0
         assert main(flags + ["status"]) == 0
-    with connect(tmp_path / "research.db") as db:
+    with contextlib.closing(connect(tmp_path / "research.db")) as db, db:
         assert db.execute("SELECT count(*) FROM financial_facts").fetchone()[0] == 2
 
 
@@ -141,7 +141,7 @@ class PipelineTests(unittest.TestCase):
                 self.calls.append(("facts", cik))
                 return FACTS, meta(FACTS)
 
-        with connect(self.path / "batch.db") as db:
+        with contextlib.closing(connect(self.path / "batch.db")) as db, db:
             import_tickers(db, TICKERS, meta(TICKERS))
             self.assertEqual(latest_candidates(db, 1, 0), ["0000320193"])
             self.assertEqual(latest_candidates(db, 1, 1), ["0000789019"])
@@ -177,7 +177,7 @@ class PipelineTests(unittest.TestCase):
             "UNK|Unknown Holdings|N|UNK|N|100|N|UNK\n"
             "PREF|Preferred Shares of Example|N|PREF|N|100|N|PREF\n"
             "File Creation Time: 1115202612:00|||||||\n")
-        with connect(self.path / "universe.db") as db:
+        with contextlib.closing(connect(self.path / "universe.db")) as db, db:
             import_tickers(db, TICKERS, meta(TICKERS))
             import_submissions(db, SUBMISSIONS, meta(SUBMISSIONS))
             report = build_universe(db, nasdaq, other, self.path / "full.csv")
@@ -210,10 +210,10 @@ class PipelineTests(unittest.TestCase):
 
     def test_existing_listing_snapshot_schema_migrates(self):
         database = self.path / "old.db"
-        with sqlite3.connect(database) as db:
+        with contextlib.closing(sqlite3.connect(database)) as db, db:
             db.execute("CREATE TABLE listing_snapshots(snapshot_id TEXT PRIMARY KEY, created_at TEXT, "
                        "nasdaq_sha256 TEXT, other_sha256 TEXT, sec_snapshot_id TEXT)")
-        with connect(database) as db:
+        with contextlib.closing(connect(database)) as db, db:
             columns = {row[1] for row in db.execute("PRAGMA table_info(listing_snapshots)")}
             self.assertIn("nasdaq_file_time", columns)
             self.assertIn("other_file_time", columns)

@@ -1,0 +1,34 @@
+{
+  "min_peers": 5,
+  "strategies": {
+    "quality": {
+      "min_weight_coverage": 0.7,
+      "weights": {
+        "roic_estimate": 0.30,
+        "fcf_consistency": 0.25,
+        "operating_margin_stability": 0.20,
+        "liabilities_to_assets": 0.15,
+        "cash_conversion": 0.10
+      }
+    },
+    "growth": {
+      "min_weight_coverage": 0.6,
+      "weights": {
+        "revenue_growth_1y": 0.30,
+        "revenue_cagr_3y": 0.25,
+        "operating_cash_growth": 0.20,
+        "gross_margin": 0.15,
+        "fcf_growth_1y": 0.10
+      }
+    },
+    "value": {
+      "min_weight_coverage": 0.75,
+      "weights": {
+        "fcf_yield": 0.40,
+        "earnings_yield": 0.30,
+        "liabilities_to_assets": 0.20,
+        "cash_to_assets": 0.10
+      }
+    }
+  }
+}
