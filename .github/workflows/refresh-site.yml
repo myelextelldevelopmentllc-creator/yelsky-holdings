@@ -30,6 +30,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Install project and Excel support
+        run: python3 -m pip install '.[modeling]'
       - name: Check project
         run: python3 -m unittest discover -s tests -q
       - name: Download official nightly SEC archives

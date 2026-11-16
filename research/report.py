@@ -109,8 +109,12 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             model = model_spec(category, values, metrics["prior"])
         elif (all(values.get(k) is not None for k in ("revenue", "operating_income", "free_cash_flow"))
               and values["revenue"] > 0):
-            defaults, warnings = _assumptions(values, None)
-            model = {"model_type": "operating_dcf", "defaults": defaults, "warnings": warnings}
+            try:
+                defaults, warnings = _assumptions(values, None)
+            except ValueError as error:
+                model = {"reason": "Generic DCF inputs need review: " + str(error)}
+            else:
+                model = {"model_type": "operating_dcf", "defaults": defaults, "warnings": warnings}
         results.append({"category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
