@@ -87,6 +87,10 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
     const periods=projectTimePeriods(row.metrics.revenue,a,asOf,mode);
     sections.push({title:'Time-period projections',headers:['Financial scenario','Period end','End annual revenue run-rate ($m)','Revenue over period ($m)','EBIT over period ($m)',mode==='bridge'?'FCFF over period ($m)':'FCFF proxy over period ($m)'],rows:periods.map(p=>({id:p.id,cells:[p.label,p.endDate,valueCell(p.annualRunRate),valueCell(p.revenue),valueCell(p.ebit),valueCell(p.cash)]}))});
   }
+  if(row.market_price){
+    const quote=row.market_price;
+    sections.push({title:'Market price',headers:['End-of-day price snapshot','Value'],rows:[['Last daily close',valueCell(quote.close,'price')],['Price date',quote.as_of],['Source',quote.source],['Currency',quote.currency],['Adjustment policy',quote.adjustment_policy],['Availability','End-of-day; not live or intraday. A downloaded workbook is a dated snapshot.']]});
+  }
   const sources=[];
   for(const h of history)for(const [key,e] of Object.entries(h.evidence||{})){const accession=String(e.accession||'');sources.push([key.replaceAll('_',' '),h.period_end,e.tag,e.filed,accession,/^\d{10}-\d{2}-\d{6}$/.test(accession)?'https://www.sec.gov/Archives/edgar/data/'+Number(row.cik)+'/'+accession.replaceAll('-','')+'/'+accession+'-index.html':'']);}
   sources.push(['Methodology','Historical values are selected SEC facts, not complete audited statements. Missing figures remain blank.']);
@@ -156,6 +160,8 @@ function renderValuationStudio(){
     if(active==='Overview'){
       sectionsHost.append(valElement('h3','Investment model summary'),valElement('p','SEC annual period: '+(row.period_end||'Unavailable')+' · '+row.exchange+' · '+(row.category||'Unknown category').replaceAll('_',' '),'val-note'));
       const kpis=valElement('div',undefined,'val-kpis');for(const [label,value] of [['Annual revenue ($m)',valueCell(row.metrics.revenue)],['Operating margin',valueCell(row.metrics.revenue>0?row.metrics.operating_income/row.metrics.revenue:null,'percent')],['Free cash flow ($m)',valueCell(row.metrics.free_cash_flow)],['DCF enterprise value ($m)',valueCell(result?.enterprise)]]){const card=valElement('div',undefined,'val-kpi');card.append(valElement('span',label),valElement('strong',showValue(value)));kpis.append(card);}sectionsHost.append(kpis);
+      if(row.market_price){const quote=row.market_price;sectionsHost.append(valElement('p','Last daily close: $'+showValue(valueCell(quote.close,'price'))+' · '+quote.as_of+' · '+quote.source+' · End-of-day, not live.','val-note'));}
+      else sectionsHost.append(valElement('p','Market price unavailable. Financial modeling remains available without invented prices.','val-note'));
       sectionsHost.append(valElement('p','Historical statements are selected standardized SEC facts, not complete reproduced audited statements. A dash means unavailable, never zero. The forecast is a valuation scenario, not an integrated three-statement forecast.','val-note'));
       if(!eligible)sectionsHost.append(valElement('p',row.model?.reason||'This company uses a specialized sector model; open company details for its existing model.','val-alert'));
       else for(const warning of row.model.warnings)sectionsHost.append(valElement('p',warning,'val-alert'));

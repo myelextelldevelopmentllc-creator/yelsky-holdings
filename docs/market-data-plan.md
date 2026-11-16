@@ -28,3 +28,17 @@ An API key saved as a secret does not itself connect the dashboard. A connector 
 First, build an integrated three-statement engine: historical statement normalization, working-capital schedules, PP&E and depreciation, debt and interest, tax assumptions, cash flow and a balance-sheet reconciliation. Use it as the shared foundation for DCF and LBO. Test cash continuity and the accounting equation for every forecast year. Preserve sources and show missing inputs rather than balance-plugging them.
 
 Second, add delayed market data to the valuation workspace and value/GARP/deep-value screens with provider timestamps and quality checks. Third, introduce saved base/bull/bear scenarios, watchlists and scenario comparisons. Finally, add refresh failure alerts, price-staleness monitoring and a coverage page for import exceptions and unsupported accounting categories.
+
+## Basic-plan end-of-day connector
+
+The operator confirmed public-display permission in the setup conversation. This is operator-provided confirmation, not an independent legal review. The chosen tier is Stocks Basic: end-of-day data and five requests per minute. No paid upgrade or real-time service is configured.
+
+The connector requests the grouped daily-bar aggregate endpoint, not a snapshot endpoint: `GET /v2/aggs/grouped/locale/us/market/stocks/{date}?adjusted=false&include_otc=false`. Actual Basic entitlement to this bulk endpoint must be verified with the account key. Endpoint documentation indexing does not prove account access. A 401/403 stops with an explicit entitlement error and never triggers an upgrade or substitutes invented prices.
+
+Add the key as the GitHub **repository secret** `MASSIVE_API_KEY`, not as a plaintext variable, commit, HTML field, chat message, or Excel cell. The workflow checks this optional secret, fetches prices before the large SEC downloads, and then builds the site. Without the secret, the existing financial workflow continues with prices unavailable. The Python CLI can also read an injected `MASSIVE_API_KEY` and run `python3 -m research.massive`.
+
+One grouped response can cover many symbols. Empty holiday sessions fall back to earlier weekdays; successive requests wait at least 13 seconds and stop after five attempts. A fresh same-session cache is reused locally. The default session is the previous weekday before the financial decision date, never the current intraday session. This can lag the latest available close until the next decision day. Tickers missing from the provider response remain unavailable.
+
+Normalized snapshots contain price, date, source, currency, adjustment policy and retrieval time, but never the key or Authorization header. Current unambiguous securities are imported into SQLite prices; ambiguous ticker mappings are reported in `refresh.json`. Prices appear in the screening table, model overview, report CSV and a Market price worksheet in the Excel export. They are **end-of-day unadjusted daily closes**, not live prices. A quote alone is not a market capitalization; value screens still need independently verified, dated market-cap/share inputs. Downloaded workbooks retain a dated price snapshot rather than a continuous API connection.
+
+First run the workflow with **deploy unchecked** after configuring the key. Check the price step's date and symbol count, the manifest's `market_prices` coverage, and sample ticker values. Only after that test succeeds should the owner run a deployment. Local tests use synthetic responses and do not establish live account entitlement.

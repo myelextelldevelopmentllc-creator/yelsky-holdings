@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 120
     env:
       SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+      MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -37,6 +38,13 @@ jobs:
           python3 -m unittest discover -s tests -q
           node tests/test_workbench_js.cjs
           node tests/test_valuation_js.cjs
+      - name: Fetch Massive Basic end-of-day prices when configured
+        run: |
+          if [ -n "$MASSIVE_API_KEY" ]; then
+            python3 -m research.massive
+          else
+            echo 'No market-data key configured; prices remain unavailable.'
+          fi
       - name: Identify official SEC archive versions
         id: archive-version
         run: python3 scripts/sec_archive_cache_key.py

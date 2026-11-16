@@ -42,3 +42,9 @@ const bank=vm.runInContext('modelTemplates(bankRow)',ctx);
 assert.equal(bank.find(t=>t.id==='residual_income').enabled,true);
 assert.equal(bank.find(t=>t.id==='dcf_proxy').enabled,false);
 assert.equal(bank.find(t=>t.id==='lbo').enabled,false);
+
+ctx.row.market_price={close:123.45,as_of:'2026-11-13',source:'Massive grouped daily bars',currency:'USD',adjustment_policy:'unadjusted'};
+const priced=vm.runInContext("financialSections(row,a,result,'bridge',false,false,'2026-11-16')",ctx);
+assert.equal(priced.find(s=>s.title==='Market price').rows[0][1].v,123.45);
+ctx.pricedSections=priced;
+if(process.argv[2])fs.writeFileSync(process.argv[2]+'.quoted.xlsx',Buffer.from(vm.runInContext("financialWorkbook(pricedSections,'DEMO','2026-11-16')",ctx)));
