@@ -99,3 +99,6 @@ Open **Financial models** in the dashboard sidebar to review annual historical s
 
 
 Public refresh builds split screening data into small files to meet Cloudflare's per-asset size limit. The financial model workspace also includes week-to-ten-year financial scenario projections, with explicit assumptions and an Excel worksheet; these are not stock-price predictions.
+
+
+The refresh workflow can rebuild hourly, reusing unchanged SEC archives. Open dashboards detect newer snapshots while preserving edited model inputs until the user chooses to reload. The **Model templates** tab exposes the implemented company-appropriate valuation methods. Delayed market prices are not yet connected; see the [provider setup and modeling roadmap](docs/market-data-plan.md).

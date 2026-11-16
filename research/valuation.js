@@ -97,6 +97,22 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
   for(const warning of row.model?.warnings||[])sources.push(['Review',warning]);
   sections.push({title:'Sources and notes',headers:['Metric','Period end','SEC tag','Filed','Accession','Original filing'],rows:sources});return sections;
 }
+function modelTemplates(row){
+  const operating=row.model?.model_type==='operating_dcf'&&Boolean(row.model.defaults);
+  const sector=row.model?.model_type;
+  return [
+    {id:'statements',name:'Historical statements',enabled:true,note:'Review available annual income, balance-sheet and cash-flow extracts.'},
+    {id:'dcf_proxy',name:'Operating DCF · proxy',enabled:operating,note:'Uses the existing FCFF conversion scenario. Operating companies with sufficient facts only.'},
+    {id:'dcf_bridge',name:'Operating DCF · explicit FCFF',enabled:operating,note:'NOPAT plus D&A, less capex and working-capital investment.'},
+    {id:'multiple',name:'EV / EBITDA exit multiple',enabled:operating,note:'Analyst-supplied exit multiple and EBITDA margin; future and present values are separated.'},
+    {id:'residual_income',name:'Bank / insurer residual income',enabled:sector==='residual_income',note:'Available for eligible banks and insurers with equity and earnings facts.'},
+    {id:'ffo_multiple',name:'REIT FFO proxy',enabled:sector==='ffo_multiple',note:'Available for eligible REITs; the proxy is not reported or adjusted FFO.'},
+    {id:'rnpv_runway',name:'Biotech runway / rNPV scenario',enabled:sector==='rnpv_runway',note:'Available for eligible pre-revenue biotech. Pipeline rNPV is an analyst input.'},
+    {id:'dividend_discount',name:'Utility dividend discount',enabled:sector==='dividend_discount',note:'Available for eligible utilities; verify dividends and cost of equity.'},
+    {id:'three_statement',name:'Integrated three-statement model',enabled:false,note:'Planned: linked income statement, balance sheet, cash flow, debt and cash schedules.'},
+    {id:'lbo',name:'Leveraged buyout model',enabled:false,note:'Planned: acquisition financing, debt waterfall, cash sweeps, MOIC and IRR.'}
+  ];
+}
 let valuationCompany=null,valuationState=null;
 function valElement(tag,text,className){const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(className)el.className=className;return el;}
 function renderFinancialTable(section){const wrap=valElement('div',undefined,'val-table-wrap'),table=valElement('table',undefined,'val-table'),head=document.createElement('thead'),tr=document.createElement('tr');table.append(valElement('caption',section.title));for(const cell of section.headers)tr.append(valElement('th',showValue(cell)));head.append(tr);table.append(head);const body=document.createElement('tbody');for(const record of section.rows){const row=valElement('tr',undefined,record.total?'val-total':'');for(const cell of record.cells||record){const td=valElement('td',showValue(cell));if(typeof cell==='string'&&cell.startsWith('https://www.sec.gov/')){td.replaceChildren();const a=valElement('a','Open filing ↗');a.href=cell;a.target='_blank';a.rel='noopener noreferrer';td.className='val-source';td.append(a);}row.append(td);}body.append(row);}table.append(body);wrap.append(table);return wrap;}
@@ -117,7 +133,7 @@ function renderValuationStudio(){
   if(!valuationCompany){root.append(valElement('div','Search for a company and choose Open model. Historical figures remain available even when valuation inputs are incomplete.','val-body'));return;}
   const row=valuationCompany,body=valElement('div',undefined,'val-body');root.append(body);
   const sectionsHost=document.createElement('div'),tabs=valElement('div',undefined,'val-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Financial model sections');body.append(tabs);
-  const pages=['Overview','Historical statements','Assumptions & forecast','Time-period projections','Valuation & sensitivity','Sources'];let active='Overview',selectedPeriod='twelve_months';
+  const pages=['Overview','Model templates','Historical statements','Assumptions & forecast','Time-period projections','Valuation & sensitivity','Sources'];let active='Overview',selectedPeriod='twelve_months';
   const allInputs={};let mode='proxy';const eligible=row.model?.model_type==='operating_dcf'&&row.model.defaults;
   if(eligible){for(const [k,v] of Object.entries(row.model.defaults))allInputs[k]=v;allInputs.da_ratio=Number.isFinite(row.metrics.depreciation_amortization)?row.metrics.depreciation_amortization/row.metrics.revenue:null;allInputs.capex_ratio=Number.isFinite(row.metrics.capex)?row.metrics.capex/row.metrics.revenue:null;allInputs.nwc_ratio=null;
     if(row.model.warnings.some(w=>w.startsWith('Net debt defaults')))allInputs.net_debt=null;allInputs.shares=null;}
@@ -145,6 +161,21 @@ function renderValuationStudio(){
       else for(const warning of row.model.warnings)sectionsHost.append(valElement('p',warning,'val-alert'));
     }
     if(row.history_warning)output.append(valElement('p',row.history_warning,'val-alert'));
+    if(active==='Model templates'){
+      sectionsHost.append(valElement('h3','Choose a financial model'),valElement('p','Availability depends on this company’s business type and source data. Unavailable models remain disabled; no business is forced into an incompatible valuation.','val-note'));
+      const grid=valElement('div',undefined,'val-templates');sectionsHost.append(grid);
+      for(const template of modelTemplates(row)){
+        const card=valElement('div',undefined,'val-template');card.append(valElement('h4',template.name),valElement('p',template.note,'val-note'));
+        const button=action(template.enabled?'Open model':'Not available',()=>{
+          if(template.id==='statements'){tab('Historical statements');return;}
+          if(template.id==='multiple'){tab('Valuation & sensitivity');return;}
+          if(template.id==='dcf_proxy'||template.id==='dcf_bridge'){
+            const method=inputPanel.querySelector('select');method.value=template.id==='dcf_bridge'?'bridge':'proxy';method.dispatchEvent(new Event('change'));tab('Assumptions & forecast');return;
+          }
+          sectionsHost.replaceChildren();appendModel(sectionsHost,row);
+        });button.disabled=!template.enabled;card.append(button);grid.append(card);
+      }
+    }
     if(active==='Historical statements')for(const section of sections.slice(0,3))sectionsHost.append(renderFinancialTable(section));
     if(active==='Assumptions & forecast'){if(!eligible)sectionsHost.append(valElement('p','Generic DCF is unavailable for this company. Historical statements and sources remain accessible.','val-alert'));for(const s of sections.filter(s=>s.title==='DCF forecast'))sectionsHost.append(renderFinancialTable(s));}
     if(active==='Time-period projections'){
