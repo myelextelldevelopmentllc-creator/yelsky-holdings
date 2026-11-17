@@ -30,6 +30,14 @@ function scanConfig() {
   const number = (id, multiplier = 1) =>
     $(id).value.trim() === "" ? null : Number($(id).value) * multiplier;
   return {
+    indicators: Object.fromEntries(
+      [...$("scan-form").querySelectorAll("[data-indicator]")]
+        .filter((i) => i.value.trim() !== "")
+        .map((i) => [
+          i.dataset.indicator,
+          Number(i.value) * Number(i.dataset.scale),
+        ]),
+    ),
     strategy: $("scan-strategy").value,
     minScore: number("scan-score"),
     limit: number("scan-limit"),
@@ -136,6 +144,7 @@ function runDeskScan(event) {
     );
     $("export-scan").disabled = false;
     render();
+    renderFunnel();
   } catch (error) {
     invalidateScan();
     $("scan-status").textContent = error.message;
@@ -151,6 +160,12 @@ function presetOptions() {
 }
 function loadScan(config) {
   $("scan-strategy").value = config.strategy;
+  for (const input of $("scan-form").querySelectorAll("[data-indicator]"))
+    input.value =
+      config.indicators?.[input.dataset.indicator] == null
+        ? ""
+        : config.indicators[input.dataset.indicator] /
+          Number(input.dataset.scale);
   scanWeightInputs();
   const fields = {
     minScore: ["scan-score", 1],
@@ -411,6 +426,7 @@ function appendResearchNote(host, row) {
   host.append(heading("Research journal"), label, status);
 }
 function initDesk() {
+  setupSelectionIndicators();
   for (const name of available)
     if (report.screen_configs?.[name])
       $("scan-strategy").append(new Option(displayStrategy(name), name));
@@ -493,6 +509,8 @@ function initDesk() {
       "Daily close USD",
       "Price date",
       "Scan criteria JSON",
+      "Analyst review stage",
+      "Selection indicators JSON",
     ];
     const lines = activeScan.matches.map(({ row, score, rank }) => [
       row.ticker,
@@ -509,6 +527,8 @@ function initDesk() {
       row.market_price?.close,
       row.market_price?.as_of,
       JSON.stringify(activeScan.config),
+      reviewedStage(row),
+      JSON.stringify(row.selection?.values || {}),
     ]);
     const url = URL.createObjectURL(
         new Blob(

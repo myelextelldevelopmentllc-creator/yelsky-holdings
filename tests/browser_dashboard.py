@@ -14,7 +14,9 @@ parser.add_argument('--screenshots',type=Path)
 args=parser.parse_args()
 if args.screenshots:args.screenshots.mkdir(parents=True,exist_ok=True)
 def screenshot(page,name):
- if args.screenshots:page.screenshot(path=str(args.screenshots/name),full_page=True)
+ if args.screenshots:
+  page.evaluate('window.scrollTo(0,0)')
+  page.screenshot(path=str(args.screenshots/name),full_page=True)
 @contextmanager
 def local_server(root):
  class Handler(SimpleHTTPRequestHandler):
@@ -39,6 +41,8 @@ config=json.loads(Path('config/screens.json').read_text())
 for i in range(36):
  r=copy.deepcopy(base);ticker,name=names[i%len(names)];r['ticker']=ticker+(str(i//8) if i>=8 else '');r['name']=name+' Common Stock';r['cik']=str(9000000000+i);r['sic']=['7372','3571','2834','2000'][i%4];r['exchange']='NASDAQ' if i%2==0 else 'NYSE';factor=3700000*(i+1)
  r['metrics']={k:v*factor for k,v in r['metrics'].items()};r['market_price']={'close':round(37.21+i*3.72,2),'as_of':'2026-11-13','source':'Synthetic UI fixture','currency':'USD','adjustment_policy':'unadjusted'} if i%5 else None
+ r['selection']={'fresh':True,'values':{'roic':.15,'revenue_cagr_3y':.08,'revenue_cagr_5y':.06,'fcf':r['metrics'].get('free_cash_flow'),'operating_margin':.2,'pe':15+i,'ev_ebitda':9+i/10,'ev_sales':2+i/10},'notes':{}}
+ r['category']='operating'
  r['model']['defaults']['net_debt']=30000000;r['model']['defaults']['shares']=0
  for j,name in enumerate(config['strategies']):r['screens'][name]={'score':round(94.5-i*1.8-j*.4,1) if i%7!=0 else None,'reason':'screened' if i%7!=0 else 'insufficient_factor_coverage','signals':{},'rank':i+1,'peer_cohort':'SIC 73','components':{},'run_id':'demonstration-only'}
  history=copy.deepcopy(base_history)
@@ -62,12 +66,16 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_role('link',name='Scan builder',exact=False).first.click()
  assert page.locator('#scan-start').is_visible() and not page.locator('#scan-results').is_visible()
  page.locator('#scan-limit').fill('7')
+ page.locator('#scan-form details').filter(has=page.get_by_text('Institutional selection indicators',exact=True)).locator('summary').click()
+ page.locator('[data-indicator=roic]').fill('10')
  page.get_by_role('button',name='Run scan',exact=True).click()
  assert page.locator('#rows tr').count()==7
  with page.expect_download() as download_info:page.locator('#export-scan').click()
  exported=download_info.value.path().read_text(encoding='utf-8-sig');import csv,io
  assert len(list(csv.DictReader(io.StringIO(exported))))==7
  assert 'Scan criteria JSON' in exported
+ assert page.locator('#selection-funnel .health-card').count()==6
+ assert page.locator('#selection-funnel .health-card').nth(2).locator('strong').inner_text()=='30'
  assert '36 candidates evaluated' in page.locator('#scan-metadata').inner_text()
  page.locator('#scan-name').fill('Focused quality')
  page.get_by_role('button',name='Save criteria',exact=True).click()
@@ -92,6 +100,14 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#scan-score').fill('0');page.get_by_role('button',name='Run scan',exact=True).click();assert page.locator('#rows tr').count()>0
  page.locator('#rows button:not(.row-star)').first.click();assert page.locator('#overlay').get_attribute('aria-hidden')=='false'
  page.get_by_role('textbox',name='Research notes for',exact=False).fill('Verify cash flow in original filing.')
+ page.get_by_text('Selection indicators & analyst review',exact=True).click()
+ page.get_by_role('textbox',name='Research thesis / risks',exact=True).fill('Illustrative thesis with downside and capital-allocation risks.')
+ page.get_by_role('textbox',name='Evidence / source references',exact=True).fill('Synthetic UI fixture; not a real investment assessment.')
+ page.get_by_label('Competitive advantage assessment',exact=True).select_option('supported')
+ page.get_by_label('Research completed',exact=True).check()
+ page.get_by_label('Research designation',exact=True).select_option('candidate')
+ page.get_by_role('button',name='Save analyst review',exact=True).click()
+ assert page.locator('#selection-funnel .health-card').nth(5).locator('strong').inner_text()=='1'
  page.keyboard.press('Escape');assert page.locator('#overlay').get_attribute('aria-hidden')=='true'
  page.locator('#rows button:not(.row-star)').first.click();assert page.get_by_role('textbox',name='Research notes for',exact=False).input_value()=='Verify cash flow in original filing.'
  page.keyboard.press('Escape')
@@ -115,7 +131,28 @@ with local_server(root) as base_url, sync_playwright() as p:
  screenshot(page,'Dashboard-Redesign-Overview.png')
  page.get_by_role('tab',name='Historical statements',exact=True).click();assert page.locator('#valuation-studio table').count()==3
  screenshot(page,'Dashboard-Redesign-Models.png')
- page.get_by_role('tab',name='Model templates',exact=True).click();assert page.locator('#valuation-studio .val-template').count()==10
+ page.get_by_role('tab',name='Three-statement model',exact=True).click()
+ opening={'revenue':1000,'cash':100,'working assets':200,'ppe':300,'other assets':100,'payables':100,'debt':200,'other liabilities':50,'equity':350}
+ for label,value in opening.items():page.get_by_label('Opening '+label+' ($m)',exact=True).fill(str(value))
+ page.get_by_role('button',name='Calculate linked statements',exact=True).click()
+ assert page.locator('#valuation-studio table').count()==3
+ assert 'Maximum balance-sheet check: 0.0000 USD' in page.locator('#valuation-studio').inner_text()
+ screenshot(page,'Linked-Three-Statement-Forecast.png')
+ with page.expect_download() as book:page.get_by_role('button',name='Download formatted Excel (.xlsx)',exact=True).click()
+ from openpyxl import load_workbook
+ workbook=load_workbook(io.BytesIO(book.value.path().read_bytes()));assert len(workbook.sheetnames)==5
+ page.get_by_role('tab',name='Overview',exact=True).click()
+ page.get_by_role('tab',name='Three-statement model',exact=True).click()
+ assert page.get_by_label('Opening revenue ($m)',exact=True).input_value()=='1000'
+ assert page.locator('#valuation-studio table').count()==3
+ page.get_by_label('Opening cash ($m)',exact=True).fill('99')
+ assert page.get_by_role('button',name='Download formatted Excel (.xlsx)',exact=True).is_disabled()
+ page.get_by_role('button',name='Calculate linked statements',exact=True).click();assert 'does not balance' in page.locator('#valuation-studio').inner_text()
+ page.get_by_role('tab',name='Scenario analysis',exact=True).click();assert page.locator('#valuation-studio table').count()==2
+ screenshot(page,'DCF-Scenario-Analysis.png')
+ page.get_by_role('tab',name='Comparable companies',exact=True).click();assert page.locator('#valuation-studio table').count()==2
+ page.get_by_role('tab',name='Factor analysis',exact=True).click();assert page.locator('#valuation-studio table').count()==1
+ page.get_by_role('tab',name='Model templates',exact=True).click();assert page.locator('#valuation-studio .val-template').count()==13
  page.get_by_role('link',name='Data & coverage',exact=False).first.click();assert page.locator('#data-health .health-card').count()==3
  screenshot(page,'Dashboard-Redesign-Data.png')
  page.get_by_role('link',name='Scan builder',exact=False).first.click();page.get_by_role('button',name='Run scan',exact=True).click();page.locator('#reset-filters').click()

@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from .metrics import annual_metrics
+from .indicators import selection_indicators
 from .strategies import evaluate
 
 
@@ -157,7 +158,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             else:
                 model = {"model_type": "operating_dcf", "defaults": defaults, "warnings": warnings}
         financial_histories[cik] = metrics.get("history", [])
-        results.append({"category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
+        results.append({"selection": selection_indicators(metrics, cap, cap_date, as_of), "category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
                         "market_price": quotes.get(listing["ticker"]),
@@ -192,6 +193,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     page_data = write_report_chunks(data, output) if external_data else data
     payload = json.dumps(page_data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
     template = template.replace("/*DESIGN_CSS*/", (Path(__file__).parent / "design.css").read_text(encoding="utf-8"))
+    template = template.replace("/*MODEL_SUITE_CODE*/", (Path(__file__).parent / "model_suite.js").read_text(encoding="utf-8"))
+    template = template.replace("/*FUNNEL_CODE*/", (Path(__file__).parent / "funnel.js").read_text(encoding="utf-8"))
     template = template.replace("/*SCAN_CODE*/", (Path(__file__).parent / "scan.js").read_text(encoding="utf-8"))
     template = template.replace("/*DESK_CODE*/", (Path(__file__).parent / "desk.js").read_text(encoding="utf-8"))
     template = template.replace("/*INTERFACE_CODE*/", (Path(__file__).parent / "interface.js").read_text(encoding="utf-8"))

@@ -40,6 +40,7 @@ jobs:
           node tests/test_workbench_js.cjs
           node tests/test_valuation_js.cjs
           node tests/test_scan_js.cjs
+          node tests/test_model_suite_js.cjs
       - name: Fetch Massive Basic end-of-day prices when configured
         run: |
           if [ -n "$MASSIVE_API_KEY" ]; then

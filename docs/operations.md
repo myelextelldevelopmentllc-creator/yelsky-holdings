@@ -270,3 +270,59 @@ and inspect `News & events` in the saved artifact before deployment. Actual key
 access has not been tested in this workspace because no Finnhub API key was
 available. Provider plan entitlement and applicable public-display rights still
 apply; this is an hourly snapshot, not streaming news.
+
+## Institutional selection funnel and model suite
+
+The scan builder includes optional thresholds for 3-/5-year revenue CAGR,
+positive-revenue-growth consistency, estimated ROIC, annual FCF and positive-FCF
+consistency, operating margin and margin improvement, long-term-debt/EBITDA,
+trailing P/E, EV/EBITDA and EV/sales proxies. Data availability counts accompany
+every field. Ratios require recent annual facts (540 days); market-cap multiples
+also require an explicitly supplied market cap dated within 30 days. A daily
+stock close alone cannot establish company market capitalization. Missing debt
+components, D&A, cash, positive earnings or denominators withhold the affected
+ratios. Inspect each company's indicator notes for definitions and omissions.
+
+Analyst earnings revisions, insider ownership, momentum and volatility are
+listed but disabled without their source datasets. Finnhub general news does not
+supply estimate histories, beneficial ownership or adjusted price histories.
+Competitive advantage is a documented qualitative assessment, not a ratio score.
+
+After a scan, the funnel shows actual listed-security counts: published universe;
+basic filters plus strategy coverage; financial thresholds passed; top-N research
+shortlist; analyst-reviewed research; and analyst-designated investment
+candidates. These are not targets forced to 5,000/1,000/200/50/10. Multiple share
+classes can represent one company. The research shortlist is capped by the
+user's result limit. Company briefs let analysts save a thesis, evidence
+references, completed-research checkbox and competitive-advantage assessment.
+Investment candidacy requires completed research and supported competitive
+advantage. These browser-local records are not independently verified approvals
+or investment recommendations. CSV exports include criteria, indicator values,
+analyst stage, cutoff and snapshot identifiers.
+
+The financial model workspace now includes five model families:
+
+- DCF: existing proxy and explicit FCFF bridge, editable assumptions and sensitivities.
+- Linked three-statement forecast: annual operating-company income statement,
+  balance sheet and cash flow; D&A, PP&E, working-capital, equity, debt repayment,
+  cash and revolver schedules. Opening balances must be complete and balance.
+  Opening data mapped from SEC aggregates must be verified by the analyst.
+- Comps: same-two-digit-SIC operating peers, deduplicated by issuer, with trailing
+  P/E, EV/EBITDA and EV/sales proxies and usable-peer counts/medians. Validate
+  comparability; the group is a research starting point, not a peer recommendation.
+- Bull/base/bear scenarios: growth/margin shifts of ±2 points and WACC ∓1 point
+  around editable DCF assumptions, plus the WACC/terminal-growth sensitivity grid.
+- Factor/quantitative rankings: saved quality, growth, value, profitability and
+  other configured peer ranks, with custom weights in the scan builder. Missing
+  price-history and alternative-data signals are explicitly unavailable.
+
+The three-statement engine is simplified: other assets/liabilities are constant,
+interest uses beginning debt (avoiding circularity), taxes are zero on losses,
+D&A cannot exceed beginning PP&E, dividend payout uses positive earnings, and
+cash shortfalls assume revolver funding. Credit availability and covenants must
+be verified. Negative equity and required borrowing generate warnings. Complete
+and calculate the inputs before Excel export; changing inputs invalidates the
+export until recalculation. Exports are formatted numeric snapshots, not Excel
+formula models, and include assumptions and provenance. Specialized businesses
+retain their sector models rather than using this operating-company forecast.
+LBO remains a separately planned model and is not enabled by this change.

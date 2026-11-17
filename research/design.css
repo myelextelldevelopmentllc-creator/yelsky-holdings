@@ -2177,3 +2177,29 @@ textarea {
     overflow-wrap: anywhere;
   }
 }
+.funnel-stages {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 20px 0;
+}
+.funnel-stages .health-card {
+  padding: 18px;
+}
+.funnel-stages .health-card strong {
+  font-variant-numeric: tabular-nums;
+}
+#drawer-content select {
+  display: block;
+  max-width: 100%;
+  margin: 10px 0;
+  padding: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+}
+@media (max-width: 700px) {
+  .funnel-stages {
+    grid-template-columns: 1fr 1fr;
+  }
+}
