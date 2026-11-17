@@ -146,3 +146,8 @@ missing. It requires eligible single-security mappings, recent DEI share facts,
 dated unadjusted closes and complete stock-split coverage. Estimates are labeled,
 traceable to filings, and can be excluded from scans. See
 [eligibility and validation](docs/operations.md#sec-based-estimated-market-cap-fallback).
+
+The macro dashboard includes interactive FRED charts and CPI index/YoY modes.
+The newsroom groups stories by topic and transparent research priority, supports
+Latest-first and watchlist views, and shows provider images where supplied.
+Earnings and SEC filing monitors remain available in expandable panels.

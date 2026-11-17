@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+from .news_media import image_url,summary
 
 SOURCE = 'Massive stock news'
 PATH = Path('data/raw/market/massive-news.json')
@@ -51,6 +52,8 @@ def fetch_news(key: str, output: Path, *, opener=urlopen, now=None) -> dict:
                 result['items'].append({'title': title.replace(key, '[redacted]')[:500], 'url': url,
                                         'publisher': str(name).replace(key, '[redacted]')[:120],
                                         'published_at_utc': stamp.astimezone(timezone.utc).isoformat(),
+                                        'image_url': image_url(item.get('image_url'),key),
+                                        'summary': summary(item.get('description'),key),
                                         'tickers': [t for t in tickers if isinstance(t, str) and re.fullmatch(r'[A-Z0-9][A-Z0-9.\-]{0,15}', t)][:20]})
                 seen.add(url)
             result['items'].sort(key=lambda item: item['published_at_utc'], reverse=True)
@@ -96,6 +99,7 @@ def merge_news(feeds: list[dict], *, now=None) -> dict:
         for item in feed.get('items', []):
             url = item['url'].split('#', 1)[0]
             if url in items:
+                if not items[url].get('image_url') and item.get('image_url'):items[url]['image_url']=item['image_url']
                 items[url]['tickers'] = sorted(set(items[url]['tickers'] + item.get('tickers', [])))[:20]
             else:
                 items[url] = dict(item, provider=feed['provider'], url=url)
@@ -119,7 +123,9 @@ def fetch_all_news(massive_key: str, finnhub_key: str, directory: Path, *,
         for item in feed['items']:
             if any(key and key in item['url'] for key in (massive_key, finnhub_key)):
                 continue
-            for field in ('title', 'publisher'):
+            item['image_url']=image_url(item.get('image_url'),massive_key,finnhub_key)
+            for field in ('title', 'publisher', 'summary'):
+                if not isinstance(item.get(field),str):item[field]=''
                 for key in (massive_key, finnhub_key):
                     if key:
                         item[field] = item[field].replace(key, '[redacted]')

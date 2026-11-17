@@ -211,78 +211,14 @@ function safeArticleLink(item) {
   }
 }
 function renderNews() {
-  const news = report.news || { status: "unconfigured", items: [] },
-    q = $("news-query").value.trim().toLowerCase(),
-    scope = $("news-scope").value;
-  const tickers = new Set(report.rows.filter(isWatched).map((r) => r.ticker));
-  const messages = {
-    unconfigured:
-      "Add FINNHUB_API_KEY or MASSIVE_API_KEY as a repository secret to enable news.",
-    access_denied:
-      "The news provider denied access for this key or plan. No headlines were published.",
-    rate_limited:
-      "The provider rate limit was reached. Try the next hourly build.",
-    unavailable: "News was unavailable during this build.",
-    stale: "The news snapshot is stale and has been withheld.",
-    empty: "The provider returned no usable recent headlines.",
-  };
-  const items = (news.items || []).filter(
-    (item) =>
-      safeArticleLink(item) &&
-      (!q ||
-        (
-          item.title +
-          " " +
-          item.publisher +
-          " " +
-          (item.tickers || []).join(" ")
-        )
-          .toLowerCase()
-          .includes(q)) &&
-      (scope !== "watchlist" ||
-        (item.tickers || []).some((t) => tickers.has(t))),
-  );
-  $("news-status").textContent =
-    (messages[news.status] ||
-      (news.provider || "Market news") +
-        " · " +
-        items.length +
-        " matching headlines") +
-    " · Hourly build snapshot" +
-    (news.retrieved_at_utc ? " · retrieved " + news.retrieved_at_utc : "") +
-    ". Provider access: " +
-    (news.providers || []).map((p) => p.provider + ": " + p.status).join("; ") +
-    ".";
-  $("news-items").replaceChildren();
-  for (const item of items.slice(0, 100)) {
-    const article = interfaceNode("article", undefined, "news-item"),
-      link = interfaceNode("a", item.title);
-    link.href = safeArticleLink(item);
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    article.append(
-      interfaceNode(
-        "small",
-        item.publisher +
-          " · " +
-          item.published_at_utc +
-          (item.provider ? " · via " + item.provider : ""),
-      ),
-      link,
-      interfaceNode("p", (item.tickers || []).join(" · "), "val-note"),
-    );
-    $("news-items").append(article);
-  }
-  if (!items.length)
-    $("news-items").append(
-      interfaceNode(
-        "p",
-        "No headlines match. SEC filing events remain available below.",
-        "val-note",
-      ),
-    );
+  renderNewsroom();
   renderFilingEvents($("news-events"), 30);
   renderEarningsCalendar();
+  $("earnings-count").textContent =
+    String(report.extended_research?.calendar?.rows?.length || 0) + " events";
+  $("filing-count").textContent =
+    String($("news-events").querySelectorAll(".news-item").length) +
+    " recent filings shown";
 }
 function renderFilingEvents(host, limit) {
   host.replaceChildren();
@@ -555,7 +491,7 @@ function initDesk() {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  for (const id of ["news-query", "news-scope"])
+  for (const id of ["news-query", "news-scope", "news-order", "news-window"])
     $(id).addEventListener(
       id === "news-query" ? "input" : "change",
       renderNews,
@@ -574,63 +510,5 @@ function initDesk() {
 }
 
 function renderMacro() {
-  const host = $("macro-panel");
-  host.replaceChildren();
-  const macro = report.macro || { status: "unconfigured" };
-  host.append(
-    interfaceNode("h2", "Federal Reserve / macro indicators"),
-    interfaceNode(
-      "p",
-      "Status: " +
-        macro.status +
-        (macro.retrieved_at_utc
-          ? " · retrieved " + macro.retrieved_at_utc
-          : "") +
-        " · Observation dates reflect daily, monthly or quarterly releases, not live quotes.",
-      "val-note",
-    ),
-  );
-  if (!macro.series?.length) {
-    host.append(
-      interfaceNode(
-        "p",
-        "Economic data is unavailable for this snapshot.",
-        "val-note",
-      ),
-    );
-    return;
-  }
-  for (const series of macro.series) {
-    const item = series.observations?.[0],
-      card = interfaceNode("article", undefined, "news-item"),
-      link = interfaceNode("a", series.label);
-    link.href = series.source;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    card.append(
-      link,
-      line(
-        (item?.date || "No observation") + " · " + series.status,
-        item
-          ? item.value.toLocaleString("en-US", { maximumFractionDigits: 3 })
-          : "Unavailable",
-      ),
-      interfaceNode("small", series.units),
-    );
-    if (Number.isFinite(series.year_over_year_pct))
-      card.append(
-        line(
-          "CPI change vs same month last year",
-          series.year_over_year_pct.toFixed(2) + "%",
-        ),
-      );
-    host.append(card);
-  }
-  host.append(
-    interfaceNode(
-      "p",
-      "Revised economic observations are unsuitable for point-in-time backtests without historical vintages. Treasury yields are inputs for review, not an automatically selected discount rate.",
-      "val-note",
-    ),
-  );
+  renderMacroDashboard();
 }
