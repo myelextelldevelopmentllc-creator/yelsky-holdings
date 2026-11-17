@@ -1,0 +1,36 @@
+# Research workspace redesign
+
+## Design direction
+
+A financial research application should prioritize comparisons, source confidence and repeatable workflows. The interface now uses a restrained neutral palette, a consistent spacing scale, readable system typography, a dedicated navigation rail, and distinct paper-like surfaces. Light is the default; a stored dark appearance is available. There are no external font downloads, chart libraries or third-party scripts.
+
+Comparable platforms identified for reference were TradingView, Stock Analysis, Koyfin, TIKR and Finviz. Requests to their public pages were blocked by the environment proxy (403), so their current interfaces were not directly inspected. This implementation uses familiar research-workspace patterns, not copied assets or a claim to have observed a current reference design. Operator-provided screenshots can support a subsequent direct visual comparison.
+
+Reference links:
+- https://www.tradingview.com/markets/stocks-usa/market-movers-large-cap/
+- https://stockanalysis.com/stocks/aapl/financials/
+- https://www.koyfin.com/
+- https://www.tikr.com/
+- https://finviz.com/screener.ashx
+
+## Information architecture
+
+- **Stock screener:** financial cutoff, truthful price availability, coverage counts, compact research-lens controls, filters, sticky table headings and company column, dated prices and paginated comparisons.
+- **Watchlist:** browser-local saved security identifiers (CIK, exchange and ticker), with no sign-in or claim of cross-device synchronization. Entering the watchlist clears screener filters so saved companies are not accidentally hidden. Unavailable browser storage does not break research flows.
+- **Financial models:** company search, model templates, historical statements, forecasts, time-period projections, valuation, sensitivities and sources. The overview plots actual available annual revenue or free cash flow. Missing periods are not invented; the chart requires at least two observations. Fiscal dates are included in point labels/tooltips. It is not a stock-price chart or forecast.
+- **Methodology:** scoring explanation and editable browser scenario weights.
+- **Data & coverage:** unique companies, selected annual-period coverage, dated-price coverage, eligibility breakdowns and collapsed snapshot provenance. An annual period is not described as a complete statement.
+
+Company briefs use progressive disclosure: current screen details are expanded, other lenses and filing evidence can be opened on demand, and the complete model has one clear entry point. Keyboard focus stays in the brief while it is open and returns to the trigger when closed. Escape closes the brief.
+
+## Interaction and accessibility
+
+Global search applies to the screener; `/` focuses it. Filters have visible or accessible labels, a reset action, and explicit empty states. Density and appearance preferences are stored locally. Star controls identify their security and pressed state. Numeric values use tabular alignment; missing prices show a dash with an explanation. Mobile screener tables retain company, daily price and score; the company brief provides the full figures. Model tables retain horizontal scrolling for multiyear comparisons. Motion is restrained and reduced-motion preferences are respected.
+
+Navigation uses URL fragments and browser history. Old `#valuation-studio` links map to the models view. Switching views leaves the current model DOM intact, preserving edits. Research refresh detection continues to preserve edited model/scoring inputs.
+
+## Validation
+
+Run the existing unit/calculation suites plus `python3 tests/browser_dashboard.py`. Install the optional UI test extra with `python3 -m pip install '.[modeling,ui]'` and a test browser with `python3 -m playwright install chromium`. The browser helper can use an installed `chromium` or `google-chrome`, otherwise it uses Playwright's browser. Add `--screenshots <directory>` to save previews. All preview companies and financial figures are synthetic and labelled as interface fixtures; they are not research results.
+
+The dedicated interface workflow runs on pull requests and relevant pushes to main, not every hourly financial rebuild. It checks navigation, local watchlists and reload persistence, filter reset, global search, keyboard access, company briefs, historical/model tabs, charts, theme and density controls, and mobile page overflow.

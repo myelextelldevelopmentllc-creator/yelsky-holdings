@@ -1,0 +1,45 @@
+name: Check research interface
+on:
+  pull_request:
+    paths:
+      - 'research/**'
+      - 'tests/browser_dashboard.py'
+      - 'tests/test_research.py'
+      - 'tests/test_pipeline.py'
+      - 'pyproject.toml'
+      - '.github/workflows/interface-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'research/**'
+      - 'tests/browser_dashboard.py'
+      - 'tests/test_research.py'
+      - 'tests/test_pipeline.py'
+      - 'pyproject.toml'
+      - '.github/workflows/interface-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install interface test dependencies
+        run: python3 -m pip install '.[modeling,ui]'
+      - name: Install test browser
+        run: python3 -m playwright install --with-deps chromium
+      - name: Check desktop and mobile research flows
+        run: python3 tests/browser_dashboard.py --screenshots data/interface-preview
+      - name: Save interface previews
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interface-previews-synthetic-data
+          path: data/interface-preview/
+          if-no-files-found: ignore
+          retention-days: 7

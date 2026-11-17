@@ -121,6 +121,7 @@ let valuationCompany=null,valuationState=null;
 function valElement(tag,text,className){const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(className)el.className=className;return el;}
 function renderFinancialTable(section){const wrap=valElement('div',undefined,'val-table-wrap'),table=valElement('table',undefined,'val-table'),head=document.createElement('thead'),tr=document.createElement('tr');table.append(valElement('caption',section.title));for(const cell of section.headers)tr.append(valElement('th',showValue(cell)));head.append(tr);table.append(head);const body=document.createElement('tbody');for(const record of section.rows){const row=valElement('tr',undefined,record.total?'val-total':'');for(const cell of record.cells||record){const td=valElement('td',showValue(cell));if(typeof cell==='string'&&cell.startsWith('https://www.sec.gov/')){td.replaceChildren();const a=valElement('a','Open filing ↗');a.href=cell;a.target='_blank';a.rel='noopener noreferrer';td.className='val-source';td.append(a);}row.append(td);}body.append(row);}table.append(body);wrap.append(table);return wrap;}
 async function openValuation(row){
+  if(typeof navigateWorkspace==='function')navigateWorkspace('models');
   valuationCompany=row;valuationState=null;
   if(row.history_path&&!row.history){
     $('valuation-studio').replaceChildren(valElement('div','Loading financial statements…','val-body'));
@@ -164,7 +165,8 @@ function renderValuationStudio(){
       else sectionsHost.append(valElement('p','Market price unavailable. Financial modeling remains available without invented prices.','val-note'));
       sectionsHost.append(valElement('p','Historical statements are selected standardized SEC facts, not complete reproduced audited statements. A dash means unavailable, never zero. The forecast is a valuation scenario, not an integrated three-statement forecast.','val-note'));
       if(!eligible)sectionsHost.append(valElement('p',row.model?.reason||'This company uses a specialized sector model; open company details for its existing model.','val-alert'));
-      else for(const warning of row.model.warnings)sectionsHost.append(valElement('p',warning,'val-alert'));
+      else if(row.model.warnings.length){const details=valElement('details',undefined,'model-notes'),summary=valElement('summary','Source assumptions & missing inputs · '+row.model.warnings.length+' notes');details.append(summary);for(const warning of row.model.warnings)details.append(valElement('p',warning,'val-note'));sectionsHost.append(details);}
+      appendFinancialTrend(sectionsHost,row);
     }
     if(row.history_warning)output.append(valElement('p',row.history_warning,'val-alert'));
     if(active==='Model templates'){
@@ -199,7 +201,7 @@ function renderValuationStudio(){
     if(active==='Valuation & sensitivity'){for(const s of sections.filter(s=>['Valuation bridge','Sensitivity'].includes(s.title)))sectionsHost.append(renderFinancialTable(s));sectionsHost.append(valElement('p','Sensitivity shows enterprise value in USD millions: columns vary terminal growth and rows vary discount rate. Dashes mark unsupported scenarios. Exit multiples show future exit-year values separately from present values.','val-note'));}
     if(active==='Sources')sectionsHost.append(renderFinancialTable(sections.at(-1)));
     if(error)output.append(valElement('p',error,'val-alert'));
-    if(eligible){output.append(valElement('p',mode==='proxy'?'Proxy method: CFO minus capex is not unlevered FCFF. The conversion factor is a modeling approximation. Select the explicit bridge to enter reinvestment and working-capital assumptions.':'Explicit bridge: cash taxes assume EBIT × tax rate, including modeled tax benefits on losses. ΔNWC assumes constant incremental working-capital intensity. These are analyst assumptions.','val-note'));if(!debtKnown||!sharesKnown)output.append(valElement('p','Equity/per-share values remain unavailable until net debt and verified diluted shares are entered. Zero net debt must be entered explicitly.','val-alert'));}
+    if(eligible&&active!=='Historical statements'&&active!=='Sources'){output.append(valElement('p',mode==='proxy'?'Proxy method: CFO minus capex is not unlevered FCFF. The conversion factor is a modeling approximation. Select the explicit bridge to enter reinvestment and working-capital assumptions.':'Explicit bridge: cash taxes assume EBIT × tax rate, including modeled tax benefits on losses. ΔNWC assumes constant incremental working-capital intensity. These are analyst assumptions.','val-note'));if(!debtKnown||!sharesKnown)output.append(valElement('p','Equity/per-share values remain unavailable until net debt and verified diluted shares are entered. Zero net debt must be entered explicitly.','val-alert'));}
     valuationState={company:row.ticker,mode,assumptions:a};
   }
   tab('Overview');root.append(valElement('div','Research scenario · No live market prices · No investment recommendation · Historical periods use each company’s fiscal calendar. Excel exports contain formatted numeric snapshots; change assumptions in the dashboard to recalculate.','val-footer'));
