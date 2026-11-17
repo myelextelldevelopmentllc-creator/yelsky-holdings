@@ -114,7 +114,7 @@ function openRow(row){lastFocusedCompany=document.activeElement;const box=$('dra
   const evidence=Object.entries(row.evidence);if(!evidence.length)proof.append(line('Status','No eligible annual US GAAP facts'));
   for(const [key,item] of evidence){proof.append(line(labels[key]||key,item.tag+' · '+item.filed+' · '+item.accession,'evidence'));if(/^\d{10}-\d{2}-\d{6}$/.test(item.accession)){const link=document.createElement('a');link.className='filing-link';link.href='https://www.sec.gov/Archives/edgar/data/'+Number(row.cik)+'/'+item.accession.replaceAll('-','')+'/'+item.accession+'-index.html';link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open original filing ↗';proof.append(link);}}
   if(row.event_evidence?.length){proof.append(heading('Recent catalyst-related filings'));for(const item of row.event_evidence)proof.append(line(item.form,item.filing_date+' · '+item.accession,'evidence'));}box.append(proof);
-  appendResearchNote(box,row);
+  appendResearchNote(box,row);appendSelectionReview(box,row);
   box.append(action('Open full financial model',()=>{close();openValuation(row);$('valuation-studio').scrollIntoView({behavior:'smooth'});}));
   const notice=document.createElement('div');notice.className='drawer-notice';notice.textContent='Check original filings before making a decision. SEC facts are eligible the next calendar day after filing; the listing universe is current, not historical.';box.append(notice);$('overlay').classList.add('open');$('overlay').setAttribute('aria-hidden','false');document.body.style.overflow='hidden';$('close').focus()
 }
@@ -132,12 +132,14 @@ for(const btn of document.querySelectorAll('[data-strategy]'))btn.addEventListen
 for(const id of ['search','industry','coverage','sort'])$(id).addEventListener(id==='search'?'input':'change',()=>{page=0;render()});
 $('previous').onclick=()=>{if(page>0){page--;render()}};$('next').onclick=()=>{page++;render()};
 function close(){const overlay=$('overlay');if(!overlay.classList.contains('open'))return;overlay.classList.remove('open');overlay.setAttribute('aria-hidden','true');document.body.style.overflow='';if(lastFocusedCompany)lastFocusedCompany.focus()}
-$('overlay').addEventListener('keydown',event=>{if(event.key!=='Tab')return;const focusable=[...$('overlay').querySelectorAll('button,a[href],input,select,summary')].filter(el=>!el.disabled&&el.getClientRects().length);if(!focusable.length)return;const first=focusable[0],last=focusable.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}});
+$('overlay').addEventListener('keydown',event=>{if(event.key!=='Tab')return;const focusable=[...$('overlay').querySelectorAll('button,a[href],input,textarea,select,summary')].filter(el=>!el.disabled&&el.getClientRects().length);if(!focusable.length)return;const first=focusable[0],last=focusable.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}});
 $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))close()};document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
 /*WORKBENCH_CODE*/
+/*MODEL_SUITE_CODE*/
 /*VALUATION_CODE*/
 /*SCAN_CODE*/
 /*DESK_CODE*/
+/*FUNNEL_CODE*/
 /*INTERFACE_CODE*/
 window.yelskyReportReady=true;
 let modelDraftEdited=false;

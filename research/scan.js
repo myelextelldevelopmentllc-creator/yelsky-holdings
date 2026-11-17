@@ -10,6 +10,15 @@ function validateScan(config, spec) {
     config.minScore > 100
   )
     throw Error("Minimum score must be from 0 to 100.");
+  if (config.indicators)
+    for (const [key, bound] of Object.entries(config.indicators)) {
+      if (
+        typeof SELECTION_INDICATORS === "undefined" ||
+        !SELECTION_INDICATORS.some((s) => s[0] === key) ||
+        !Number.isFinite(bound)
+      )
+        throw Error("Invalid selection indicator threshold.");
+    }
   const fields = [
     "minRevenue",
     "minFcf",
@@ -59,6 +68,7 @@ function localScan(rows, config, spec) {
   validateScan(config, spec);
   const matches = [],
     reasons = {};
+  let basicPassed = 0;
   function reject(reason) {
     reasons[reason] = (reasons[reason] || 0) + 1;
   }
@@ -127,6 +137,15 @@ function localScan(rows, config, spec) {
       reject("dated_price_required");
       continue;
     }
+    basicPassed++;
+    const financial =
+      typeof indicatorPass === "function"
+        ? indicatorPass(row, config.indicators)
+        : { pass: true };
+    if (!financial.pass) {
+      reject(financial.reason);
+      continue;
+    }
     matches.push({ row, score });
   }
   matches.sort(
@@ -137,6 +156,7 @@ function localScan(rows, config, spec) {
   );
   return {
     candidates: rows.length,
+    basicPassed,
     totalMatches: matches.length,
     matches: matches
       .slice(0, config.limit)

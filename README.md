@@ -122,3 +122,9 @@ Finnhub general-market news can also feed **News & events**: add the repository
 secret `FINNHUB_API_KEY`. The hourly build combines it with available Massive
 headlines and reports each provider's status. No webhook is required. See
 [the Finnhub setup](docs/operations.md#finnhub-news-alongside-massive).
+
+The investment funnel adds explicit financial thresholds and separates quantitative
+matches from documented analyst research and investment-candidate designations.
+Financial models include DCF, a simplified linked three-statement forecast,
+comps, bull/base/bear scenarios and saved factor rankings. Missing indicators stay
+unavailable. See the [model and funnel definitions](docs/operations.md#institutional-selection-funnel-and-model-suite).

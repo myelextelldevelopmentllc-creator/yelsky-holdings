@@ -113,7 +113,10 @@ function modelTemplates(row){
     {id:'ffo_multiple',name:'REIT FFO proxy',enabled:sector==='ffo_multiple',note:'Available for eligible REITs; the proxy is not reported or adjusted FFO.'},
     {id:'rnpv_runway',name:'Biotech runway / rNPV scenario',enabled:sector==='rnpv_runway',note:'Available for eligible pre-revenue biotech. Pipeline rNPV is an analyst input.'},
     {id:'dividend_discount',name:'Utility dividend discount',enabled:sector==='dividend_discount',note:'Available for eligible utilities; verify dividends and cost of equity.'},
-    {id:'three_statement',name:'Integrated three-statement model',enabled:false,note:'Planned: linked income statement, balance sheet, cash flow, debt and cash schedules.'},
+    {id:'three_statement',name:'Integrated three-statement model',enabled:row.category==='operating',note:'Linked annual income statement, balance sheet, cash flow and debt/cash schedules. Verify opening balances and assumptions.'},
+    {id:'comps',name:'Comparable company analysis',enabled:row.category==='operating',note:'Trailing P/E and EV proxy multiples across same-SIC operating peers, with coverage counts.'},
+    {id:'scenarios',name:'Bull / base / bear and sensitivity',enabled:operating,note:'Growth, margin and WACC shifts around your editable base DCF; includes sensitivity grid.'},
+    {id:'factors',name:'Factor and quantitative rankings',enabled:true,note:'Saved quality, growth, value and profitability ranks; unsupported price factors remain unavailable.'},
     {id:'lbo',name:'Leveraged buyout model',enabled:false,note:'Planned: acquisition financing, debt waterfall, cash sweeps, MOIC and IRR.'}
   ];
 }
@@ -136,15 +139,16 @@ function renderValuationStudio(){
   function fill(){const q=search.value.trim().toLowerCase();select.replaceChildren();const rows=report.rows.filter(r=>(r.ticker+' '+r.name).toLowerCase().includes(q));const visible=rows.slice(0,150);if(!q&&valuationCompany&&!visible.includes(valuationCompany))visible.unshift(valuationCompany);for(const r of visible){const opt=document.createElement('option');opt.value=String(report.rows.indexOf(r));opt.textContent=r.ticker+' · '+r.name+' / '+r.exchange;opt.selected=r===valuationCompany;select.append(opt);}if(!rows.length){const opt=valElement('option','No matching companies');opt.value='';select.append(opt);}}
   fill();search.oninput=fill;select.onchange=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};const open=valElement('button','Open model','val-button');open.type='button';open.onclick=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};controls.append(open);
   if(!valuationCompany){root.append(valElement('div','Search for a company and choose Open model. Historical figures remain available even when valuation inputs are incomplete.','val-body'));return;}
+  const linkedDraft={};
   const row=valuationCompany,body=valElement('div',undefined,'val-body');root.append(body);
   const sectionsHost=document.createElement('div'),tabs=valElement('div',undefined,'val-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Financial model sections');body.append(tabs);
-  const pages=['Overview','Model templates','Historical statements','Assumptions & forecast','Time-period projections','Valuation & sensitivity','Sources'];let active='Overview',selectedPeriod='twelve_months';
+  const pages=['Overview','Model templates','Historical statements','Assumptions & forecast','Time-period projections','Valuation & sensitivity','Three-statement model','Comparable companies','Scenario analysis','Factor analysis','Sources'];let active='Overview',selectedPeriod='twelve_months';
   const allInputs={};let mode='proxy';const eligible=row.model?.model_type==='operating_dcf'&&row.model.defaults;
   if(eligible){for(const [k,v] of Object.entries(row.model.defaults))allInputs[k]=v;allInputs.da_ratio=Number.isFinite(row.metrics.depreciation_amortization)?row.metrics.depreciation_amortization/row.metrics.revenue:null;allInputs.capex_ratio=Number.isFinite(row.metrics.capex)?row.metrics.capex/row.metrics.revenue:null;allInputs.nwc_ratio=null;
     if(row.model.warnings.some(w=>w.startsWith('Net debt defaults')))allInputs.net_debt=null;allInputs.shares=null;}
   let inputs={},sections=[],current=null;
   const inputPanel=document.createElement('div'),output=document.createElement('div');body.append(inputPanel,sectionsHost,output);
-  const actions=valElement('div',undefined,'val-actions');actions.append(action('Download formatted Excel (.xlsx)',()=>{recalculate();saveDownload(financialWorkbook(sections,row.ticker,report.as_of),row.ticker+'-financial-model.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');}),action('Print current view / PDF',()=>window.print()));body.append(actions);
+  const actions=valElement('div',undefined,'val-actions');actions.append(action('Download formatted Excel (.xlsx)',()=>{if(active!=='Three-statement model')recalculate();if(!sections.length)return;saveDownload(financialWorkbook(sections,row.ticker,report.as_of),row.ticker+'-financial-model.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');}),action('Print current view / PDF',()=>window.print()));body.append(actions);
   function tab(name){active=name;for(const b of tabs.children)b.setAttribute('aria-selected',String(b.textContent===name));inputPanel.hidden=name!=='Assumptions & forecast';recalculate();}
   for(const name of pages){const b=valElement('button',name);b.type='button';b.setAttribute('role','tab');b.setAttribute('aria-selected',String(name===active));b.onclick=()=>tab(name);tabs.append(b);}
   if(eligible){inputPanel.append(valElement('h3','Scenario assumptions'),valElement('p','Blue input fields are editable. Rates are percentages; debt and diluted shares are entered in millions. Blank means unknown.','val-note'));
@@ -163,7 +167,7 @@ function renderValuationStudio(){
       const kpis=valElement('div',undefined,'val-kpis');for(const [label,value] of [['Annual revenue ($m)',valueCell(row.metrics.revenue)],['Operating margin',valueCell(row.metrics.revenue>0?row.metrics.operating_income/row.metrics.revenue:null,'percent')],['Free cash flow ($m)',valueCell(row.metrics.free_cash_flow)],['DCF enterprise value ($m)',valueCell(result?.enterprise)]]){const card=valElement('div',undefined,'val-kpi');card.append(valElement('span',label),valElement('strong',showValue(value)));kpis.append(card);}sectionsHost.append(kpis);
       if(row.market_price){const quote=row.market_price;sectionsHost.append(valElement('p','Last daily close: $'+showValue(valueCell(quote.close,'price'))+' · '+quote.as_of+' · '+quote.source+' · End-of-day, not live.','val-note'));}
       else sectionsHost.append(valElement('p','Market price unavailable. Financial modeling remains available without invented prices.','val-note'));
-      sectionsHost.append(valElement('p','Historical statements are selected standardized SEC facts, not complete reproduced audited statements. A dash means unavailable, never zero. The forecast is a valuation scenario, not an integrated three-statement forecast.','val-note'));
+      sectionsHost.append(valElement('p','Historical statements are selected standardized SEC facts, not complete reproduced audited statements. A dash means unavailable, never zero. The DCF forecast uses valuation assumptions. Open Three-statement model for the linked accounting forecast.','val-note'));
       if(!eligible)sectionsHost.append(valElement('p',row.model?.reason||'This company uses a specialized sector model; open company details for its existing model.','val-alert'));
       else if(row.model.warnings.length){const details=valElement('details',undefined,'model-notes'),summary=valElement('summary','Source assumptions & missing inputs · '+row.model.warnings.length+' notes');details.append(summary);for(const warning of row.model.warnings)details.append(valElement('p',warning,'val-note'));sectionsHost.append(details);}
       appendFinancialTrend(sectionsHost,row);
@@ -175,6 +179,10 @@ function renderValuationStudio(){
       for(const template of modelTemplates(row)){
         const card=valElement('div',undefined,'val-template');card.append(valElement('h4',template.name),valElement('p',template.note,'val-note'));
         const button=action(template.enabled?'Open model':'Not available',()=>{
+          if(template.id==='comps'){tab('Comparable companies');return;}
+          if(template.id==='scenarios'){tab('Scenario analysis');return;}
+          if(template.id==='factors'){tab('Factor analysis');return;}
+          if(template.id==='three_statement'){tab('Three-statement model');return;}
           if(template.id==='statements'){tab('Historical statements');return;}
           if(template.id==='multiple'){tab('Valuation & sensitivity');return;}
           if(template.id==='dcf_proxy'||template.id==='dcf_bridge'){
@@ -199,6 +207,25 @@ function renderValuationStudio(){
       sectionsHost.append(valElement('p','These are smoothed financial scenarios, not share-price targets, near-term trading signals, or management guidance. Revenue over a period is the integral of the modeled annual run-rate; it differs from the annual run-rate at the period end. Seasonality, quarterly actuals, acquisitions and shocks are not modeled. A week uses 7/365.25 years; month/year horizons use calendar months/12 with month-end dates clamped.','val-alert'));
     }
     if(active==='Valuation & sensitivity'){for(const s of sections.filter(s=>['Valuation bridge','Sensitivity'].includes(s.title)))sectionsHost.append(renderFinancialTable(s));sectionsHost.append(valElement('p','Sensitivity shows enterprise value in USD millions: columns vary terminal growth and rows vary discount rate. Dashes mark unsupported scenarios. Exit multiples show future exit-year values separately from present values.','val-note'));}
+    if(active==='Three-statement model')renderThreeStatement(sectionsHost,row,s=>{sections=s;actions.querySelector('button').disabled=s.length===0;},linkedDraft);
+    if(active!=='Three-statement model')actions.querySelector('button').disabled=false;
+    if(active==='Comparable companies'&&row.category!=='operating'){sections=[];sectionsHost.append(valElement('p','Operating-company comps are unavailable for this specialized business. Use the sector model and verify sector-specific peers.','val-alert'));}
+    if(active==='Comparable companies'&&row.category==='operating'){
+      const comps=comparableCompanies(row,report.rows);
+      sectionsHost.append(valElement('h3','Comparable-company analysis'),valElement('p','Operating peers in the same two-digit SIC group, one security per issuer. The table shows up to 50 peers; medians use all eligible peers. Validate business mix, fiscal dates and accounting comparability before using medians. Multiples require recent financials and a market cap dated within 30 days. EV uses the disclosed debt/cash proxy.','val-note'));
+      sections=[{title:'Comparable company multiples',headers:['Company / period','P/E proxy','EV / EBITDA proxy','EV / sales proxy'],rows:[row,...comps.peers.slice(0,50)].map(r=>[r.ticker+' · '+(r.period_end||'No annual facts'),...['pe','ev_ebitda','ev_sales'].map(k=>valueCell(r.selection?.values?.[k],'multiple'))])},{title:'Peer medians',headers:['Metric','Median','Usable peers'],rows:Object.entries(comps.medians).map(([k,v])=>[k,valueCell(v.value,'multiple'),String(v.count)])}];
+      for(const s of sections)sectionsHost.append(renderFinancialTable(s));if(!comps.peers.length)sectionsHost.append(valElement('p','No eligible operating peers found.','val-alert'));
+    }
+    if(active==='Scenario analysis'){
+      sectionsHost.append(valElement('h3','Bull / base / bear DCF scenarios'),valElement('p','Illustrative analyst shifts around your current DCF assumptions: growth ±2 percentage points, operating margin ±2 points, WACC ∓1 point. Terminal growth stays fixed. These are scenarios, not probabilities or return forecasts. Edit base assumptions in Assumptions & forecast.','val-note'));
+      const scenarios=result?dcfScenarioSet(row.metrics.revenue,a,mode):[];
+      sections=[{title:'DCF scenario comparison',headers:['Scenario','Growth','Operating margin','WACC','Enterprise value ($m)','Equity value ($m)','Per share ($)'],rows:scenarios.map(s=>[s.name,valueCell(s.assumptions.revenue_growth,'percent'),valueCell(s.assumptions.operating_margin,'percent'),valueCell(s.assumptions.discount_rate,'percent'),valueCell(s.result?.enterprise),valueCell(debtKnown&&s.result?s.result.enterprise-a.net_debt:null),valueCell(debtKnown&&sharesKnown&&s.result?(s.result.enterprise-a.net_debt)/a.shares:null,'price')])},...sections.filter(s=>s.title==='Sensitivity')];
+      for(const s of sections)sectionsHost.append(renderFinancialTable(s));for(const s of scenarios.filter(s=>s.error))sectionsHost.append(valElement('p',s.name+': '+s.error,'val-alert'));if(!result)sectionsHost.append(valElement('p','Complete valid DCF assumptions for an eligible company.','val-alert'));
+    }
+    if(active==='Factor analysis'){
+      sectionsHost.append(valElement('h3','Factor and quantitative model'),valElement('p','Saved value, quality, growth and profitability peer ranks. Custom weights and investment-funnel thresholds are configured in Scan builder. Momentum, volatility, analyst revisions and insider ownership require additional verified source history; news alone does not supply these signals.','val-note'));
+      sections=[{title:'Saved factor rankings',headers:['Strategy','Score','Coverage / exclusion'],rows:Object.entries(originalScreens.get(row)||row.screens).map(([name,s])=>[displayStrategy(name),Number.isFinite(s.score)?String(s.score):'Unavailable',describe(s.reason)])}];for(const s of sections)sectionsHost.append(renderFinancialTable(s));
+    }
     if(active==='Sources')sectionsHost.append(renderFinancialTable(sections.at(-1)));
     if(error)output.append(valElement('p',error,'val-alert'));
     if(eligible&&active!=='Historical statements'&&active!=='Sources'){output.append(valElement('p',mode==='proxy'?'Proxy method: CFO minus capex is not unlevered FCFF. The conversion factor is a modeling approximation. Select the explicit bridge to enter reinvestment and working-capital assumptions.':'Explicit bridge: cash taxes assume EBIT × tax rate, including modeled tax benefits on losses. ΔNWC assumes constant incremental working-capital intensity. These are analyst assumptions.','val-note'));if(!debtKnown||!sharesKnown)output.append(valElement('p','Equity/per-share values remain unavailable until net debt and verified diluted shares are entered. Zero net debt must be entered explicitly.','val-alert'));}
