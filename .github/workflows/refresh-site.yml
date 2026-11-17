@@ -38,6 +38,7 @@ jobs:
           python3 -m unittest discover -s tests -q
           node tests/test_workbench_js.cjs
           node tests/test_valuation_js.cjs
+          node tests/test_scan_js.cjs
       - name: Fetch Massive Basic end-of-day prices when configured
         run: |
           if [ -n "$MASSIVE_API_KEY" ]; then
@@ -45,6 +46,10 @@ jobs:
           else
             echo 'No market-data key configured; prices remain unavailable.'
           fi
+      - name: Fetch optional stock-news headlines
+        run: |
+          if [ -n "$MASSIVE_API_KEY" ]; then sleep 13; fi
+          python3 -m research.news
       - name: Identify official SEC archive versions
         id: archive-version
         run: python3 scripts/sec_archive_cache_key.py

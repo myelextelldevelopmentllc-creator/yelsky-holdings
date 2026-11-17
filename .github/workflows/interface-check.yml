@@ -4,6 +4,8 @@ on:
     paths:
       - 'research/**'
       - 'tests/browser_dashboard.py'
+      - 'tests/test_scan_js.cjs'
+      - 'tests/test_news.py'
       - 'tests/test_research.py'
       - 'tests/test_pipeline.py'
       - 'pyproject.toml'
@@ -13,6 +15,8 @@ on:
     paths:
       - 'research/**'
       - 'tests/browser_dashboard.py'
+      - 'tests/test_scan_js.cjs'
+      - 'tests/test_news.py'
       - 'tests/test_research.py'
       - 'tests/test_pipeline.py'
       - 'pyproject.toml'
@@ -33,6 +37,8 @@ jobs:
         run: python3 -m pip install '.[modeling,ui]'
       - name: Install test browser
         run: python3 -m playwright install --with-deps chromium
+      - name: Check scan engine
+        run: node tests/test_scan_js.cjs
       - name: Check desktop and mobile research flows
         run: python3 tests/browser_dashboard.py --screenshots data/interface-preview
       - name: Save interface previews

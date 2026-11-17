@@ -177,7 +177,10 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         if not cik.isdigit():
             raise ValueError("Invalid financial history CIK")
         (financial_dir / f"{cik}.json").write_text(json.dumps({"as_of": as_of, "snapshot_id": snapshot["snapshot_id"], "history": history}, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
-    data = {"as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
+    from .news import read_news
+    news = read_news(output.parent.parent / "raw" / "market" / "massive-news.json")
+    benchmark_prices = {ticker: daily_prices["prices"].get(ticker) for ticker in ("SPY", "QQQ", "DIA", "IWM")} if daily_prices else {}
+    data = {"news": news, "benchmark_prices": benchmark_prices, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
             "nasdaq_file_time": snapshot["nasdaq_file_time"],
             "other_file_time": snapshot["other_file_time"], "price_source": str(price_csv) if price_csv else None,
             "score_method": score_method, "run_ids": run_ids, "screen_configs": screen_configs,
@@ -188,6 +191,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     page_data = write_report_chunks(data, output) if external_data else data
     payload = json.dumps(page_data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
     template = template.replace("/*DESIGN_CSS*/", (Path(__file__).parent / "design.css").read_text(encoding="utf-8"))
+    template = template.replace("/*SCAN_CODE*/", (Path(__file__).parent / "scan.js").read_text(encoding="utf-8"))
+    template = template.replace("/*DESK_CODE*/", (Path(__file__).parent / "desk.js").read_text(encoding="utf-8"))
     template = template.replace("/*INTERFACE_CODE*/", (Path(__file__).parent / "interface.js").read_text(encoding="utf-8"))
     template = template.replace("/*WORKBENCH_CODE*/", (Path(__file__).parent / "workbench.js").read_text(encoding="utf-8"))
     template = template.replace("/*VALUATION_CODE*/", (Path(__file__).parent / "valuation.js").read_text(encoding="utf-8"))
@@ -220,7 +225,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                                  for row in results) for name in score_method}
     return {"html": str(output), "csv": str(csv_path), "as_of": as_of,
             "score_method": data["score_method"], "run_ids": run_ids,
-            "screened_counts": screened_counts,
+            "screened_counts": screened_counts, "news_status": news.get("status"),
             "candidates": len(results), "quality_screened": sum(r["screens"]["quality"]["score"] is not None for r in results),
             "growth_screened": sum(r["screens"]["growth"]["score"] is not None for r in results),
             "value_screened": sum(r["screens"]["value"]["score"] is not None for r in results)}

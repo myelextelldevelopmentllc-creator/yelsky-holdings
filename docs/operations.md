@@ -181,3 +181,63 @@ The Financial models workspace now has a **Model templates** tab. It offers hist
 The dashboard now separates screener, local watchlist, financial models, methodology, and data coverage into navigable views. Appearance and row-density controls persist in the browser. `/` focuses global search; stars save securities locally. Company briefs group screen details and filing evidence into expandable sections. Financial model overviews plot reported annual revenue/free cash flow rather than invented market-price history. The full source provenance and missing-data reasons are on **Data & coverage**.
 
 The redesign preserves the existing quote connector, projections, model calculations, exports, hourly workflow and chunked asset-size protection. UI browser checks run in a separate workflow on code changes rather than adding browser setup to every hourly data rebuild. See [design and validation notes](interface-design.md).
+
+## Research desk, configurable scans, and news
+
+The default view is a desk briefing, not a table of the entire universe. It shows
+coverage of the published dataset, available SPY/QQQ/DIA/IWM end-of-day closes,
+local watchlist entries, SIC coverage counts, and SEC filing events. These are
+source observations, not intraday indicators or inferred market returns.
+
+Open **Scan builder**, select a strategy and thresholds, then **Run scan**. The
+browser evaluates the already published snapshot; it does not ingest new SEC
+filings. Results retain original screen eligibility and use saved peer
+percentiles when custom weights are selected. The default limit is 50 matches,
+with a maximum of 250 and 25 rows per page. Required missing metrics exclude a
+candidate. Changing criteria clears the prior result until the next run. Presets
+and research notes are stored only in that browser, without server sync.
+
+Scan CSV exports contain the retained matches, score/rank, cutoff, snapshot ID,
+run timestamp, annual financial figures, and dated closes. The complete original
+research CSV remains available under **Data & coverage**. Neither export changes
+saved database screen runs. Model and workbook downloads remain available.
+
+### Optional Massive news
+
+The hourly workflow runs `python3 -m research.news` using the existing
+`MASSIVE_API_KEY` repository secret. It requests at most 100 recent items from
+`GET /v2/reference/news`, saving only headlines, publisher names, publication
+timestamps, ticker tags, and HTTPS original-article links. Full articles are not
+copied. There is a 13-second pause after the EOD step to respect the Basic call
+budget even when the previous step needed holiday fallback calls.
+
+Basic-plan access to this endpoint is **not verified** by these code changes.
+The current provider documentation/plan pages could not be accessed from the
+implementation environment. A real workflow request must confirm entitlement.
+The connector publishes `access_denied`, `rate_limited`, `unavailable`, or
+`unconfigured` instead of inventing headlines or stopping the financial build.
+A news cache older than three hours is withheld. Publication timestamps remain
+visible; an hourly fetch is not a live news stream. The endpoint returns a
+limited recent feed, not exhaustive coverage of every listed company.
+
+For a real validation run after merging, run **Refresh YELSKY HOLDINGS research**
+on `main` with **deploy unchecked**, inspect `Fetch optional stock-news headlines`
+and `Rebuild and validate site`, then inspect `refresh.json` in the saved site
+artifact (`news_status` records the outcome). After review, run with deploy
+checked. Scheduled deployment continues to require `ENABLE_PUBLIC_REFRESH=true`.
+The existing price connector still fails on denied price entitlement; optional
+news failure alone does not suppress a valid financial snapshot.
+
+For faster licensed news later, evaluate Massive's news offerings/partner feeds,
+Benzinga's financial news API, or Finnhub's company news API. Verify current plan
+entitlement, latency, ticker coverage, and public display rights directly with
+the provider. These alternatives are recommendations, not installed connectors.
+
+### Next desk capabilities
+
+Prioritize an earnings/corporate-action calendar, screen-change alerts,
+portfolio position and sector exposure, comparable-company analysis, and linked
+three-statement/DCF/LBO models with balance checks. Intraday technical studies
+require suitably licensed dated price history; these are not derived from a
+single daily close. Shared presets, notes and an audit trail require authenticated
+server storage before they can work across devices.
