@@ -241,3 +241,32 @@ three-statement/DCF/LBO models with balance checks. Intraday technical studies
 require suitably licensed dated price history; these are not derived from a
 single daily close. Shared presets, notes and an audit trail require authenticated
 server storage before they can work across devices.
+
+### Finnhub news alongside Massive
+
+Save your **Finnhub API key** as the GitHub Actions repository secret
+`FINNHUB_API_KEY`. A webhook secret is not an API key; this connector does not
+use webhooks. Never put either credential in dashboard JavaScript or a commit.
+
+The existing hourly `python3 -m research.news` step now requests Finnhub's
+`GET https://finnhub.io/api/v1/news?category=general` with the `X-Finnhub-Token`
+header, in addition to Massive when its key is configured. Finnhub requires one
+request per build. It supplies general-market headlines, not financial statements
+or a complete per-company news universe. Ticker/watchlist filtering uses only
+provider-supplied related symbols. This update does not replace end-of-day prices
+with Finnhub quotes or change the SEC financial data source.
+
+The combined `data/raw/market/news.json` snapshot holds up to 100 recent unique
+article links, sorted by publication time. Duplicate URLs favor Massive's title
+and attribution and combine available ticker tags. Each item shows its provider;
+provider-level success/denial/rate-limit status is shown even when the other feed
+works. Either provider can operate independently. Optional news outages do not
+block the SEC build. Cache freshness and headline timestamps remain enforced.
+Older reports with only `massive-news.json` continue to work.
+
+After merging, run the refresh workflow with **deploy unchecked**, inspect the
+`Fetch optional stock-news headlines` output for `Finnhub market news: available`,
+and inspect `News & events` in the saved artifact before deployment. Actual key
+access has not been tested in this workspace because no Finnhub API key was
+available. Provider plan entitlement and applicable public-display rights still
+apply; this is an hourly snapshot, not streaming news.

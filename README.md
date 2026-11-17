@@ -117,3 +117,8 @@ be saved as criteria or exported. Company briefs include browser-local notes.
 News & events combines SEC filing links with an optional hourly Massive stock-news
 snapshot; Basic news entitlement must be confirmed with your key. See
 [operations](docs/operations.md#research-desk-configurable-scans-and-news).
+
+Finnhub general-market news can also feed **News & events**: add the repository
+secret `FINNHUB_API_KEY`. The hourly build combines it with available Massive
+headlines and reports each provider's status. No webhook is required. See
+[the Finnhub setup](docs/operations.md#finnhub-news-alongside-massive).

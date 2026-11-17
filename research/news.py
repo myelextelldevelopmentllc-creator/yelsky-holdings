@@ -85,6 +85,57 @@ def read_news(path: Path, *, now=None) -> dict:
         return dict(fallback, status='unavailable')
 
 
+def merge_news(feeds: list[dict], *, now=None) -> dict:
+    """Merge fresh provider snapshots, preferring Massive for duplicate URLs."""
+    now = now or datetime.now(timezone.utc)
+    providers = [{'provider': feed['provider'], 'status': feed['status']} for feed in feeds]
+    items = {}
+    for feed in feeds:
+        if feed.get('status') != 'available':
+            continue
+        for item in feed.get('items', []):
+            url = item['url'].split('#', 1)[0]
+            if url in items:
+                items[url]['tickers'] = sorted(set(items[url]['tickers'] + item.get('tickers', [])))[:20]
+            else:
+                items[url] = dict(item, provider=feed['provider'], url=url)
+    statuses = {feed['status'] for feed in feeds}
+    status = ('available' if items else 'unconfigured' if statuses == {'unconfigured'}
+              else 'empty' if 'empty' in statuses else 'unavailable')
+    return {'provider': 'Market news', 'retrieved_at_utc': now.isoformat(),
+            'cadence': 'hourly snapshot', 'status': status, 'providers': providers,
+            'items': sorted(items.values(), key=lambda item: item['published_at_utc'], reverse=True)[:100]}
+
+
+def fetch_all_news(massive_key: str, finnhub_key: str, directory: Path, *,
+                   massive_opener=urlopen, finnhub_opener=urlopen, now=None) -> dict:
+    from .finnhub import fetch_news as fetch_finnhub
+    now = now or datetime.now(timezone.utc)
+    feeds = [fetch_news(massive_key, directory / 'massive-news.json', opener=massive_opener, now=now),
+             fetch_finnhub(finnhub_key, directory / 'finnhub-news.json', opener=finnhub_opener, now=now)]
+    # Remove either credential if a provider accidentally echoes it in public text.
+    for feed in feeds:
+        clean = []
+        for item in feed['items']:
+            if any(key and key in item['url'] for key in (massive_key, finnhub_key)):
+                continue
+            for field in ('title', 'publisher'):
+                for key in (massive_key, finnhub_key):
+                    if key:
+                        item[field] = item[field].replace(key, '[redacted]')
+            clean.append(item)
+        feed['items'] = clean
+        if feed['status'] == 'available' and not clean:
+            feed['status'] = 'empty'
+    result = merge_news(feeds, now=now)
+    path = directory / 'news.json'
+    temporary = path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(result, ensure_ascii=True, separators=(',', ':')), encoding='utf-8')
+    temporary.replace(path)
+    return result
+
+
 if __name__ == '__main__':
-    result = fetch_news(os.getenv('MASSIVE_API_KEY', ''), PATH)
-    print(json.dumps({'provider': result['provider'], 'status': result['status'], 'headlines': len(result['items'])}))
+    result = fetch_all_news(os.getenv('MASSIVE_API_KEY', ''), os.getenv('FINNHUB_API_KEY', ''), PATH.parent)
+    print(json.dumps({'provider': result['provider'], 'status': result['status'],
+                      'providers': result['providers'], 'headlines': len(result['items'])}))
