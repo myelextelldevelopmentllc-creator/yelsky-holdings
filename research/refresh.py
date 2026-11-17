@@ -119,7 +119,7 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
                     "other_file_time": universe["other_file_time"],
                     "submissions_zip_sha256": bulk["submissions_zip_sha256"],
                     "companyfacts_zip_sha256": bulk["companyfacts_zip_sha256"],
-                    "market_caps": {"status":cap_data.get("status"),"provider_status":cap_data.get("provider_status"),"available":len(cap_data.get("prices",{})),"requested":len(symbols)},
+                    "market_caps": {"status":cap_data.get("status"),"provider_status":cap_data.get("provider_status"),"diagnostics":cap_data.get("diagnostics",[])[:5],"requests":cap_data.get("requests",0),"rejected_rows":cap_data.get("rejected_rows",0),"available":len(cap_data.get("prices",{})),"requested":len(symbols)},
                     "screen_runs": report["run_ids"], "market_prices": price_summary, "news_status": report["news_status"]}
         (staging / "refresh.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     validate_site_assets(staging)

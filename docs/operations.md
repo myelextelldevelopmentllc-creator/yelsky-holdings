@@ -447,3 +447,99 @@ backtest. Before implementing historical simulation, obtain:
 Store immutable dated provider snapshots and provenance. The current cached
 market caps and latest FRED observations do not satisfy these historical data
 requirements. No credible point-in-time backtest is claimed by this update.
+
+## Extended FMP research and market-cap diagnostics
+
+### Diagnose the four-company market-cap result first
+
+Run **Actions → Check FMP access → Run workflow** on main after merging. This
+workflow makes one request to the documented stable batch endpoint for AAPL,
+MSFT and GOOG. It reports endpoint name, HTTP status, categorized failure,
+credential-redacted provider message and returned row count. It fails visibly
+on denied access, missing keys or an empty result. It does not import SEC data
+or deploy anything. Copy its diagnostic output, not the key or raw request URL.
+The normal refresh also prints this probe without blocking unrelated providers.
+
+The connector previously stopped after the first failed market-cap batch.
+The new connector splits invalid-symbol batches, uses the single-symbol endpoint
+for isolated symbols, retries transient failures once within the same request
+budget and continues unaffected batches. Credential/plan denial or rate limiting
+stops further requests. Rejected rows, missing-symbol samples, request count,
+first failures and HTTP statuses are logged without the API key. Cache version
+2 invalidates old partial caches. Successfully retrieved caps survive partial
+failures; source dates are rechecked. This fixes failure handling but cannot
+grant a subscription entitlement or prove the cause of the original failure
+without the real diagnostic result. Do not buy an upgrade based only on the
+old generic `unavailable` status.
+
+### Scope and request budgets
+
+The existing `FMP_API_KEY` repository secret also enables:
+
+- Annual income statements, balance sheets and cash-flow figures.
+- Current outstanding/float shares and separate annual basic/diluted
+  weighted-average share counts.
+- Annual analyst estimates and analyst counts where supplied.
+- A seven-day-lookback / thirty-day-forward earnings calendar.
+- Earnings-call transcript dates; full text is served privately as described below.
+
+`FMP_RESEARCH_SYMBOLS` is a repository variable, default **AAPL,MSFT,GOOG**.
+This selected-company scope is explicit in Data & coverage; it is separate from
+the full screening universe. Up to 20 configured symbols are accepted.
+`FMP_RESEARCH_MAX_REQUESTS` defaults to 30 and is capped at 200 per run. One
+calendar request plus six endpoints per uncached company uses 19 requests for
+the three default symbols. Market-cap requests have their separate budget and
+the access probe uses one additional request. Confirm aggregate account quotas,
+endpoint availability and intended display rights before expanding scope.
+
+Company endpoint responses cache for up to 24 hours; calendars refresh after
+one hour. Each record retains its retrieval timestamp. Plan denial is cached;
+transient errors and exhausted budgets are not treated as valid cached data.
+After changing a key or plan, select **Refresh extended FMP research cache for
+this run** in Run workflow. A persistent FMP_FORCE_RESEARCH_REFRESH variable is
+also supported but should be cleared after one diagnostic run to avoid repeated
+paid requests. Rate limiting stops new research requests for that run.
+
+### Dashboard behavior and accounting distinctions
+
+Open a loaded company in Financial models → **Extended research**. Provider
+figures, annual consensus forecasts and share counts display with source dates,
+currency and endpoint availability. Same-period comparisons require USD and
+matching fiscal dates. Source statements do not overwrite SEC facts, and their
+share counts are not silently substituted for verified valuation shares.
+Current shares outstanding and fiscal weighted-average diluted shares are
+separate concepts. Signed capital expenditure is kept as supplied by FMP.
+Annual consensus estimates are neither NTM estimates nor a history of revisions.
+Unknown currency is labeled rather than assumed USD. Exported Excel sections
+include source/provenance and exclude private transcript text.
+
+News & events includes the earnings calendar, filtered by ticker and watchlist.
+Future events withhold actual results. Surprise percentages require a nonzero
+estimate and an actual result; unavailable is not zero. Calendar dates may move.
+
+### Private transcript activation
+
+Keep the Cloudflare Access/D1 setup from the previous phase. Apply the new
+`0002_provider_cache.sql` migration:
+
+```bash
+npx wrangler d1 migrations apply yelsky-private-research --remote
+```
+
+Add **FMP_API_KEY as an encrypted Worker secret** in Cloudflare as well as the
+existing GitHub repository secret. They are different execution environments.
+Alternatively, use the interactive prompt without putting the value in a command:
+
+```bash
+npx wrangler secret put FMP_API_KEY
+```
+
+The authenticated `/api/fmp/transcript` route validates the selected symbol,
+fiscal year and quarter, enforces provider entitlement, bounds response size,
+redacts echoed credentials and caches usable transcripts per verified account
+for 24 hours in D1. Full text is not embedded in public assets or stored in the
+public site artifact. The reader supports paragraph search and a private text
+download. Public automated transcript publication is not implemented. Missing
+Access, database configuration, secret, migration or plan access is reported
+explicitly. No remote configuration or live subscription test was possible from
+the implementation workspace.

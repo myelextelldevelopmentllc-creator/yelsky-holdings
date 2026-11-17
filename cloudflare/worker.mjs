@@ -1,3 +1,4 @@
+import { privateTranscript } from "./fmp-transcript.mjs";
 // Public research assets; authenticated, owner-scoped private record API.
 const keyCache = new Map();
 const reply = (body, status = 200) =>
@@ -102,6 +103,8 @@ export async function handle(request, env) {
     return reply({ authenticated: true });
   if (!env.RESEARCH_DB)
     return reply({ error: "Private storage is not configured" }, 503);
+  if (url.pathname === "/api/fmp/transcript" && request.method === "GET")
+    return privateTranscript(request, env, owner);
   if (["PUT", "DELETE", "POST"].includes(request.method)) {
     if (request.headers.get("origin") !== url.origin)
       return reply({ error: "Origin rejected" }, 403);

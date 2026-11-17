@@ -280,6 +280,7 @@ function renderNews() {
       ),
     );
   renderFilingEvents($("news-events"), 30);
+  renderEarningsCalendar();
 }
 function renderFilingEvents(host, limit) {
   host.replaceChildren();
