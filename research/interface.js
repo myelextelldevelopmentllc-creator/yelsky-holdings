@@ -126,6 +126,7 @@ function interfaceNode(tag, text, className) {
 function renderDataHealth() {
   const host = $("data-health");
   host.replaceChildren();
+  host.append(interfaceNode('p','Extended FMP research: '+(report.extended_research?.status||'unconfigured')+' · loaded symbols: '+(report.extended_research?.symbols?.join(', ')||'none')+'. Full-universe screening coverage is independent of this selected-company research sample.','val-note'));
   const companies = new Set(report.rows.map((r) => r.cik)).size;
   const withFinancials = report.rows.filter(
     (r) => r.period_end && Object.values(r.metrics || {}).some(Number.isFinite),

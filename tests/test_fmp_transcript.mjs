@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {privateTranscript} from '../cloudflare/fmp-transcript.mjs';
+const cache=new Map(),key='DUMMY_TRANSCRIPT_KEY';let calls=0;
+const env={FMP_API_KEY:key,RESEARCH_DB:{prepare(sql){return {bind(...args){this.args=args;return this;},async first(){return cache.get(this.args[0]+'|'+this.args[1])||null;},async run(){cache.set(this.args[0]+'|'+this.args[1],{payload:this.args[2],fetched_at:this.args[3]});return {};}};}}};
+assert.equal((await privateTranscript(new Request('https://example.org/api/fmp/transcript?symbol=AAPL&year=2025&quarter=4',{headers:{Origin:'https://evil.example'}}),env,'owner')).status,403);
+const request=new Request('https://example.org/api/fmp/transcript?symbol=AAPL&year=2025&quarter=4');
+const provider=async()=>{calls++;return new Response(JSON.stringify([{symbol:'AAPL',year:2025,quarter:4,date:'2025-11-01',content:'Results and discussion '+key}]),{headers:{'content-type':'application/json'}});};
+let response=await privateTranscript(request,env,'owner1',provider);assert.equal(response.status,200);assert.ok(!(await response.text()).includes(key));
+await privateTranscript(request,env,'owner1',provider);assert.equal(calls,1);
+await privateTranscript(request,env,'owner2',provider);assert.equal(calls,2);
+assert.equal((await privateTranscript(request,{},'owner',provider)).status,503);
+assert.equal((await privateTranscript(new Request('https://example.org/api/fmp/transcript?symbol=bad%2Fsymbol&year=2025&quarter=4'),env,'owner',provider)).status,400);
+assert.equal((await privateTranscript(request,env,'denied',async()=>new Response('',{status:403}))).status,403);
+assert.equal((await privateTranscript(request,env,'limited',async()=>new Response('',{status:429}))).status,429);
+assert.equal((await privateTranscript(request,env,'malformed',async()=>new Response('{}'))).status,502);
+console.log('Private transcript selection, entitlement errors, credential redaction, per-owner cache and malformed responses passed.');

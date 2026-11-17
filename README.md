@@ -134,3 +134,9 @@ Next-phase connectors: `FRED_API_KEY` adds dated macro observations;
 required). Private Cloudflare Access/D1 research storage, model draft saves,
 accounting checks and independent freshness monitoring are implemented with
 explicit setup requirements. Follow [the deployment checklist](docs/operations.md#next-phase-setup-apis-private-storage-and-monitoring).
+
+Extended FMP research adds statements, share counts, annual consensus estimates,
+an earnings calendar and private transcripts. It starts with an explicit
+three-symbol research scope; full-universe market-cap screening remains separate.
+Use **Check FMP access** to get redacted HTTP diagnostics before changing plans.
+See [setup and limits](docs/operations.md#extended-fmp-research-and-market-cap-diagnostics).

@@ -2203,3 +2203,26 @@ textarea {
     grid-template-columns: 1fr 1fr;
   }
 }
+.transcript-reader {
+  margin-top: 20px;
+}
+.transcript-reader pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 650px;
+  overflow: auto;
+  padding: 20px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.8;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.transcript-reader input {
+  width: 100%;
+  padding: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+}

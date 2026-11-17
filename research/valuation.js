@@ -142,7 +142,7 @@ function renderValuationStudio(){
   const linkedDraft={};
   const row=valuationCompany,body=valElement('div',undefined,'val-body');root.append(body);
   const sectionsHost=document.createElement('div'),tabs=valElement('div',undefined,'val-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Financial model sections');body.append(tabs);
-  const pages=['Overview','Model templates','Historical statements','Assumptions & forecast','Time-period projections','Valuation & sensitivity','Three-statement model','Comparable companies','Scenario analysis','Factor analysis','Sources'];let active='Overview',selectedPeriod='twelve_months';
+  const pages=['Overview','Model templates','Historical statements','Assumptions & forecast','Time-period projections','Valuation & sensitivity','Three-statement model','Comparable companies','Scenario analysis','Factor analysis','Extended research','Sources'];let active='Overview',selectedPeriod='twelve_months';
   const allInputs={};let mode='proxy';const eligible=row.model?.model_type==='operating_dcf'&&row.model.defaults;
   if(eligible){for(const [k,v] of Object.entries(row.model.defaults))allInputs[k]=v;allInputs.da_ratio=Number.isFinite(row.metrics.depreciation_amortization)?row.metrics.depreciation_amortization/row.metrics.revenue:null;allInputs.capex_ratio=Number.isFinite(row.metrics.capex)?row.metrics.capex/row.metrics.revenue:null;allInputs.nwc_ratio=null;
     if(row.model.warnings.some(w=>w.startsWith('Net debt defaults')))allInputs.net_debt=null;allInputs.shares=null;}
@@ -230,6 +230,7 @@ function renderValuationStudio(){
       sectionsHost.append(valElement('h3','Factor and quantitative model'),valElement('p','Saved value, quality, growth and profitability peer ranks. Custom weights and investment-funnel thresholds are configured in Scan builder. Momentum, volatility, analyst revisions and insider ownership require additional verified source history; news alone does not supply these signals.','val-note'));
       sections=[{title:'Saved factor rankings',headers:['Strategy','Score','Coverage / exclusion'],rows:Object.entries(originalScreens.get(row)||row.screens).map(([name,s])=>[displayStrategy(name),Number.isFinite(s.score)?String(s.score):'Unavailable',describe(s.reason)])}];for(const s of sections)sectionsHost.append(renderFinancialTable(s));
     }
+    if(active==='Extended research')renderExtendedResearch(sectionsHost,row,s=>{sections=s;actions.querySelector('button').disabled=s.length===0;});
     if(active==='Sources')sectionsHost.append(renderFinancialTable(sections.at(-1)));
     if(error)output.append(valElement('p',error,'val-alert'));
     if(eligible&&active!=='Historical statements'&&active!=='Sources'){output.append(valElement('p',mode==='proxy'?'Proxy method: CFO minus capex is not unlevered FCFF. The conversion factor is a modeling approximation. Select the explicit bridge to enter reinvestment and working-capital assumptions.':'Explicit bridge: cash taxes assume EBIT × tax rate, including modeled tax benefits on losses. ΔNWC assumes constant incremental working-capital intensity. These are analyst assumptions.','val-note'));if(!debtKnown||!sharesKnown)output.append(valElement('p','Equity/per-share values remain unavailable until net debt and verified diluted shares are entered. Zero net debt must be entered explicitly.','val-alert'));}

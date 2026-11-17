@@ -42,12 +42,15 @@ for i in range(36):
  r=copy.deepcopy(base);ticker,name=names[i%len(names)];r['ticker']=ticker+(str(i//8) if i>=8 else '');r['name']=name+' Common Stock';r['cik']=str(9000000000+i);r['sic']=['7372','3571','2834','2000'][i%4];r['exchange']='NASDAQ' if i%2==0 else 'NYSE';factor=3700000*(i+1)
  r['metrics']={k:v*factor for k,v in r['metrics'].items()};r['market_price']={'close':round(37.21+i*3.72,2),'as_of':'2026-11-13','source':'Synthetic UI fixture','currency':'USD','adjustment_policy':'unadjusted'} if i%5 else None
  r['selection']={'fresh':True,'values':{'roic':.15,'revenue_cagr_3y':.08,'revenue_cagr_5y':.06,'fcf':r['metrics'].get('free_cash_flow'),'operating_margin':.2,'pe':15+i,'ev_ebitda':9+i/10,'ev_sales':2+i/10},'notes':{}}
+ r['fmp_research']={endpoint:{'status':'available','retrieved_at_utc':'2026-11-16T15:00:00Z','rows':[{'symbol':r['ticker'],'date':r['period_end'],'currency':'USD','values':values}]} for endpoint,values in {'income-statement':{'revenue':r['metrics']['revenue'],'weightedAverageShsOutDil':10000000},'balance-sheet-statement':{'totalAssets':100000000},'cash-flow-statement':{'freeCashFlow':10000000},'shares-float':{'outstandingShares':11000000},'analyst-estimates':{'epsAvg':2,'revenueAvg':110000000}}.items()}
+ r['fmp_research']['earning-call-transcript-dates']={'status':'available','rows':[{'symbol':r['ticker'],'date':'2025-11-01','values':{'year':2025,'quarter':4}}]}
  r['category']='operating'
  r['model']['defaults']['net_debt']=30000000;r['model']['defaults']['shares']=0
  for j,name in enumerate(config['strategies']):r['screens'][name]={'score':round(94.5-i*1.8-j*.4,1) if i%7!=0 else None,'reason':'screened' if i%7!=0 else 'insufficient_factor_coverage','signals':{},'rank':i+1,'peer_cohort':'SIC 73','components':{},'run_id':'demonstration-only'}
  history=copy.deepcopy(base_history)
  for h in history:h['values']={k:v*factor for k,v in h['values'].items()}
  r['history_path']=f'index-financials/{r["cik"]}.json';(root/r['history_path']).write_text(json.dumps({'as_of':data['as_of'],'snapshot_id':data['snapshot_id'],'history':history}));rows.append(r)
+data['extended_research']={'status':'available','symbols':['BRAVO'],'calendar':{'status':'available','rows':[{'symbol':'BRAVO','date':'2026-11-20','values':{'epsEstimated':2,'epsActual':None,'revenueEstimated':100000000,'revenueActual':None}}]}}
 data['benchmark_prices']={'SPY':{'close':501.23,'as_of':'2026-11-13','source':'Synthetic fixture'}}
 data['rows']=rows;data['score_method']={k:'percentile' for k in config['strategies']};data['screen_configs']=config['strategies'];data['run_ids']={k:'demonstration-only' for k in config['strategies']};data['strategy_catalog']={k:('Illustrative '+k.replace('_',' ')+' research lens') for k in config['strategies']}
 html=html.replace('const report='+old,'const report='+json.dumps(data).replace('<','\\u003c')).replace('EQUITY RESEARCH</div>','INTERFACE PREVIEW · FICTIONAL DATA</div>').replace('RESEARCH DESK <time','FICTIONAL UI PREVIEW <time')
@@ -112,6 +115,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#rows button:not(.row-star)').first.click();assert page.get_by_role('textbox',name='Research notes for',exact=False).input_value()=='Verify cash flow in original filing.'
  page.keyboard.press('Escape')
  page.get_by_role('link',name='News & events',exact=False).first.click();assert 'repository secret' in page.locator('#news-status').inner_text()
+ assert 'BRAVO' in page.locator('#earnings-calendar').inner_text()
  screenshot(page,'Dashboard-News-Empty.png')
  # Render a separate, explicitly fictional publisher fixture and test link/filter behavior.
  news_data=copy.deepcopy(data);news_data['news']={'status':'available','retrieved_at_utc':'2026-11-16T15:00:00Z','items':[{'title':'Fictional issuer reports results','publisher':'Synthetic publisher','provider':'Finnhub market news','url':'https://example.org/fixture-article','published_at_utc':'2026-11-16T14:00:00Z','tickers':['BRAVO']},{'title':'Unsafe fixture link','publisher':'Synthetic publisher','url':'javascript:alert(1)','published_at_utc':'2026-11-16T14:00:00Z','tickers':[]}]}
@@ -155,11 +159,26 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_role('tab',name='Scenario analysis',exact=True).click();assert page.locator('#valuation-studio table').count()==2
  screenshot(page,'DCF-Scenario-Analysis.png')
  page.get_by_role('tab',name='Comparable companies',exact=True).click();assert page.locator('#valuation-studio table').count()==2
+ page.get_by_role('tab',name='Extended research',exact=True).click()
+ assert page.locator('#valuation-studio table').count()==6
+ private_text='Private transcript fixture.\nGrowth commentary and risks.\n<script>not executable</script>'
+ page.route('**/api/fmp/transcript?*',lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'symbol':'BRAVO','year':2025,'quarter':4,'date':'2025-11-01','content':private_text})))
+ page.get_by_role('button',name='Open private transcript',exact=False).first.click()
+ page.get_by_label('Find in private transcript',exact=True).wait_for()
+ assert 'Private transcript fixture.' in page.locator('.transcript-reader pre').inner_text()
+ page.get_by_label('Find in private transcript',exact=True).fill('Growth')
+ assert page.locator('.transcript-reader pre').inner_text()=='Growth commentary and risks.'
+ assert 'Private transcript fixture.' not in (root/'news.html').read_text()
+ with page.expect_download() as research_book:page.get_by_role('button',name='Download formatted Excel (.xlsx)',exact=True).click()
+ research_workbook=load_workbook(io.BytesIO(research_book.value.path().read_bytes()))
+ assert len(research_workbook.sheetnames)==7
+ assert all('Private transcript fixture.' not in str(cell.value) for sheet in research_workbook for row in sheet for cell in row)
  page.get_by_role('tab',name='Factor analysis',exact=True).click();assert page.locator('#valuation-studio table').count()==1
  page.get_by_role('tab',name='Model templates',exact=True).click();assert page.locator('#valuation-studio .val-template').count()==13
  page.get_by_role('link',name='Data & coverage',exact=False).first.click();assert page.locator('#data-health .health-card').count()==3
  page.route('**/api/**',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'))
  page.get_by_role('button',name='Upload browser research',exact=True).click()
+ page.get_by_text('Private storage is not configured yet. Your browser records remain available.',exact=True).wait_for()
  assert 'Private storage is not configured yet' in page.locator('#view-data').inner_text()
  screenshot(page,'Dashboard-Redesign-Data.png')
  page.get_by_role('link',name='Scan builder',exact=False).first.click();page.get_by_role('button',name='Run scan',exact=True).click();page.locator('#reset-filters').click()
