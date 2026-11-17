@@ -64,11 +64,11 @@ def caps_csv(snapshot,path,as_of):
     """Reject stale/future cached figures again before using them in models."""
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
     with path.open('w',newline='') as file:
-        writer=csv.writer(file);writer.writerow(['ticker','as_of','market_cap_usd'])
+        writer=csv.writer(file);extras=['source','estimated','shares','shares_date','shares_filed','accession','filing_url','split_adjustment','split_source','price_date','price_source'];writer.writerow(['ticker','as_of','market_cap_usd',*extras])
         for symbol,item in snapshot.get('prices',{}).items():
             try:
                 age=(date.fromisoformat(as_of)-date.fromisoformat(item['as_of'])).days
                 cap=float(item['market_cap_usd'])
-                if 0<=age<=30 and math.isfinite(cap) and cap>0:writer.writerow([symbol,item['as_of'],cap])
+                if 0<=age<=30 and math.isfinite(cap) and cap>0:writer.writerow([symbol,item['as_of'],cap,*[item.get(k,'') for k in extras]])
             except (KeyError,ValueError,TypeError):continue
     return path

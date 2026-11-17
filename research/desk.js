@@ -49,6 +49,7 @@ function scanConfig() {
     maxLeverage: number("scan-leverage"),
     minPrice: number("scan-minprice"),
     maxPrice: number("scan-maxprice"),
+    excludeEstimatedCaps: $("scan-no-estimated").checked,
     positiveFcf: $("scan-positive").checked,
     requirePrice: $("scan-price").checked,
     watchlist: $("scan-watchlist").checked,
@@ -187,6 +188,7 @@ function loadScan(config) {
           ? config[field] / divisor
           : config[field];
   for (const [field, id] of [
+    ["excludeEstimatedCaps", "scan-no-estimated"],
     ["positiveFcf", "scan-positive"],
     ["requirePrice", "scan-price"],
     ["watchlist", "scan-watchlist"],
@@ -513,6 +515,8 @@ function initDesk() {
       "Scan criteria JSON",
       "Analyst review stage",
       "Selection indicators JSON",
+      "Market cap source",
+      "Market cap estimated",
     ];
     const lines = activeScan.matches.map(({ row, score, rank }) => [
       row.ticker,
@@ -531,6 +535,8 @@ function initDesk() {
       JSON.stringify(activeScan.config),
       reviewedStage(row),
       JSON.stringify(row.selection?.values || {}),
+      row.market_cap_provenance?.source,
+      row.market_cap_provenance?.estimated,
     ]);
     const url = URL.createObjectURL(
         new Blob(

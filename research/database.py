@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS security_observations (
  PRIMARY KEY(snapshot_id,cik,ticker,exchange)
 );
 CREATE INDEX IF NOT EXISTS idx_security_ticker ON security_observations(ticker);
+CREATE INDEX IF NOT EXISTS idx_security_cik ON security_observations(cik,observed_at DESC);
 CREATE TABLE IF NOT EXISTS sources (
  sha256 TEXT PRIMARY KEY, url TEXT NOT NULL, cache_path TEXT NOT NULL,
  retrieved_at TEXT NOT NULL
@@ -46,6 +47,12 @@ CREATE TABLE IF NOT EXISTS financial_facts (
  PRIMARY KEY(cik,taxonomy,tag,unit,start_date,end_date,accession,frame)
 );
 CREATE INDEX IF NOT EXISTS idx_facts_pit ON financial_facts(cik,tag,filed_date);
+CREATE TABLE IF NOT EXISTS share_fact_conflicts (
+ cik TEXT NOT NULL REFERENCES issuers(cik), observation_date TEXT NOT NULL,
+ accession TEXT NOT NULL, filed_date TEXT NOT NULL,
+ source_sha256 TEXT NOT NULL REFERENCES sources(sha256),
+ PRIMARY KEY(cik,observation_date,accession,filed_date,source_sha256)
+);
 CREATE TABLE IF NOT EXISTS listing_snapshots (
  snapshot_id TEXT PRIMARY KEY, created_at TEXT NOT NULL,
  nasdaq_sha256 TEXT NOT NULL, other_sha256 TEXT NOT NULL,
@@ -202,6 +209,15 @@ def import_companyfacts(db: sqlite3.Connection, data: dict, metadata: dict) -> d
     if not isinstance(facts, dict):
         raise ValueError("SEC companyfacts has no facts object")
     rows = []
+    # Companyfacts can contain multiple class contexts with identical SQL keys.
+    # Preserve ambiguity before INSERT OR REPLACE could collapse those records.
+    share_groups = {}
+    for point in facts.get('dei', {}).get('EntityCommonStockSharesOutstanding', {}).get('units', {}).get('shares', []):
+        if all(k in point for k in ('end','accn','filed','val')):
+            group = (point['end'], point['accn'], point['filed'])
+            value = point['val']
+            canonical = str(float(value)) if isinstance(value,(int,float)) and not isinstance(value,bool) else json.dumps(value,sort_keys=True)
+            share_groups.setdefault(group, set()).add(canonical)
     for taxonomy, tags in facts.items():
         for tag, item in tags.items():
             for unit, observations in item.get("units", {}).items():
@@ -217,4 +233,6 @@ def import_companyfacts(db: sqlite3.Connection, data: dict, metadata: dict) -> d
         db.execute("INSERT INTO issuers(cik,name,updated_at) VALUES(?,?,?) "
                    "ON CONFLICT(cik) DO NOTHING", (cik, str(data.get("entityName") or cik), utcnow()))
         db.executemany("INSERT OR REPLACE INTO financial_facts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        db.executemany("INSERT OR IGNORE INTO share_fact_conflicts VALUES(?,?,?,?,?)",
+                       [(cik,*group,metadata['sha256']) for group,values in share_groups.items() if len(values)>1])
     return {"cik": cik, "facts_imported": len(rows)}

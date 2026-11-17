@@ -1,4 +1,4 @@
-"""Bounded-memory import of selected annual facts from official SEC nightly ZIPs."""
+"""Bounded-memory import of annual facts and point shares from official SEC ZIPs."""
 from __future__ import annotations
 
 import hashlib
@@ -81,8 +81,13 @@ def _selected_facts(data: dict, since: str) -> dict:
                         if point.get("form") in FACT_FORMS and point.get("end", "") >= since]
         if observations:
             selected[tag] = {"units": {"USD": observations}}
-    return {"cik": data["cik"], "entityName": data.get("entityName"),
-            "facts": {"us-gaap": selected}}
+    facts = {"us-gaap": selected}
+    shares = data.get('facts', {}).get('dei', {}).get('EntityCommonStockSharesOutstanding', {})
+    observations = [p for p in shares.get('units', {}).get('shares', [])
+                    if p.get('form') in {'10-K','10-K/A','10-Q','10-Q/A'} and p.get('end','') >= since and not p.get('start')]
+    if observations:
+        facts['dei'] = {'EntityCommonStockSharesOutstanding': {'units': {'shares': observations}}}
+    return {"cik": data["cik"], "entityName": data.get("entityName"), "facts": facts}
 
 
 def import_bulk(db, submissions_zip: Path, facts_zip: Path, *, as_of: str,
@@ -127,10 +132,12 @@ def import_bulk(db, submissions_zip: Path, facts_zip: Path, *, as_of: str,
                                           "https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip")
                 if cik10(payload["cik"]) != cik:
                     raise ValueError("SEC companyfacts ZIP CIK mismatch")
-                imported = import_companyfacts(db, _selected_facts(payload, since), source)
+                selected = _selected_facts(payload, since)
+                financial_rows = sum(len(item["units"]["USD"]) for item in selected["facts"]["us-gaap"].values())
+                imported = import_companyfacts(db, selected, source)
                 summary["fact_rows"] += imported["facts_imported"]
                 summary["facts_imported"] += 1
-                if imported["facts_imported"]:
+                if financial_rows:
                     summary["facts_with_rows"] += 1
             except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
                 summary["failures"].append({"cik": cik, "error": str(error)})

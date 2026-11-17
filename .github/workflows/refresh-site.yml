@@ -77,6 +77,12 @@ jobs:
         with:
           path: data/raw/market/fmp-caps.json
           key: fmp-caps-v2-${{ steps.market-cache-date.outputs.day }}-${{ env.FMP_MAX_REQUESTS }}
+      - name: Reuse daily corporate-action verification
+        if: env.MASSIVE_API_KEY != ''
+        uses: actions/cache@v4
+        with:
+          path: data/raw/market/massive-splits.json
+          key: massive-splits-v1-${{ steps.market-cache-date.outputs.day }}
       - name: Reuse extended FMP research
         if: env.FMP_API_KEY != ''
         uses: actions/cache@v4

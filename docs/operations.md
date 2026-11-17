@@ -543,3 +543,57 @@ download. Public automated transcript publication is not implemented. Missing
 Access, database configuration, secret, migration or plan access is reported
 explicitly. No remote configuration or live subscription test was possible from
 the implementation workspace.
+
+## SEC-based estimated market-cap fallback
+
+This fallback uses existing SEC bulk archives and your existing Massive EOD key;
+no additional paid key is introduced. Actual split-endpoint entitlement must
+still be checked on the next live run. FMP market caps that pass the existing
+30-day validation retain priority.
+
+Bulk import now retains **DEI EntityCommonStockSharesOutstanding** point facts
+from 10-K/10-Q filings and amendments, in `shares` units. Weighted-average/basic
+or diluted EPS denominators are never substituted. Annual USD financial coverage
+is still counted independently, so share-only records do not inflate it.
+Conflicting source contexts are recorded before SQL key deduplication can hide
+them. The SQL database schema creates the new local conflict table automatically.
+
+For each missing market cap, the fallback requires:
+
+- One current listed security for the CIK, an unambiguous ticker and matching
+  single-ticker mapping in the latest imported SEC submissions observations.
+- A common-stock/share security name without class, ADR/ADS, depositary,
+  ordinary-share, unit, warrant or preferred-share ambiguity.
+- A positive integral DEI share count observed at most 90 days before the price,
+  with the filing available before the price day. Same-date conflicting counts
+  are rejected rather than summed or chosen by size.
+- A positive unadjusted USD close, one to seven days before the report cutoff.
+- Complete stock-split coverage from the share observation through the price.
+
+The stock-split connector requests a 120-day Massive reference window ending on
+the EOD price date, paces requests by 13 seconds, caches for 24 hours and limits
+pagination to five pages. Bad/incomplete/denied split coverage withholds estimates.
+Split-day share observations, duplicate split dates, and splits preceding the share filing (possible retrospective restatement) are rejected. Forward
+and reverse split ratios adjust the reported share count before multiplication
+by the unadjusted close. The result is still an **estimate**: issuance, buybacks,
+conversions and other capital changes after the share date are not modeled.
+A single observed ticker is not a legal certification of single-class capital;
+verify original filings before relying on an estimate.
+
+The combined cap CSV feeds both saved screens and report inputs. Data coverage,
+company briefs, model overview, relevant score badges, comps, research CSV and
+model-source notes disclose estimated inputs and dates. **Exclude SEC-based cap
+estimates** is available in Scan builder and saved criteria. Reported point shares
+never auto-fill verified diluted valuation shares.
+
+`refresh.json → market_caps` records combined availability, `fmp_available`,
+`sec_estimated`, `split_status` and `fallback_rejections` alongside FMP status and
+diagnostics. FMP entitlement errors remain visible even if estimates improve
+coverage. No full-universe coverage or particular stock-selection count is
+promised. Current security mappings and newly retrieved action data are not a
+point-in-time historical security master; do not use this as a backtest dataset.
+
+After merging, start a **new** refresh on main with deploy unchecked. Inspect
+`sec_estimated`, `split_status` and exclusions, then verify several share counts,
+prices and split adjustments against original filings before publishing. No
+live key or full SEC archives were available in the implementation workspace.
