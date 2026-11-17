@@ -17,8 +17,9 @@ def diagnostic_message(value,key):
 
 def category(message,http_status):
     lower=message.lower()
+    if http_status in (401,402,403):return 'access_denied'
     if http_status==429 or any(s in lower for s in ('rate limit','limit reach','daily limit','too many requests')):return 'rate_limited'
-    if http_status in (401,403) or any(s in lower for s in ('invalid api','invalid key','premium','subscription','restricted endpoint','upgrade','not available under')):return 'access_denied'
+    if any(s in lower for s in ('invalid api','invalid key','premium','subscription','restricted endpoint','upgrade','not available under')):return 'access_denied'
     if http_status in (400,422) or any(s in lower for s in ('invalid symbol','unknown symbol','invalid parameter')):return 'invalid_request'
     if http_status==404:return 'not_found'
     if http_status and http_status>=500:return 'server_error'
@@ -42,10 +43,17 @@ def fmp_request(key,endpoint,params,*,opener=urlopen):
         diag['status']='available';return data,diag
     except HTTPError as error:
         diag['http_status']=error.code
+        message='HTTP '+str(error.code)
         try:
-            raw=error.read(8192).decode('utf-8','replace');data=json.loads(raw)
-            message=next((data[k] for k in ('Error Message','error','message','Error') if isinstance(data,dict) and data.get(k)), 'HTTP '+str(error.code))
-        except (ValueError,OSError):message='HTTP '+str(error.code)
+            raw=error.read(8192).decode('utf-8','replace')
+            try:
+                data=json.loads(raw)
+                message=data if isinstance(data,str) else next((data[k] for k in ('Error Message','error','message','Error') if isinstance(data,dict) and data.get(k)), message)
+            except ValueError:
+                if raw.strip() and not raw.lstrip().startswith('<'):
+                    message=raw
+        except OSError:
+            pass
         diag['message']=diagnostic_message(message,key);diag['status']=category(diag['message'],error.code)
     except (URLError,OSError,TimeoutError,ValueError):diag.update(status='network_error',message='Provider request could not be completed')
     return None,diag
