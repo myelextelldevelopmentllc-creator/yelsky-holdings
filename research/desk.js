@@ -200,9 +200,9 @@ function renderNews() {
   const tickers = new Set(report.rows.filter(isWatched).map((r) => r.ticker));
   const messages = {
     unconfigured:
-      "Add MASSIVE_API_KEY as a repository secret to test stock-news access.",
+      "Add FINNHUB_API_KEY or MASSIVE_API_KEY as a repository secret to enable news.",
     access_denied:
-      "Massive denied stock-news access for this key or plan. No headlines were published.",
+      "The news provider denied access for this key or plan. No headlines were published.",
     rate_limited:
       "The provider rate limit was reached. Try the next hourly build.",
     unavailable: "News was unavailable during this build.",
@@ -227,10 +227,15 @@ function renderNews() {
   );
   $("news-status").textContent =
     (messages[news.status] ||
-      "Massive stock news · " + items.length + " matching headlines") +
+      (news.provider || "Market news") +
+        " · " +
+        items.length +
+        " matching headlines") +
     " · Hourly build snapshot" +
     (news.retrieved_at_utc ? " · retrieved " + news.retrieved_at_utc : "") +
-    ". Basic-plan entitlement requires a successful provider request.";
+    ". Provider access: " +
+    (news.providers || []).map((p) => p.provider + ": " + p.status).join("; ") +
+    ".";
   $("news-items").replaceChildren();
   for (const item of items.slice(0, 100)) {
     const article = interfaceNode("article", undefined, "news-item"),
@@ -239,7 +244,13 @@ function renderNews() {
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     article.append(
-      interfaceNode("small", item.publisher + " · " + item.published_at_utc),
+      interfaceNode(
+        "small",
+        item.publisher +
+          " · " +
+          item.published_at_utc +
+          (item.provider ? " · via " + item.provider : ""),
+      ),
       link,
       interfaceNode("p", (item.tickers || []).join(" · "), "val-note"),
     );
@@ -463,7 +474,8 @@ function initDesk() {
     if (!activeScan) return;
     const cell = (value) => {
       let text = String(value ?? "");
-      if (typeof value === "string" && /^[=+@\-\t\r]/.test(text)) text = "'" + text;
+      if (typeof value === "string" && /^[=+@\-\t\r]/.test(text))
+        text = "'" + text;
       return '"' + text.replaceAll('"', '""') + '"';
     };
     const header = [

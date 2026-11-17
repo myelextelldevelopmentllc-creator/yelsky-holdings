@@ -98,10 +98,11 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_role('link',name='News & events',exact=False).first.click();assert 'repository secret' in page.locator('#news-status').inner_text()
  screenshot(page,'Dashboard-News-Empty.png')
  # Render a separate, explicitly fictional publisher fixture and test link/filter behavior.
- news_data=copy.deepcopy(data);news_data['news']={'status':'available','retrieved_at_utc':'2026-11-16T15:00:00Z','items':[{'title':'Fictional issuer reports results','publisher':'Synthetic publisher','url':'https://example.org/fixture-article','published_at_utc':'2026-11-16T14:00:00Z','tickers':['BRAVO']},{'title':'Unsafe fixture link','publisher':'Synthetic publisher','url':'javascript:alert(1)','published_at_utc':'2026-11-16T14:00:00Z','tickers':[]}]}
+ news_data=copy.deepcopy(data);news_data['news']={'status':'available','retrieved_at_utc':'2026-11-16T15:00:00Z','items':[{'title':'Fictional issuer reports results','publisher':'Synthetic publisher','provider':'Finnhub market news','url':'https://example.org/fixture-article','published_at_utc':'2026-11-16T14:00:00Z','tickers':['BRAVO']},{'title':'Unsafe fixture link','publisher':'Synthetic publisher','url':'javascript:alert(1)','published_at_utc':'2026-11-16T14:00:00Z','tickers':[]}]}
  (root/'news.html').write_text(html.replace('const report='+json.dumps(data).replace('<','\\u003c'),'const report='+json.dumps(news_data).replace('<','\\u003c')))
  page.goto(base_url+'/news.html#news');page.wait_for_function('window.yelskyReportReady===true')
  assert page.locator('#news-items a').count()==1
+ assert 'Finnhub market news' in page.locator('#news-items').inner_text()
  assert page.locator('#news-items a').get_attribute('rel')=='noopener noreferrer'
  page.locator('#news-query').fill('NO-MATCH');assert page.locator('#news-items a').count()==0
  page.locator('#news-query').fill('BRAVO');assert page.locator('#news-items a').count()==1

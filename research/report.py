@@ -178,7 +178,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             raise ValueError("Invalid financial history CIK")
         (financial_dir / f"{cik}.json").write_text(json.dumps({"as_of": as_of, "snapshot_id": snapshot["snapshot_id"], "history": history}, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
     from .news import read_news
-    news = read_news(output.parent.parent / "raw" / "market" / "massive-news.json")
+    news_dir = output.parent.parent / "raw" / "market"
+    news = read_news(news_dir / "news.json" if (news_dir / "news.json").exists() else news_dir / "massive-news.json")
     benchmark_prices = {ticker: daily_prices["prices"].get(ticker) for ticker in ("SPY", "QQQ", "DIA", "IWM")} if daily_prices else {}
     data = {"news": news, "benchmark_prices": benchmark_prices, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
             "nasdaq_file_time": snapshot["nasdaq_file_time"],
