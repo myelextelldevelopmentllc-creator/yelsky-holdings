@@ -68,9 +68,9 @@ jobs:
           python3 -m research.news
       - name: Fetch optional Federal Reserve indicators
         run: python3 -m research.fred
-      - name: Market-cap cache date
+      - name: Prepare daily market-data cache keys
         id: market-cache-date
-        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+        run: python3 scripts/market_cache_keys.py
       - name: Reuse daily market-cap requests
         if: env.FMP_API_KEY != ''
         uses: actions/cache@v4
@@ -82,7 +82,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: data/raw/market/fmp-research.json
-          key: fmp-research-v1-${{ steps.market-cache-date.outputs.day }}-${{ env.FMP_RESEARCH_SYMBOLS }}
+          key: fmp-research-v2-${{ steps.market-cache-date.outputs.day }}-${{ steps.market-cache-date.outputs.research_hash }}
       - name: Diagnose FMP market-cap access
         run: python3 -m research.fmp_probe
       - name: Fetch extended FMP research
