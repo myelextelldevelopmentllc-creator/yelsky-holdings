@@ -140,3 +140,9 @@ an earnings calendar and private transcripts. It starts with an explicit
 three-symbol research scope; full-universe market-cap screening remains separate.
 Use **Check FMP access** to get redacted HTTP diagnostics before changing plans.
 See [setup and limits](docs/operations.md#extended-fmp-research-and-market-cap-diagnostics).
+
+An SEC-reported-share fallback can supply **estimated** market caps where FMP is
+missing. It requires eligible single-security mappings, recent DEI share facts,
+dated unadjusted closes and complete stock-split coverage. Estimates are labeled,
+traceable to filings, and can be excluded from scans. See
+[eligibility and validation](docs/operations.md#sec-based-estimated-market-cap-fallback).

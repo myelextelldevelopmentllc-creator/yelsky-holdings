@@ -34,6 +34,28 @@ def read_prices(path: Path | None, as_of: str) -> dict[str, tuple[float, str]]:
     return prices
 
 
+def read_cap_details(path, prices):
+    details = {}
+    if path is None:
+        return details
+    with Path(path).open(newline='', encoding='utf-8-sig') as file:
+        for row in csv.DictReader(file):
+            ticker = (row.get('ticker') or '').strip().upper()
+            try:
+                if ticker not in prices or (float(row['market_cap_usd']), row['as_of']) != prices[ticker]:
+                    continue
+            except (ValueError,KeyError):
+                continue
+            item = {key: row.get(key) or None for key in ('source','shares_date','shares_filed','accession','filing_url','price_date','price_source','split_source')}
+            item['source'] = item['source'] or 'Supplied market-cap input'
+            item['estimated'] = True if row.get('estimated','').lower()=='true' else False if row.get('estimated','').lower()=='false' else None
+            for key in ('shares','split_adjustment'):
+                try:item[key] = float(row[key]) if row.get(key) else None
+                except ValueError:item[key] = None
+            details[ticker] = item
+    return details
+
+
 def write_report_chunks(data: dict, output: Path, target_bytes: int = 1024 * 1024) -> dict:
     """Keep the public HTML small; bound each independent JSON asset by bytes."""
     if target_bytes < 512:
@@ -75,6 +97,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     if not snapshot:
         raise ValueError("Run sync-tickers and build-universe before research-report")
     prices = read_prices(price_csv, as_of)
+    cap_details = read_cap_details(price_csv, prices)
     from .massive import read_eod
     daily_prices = read_eod(output.parent.parent / "raw" / "market" / "massive-eod.json", as_of)
     # refresh staging and exports both sit immediately below the configured data root.
@@ -167,7 +190,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                         "market_price": quotes.get(listing["ticker"]),
                         "metrics": metrics["values"], "history_path": f"{output.stem}-financials/{cik}.json", "missing": metrics["missing"],
                         "evidence": metrics["evidence"], "event_evidence": event_evidence,
-                        "market_cap_usd": cap,
+                        "market_cap_usd": cap, "market_cap_provenance": cap_details.get(listing["ticker"]),
                         "market_cap_date": cap_date, "screens": screens})
     output.parent.mkdir(parents=True, exist_ok=True)
     strategy_names = list(dict.fromkeys([*screen_configs, *unavailable_strategies]))
@@ -216,6 +239,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         writer.writerow(["ticker", "issuer_name", "exchange", "cik", "sic", "fiscal_period_end",
                          "revenue_usd", "free_cash_flow_usd", "market_cap_usd", "market_cap_date",
                          "daily_close_usd", "daily_close_date", "daily_close_source",
+                         "market_cap_source", "market_cap_estimated", "shares_observed_date", "shares_filed_date",
                          *dict.fromkeys(strategy_columns)])
         for row in results:
             safe_name = row["name"]
@@ -226,7 +250,11 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                              row["metrics"].get("free_cash_flow"), row["market_cap_usd"],
                              row["market_cap_date"], (row.get("market_price") or {}).get("close"),
                              (row.get("market_price") or {}).get("as_of"),
-                             (row.get("market_price") or {}).get("source"), *[
+                             (row.get("market_price") or {}).get("source"),
+                             (row.get("market_cap_provenance") or {}).get("source"),
+                             (row.get("market_cap_provenance") or {}).get("estimated"),
+                             (row.get("market_cap_provenance") or {}).get("shares_date"),
+                             (row.get("market_cap_provenance") or {}).get("shares_filed"), *[
                                  item for name in dict.fromkeys(("quality", "growth", "value", *strategy_names))
                                  for item in (row["screens"].get(name, {}).get("score"),
                                               row["screens"].get(name, {}).get("reason",

@@ -7,6 +7,7 @@ on:
       - 'tests/test_private_worker.mjs'
       - 'tests/test_fmp_transcript.mjs'
       - 'tests/test_fmp_expansion.py'
+      - 'tests/test_sec_market_caps.py'
       - 'tests/browser_dashboard.py'
       - 'tests/test_scan_js.cjs'
       - 'tests/test_news.py'
@@ -25,6 +26,7 @@ on:
       - 'tests/test_private_worker.mjs'
       - 'tests/test_fmp_transcript.mjs'
       - 'tests/test_fmp_expansion.py'
+      - 'tests/test_sec_market_caps.py'
       - 'tests/browser_dashboard.py'
       - 'tests/test_scan_js.cjs'
       - 'tests/test_news.py'
@@ -51,6 +53,8 @@ jobs:
         run: python3 -m pip install '.[modeling,ui]'
       - name: Install test browser
         run: python3 -m playwright install --with-deps chromium
+      - name: Check conservative market-cap estimates
+        run: python3 -m unittest discover -s tests -p test_sec_market_caps.py -v
       - name: Check scan engine
         run: |
           node tests/test_scan_js.cjs

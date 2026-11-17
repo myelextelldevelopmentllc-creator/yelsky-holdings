@@ -73,6 +73,10 @@ function localScan(rows, config, spec) {
     reasons[reason] = (reasons[reason] || 0) + 1;
   }
   for (const row of rows) {
+    if (config.excludeEstimatedCaps && row.market_cap_provenance?.estimated) {
+      reject("estimated_cap_excluded");
+      continue;
+    }
     const source = row.screens?.[config.strategy];
     if (!Number.isFinite(source?.score)) {
       reject(source?.reason || "no_source_score");

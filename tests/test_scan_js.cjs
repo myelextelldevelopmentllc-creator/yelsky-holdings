@@ -72,3 +72,11 @@ assert.equal(result.matches.length, 50);
 console.log(
   "Scan eligibility, missing inputs, weights, bounds, immutability, ranking and 5,000-candidate limit passed.",
 );
+
+const withoutEstimates = context.localScan(
+  [{ ...rows[0], market_cap_provenance: { estimated: true } }, rows[1]],
+  { ...config, excludeEstimatedCaps: true },
+  spec,
+);
+assert.equal(withoutEstimates.totalMatches, 1);
+assert.equal(withoutEstimates.rejections.estimated_cap_excluded, 1);

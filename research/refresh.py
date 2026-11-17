@@ -101,7 +101,13 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
         cap_data = (fetch_caps(os.getenv('FMP_API_KEY',''), symbols, caps_path, as_of=as_of,
                               max_requests=int(os.getenv('FMP_MAX_REQUESTS','100')))
                     if not offline else read_snapshot(caps_path, hours=36))
-        market_caps = caps_csv(cap_data, data_root / 'exports' / 'market-caps.csv', as_of)
+        from .splits import fetch_splits
+        from .sec_market_caps import merge_caps
+        splits_path = data_root / 'raw' / 'market' / 'massive-splits.json'
+        split_data = (fetch_splits(os.getenv('MASSIVE_API_KEY',''), splits_path, daily_prices['as_of'])
+                      if daily_prices and not offline else read_snapshot(splits_path, hours=36))
+        merged_caps = merge_caps(db, universe['snapshot_id'], cap_data, daily_prices['prices'] if daily_prices else {}, split_data, as_of)
+        market_caps = caps_csv(merged_caps, data_root / 'exports' / 'market-caps.csv', as_of)
         screens = run_screens(db, config, as_of, data_root / "exports" / "screens.csv", market_caps=market_caps)
         report = build_report(db, staging / "index.html", as_of, price_csv=market_caps, external_data=True)
         if len(screens["runs"]) < 3 or any(report["score_method"][name] != "percentile"
@@ -119,7 +125,7 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
                     "other_file_time": universe["other_file_time"],
                     "submissions_zip_sha256": bulk["submissions_zip_sha256"],
                     "companyfacts_zip_sha256": bulk["companyfacts_zip_sha256"],
-                    "market_caps": {"status":cap_data.get("status"),"provider_status":cap_data.get("provider_status"),"diagnostics":cap_data.get("diagnostics",[])[:5],"requests":cap_data.get("requests",0),"rejected_rows":cap_data.get("rejected_rows",0),"available":len(cap_data.get("prices",{})),"requested":len(symbols)},
+                    "market_caps": {"status":"available" if len(merged_caps["prices"])==len(symbols) else "partial" if merged_caps["prices"] else "unavailable", "fmp_status":cap_data.get("status"), "fmp_available":merged_caps["fmp_available"], "sec_estimated":merged_caps["sec_estimated"], "fallback_rejections":merged_caps["rejections"], "split_status":merged_caps["split_status"],"provider_status":cap_data.get("provider_status"),"diagnostics":cap_data.get("diagnostics",[])[:5],"requests":cap_data.get("requests",0),"rejected_rows":cap_data.get("rejected_rows",0),"available":len(merged_caps["prices"]),"requested":len(symbols)},
                     "screen_runs": report["run_ids"], "market_prices": price_summary, "news_status": report["news_status"]}
         (staging / "refresh.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     validate_site_assets(staging)

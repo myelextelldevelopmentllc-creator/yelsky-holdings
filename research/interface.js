@@ -233,6 +233,8 @@ function renderDataHealth() {
     .slice(0, 10))
     reasons.append(line(describe(reason), fmt(count)));
   host.append(reasons);
+  const estimated=report.rows.filter(r=>r.market_cap_provenance?.estimated).length;
+  host.append(interfaceNode('p','Market-cap inputs: '+fmt(report.rows.filter(r=>Number.isFinite(r.market_cap_usd)).length)+' available; '+fmt(estimated)+' use SEC-reported shares × a dated close, with corporate-action adjustments. They remain estimates. Open company details for observation dates, exclusions and original filings.','val-note'));
 }
 function appendFinancialTrend(host, row) {
   const history = (row.history || [])
