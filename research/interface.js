@@ -51,6 +51,7 @@ const viewNames = {
   universe: "Scan builder",
   watchlist: "Watchlist",
   models: "Financial models",
+  terminal: "Research terminal",
   methodology: "Methodology",
   data: "Data & coverage",
 };
@@ -489,4 +490,5 @@ $("universe-nav-count").textContent = fmt(report.rows.length);
 updateWatchlistBadge();
 initDesk();
 initPrivateSync();
+initTerminal();
 navigateWorkspace(location.hash, false);

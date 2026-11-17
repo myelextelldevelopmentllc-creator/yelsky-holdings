@@ -2900,3 +2900,143 @@ textarea {
 .event-drawer[open] > summary {
   margin-bottom: 18px;
 }
+
+/* Research terminal: independent tools with shared visual language. */
+.terminal-actions,
+.terminal-tabs {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 18px 0;
+}
+.terminal-tabs button {
+  border: 1px solid var(--border, #d6dfe8);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  padding: 10px 15px;
+  cursor: pointer;
+}
+.terminal-tabs button[aria-pressed="true"] {
+  background: #0f766e;
+  color: white;
+  border-color: #0f766e;
+}
+.terminal-search-results {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 320px;
+  overflow: auto;
+  margin: 14px 0;
+}
+.terminal-search-results button {
+  text-align: left;
+  white-space: normal;
+}
+.terminal-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.terminal-table th,
+.terminal-table td {
+  text-align: left;
+  padding: 12px;
+  border-bottom: 1px solid var(--border, #d6dfe8);
+  vertical-align: top;
+  min-width: 100px;
+}
+.terminal-table th {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.terminal-chart svg {
+  width: 100%;
+  height: auto;
+  max-height: 380px;
+  color: inherit;
+  margin-top: 20px;
+}
+.terminal-column-options {
+  padding: 12px 24px;
+}
+#view-terminal label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+#view-terminal input,
+#view-terminal select,
+#terminal-command input {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border, #d6dfe8);
+  border-radius: 7px;
+  background: var(--surface, #fff);
+  color: var(--text, #152538);
+  min-width: 0;
+}
+#view-terminal select {
+  max-width: 100%;
+}
+#terminal-command {
+  width: min(760px, 94vw);
+  max-height: 85vh;
+  overflow: auto;
+  border: 1px solid #64748b;
+  border-radius: 14px;
+  padding: 24px;
+  background: var(--surface, #fff);
+  color: var(--text, #152538);
+}
+#terminal-command::backdrop {
+  background: #071425b0;
+}
+#terminal-command form {
+  display: flex;
+  justify-content: flex-end;
+}
+#terminal-snapshot section > a {
+  display: block;
+  margin-top: 14px;
+}
+@media (max-width: 700px) {
+  .terminal-search-results {
+    grid-template-columns: 1fr;
+  }
+  .terminal-tabs {
+    gap: 6px;
+  }
+  .terminal-tabs button {
+    font-size: 12px;
+    padding: 8px;
+  }
+  .topline #terminal-command-open {
+    font-size: 0;
+    padding: 10px;
+  }
+  .topline #terminal-command-open::after {
+    content: "⌘K";
+    font-size: 12px;
+  }
+  .terminal-table th,
+  .terminal-table td {
+    padding: 9px;
+  }
+}
+@media print {
+  body:has(#view-terminal:not([hidden])) .sidebar,
+  body:has(#view-terminal:not([hidden])) .topline,
+  body:has(#view-terminal:not([hidden])) .terminal-tabs,
+  body:has(#view-terminal:not([hidden])) button,
+  body:has(#view-terminal:not([hidden])) #terminal-search-results {
+    display: none !important;
+  }
+  body:has(#view-terminal:not([hidden])) .main {
+    margin: 0;
+    width: 100%;
+  }
+}

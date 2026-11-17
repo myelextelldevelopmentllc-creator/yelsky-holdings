@@ -12,6 +12,8 @@ on:
       - 'tests/test_news_media.py'
       - 'tests/browser_dashboard.py'
       - 'tests/browser_market_views.py'
+      - 'tests/browser_terminal.py'
+      - 'tests/test_terminal_math.cjs'
       - 'tests/test_scan_js.cjs'
       - 'tests/test_news.py'
       - 'tests/test_finnhub.py'
@@ -34,6 +36,8 @@ on:
       - 'tests/test_news_media.py'
       - 'tests/browser_dashboard.py'
       - 'tests/browser_market_views.py'
+      - 'tests/browser_terminal.py'
+      - 'tests/test_terminal_math.cjs'
       - 'tests/test_scan_js.cjs'
       - 'tests/test_news.py'
       - 'tests/test_finnhub.py'
@@ -68,10 +72,12 @@ jobs:
           node tests/test_private_worker.mjs
           node tests/test_fmp_transcript.mjs
           node tests/test_market_views.cjs
+          node tests/test_terminal_math.cjs
       - name: Check desktop and mobile research flows
         run: |
           python3 tests/browser_dashboard.py --screenshots data/interface-preview
           python3 tests/browser_market_views.py --screenshots data/interface-preview
+          python3 tests/browser_terminal.py
       - name: Save interface previews
         if: always()
         uses: actions/upload-artifact@v4
