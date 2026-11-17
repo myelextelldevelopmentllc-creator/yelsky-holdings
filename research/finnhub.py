@@ -9,6 +9,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+from .news_media import image_url,summary
+
 SOURCE = 'Finnhub market news'
 
 
@@ -52,7 +54,8 @@ def fetch_news(key: str, output: Path, *, opener=urlopen, now=None) -> dict:
                         'publisher': str(item.get('source') or 'Publisher not supplied').replace(key, '[redacted]')[:120],
                         'published_at_utc': stamp.isoformat(),
                         'tickers': [t.strip() for t in tags if re.fullmatch(r'[A-Z0-9][A-Z0-9.\-]{0,15}', t.strip())][:20],
-                        'provider': SOURCE,
+                        'provider': SOURCE, 'image_url': image_url(item.get('image'),key),
+                        'summary': summary(item.get('summary'),key),
                     })
                     seen.add(url)
                 except (ValueError, OverflowError, OSError):

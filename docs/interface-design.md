@@ -50,3 +50,29 @@ status. Benchmark cards display only actual dated EOD closes. SIC counts describ
 financial coverage rather than pretending to be a sector performance heatmap.
 TradingView-style workspace separation and watchlists are design references;
 current external pages were not accessible from this environment.
+
+### Macro charts and editorial newsroom
+
+Macro cards show dated levels with adaptive axes, actual calendar spacing,
+keyboard observation sliders, hover inspection and expandable data tables.
+Global 3M/1Y/3Y/5Y periods and Rates/Economy/Credit group filters avoid mixing
+incompatible units. CPI index and year-over-year inflation are separate modes.
+Recorded missing observations break line segments. FRED is fetched with a
+six-year lookback so five-year CPI growth has a prior-year comparison; unavailable
+history is never invented. Monthly and quarterly observations remain at source
+frequency. Current revised series are not historical-vintage backtest inputs.
+
+The newsroom uses a full-width lead card followed by a responsive story grid,
+nine stories initially and progressive loading. Topic chips, timeframe, watchlist
+scope and Priority/Latest sorting organize the feed. Earnings and SEC filing
+monitors are separate collapsed sections with counts. Priority uses watchlist
+mentions, headline-based event categories and recency; it does not establish
+materiality, sentiment or investment merit. Source attribution, publication time
+and the priority-method explanation remain available.
+
+Optional provider images and short summaries are retained from Massive/Finnhub.
+Images use lazy loading, no-referrer requests and topic placeholders when absent
+or failed. Credential-bearing and private-network media URLs are rejected.
+No publisher scraping or invented event photography is used. Respect provider
+and publisher image-display permissions; a returned URL alone is not a separate
+image license. Interface preview screenshots use explicitly fictional data.

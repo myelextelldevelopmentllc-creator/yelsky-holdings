@@ -597,3 +597,34 @@ After merging, start a **new** refresh on main with deploy unchecked. Inspect
 `sec_estimated`, `split_status` and exclusions, then verify several share counts,
 prices and split adjustments against original filings before publishing. No
 live key or full SEC archives were available in the implementation workspace.
+
+## Macro charts and news layout
+
+No additional API key is required. After merging, refresh the report to retrieve
+longer FRED history and provider image/summary fields, then inspect the artifact
+before deployment. Existing FRED snapshots with only fourteen observations can
+still render but do not gain older history until a new FRED fetch succeeds.
+
+FRED requests now retrieve up to 2,500 observations over six years per series,
+still using eight series requests. Valid numeric observations retain source
+dates; missing `.` observations are tracked separately so charts do not bridge
+those gaps. CPI YoY uses the same month one year earlier and is distinct from
+the index level. The dashboard offers 3M, 1Y, 3Y and 5Y windows, category filters,
+hover and keyboard inspection, source links and observation tables. Axis scales
+adapt to the selected period and are disclosed. GDP is in billions of chained
+dollars; consult FRED for its current base year. Nothing is a rate forecast.
+
+News displays up to nine cards initially, with a lead story, topic filters,
+timeframe controls and load-more pagination. Priority boosts actual watchlist
+mentions, then headline event type and publication recency. It is an inspectable
+keyword heuristic, not verified market importance or an analyst recommendation.
+Latest-first remains available. Provider statuses and method details are in
+Sources & priority method. Earnings and filings are separate expandable panels.
+
+Massive `image_url`/description and Finnhub image/summary fields are optional;
+missing images, expired URLs and image errors fall back to a neutral topic
+illustration. Only HTTPS URLs without embedded credentials or API-key query
+parameters are retained. Images are requested directly by the browser with no
+referrer, not copied into public artifacts or proxied by the Worker. Public
+image display remains subject to provider/publisher permissions. Headline text,
+short summaries and source timestamps stay visible without images.

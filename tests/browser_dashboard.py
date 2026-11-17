@@ -120,6 +120,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#rows button:not(.row-star)').first.click();assert page.get_by_role('textbox',name='Research notes for',exact=False).input_value()=='Verify cash flow in original filing.'
  page.keyboard.press('Escape')
  page.get_by_role('link',name='News & events',exact=False).first.click();assert 'repository secret' in page.locator('#news-status').inner_text()
+ page.locator('.event-drawer').filter(has=page.get_by_text('Earnings calendar',exact=False)).first.locator('summary').click()
  assert 'BRAVO' in page.locator('#earnings-calendar').inner_text()
  screenshot(page,'Dashboard-News-Empty.png')
  # Render a separate, explicitly fictional publisher fixture and test link/filter behavior.
