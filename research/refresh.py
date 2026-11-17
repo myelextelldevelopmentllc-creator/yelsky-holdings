@@ -94,8 +94,16 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
         from .massive import read_eod, import_eod
         daily_prices = read_eod(data_root / "raw" / "market" / "massive-eod.json", as_of)
         price_summary = import_eod(db, daily_prices) if daily_prices else None
-        screens = run_screens(db, config, as_of, data_root / "exports" / "screens.csv")
-        report = build_report(db, staging / "index.html", as_of, external_data=True)
+        from .fmp import fetch_caps, caps_csv
+        from .providers import read_snapshot
+        symbols = [r[0] for r in db.execute("SELECT ticker FROM listing_observations WHERE snapshot_id=? AND classification='candidate_common' GROUP BY ticker HAVING COUNT(*)=1", (universe['snapshot_id'],))]
+        caps_path = data_root / 'raw' / 'market' / 'fmp-caps.json'
+        cap_data = (fetch_caps(os.getenv('FMP_API_KEY',''), symbols, caps_path, as_of=as_of,
+                              max_requests=int(os.getenv('FMP_MAX_REQUESTS','100')))
+                    if not offline else read_snapshot(caps_path, hours=36))
+        market_caps = caps_csv(cap_data, data_root / 'exports' / 'market-caps.csv', as_of)
+        screens = run_screens(db, config, as_of, data_root / "exports" / "screens.csv", market_caps=market_caps)
+        report = build_report(db, staging / "index.html", as_of, price_csv=market_caps, external_data=True)
         if len(screens["runs"]) < 3 or any(report["score_method"][name] != "percentile"
                                                for name in ("quality", "growth", "value")):
             raise ValueError("The public report does not contain all saved strategy runs")
@@ -111,6 +119,7 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
                     "other_file_time": universe["other_file_time"],
                     "submissions_zip_sha256": bulk["submissions_zip_sha256"],
                     "companyfacts_zip_sha256": bulk["companyfacts_zip_sha256"],
+                    "market_caps": {"status":cap_data.get("status"),"provider_status":cap_data.get("provider_status"),"available":len(cap_data.get("prices",{})),"requested":len(symbols)},
                     "screen_runs": report["run_ids"], "market_prices": price_summary, "news_status": report["news_status"]}
         (staging / "refresh.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     validate_site_assets(staging)

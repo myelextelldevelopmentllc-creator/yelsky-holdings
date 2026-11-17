@@ -145,6 +145,10 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_role('tab',name='Three-statement model',exact=True).click()
  assert page.get_by_label('Opening revenue ($m)',exact=True).input_value()=='1000'
  assert page.locator('#valuation-studio table').count()==3
+ page.get_by_role('button',name='Save model draft',exact=True).click()
+ page.get_by_label('Opening revenue ($m)',exact=True).fill('999')
+ page.get_by_role('button',name='Load saved model draft',exact=True).click()
+ assert page.get_by_label('Opening revenue ($m)',exact=True).input_value()=='1000'
  page.get_by_label('Opening cash ($m)',exact=True).fill('99')
  assert page.get_by_role('button',name='Download formatted Excel (.xlsx)',exact=True).is_disabled()
  page.get_by_role('button',name='Calculate linked statements',exact=True).click();assert 'does not balance' in page.locator('#valuation-studio').inner_text()
@@ -154,6 +158,9 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_role('tab',name='Factor analysis',exact=True).click();assert page.locator('#valuation-studio table').count()==1
  page.get_by_role('tab',name='Model templates',exact=True).click();assert page.locator('#valuation-studio .val-template').count()==13
  page.get_by_role('link',name='Data & coverage',exact=False).first.click();assert page.locator('#data-health .health-card').count()==3
+ page.route('**/api/**',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'))
+ page.get_by_role('button',name='Upload browser research',exact=True).click()
+ assert 'Private storage is not configured yet' in page.locator('#view-data').inner_text()
  screenshot(page,'Dashboard-Redesign-Data.png')
  page.get_by_role('link',name='Scan builder',exact=False).first.click();page.get_by_role('button',name='Run scan',exact=True).click();page.locator('#reset-filters').click()
  page.locator('#theme-toggle').click();assert page.locator('html').get_attribute('data-theme')=='dark'
