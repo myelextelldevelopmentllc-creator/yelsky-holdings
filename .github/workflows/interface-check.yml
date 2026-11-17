@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'research/**'
+      - 'cloudflare/**'
+      - 'tests/test_private_worker.mjs'
       - 'tests/browser_dashboard.py'
       - 'tests/test_scan_js.cjs'
       - 'tests/test_news.py'
@@ -17,6 +19,8 @@ on:
     branches: [main]
     paths:
       - 'research/**'
+      - 'cloudflare/**'
+      - 'tests/test_private_worker.mjs'
       - 'tests/browser_dashboard.py'
       - 'tests/test_scan_js.cjs'
       - 'tests/test_news.py'
@@ -47,6 +51,7 @@ jobs:
         run: |
           node tests/test_scan_js.cjs
           node tests/test_model_suite_js.cjs
+          node tests/test_private_worker.mjs
       - name: Check desktop and mobile research flows
         run: python3 tests/browser_dashboard.py --screenshots data/interface-preview
       - name: Save interface previews

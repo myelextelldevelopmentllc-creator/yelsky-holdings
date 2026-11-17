@@ -326,3 +326,124 @@ export until recalculation. Exports are formatted numeric snapshots, not Excel
 formula models, and include assumptions and provenance. Specialized businesses
 retain their sector models rather than using this operating-company forecast.
 LBO remains a separately planned model and is not enabled by this change.
+
+## Next-phase setup: APIs, private storage and monitoring
+
+### 1. Add API secrets
+
+Create GitHub Actions **repository secrets** `FRED_API_KEY` and `FMP_API_KEY`.
+FRED keys: https://fred.stlouisfed.org/docs/api/api_key.html . FMP keys and plan
+entitlements: https://financialmodelingprep.com/ . Do not commit keys or paste
+them in chat. Existing SEC_CONTACT, Massive and Finnhub settings still apply.
+No key has been supplied or entitlement verified in the implementation workspace.
+
+The workflow fetches eight FRED series, preserving observation dates and units;
+CPI year-over-year change uses the same calendar month one year earlier. Daily,
+monthly and quarterly series have separate age warnings. Current observations
+can be revised and are not point-in-time macro vintages. No Treasury yield is
+automatically substituted for WACC.
+
+After universe/SEC import, FMP's stable market-capitalization-batch endpoint
+requests dated market caps in batches of 50. It supplies caps only, not diluted
+shares, full fundamentals, ownership, estimates, transcripts or options. Confirm
+this endpoint and your intended public display are permitted by your plan. `FMP_MAX_REQUESTS` is a repository
+variable, default 100 (maximum 200); select it to fit the account's limits.
+FMP requests are paced, with a strict per-run request budget and no hidden retries; FRED transient failures use bounded backoff. Usable caps
+are cached daily and wired into both saved screens and report valuation inputs.
+Denied/partial access is recorded in refresh.json; missing values remain missing.
+Ambiguous tickers are excluded. No market cap is inferred from a stock close.
+
+Run `python3 -m research.readiness` locally to see credential presence and cached
+provider status without printing key values. Local environment variables are
+separate from GitHub repository secrets. After merge, run the Actions refresh
+with deploy unchecked and inspect the macro panel, market_caps status/coverage
+in refresh.json and news statuses before deployment.
+
+### 2. Configure PRIVATE account storage
+
+The public dashboard remains public. The `/api/*` namespace requires a verified
+Cloudflare Access JWT and a configured single-account email; no configured
+identity/database means 401/503, never anonymous storage. Static assets contain
+no private records. The API verifies signature, issuer, audience, expiry and
+email, scopes every SQL operation to issuer+subject, checks write origins,
+limits records to 64 KiB, rejects revision conflicts and retains 20 versions per
+record. This is not a multi-user sharing feature.
+
+In Cloudflare Zero Trust, create a self-hosted Access application protecting
+**your actual hostname `/api/*`**. If your workers.dev hostname cannot use a path-scoped Access application, use a custom Cloudflare domain or protect the entire Worker (which also makes the dashboard private). Restrict Allow to your account email; do not
+add a Bypass policy. Copy the team's `TEAM.cloudflareaccess.com` hostname and the
+application audience tag. Configure Worker variables `ACCESS_TEAM_DOMAIN`,
+`ACCESS_AUD`, `PRIVATE_RESEARCH_EMAIL`. Do not use webhook secrets as API keys.
+
+Using Wrangler authenticated to your Cloudflare account (D1 Edit permission is required for database creation and migrations):
+
+```bash
+npx wrangler d1 create yelsky-private-research
+```
+
+Add the returned database ID to `wrangler.jsonc` using the structure in
+`cloudflare/private.example.jsonc`. Add the `RESEARCH_DB` binding and
+`migrations_dir: cloudflare/migrations`, keeping the asset binding and `/api/*`
+worker routing. Apply migrations:
+
+```bash
+npx wrangler d1 migrations apply yelsky-private-research --remote
+```
+
+Review the exact configuration before deploying. No remote database or Access
+application has been created by this code change. Prefer adding identity vars
+to the reviewed Wrangler configuration so deployments preserve them. D1 needs
+to be bound in that same deployment configuration. Set your Access email policy
+before enabling private storage.
+
+Once deployed, open **Data & coverage → Private research storage**. Sign in, then
+explicitly upload browser records or download saved records. On a new device,
+download before uploading so existing data is not overwritten. Downloads replace
+matching local records only after confirmation. Cloud saves are manual, not
+background sync. Watchlists, notes, presets, reviews and explicitly saved model
+drafts are supported. Model drafts preserve their source snapshot and warn when
+applied to a newer one. The data is private by access control, not end-to-end
+encrypted; your Cloudflare administrators can access database contents. Version
+rows are retained for recovery; user-facing version browsing remains future work.
+
+### 3. Monitoring and recovery
+
+`Monitor published research freshness` checks refresh.json twice hourly when
+`ENABLE_PUBLIC_REFRESH=true`, independently of the build. It rejects incomplete,
+future or more-than-three-hour-old builds. Monthly economic observations are
+not judged by this build-age limit. Build failures always write a run summary.
+To opt into issue notifications, set repository variable
+`ENABLE_REFRESH_ALERTS=true` and watch repository issue notifications. The
+workflow creates/comments on one failure issue; it does not email arbitrary
+recipients or expose provider exception URLs. Resolve the issue after recovery.
+
+For an outage: inspect the failed run, check provider statuses/quotas and SEC
+archive validation, rerun with deploy unchecked, inspect the artifact and only
+then deploy. The previous public deployment survives failed builds. Local
+promotion also retains `data/site.previous`. For rollback, use Cloudflare's
+Worker deployment history to select the known-good version, then rerun the
+health workflow. Test this procedure on a preview before relying on it.
+
+### 4. Accounting and research controls
+
+Model overview includes source balance-sheet/FCF identities, missing/negative
+input checks and explicit analyst-review items for debt definitions, diluted
+versus current shares, working capital and financing. Passing an identity is not
+an accounting certification. Continue verifying company filings; API data alone
+does not validate the accounting mapping. Existing research thesis/evidence and
+competitive-advantage review requirements remain in force.
+
+### 5. Backtesting remains data-blocked
+
+Do not run today's listing universe backward and label it an institutional
+backtest. Before implementing historical simulation, obtain:
+
+- Historical membership and identifier changes including delisted securities.
+- Historical adjusted prices and corporate actions, including delisting outcomes.
+- Fundamentals/estimates with original availability timestamps and revisions.
+- Macro vintages if economic signals enter the strategy.
+- Execution timing, spread, fees, liquidity and rebalancing assumptions.
+
+Store immutable dated provider snapshots and provenance. The current cached
+market caps and latest FRED observations do not satisfy these historical data
+requirements. No credible point-in-time backtest is claimed by this update.

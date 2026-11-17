@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: yelsky-research-refresh
@@ -26,6 +27,9 @@ jobs:
     env:
       SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
       MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
+      FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+      FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
+      FMP_MAX_REQUESTS: ${{ vars.FMP_MAX_REQUESTS || '100' }}
       FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
     steps:
       - uses: actions/checkout@v6
@@ -41,6 +45,7 @@ jobs:
           node tests/test_valuation_js.cjs
           node tests/test_scan_js.cjs
           node tests/test_model_suite_js.cjs
+          node tests/test_private_worker.mjs
       - name: Fetch Massive Basic end-of-day prices when configured
         run: |
           if [ -n "$MASSIVE_API_KEY" ]; then
@@ -52,6 +57,17 @@ jobs:
         run: |
           if [ -n "$MASSIVE_API_KEY" ]; then sleep 13; fi
           python3 -m research.news
+      - name: Fetch optional Federal Reserve indicators
+        run: python3 -m research.fred
+      - name: Market-cap cache date
+        id: market-cache-date
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - name: Reuse daily market-cap requests
+        if: env.FMP_API_KEY != ''
+        uses: actions/cache@v4
+        with:
+          path: data/raw/market/fmp-caps.json
+          key: fmp-caps-v1-${{ steps.market-cache-date.outputs.day }}-${{ env.FMP_MAX_REQUESTS }}
       - name: Identify official SEC archive versions
         id: archive-version
         run: python3 scripts/sec_archive_cache_key.py
@@ -106,3 +122,11 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: '4'
           command: deploy
+
+      - name: Record failure and notify repository watchers
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENABLE_REFRESH_ALERTS: ${{ vars.ENABLE_REFRESH_ALERTS }}
+        run: |
+          python3 scripts/refresh_alert.py

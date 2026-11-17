@@ -2,6 +2,11 @@
   "name": "yelsky-holdings-research",
   "compatibility_date": "2026-11-15",
   "assets": {
-    "directory": "./data/site"
-  }
+    "directory": "./data/site",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "main": "cloudflare/worker.mjs"
 }

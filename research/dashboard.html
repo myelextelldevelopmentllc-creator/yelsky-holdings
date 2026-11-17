@@ -30,7 +30,7 @@
 <div id="report-load-status" role="status" hidden></div>
 <section class="workspace-view" id="view-desk" data-workspace="desk">
 <div class="page-heading"><div class="eyebrow">RESEARCH DESK <time id="desk-clock"></time></div><h1>Your market briefing.</h1><p>Published fundamentals, dated prices, and filing catalysts. Configure a scan when you’re ready.</p><a href="#universe" class="btn primary">Configure a scan →</a></div>
-<div id="desk-indicators" class="health-grid"></div><div class="desk-columns"><section class="health-section"><h2>Benchmark closes</h2><p class="val-note">End-of-day USD observations. No intraday changes are inferred.</p><div id="desk-benchmarks"></div></section><section class="health-section"><h2>Research watchlist</h2><div id="desk-watchlist"></div></section></div>
+<div id="desk-indicators" class="health-grid"></div><section id="macro-panel" class="health-section"></section><div class="desk-columns"><section class="health-section"><h2>Benchmark closes</h2><p class="val-note">End-of-day USD observations. No intraday changes are inferred.</p><div id="desk-benchmarks"></div></section><section class="health-section"><h2>Research watchlist</h2><div id="desk-watchlist"></div></section></div>
 <div class="desk-columns"><section class="health-section"><h2>Fundamental coverage by SIC group</h2><p class="val-note">Candidate counts with annual facts, not sector returns.</p><div id="desk-industries"></div></section><section class="health-section"><h2>Filing catalyst monitor</h2><p class="val-note">SEC filing forms flag research leads; they do not establish an investment catalyst.</p><div id="desk-events"></div><a href="#news">Open news & events →</a></section></div></section>
 <section class="workspace-view" id="view-news" data-workspace="news" hidden><div class="page-heading"><div class="eyebrow">NEWSROOM / CURRENT EVENTS</div><h1>Headlines & filing catalysts.</h1><p>Publisher links and reported SEC events. News refreshes with the hourly build; this is not a live stream.</p></div><section class="health-section"><div class="filters"><label class="field">Filter headlines<input id="news-query" type="search" placeholder="Ticker, publisher or keyword"></label><label class="field">Scope<select id="news-scope"><option value="all">All headlines</option><option value="watchlist">Watchlist tickers</option></select></label></div><p id="news-status" role="status"></p><div id="news-items"></div></section><section class="health-section"><h2>SEC filing monitor</h2><div id="news-events"></div></section></section>
 <section class="workspace-view" id="view-universe" data-workspace="universe" hidden>
@@ -140,6 +140,7 @@ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))clo
 /*SCAN_CODE*/
 /*DESK_CODE*/
 /*FUNNEL_CODE*/
+/*PRIVATE_SYNC_CODE*/
 /*INTERFACE_CODE*/
 window.yelskyReportReady=true;
 let modelDraftEdited=false;

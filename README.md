@@ -128,3 +128,9 @@ matches from documented analyst research and investment-candidate designations.
 Financial models include DCF, a simplified linked three-statement forecast,
 comps, bull/base/bear scenarios and saved factor rankings. Missing indicators stay
 unavailable. See the [model and funnel definitions](docs/operations.md#institutional-selection-funnel-and-model-suite).
+
+Next-phase connectors: `FRED_API_KEY` adds dated macro observations;
+`FMP_API_KEY` adds dated market caps to valuation screens (endpoint entitlement
+required). Private Cloudflare Access/D1 research storage, model draft saves,
+accounting checks and independent freshness monitoring are implemented with
+explicit setup requirements. Follow [the deployment checklist](docs/operations.md#next-phase-setup-apis-private-storage-and-monitoring).

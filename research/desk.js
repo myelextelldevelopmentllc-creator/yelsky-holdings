@@ -398,6 +398,7 @@ function renderDesk() {
       .map(([key, count]) => line("SIC " + key, fmt(count))),
   );
   renderFilingEvents($("desk-events"), 5);
+  renderMacro();
 }
 function appendResearchNote(host, row) {
   const label = interfaceNode(
@@ -563,4 +564,66 @@ function initDesk() {
   };
   clock();
   setInterval(clock, 1000);
+}
+
+function renderMacro() {
+  const host = $("macro-panel");
+  host.replaceChildren();
+  const macro = report.macro || { status: "unconfigured" };
+  host.append(
+    interfaceNode("h2", "Federal Reserve / macro indicators"),
+    interfaceNode(
+      "p",
+      "Status: " +
+        macro.status +
+        (macro.retrieved_at_utc
+          ? " · retrieved " + macro.retrieved_at_utc
+          : "") +
+        " · Observation dates reflect daily, monthly or quarterly releases, not live quotes.",
+      "val-note",
+    ),
+  );
+  if (!macro.series?.length) {
+    host.append(
+      interfaceNode(
+        "p",
+        "Economic data is unavailable for this snapshot.",
+        "val-note",
+      ),
+    );
+    return;
+  }
+  for (const series of macro.series) {
+    const item = series.observations?.[0],
+      card = interfaceNode("article", undefined, "news-item"),
+      link = interfaceNode("a", series.label);
+    link.href = series.source;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    card.append(
+      link,
+      line(
+        (item?.date || "No observation") + " · " + series.status,
+        item
+          ? item.value.toLocaleString("en-US", { maximumFractionDigits: 3 })
+          : "Unavailable",
+      ),
+      interfaceNode("small", series.units),
+    );
+    if (Number.isFinite(series.year_over_year_pct))
+      card.append(
+        line(
+          "CPI change vs same month last year",
+          series.year_over_year_pct.toFixed(2) + "%",
+        ),
+      );
+    host.append(card);
+  }
+  host.append(
+    interfaceNode(
+      "p",
+      "Revised economic observations are unsuitable for point-in-time backtests without historical vintages. Treasury yields are inputs for review, not an automatically selected discount rate.",
+      "val-note",
+    ),
+  );
 }

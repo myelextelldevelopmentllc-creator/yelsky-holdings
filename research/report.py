@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .metrics import annual_metrics
 from .indicators import selection_indicators
+from .model_checks import accounting_checks
 from .strategies import evaluate
 
 
@@ -158,7 +159,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             else:
                 model = {"model_type": "operating_dcf", "defaults": defaults, "warnings": warnings}
         financial_histories[cik] = metrics.get("history", [])
-        results.append({"selection": selection_indicators(metrics, cap, cap_date, as_of), "category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
+        results.append({"accounting_checks": accounting_checks(metrics["values"]), "selection": selection_indicators(metrics, cap, cap_date, as_of), "category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
                         "market_price": quotes.get(listing["ticker"]),
@@ -178,11 +179,13 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         if not cik.isdigit():
             raise ValueError("Invalid financial history CIK")
         (financial_dir / f"{cik}.json").write_text(json.dumps({"as_of": as_of, "snapshot_id": snapshot["snapshot_id"], "history": history}, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
+    from .providers import read_snapshot
+    macro = read_snapshot(output.parent.parent / "raw" / "macro" / "fred.json", hours=36)
     from .news import read_news
     news_dir = output.parent.parent / "raw" / "market"
     news = read_news(news_dir / "news.json" if (news_dir / "news.json").exists() else news_dir / "massive-news.json")
     benchmark_prices = {ticker: daily_prices["prices"].get(ticker) for ticker in ("SPY", "QQQ", "DIA", "IWM")} if daily_prices else {}
-    data = {"news": news, "benchmark_prices": benchmark_prices, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
+    data = {"macro": macro, "news": news, "benchmark_prices": benchmark_prices, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
             "nasdaq_file_time": snapshot["nasdaq_file_time"],
             "other_file_time": snapshot["other_file_time"], "price_source": str(price_csv) if price_csv else None,
             "score_method": score_method, "run_ids": run_ids, "screen_configs": screen_configs,
@@ -195,6 +198,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     template = template.replace("/*DESIGN_CSS*/", (Path(__file__).parent / "design.css").read_text(encoding="utf-8"))
     template = template.replace("/*MODEL_SUITE_CODE*/", (Path(__file__).parent / "model_suite.js").read_text(encoding="utf-8"))
     template = template.replace("/*FUNNEL_CODE*/", (Path(__file__).parent / "funnel.js").read_text(encoding="utf-8"))
+    template = template.replace("/*PRIVATE_SYNC_CODE*/", (Path(__file__).parent / "private_sync.js").read_text(encoding="utf-8"))
     template = template.replace("/*SCAN_CODE*/", (Path(__file__).parent / "scan.js").read_text(encoding="utf-8"))
     template = template.replace("/*DESK_CODE*/", (Path(__file__).parent / "desk.js").read_text(encoding="utf-8"))
     template = template.replace("/*INTERFACE_CODE*/", (Path(__file__).parent / "interface.js").read_text(encoding="utf-8"))

@@ -1,0 +1,127 @@
+// Deliberate upload/download. Private research is never embedded in public assets.
+function privateRecordKey(key) {
+  return /^yelsky\.(watchlist\.v1|scans\.v1|note\..+|review\..+|model\..+)$/.test(
+    key,
+  );
+}
+async function privateRequest(path, options = {}) {
+  const response = await fetch("/api/" + path, {
+    credentials: "same-origin",
+    redirect: "error",
+    ...options,
+  });
+  if (response.status === 401)
+    throw Error("Sign in before syncing private research.");
+  if (response.status === 503)
+    throw Error(
+      "Private storage is not configured yet. Your browser records remain available.",
+    );
+  if (response.status === 409)
+    throw Error(
+      "Another device changed this record. Download and review before uploading.",
+    );
+  if (!response.ok)
+    throw Error("Private sync failed (" + response.status + ").");
+  return response.json();
+}
+function initPrivateSync() {
+  const panel = interfaceNode("section", undefined, "health-section"),
+    status = interfaceNode(
+      "p",
+      "Notes, watchlists, presets and model drafts remain in this browser until you explicitly sync.",
+      "val-note",
+    );
+  panel.append(interfaceNode("h2", "Private research storage"));
+  const sign = interfaceNode(
+    "a",
+    "Sign in to private research ↗",
+    "btn secondary",
+  );
+  sign.href = "/api/login";
+  sign.target = "_blank";
+  sign.rel = "noopener";
+  panel.append(sign);
+  const upload = action("Upload browser research", async () => {
+    upload.disabled = true;
+    try {
+      const revisions = JSON.parse(
+        localStorage.getItem("yelsky.sync.revisions") || "{}",
+      );
+      let count = 0;
+      for (const key of Object.keys(localStorage).filter(privateRecordKey)) {
+        const remote = await privateRequest(
+          "records/" + encodeURIComponent(key),
+        );
+        if (remote.revision !== 0 && revisions[key] !== remote.revision)
+          throw Error(
+            "Download existing private research before replacing " + key + ".",
+          );
+        const result = await privateRequest(
+          "records/" + encodeURIComponent(key),
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              revision: remote.revision,
+              value: localStorage.getItem(key),
+            }),
+          },
+        );
+        revisions[key] = result.revision;
+        localStorage.setItem(
+          "yelsky.sync.revisions",
+          JSON.stringify(revisions),
+        );
+        count++;
+      }
+      status.textContent =
+        count +
+        " private records uploaded. Up to 20 server versions are retained per record.";
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      upload.disabled = false;
+    }
+  });
+  const download = action("Download private research", async () => {
+    if (
+      !confirm(
+        "Replace matching browser records with saved private research? Export or upload unsynced changes first.",
+      )
+    )
+      return;
+    download.disabled = true;
+    try {
+      const records = [];
+      let after = "";
+      do {
+        const result = await privateRequest(
+          "records" + (after ? "?after=" + encodeURIComponent(after) : ""),
+        );
+        records.push(...result.records);
+        after = result.next || "";
+        if (records.length > 10000)
+          throw Error("Too many records; contact support.");
+      } while (after);
+      const revisions = {};
+      for (const record of records)
+        if (privateRecordKey(record.key) && typeof record.value === "string") {
+          localStorage.setItem(record.key, record.value);
+          revisions[record.key] = record.revision;
+        }
+      localStorage.setItem("yelsky.sync.revisions", JSON.stringify(revisions));
+      status.textContent =
+        "Downloaded " +
+        records.length +
+        " records. Reload to apply watchlists and presets.";
+      const reload = action("Reload saved research", () => location.reload());
+      panel.append(reload);
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      download.disabled = false;
+    }
+  });
+  panel.append(upload, download, status);
+  $("view-data").append(panel);
+}

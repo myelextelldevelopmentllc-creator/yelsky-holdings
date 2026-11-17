@@ -1,0 +1,12 @@
+{
+  "name": "yelsky-holdings-research",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-11-15",
+  "assets": {"directory": "./data/site", "binding": "ASSETS", "run_worker_first": ["/api/*"]},
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "YOUR-TEAM.cloudflareaccess.com",
+    "ACCESS_AUD": "YOUR-ACCESS-APPLICATION-AUDIENCE",
+    "PRIVATE_RESEARCH_EMAIL": "YOUR-ACCOUNT-EMAIL"
+  },
+  "d1_databases": [{"binding": "RESEARCH_DB", "database_name": "yelsky-private-research", "database_id": "REPLACE-WITH-D1-ID", "migrations_dir": "cloudflare/migrations"}]
+}

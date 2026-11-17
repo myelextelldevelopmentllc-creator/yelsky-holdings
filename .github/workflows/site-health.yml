@@ -1,0 +1,28 @@
+name: Monitor published research freshness
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_PUBLIC_REFRESH == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Check published snapshot
+        env:
+          RESEARCH_SITE_URL: ${{ vars.RESEARCH_SITE_URL || 'https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev' }}
+        run: python3 scripts/site_health.py
+      - name: Record failure and optionally notify
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENABLE_REFRESH_ALERTS: ${{ vars.ENABLE_REFRESH_ALERTS }}
+        run: python3 scripts/refresh_alert.py

@@ -485,4 +485,5 @@ $("price-connection").textContent = priceCount
 $("universe-nav-count").textContent = fmt(report.rows.length);
 updateWatchlistBadge();
 initDesk();
+initPrivateSync();
 navigateWorkspace(location.hash, false);
