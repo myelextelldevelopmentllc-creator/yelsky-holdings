@@ -34,6 +34,7 @@ function toggleWatched(row) {
   else watched.add(key);
   writePreference("yelsky.watchlist.v1", JSON.stringify([...watched]));
   updateWatchlistBadge();
+  if(activeScan?.config.watchlist)invalidateScan();
   render();
   const button = [...$("rows").querySelectorAll(".row-star")].find(
     (b) => b.dataset.security === key,
@@ -45,7 +46,9 @@ function displayStrategy(name) {
   return name.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 const viewNames = {
-  universe: "Stock screener",
+  desk: "Desk overview",
+  news: "News & events",
+  universe: "Scan builder",
   watchlist: "Watchlist",
   models: "Financial models",
   methodology: "Methodology",
@@ -59,7 +62,7 @@ function normalizeView(hash) {
       ? "data"
       : Object.hasOwn(viewNames, name)
         ? name
-        : "universe";
+        : "desk";
 }
 function navigateWorkspace(view, changeHistory = true) {
   view = normalizeView(view);
@@ -83,10 +86,14 @@ function navigateWorkspace(view, changeHistory = true) {
   watchlistOnly = view === "watchlist";
   $("universe-heading").textContent = watchlistOnly
     ? "Your watchlist."
-    : "Find the signal.";
+    : "Design the scan. Find the signal.";
   $("universe-description").textContent = watchlistOnly
     ? "A focused list of the companies you’re following. Saved in this browser."
     : "A clear view of the universe. Screen the fundamentals, then follow the evidence.";
+  $("scan-form").hidden = watchlistOnly;
+  $("export-scan").hidden = watchlistOnly;
+  if (view === "desk") renderDesk();
+  if (view === "news") renderNews();
   if (section === "universe") {
     page = 0;
     render();
@@ -429,10 +436,11 @@ $("tune-weights").onclick = () => navigateWorkspace("methodology");
 $("global-search").addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
     event.preventDefault();
-    $("search").value = event.target.value;
+    $("scan-query").value = event.target.value;
+    invalidateScan();
     event.target.value = "";
     navigateWorkspace("universe");
-    $("search").focus();
+    $("scan-query").focus();
   } else if (event.key === "Escape") event.target.blur();
 });
 document.addEventListener("keydown", (event) => {
@@ -476,4 +484,5 @@ $("price-connection").textContent = priceCount
   : "Market prices unavailable";
 $("universe-nav-count").textContent = fmt(report.rows.length);
 updateWatchlistBadge();
+initDesk();
 navigateWorkspace(location.hash, false);

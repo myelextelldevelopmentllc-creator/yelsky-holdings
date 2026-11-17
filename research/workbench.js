@@ -90,9 +90,10 @@ function setupWeights(){
   for(const [key,w] of Object.entries(spec.weights)){const label=document.createElement('label'),input=document.createElement('input');label.textContent=key.replaceAll('_',' ')+' (%)';input.type='number';input.min=0;input.max=100;input.step='any';input.value=w*100;label.append(input);grid.append(label);inputs[key]=input;}
   const status=document.createElement('p');status.setAttribute('aria-live','polite');panel.append(status);
   panel.append(action('Apply custom weights',()=>{const weights=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,Number(i.value)]));if(Object.values(inputs).some(i=>i.value.trim()==='')||Object.values(weights).some(w=>!Number.isFinite(w)||w<0||w>100)||!Object.values(weights).some(w=>w>0)){status.textContent='Use weights from 0 to 100 with at least one positive weight.';return;}
-    for(const row of report.rows){const s=row.screens[strategy];s.score=weightedScenario(originalScreens.get(row)[strategy],weights,spec.min_weight_coverage);s.reason=s.score===null?(originalScreens.get(row)[strategy].reason==='screened'?'insufficient_factor_coverage':originalScreens.get(row)[strategy].reason):'browser_scenario';delete s.rank;}
-    status.textContent='Custom browser scenario applied. Saved run identifiers and CSV download refer to the original run. Reset to return to saved rankings.';page=0;render();
-  }),action('Reset saved rankings',()=>{for(const row of report.rows)row.screens[strategy]=structuredClone(originalScreens.get(row)[strategy]);page=0;render();setupWeights();}));
+    $('scan-strategy').value=strategy;scanWeightInputs();$('scan-custom').checked=true;
+    for(const input of $('scan-weights').querySelectorAll('input'))input.value=weights[input.dataset.factor]||0;
+    invalidateScan();navigateWorkspace('universe');$('scan-status').textContent='Custom weights loaded. Review criteria, then run the scan.';
+  }),action('Reset saved rankings',()=>{$('scan-custom').checked=false;invalidateScan();setupWeights();}));
 }
 if(typeof document!=='undefined'){
   const originalScreens=new Map(report.rows.map(r=>[r,structuredClone(r.screens)]));

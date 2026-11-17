@@ -108,3 +108,12 @@ An optional Stocks Basic end-of-day connector reads the GitHub secret `MASSIVE_A
 
 
 The organized research interface provides a screener, a browser-local watchlist, a financial model workspace, methodology controls, and a dedicated coverage view. It supports light/dark appearance, row density, keyboard search and annual financial trend charts. [Interface design and browser checks](docs/interface-design.md).
+
+### Research desk
+
+Open the desk briefing, then configure and run a browser scan against the published
+snapshot. Results start hidden, default to the best 50 eligible matches, and can
+be saved as criteria or exported. Company briefs include browser-local notes.
+News & events combines SEC filing links with an optional hourly Massive stock-news
+snapshot; Basic news entitlement must be confirmed with your key. See
+[operations](docs/operations.md#research-desk-configurable-scans-and-news).

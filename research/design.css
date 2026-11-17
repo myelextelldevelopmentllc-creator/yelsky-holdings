@@ -2019,7 +2019,8 @@ h1 {
   }
 }
 @media print {
-  :root, :root[data-theme="dark"] {
+  :root,
+  :root[data-theme="dark"] {
     --bg: #ffffff;
     --paper: #ffffff;
     --surface: #f8fafc;
@@ -2031,5 +2032,148 @@ h1 {
     --muted: #6c7d91;
     --accent: #147e70;
     --accent-soft: #e9f5f1;
+  }
+}
+/* Research desk: restrained panels, explicit inputs, and compact event feeds. */
+.desk-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  margin: 24px 0;
+}
+.desk-columns .health-section {
+  margin: 0;
+}
+.scan-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin: 24px 0;
+}
+.scan-grid label,
+.scan-actions label,
+#scan-form > .panel-toolbar label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.scan-grid input,
+.scan-grid select,
+.scan-actions input,
+#scan-presets,
+textarea {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  box-sizing: border-box;
+}
+.scan-checks,
+.scan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: center;
+  margin: 24px 0;
+}
+.scan-checks label {
+  font-size: 12px;
+}
+.scan-actions label {
+  flex: 1;
+  min-width: 180px;
+}
+.scan-actions .btn {
+  align-self: end;
+}
+.news-item {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border);
+}
+.news-item small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+.news-item a {
+  display: block;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.news-item p {
+  margin: 6px 0 0;
+}
+#desk-clock {
+  margin-left: 16px;
+  font-variant-numeric: tabular-nums;
+}
+#scan-status {
+  font-size: 13px;
+}
+#view-desk .page-heading .btn {
+  display: inline-flex;
+  margin-top: 20px;
+}
+#desk-watchlist button {
+  display: block;
+  margin-bottom: 10px;
+  max-width: 100%;
+  text-align: left;
+}
+#scan-results .strategy-grid[hidden] {
+  display: none;
+}
+#scan-form details summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+#scan-metadata {
+  font-size: 12px;
+  line-height: 1.8;
+  font-variant-numeric: tabular-nums;
+}
+#drawer-content textarea {
+  display: block;
+  margin-top: 10px;
+  resize: vertical;
+}
+@media (max-width: 900px) {
+  .scan-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .desk-columns {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 600px) {
+  .scan-grid {
+    grid-template-columns: 1fr;
+  }
+  .scan-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .scan-actions label {
+    min-width: 0;
+  }
+  .scan-actions .btn {
+    align-self: stretch;
+  }
+  #scan-form .panel-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  #desk-clock {
+    display: block;
+    margin: 8px 0 0;
+  }
+  .news-item a {
+    overflow-wrap: anywhere;
   }
 }

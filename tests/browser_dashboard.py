@@ -44,8 +44,9 @@ for i in range(36):
  history=copy.deepcopy(base_history)
  for h in history:h['values']={k:v*factor for k,v in h['values'].items()}
  r['history_path']=f'index-financials/{r["cik"]}.json';(root/r['history_path']).write_text(json.dumps({'as_of':data['as_of'],'snapshot_id':data['snapshot_id'],'history':history}));rows.append(r)
+data['benchmark_prices']={'SPY':{'close':501.23,'as_of':'2026-11-13','source':'Synthetic fixture'}}
 data['rows']=rows;data['score_method']={k:'percentile' for k in config['strategies']};data['screen_configs']=config['strategies'];data['run_ids']={k:'demonstration-only' for k in config['strategies']};data['strategy_catalog']={k:('Illustrative '+k.replace('_',' ')+' research lens') for k in config['strategies']}
-html=html.replace('const report='+old,'const report='+json.dumps(data).replace('<','\\u003c')).replace('EQUITY RESEARCH</div>','INTERFACE PREVIEW · FICTIONAL DATA</div>')
+html=html.replace('const report='+old,'const report='+json.dumps(data).replace('<','\\u003c')).replace('EQUITY RESEARCH</div>','INTERFACE PREVIEW · FICTIONAL DATA</div>').replace('RESEARCH DESK <time','FICTIONAL UI PREVIEW <time')
 (root/'index.html').write_text(html)
 with local_server(root) as base_url, sync_playwright() as p:
  executable=shutil.which('chromium') or shutil.which('google-chrome')
@@ -54,21 +55,57 @@ with local_server(root) as base_url, sync_playwright() as p:
  b=p.chromium.launch(**options);page=b.new_page(viewport={'width':1512,'height':1200});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto(base_url+'/index.html')
  page.wait_for_function('window.yelskyReportReady===true')
- assert page.locator('#rows tr').count()==25
- screenshot(page,'Dashboard-Redesign-Desktop.png')
- # Local watchlist, view routing, density, reset, global search and accessibility.
+ assert page.locator('#view-desk').is_visible()
+ assert page.locator('#rows tr').count()==0
+ assert '$501.23' in page.locator('#desk-benchmarks').inner_text()
+ screenshot(page,'Dashboard-Desk-Overview.png')
+ page.get_by_role('link',name='Scan builder',exact=False).first.click()
+ assert page.locator('#scan-start').is_visible() and not page.locator('#scan-results').is_visible()
+ page.locator('#scan-limit').fill('7')
+ page.get_by_role('button',name='Run scan',exact=True).click()
+ assert page.locator('#rows tr').count()==7
+ with page.expect_download() as download_info:page.locator('#export-scan').click()
+ exported=download_info.value.path().read_text(encoding='utf-8-sig');import csv,io
+ assert len(list(csv.DictReader(io.StringIO(exported))))==7
+ assert 'Scan criteria JSON' in exported
+ assert '36 candidates evaluated' in page.locator('#scan-metadata').inner_text()
+ page.locator('#scan-name').fill('Focused quality')
+ page.get_by_role('button',name='Save criteria',exact=True).click()
  page.locator('#rows .row-star').first.click();assert page.locator('#watchlist-count').inner_text()=='1'
+ screenshot(page,'Dashboard-Scan-Results.png')
  page.reload();page.wait_for_function('window.yelskyReportReady===true');assert page.locator('#watchlist-count').inner_text()=='1'
+ assert page.locator('#rows tr').count()==0
+ page.locator('#scan-presets').select_option('0');assert page.locator('#scan-limit').input_value()=='7'
+ assert page.locator('#rows tr').count()==0
+ page.get_by_role('button',name='Run scan',exact=True).click();assert page.locator('#rows tr').count()==7
+ page.locator('#scan-score').fill('80');assert page.locator('#rows tr').count()==0
+ page.get_by_role('button',name='Run scan',exact=True).click()
  page.get_by_role('link',name='Watchlist',exact=False).first.click();assert page.locator('#rows tr').count()==1
  assert page.locator('#universe-heading').inner_text()=='Your watchlist.'
- page.get_by_role('link',name='Stock screener',exact=False).first.click()
+ page.get_by_role('link',name='Scan builder',exact=False).first.click()
  page.locator('#density-toggle').click();assert page.locator('html').get_attribute('data-density')=='compact'
  page.locator('#search').fill('ZZZ-NO-MATCH');assert page.locator('#empty').is_visible()
- page.locator('#reset-filters').click();assert page.locator('#rows tr').count()==25
+ page.locator('#reset-filters').click()
  page.keyboard.press('/');assert page.locator('#global-search').evaluate('(el)=>el===document.activeElement')
- page.locator('#global-search').fill('BRAVO');page.locator('#global-search').press('Enter');assert page.locator('#rows tr').count()>0
+ page.locator('#global-search').fill('BRAVO');page.locator('#global-search').press('Enter');assert page.locator('#rows tr').count()==0
+ assert page.locator('#scan-query').input_value()=='BRAVO'
+ page.locator('#scan-score').fill('0');page.get_by_role('button',name='Run scan',exact=True).click();assert page.locator('#rows tr').count()>0
  page.locator('#rows button:not(.row-star)').first.click();assert page.locator('#overlay').get_attribute('aria-hidden')=='false'
+ page.get_by_role('textbox',name='Research notes for',exact=False).fill('Verify cash flow in original filing.')
  page.keyboard.press('Escape');assert page.locator('#overlay').get_attribute('aria-hidden')=='true'
+ page.locator('#rows button:not(.row-star)').first.click();assert page.get_by_role('textbox',name='Research notes for',exact=False).input_value()=='Verify cash flow in original filing.'
+ page.keyboard.press('Escape')
+ page.get_by_role('link',name='News & events',exact=False).first.click();assert 'repository secret' in page.locator('#news-status').inner_text()
+ screenshot(page,'Dashboard-News-Empty.png')
+ # Render a separate, explicitly fictional publisher fixture and test link/filter behavior.
+ news_data=copy.deepcopy(data);news_data['news']={'status':'available','retrieved_at_utc':'2026-11-16T15:00:00Z','items':[{'title':'Fictional issuer reports results','publisher':'Synthetic publisher','url':'https://example.org/fixture-article','published_at_utc':'2026-11-16T14:00:00Z','tickers':['BRAVO']},{'title':'Unsafe fixture link','publisher':'Synthetic publisher','url':'javascript:alert(1)','published_at_utc':'2026-11-16T14:00:00Z','tickers':[]}]}
+ (root/'news.html').write_text(html.replace('const report='+json.dumps(data).replace('<','\\u003c'),'const report='+json.dumps(news_data).replace('<','\\u003c')))
+ page.goto(base_url+'/news.html#news');page.wait_for_function('window.yelskyReportReady===true')
+ assert page.locator('#news-items a').count()==1
+ assert page.locator('#news-items a').get_attribute('rel')=='noopener noreferrer'
+ page.locator('#news-query').fill('NO-MATCH');assert page.locator('#news-items a').count()==0
+ page.locator('#news-query').fill('BRAVO');assert page.locator('#news-items a').count()==1
+
  page.get_by_role('link',name='Financial models',exact=False).first.click()
  page.get_by_role('searchbox',name='Find company for financial model').fill('BRAVO');page.get_by_role('button',name='Open model',exact=True).click()
  page.locator('.financial-trend svg').wait_for(state='visible')
@@ -80,18 +117,18 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_role('tab',name='Model templates',exact=True).click();assert page.locator('#valuation-studio .val-template').count()==10
  page.get_by_role('link',name='Data & coverage',exact=False).first.click();assert page.locator('#data-health .health-card').count()==3
  screenshot(page,'Dashboard-Redesign-Data.png')
- page.get_by_role('link',name='Stock screener',exact=False).first.click();page.locator('#reset-filters').click()
+ page.get_by_role('link',name='Scan builder',exact=False).first.click();page.get_by_role('button',name='Run scan',exact=True).click();page.locator('#reset-filters').click()
  page.locator('#theme-toggle').click();assert page.locator('html').get_attribute('data-theme')=='dark'
  screenshot(page,'Dashboard-Redesign-Dark.png')
  page.get_by_role('link',name='Financial models',exact=False).first.click()
  page.emulate_media(media='print')
  assert page.locator('.val-top').evaluate('(el)=>getComputedStyle(el).backgroundColor')=='rgb(255, 255, 255)'
  page.emulate_media(media='screen')
- page.get_by_role('link',name='Stock screener',exact=False).first.click()
+ page.get_by_role('link',name='Scan builder',exact=False).first.click()
  page.locator('#theme-toggle').click()
  page.set_viewport_size({'width':390,'height':844});screenshot(page,'Dashboard-Redesign-Mobile.png')
  overflow=page.evaluate('document.documentElement.scrollWidth>innerWidth');assert not overflow, 'Page-level horizontal overflow on mobile'
  assert not errors,errors
- print('Navigation, watchlist, filters, global search, keyboard focus, drawer, model tabs, data coverage, density, dark mode and mobile layout passed.');b.close()
+ print('Desk overview, explicit scans, caps, presets, invalidation, notes, news states, navigation, models and mobile layout passed.');b.close()
 
 temporary.cleanup()

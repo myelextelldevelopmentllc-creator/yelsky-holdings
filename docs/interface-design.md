@@ -34,3 +34,19 @@ Navigation uses URL fragments and browser history. Old `#valuation-studio` links
 Run the existing unit/calculation suites plus `python3 tests/browser_dashboard.py`. Install the optional UI test extra with `python3 -m pip install '.[modeling,ui]'` and a test browser with `python3 -m playwright install chromium`. The browser helper can use an installed `chromium` or `google-chrome`, otherwise it uses Playwright's browser. Add `--screenshots <directory>` to save previews. All preview companies and financial figures are synthetic and labelled as interface fixtures; they are not research results.
 
 The dedicated interface workflow runs on pull requests and relevant pushes to main, not every hourly financial rebuild. It checks navigation, local watchlists and reload persistence, filter reset, global search, keyboard access, company briefs, historical/model tabs, charts, theme and density controls, and mobile page overflow.
+
+### Desk-first research workflow
+
+The desk briefing precedes a separate configure → run → inspect scan flow.
+Results never populate simply because a visitor opens the dashboard. The scan
+builder groups thresholds in a three-column desktop grid (one column on small
+screens), keeps optional weights collapsed, and separates run metadata from the
+result table. Source coverage is a dedicated data view. Link-only news has its
+own workspace with keyword/ticker and watchlist filters. Browser-local notes
+sit in company briefs alongside original filing evidence.
+
+The clock explicitly uses New York time without claiming holiday-aware market
+status. Benchmark cards display only actual dated EOD closes. SIC counts describe
+financial coverage rather than pretending to be a sector performance heatmap.
+TradingView-style workspace separation and watchlists are design references;
+current external pages were not accessible from this environment.
