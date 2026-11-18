@@ -636,3 +636,13 @@ Regenerate the site after merging to include `terminal.js` and `terminal_math.js
 Terminal settings, paper ledger, price rules and named views live under `yelsky.terminal.*` in this browser and are not in the account sync allowlist. No records are embedded in public assets. Chart CSV imports stay in memory. Export transactions before clearing browser storage. Price rules only evaluate when opened; they do not run while the browser is closed. The ledger does not automatically adjust splits, dividends or currency and is unsuitable for performance attribution until reconciled.
 
 Checks: `node tests/test_terminal_math.cjs` and `python3 tests/browser_terminal.py`, in addition to the existing suites. Full implementation/dependency inventory: `docs/terminal-feature-map.md`.
+
+## Massive price denials and degraded refreshes
+
+A denied grouped-daily request can reflect key/endpoint entitlement or the plan's permitted data timeframe. It does not establish which cause applies without the response. Only an explicit timeframe/recency HTTP 403 triggers a bounded lookback to earlier weekdays (maximum five requests, spaced 13 seconds). Generic 401/402/403 and rate limits are not retried against different dates. Do not automatically upgrade a plan.
+
+The workflow restores the previous EOD cache before fetching and saves validated price files. `research.massive --allow-unavailable` records a structured `massive-status.json`: `available`, `cached` after a provider failure with usable prior prices, or `unavailable` if none are usable. Prior prices retain their actual date and the existing one-to-seven-calendar-day eligibility limit. Expired prices are not used. A provider failure does not stop fundamental/news updates; price-dependent screens may consequently have reduced or zero coverage. A malformed payload or corrupt usable cache still fails the build. Plain `python3 -m research.massive` remains strict by default.
+
+`refresh.json.price_refresh` and Data & coverage expose provider status, HTTP status and effective price date. The scan price strip flags cached/unavailable provider refreshes. No raw error bodies or authentication data are published. Existing deployed files are unaffected until a new build is explicitly deployed (or a configured scheduled deployment succeeds).
+
+After merging, start a **new** workflow on `main` with deployment unchecked. Rerunning an old failed run uses its old code. Inspect the new price status and coverage before deployment. Cached history first becomes available after a successful run has saved it; the first run after this fix may report prices unavailable.

@@ -54,6 +54,7 @@ for i in range(36):
  for h in history:h['values']={k:v*factor for k,v in h['values'].items()}
  r['history_path']=f'index-financials/{r["cik"]}.json';(root/r['history_path']).write_text(json.dumps({'as_of':data['as_of'],'snapshot_id':data['snapshot_id'],'history':history}));rows.append(r)
 data['extended_research']={'status':'available','symbols':['BRAVO'],'calendar':{'status':'available','rows':[{'symbol':'BRAVO','date':'2026-11-20','values':{'epsEstimated':2,'epsActual':None,'revenueEstimated':100000000,'revenueActual':None}}]}}
+data['price_refresh']={'status':'cached','provider_status':'access_denied','price_date':'2026-11-13','message':'Provider refresh denied; prior data retained.'}
 data['benchmark_prices']={'SPY':{'close':501.23,'as_of':'2026-11-13','source':'Synthetic fixture'}}
 data['rows']=rows;data['score_method']={k:'percentile' for k in config['strategies']};data['screen_configs']=config['strategies'];data['run_ids']={k:'demonstration-only' for k in config['strategies']};data['strategy_catalog']={k:('Illustrative '+k.replace('_',' ')+' research lens') for k in config['strategies']}
 html=html.replace('const report='+old,'const report='+json.dumps(data).replace('<','\\u003c')).replace('EQUITY RESEARCH</div>','INTERFACE PREVIEW · FICTIONAL DATA</div>').replace('RESEARCH DESK <time','FICTIONAL UI PREVIEW <time')
@@ -181,7 +182,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert all('Private transcript fixture.' not in str(cell.value) for sheet in research_workbook for row in sheet for cell in row)
  page.get_by_role('tab',name='Factor analysis',exact=True).click();assert page.locator('#valuation-studio table').count()==1
  page.get_by_role('tab',name='Model templates',exact=True).click();assert page.locator('#valuation-studio .val-template').count()==13
- page.get_by_role('link',name='Data & coverage',exact=False).first.click();assert page.locator('#data-health .health-card').count()==3
+ page.get_by_role('link',name='Data & coverage',exact=False).first.click();assert page.locator('#data-health .health-card').count()==3;assert 'Price refresh: cached' in page.locator('#data-health').inner_text();assert 'prior cache; provider refresh failed' in page.locator('#price-connection').inner_text()
  page.route('**/api/**',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'))
  page.get_by_role('button',name='Upload browser research',exact=True).click()
  page.get_by_text('Private storage is not configured yet. Your browser records remain available.',exact=True).wait_for()

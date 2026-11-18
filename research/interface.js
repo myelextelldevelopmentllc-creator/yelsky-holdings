@@ -128,6 +128,9 @@ function renderDataHealth() {
   const host = $("data-health");
   host.replaceChildren();
   host.append(interfaceNode('p','Extended FMP research: '+(report.extended_research?.status||'unconfigured')+' · loaded symbols: '+(report.extended_research?.symbols?.join(', ')||'none')+'. Full-universe screening coverage is independent of this selected-company research sample.','val-note'));
+  const priceRefresh = report.price_refresh || {};
+  if (priceRefresh.status && priceRefresh.status !== 'not_recorded')
+    host.append(interfaceNode('p', 'Price refresh: '+priceRefresh.status+' · provider: '+(priceRefresh.provider_status||'available')+' · price date: '+(priceRefresh.price_date||'unavailable')+'. '+(priceRefresh.message||''), 'val-note'));
   const companies = new Set(report.rows.map((r) => r.cik)).size;
   const withFinancials = report.rows.filter(
     (r) => r.period_end && Object.values(r.metrics || {}).some(Number.isFinite),
@@ -486,6 +489,8 @@ const priceCount = report.rows.filter((r) =>
 $("price-connection").textContent = priceCount
   ? "End-of-day prices · " + fmt(priceCount) + " candidates"
   : "Market prices unavailable";
+if(report.price_refresh?.status==='cached')$('price-connection').textContent+=' · prior cache; provider refresh failed';
+if(report.price_refresh?.status==='unavailable')$('price-connection').textContent+=' · provider refresh failed';
 $("universe-nav-count").textContent = fmt(report.rows.length);
 updateWatchlistBadge();
 initDesk();

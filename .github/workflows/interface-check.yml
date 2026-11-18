@@ -10,6 +10,7 @@ on:
       - 'tests/test_sec_market_caps.py'
       - 'tests/test_market_views.cjs'
       - 'tests/test_news_media.py'
+      - 'tests/test_price_refresh_recovery.py'
       - 'tests/browser_dashboard.py'
       - 'tests/browser_market_views.py'
       - 'tests/browser_terminal.py'
@@ -34,6 +35,7 @@ on:
       - 'tests/test_sec_market_caps.py'
       - 'tests/test_market_views.cjs'
       - 'tests/test_news_media.py'
+      - 'tests/test_price_refresh_recovery.py'
       - 'tests/browser_dashboard.py'
       - 'tests/browser_market_views.py'
       - 'tests/browser_terminal.py'
@@ -64,7 +66,9 @@ jobs:
       - name: Install test browser
         run: python3 -m playwright install --with-deps chromium
       - name: Check conservative market-cap estimates
-        run: python3 -m unittest discover -s tests -p test_sec_market_caps.py -v
+        run: |
+          python3 -m unittest discover -s tests -p test_sec_market_caps.py -v
+          python3 -m unittest discover -s tests -p test_price_refresh_recovery.py -v
       - name: Check scan engine
         run: |
           node tests/test_scan_js.cjs

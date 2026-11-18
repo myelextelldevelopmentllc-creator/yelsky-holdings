@@ -12,6 +12,12 @@ from urllib.request import Request, urlopen
 
 SOURCE = 'Massive grouped daily bars'
 
+class PriceProviderError(RuntimeError):
+    def __init__(self, message, status, http_status=None):
+        super().__init__(message)
+        self.status, self.http_status = status, http_status
+
+
 
 def fetch_eod(key: str, cache: Path, as_of: str, *, opener=urlopen, sleep=time.sleep) -> dict:
     cutoff = date.fromisoformat(as_of)
@@ -39,10 +45,23 @@ def fetch_eod(key: str, cache: Path, as_of: str, *, opener=urlopen, sleep=time.s
                 raise ValueError('Massive daily response exceeded its size budget')
             payload = json.loads(raw)
         except HTTPError as error:
-            if error.code in (401, 403):
-                raise RuntimeError('Massive denied daily-bar access. Check the key and Basic endpoint entitlement; do not upgrade automatically.') from None
+            if error.code == 403:
+                # Only an explicit date/timeframe denial permits looking back.
+                # Do not retry an invalid key or generic endpoint entitlement denial.
+                try:
+                    body = json.loads(error.read(16384))
+                    message = str(body.get('message', '')).lower() if isinstance(body, dict) else ''
+                except (OSError, ValueError, TypeError):
+                    message = ''
+                if any(term in message for term in ('data timeframe', 'time frame', 'data recency', 'recent data')) and attempt < 4:
+                    day -= timedelta(days=1)
+                    while day.weekday() >= 5:
+                        day -= timedelta(days=1)
+                    continue
+            if error.code in (401, 402, 403):
+                raise PriceProviderError('Massive denied daily-bar access. Verify the key and endpoint entitlement. Recent-session availability can also depend on the plan; do not upgrade automatically.', 'access_denied', error.code) from None
             if error.code == 429:
-                raise RuntimeError('Massive rate limit reached; retain the previous site and retry later.') from None
+                raise PriceProviderError('Massive rate limit reached; retry later.', 'rate_limited', 429) from None
             raise RuntimeError(f'Massive daily request failed with HTTP {error.code}') from None
         except (URLError, TimeoutError, json.JSONDecodeError):
             raise RuntimeError('Massive daily response could not be retrieved or decoded') from None
@@ -98,6 +117,15 @@ def read_eod(path: Path, as_of: str) -> dict | None:
     return result
 
 
+def read_price_status(path: Path, as_of: str) -> dict:
+    if not Path(path).exists():
+        return {'status': 'not_recorded'}
+    data = json.loads(Path(path).read_text(encoding='utf-8'))
+    if data.get('decision_date') != as_of:
+        return {'status': 'not_recorded'}
+    return {key: data.get(key) for key in ('status', 'provider_status', 'http_status', 'price_date', 'symbols', 'message', 'retrieved_at_utc')}
+
+
 def import_eod(db, snapshot: dict) -> dict:
     from .database import sync_securities
     row = db.execute("SELECT snapshot_id FROM listing_snapshots ORDER BY created_at DESC,snapshot_id DESC LIMIT 1").fetchone()
@@ -120,13 +148,36 @@ def main() -> int:
     p = argparse.ArgumentParser(description='Download dated Basic-plan EOD prices server-side')
     p.add_argument('--out', type=Path, default=Path('data/raw/market/massive-eod.json'))
     p.add_argument('--as-of', default=date.today().isoformat())
+    p.add_argument('--allow-unavailable', action='store_true', help='Continue with validated prior prices or explicit unavailability on provider denial/network failure')
     args = p.parse_args()
+    key = os.getenv('MASSIVE_API_KEY', '')
+    status = {'decision_date': args.as_of, 'retrieved_at_utc': datetime.now(timezone.utc).isoformat()}
     try:
-        result = fetch_eod(os.getenv('MASSIVE_API_KEY', ''), args.out, args.as_of)
+        result = fetch_eod(key, args.out, args.as_of)
+        status.update(status='available', price_date=result['as_of'], symbols=len(result['prices']))
     except (OSError, ValueError, RuntimeError, KeyError) as error:
-        print(f'Price refresh failed: {error}')
-        return 1
-    print(json.dumps({'source': result['source'], 'price_date': result['as_of'], 'symbols': len(result['prices'])}))
+        # Malformed/invalid price payloads remain hard failures; do not hide corruption.
+        provider_failure = isinstance(error, RuntimeError)
+        if not args.allow_unavailable or not provider_failure:
+            print(f'Price refresh failed: {error}')
+            return 1
+        try:
+            result = read_eod(args.out, args.as_of)
+        except (OSError, ValueError, KeyError, TypeError):
+            print('Price refresh failed: previous price cache is invalid; keeping the deployed site.')
+            return 1
+        status.update(status='cached' if result else 'unavailable',
+                      provider_status=getattr(error, 'status', 'unavailable'),
+                      http_status=getattr(error, 'http_status', None),
+                      price_date=result['as_of'] if result else None,
+                      symbols=len(result['prices']) if result else 0,
+                      message=str(error))
+        # Only fixed provider diagnostics reach public files; no raw responses/keys.
+        print('::warning::' + str(error) + (' Using dated prior prices.' if result else ' Prices will be unavailable.'))
+    status_path = args.out.with_name('massive-status.json')
+    status_path.parent.mkdir(parents=True, exist_ok=True)
+    status_path.write_text(json.dumps(status), encoding='utf-8')
+    print(json.dumps(status))
     return 0
 
 if __name__ == '__main__':
