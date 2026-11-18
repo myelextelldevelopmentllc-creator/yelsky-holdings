@@ -1,0 +1,1314 @@
+// Independent terminal tools using the published dataset and explicit local inputs.
+const terminalState = {
+  selected: null,
+  tab: "snapshot",
+  chart: null,
+  chartName: "",
+  chartUnit: "",
+  chartKind: "fundamental",
+  comparison: [],
+  request: 0,
+};
+function terminalStore(key, fallback) {
+  try {
+    const v = JSON.parse(
+      readPreference("yelsky.terminal." + key, JSON.stringify(fallback)),
+    );
+    return v ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function terminalSave(key, value) {
+  try {
+    localStorage.setItem("yelsky.terminal." + key, JSON.stringify(value));
+  } catch {
+    const status = $("report-load-status");
+    status.hidden = false;
+    status.textContent =
+      "Browser storage is unavailable or full. Changes were not saved; export your research.";
+    throw Error("Browser storage could not save this change.");
+  }
+}
+function tn(tag, text, cls) {
+  return interfaceNode(tag, text, cls);
+}
+function tb(text, action) {
+  const b = tn("button", text, "btn secondary");
+  b.type = "button";
+  b.onclick = action;
+  return b;
+}
+function terminalCSV(rows, name) {
+  const cell = (v) =>
+    '"' +
+    String(v ?? "")
+      .replaceAll('"', '""')
+      .replace(/^[=+@-]/, "'$&") +
+    '"';
+  saveDownload(
+    rows.map((r) => r.map(cell).join(",")).join("\r\n"),
+    name,
+    "text/csv;charset=utf-8",
+  );
+}
+function terminalMetric(row, key) {
+  if (key === "close") return row.market_price?.close;
+  if (key === "market_cap") return row.market_cap_usd;
+  if (key === "margin")
+    return row.metrics?.revenue > 0 &&
+      Number.isFinite(row.metrics.operating_income)
+      ? (100 * row.metrics.operating_income) / row.metrics.revenue
+      : null;
+  return row.metrics?.[key];
+}
+const terminalFields = [
+  ["close", "Daily close ($)"],
+  ["market_cap", "Market cap ($)"],
+  ["revenue", "Annual revenue ($)"],
+  ["free_cash_flow", "Annual FCF ($)"],
+  ["margin", "Operating margin (%)"],
+  ["assets", "Assets ($)"],
+  ["liabilities", "Liabilities ($)"],
+];
+function terminalTable(headers, rows) {
+  const wrap = tn("div", undefined, "tablewrap"),
+    table = tn("table", undefined, "terminal-table"),
+    head = tn("thead"),
+    tr = tn("tr");
+  headers.forEach((h) => tr.append(tn("th", h)));
+  head.append(tr);
+  table.append(head);
+  const body = tn("tbody");
+  rows.forEach((cells) => {
+    const line = tn("tr");
+    cells.forEach((value) => {
+      const td = tn("td");
+      td.append(
+        value instanceof Node
+          ? value
+          : document.createTextNode(String(value ?? "—")),
+      );
+      line.append(td);
+    });
+    body.append(line);
+  });
+  table.append(body);
+  wrap.append(table);
+  return wrap;
+}
+function terminalSecurityOptions(select) {
+  report.rows.forEach((r) => {
+    const o = tn("option", r.ticker + " · " + r.name + " · " + r.exchange);
+    o.value = securityKey(r);
+    select.append(o);
+  });
+}
+function terminalRows() {
+  return report.rows.filter((r) =>
+    (r.ticker + " " + r.name + " " + r.exchange + " " + r.sic)
+      .toLowerCase()
+      .includes(($("terminal-search")?.value || "").toLowerCase()),
+  );
+}
+function renderTerminalSearch() {
+  const host = $("terminal-search-results");
+  host.replaceChildren();
+  const rows = terminalRows();
+  $("terminal-search-count").textContent =
+    fmt(rows.length) +
+    " matches · first 30 shown · published common-share candidates only";
+  rows
+    .slice(0, 30)
+    .forEach((r) =>
+      host.append(
+        tb(r.ticker + " · " + r.name + " · " + r.exchange, () =>
+          terminalSelect(r),
+        ),
+      ),
+    );
+}
+function terminalSelect(row) {
+  terminalState.selected = row;
+  terminalState.request++;
+  $("terminal-selected").textContent =
+    row.ticker + " / " + row.name + " · " + row.exchange;
+  renderTerminalSnapshot();
+  renderTerminalCheck();
+}
+function terminalTab(name) {
+  terminalState.tab = name;
+  document
+    .querySelectorAll("[data-terminal-panel]")
+    .forEach((p) => (p.hidden = p.dataset.terminalPanel !== name));
+  document
+    .querySelectorAll("[data-terminal-tab]")
+    .forEach((b) =>
+      b.setAttribute("aria-pressed", String(b.dataset.terminalTab === name)),
+    );
+  if (name === "compare") renderTerminalCompare();
+  if (name === "portfolio") renderTerminalPortfolio();
+  if (name === "alerts") renderTerminalAlerts();
+}
+function renderTerminalSnapshot() {
+  const host = $("terminal-snapshot");
+  host.replaceChildren();
+  const row = terminalState.selected;
+  if (!row) {
+    host.append(tn("p", "Choose a company above."));
+    return;
+  }
+  host.append(
+    tn("h2", row.ticker + " · Company snapshot"),
+    tn(
+      "p",
+      "Financial period " +
+        (row.period_end || "unavailable") +
+        " · price date " +
+        (row.market_price?.as_of || "unavailable") +
+        " · decision cutoff " +
+        report.as_of,
+      "val-note",
+    ),
+  );
+  const grid = tn("div", undefined, "health-grid");
+  terminalFields.forEach(([key, label]) => {
+    const card = tn("article", undefined, "health-card"),
+      value = terminalMetric(row, key);
+    card.append(
+      tn("span", label),
+      tn(
+        "strong",
+        Number.isFinite(value)
+          ? key === "margin"
+            ? value.toFixed(1) + "%"
+            : key === "close"
+              ? "$" + value.toFixed(2)
+              : money(value)
+          : "Unavailable",
+      ),
+    );
+    grid.append(card);
+  });
+  host.append(grid);
+  host.append(
+    tn(
+      "p",
+      "Market cap: " +
+        (row.market_cap_provenance?.estimated
+          ? "SEC share-based estimate"
+          : row.market_cap_usd
+            ? "Published provider/input"
+            : "Unavailable") +
+        " · dated " +
+        (row.market_cap_date || "unavailable") +
+        ". SIC " +
+        (row.sic || "unknown") +
+        ". Annual figures are not LTM/NTM.",
+      "val-note",
+    ),
+  );
+  const actions = tn("div", undefined, "terminal-actions");
+  actions.append(
+    tb(isWatched(row) ? "Remove from watchlist" : "Add to watchlist", () => {
+      toggleWatched(row);
+      renderTerminalSnapshot();
+    }),
+    tb("Open financial models", () => {
+      navigateWorkspace("models");
+      openValuation(row);
+    }),
+    tb("Add to peer comparison", () => {
+      if (
+        !terminalState.comparison.includes(securityKey(row)) &&
+        terminalState.comparison.length < 5
+      )
+        terminalState.comparison.push(securityKey(row));
+      terminalTab("compare");
+    }),
+    tb("Load financial history", () => terminalLoadHistory(row)),
+    tb("Print research brief", () => window.print()),
+  );
+  host.append(actions);
+  const proofs = Object.entries(row.evidence || {}).map(([metric, proof]) => {
+    const a = tn("a", proof.accession || "Unavailable");
+    if (/^\d+$/.test(row.cik) && /^[0-9-]+$/.test(proof.accession || "")) {
+      a.href =
+        "https://www.sec.gov/Archives/edgar/data/" +
+        Number(row.cik) +
+        "/" +
+        proof.accession.replaceAll("-", "") +
+        "/";
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+    }
+    return [metric, proof.tag, proof.filed, a];
+  });
+  const evidence = tn("details");
+  evidence.append(
+    tn("summary", "Reported financial sources"),
+    terminalTable(["Metric", "Tag", "Filed", "Accession"], proofs),
+  );
+  host.append(evidence);
+  host.append(
+    terminalTable(
+      ["Accounting check", "Status", "Difference"],
+      (row.accounting_checks || []).map((c) => [
+        c.name,
+        c.status,
+        c.difference === null ? "—" : fmt(c.difference),
+      ]),
+    ),
+  );
+  const news = (report.news?.items || [])
+    .filter((n) => (n.tickers || []).includes(row.ticker))
+    .slice(0, 8);
+  const section = tn("section");
+  section.append(tn("h3", "Company news"));
+  if (!news.length)
+    section.append(
+      tn("p", "No ticker-tagged news in this published snapshot."),
+    );
+  news.forEach((n) => {
+    const a = tn("a", n.title);
+    if (/^https?:\/\//.test(n.url || "")) {
+      a.href = n.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+    }
+    section.append(
+      a,
+      tn(
+        "p",
+        (n.published_at_utc || "") + " · " + (n.publisher || ""),
+        "val-note",
+      ),
+    );
+  });
+  host.append(section);
+}
+async function terminalLoadHistory(row) {
+  const token = ++terminalState.request,
+    status = $("terminal-chart-status");
+  terminalTab("charts");
+  status.textContent = "Loading reported annual history…";
+  try {
+    const response = await fetch(row.history_path);
+    if (!response.ok) throw Error("Financial history request failed.");
+    const data = await response.json();
+    if (token !== terminalState.request) return;
+    if (
+      data.snapshot_id !== report.snapshot_id ||
+      data.as_of !== report.as_of ||
+      !Array.isArray(data.history)
+    )
+      throw Error("History does not match the current snapshot.");
+    terminalState.history = data.history;
+    terminalState.historyRow = row;
+    terminalFinancialChart();
+  } catch (e) {
+    if (token === terminalState.request) status.textContent = e.message;
+  }
+}
+function terminalFinancialChart() {
+  const metric = $("terminal-financial-metric").value;
+  if (!terminalState.history) return;
+  terminalState.chart = terminalState.history
+    .filter((p) => Number.isFinite(p.values?.[metric]))
+    .map((p) => ({ date: p.period_end, value: p.values[metric] }));
+  terminalState.chartName =
+    terminalState.historyRow.ticker + " · " + metric.replaceAll("_", " ");
+  terminalState.chartUnit = "USD";
+  terminalState.chartKind = "fundamental";
+  renderTerminalChart();
+}
+function terminalChartData() {
+  let points = terminalState.chart || [];
+  const range = $("terminal-range").value;
+  if (range !== "all" && points.length) {
+    const end = Date.parse(points.at(-1).date);
+    points = points.filter(
+      (p) => end - Date.parse(p.date) <= Number(range) * 366 * 86400000,
+    );
+  }
+  return TerminalMath.transform(points, $("terminal-transform").value);
+}
+function renderTerminalChart() {
+  const host = $("terminal-chart");
+  host.replaceChildren();
+  const status = $("terminal-chart-status");
+  try {
+    const raw = TerminalMath.series(terminalState.chart || []);
+    terminalState.chart = raw;
+    const points = terminalChartData(),
+      mode = $("terminal-transform").value,
+      indicator = $("terminal-indicator").value,
+      n = Number($("terminal-period").value);
+    let extra = [];
+    let peer = [];
+    if (
+      terminalState.chartKind === "fundamental" &&
+      terminalState.peerHistory
+    ) {
+      if (mode !== "raw")
+        throw Error(
+          "Annual peer overlays require As reported so different fiscal year ends are not rebased as equal dates.",
+        );
+      const metric = $("terminal-financial-metric").value;
+      peer = terminalState.peerHistory
+        .filter((p) => Number.isFinite(p.values?.[metric]))
+        .map((p) => ({ date: p.period_end, value: p.values[metric] }))
+        .filter(
+          (p) =>
+            points.length &&
+            p.date >= points[0].date &&
+            p.date <= points.at(-1).date,
+        );
+    }
+    if (indicator !== "none") {
+      if (terminalState.chartKind !== "daily_price")
+        throw Error(
+          "Technical indicators require an imported daily positive-price series.",
+        );
+      if (mode !== "raw")
+        throw Error("Choose As reported for technical indicators.");
+      if (raw.some((p) => p.value <= 0))
+        throw Error("Prices must be positive.");
+      extra = TerminalMath.technical(raw, indicator, n).filter((p) =>
+        points.some((x) => x.date === p.date),
+      );
+    }
+    const valid = points.filter((p) => Number.isFinite(p.value));
+    if (valid.length < 2)
+      throw Error(
+        "At least two valid observations are required for this view.",
+      );
+    const indicatorSeparate = ["rsi", "roc", "volatility", "macd"].includes(
+      indicator,
+    );
+    host.append(
+      tn("h3", terminalState.chartName),
+      tn(
+        "p",
+        "Source: " +
+          (terminalState.chartKind === "fundamental"
+            ? "reported SEC annual history"
+            : "user-imported CSV") +
+          " · " +
+          (mode === "raw" ? terminalState.chartUnit : "percent") +
+          " · " +
+          raw[0].date +
+          " to " +
+          raw.at(-1).date,
+        "val-note",
+      ),
+    );
+    function plot(lines, label) {
+      const all = lines.flat().filter((p) => Number.isFinite(p.value));
+      if (!all.length) return;
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 900 260");
+      svg.setAttribute("role", "img");
+      svg.setAttribute("aria-label", label);
+      let low = Math.min(...all.map((p) => p.value)),
+        high = Math.max(...all.map((p) => p.value));
+      if (low === high) {
+        low -= 1;
+        high += 1;
+      }
+      if (label === "RSI") {
+        low = 0;
+        high = 100;
+      }
+      const start = Date.parse(points[0].date),
+        end = Date.parse(points.at(-1).date);
+      const x = (d) =>
+          65 + ((Date.parse(d) - start) / (end - start || 1)) * 810,
+        y = (v) => 220 - ((v - low) / (high - low)) * 195;
+      for (let i = 0; i <= 4; i++) {
+        const v = low + ((high - low) * i) / 4,
+          text = document.createElementNS(svg.namespaceURI, "text");
+        text.setAttribute("x", "2");
+        text.setAttribute("y", String(y(v)));
+        text.setAttribute("fill", "currentColor");
+        text.setAttribute("font-size", "11");
+        text.textContent = new Intl.NumberFormat("en-US", {
+          notation: "compact",
+          maximumFractionDigits: 2,
+        }).format(v);
+        const grid = document.createElementNS(svg.namespaceURI, "line");
+        grid.setAttribute("x1", "65");
+        grid.setAttribute("x2", "875");
+        grid.setAttribute("y1", String(y(v)));
+        grid.setAttribute("y2", String(y(v)));
+        grid.setAttribute("stroke", "#94a3b8");
+        grid.setAttribute("stroke-opacity", "0.22");
+        svg.append(grid, text);
+      }
+      lines.forEach((line, j) => {
+        const path = document.createElementNS(svg.namespaceURI, "path");
+        let draw = "",
+          gap = true;
+        line.forEach((p) => {
+          if (!Number.isFinite(p.value)) {
+            gap = true;
+            return;
+          }
+          draw +=
+            (gap ? "M" : "L") +
+            x(p.date).toFixed(2) +
+            "," +
+            y(p.value).toFixed(2) +
+            " ";
+          gap = false;
+        });
+        path.setAttribute("d", draw);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", j ? "#ca8a04" : "#0d9488");
+        path.setAttribute("stroke-width", "2");
+        svg.append(path);
+      });
+      host.append(
+        svg,
+        tn("p", points[0].date + " — " + points.at(-1).date, "val-note"),
+      );
+    }
+    plot(
+      indicatorSeparate ? [points] : [points, peer, extra],
+      terminalState.chartName,
+    );
+    if (peer.length)
+      host.append(
+        tn(
+          "p",
+          "Teal: " +
+            terminalState.chartName +
+            " · Amber: " +
+            terminalState.peerName +
+            " (same metric / USD; fiscal dates preserved)",
+          "val-note",
+        ),
+      );
+    else if (
+      terminalState.peerHistory &&
+      terminalState.chartKind === "fundamental"
+    )
+      host.append(
+        tn("p", "No peer observations overlap this chart range.", "val-note"),
+      );
+    const inspect = tn("label", "Inspect observation"),
+      slider = tn("input"),
+      value = tn("output");
+    slider.type = "range";
+    slider.min = "0";
+    slider.max = String(points.length - 1);
+    slider.value = String(points.length - 1);
+    slider.setAttribute("aria-label", "Inspect chart observation");
+    const inspectUpdate = () => {
+      const p = points[Number(slider.value)];
+      value.textContent =
+        p.date +
+        " · " +
+        (Number.isFinite(p.value) ? p.value.toFixed(4) : "Unavailable");
+      slider.setAttribute("aria-valuetext", value.textContent);
+    };
+    slider.oninput = inspectUpdate;
+    inspectUpdate();
+    inspect.append(slider, value);
+    host.append(inspect);
+    const stats = TerminalMath.statistics(points);
+    if (stats)
+      host.append(
+        tn(
+          "p",
+          "Visible observations · mean " +
+            stats.mean.toFixed(2) +
+            " · median " +
+            stats.median.toFixed(2) +
+            " · low " +
+            stats.low.toFixed(2) +
+            " · high " +
+            stats.high.toFixed(2) +
+            " · population σ " +
+            stats.std.toFixed(2),
+          "val-note",
+        ),
+      );
+    host.append(
+      tb("Export chart SVG", () => {
+        const panes = [...host.querySelectorAll("svg")],
+          output = document.createElementNS(
+            "http://www.w3.org/2000/svg",
+            "svg",
+          );
+        output.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        output.setAttribute("viewBox", "0 0 900 " + panes.length * 290);
+        output.setAttribute("color", "#152538");
+        output.setAttribute(
+          "style",
+          "background:white;font-family:Arial,sans-serif",
+        );
+        panes.forEach((pane, i) => {
+          const copy = pane.cloneNode(true);
+          copy.setAttribute("x", "0");
+          copy.setAttribute("y", String(i * 290 + 25));
+          copy.setAttribute("width", "900");
+          copy.setAttribute("height", "260");
+          const title = document.createElementNS(output.namespaceURI, "text");
+          title.setAttribute("x", "65");
+          title.setAttribute("y", String(i * 290 + 20));
+          title.setAttribute("fill", "#152538");
+          title.textContent = pane.getAttribute("aria-label");
+          output.append(title, copy);
+        });
+        saveDownload(
+          output.outerHTML,
+          "yelsky-research-chart.svg",
+          "image/svg+xml",
+        );
+      }),
+    );
+    if (indicatorSeparate) {
+      host.append(tn("h4", indicator.toUpperCase() + " · separate scale"));
+      plot([extra], indicator.toUpperCase());
+    }
+    const table = tn("details");
+    table.append(tn("summary", "Show observations and export"));
+    table.append(
+      terminalTable(
+        [
+          "Date",
+          mode === "raw" ? terminalState.chartUnit : "Change (%)",
+          indicator !== "none" ? indicator.toUpperCase() : "",
+        ],
+        points.map((p) => [
+          p.date,
+          Number.isFinite(p.value) ? p.value.toFixed(4) : "Unavailable",
+          extra.find((x) => x.date === p.date)?.value?.toFixed(4) || "—",
+        ]),
+      ),
+    );
+    table.append(
+      tb("Download chart CSV", () =>
+        terminalCSV(
+          [
+            ["date", "value", "indicator", "units"],
+            ...points.map((p) => [
+              p.date,
+              p.value,
+              extra.find((x) => x.date === p.date)?.value,
+              mode === "raw" ? terminalState.chartUnit : "percent",
+            ]),
+          ],
+          "yelsky-chart.csv",
+        ),
+      ),
+    );
+    host.append(table);
+    status.textContent =
+      valid.length +
+      " observations · " +
+      (terminalState.chartKind === "daily_price"
+        ? "Indicators use observation counts; daily volatility assumes 252 sessions/year. Import split-adjusted prices for comparable history; this tool cannot certify adjustments."
+        : "Annual data; no daily indicators or interpolated quarterly observations.") +
+      " MACD uses 12/26 EMA; RSI uses Wilder smoothing. Historical charts are not projections.";
+  } catch (e) {
+    status.textContent = e.message;
+  }
+}
+function terminalCheckRows(row, config, spec) {
+  const tests = [];
+  const add = (name, value, pass, missing = false) =>
+    tests.push([
+      name,
+      value ?? "Unavailable",
+      missing ? "Missing" : pass ? "Pass" : "Fail",
+    ]);
+  const source = row.screens?.[config.strategy];
+  add(
+    "Original " + config.strategy + " eligibility",
+    source?.reason,
+    Number.isFinite(source?.score),
+    !source,
+  );
+  const score =
+    config.weights && source
+      ? weightedScenario(source, config.weights, spec.min_weight_coverage ?? 1)
+      : source?.score;
+  add(
+    "Minimum score" + (config.weights ? " (custom weights)" : ""),
+    score,
+    Number.isFinite(score) && score >= config.minScore,
+    !Number.isFinite(score),
+  );
+  for (const [key, label, bound, direction] of [
+    ["revenue", "Revenue ($)", config.minRevenue, "min"],
+    ["free_cash_flow", "FCF ($)", config.minFcf, "min"],
+    [
+      "margin",
+      "Operating margin (%)",
+      config.minMargin === null ? null : config.minMargin * 100,
+      "min",
+    ],
+    ["close", "Minimum daily close ($)", config.minPrice, "min"],
+    ["close", "Maximum daily close ($)", config.maxPrice, "max"],
+  ]) {
+    if (bound === null || bound === undefined) continue;
+    const value = terminalMetric(row, key);
+    add(
+      label + " " + (direction === "min" ? "≥" : "≤") + " " + bound,
+      value,
+      Number.isFinite(value) &&
+        (direction === "min" ? value >= bound : value <= bound),
+      !Number.isFinite(value),
+    );
+  }
+  if (config.maxLeverage !== null && config.maxLeverage !== undefined) {
+    const v =
+      row.metrics?.assets > 0 && Number.isFinite(row.metrics.liabilities)
+        ? row.metrics.liabilities / row.metrics.assets
+        : null;
+    add(
+      "Liabilities / assets ≤ " + config.maxLeverage,
+      v,
+      Number.isFinite(v) && v <= config.maxLeverage,
+      !Number.isFinite(v),
+    );
+  }
+  if (config.positiveFcf)
+    add(
+      "Positive FCF",
+      row.metrics?.free_cash_flow,
+      row.metrics?.free_cash_flow > 0,
+      !Number.isFinite(row.metrics?.free_cash_flow),
+    );
+  if (config.requirePrice)
+    add(
+      "Dated close available",
+      row.market_price?.close,
+      Number.isFinite(row.market_price?.close),
+      !Number.isFinite(row.market_price?.close),
+    );
+  if (config.query)
+    add(
+      "Company query",
+      config.query,
+      (row.ticker + " " + row.name)
+        .toLowerCase()
+        .includes(config.query.toLowerCase()),
+    );
+  if (config.sic) add("SIC prefix", row.sic, row.sic.startsWith(config.sic));
+  if (config.excludeEstimatedCaps)
+    add(
+      "Exclude estimated market caps",
+      row.market_cap_provenance?.estimated ? "Estimated" : "Not flagged",
+      !row.market_cap_provenance?.estimated,
+    );
+  if (config.watchlist)
+    add(
+      "Watchlist membership",
+      isWatched(row) ? "Saved" : "Not saved",
+      isWatched(row),
+    );
+  for (const [key, bound] of Object.entries(config.indicators || {})) {
+    const item = SELECTION_INDICATORS.find((x) => x[0] === key),
+      v = row.selection?.values?.[key];
+    add(
+      (item?.[1] || key) + " " + bound,
+      v,
+      Number.isFinite(v) && (item[2] === "min" ? v >= bound : v <= bound),
+      !Number.isFinite(v),
+    );
+  }
+  const scoped = config.watchlist && !isWatched(row) ? [] : [row],
+    result = localScan(scoped, { ...config, limit: 1 }, spec);
+  return { tests, pass: result.totalMatches === 1 };
+}
+function renderTerminalCheck() {
+  const host = $("terminal-check");
+  host.replaceChildren();
+  const row = terminalState.selected;
+  if (!row) {
+    host.append(
+      tn(
+        "p",
+        "Choose a company to check against the current Scan builder criteria.",
+      ),
+    );
+    return;
+  }
+  try {
+    const config = scanConfig(),
+      spec = report.screen_configs?.[config.strategy];
+    if (!spec) throw Error("Selected scan strategy is unavailable.");
+    const result = terminalCheckRows(row, config, spec);
+    host.append(
+      tn(
+        "h3",
+        row.ticker +
+          " · " +
+          (result.pass ? "Pass" : "Does not pass") +
+          " current scan",
+      ),
+      tn(
+        "p",
+        "Uses the current Scan builder settings, not a new market-data request. All selected criteria are inspected; exclusions in the scan show the first rejection only. Custom-weight verdict uses the scan engine.",
+        "val-note",
+      ),
+      terminalTable(["Criterion", "Observed value", "Status"], result.tests),
+    );
+  } catch (e) {
+    host.append(tn("p", e.message));
+  }
+}
+function renderTerminalCompare() {
+  const host = $("terminal-compare-table");
+  host.replaceChildren();
+  const rows = terminalState.comparison
+    .map((key) => report.rows.find((r) => securityKey(r) === key))
+    .filter(Boolean);
+  const heads = ["Metric", ...rows.map((r) => r.ticker + " / " + r.exchange)];
+  const body = [
+    ["Financial period", ...rows.map((r) => r.period_end)],
+    ["Price date", ...rows.map((r) => r.market_price?.as_of)],
+    ["Market-cap date", ...rows.map((r) => r.market_cap_date)],
+    ...terminalFields.map(([key, label]) => [
+      label,
+      ...rows.map((r) => {
+        const v = terminalMetric(r, key);
+        return Number.isFinite(v)
+          ? key === "margin"
+            ? v.toFixed(2)
+            : fmt(v)
+          : "Unavailable";
+      }),
+    ]),
+    [
+      "Cap basis",
+      ...rows.map((r) =>
+        r.market_cap_provenance?.estimated
+          ? "Estimated"
+          : r.market_cap_usd
+            ? "Provider/input"
+            : "Unavailable",
+      ),
+    ],
+  ];
+  host.append(
+    terminalTable(heads, body),
+    tb("Download comparison CSV", () =>
+      terminalCSV([heads, ...body], "yelsky-peer-comparison.csv"),
+    ),
+  );
+  const remove = tn("div", undefined, "terminal-actions");
+  rows.forEach((r) =>
+    remove.append(
+      tb("Remove " + r.ticker, () => {
+        terminalState.comparison = terminalState.comparison.filter(
+          (k) => k !== securityKey(r),
+        );
+        renderTerminalCompare();
+      }),
+    ),
+  );
+  host.append(
+    remove,
+    tn(
+      "p",
+      "Manually selected peers, maximum five. Different fiscal periods and accounting bases may not be comparable. Missing estimates and forward multiples are not inferred.",
+      "val-note",
+    ),
+  );
+}
+function renderTerminalPortfolio() {
+  const host = $("terminal-portfolio-table");
+  host.replaceChildren();
+  try {
+    const trades = terminalStore("ledger", []),
+      quotes = new Map(
+        report.rows.map((r) => [securityKey(r), r.market_price]),
+      ),
+      book = TerminalMath.ledger(trades, quotes);
+    host.append(
+      tn(
+        "h3",
+        "Paper cash " +
+          money(book.cash) +
+          " · " +
+          (book.equity === null
+            ? "Total unavailable: missing prices"
+            : "Marked equity " + money(book.equity)),
+      ),
+      tn(
+        "p",
+        "Manual simulated transactions; no brokerage orders. Marks use each security’s published EOD date. Average-cost basis includes fees; returns, FX, splits and dividends are not automatically reconciled.",
+        "val-note",
+      ),
+    );
+    host.append(
+      terminalTable(
+        [
+          "Security",
+          "Quantity",
+          "Cost ($)",
+          "Close ($)",
+          "Mark date",
+          "Value ($)",
+          "Unrealized ($)",
+          "Realized ($)",
+        ],
+        book.positions.map((p) => [
+          p.key,
+          p.quantity,
+          p.cost,
+          p.price,
+          p.priceDate,
+          p.value,
+          p.unrealized,
+          p.realized,
+        ]),
+      ),
+    );
+    host.append(
+      tb("Export paper transactions", () =>
+        terminalCSV(
+          [
+            ["time", "security", "side", "quantity", "price", "fee"],
+            ...trades.map((t) => [
+              t.time,
+              t.key,
+              t.side,
+              t.quantity,
+              t.price,
+              t.fee,
+            ]),
+          ],
+          "yelsky-paper-ledger.csv",
+        ),
+      ),
+    );
+    host.append(
+      terminalTable(
+        [
+          "Recorded time",
+          "Security",
+          "Side",
+          "Quantity",
+          "Price/amount ($)",
+          "Fee ($)",
+        ],
+        trades
+          .slice(-50)
+          .reverse()
+          .map((t) => [t.time, t.key, t.side, t.quantity, t.price, t.fee]),
+      ),
+    );
+  } catch (e) {
+    host.append(tn("p", "Ledger needs review: " + e.message));
+  }
+}
+function terminalAddTrade(event) {
+  event.preventDefault();
+  try {
+    const side = $("terminal-trade-side").value,
+      key = $("terminal-trade-security").value,
+      price = Number($("terminal-trade-price").value),
+      quantity = Number($("terminal-trade-quantity").value),
+      fee = Number($("terminal-trade-fee").value);
+    const rows = terminalStore("ledger", []);
+    if (rows.length >= 2000)
+      throw Error("Export the ledger; the 2,000-entry limit was reached.");
+    const trade = {
+      side,
+      key,
+      price,
+      quantity,
+      fee,
+      time: new Date().toISOString(),
+    };
+    TerminalMath.ledger([...rows, trade], new Map());
+    terminalSave("ledger", [...rows, trade]);
+    $("terminal-trade-status").textContent = "Paper transaction recorded.";
+    renderTerminalPortfolio();
+  } catch (e) {
+    $("terminal-trade-status").textContent = e.message;
+  }
+}
+function renderTerminalAlerts() {
+  const host = $("terminal-alert-list");
+  host.replaceChildren();
+  const alerts = terminalStore("alerts", []);
+  if (!alerts.length) host.append(tn("p", "No price rules saved."));
+  alerts.forEach((a, i) => {
+    const row = report.rows.find((r) => securityKey(r) === a.key),
+      v = row?.market_price?.close,
+      hit =
+        Number.isFinite(v) &&
+        (a.direction === "above" ? v > a.level : v < a.level);
+    const line = tn("div", undefined, "health-section");
+    line.append(
+      tn("strong", (row?.ticker || a.key) + " " + a.direction + " $" + a.level),
+      tn(
+        "p",
+        !Number.isFinite(v)
+          ? "Price unavailable"
+          : (hit ? "Threshold met" : "Threshold not met") +
+              " · close $" +
+              v +
+              " · " +
+              row.market_price.as_of,
+      ),
+      tb("Remove rule", () => {
+        alerts.splice(i, 1);
+        terminalSave("alerts", alerts);
+        renderTerminalAlerts();
+      }),
+    );
+    host.append(line);
+  });
+}
+function initTerminal() {
+  renderTerminalSearch();
+  $("terminal-search").oninput = () => {
+    renderTerminalSearch();
+    $("terminal-search-results").parentElement.open = true;
+  };
+  document
+    .querySelectorAll("[data-terminal-tab]")
+    .forEach((b) => (b.onclick = () => terminalTab(b.dataset.terminalTab)));
+  $("terminal-check-button").onclick = renderTerminalCheck;
+  terminalSecurityOptions($("terminal-chart-peer"));
+  terminalSecurityOptions($("terminal-peer"));
+  terminalSecurityOptions($("terminal-trade-security"));
+  terminalSecurityOptions($("terminal-alert-security"));
+  $("terminal-chart-peer").onchange = async (e) => {
+    const key = e.target.value;
+    terminalState.peerHistory = null;
+    if (!key) {
+      renderTerminalChart();
+      return;
+    }
+    const row = report.rows.find((r) => securityKey(r) === key);
+    try {
+      const response = await fetch(row.history_path);
+      if (!response.ok) throw Error("Peer history unavailable.");
+      const data = await response.json();
+      if (e.target.value !== key) return;
+      if (
+        data.snapshot_id !== report.snapshot_id ||
+        !Array.isArray(data.history)
+      )
+        throw Error("Peer history snapshot mismatch.");
+      terminalState.peerHistory = data.history;
+      terminalState.peerName = row.ticker;
+      renderTerminalChart();
+    } catch (err) {
+      $("terminal-chart-status").textContent = err.message;
+    }
+  };
+  $("terminal-peer-add").onclick = () => {
+    const key = $("terminal-peer").value;
+    if (
+      !terminalState.comparison.includes(key) &&
+      terminalState.comparison.length < 5
+    )
+      terminalState.comparison.push(key);
+    renderTerminalCompare();
+  };
+  for (const id of [
+    "terminal-range",
+    "terminal-transform",
+    "terminal-indicator",
+    "terminal-period",
+  ])
+    $(id).onchange = renderTerminalChart;
+  $("terminal-financial-metric").onchange = terminalFinancialChart;
+  $("terminal-import").onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      if (file.size > 2 * 1024 * 1024)
+        throw Error("CSV must be smaller than 2 MB.");
+      const points = TerminalMath.csv(await file.text());
+      terminalState.request++;
+      terminalState.chart = points;
+      terminalState.chartName = file.name;
+      terminalState.chartUnit = $("terminal-import-unit").value;
+      terminalState.chartKind = $("terminal-import-kind").value;
+      $("terminal-transform").value = "raw";
+      $("terminal-indicator").value = "none";
+      renderTerminalChart();
+    } catch (err) {
+      $("terminal-chart-status").textContent = err.message;
+    }
+  };
+  $("terminal-save-chart").onclick = () => {
+    const name = $("terminal-template-name").value.trim().slice(0, 60);
+    if (!name || ["__proto__", "constructor", "prototype"].includes(name))
+      return;
+    const templates = terminalStore("templates", {});
+    templates[name] = {
+      range: $("terminal-range").value,
+      transform: $("terminal-transform").value,
+      indicator: $("terminal-indicator").value,
+      period: $("terminal-period").value,
+    };
+    terminalSave("templates", templates);
+    terminalTemplateOptions();
+  };
+  function terminalTemplateOptions() {
+    const select = $("terminal-templates");
+    select.replaceChildren(tn("option", "Choose a chart template"));
+    select.firstChild.value = "";
+    Object.keys(terminalStore("templates", {}))
+      .slice(0, 30)
+      .forEach((name) => {
+        const o = tn("option", name);
+        o.value = name;
+        select.append(o);
+      });
+  }
+  terminalTemplateOptions();
+  $("terminal-templates").onchange = (e) => {
+    const t = terminalStore("templates", {})[e.target.value];
+    if (t) {
+      for (const k of ["range", "transform", "indicator", "period"])
+        $("terminal-" + k).value = t[k];
+      renderTerminalChart();
+    }
+  };
+  $("terminal-delete-chart").onclick = () => {
+    const all = terminalStore("templates", {});
+    delete all[$("terminal-templates").value];
+    terminalSave("templates", all);
+    terminalTemplateOptions();
+  };
+  $("terminal-trade-form").onsubmit = terminalAddTrade;
+  $("terminal-alert-form").onsubmit = (e) => {
+    e.preventDefault();
+    const all = terminalStore("alerts", []),
+      level = Number($("terminal-alert-level").value);
+    if (!Number.isFinite(level) || level <= 0 || all.length >= 100) return;
+    all.push({
+      key: $("terminal-alert-security").value,
+      direction: $("terminal-alert-direction").value,
+      level,
+    });
+    terminalSave("alerts", all);
+    renderTerminalAlerts();
+  };
+  $("terminal-command-open").onclick = () => {
+    const d = $("terminal-command");
+    d.showModal();
+    $("terminal-command-query").focus();
+    renderTerminalCommands();
+  };
+  $("terminal-command-query").oninput = renderTerminalCommands;
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      $("terminal-command-open").click();
+    }
+  });
+  initTerminalSettings();
+  initTerminalViews();
+  terminalTab("snapshot");
+}
+function renderTerminalCommands() {
+  const q = $("terminal-command-query").value.toLowerCase(),
+    host = $("terminal-command-results");
+  host.replaceChildren();
+  for (const [name, label] of Object.entries(viewNames)) {
+    if (label.toLowerCase().includes(q))
+      host.append(
+        tb(label, () => {
+          $("terminal-command").close();
+          navigateWorkspace(name);
+        }),
+      );
+  }
+  report.rows
+    .filter((r) => (r.ticker + " " + r.name).toLowerCase().includes(q))
+    .slice(0, 12)
+    .forEach((r) =>
+      host.append(
+        tb(r.ticker + " · " + r.name, () => {
+          $("terminal-command").close();
+          navigateWorkspace("terminal");
+          terminalSelect(r);
+          terminalTab("snapshot");
+        }),
+      ),
+    );
+}
+function initTerminalViews() {
+  const host = $("terminal-views"),
+    columns = [
+      "Company",
+      "Exchange",
+      "SIC",
+      "Revenue",
+      "Free cash flow",
+      "Daily close",
+      "Score",
+      "Coverage",
+    ];
+  let saved = terminalStore(
+    "columns",
+    columns.map(() => true),
+  );
+  if (!Array.isArray(saved)) saved = columns.map(() => true);
+  columns.forEach((name, i) => {
+    const label = tn("label"),
+      input = tn("input");
+    input.type = "checkbox";
+    input.checked = saved[i] !== false || i === 0;
+    input.disabled = i === 0;
+    input.onchange = () => {
+      saved[i] = input.checked;
+      terminalSave("columns", saved);
+      apply();
+    };
+    label.append(input, document.createTextNode(name));
+    host.append(label);
+  });
+  function apply() {
+    document
+      .querySelectorAll(".universe-table tr")
+      .forEach((tr) =>
+        [...tr.children].forEach(
+          (c, i) => (c.hidden = i > 0 && saved[i] === false),
+        ),
+      );
+  }
+  const controls = tn("div", undefined, "terminal-actions"),
+    name = tn("input"),
+    select = tn("select");
+  name.placeholder = "Table view name";
+  name.maxLength = 60;
+  name.setAttribute("aria-label", "Table view name");
+  select.setAttribute("aria-label", "Saved table views");
+  function refreshViews() {
+    select.replaceChildren(tn("option", "Choose a table view"));
+    select.firstChild.value = "";
+    Object.keys(terminalStore("tableViews", {}))
+      .slice(0, 30)
+      .forEach((key) => {
+        const o = tn("option", key);
+        o.value = key;
+        select.append(o);
+      });
+  }
+  refreshViews();
+  select.onchange = () => {
+    const v = terminalStore("tableViews", {})[select.value];
+    if (!Array.isArray(v)) return;
+    saved = v.slice(0, 8);
+    [...host.querySelectorAll("input[type=checkbox]")].forEach(
+      (input, i) => (input.checked = i === 0 || saved[i] !== false),
+    );
+    terminalSave("columns", saved);
+    apply();
+  };
+  controls.append(
+    name,
+    tb("Save table view", () => {
+      const key = name.value.trim();
+      if (!key || ["__proto__", "constructor", "prototype"].includes(key))
+        return;
+      const views = terminalStore("tableViews", {});
+      views[key] = [...saved];
+      terminalSave("tableViews", views);
+      refreshViews();
+    }),
+    select,
+    tb("Delete table view", () => {
+      const views = terminalStore("tableViews", {});
+      delete views[select.value];
+      terminalSave("tableViews", views);
+      refreshViews();
+    }),
+  );
+  host.after(controls);
+  const body = $("rows");
+  new MutationObserver(apply).observe(body, { childList: true });
+  apply();
+}
+
+function initTerminalSettings() {
+  const select = $("terminal-theme"),
+    media = matchMedia("(prefers-color-scheme: dark)");
+  let theme = terminalStore(
+    "theme",
+    readPreference("yelsky.appearance", "light"),
+  );
+  select.value = ["light", "dark", "system"].includes(theme) ? theme : "light";
+  const applyTheme = () =>
+    setAppearance(
+      select.value === "system"
+        ? media.matches
+          ? "dark"
+          : "light"
+        : select.value,
+    );
+  select.onchange = () => {
+    terminalSave("theme", select.value);
+    applyTheme();
+  };
+  media.addEventListener("change", () => {
+    if (select.value === "system") applyTheme();
+  });
+  if (select.value === "system") applyTheme();
+  $("theme-toggle").addEventListener("click", () => {
+    select.value = document.documentElement.dataset.theme;
+    terminalSave("theme", select.value);
+  });
+  const groups = [...document.querySelectorAll(".side-nav")],
+    original = groups.map((g) =>
+      [...g.querySelectorAll("[data-route]")].map((a) => a.dataset.route),
+    );
+  function apply(order) {
+    groups.forEach((g, i) => {
+      for (const key of order[i] || []) {
+        const a = [...g.children].find((n) => n.dataset.route === key);
+        if (a) g.append(a);
+      }
+    });
+  }
+  function render() {
+    const host = $("terminal-nav-settings");
+    host.replaceChildren();
+    groups.forEach((g) =>
+      [...g.children].forEach((a, i) => {
+        const row = tn("div", undefined, "terminal-actions");
+        row.append(
+          tn("span", a.textContent.trim()),
+          tb("Move up", () => {
+            if (a.previousElementSibling)
+              g.insertBefore(a, a.previousElementSibling);
+            save();
+          }),
+          tb("Move down", () => {
+            if (a.nextElementSibling) g.insertBefore(a.nextElementSibling, a);
+            save();
+          }),
+        );
+        host.append(row);
+      }),
+    );
+  }
+  function save() {
+    terminalSave(
+      "navigation",
+      groups.map((g) => [...g.children].map((a) => a.dataset.route)),
+    );
+    render();
+  }
+  const saved = terminalStore("navigation", original);
+  if (Array.isArray(saved)) apply(saved);
+  render();
+  $("terminal-nav-reset").onclick = () => {
+    apply(original);
+    save();
+  };
+}

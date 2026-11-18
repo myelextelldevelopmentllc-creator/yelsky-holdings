@@ -628,3 +628,11 @@ parameters are retained. Images are requested directly by the browser with no
 referrer, not copied into public artifacts or proxied by the Worker. Public
 image display remains subject to provider/publisher permissions. Headline text,
 short summaries and source timestamps stay visible without images.
+
+## Research terminal release
+
+Regenerate the site after merging to include `terminal.js` and `terminal_math.js`. They are bundled resources, not separate third-party services. The existing provider keys suffice for the published snapshots; automatic daily chart histories and paid data are not added by this release.
+
+Terminal settings, paper ledger, price rules and named views live under `yelsky.terminal.*` in this browser and are not in the account sync allowlist. No records are embedded in public assets. Chart CSV imports stay in memory. Export transactions before clearing browser storage. Price rules only evaluate when opened; they do not run while the browser is closed. The ledger does not automatically adjust splits, dividends or currency and is unsuitable for performance attribution until reconciled.
+
+Checks: `node tests/test_terminal_math.cjs` and `python3 tests/browser_terminal.py`, in addition to the existing suites. Full implementation/dependency inventory: `docs/terminal-feature-map.md`.

@@ -151,3 +151,7 @@ The macro dashboard includes interactive FRED charts and CPI index/YoY modes.
 The newsroom groups stories by topic and transparent research priority, supports
 Latest-first and watchlist views, and shows provider images where supplied.
 Earnings and SEC filing monitors remain available in expandable panels.
+
+### Research terminal
+
+Open **Research terminal** for company snapshots, current-screen checks, peer comparisons, annual/custom charts, technical calculations on imported daily prices, chart templates, saved table views, a manual paper ledger and snapshot price rules. `Ctrl/Cmd K` opens workspace/company command search. The terminal's new saved data is browser-local; price rules are not background notifications. See [the complete feature and data-dependency map](docs/terminal-feature-map.md).
