@@ -53,7 +53,13 @@ def fetch_eod(key: str, cache: Path, as_of: str, *, opener=urlopen, sleep=time.s
                     message = str(body.get('message', '')).lower() if isinstance(body, dict) else ''
                 except (OSError, ValueError, TypeError):
                     message = ''
-                if any(term in message for term in ('data timeframe', 'time frame', 'data recency', 'recent data')) and attempt < 4:
+                # Stocks Basic has returned 403 for the just-closed session while
+                # granting the preceding session with the same key. Permit one
+                # conservative prior-weekday probe on an otherwise generic 403.
+                # Never do this for an explicit invalid-key or endpoint denial.
+                timeframe = any(term in message for term in ('data timeframe', 'time frame', 'data recency', 'recent data'))
+                forbidden = any(term in message for term in ('invalid key', 'invalid api', 'api key', 'not authorized', 'endpoint', 'subscription', 'permission'))
+                if (timeframe or (not forbidden and attempt == 0)) and attempt < 4:
                     day -= timedelta(days=1)
                     while day.weekday() >= 5:
                         day -= timedelta(days=1)
