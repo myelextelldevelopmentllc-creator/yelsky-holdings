@@ -147,6 +147,7 @@ function terminalTab(name) {
       b.setAttribute("aria-pressed", String(b.dataset.terminalTab === name)),
     );
   if (name === "compare") renderTerminalCompare();
+  if (name === "ideas") renderTerminalIdeas();
   if (name === "portfolio") renderTerminalPortfolio();
   if (name === "alerts") renderTerminalAlerts();
 }
@@ -974,6 +975,25 @@ function renderTerminalAlerts() {
     host.append(line);
   });
 }
+function renderTerminalIdeas() {
+  const host = $("terminal-idea-list");
+  host.replaceChildren();
+  const ideas = terminalStore("ideas", []);
+  if (!ideas.length) host.append(tn("p", "No ideas saved. Record one before the event so the original thesis stays visible."));
+  const actions = tn("div", undefined, "terminal-actions");
+  actions.append(tb("Export idea journal CSV", () => terminalCSV(
+    [["saved_at_utc", "snapshot_id", "decision_cutoff", "ticker", "event", "event_date", "review_date", "decision", "baseline", "thesis", "scenarios", "trigger"],
+     ...ideas.map(i => [i.saved_at_utc, i.snapshot_id, i.decision_cutoff, i.ticker, i.event, i.event_date, i.review_date, i.decision, i.baseline, i.thesis, i.scenarios, i.trigger])],
+    "yelsky-idea-journal.csv")));
+  host.append(actions);
+  ideas.slice().reverse().forEach((idea) => {
+    const item = tn("details", undefined, "health-section");
+    item.append(tn("summary", `${idea.ticker} · ${idea.decision.replaceAll("_", " ")} · ${idea.event} · saved ${idea.saved_at_utc}`));
+    for (const [label, value] of [["Event date", idea.event_date || "Unknown"], ["Review date", idea.review_date], ["Snapshot", idea.snapshot_id], ["Decision cutoff", idea.decision_cutoff], ["Baseline", idea.baseline], ["Thesis / sources", idea.thesis], ["Bull / base / bear", idea.scenarios], ["Invalidation / trigger", idea.trigger]])
+      item.append(line(label, value || "Unavailable"));
+    host.append(item);
+  });
+}
 function initTerminal() {
   renderTerminalSearch();
   $("terminal-search").oninput = () => {
@@ -988,6 +1008,7 @@ function initTerminal() {
   terminalSecurityOptions($("terminal-peer"));
   terminalSecurityOptions($("terminal-trade-security"));
   terminalSecurityOptions($("terminal-alert-security"));
+  terminalSecurityOptions($("terminal-idea-security"));
   $("terminal-chart-peer").onchange = async (e) => {
     const key = e.target.value;
     terminalState.peerHistory = null;
@@ -1091,6 +1112,28 @@ function initTerminal() {
     terminalTemplateOptions();
   };
   $("terminal-trade-form").onsubmit = terminalAddTrade;
+  $("terminal-idea-form").onsubmit = (e) => {
+    e.preventDefault();
+    try {
+      const ideas = terminalStore("ideas", []);
+      if (ideas.length >= 500) throw Error("Export the idea journal; the 500-entry limit was reached.");
+      const key = $("terminal-idea-security").value;
+      const row = report.rows.find(r => securityKey(r) === key);
+      if (!row) throw Error("Choose a published company.");
+      const value = id => $("terminal-idea-" + id).value.trim();
+      const review = value("review"), eventDate = value("date");
+      if (!review || Number.isNaN(Date.parse(review)) || eventDate && Number.isNaN(Date.parse(eventDate))) throw Error("Enter valid event and review dates.");
+      const idea = {key, ticker: row.ticker, snapshot_id: report.snapshot_id,
+        decision_cutoff: report.as_of, saved_at_utc: new Date().toISOString(),
+        event: value("event"), event_date: eventDate, review_date: review,
+        decision: value("decision"), baseline: value("baseline"), thesis: value("thesis"),
+        scenarios: value("scenarios"), trigger: value("trigger")};
+      if (["event", "baseline", "thesis", "scenarios", "trigger"].some(k => !idea[k])) throw Error("Complete the thesis, scenarios and revisit trigger.");
+      terminalSave("ideas", [...ideas, idea]);
+      $("terminal-idea-status").textContent = "Idea saved with snapshot and timestamp. No paper trade was created.";
+      renderTerminalIdeas();
+    } catch (error) { $("terminal-idea-status").textContent = error.message; }
+  };
   $("terminal-alert-form").onsubmit = (e) => {
     e.preventDefault();
     const all = terminalStore("alerts", []),

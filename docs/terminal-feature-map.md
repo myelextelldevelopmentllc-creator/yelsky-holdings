@@ -6,6 +6,8 @@ The supplied Koyfin inventory is a product requirements reference. This project 
 
 The follow-up cash-flow update imports 10-Q US-GAAP observations from the SEC bulk archive, calculates trailing CFO, capex and FCF only from a complete annual year plus matching current and prior interim periods, and displays that check in company briefs. Scan builder has an optional positive trailing FCF gate. Existing saved strategy scores and DCF defaults remain annual; the trailing check does not convert them into current-period rankings. The public AI navigation and research guide is `AI_USER_GUIDE.md`.
 
+Idea watch now saves a timestamped, browser-local pre-event thesis, scenario, decision and revisit trigger with snapshot provenance. It supports a **No trade · revisit** research state and CSV export without recording a paper transaction. It is not an owner-synced alert or background notification service. The existing FMP connector requests an earnings calendar; its actual availability depends on the configured key and endpoint entitlement. FRED currently supplies observations rather than an event schedule.
+
 Open **Research terminal** in the sidebar, or `#terminal`. Open **Search / Ctrl K** (Command K on Mac) to navigate workspaces and find published companies. The existing `/` shortcut continues to focus global search.
 
 - Search current published common-share candidates by company, ticker, exchange or SIC. This is not a global/multi-asset security master.

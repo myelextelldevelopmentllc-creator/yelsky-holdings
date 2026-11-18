@@ -8,13 +8,14 @@ This is the consolidated list from the walkthrough and feature requests. The fea
 - [x] Compute trailing CFO, capex, and FCF only where a complete annual year and matching current/prior interim periods were filed before the decision cutoff. Show unavailable otherwise.
 - [x] Show trailing cash flow and dates in the company brief; add an optional positive trailing FCF scan gate. Existing saved strategy scores and DCF defaults are still annual.
 - [x] Publish a feature-accurate AI/user guide in the site artifact and link it from the footer.
+- [x] Add a browser-local pre-event Idea watch with snapshot timestamp, thesis, scenarios, revisit trigger, no-trade state and CSV export.
 
 ## Research decision integrity
 
 - [ ] Make latest quarterly balance sheet, debt, cash, diluted share count, acquisitions, and current operating trends visible within YELSKY with citations to the exact 10-Q/10-K and accounting checks. Do not silently infer liabilities from partial tags or substitute outstanding shares for diluted shares.
 - [ ] Rebuild Value/Deep Value rankings around point-in-time trailing cash generation and reviewed net debt, not annual FCF yield alone. Show estimated cap confidence, filing dates, financial staleness, and reason for exclusion. Keep company/industry-specific assumptions separate.
 - [ ] Add a decision panel with a defensible bear/base/bull range, valuation gap, source confidence, catalyst/review date, and an explicit **No trade · revisit** result. A result is not “order ready” when current share/debt/FCF or quote evidence is missing.
-- [ ] Add a pre-event idea journal with initial expectations, thesis, invalidation, review time and post-event outcome. Include misses and rejections in the paper record.
+- [ ] Add post-event outcome tracking and include misses and rejections in aggregate paper analysis. The initial browser-local pre-event journal is available.
 - [ ] Add point-in-time backtesting with delisted members, adjusted historical prices, publication lags, splits/dividends, fees and benchmark. Until then, describe the paper ledger as a manual ledger only.
 
 ## Public access and private user data
