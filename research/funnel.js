@@ -78,7 +78,7 @@ function funnelCounts(scan) {
     ["Published securities", report.rows.length],
     ["Basic filters + strategy coverage", scan?.basicPassed ?? 0],
     ["Financial criteria passed", scan?.totalMatches ?? 0],
-    ["Research shortlist · result limit", retained.length],
+    ["Shortlist retained by your result limit", retained.length],
     [
       "Researched · analyst reviewed",
       retained.filter((r) => reviewedStage(r) !== "pending").length,

@@ -241,7 +241,7 @@ function renderFilingEvents(host, limit) {
     const article = interfaceNode("article", undefined, "news-item"),
       link = interfaceNode(
         "a",
-        item.row.ticker + " · " + item.form + " filing ↗",
+        item.row.ticker + " · " + item.row.name + " · " + item.form + " ↗",
       );
     link.href =
       "https://www.sec.gov/Archives/edgar/data/" +

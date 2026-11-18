@@ -3040,3 +3040,12 @@ textarea {
     width: 100%;
   }
 }
+
+/* Search suggestions stay attached to the workspace header on desktop and mobile. */
+.global-search-wrap { position: relative; margin-left: auto; width: min(40%, 360px); min-width: 0; }
+.global-search-wrap .global-search { width: 100%; max-width: none; margin-left: 0; box-sizing: border-box; }
+.global-suggestions { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 40; max-height: 340px; overflow: auto; padding: 5px; background: var(--paper); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 16px 40px rgba(0,0,0,.25); }
+.global-suggestions[hidden] { display: none; }
+.global-suggestions button { display: block; width: 100%; text-align: left; color: var(--text); background: transparent; border: 0; border-radius: 5px; padding: 10px; font: inherit; cursor: pointer; }
+.global-suggestions button:hover, .global-suggestions button[aria-selected="true"] { background: var(--surface); }
+@media (max-width: 700px) { .global-search-wrap { width: 100%; order: 2; } .global-search-wrap .global-search { display: flex; } }

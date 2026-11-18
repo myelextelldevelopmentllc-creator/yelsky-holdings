@@ -106,7 +106,8 @@ function navigateWorkspace(view, changeHistory = true) {
 }
 function updateEmptyState() {
   const title = $("empty").querySelector("strong"),
-    copy = $("empty").querySelector("span:last-child");
+    copy = $("empty").querySelector("span:nth-of-type(2)");
+  $("empty-browse").hidden = !watchlistOnly || report.rows.some(isWatched);
   if (watchlistOnly && !report.rows.some(isWatched)) {
     title.textContent = "Your watchlist is ready to build";
     copy.textContent = "Star a company in the stock screener to keep it here.";
@@ -132,6 +133,7 @@ function renderDataHealth() {
   if (priceRefresh.status && priceRefresh.status !== 'not_recorded')
     host.append(interfaceNode('p', 'Price refresh: '+priceRefresh.status+' · provider: '+(priceRefresh.provider_status||'available')+' · price date: '+(priceRefresh.price_date||'unavailable')+'. '+(priceRefresh.message||''), 'val-note'));
   const companies = new Set(report.rows.map((r) => r.cik)).size;
+  host.append(interfaceNode("p", "Coverage definitions: " + fmt(report.rows.length) + " listed security rows (scan universe), " + fmt(companies) + " distinct SEC company identifiers, and dated prices counted only when a published security has a valid close. Provider market-data totals can include symbols outside this candidate universe. These figures use different denominators.", "val-note"));
   const withFinancials = report.rows.filter(
     (r) => r.period_end && Object.values(r.metrics || {}).some(Number.isFinite),
   ).length;
@@ -440,16 +442,50 @@ $("reset-filters").onclick = () => {
   render();
 };
 $("tune-weights").onclick = () => navigateWorkspace("methodology");
-$("global-search").addEventListener("keydown", (event) => {
+const globalSearch = $("global-search"), suggestions = $("global-suggestions");
+let suggestionRows = [], suggestionIndex = 0;
+function closeSuggestions() {
+  suggestions.hidden = true;
+  globalSearch.setAttribute("aria-expanded", "false");
+  globalSearch.removeAttribute("aria-activedescendant");
+}
+function showSuggestions() {
+  const q = globalSearch.value.trim().toLowerCase();
+  suggestions.replaceChildren();
+  suggestionRows = q ? report.rows.filter(r =>
+    r.ticker.toLowerCase().startsWith(q) || r.name.toLowerCase().includes(q)
+  ).sort((a,b) => Number(!a.ticker.toLowerCase().startsWith(q)) - Number(!b.ticker.toLowerCase().startsWith(q)) || a.ticker.localeCompare(b.ticker)).slice(0,8) : [];
+  suggestionIndex = 0;
+  suggestionRows.forEach((row,i) => {
+    const button = interfaceNode("button", row.ticker + " · " + row.name + " · " + row.exchange);
+    button.type = "button";
+    button.id = "global-suggestion-" + i;
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", String(i === suggestionIndex));
+    button.onclick = () => { closeSuggestions(); globalSearch.value = ""; openRow(row); };
+    suggestions.append(button);
+  });
+  suggestions.hidden = !suggestionRows.length;
+  globalSearch.setAttribute("aria-expanded", String(!!suggestionRows.length));
+  if (suggestionRows.length) globalSearch.setAttribute("aria-activedescendant", "global-suggestion-0");
+}
+globalSearch.addEventListener("input", showSuggestions);
+globalSearch.addEventListener("keydown", event => {
+  if (event.key === "Escape") { closeSuggestions(); globalSearch.blur(); return; }
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (!suggestionRows.length) return;
+    event.preventDefault();
+    suggestionIndex = (suggestionIndex + (event.key === "ArrowDown" ? 1 : -1) + suggestionRows.length) % suggestionRows.length;
+    [...suggestions.children].forEach((button,i) => button.setAttribute("aria-selected", String(i === suggestionIndex)));
+    globalSearch.setAttribute("aria-activedescendant", "global-suggestion-" + suggestionIndex);
+  }
   if (event.key === "Enter") {
     event.preventDefault();
-    $("scan-query").value = event.target.value;
-    invalidateScan();
-    event.target.value = "";
-    navigateWorkspace("universe");
-    $("scan-query").focus();
-  } else if (event.key === "Escape") event.target.blur();
+    if (suggestionRows.length) { const row = suggestionRows[suggestionIndex]; closeSuggestions(); globalSearch.value = ""; openRow(row); }
+    else if (globalSearch.value.trim()) { $("terminal-search").value = globalSearch.value.trim(); globalSearch.value = ""; navigateWorkspace("terminal"); $("terminal-search").dispatchEvent(new Event("input")); }
+  }
 });
+document.addEventListener("click", event => { if (!event.target.closest(".global-search-wrap")) closeSuggestions(); });
 document.addEventListener("keydown", (event) => {
   if (
     event.key === "/" &&
