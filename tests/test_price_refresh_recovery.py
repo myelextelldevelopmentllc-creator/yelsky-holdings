@@ -26,6 +26,22 @@ class PriceRefreshRecoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'denied'):fetch_eod('SECRET',Path(folder)/'eod.json','2026-11-18',opener=invalid,sleep=pauses.append)
             self.assertEqual(len(calls),1)
 
+    def test_generic_403_probes_one_prior_session_only(self):
+        calls=[];pauses=[]
+        def opener(request,**kwargs):
+            calls.append(request.full_url)
+            if len(calls)==1:raise HTTPError(request.full_url,403,'Denied',{},io.BytesIO(b'{"status":"ERROR"}'))
+            return io.BytesIO(b'{"status":"OK","results":[{"T":"AAPL","c":100}]}')
+        with tempfile.TemporaryDirectory() as folder:
+            result=fetch_eod('SECRET',Path(folder)/'eod.json','2026-11-18',opener=opener,sleep=pauses.append)
+            self.assertEqual(result['as_of'],'2026-11-16');self.assertEqual(pauses,[13]);self.assertEqual(len(calls),2)
+        def denied(request,**kwargs):
+            calls.append(request.full_url);raise HTTPError(request.full_url,403,'Denied',{},io.BytesIO(b'{"message":"Endpoint not available under subscription"}'))
+        calls.clear()
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(RuntimeError,'denied'):fetch_eod('SECRET',Path(folder)/'eod.json','2026-11-18',opener=denied,sleep=pauses.append)
+            self.assertEqual(len(calls),1)
+
     def run_cli(self,path,as_of='2026-11-18',extra=('--allow-unavailable',),side_effect=None):
         output=io.StringIO()
         with patch.dict(os.environ,{'MASSIVE_API_KEY':'SECRET'}),patch('sys.argv',['massive','--out',str(path),'--as-of',as_of,*extra]),patch('research.massive.fetch_eod',side_effect=side_effect),contextlib.redirect_stdout(output):
