@@ -91,7 +91,7 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
             raise ValueError(f"SEC fact coverage {covered:.1%} below {min_facts_coverage:.1%}; keeping previous site")
         if staging.exists():
             shutil.rmtree(staging)
-        from .massive import read_eod, import_eod
+        from .massive import read_eod, import_eod, read_price_status
         daily_prices = read_eod(data_root / "raw" / "market" / "massive-eod.json", as_of)
         price_summary = import_eod(db, daily_prices) if daily_prices else None
         from .fmp import fetch_caps, caps_csv
@@ -126,7 +126,7 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
                     "submissions_zip_sha256": bulk["submissions_zip_sha256"],
                     "companyfacts_zip_sha256": bulk["companyfacts_zip_sha256"],
                     "market_caps": {"status":"available" if len(merged_caps["prices"])==len(symbols) else "partial" if merged_caps["prices"] else "unavailable", "fmp_status":cap_data.get("status"), "fmp_available":merged_caps["fmp_available"], "sec_estimated":merged_caps["sec_estimated"], "fallback_rejections":merged_caps["rejections"], "split_status":merged_caps["split_status"],"provider_status":cap_data.get("provider_status"),"diagnostics":cap_data.get("diagnostics",[])[:5],"requests":cap_data.get("requests",0),"rejected_rows":cap_data.get("rejected_rows",0),"available":len(merged_caps["prices"]),"requested":len(symbols)},
-                    "screen_runs": report["run_ids"], "market_prices": price_summary, "news_status": report["news_status"]}
+                    "screen_runs": report["run_ids"], "market_prices": price_summary, "price_refresh": read_price_status(data_root / "raw" / "market" / "massive-status.json", as_of), "news_status": report["news_status"]}
         (staging / "refresh.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     validate_site_assets(staging)
     _promote(staging, site_dir)

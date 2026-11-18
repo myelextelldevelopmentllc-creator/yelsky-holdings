@@ -210,7 +210,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     news_dir = output.parent.parent / "raw" / "market"
     news = read_news(news_dir / "news.json" if (news_dir / "news.json").exists() else news_dir / "massive-news.json")
     benchmark_prices = {ticker: daily_prices["prices"].get(ticker) for ticker in ("SPY", "QQQ", "DIA", "IWM")} if daily_prices else {}
-    data = {"extended_research": {"status":fmp_research.get("status"),"symbols":fmp_research.get("symbols",[]),"calendar":fmp_research.get("calendar",{}),"retrieved_at_utc":fmp_research.get("retrieved_at_utc")}, "macro": macro, "news": news, "benchmark_prices": benchmark_prices, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
+    from .massive import read_price_status
+    data = {"price_refresh": read_price_status(news_dir / "massive-status.json", as_of), "extended_research": {"status":fmp_research.get("status"),"symbols":fmp_research.get("symbols",[]),"calendar":fmp_research.get("calendar",{}),"retrieved_at_utc":fmp_research.get("retrieved_at_utc")}, "macro": macro, "news": news, "benchmark_prices": benchmark_prices, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
             "nasdaq_file_time": snapshot["nasdaq_file_time"],
             "other_file_time": snapshot["other_file_time"], "price_source": str(price_csv) if price_csv else None,
             "score_method": score_method, "run_ids": run_ids, "screen_configs": screen_configs,

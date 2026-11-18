@@ -57,22 +57,36 @@ jobs:
           node tests/test_fmp_transcript.mjs
           node tests/test_market_views.cjs
           node tests/test_terminal_math.cjs
+      - name: Prepare daily market-data cache keys
+        id: market-cache-date
+        run: python3 scripts/market_cache_keys.py
+      - name: Restore prior validated daily prices
+        uses: actions/cache/restore@v4
+        with:
+          path: data/raw/market/massive-eod.json
+          key: massive-eod-v1-${{ steps.market-cache-date.outputs.day }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            massive-eod-v1-${{ steps.market-cache-date.outputs.day }}-
+            massive-eod-v1-
       - name: Fetch Massive Basic end-of-day prices when configured
         run: |
           if [ -n "$MASSIVE_API_KEY" ]; then
-            python3 -m research.massive
+            python3 -m research.massive --allow-unavailable
           else
-            echo 'No market-data key configured; prices remain unavailable.'
+            echo 'No market-data key configured; prices remain unavailable or explicitly dated from prior cache.'
           fi
+      - name: Preserve validated daily prices
+        if: hashFiles('data/raw/market/massive-eod.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: data/raw/market/massive-eod.json
+          key: massive-eod-v1-${{ steps.market-cache-date.outputs.day }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Fetch optional stock-news headlines
         run: |
           if [ -n "$MASSIVE_API_KEY" ]; then sleep 13; fi
           python3 -m research.news
       - name: Fetch optional Federal Reserve indicators
         run: python3 -m research.fred
-      - name: Prepare daily market-data cache keys
-        id: market-cache-date
-        run: python3 scripts/market_cache_keys.py
       - name: Reuse daily market-cap requests
         if: env.FMP_API_KEY != ''
         uses: actions/cache@v4
