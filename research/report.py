@@ -98,6 +98,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         raise ValueError("Run sync-tickers and build-universe before research-report")
     prices = read_prices(price_csv, as_of)
     cap_details = read_cap_details(price_csv, prices)
+    from .metrics import trailing_metrics
     from .massive import read_eod
     daily_prices = read_eod(output.parent.parent / "raw" / "market" / "massive-eod.json", as_of)
     # refresh staging and exports both sit immediately below the configured data root.
@@ -140,6 +141,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     for name in ("quality", "growth", "value"):
         screen_configs.setdefault(name, {})
     cache = {}
+    trailing_cache = {}
     results = []
     financial_histories = {}
     from .providers import read_snapshot
@@ -148,7 +150,9 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         cik = listing["cik"]
         if cik not in cache:
             cache[cik] = annual_metrics(db, cik, as_of)
+            trailing_cache[cik] = trailing_metrics(db, cik, as_of, cache[cik])
         metrics = cache[cik]
+        trailing = trailing_cache[cik]
         cap, cap_date = prices.get(listing["ticker"], (None, None))
         event_evidence = recent_event_filings(db, cik, as_of)
         screens = evaluate(metrics, cap, cap_date, as_of, listing["sic"] or "")
@@ -184,7 +188,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             else:
                 model = {"model_type": "operating_dcf", "defaults": defaults, "warnings": warnings}
         financial_histories[cik] = metrics.get("history", [])
-        results.append({"fmp_research": fmp_research.get("companies",{}).get(listing["ticker"]), "accounting_checks": accounting_checks(metrics["values"]), "selection": selection_indicators(metrics, cap, cap_date, as_of), "category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
+        results.append({"fmp_research": fmp_research.get("companies",{}).get(listing["ticker"]), "accounting_checks": accounting_checks(metrics["values"]), "selection": selection_indicators(metrics, cap, cap_date, as_of), "trailing": trailing, "category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
                         "market_price": quotes.get(listing["ticker"]),

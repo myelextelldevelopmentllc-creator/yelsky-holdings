@@ -110,6 +110,8 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
         market_caps = caps_csv(merged_caps, data_root / 'exports' / 'market-caps.csv', as_of)
         screens = run_screens(db, config, as_of, data_root / "exports" / "screens.csv", market_caps=market_caps)
         report = build_report(db, staging / "index.html", as_of, price_csv=market_caps, external_data=True)
+        shutil.copyfile(Path(__file__).resolve().parent.parent / "docs" / "AI_USER_GUIDE.md",
+                        staging / "AI_USER_GUIDE.md")
         if len(screens["runs"]) < 3 or any(report["score_method"][name] != "percentile"
                                                for name in ("quality", "growth", "value")):
             raise ValueError("The public report does not contain all saved strategy runs")

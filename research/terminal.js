@@ -682,6 +682,13 @@ function terminalCheckRows(row, config, spec) {
       row.metrics?.free_cash_flow > 0,
       !Number.isFinite(row.metrics?.free_cash_flow),
     );
+  if (config.positiveTrailingFcf)
+    add(
+      "Positive trailing FCF from matching interim filings",
+      row.trailing?.status === "available" ? row.trailing.free_cash_flow : null,
+      row.trailing?.status === "available" && row.trailing.free_cash_flow > 0,
+      row.trailing?.status !== "available",
+    );
   if (config.requirePrice)
     add(
       "Dated close available",

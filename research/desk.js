@@ -51,6 +51,7 @@ function scanConfig() {
     maxPrice: number("scan-maxprice"),
     excludeEstimatedCaps: $("scan-no-estimated").checked,
     positiveFcf: $("scan-positive").checked,
+    positiveTrailingFcf: $("scan-trailing-positive").checked,
     requirePrice: $("scan-price").checked,
     watchlist: $("scan-watchlist").checked,
     weights: $("scan-custom").checked
@@ -190,6 +191,7 @@ function loadScan(config) {
   for (const [field, id] of [
     ["excludeEstimatedCaps", "scan-no-estimated"],
     ["positiveFcf", "scan-positive"],
+    ["positiveTrailingFcf", "scan-trailing-positive"],
     ["requirePrice", "scan-price"],
     ["watchlist", "scan-watchlist"],
   ])
