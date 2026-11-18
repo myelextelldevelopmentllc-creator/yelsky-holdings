@@ -96,14 +96,18 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#scan-score').fill('80');assert page.locator('#rows tr').count()==0
  page.get_by_role('button',name='Run scan',exact=True).click()
  page.get_by_role('link',name='Watchlist',exact=False).first.click();assert page.locator('#rows tr').count()==1
+ assert page.locator('#scan-summary').is_hidden() and page.locator('#screen-title').inner_text()=='Saved companies'
  assert page.locator('#universe-heading').inner_text()=='Your watchlist.'
  page.get_by_role('link',name='Scan builder',exact=False).first.click()
  page.locator('#density-toggle').click();assert page.locator('html').get_attribute('data-density')=='compact'
  page.locator('#search').fill('ZZZ-NO-MATCH');assert page.locator('#empty').is_visible()
  page.locator('#reset-filters').click()
  page.keyboard.press('/');assert page.locator('#global-search').evaluate('(el)=>el===document.activeElement')
- page.locator('#global-search').fill('BRAVO');page.locator('#global-search').press('Enter');assert page.locator('#rows tr').count()==0
- assert page.locator('#scan-query').input_value()=='BRAVO'
+ page.locator('#global-search').fill('BRAVO');assert page.locator('#global-suggestions button').count()>0
+ page.locator('#global-search').press('Enter');assert page.locator('#overlay').get_attribute('aria-hidden')=='false'
+ assert 'BRAVO' in page.locator('#drawer-content').inner_text()
+ page.locator('#close').click()
+ page.locator('#scan-query').fill('BRAVO')
  page.locator('#scan-score').fill('0');page.get_by_role('button',name='Run scan',exact=True).click();assert page.locator('#rows tr').count()>0
  page.locator('#rows button:not(.row-star)').first.click();assert page.locator('#overlay').get_attribute('aria-hidden')=='false'
  assert 'ESTIMATED' in page.locator('#drawer-content').inner_text()

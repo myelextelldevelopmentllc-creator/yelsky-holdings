@@ -76,11 +76,11 @@ function macroSvg(tag, attrs, text) {
 function drawMacroChart(host, series, points, mode) {
   const valid = points.filter((p) => Number.isFinite(p.value)),
     suffix = macroUnitSuffix(series, mode);
-  if (valid.length < 2) {
+  if (valid.length < 2 || (valid.length < 3 && /monthly|quarterly/i.test(series.units || ""))) {
     host.append(
       interfaceNode(
         "p",
-        "At least two observations are needed for this range. Choose a longer period; missing values are not estimated.",
+        "Too few observations to show a meaningful trend in this range. The latest published value is shown above; choose a longer period for a chart.",
         "chart-empty",
       ),
     );
@@ -367,7 +367,7 @@ function renderMacroDashboard() {
         macro.retrieved_at_utc || report.as_of,
       ),
       valid = points.filter((p) => Number.isFinite(p.value)),
-      latest = valid.at(-1),
+      latest = valid.at(-1) || [...(mode === "yoy" ? series.year_over_year_observations || [] : series.observations || [])].filter(p => Number.isFinite(p.value)).at(-1),
       suffix = macroUnitSuffix(series, mode),
       card = interfaceNode("article", undefined, "macro-chart-card");
     card.dataset.series = series.id;
@@ -590,7 +590,7 @@ function newsStoryCard(story, index) {
     ),
     interfaceNode("h3", item.title),
   );
-  if (item.summary)
+  if (item.summary && item.summary.trim().toLowerCase() !== item.title.trim().toLowerCase())
     copy.append(interfaceNode("p", item.summary, "story-summary"));
   link.append(media, copy);
   card.append(link);
@@ -614,17 +614,7 @@ function newsStoryCard(story, index) {
   if (item.tickers?.length > 4)
     tags.append(interfaceNode("span", "+" + (item.tickers.length - 4)));
   card.append(tags);
-  card.append(
-    interfaceNode(
-      "small",
-      (item.provider || "News provider") +
-        " · " +
-        (watch ? "Watchlist relevance + " : "") +
-        NEWS_TOPICS[topic] +
-        " + recency",
-      "story-reason",
-    ),
-  );
+  card.append(interfaceNode("small", item.provider || "News provider", "story-reason"));
   return card;
 }
 function renderNewsroom() {
