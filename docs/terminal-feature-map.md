@@ -22,6 +22,14 @@ Storage: terminal settings, rules and ledger are **browser-local**, separate fro
 
 ## Full inventory disposition
 
+## Next research workflow: pre-event ideas and calendar
+
+- Add a financial calendar in YELSKY with upcoming earnings, economic releases, SEC filing deadlines, ex-dividend dates and corporate actions when a licensed or official source supplies each event. Show event time and timezone, source, last retrieval, confirmed versus estimated dates, and watchlist relevance. The existing earnings calendar is a starting point; do not present it as complete coverage.
+- Add a pre-event **Idea watch** for watchlist companies. Record an analyst thesis, event date, baseline expectations, bull/base/bear outcomes, valuation range, invalidation criteria and a review date **before** the event. Display source dates and uncertainty. Rank ideas by a transparent combination of valuation gap, financial quality, revisions, positioning and catalyst timing only when those inputs are actually available; never label the ranking as a reliable prediction of which stock will rise.
+- After watchlist benchmarks are available, add owner-scoped research alerts for price/valuation thresholds, estimate revisions, earnings dates, new filings and changes to the thesis. A **No trade · revisit** state should save the reason and a specific trigger without creating a paper transaction. Server-side evaluation and delivery are required before promising background notifications.
+- Preserve a timestamped, point-in-time idea journal so paper results can be checked against what was known before the event. Include misses and unchanged ideas to avoid selection bias.
+
+
 | Inventory section | Existing/delivered capability | Remaining scope and prerequisites |
 | --- | --- | --- |
 | 1 Navigation/platform | Sidebar, keyboard command search, light/dark/system, responsive browser | Native iOS/Android widgets, PWA offline behavior, broader navigation preferences |
