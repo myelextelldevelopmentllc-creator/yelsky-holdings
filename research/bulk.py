@@ -1,4 +1,4 @@
-"""Bounded-memory import of annual facts and point shares from official SEC ZIPs."""
+"""Bounded-memory import of annual and interim facts from official SEC ZIPs."""
 from __future__ import annotations
 
 import hashlib
@@ -17,7 +17,7 @@ SUBMISSION_FORMS = {
     "8-K", "8-K/A", "SC 13D", "SC 13D/A", "S-4", "S-4/A",
     "DEFM14A", "DEFM14A/A", "13E-3", "13E-3/A", "425",
 }
-FACT_FORMS = {"10-K", "10-K/A"}
+FACT_FORMS = {"10-K", "10-K/A", "10-Q", "10-Q/A"}
 
 
 def _sha256(path: Path) -> str:

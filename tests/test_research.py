@@ -8,7 +8,7 @@ from research.batch import ingest_candidates, universe_candidates
 from research.cli import main
 from research.database import connect, import_companyfacts, import_submissions, import_tickers
 from research.listings import build_universe
-from research.metrics import annual_metrics
+from research.metrics import annual_metrics, trailing_metrics
 from research.report import build_report
 from research.screening import run_screens
 from research.strategies import evaluate
@@ -74,6 +74,25 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(current["values"]["depreciation_amortization"], 3)
         self.assertEqual(current["evidence"]["revenue"]["filed"], "2026-11-01")
         self.assertEqual(annual_metrics(self.db, "0000320193", "2026-12-03")["values"]["revenue"], 999)
+
+    def test_trailing_cash_flow_requires_matching_interims_and_filing_cutoff(self):
+        extra = {"cik": 320193, "facts": {"us-gaap": {}}}
+        for tag, prior, current in [
+            ("NetCashProvidedByUsedInOperatingActivities", 12, 3),
+            ("PaymentsToAcquirePropertyPlantAndEquipment", 4, 5),
+        ]:
+            extra["facts"]["us-gaap"][tag] = {"units": {"USD": [
+                {"start": "2024-10-01", "end": "2025-06-30", "val": prior,
+                 "accn": "prior-q", "form": "10-Q", "filed": "2025-08-01"},
+                {"start": "2025-10-01", "end": "2026-06-30", "val": current,
+                 "accn": "current-q", "form": "10-Q", "filed": "2026-08-01"},
+            ]}}
+        import_companyfacts(self.db, extra, meta(extra))
+        before = trailing_metrics(self.db, "0000320193", "2026-08-01")
+        self.assertEqual(before["status"], "unavailable")
+        result = trailing_metrics(self.db, "0000320193", "2026-10-31")
+        self.assertEqual(result["free_cash_flow"], 10 + (3 - 5) - (12 - 4))
+        self.assertEqual(result["period_end"], "2026-06-30")
 
     def test_candidate_ingestion_resume_and_full_report(self):
         snap, ciks = universe_candidates(self.db, 25)

@@ -109,6 +109,8 @@ An optional Stocks Basic end-of-day connector reads the GitHub secret `MASSIVE_A
 
 The organized research interface provides a screener, a browser-local watchlist, a financial model workspace, methodology controls, and a dedicated coverage view. It supports light/dark appearance, row density, keyboard search and annual financial trend charts. [Interface design and browser checks](docs/interface-design.md).
 
+For a step-by-step, feature-accurate guide that AI assistants can use to help visitors navigate and research, read [AI user guide](docs/AI_USER_GUIDE.md). The company brief now includes a point-in-time trailing CFO/capex/FCF check when matching interim SEC filings are available; the Scan builder can require positive trailing FCF. Saved strategy scores and DCF defaults still use annual figures.
+
 ### Research desk
 
 Open the desk briefing, then configure and run a browser scan against the published

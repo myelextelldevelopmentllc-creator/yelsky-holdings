@@ -80,3 +80,12 @@ const withoutEstimates = context.localScan(
 );
 assert.equal(withoutEstimates.totalMatches, 1);
 assert.equal(withoutEstimates.rejections.estimated_cap_excluded, 1);
+const trailingRequired = context.localScan(
+  [{ ...rows[0], trailing: { status: "available", free_cash_flow: -3 } },
+   { ...rows[1], trailing: { status: "available", free_cash_flow: 4 } },
+   rows[3]],
+  { ...config, positiveTrailingFcf: true },
+  spec,
+);
+assert.equal(trailingRequired.totalMatches, 1);
+assert.equal(trailingRequired.rejections.positive_trailing_cash_flow_required, 2);

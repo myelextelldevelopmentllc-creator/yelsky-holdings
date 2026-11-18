@@ -4,6 +4,10 @@ The supplied Koyfin inventory is a product requirements reference. This project 
 
 ## Delivered in this update
 
+The follow-up cash-flow update imports 10-Q US-GAAP observations from the SEC bulk archive, calculates trailing CFO, capex and FCF only from a complete annual year plus matching current and prior interim periods, and displays that check in company briefs. Scan builder has an optional positive trailing FCF gate. Existing saved strategy scores and DCF defaults remain annual; the trailing check does not convert them into current-period rankings. The public AI navigation and research guide is `AI_USER_GUIDE.md`.
+
+Idea watch now saves a timestamped, browser-local pre-event thesis, scenario, decision and revisit trigger with snapshot provenance. It supports a **No trade · revisit** research state and CSV export without recording a paper transaction. It is not an owner-synced alert or background notification service. The existing FMP connector requests an earnings calendar; its actual availability depends on the configured key and endpoint entitlement. FRED currently supplies observations rather than an event schedule.
+
 Open **Research terminal** in the sidebar, or `#terminal`. Open **Search / Ctrl K** (Command K on Mac) to navigate workspaces and find published companies. The existing `/` shortcut continues to focus global search.
 
 - Search current published common-share candidates by company, ticker, exchange or SIC. This is not a global/multi-asset security master.
@@ -21,6 +25,14 @@ Open **Research terminal** in the sidebar, or `#terminal`. Open **Search / Ctrl 
 Storage: terminal settings, rules and ledger are **browser-local**, separate from the existing opt-in Access/D1 sync allowlist. They must not be described as cross-device account storage. Imported chart observations are memory-only. Storage failures are reported. Existing notes/watchlists/models retain their existing sync behavior. Export paper transactions regularly.
 
 ## Full inventory disposition
+
+## Next research workflow: pre-event ideas and calendar
+
+- Add a financial calendar in YELSKY with upcoming earnings, economic releases, SEC filing deadlines, ex-dividend dates and corporate actions when a licensed or official source supplies each event. Show event time and timezone, source, last retrieval, confirmed versus estimated dates, and watchlist relevance. The existing earnings calendar is a starting point; do not present it as complete coverage.
+- Add a pre-event **Idea watch** for watchlist companies. Record an analyst thesis, event date, baseline expectations, bull/base/bear outcomes, valuation range, invalidation criteria and a review date **before** the event. Display source dates and uncertainty. Rank ideas by a transparent combination of valuation gap, financial quality, revisions, positioning and catalyst timing only when those inputs are actually available; never label the ranking as a reliable prediction of which stock will rise.
+- After watchlist benchmarks are available, add owner-scoped research alerts for price/valuation thresholds, estimate revisions, earnings dates, new filings and changes to the thesis. A **No trade · revisit** state should save the reason and a specific trigger without creating a paper transaction. Server-side evaluation and delivery are required before promising background notifications.
+- Preserve a timestamped, point-in-time idea journal so paper results can be checked against what was known before the event. Include misses and unchanged ideas to avoid selection bias.
+
 
 | Inventory section | Existing/delivered capability | Remaining scope and prerequisites |
 | --- | --- | --- |

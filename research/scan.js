@@ -137,6 +137,10 @@ function localScan(rows, config, spec) {
       reject("positive_cash_flow");
       continue;
     }
+    if (config.positiveTrailingFcf && !(row.trailing?.status === "available" && row.trailing.free_cash_flow > 0)) {
+      reject("positive_trailing_cash_flow_required");
+      continue;
+    }
     if (config.requirePrice && !Number.isFinite(row.market_price?.close)) {
       reject("dated_price_required");
       continue;
