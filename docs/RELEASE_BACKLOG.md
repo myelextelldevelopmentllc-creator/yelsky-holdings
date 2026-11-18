@@ -9,6 +9,7 @@ This is the consolidated list from the walkthrough and feature requests. The fea
 - [x] Show trailing cash flow and dates in the company brief; add an optional positive trailing FCF scan gate. Existing saved strategy scores and DCF defaults are still annual.
 - [x] Publish a feature-accurate AI/user guide in the site artifact and link it from the footer.
 - [x] Add a browser-local pre-event Idea watch with snapshot timestamp, thesis, scenarios, revisit trigger, no-trade state and CSV export.
+- [x] Add an in-site 10-Q extract with distinct period bases, outstanding/diluted share labels and citations; add a same-site, sandboxed SEC document reader gated by the published filing index.
 
 ## Research decision integrity
 
@@ -32,7 +33,7 @@ This is the consolidated list from the walkthrough and feature requests. The fea
 
 ## Product and usability
 
-- [ ] Show selected quarterly SEC filing content inside YELSKY with source URL and accession, while preserving original source links for verification. Respect SEC retrieval limits and document freshness.
+- [ ] Verify the same-site SEC document reader against the deployed Worker and real SEC responses. The reader needs a Worker `SEC_CONTACT` secret, may be blocked by SEC, and is currently limited to the latest 10-Q and the share-count source filing in each snapshot.
 - [ ] Complete mobile phone-width review, keyboard/accessibility audit, readable type, sticky/right-aligned financial tables, and benchmark/news presentation checks on the deployed build.
 - [ ] Reconcile source coverage counts and plain-English labels across Desk, Scan builder, Methodology and Data & coverage. Explain missing factors and peer cohort sizes.
 - [ ] Expand charting only after sourced adjusted OHLCV/history; add accurately computed benchmark moves and risk metrics. Keep any user CSV visibly user-supplied.

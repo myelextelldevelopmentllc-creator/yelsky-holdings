@@ -57,6 +57,7 @@ jobs:
           node tests/test_fmp_transcript.mjs
           node tests/test_market_views.cjs
           node tests/test_terminal_math.cjs
+          node tests/test_filing_worker.mjs
       - name: Prepare daily market-data cache keys
         id: market-cache-date
         run: python3 scripts/market_cache_keys.py
@@ -163,6 +164,10 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: '4'
           command: deploy
+          secrets: |
+            SEC_CONTACT
+        env:
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
 
       - name: Record failure and notify repository watchers
         if: failure()

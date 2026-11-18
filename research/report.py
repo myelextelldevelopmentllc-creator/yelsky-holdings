@@ -99,6 +99,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     prices = read_prices(price_csv, as_of)
     cap_details = read_cap_details(price_csv, prices)
     from .metrics import trailing_metrics
+    from .filing_view import latest_quarterly_filing
     from .massive import read_eod
     daily_prices = read_eod(output.parent.parent / "raw" / "market" / "massive-eod.json", as_of)
     # refresh staging and exports both sit immediately below the configured data root.
@@ -142,6 +143,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         screen_configs.setdefault(name, {})
     cache = {}
     trailing_cache = {}
+    filing_cache = {}
     results = []
     financial_histories = {}
     from .providers import read_snapshot
@@ -151,6 +153,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         if cik not in cache:
             cache[cik] = annual_metrics(db, cik, as_of)
             trailing_cache[cik] = trailing_metrics(db, cik, as_of, cache[cik])
+            filing_cache[cik] = latest_quarterly_filing(db, cik, as_of)
         metrics = cache[cik]
         trailing = trailing_cache[cik]
         cap, cap_date = prices.get(listing["ticker"], (None, None))
@@ -188,7 +191,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             else:
                 model = {"model_type": "operating_dcf", "defaults": defaults, "warnings": warnings}
         financial_histories[cik] = metrics.get("history", [])
-        results.append({"fmp_research": fmp_research.get("companies",{}).get(listing["ticker"]), "accounting_checks": accounting_checks(metrics["values"]), "selection": selection_indicators(metrics, cap, cap_date, as_of), "trailing": trailing, "category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
+        results.append({"fmp_research": fmp_research.get("companies",{}).get(listing["ticker"]), "accounting_checks": accounting_checks(metrics["values"]), "selection": selection_indicators(metrics, cap, cap_date, as_of), "trailing": trailing, "quarterly_filing": filing_cache[cik], "category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
                         "market_price": quotes.get(listing["ticker"]),
@@ -208,6 +211,21 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         if not cik.isdigit():
             raise ValueError("Invalid financial history CIK")
         (financial_dir / f"{cik}.json").write_text(json.dumps({"as_of": as_of, "snapshot_id": snapshot["snapshot_id"], "history": history}, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
+    filing_index = {cik: {item["accession"]: item["primary_document"]}
+                    for cik, item in filing_cache.items()
+                    if item.get("status") == "available" and item.get("primary_document")}
+    for row in results:
+        proof = row.get('market_cap_provenance') or {}
+        accession = proof.get('accession')
+        if not accession:
+            continue
+        source = db.execute("SELECT primary_document FROM filings WHERE cik=? AND accession=?",
+                            (row['cik'], accession)).fetchone()
+        if source and source['primary_document']:
+            filing_index.setdefault(row['cik'], {})[accession] = source['primary_document']
+    (output.parent / "filing-index.json").write_text(
+        json.dumps({"snapshot_id": snapshot["snapshot_id"], "filings": filing_index}, separators=(",", ":")),
+        encoding="utf-8")
     from .providers import read_snapshot
     macro = read_snapshot(output.parent.parent / "raw" / "macro" / "fred.json", hours=36)
     from .news import read_news

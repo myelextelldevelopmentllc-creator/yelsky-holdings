@@ -8,6 +8,8 @@ The follow-up cash-flow update imports 10-Q US-GAAP observations from the SEC bu
 
 Idea watch now saves a timestamped, browser-local pre-event thesis, scenario, decision and revisit trigger with snapshot provenance. It supports a **No trade · revisit** research state and CSV export without recording a paper transaction. It is not an owner-synced alert or background notification service. The existing FMP connector requests an earnings calendar; its actual availability depends on the configured key and endpoint entitlement. FRED currently supplies observations rather than an event schedule.
 
+The in-site **10-Q filing** tab displays selected standardized 10-Q XBRL facts grouped by three-month, year-to-date and point-in-time basis, including SEC-reported outstanding shares and diluted weighted-average shares where available. A same-site Worker route can display the complete original SEC HTML filing in a sandboxed frame; it only accepts accessions in the published filing index and needs a Worker `SEC_CONTACT` secret. The original SEC link remains as a fallback. Live Worker-to-SEC access is not yet verified; the XBRL extract is not the full filing.
+
 Open **Research terminal** in the sidebar, or `#terminal`. Open **Search / Ctrl K** (Command K on Mac) to navigate workspaces and find published companies. The existing `/` shortcut continues to focus global search.
 
 - Search current published common-share candidates by company, ticker, exchange or SIC. This is not a global/multi-asset security master.

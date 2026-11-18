@@ -87,6 +87,13 @@ def _selected_facts(data: dict, since: str) -> dict:
                     if p.get('form') in {'10-K','10-K/A','10-Q','10-Q/A'} and p.get('end','') >= since and not p.get('start')]
     if observations:
         facts['dei'] = {'EntityCommonStockSharesOutstanding': {'units': {'shares': observations}}}
+    for tag in ('WeightedAverageNumberOfDilutedSharesOutstanding',
+                'WeightedAverageNumberOfSharesOutstandingBasic'):
+        item = data.get('facts', {}).get('us-gaap', {}).get(tag, {})
+        points = [p for p in item.get('units', {}).get('shares', [])
+                  if p.get('form') in FACT_FORMS and p.get('end', '') >= since and p.get('start')]
+        if points:
+            selected[tag] = {'units': {'shares': points}}
     return {"cik": data["cik"], "entityName": data.get("entityName"), "facts": facts}
 
 

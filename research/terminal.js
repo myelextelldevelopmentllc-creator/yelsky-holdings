@@ -134,6 +134,7 @@ function terminalSelect(row) {
   $("terminal-selected").textContent =
     row.ticker + " / " + row.name + " · " + row.exchange;
   renderTerminalSnapshot();
+  renderTerminalFiling();
   renderTerminalCheck();
 }
 function terminalTab(name) {
@@ -147,9 +148,94 @@ function terminalTab(name) {
       b.setAttribute("aria-pressed", String(b.dataset.terminalTab === name)),
     );
   if (name === "compare") renderTerminalCompare();
+  if (name === "filing") renderTerminalFiling();
   if (name === "ideas") renderTerminalIdeas();
   if (name === "portfolio") renderTerminalPortfolio();
   if (name === "alerts") renderTerminalAlerts();
+}
+async function showFilingDocument(reader, status, path, title) {
+  status.textContent = "Loading original filing…";
+  try {
+    const response = await fetch(path);
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw Error(result.error || "The original filing could not be loaded inside YELSKY.");
+    }
+    response.body?.cancel();
+    reader.querySelector("iframe")?.remove();
+    const frame = tn("iframe");
+    frame.title = title;
+    frame.src = path;
+    frame.setAttribute("sandbox", "");
+    frame.style.cssText = "width:100%;height:75vh;border:1px solid #607589;background:white";
+    reader.append(frame);
+    status.textContent = "Original SEC filing displayed below. Use your browser's Find command to search within the document.";
+  } catch (error) { status.textContent = error.message; }
+}
+function renderTerminalFiling() {
+  const host = $("terminal-filing");
+  host.replaceChildren();
+  const row = terminalState.selected;
+  if (!row) { host.append(tn("p", "Select a company above to inspect its filing facts.")); return; }
+  const filing = row.quarterly_filing || {};
+  host.append(tn("h2", row.ticker + " · latest eligible 10-Q facts"));
+  const cap = row.market_cap_provenance || {};
+  const share = tn("section", undefined, "health-section");
+  share.append(tn("h3", "Share-count evidence used for estimated market cap"));
+  if (cap.estimated && Number.isFinite(cap.shares)) {
+    share.append(line("Reported outstanding common shares", fmt(cap.shares)),
+      line("Observed / filed", (cap.shares_date || "Unavailable") + " / " + (cap.shares_filed || "Unavailable")),
+      line("Filing accession", cap.accession || "Unavailable"),
+      line("Split factor to price date", String(cap.split_adjustment ?? "Unavailable") + "×"),
+      line("Dated unadjusted close", row.market_price?.close == null ? "Unavailable" : "$" + row.market_price.close),
+      line("Estimated market cap", money(row.market_cap_usd)));
+    if (/^\d{10}$/.test(row.cik) && /^\d{10}-\d{2}-\d{6}$/.test(cap.accession || "")) {
+      const shareStatus = tn("p", "Read the exact source filing below; its share observation may differ from the latest 10-Q.", "val-note");
+      share.append(shareStatus, tb("Read share-count source filing in YELSKY", () => showFilingDocument(
+        share, shareStatus, "/filings/" + row.cik + "/" + cap.accession,
+        row.ticker + " SEC share-count source filing")));
+    }
+  } else share.append(tn("p", "No SEC-based share estimate was used for this company's published market cap."));
+  share.append(tn("p", "Outstanding shares are a point-in-time count. Diluted weighted-average shares are a different measure for EPS and are not a verified current diluted valuation denominator.", "val-note"));
+  host.append(share);
+  if (filing.status !== "available") { host.append(tn("p", filing.reason || "No eligible 10-Q facts are available in this snapshot.")); return; }
+  host.append(line("Form / accession", filing.form + " · " + filing.accession),
+    line("Filed / period ended", filing.filed + " / " + (filing.period_end || "Unavailable")),
+    tn("p", "Source: SEC companyfacts and submissions archives. Facts were eligible after the filing date. This view contains selected standardized XBRL facts, not the entire filing text, notes, MD&A or risk disclosures.", "val-note"));
+  if (/^\d{10}$/.test(row.cik) && /^\d{10}-\d{2}-\d{6}$/.test(filing.accession || "") && filing.primary_document) {
+    const reader = tn("section", undefined, "health-section");
+    reader.append(tn("h3", "Complete original 10-Q within YELSKY"));
+    const status = tn("p", "Open the original filing here to read its notes, management discussion and other disclosures.", "val-note");
+    reader.append(status, tb("Read complete 10-Q in YELSKY", () => showFilingDocument(
+      reader, status, "/filings/" + row.cik + "/" + filing.accession,
+      row.ticker + " complete SEC 10-Q")));
+    host.append(reader);
+  }
+  const sections = [
+    ["Three-month income and EPS share basis", "three_months"],
+    ["Year-to-date income and cash flow", "year_to_date"],
+    ["Balance sheet and share count", "point_in_time"],
+  ];
+  for (const [title, basis] of sections) {
+    const facts = (filing.facts || []).filter(f => f.basis === basis);
+    const section = tn("section", undefined, "health-section");
+    section.append(tn("h3", title));
+    section.append(facts.length ? terminalTable(["Reported item", "Value", "Period / observation", "SEC tag"], facts.map(f => [
+      labels[f.key] || f.key.replaceAll("_", " "),
+      f.unit === "shares" ? fmt(f.value) + " shares" : money(f.value),
+      f.start ? f.start + " to " + f.end : f.end,
+      f.tag,
+    ])) : tn("p", "No standardized facts for this section in the selected filing."));
+    host.append(section);
+  }
+  if (filing.source_url && /^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/\d+\//.test(filing.source_url)) {
+    const source = tn("a", "Open complete original 10-Q on SEC ↗");
+    source.href = filing.source_url;
+    source.target = "_blank";
+    source.rel = "noopener noreferrer";
+    host.append(source);
+  }
+  host.append(tn("p", "Complete notes, management discussion, risk factors, legal proceedings and issuer-specific tables are not contained in this extract. Review the original 10-Q for a complete investment assessment.", "val-note"));
 }
 function renderTerminalSnapshot() {
   const host = $("terminal-snapshot");

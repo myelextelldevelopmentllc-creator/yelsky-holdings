@@ -6,6 +6,8 @@ from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
 from threading import Thread
 ROOT=Path(__file__).resolve().parents[1];os.chdir(ROOT);sys.path[:0]=[str(ROOT),str(ROOT/'tests')]
 from test_research import ResearchTests
+from test_pipeline import SUBMISSIONS,meta
+from research.database import import_submissions,import_companyfacts
 from research.report import build_report
 from playwright.sync_api import sync_playwright
 parser=argparse.ArgumentParser();parser.add_argument('--screenshots',type=Path);args=parser.parse_args()
@@ -14,7 +16,13 @@ class Handler(SimpleHTTPRequestHandler):
  def log_message(self,*args):pass
 with tempfile.TemporaryDirectory() as folder:
  root=Path(folder);case=ResearchTests();case.setUp()
- try:build_report(case.db,root/'index.html','2026-11-15')
+ try:
+  accn='0000320193-26-000099'
+  sub=dict(SUBMISSIONS,filings={'recent':{'accessionNumber':[accn],'form':['10-Q'],'filingDate':['2026-08-01'],'reportDate':['2026-06-30'],'acceptanceDateTime':['2026-08-01T12:00:00.000Z'],'primaryDocument':['quarter.htm']}})
+  import_submissions(case.db,sub,meta(sub))
+  facts={'cik':320193,'facts':{'us-gaap':{'Revenues':{'units':{'USD':[{'start':'2026-04-01','end':'2026-06-30','val':42,'accn':accn,'form':'10-Q','filed':'2026-08-01'}]}},'WeightedAverageNumberOfDilutedSharesOutstanding':{'units':{'shares':[{'start':'2026-04-01','end':'2026-06-30','val':10,'accn':accn,'form':'10-Q','filed':'2026-08-01'}]}}}}}
+  import_companyfacts(case.db,facts,meta(facts))
+  build_report(case.db,root/'index.html','2026-11-15')
  finally:case.tearDown()
  server=ThreadingHTTPServer(('127.0.0.1',0),partial(Handler,directory=str(root)));Thread(target=server.serve_forever,daemon=True).start()
  try:
@@ -22,6 +30,8 @@ with tempfile.TemporaryDirectory() as folder:
    browser=p.chromium.launch(headless=True,executable_path=shutil.which('chromium'),args=['--no-sandbox']);page=browser.new_page(viewport={'width':1440,'height':1000});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
    page.goto('http://127.0.0.1:'+str(server.server_port)+'/index.html#terminal');page.wait_for_function('window.yelskyReportReady===true')
    page.locator('#terminal-search').fill('AAPL');page.locator('#terminal-search-results').evaluate('(e)=>e.parentElement.open=true');page.locator('#terminal-search-results button').first.click();assert 'AAPL' in page.locator('#terminal-selected').inner_text();assert 'Financial period' in page.locator('#terminal-snapshot').inner_text()
+   page.locator('[data-terminal-tab="filing"]').click();assert '42' in page.locator('#terminal-filing').inner_text();assert 'diluted weighted average shares' in page.locator('#terminal-filing').inner_text().lower();assert page.locator('#terminal-filing button').filter(has_text='Read complete 10-Q').count()==1
+   page.locator('[data-terminal-tab="snapshot"]').click()
    page.get_by_role('button',name='Add to peer comparison',exact=True).click();assert 'AAPL' in page.locator('#terminal-compare-table').inner_text()
    page.locator('[data-terminal-tab="settings"]').click();page.locator('#terminal-theme').select_option('dark');assert page.locator('html').get_attribute('data-theme')=='dark';page.locator('#terminal-theme').select_option('light');page.locator('#terminal-nav-settings button').nth(1).click();page.locator('#terminal-nav-reset').click();
    page.locator('[data-terminal-tab="check"]').click();page.locator('#terminal-check-button').click();assert 'Original quality eligibility' in page.locator('#terminal-check').inner_text()

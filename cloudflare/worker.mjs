@@ -82,6 +82,46 @@ export async function authenticate(request, env, fetcher = fetch) {
 }
 export async function handle(request, env) {
   const url = new URL(request.url);
+  if (url.pathname.startsWith("/filings/")) {
+    if (request.method !== "GET") return reply({ error: "Method not allowed" }, 405);
+    const match = /^\/filings\/(\d{10})\/(\d{10}-\d{2}-\d{6})$/.exec(url.pathname);
+    if (!match) return reply({ error: "Invalid filing path" }, 400);
+    const [, cik, accession] = match;
+    const contact = env.SEC_CONTACT;
+    if (typeof contact !== "string" || !/^[^\r\n]{3,120}@[^\r\n]{3,120}$/.test(contact))
+      return reply({ error: "In-site SEC filing reader is not configured" }, 503);
+    const indexResponse = await env.ASSETS.fetch(new Request(new URL("/filing-index.json", url)));
+    if (!indexResponse.ok) return reply({ error: "Published filing index unavailable" }, 503);
+    let entry;
+    try { entry = (await indexResponse.json()).filings?.[cik]; }
+    catch { return reply({ error: "Published filing index invalid" }, 503); }
+    const document = entry?.[accession];
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(document || ""))
+      return reply({ error: "Filing not in the published snapshot" }, 404);
+    const cache = globalThis.caches?.default;
+    const cached = cache ? await cache.match(request) : null;
+    if (cached) return cached;
+    const source = `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${accession.replaceAll("-", "")}/${document}`;
+    let response;
+    try {
+      response = await fetch(source, {headers: {"User-Agent": `YELSKY Holdings research ${contact}`, "Accept": "text/html,text/plain"}, signal: AbortSignal.timeout(12000)});
+    } catch { return reply({ error: "SEC filing is temporarily unavailable" }, 502); }
+    if (!response.ok || new URL(response.url).hostname !== "www.sec.gov")
+      return reply({ error: "SEC filing is temporarily unavailable" }, 502);
+    const type = response.headers.get("content-type") || "";
+    if (!/^(text\/html|text\/plain)(;|$)/i.test(type) || Number(response.headers.get("content-length")) > 20_000_000)
+      return reply({ error: "SEC filing format or size unsupported" }, 502);
+    const result = new Response(response.body, {headers: {
+      "content-type": type, "cache-control": "public, max-age=86400",
+      "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'",
+      "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
+    }});
+    if (cache) {
+      try { await cache.put(request, result.clone()); }
+      catch { /* A cache failure must not hide an available original filing. */ }
+    }
+    return result;
+  }
   if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
   let owner;
   try {
