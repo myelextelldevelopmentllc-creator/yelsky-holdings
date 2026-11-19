@@ -1,9 +1,10 @@
 import unittest
 import tempfile
 import json
+import zipfile
 from pathlib import Path
 
-from research.bulk import _selected_facts
+from research.bulk import _selected_facts, import_bulk
 from research.database import import_companyfacts, import_submissions
 from research.filing_view import latest_quarterly_filing
 from research.report import build_report
@@ -32,6 +33,7 @@ class FilingViewTests(unittest.TestCase):
             "WeightedAverageNumberOfDilutedSharesOutstanding": {"units": {"shares": [point(10, start="2026-07-01"), point(11, start="2026-01-01")]}},
         }, "dei": {"EntityCommonStockSharesOutstanding": {"units": {"shares": [point(9, end="2026-10-20")]}}}}}
         selected = _selected_facts(data, "2024-01-01")
+        self.raw_facts = data
         self.assertEqual(len(selected["facts"]["us-gaap"]["WeightedAverageNumberOfDilutedSharesOutstanding"]["units"]["shares"]), 2)
         import_companyfacts(self.db, selected, meta(selected))
 
@@ -56,6 +58,18 @@ class FilingViewTests(unittest.TestCase):
             build_report(self.db, path, "2026-11-12")
             index = json.loads((path.parent / "filing-index.json").read_text())
             self.assertEqual(index["filings"]["0000320193"][self.accn], "quarter.htm")
+
+    def test_bulk_import_counts_usd_facts_when_share_units_are_present(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            submissions, facts = root / "submissions.zip", root / "companyfacts.zip"
+            with zipfile.ZipFile(submissions, "w") as archive:
+                archive.writestr("CIK0000320193.json", json.dumps(SUBMISSIONS))
+            with zipfile.ZipFile(facts, "w") as archive:
+                archive.writestr("CIK0000320193.json", json.dumps(self.raw_facts))
+            result = import_bulk(self.db, submissions, facts, as_of="2026-11-15", limit=1)
+            self.assertEqual(result["facts_with_rows"], 1)
+            self.assertEqual(result["failures"], [])
 
 
 if __name__ == "__main__":

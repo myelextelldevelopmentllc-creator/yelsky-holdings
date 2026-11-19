@@ -140,7 +140,8 @@ def import_bulk(db, submissions_zip: Path, facts_zip: Path, *, as_of: str,
                 if cik10(payload["cik"]) != cik:
                     raise ValueError("SEC companyfacts ZIP CIK mismatch")
                 selected = _selected_facts(payload, since)
-                financial_rows = sum(len(item["units"]["USD"]) for item in selected["facts"]["us-gaap"].values())
+                financial_rows = sum(len(item.get("units", {}).get("USD", []))
+                                     for item in selected["facts"]["us-gaap"].values())
                 imported = import_companyfacts(db, selected, source)
                 summary["fact_rows"] += imported["facts_imported"]
                 summary["facts_imported"] += 1
