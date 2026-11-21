@@ -528,6 +528,48 @@ function formatNewsDate(value) {
     timeZoneName: "short",
   }).format(new Date(value));
 }
+function newsSummary(item) {
+  const summary = item.summary?.trim();
+  return summary && summary.toLowerCase() !== item.title.trim().toLowerCase() ? summary : null;
+}
+
+function newsReaderControl(item) {
+  const sourceUrl = safeArticleLink(item);
+  const button = action("Read briefing", () => {
+    const dialog = interfaceNode("dialog", undefined, "news-reader");
+    const title = interfaceNode("h2", item.title);
+    title.id = "news-reader-heading";
+    dialog.setAttribute("aria-labelledby", title.id);
+    const closeReader = action("Close briefing", () => dialog.close());
+    closeReader.autofocus = true;
+    dialog.append(closeReader, title, interfaceNode("p",
+      (item.publisher || "Publisher not supplied") + " · " + formatNewsDate(item.published_at_utc), "val-note"));
+    const article = item.authorized_article;
+    if (article?.text && article.credit && Date.parse(article.display_until_utc) > Date.now()) {
+      dialog.append(interfaceNode("p", article.credit, "val-note"),
+        interfaceNode("div", article.text, "news-reader-copy"));
+    } else {
+      const summary = newsSummary(item);
+      dialog.append(interfaceNode("p", summary ? "Provider summary" : "Summary unavailable", "val-note"));
+      if (summary) dialog.append(interfaceNode("p", summary));
+      if (item.tickers?.length) dialog.append(interfaceNode("p", "Tagged tickers: " + item.tickers.join(", "), "val-note"));
+    }
+    const source = interfaceNode("a", "Open publisher article ↗");
+    source.href = sourceUrl;
+    source.target = "_blank";
+    source.rel = "noopener noreferrer";
+    dialog.append(source);
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      button.focus();
+    }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+  button.setAttribute("aria-label", "Read briefing: " + item.title);
+  return button;
+}
+
 function newsStoryCard(story, index) {
   const { item, topic, watch } = story,
     card = interfaceNode(
@@ -590,8 +632,8 @@ function newsStoryCard(story, index) {
     ),
     interfaceNode("h3", item.title),
   );
-  if (item.summary && item.summary.trim().toLowerCase() !== item.title.trim().toLowerCase())
-    copy.append(interfaceNode("p", item.summary, "story-summary"));
+  const summary = newsSummary(item);
+  if (summary) copy.append(interfaceNode("p", summary, "story-summary"));
   link.append(media, copy);
   card.append(link);
   const metadata = interfaceNode("div", undefined, "story-meta");
@@ -614,7 +656,9 @@ function newsStoryCard(story, index) {
   if (item.tickers?.length > 4)
     tags.append(interfaceNode("span", "+" + (item.tickers.length - 4)));
   card.append(tags);
-  card.append(interfaceNode("small", item.provider || "News provider", "story-reason"));
+  const footer = interfaceNode("div", undefined, "story-reader-action");
+  footer.append(newsReaderControl(item), interfaceNode("small", item.provider || "News provider", "val-note"));
+  card.append(footer);
   return card;
 }
 function renderNewsroom() {

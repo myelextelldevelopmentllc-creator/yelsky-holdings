@@ -1,0 +1,218 @@
+// Decision support uses dated published observations and explicit analyst inputs.
+let lastBrainDecision = null;
+function daysSince(date, asOf) {
+  const current = Date.parse(asOf + "T00:00:00Z");
+  const observed = Date.parse(date + "T00:00:00Z");
+  return Number.isFinite(current) && Number.isFinite(observed)
+    ? Math.round((current - observed) / 86400000) : Infinity;
+}
+function brainNewsTopic(item) {
+  const text = [item.title, item.summary, item.authorized_article?.text?.slice(0, 2000)].filter(Boolean).join(" ");
+  if (/\b(acquisition|merger|buyout|debt financing|share offering|buyback)\b/i.test(text)) return "Capital allocation";
+  if (/\b(earnings|guidance|profit forecast|quarterly results)\b/i.test(text)) return "Earnings and guidance";
+  if (/\b(lawsuit|litigation|regulator|FDA|court ruling)\b/i.test(text)) return "Regulatory or legal";
+  return "Company update";
+}
+function brainNewsQuestion(item) {
+  const topic = brainNewsTopic(item);
+  if (topic === "Capital allocation") return "Check transaction terms, financing, dilution, debt and expected cash-flow effect in a primary filing.";
+  if (topic === "Earnings and guidance") return "Compare the reported period with prior expectations, cash conversion and any revised guidance.";
+  if (topic === "Regulatory or legal") return "Verify the primary order or filing and quantify possible costs, timing and downside scenarios.";
+  return "Find the issuer filing or release and assess whether this changes the thesis or valuation inputs.";
+}
+function relevantBrainNews(row, snapshot, since) {
+  if (!row) return [];
+  return (snapshot.news?.items || [])
+    .filter(item => (item.tickers || []).includes(row.ticker) && safeArticleLink(item) &&
+      Number.isFinite(Date.parse(item.published_at_utc)) &&
+      item.published_at_utc.slice(0, 10) <= snapshot.as_of &&
+      (!since || item.published_at_utc > since))
+    .sort((a, b) => b.published_at_utc.localeCompare(a.published_at_utc))
+    .slice(0, 8);
+}
+function completedBrainOutcomes(notes) {
+  return notes.filter(note => note.outcome?.status === "observed" &&
+    note.outcome.verified === true &&
+    Number.isFinite(note.outcome.base_error_pct) &&
+    note.evaluation?.state === "LONG_CANDIDATE");
+}
+function learnedBrainMargin(notes, requested) {
+  const completed = completedBrainOutcomes(notes)
+    .filter(note => Number.isFinite(note.evaluation?.margin) && Number.isFinite(note.outcome?.change_pct))
+    .sort((a, b) => a.created_at_utc.localeCompare(b.created_at_utc));
+  const pending = { value: requested, count: completed.length, adjustment: 0, validated: false };
+  if (completed.length < 10) return pending;
+  const split = Math.floor(completed.length / 2);
+  const training = completed.slice(0, split);
+  const holdout = completed.slice(split);
+  const errors = training.map(note => Math.abs(note.outcome.base_error_pct)).sort((a, b) => a - b);
+  const medianError = errors[Math.floor(errors.length / 2)];
+  const adjustment = medianError >= 30 ? .1 : medianError >= 15 ? .05 : 0;
+  if (!adjustment) return pending;
+  const candidate = Math.max(requested, Math.min(.5, requested + adjustment));
+  const losers = cutoff => holdout.filter(note => note.evaluation.margin >= cutoff && note.outcome.change_pct <= 0).length;
+  const winners = cutoff => holdout.filter(note => note.evaluation.margin >= cutoff && note.outcome.change_pct > 0).length;
+  if (losers(candidate) >= losers(requested) || winners(candidate) === 0) return pending;
+  return { value: candidate, count: completed.length, adjustment: candidate - requested,
+    validated: true, holdout_count: holdout.length };
+}
+function brainOutcome(note, row, snapshot) {
+  const close = row?.market_price;
+  const baseline = note.evaluation?.facts?.find(fact => fact.label === "Dated close");
+  if (!note.review_date || !baseline?.date || !Number.isFinite(close?.close) || close.close <= 0 ||
+      close.as_of < note.review_date || close.as_of <= baseline.date ||
+      close.adjustment_policy !== baseline.adjustment_policy)
+    return { status: "pending" };
+  const base = note.evaluation?.assumptions?.base;
+  if (!Number.isFinite(base) || base <= 0) return { status: "pending" };
+  return { status: "observed", date: close.as_of, close: close.close,
+    source: close.source, adjustment_policy: close.adjustment_policy,
+    base_error_pct: 100 * (close.close - base) / base,
+    change_pct: 100 * (close.close - baseline.value) / baseline.value,
+    snapshot_id: snapshot.snapshot_id };
+}
+
+function evaluateBrainEvidence(row, snapshot, inputs) {
+  const gaps = [];
+  if (!row) gaps.push("Select a company in Research terminal.");
+  if (!Number.isFinite(daysSince(snapshot.as_of, inputs.today)) ||
+      daysSince(snapshot.as_of, inputs.today) > 5 || daysSince(snapshot.as_of, inputs.today) < 0)
+    gaps.push("The published research cutoff needs a current refresh.");
+  if (!row) return { state: "INSUFFICIENT_EVIDENCE", gaps, facts: [], citations: [] };
+  const price = row.market_price;
+  if (!Number.isFinite(price?.close) || price.close <= 0 ||
+      daysSince(price.as_of, inputs.today) > 5 || daysSince(price.as_of, inputs.today) < 0)
+    gaps.push("A recent dated daily close is required.");
+  if (!row.period_end || daysSince(row.period_end, snapshot.as_of) > 550 ||
+      daysSince(row.period_end, snapshot.as_of) < 0)
+    gaps.push("The selected annual SEC period needs review.");
+  if (row.quarterly_filing?.status !== "available" ||
+      daysSince(row.quarterly_filing.period_end, snapshot.as_of) > 200)
+    gaps.push("A recent eligible 10-Q must be reviewed for intervening changes.");
+  if (row.trailing?.status !== "available")
+    gaps.push("Matching current and prior interim cash-flow periods are unavailable.");
+  if (row.model?.model_type !== "operating_dcf")
+    gaps.push("Review a suitable company-specific valuation model.");
+  if (!Number.isFinite(row.metrics?.revenue) || !Number.isFinite(row.metrics?.operating_income) ||
+      !Number.isFinite(row.metrics?.free_cash_flow))
+    gaps.push("Annual revenue, operating income and free cash flow are required.");
+  if (!Number.isFinite(inputs.base) || inputs.base <= 0 ||
+      !Number.isFinite(inputs.bear) || inputs.bear < 0 || inputs.bear > inputs.base)
+    gaps.push("Enter valid base and bear values per share with bear no higher than base.");
+  if (!Number.isFinite(inputs.minimumMargin) || inputs.minimumMargin < 0 || inputs.minimumMargin > 1)
+    gaps.push("Set a minimum margin between 0% and 100%.");
+  if (!inputs.balanceVerified) gaps.push("Review current debt, cash and diluted valuation shares.");
+  if (!inputs.riskVerified) gaps.push("Review downside, liquidity and the opposing thesis.");
+  if (!inputs.thesis) gaps.push("Write a thesis and counter thesis.");
+  if (!inputs.citations.length) gaps.push("Cite a relevant research passage.");
+  if (!inputs.newsReviewed) gaps.push("Review dated ticker news and original publisher sources.");
+  if (inputs.news.some(item => item.published_at_utc > (inputs.lastReviewUtc || "")) &&
+      !inputs.newsReviewed) gaps.push("New ticker headlines require review.");
+  const facts = [
+    { label: "Financial cutoff", value: snapshot.as_of },
+    { label: "Annual SEC source accessions", value: [...new Set(Object.values(row.evidence || {}).map(item => item.accession).filter(Boolean))].join(", ") || null },
+    { label: "Latest 10-Q accession", value: row.quarterly_filing?.accession || null },
+    { label: "Annual period", value: row.period_end || null },
+    { label: "10-Q period", value: row.quarterly_filing?.period_end || null },
+    { label: "Dated close", value: price?.close ?? null, date: price?.as_of || null,
+      source: price?.source || null, adjustment_policy: price?.adjustment_policy || null },
+    { label: "Annual free cash flow", value: row.metrics?.free_cash_flow ?? null },
+    { label: "Trailing free cash flow", value: row.trailing?.status === "available" ? row.trailing.free_cash_flow : null,
+      date: row.trailing?.period_end || null },
+  ];
+  const priceValue = price?.close;
+  const margin = Number.isFinite(priceValue) && priceValue > 0 && Number.isFinite(inputs.base)
+    ? 1 - priceValue / inputs.base : null;
+  const bearLoss = Number.isFinite(priceValue) && priceValue > 0 && Number.isFinite(inputs.bear)
+    ? inputs.bear / priceValue - 1 : null;
+  let state = "INSUFFICIENT_EVIDENCE";
+  if (!gaps.length) {
+    if (inputs.base <= priceValue) state = "NO_TRADE";
+    else if (row.trailing.free_cash_flow <= 0 || row.metrics.free_cash_flow <= 0)
+      state = "WATCHLIST";
+    else if (margin >= inputs.minimumMargin) state = "LONG_CANDIDATE";
+    else state = "WATCHLIST";
+  }
+  return { state, gaps, facts, margin, bearLoss, citations: inputs.citations,
+    assumptions: { base: inputs.base, bear: inputs.bear, minimum_margin: inputs.minimumMargin,
+      balance_reviewed: inputs.balanceVerified, risk_reviewed: inputs.riskVerified,
+      news_reviewed_at: inputs.newsReviewed ? new Date().toISOString() : null },
+    news: inputs.news.map(item => ({ title: item.title, publisher: item.publisher,
+      research_topic: brainNewsTopic(item), review_question: brainNewsQuestion(item),
+      published_at_utc: item.published_at_utc, url: safeArticleLink(item),
+      summary: item.summary || null })),
+    ticker: row.ticker, snapshot_id: snapshot.snapshot_id, evaluated_at_utc: new Date().toISOString() };
+}
+function renderBrainDecision(result) {
+  const host = $("brain-evaluation-result");
+  host.replaceChildren();
+  host.append(tn("h4", result.state.replaceAll("_", " ")));
+  if (result.margin !== null && Number.isFinite(result.margin))
+    host.append(tn("p", "Base margin at dated close: " + (result.margin * 100).toFixed(1) + "%"));
+  if (result.bearLoss !== null && Number.isFinite(result.bearLoss))
+    host.append(tn("p", "Bear scenario change from dated close: " + (result.bearLoss * 100).toFixed(1) + "%"));
+  const facts = tn("details");
+  facts.append(tn("summary", "Dated facts and sources"));
+  for (const fact of result.facts) facts.append(tn("p", fact.label + ": " +
+    (fact.value ?? "Unavailable") + (fact.date ? " · " + fact.date : "") +
+    (fact.source ? " · " + fact.source : ""), "val-note"));
+  host.append(facts);
+  if (result.gaps.length) {
+    host.append(tn("h5", "Evidence required"));
+    const list = tn("ul");
+    for (const gap of result.gaps) list.append(tn("li", gap));
+    host.append(list);
+  }
+  if (result.news?.length) {
+    const news = tn("details");
+    news.append(tn("summary", "Dated company news reviewed · " + result.news.length));
+    for (const item of result.news) {
+      const article = tn("article", undefined, "brain-news-item");
+      article.append(tn("strong", item.title), tn("p", item.summary || "Provider summary unavailable", "val-note"),
+        tn("small", item.publisher + " · " + item.published_at_utc, "val-note"));
+      const link = tn("a", "Publisher source ↗");
+      link.href = item.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      article.append(link);
+      news.append(article);
+    }
+    host.append(news);
+  }
+  if (result.citations.length) {
+    const citations = tn("details");
+    citations.append(tn("summary", "Research citations"));
+    for (const source of result.citations) citations.append(tn("p", source, "val-note"));
+    host.append(citations);
+  }
+  host.append(tn("p", "Research classification for human review. Confirm source pages and current prices before acting.", "val-note"));
+}
+function brainEvaluationInputs() {
+  const row = terminalState.selected;
+  const requested = $("brain-margin").value.trim() ? Number($("brain-margin").value) / 100 : NaN;
+  const learned = learnedBrainMargin(readBrainNotes(), requested);
+  const citations = brainPassages.filter(p => brainCitations.has(p.chunk_id)).map(brainCitation);
+  return {
+    today: new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York" }).format(new Date()),
+    base: $("brain-base-value").value.trim() ? Number($("brain-base-value").value) : NaN,
+    bear: $("brain-bear-value").value.trim() ? Number($("brain-bear-value").value) : NaN,
+    minimumMargin: learned.value,
+    balanceVerified: $("brain-balance-verified").checked,
+    riskVerified: $("brain-risk-verified").checked,
+    thesis: $("brain-thesis").value.trim(), citations,
+    newsReviewed: $("brain-news-reviewed").checked,
+    news: relevantBrainNews(row, report),
+    lastReviewUtc: null,
+  };
+}
+$("brain-evaluate").onclick = () => {
+  const result = evaluateBrainEvidence(terminalState.selected, report, brainEvaluationInputs());
+  lastBrainDecision = result;
+  renderBrainDecision(result);
+  $("brain-decision").value = result.state;
+  renderBrainLearning();
+};
+
+for (const id of ["brain-base-value", "brain-bear-value", "brain-margin", "brain-balance-verified", "brain-risk-verified", "brain-news-reviewed", "brain-thesis"]) {
+  $(id).addEventListener("input", () => { lastBrainDecision = null; });
+}

@@ -136,6 +136,7 @@ function terminalSelect(row) {
   renderTerminalSnapshot();
   renderTerminalFiling();
   renderTerminalCheck();
+  renderBrainCompany();
 }
 function terminalTab(name) {
   terminalState.tab = name;
@@ -149,6 +150,7 @@ function terminalTab(name) {
     );
   if (name === "compare") renderTerminalCompare();
   if (name === "filing") renderTerminalFiling();
+  if (name === "brain") renderBrainCompany();
   if (name === "ideas") renderTerminalIdeas();
   if (name === "portfolio") renderTerminalPortfolio();
   if (name === "alerts") renderTerminalAlerts();
@@ -364,7 +366,7 @@ function renderTerminalSnapshot() {
       a.rel = "noopener noreferrer";
     }
     section.append(
-      a,
+      safeArticleLink(n) ? newsReaderControl(n) : a,
       tn(
         "p",
         (n.published_at_utc || "") + " · " + (n.publisher || ""),
@@ -939,6 +941,29 @@ function renderTerminalPortfolio() {
         "val-note",
       ),
     );
+    if (Number.isFinite(book.equity) && book.equity > 0) {
+      const priced = book.positions.filter(position => Number.isFinite(position.value) && position.value > 0);
+      const holdingsValue = priced.reduce((sum, position) => sum + position.value, 0);
+      const groups = new Map();
+      for (const position of priced) {
+        const issuer = report.rows.find(row => securityKey(row) === position.key);
+        const sector = issuer?.sic?.slice(0, 2) || "Unknown";
+        groups.set(sector, (groups.get(sector) || 0) + position.value);
+      }
+      const largest = priced.reduce((best, position) => position.value > (best?.value || 0) ? position : best, null);
+      const section = tn("section", undefined, "health-section");
+      section.append(tn("h3", "Portfolio concentration"),
+        tn("p", "Positions marked " + money(holdingsValue) +
+          " · largest issuer " + (largest?.key || "unavailable") +
+          " · " + (largest ? (largest.value / book.equity * 100).toFixed(1) : "—") + "% of marked equity", "val-note"),
+        terminalTable(["SIC group", "Marked value ($)", "Share of marked equity"],
+          [...groups].sort((a, b) => b[1] - a[1]).map(([sector, value]) =>
+            [sector, value, (value / book.equity * 100).toFixed(1) + "%"])));
+      if (largest && largest.value / book.equity > .25)
+        section.append(tn("p", "The largest issuer exceeds 25% of marked equity. Review your own concentration limit.", "val-alert"));
+      section.append(tn("p", "Uses dated published closes and current SIC labels. Correlations, beta, liquidity, currency exposure and drawdown need verified history and position data.", "val-note"));
+      host.append(section);
+    }
     host.append(
       terminalTable(
         [

@@ -1,6 +1,6 @@
 // Deliberate upload/download. Private research is never embedded in public assets.
 function privateRecordKey(key) {
-  return /^yelsky\.(watchlist\.v1|scans\.v1|note\..+|review\..+|model\..+)$/.test(
+  return /^yelsky\.(watchlist\.v1|scans\.v1|note\..+|review\..+|model\..+|brain\.notes\..+|terminal\.ledger)$/.test(
     key,
   );
 }
@@ -28,7 +28,7 @@ function initPrivateSync() {
   const panel = interfaceNode("section", undefined, "health-section"),
     status = interfaceNode(
       "p",
-      "Notes, watchlists, presets and model drafts remain in this browser until you explicitly sync.",
+      "Notes, Brain decisions, the paper ledger, watchlists, presets and model drafts remain in this browser until you explicitly sync.",
       "val-note",
     );
   panel.append(interfaceNode("h2", "Private research storage"));

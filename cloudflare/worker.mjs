@@ -1,3 +1,4 @@
+import { draftResearch } from "./ai-research.mjs";
 import { privateTranscript } from "./fmp-transcript.mjs";
 // Public research assets; authenticated, owner-scoped private record API.
 const keyCache = new Map();
@@ -151,6 +152,8 @@ export async function handle(request, env) {
     if (!request.headers.get("content-type")?.startsWith("application/json"))
       return reply({ error: "JSON required" }, 415);
   }
+  if (url.pathname === "/api/ai/research" && request.method === "POST")
+    return draftResearch(request, env);
   if (url.pathname === "/api/records" && request.method === "GET") {
     const after = url.searchParams.get("after") || "";
     if (after.length > 220) return reply({ error: "Invalid cursor" }, 400);
