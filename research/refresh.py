@@ -71,7 +71,8 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
     client = SECClient(contact, cache)
     ticker_map, metadata = client.get_json(TICKERS_URL, max_age_seconds=0, offline=offline)
     if not nasdaq_file:
-        nasdaq_file, other_file = download_directories(cache / "listings", contact)
+        nasdaq_file, other_file = download_directories(
+            cache / "listings", contact, max_age_days=max_directory_age_days)
     with closing(connect(data_root / "research.sqlite3")) as db, db:
         import_tickers(db, ticker_map, metadata)
         universe = build_universe(db, nasdaq_file, other_file, data_root / "exports" / "universe.csv")

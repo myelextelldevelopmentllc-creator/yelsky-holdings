@@ -6,9 +6,10 @@ import hashlib
 import io
 import os
 import re
+import sys
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -52,25 +53,69 @@ def _download_directory(kind: str, url: str, contact: str, *, opener=urlopen,
     raise AssertionError("unreachable")
 
 
+def _recent_cached_directory(directory: Path, kind: str, max_age_days: int) -> tuple[Path, str] | None:
+    now = datetime.now(timezone.utc)
+    candidates = []
+    for path in Path(directory).glob(f"{kind}-*.txt"):
+        try:
+            raw = path.read_bytes()
+            if path.name != f"{kind}-{hashlib.sha256(raw).hexdigest()[:16]}.txt":
+                continue
+            _, _, stamp = read_directory(path, kind)
+            file_time = datetime.fromisoformat(stamp).astimezone(timezone.utc)
+            age = now - file_time
+            if timedelta(hours=-1) <= age <= timedelta(days=max_age_days):
+                candidates.append((file_time, path, age))
+        except (OSError, ValueError, TypeError):
+            continue
+    if not candidates:
+        return None
+    _, path, age = max(candidates, key=lambda item: (item[0], item[1].stat().st_mtime))
+    return path, f"{age.total_seconds() / 86400:.1f} days"
+
+
 def download_directories(directory: Path, contact: str, *, opener=urlopen,
-                         sleep=time.sleep, retries: int = 3) -> tuple[Path, Path]:
+                         sleep=time.sleep, retries: int = 3,
+                         max_age_days: int = 7) -> tuple[Path, Path]:
     if not contact or "@" not in contact or "example." in contact.lower():
         raise ValueError("Set SEC_CONTACT to a real contact before downloading listing files")
+    if max_age_days < 0:
+        raise ValueError("Maximum exchange-directory age cannot be negative")
     directory.mkdir(parents=True, exist_ok=True)
     paths = []
     for kind, url in DIRECTORIES.items():
-        raw = _download_directory(kind, url, contact, opener=opener,
-                                  sleep=sleep, retries=retries)
-        if len(raw) > 20_000_000:
-            raise ValueError(f"{kind} directory exceeded 20 MB")
-        # Reject a sign-in, error or marketing page before writing to disk.
-        if b"Security Name" not in raw[:1000] or b"|" not in raw[:1000]:
-            raise ValueError(f"Unexpected {kind} directory response")
-        path = directory / f"{kind}-{hashlib.sha256(raw).hexdigest()[:16]}.txt"
-        if not path.exists():
-            tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(raw)
-            os.replace(tmp, path)
+        try:
+            raw = _download_directory(kind, url, contact, opener=opener,
+                                      sleep=sleep, retries=retries)
+            if len(raw) > 20_000_000:
+                raise ValueError(f"{kind} directory exceeded 20 MB")
+            # Reject a sign-in, error or marketing page before writing to disk.
+            if b"Security Name" not in raw[:1000] or b"|" not in raw[:1000]:
+                raise ValueError(f"Unexpected {kind} directory response")
+            digest = hashlib.sha256(raw).hexdigest()[:16]
+            path = directory / f"{kind}-{digest}.txt"
+            if not path.exists():
+                temporary = directory / f"{kind}.download.tmp"
+                temporary.write_bytes(raw)
+                try:
+                    read_directory(temporary, kind)
+                    os.replace(temporary, path)
+                finally:
+                    temporary.unlink(missing_ok=True)
+            else:
+                read_directory(path, kind)
+            for old_path in directory.glob(f"{kind}-*.txt"):
+                if old_path != path:
+                    old_path.unlink(missing_ok=True)
+        except (OSError, RuntimeError, ValueError) as error:
+            cached = _recent_cached_directory(directory, kind, max_age_days)
+            if cached is None:
+                raise RuntimeError(
+                    f"{kind} directory unavailable and no valid cache within {max_age_days} days: {error}"
+                ) from error
+            path, age = cached
+            print(f"Using cached {kind} exchange directory ({age} old) after refresh failure: {error}",
+                  file=sys.stderr, flush=True)
         paths.append(path)
         time.sleep(0.2)
     return paths[0], paths[1]

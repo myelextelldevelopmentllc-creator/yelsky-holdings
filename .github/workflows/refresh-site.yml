@@ -178,12 +178,25 @@ jobs:
                   if bad:
                       raise SystemExit(f'{name}: damaged archive member {bad}')
           PYZIP
+      - name: Restore recent exchange directory snapshots
+        uses: actions/cache/restore@v4
+        with:
+          path: data/raw/sec/listings
+          key: exchange-directories-v1-${{ steps.market-cache-date.outputs.day }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            exchange-directories-v1-
       - name: Rebuild and validate site
         run: |
           python3 -m research.refresh \
             --submissions-zip data/raw/sec/submissions.zip \
             --facts-zip data/raw/sec/companyfacts.zip \
             --min-candidates 1000 --min-facts-coverage 0.5
+      - name: Preserve validated exchange directory snapshots
+        if: hashFiles('data/raw/sec/listings/*.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: data/raw/sec/listings
+          key: exchange-directories-v1-${{ steps.market-cache-date.outputs.day }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Save reviewable snapshot
         uses: actions/upload-artifact@v4
         with:
