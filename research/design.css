@@ -117,6 +117,11 @@ select:focus {
   position: sticky;
   top: 0;
   height: 100vh;
+  max-height: 100dvh;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 .identity {
   display: flex;
@@ -1472,6 +1477,8 @@ h1 {
   .sidebar {
     position: static;
     height: auto;
+    max-height: none;
+    overflow: visible;
     display: block;
     padding: 14px 20px 0;
   }

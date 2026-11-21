@@ -69,6 +69,12 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.goto(base_url+'/index.html')
  page.wait_for_function('window.yelskyReportReady===true')
  assert page.locator('#view-desk').is_visible()
+ page.set_viewport_size({'width':1512,'height':520})
+ sidebar=page.locator('.sidebar')
+ assert sidebar.evaluate('(el)=>el.scrollHeight>el.clientHeight')
+ sidebar.evaluate('(el)=>el.scrollTop=el.scrollHeight')
+ assert sidebar.evaluate('(el)=>el.scrollTop>0')
+ page.set_viewport_size({'width':1512,'height':1200})
  assert page.locator('#rows tr').count()==0
  assert '$501.23' in page.locator('#desk-benchmarks').inner_text()
  screenshot(page,'Dashboard-Desk-Overview.png')
