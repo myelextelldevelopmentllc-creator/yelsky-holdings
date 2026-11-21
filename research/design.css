@@ -3148,3 +3148,36 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 .brain-import-label { max-width: 100%; }
 .brain-news-item { padding: 0.8rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .brain-news-item p { margin: 0.35rem 0; }
+
+.calendar-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: .65rem; margin-bottom: 1rem; }
+.calendar-toolbar label { min-width: 11rem; }
+.calendar-toolbar input { width: 100%; }
+.calendar-filters { margin-bottom: .8rem; }
+.calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .35rem; margin-top: 1rem; }
+.calendar-weekday { padding: .35rem; color: var(--muted); font-size: .78rem; font-weight: 700; text-align: center; }
+.calendar-day, .calendar-spacer { min-width: 0; min-height: 6.5rem; }
+.calendar-day { display: flex; flex-direction: column; gap: .25rem; padding: .5rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--surface); color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.calendar-day:hover, .calendar-day:focus-visible { border-color: var(--accent); outline-offset: 2px; }
+.calendar-day[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.calendar-day.is-today .calendar-date { color: var(--accent); }
+.calendar-date { font-size: 1rem; }
+.calendar-count, .calendar-more { color: var(--muted); font-size: .72rem; }
+.calendar-preview { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-left: 3px solid var(--accent); padding-left: .25rem; font-size: .72rem; }
+.calendar-preview-economic { border-color: #8b5cf6; }
+.calendar-preview-dividend { border-color: #d97706; }
+.calendar-preview-review { border-color: #0f766e; }
+.calendar-agenda { margin-top: 1.5rem; }
+.calendar-event { padding: .75rem 1rem; margin-top: .5rem; border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: .4rem; overflow-wrap: anywhere; }
+.calendar-event-economic { border-left-color: #8b5cf6; }
+.calendar-event-dividend { border-left-color: #d97706; }
+.calendar-event-review { border-left-color: #0f766e; }
+.calendar-event h3 { margin: .25rem 0; font-size: 1rem; }
+.calendar-event p { margin: .25rem 0; }
+@media (max-width: 700px) {
+  .calendar-grid { gap: .15rem; }
+  .calendar-day, .calendar-spacer { min-height: 3.5rem; }
+  .calendar-day { padding: .25rem; }
+  .calendar-preview, .calendar-more { display: none; }
+  .calendar-weekday { padding: .2rem; font-size: .65rem; }
+  .calendar-count { font-size: .62rem; }
+}

@@ -52,6 +52,7 @@ function displayStrategy(name) {
   return name.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 const viewNames = {
+  brain: "Investment Brain",
   calendar: "Financial calendar",
   guide: "AI & user guide",
   desk: "Desk overview",
@@ -62,6 +63,7 @@ const viewNames = {
   terminal: "Research terminal",
   methodology: "Methodology",
   data: "Data & coverage",
+  storage: "Private research storage",
 };
 function normalizeView(hash) {
   const name = hash.replace(/^#\/?/, "");
@@ -75,7 +77,8 @@ function normalizeView(hash) {
 }
 function navigateWorkspace(view, changeHistory = true) {
   view = normalizeView(view);
-  const section = view === "watchlist" ? "universe" : view;
+  const section = view === "watchlist" ? "universe" :
+    view === "brain" ? "terminal" : view === "storage" ? "data" : view;
   for (const panel of document.querySelectorAll("[data-workspace]"))
     panel.hidden = panel.dataset.workspace !== section;
   for (const link of document.querySelectorAll("[data-route]")) {
@@ -108,10 +111,13 @@ function navigateWorkspace(view, changeHistory = true) {
     page = 0;
     render();
   }
-  if (view === "data") renderDataHealth();
+  if (section === "data") renderDataHealth();
+  if (view === "brain") terminalTab("brain");
   if (changeHistory && location.hash !== "#" + view)
     history.pushState(null, "", location.href.split("#")[0] + "#" + view);
   window.scrollTo({ top: 0, behavior: "auto" });
+  if (view === "storage") requestAnimationFrame(() =>
+    $("private-storage").scrollIntoView({ behavior: "auto", block: "start" }));
 }
 function updateEmptyState() {
   const title = $("empty").querySelector("strong"),
@@ -137,6 +143,9 @@ function interfaceNode(tag, text, className) {
 function renderDataHealth() {
   const host = $("data-health");
   host.replaceChildren();
+  host.append(interfaceNode("p", "Application build: " +
+    (report.build_commit ? report.build_commit.slice(0, 7) : "local or unavailable") +
+    " · financial cutoff: " + report.as_of + ". Compare this build with the latest merged commit before assuming a feature is deployed.", "val-note"));
   host.append(interfaceNode('p','Extended FMP research: '+(report.extended_research?.status||'unconfigured')+' · loaded symbols: '+(report.extended_research?.symbols?.join(', ')||'none')+'. Full-universe screening coverage is independent of this selected-company research sample.','val-note'));
   const priceRefresh = report.price_refresh || {};
   if (priceRefresh.status && priceRefresh.status !== 'not_recorded')
@@ -699,12 +708,31 @@ function appendCompanyPriceHistory(host, row) {
   refresh();
 }
 
+let calendarSelectedDate = null;
+function calendarToday() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York", year: "numeric",
+    month: "2-digit", day: "2-digit" }).format(new Date());
+}
+function moveCalendarMonth(amount) {
+  const month = $("calendar-month").value || calendarToday().slice(0, 7);
+  const date = new Date(month + "-01T12:00:00Z");
+  date.setUTCMonth(date.getUTCMonth() + amount);
+  $("calendar-month").value = date.toISOString().slice(0, 7);
+  calendarSelectedDate = null;
+  renderFinancialCalendar();
+}
 function renderFinancialCalendar() {
-  const host = $("calendar-events");
+  const host = $("calendar-events"), agenda = $("calendar-day-events");
   host.replaceChildren();
+  agenda.replaceChildren();
+  const today = calendarToday();
+  const monthInput = $("calendar-month");
+  if (!monthInput.value) monthInput.value = today.slice(0, 7);
+  const month = monthInput.value;
+  if (!/^\d{4}-\d{2}$/.test(month)) return;
   const feed = report.extended_research?.calendar || { status: "unconfigured", rows: [] };
   const events = (feed.rows || []).map(item => ({
-    date: item.date, ticker: item.symbol, title: "Earnings · provider scheduled date",
+    date: item.date, ticker: item.symbol, kind: "earnings", title: "Earnings · provider scheduled date",
     source: "FMP", details: "EPS estimate " + showValue(valueCell(item.values?.epsEstimated, "price")) +
       " · EPS actual " + showValue(valueCell(item.values?.epsActual, "price")),
   }));
@@ -717,48 +745,94 @@ function renderFinancialCalendar() {
       if (!Array.isArray(notes)) continue;
       for (const note of notes) {
         if (note?.review_date) events.push({ date: note.review_date, ticker: note.ticker || "General",
-          title: "Research review", source: "Browser decision journal", details: note.missing || "Review the saved thesis" });
+          kind: "review", title: "Research review", source: "Browser decision journal",
+          details: note.missing || "Review the saved thesis" });
       }
     }
   } catch {}
   const additional = report.extended_research?.additional_calendars || {};
   for (const item of additional["economic-calendar"]?.rows || []) {
-    events.push({ date: item.date, ticker: item.country || "Global", title: item.event,
+    events.push({ date: item.date, ticker: item.country || "Global", kind: "economic", title: item.event,
       source: "FMP economic calendar", details: "Previous " + (item.previous ?? "Unavailable") +
         " · estimate " + (item.estimate ?? "Unavailable") + " · actual " + (item.actual ?? "Unavailable") +
         " · source event units" });
   }
   for (const item of additional["dividends-calendar"]?.rows || []) {
-    events.push({ date: item.date, ticker: item.symbol, title: "Ex-dividend date",
+    events.push({ date: item.date, ticker: item.symbol, kind: "dividend", title: "Ex-dividend date",
       source: "FMP dividend calendar", details: "Dividend per share " + (item.dividend ?? "Unavailable") +
         " · currency " + (item.currency || "not supplied") + " · payment date " + (item.paymentDate || "unavailable") });
   }
   const query = $("calendar-query").value.trim().toLowerCase();
   const from = $("calendar-from").value, through = $("calendar-through").value;
+  const kind = $("calendar-kind").value;
   const watchedTickers = new Set(report.rows.filter(isWatched).map(row => row.ticker));
   const visible = events.filter(event => /^\d{4}-\d{2}-\d{2}$/.test(event.date || "") &&
-    (!from || event.date >= from) && (!through || event.date <= through) &&
+    event.date.slice(0, 7) === month && (!from || event.date >= from) && (!through || event.date <= through) &&
+    (kind === "all" || event.kind === kind) &&
     (!$("calendar-watchlist").checked || watchedTickers.has(event.ticker)) &&
-    (event.ticker + " " + event.title).toLowerCase().includes(query))
+    (event.ticker + " " + event.title + " " + event.details).toLowerCase().includes(query))
     .sort((a, b) => a.date.localeCompare(b.date) || a.ticker.localeCompare(b.ticker));
-  $("calendar-status").textContent = "FMP coverage " + feed.status + " · snapshot " + report.as_of +
-    " · " + visible.length + " events" + (feed.retrieved_at_utc ? " · retrieved " + feed.retrieved_at_utc : "");
-  $("calendar-status").textContent += " · economic " + (additional["economic-calendar"]?.status || "unconfigured") +
-    " · dividends " + (additional["dividends-calendar"]?.status || "unconfigured");
+  $("calendar-status").textContent = "FMP earnings " + feed.status + " · snapshot " + report.as_of +
+    " · " + visible.length + " events in " + month + " · economic " +
+    (additional["economic-calendar"]?.status || "unconfigured") + " · dividends " +
+    (additional["dividends-calendar"]?.status || "unconfigured");
   if (from && through && from > through) {
     $("calendar-status").textContent = "Choose a Through date on or after From.";
     return;
   }
-  if (!visible.length) host.append(interfaceNode("p", "No events available for these filters."));
-  for (const event of visible.slice(0, 200)) {
-    const card = interfaceNode("article", undefined, "brain-result");
-    card.append(interfaceNode("h3", event.date + " · " + event.ticker + " · " + event.title),
-      interfaceNode("p", event.details, "val-note"), interfaceNode("small", event.source));
-    const row = report.rows.find(row => row.ticker === event.ticker);
-    if (row) card.append(action("Open " + row.ticker, () => { navigateWorkspace("terminal"); terminalSelect(row); terminalTab("snapshot"); }));
-    host.append(card);
+  const first = new Date(month + "-01T12:00:00Z");
+  const days = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  const byDate = new Map();
+  for (const event of visible) {
+    if (!byDate.has(event.date)) byDate.set(event.date, []);
+    byDate.get(event.date).push(event);
   }
-  if (visible.length > 200) host.append(interfaceNode("p", "Showing the first 200 events. Narrow the date range to see more."));
+  if (!calendarSelectedDate?.startsWith(month)) {
+    calendarSelectedDate = month === today.slice(0, 7) ? today :
+      ([...byDate.keys()][0] || month + "-01");
+  }
+  for (const label of ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
+    host.append(interfaceNode("div", label, "calendar-weekday"));
+  for (let empty = 0; empty < first.getUTCDay(); empty++) {
+    const spacer = interfaceNode("div", undefined, "calendar-spacer");
+    spacer.setAttribute("aria-hidden", "true");
+    host.append(spacer);
+  }
+  for (let day = 1; day <= days; day++) {
+    const date = month + "-" + String(day).padStart(2, "0");
+    const items = byDate.get(date) || [];
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "calendar-day" + (date === today ? " is-today" : "");
+    button.setAttribute("aria-label", date + ", " + items.length +
+      (items.length === 1 ? " event" : " events"));
+    button.setAttribute("aria-pressed", String(date === calendarSelectedDate));
+    button.append(interfaceNode("strong", String(day), "calendar-date"));
+    if (items.length) button.append(interfaceNode("span", items.length + (items.length === 1 ? " event" : " events"), "calendar-count"));
+    for (const item of items.slice(0, 2))
+      button.append(interfaceNode("span", item.ticker + " · " + item.title, "calendar-preview calendar-preview-" + item.kind));
+    if (items.length > 2) button.append(interfaceNode("span", "+" + (items.length - 2) + " more", "calendar-more"));
+    button.onclick = () => { calendarSelectedDate = date; renderFinancialCalendar(); };
+    host.append(button);
+  }
+  $("calendar-agenda-title").textContent = "Events · " + calendarSelectedDate;
+  const selected = byDate.get(calendarSelectedDate) || [];
+  if (!selected.length) agenda.append(interfaceNode("p", "No events on this day for these filters.", "val-note"));
+  for (const event of selected) {
+    const card = interfaceNode("article", undefined, "calendar-event calendar-event-" + event.kind);
+    card.append(interfaceNode("small", event.kind.toUpperCase() + " · " + event.source),
+      interfaceNode("h3", event.ticker + " · " + event.title),
+      interfaceNode("p", event.details, "val-note"));
+    const row = report.rows.find(row => row.ticker === event.ticker);
+    if (row) card.append(action("Open " + row.ticker, () => {
+      navigateWorkspace("terminal"); terminalSelect(row); terminalTab("snapshot");
+    }));
+    agenda.append(card);
+  }
 }
-for (const id of ["calendar-query", "calendar-from", "calendar-through", "calendar-watchlist"])
+$("calendar-prev").onclick = () => moveCalendarMonth(-1);
+$("calendar-next").onclick = () => moveCalendarMonth(1);
+$("calendar-today").onclick = () => { $("calendar-month").value = calendarToday().slice(0, 7); calendarSelectedDate = null; renderFinancialCalendar(); };
+
+for (const id of ["calendar-month", "calendar-query", "calendar-kind", "calendar-from", "calendar-through", "calendar-watchlist"])
   $(id).addEventListener("input", renderFinancialCalendar);

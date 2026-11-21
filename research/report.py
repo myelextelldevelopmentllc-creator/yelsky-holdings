@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import uuid
 from datetime import date
 from pathlib import Path
@@ -234,7 +235,10 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     news = attach_authorized_articles(news, news_dir / "authorized-articles.json")
     benchmark_prices = {ticker: daily_prices["prices"].get(ticker) for ticker in ("SPY", "QQQ", "DIA", "IWM")} if daily_prices else {}
     from .massive import read_price_status
-    data = {"price_refresh": read_price_status(news_dir / "massive-status.json", as_of), "extended_research": {"status":fmp_research.get("status"),"symbols":fmp_research.get("symbols",[]),"calendar":fmp_research.get("calendar",{}),"additional_calendars":fmp_research.get("additional_calendars",{}),"retrieved_at_utc":fmp_research.get("retrieved_at_utc")}, "macro": macro, "news": news, "benchmark_prices": benchmark_prices, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
+    build_commit = os.getenv("GITHUB_SHA", "")
+    if len(build_commit) != 40 or any(c not in "0123456789abcdef" for c in build_commit.lower()):
+        build_commit = None
+    data = {"build_commit": build_commit, "price_refresh": read_price_status(news_dir / "massive-status.json", as_of), "extended_research": {"status":fmp_research.get("status"),"symbols":fmp_research.get("symbols",[]),"calendar":fmp_research.get("calendar",{}),"additional_calendars":fmp_research.get("additional_calendars",{}),"retrieved_at_utc":fmp_research.get("retrieved_at_utc")}, "macro": macro, "news": news, "benchmark_prices": benchmark_prices, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
             "nasdaq_file_time": snapshot["nasdaq_file_time"],
             "other_file_time": snapshot["other_file_time"], "price_source": str(price_csv) if price_csv else None,
             "score_method": score_method, "run_ids": run_ids, "screen_configs": screen_configs,
@@ -292,6 +296,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     screened_counts = {name: sum(row["screens"].get(name, {}).get("score") is not None
                                  for row in results) for name in score_method}
     return {"html": str(output), "csv": str(csv_path), "as_of": as_of,
+            "build_commit": build_commit,
             "score_method": data["score_method"], "run_ids": run_ids,
             "screened_counts": screened_counts, "news_status": news.get("status"),
             "candidates": len(results), "quality_screened": sum(r["screens"]["quality"]["score"] is not None for r in results),

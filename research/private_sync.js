@@ -31,7 +31,9 @@ function initPrivateSync() {
       "Notes, Brain decisions, the paper ledger, watchlists, presets and model drafts remain in this browser until you explicitly sync.",
       "val-note",
     );
+  panel.id = "private-storage";
   panel.append(interfaceNode("h2", "Private research storage"));
+  panel.append(interfaceNode("p", "Optional account storage for your private notes, Brain decisions, watchlists, paper ledger and model drafts. Upload and download are manual; this does not store the imported Brain library or place trades.", "val-note"));
   const sign = interfaceNode(
     "a",
     "Sign in to private research ↗",

@@ -231,16 +231,25 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.set_viewport_size({'width':390,'height':844});screenshot(page,'Dashboard-Redesign-Mobile.png')
  overflow=page.evaluate('document.documentElement.scrollWidth>innerWidth');assert not overflow, 'Page-level horizontal overflow on mobile'
  page.locator('a[data-route=calendar]').first.click()
+ page.locator('#calendar-month').fill('2026-11')
  page.locator('#calendar-query').fill('BRAVO')
- assert '2026-11-20' in page.locator('#calendar-events').inner_text()
+ assert page.locator('.calendar-day[aria-label="2026-11-20, 1 event"]').count()==1
+ page.locator('.calendar-day[aria-label="2026-11-20, 1 event"]').click()
+ assert 'BRAVO' in page.locator('#calendar-day-events').inner_text()
+ screenshot(page,'Calendar-Mobile.png')
+ page.set_viewport_size({'width':1440,'height':900});screenshot(page,'Calendar-Desktop.png')
  page.locator('#calendar-from').fill('2026-11-21')
- assert 'No events' in page.locator('#calendar-events').inner_text()
+ assert 'No events' in page.locator('#calendar-day-events').inner_text()
  page.locator('#calendar-from').fill('')
+ page.locator('a[data-route=brain]').first.click()
+ assert page.get_by_role('heading',name='Investment Brain',exact=True).is_visible()
+ page.locator('a[data-route=storage]').first.click()
+ assert page.get_by_role('heading',name='Private research storage',exact=True).is_visible()
  page.locator('a[data-route=guide]').first.click()
  assert page.get_by_role('heading',name='Rules for AI-assisted research').is_visible()
  for width in (1440,390,320):
   page.set_viewport_size({'width':width,'height':844})
-  for route in ('desk','news','universe','watchlist','terminal','models','methodology','data','calendar','guide'):
+  for route in ('desk','news','universe','watchlist','terminal','brain','models','methodology','data','storage','calendar','guide'):
    page.locator(f'a[data-route={route}]').first.click()
    assert not page.evaluate('document.documentElement.scrollWidth>innerWidth'), (route,width)
   page.locator('a[data-route=models]').first.click()
