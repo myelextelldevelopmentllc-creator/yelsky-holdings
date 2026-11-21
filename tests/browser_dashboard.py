@@ -114,8 +114,8 @@ with local_server(root) as base_url, sync_playwright() as p:
  chart=page.locator('#drawer-content .company-price-plot')
  chart.get_by_role('img').wait_for()
  assert 'Split-adjusted close' in chart.inner_text()
- chart.get_by_role('slider').press('Home')
- assert chart.get_by_role('slider').get_attribute('aria-valuetext')=='2026-11-12 · $40.00'
+ slider=chart.get_by_role('slider');slider.focus();slider.press('Home')
+ assert slider.get_attribute('aria-valuetext')=='2026-11-12 · $40.00'
  page.keyboard.press('Escape')
  assert page.locator('#rows .company-price-plot svg').count()==1
  page.reload();page.wait_for_function('window.yelskyReportReady===true')
