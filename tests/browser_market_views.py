@@ -73,6 +73,13 @@ with tempfile.TemporaryDirectory() as tmp:
    page.get_by_role('link',name='News & events',exact=False).first.click();assert page.locator('.news-story').count()==9
    assert 'earnings guidance' in page.locator('.lead-story h3').inner_text();assert 'Watchlist' in page.locator('.lead-story .story-tags').inner_text()
    assert page.locator('.lead-story img').count()==1;page.locator('.lead-story img').evaluate('(img)=>img.decode()')
+   briefing=page.locator('.lead-story').get_by_role('button',name='Read briefing',exact=False)
+   briefing.click()
+   reader=page.get_by_role('dialog')
+   assert reader.get_by_text('Provider summary',exact=True).is_visible()
+   assert reader.get_by_role('link',name='Open publisher article',exact=False).get_attribute('href').startswith('https://publisher.example/')
+   page.keyboard.press('Escape')
+   assert briefing.evaluate('(el)=>el===document.activeElement')
    screenshot('Newsroom-Desktop.png')
    page.get_by_role('button',name='Load more stories',exact=True).click();assert page.locator('.news-story').count()==18
    page.locator('#news-order').select_option('latest');assert 'Fed policy' in page.locator('.lead-story h3').inner_text();assert page.locator('.news-story').count()==9

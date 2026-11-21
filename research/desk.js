@@ -2,7 +2,7 @@
 let activeScan = null;
 let savedScans = [];
 function displayScanScreen(row) {
-  const saved = row.screens[strategy] || {
+  const saved = row.screens[watchlistOnly ? "quality" : strategy] || {
     score: null,
     reason: "screen_not_run",
   };
@@ -315,10 +315,12 @@ function renderDesk() {
     );
   }
   $("desk-watchlist").replaceChildren();
-  for (const row of report.rows.filter(isWatched).slice(0, 6))
-    $("desk-watchlist").append(
-      action(row.ticker + " · " + row.name, () => openRow(row)),
-    );
+  for (const row of report.rows.filter(isWatched).slice(0, 6)) {
+    const item = interfaceNode("div", undefined, "desk-watchlist-row");
+    item.append(action(row.ticker + " · " + row.name, () => openRow(row, true)), companyPriceChart(row),
+      screenScoreRing(row.screens.quality?.score, "Quality score"));
+    $("desk-watchlist").append(item);
+  }
   if (!report.rows.some(isWatched))
     $("desk-watchlist").append(
       interfaceNode(

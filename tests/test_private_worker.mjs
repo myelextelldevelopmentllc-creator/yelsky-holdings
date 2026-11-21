@@ -33,6 +33,9 @@ else:
 function sql(statements,schema){const r=spawnSync('python3',['-c',py],{input:JSON.stringify({file,statements,schema}),encoding:'utf8'});if(r.status)throw Error(r.stderr);return JSON.parse(r.stdout);}
 sql([],readFileSync('cloudflare/migrations/0001_private_research.sql','utf8'));
 env.RESEARCH_DB={prepare(query){return {sql:query,args:[],bind(...args){this.args=args;return this;},async first(){return sql([this])[0].results[0]||null;},async all(){return sql([this])[0];},async run(){return sql([this])[0];}};},async batch(statements){return sql(statements);}};
+assert.equal((await handle(new Request('https://research.example.org/api/ai/research', {method:'POST',body:'{}'}),env)).status,401);
+assert.equal((await handle(req('ai/research',{method:'POST',body:'{}',headers:{Origin:'https://outside.example'}}),env)).status,403);
+assert.equal((await handle(req('ai/research',{method:'POST',body:'{}'}),env)).status,503);
 const key='records/yelsky.note.test';
 let response=await handle(req(key,{method:'PUT',body:JSON.stringify({revision:0,value:'private note'})}),env);assert.equal(response.status,200);
 assert.equal((await (await handle(req(key),env)).json()).value,'private note');

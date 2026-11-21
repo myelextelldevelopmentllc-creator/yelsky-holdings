@@ -124,6 +124,51 @@ function modelTemplates(row){
 let valuationCompany=null,valuationState=null;
 function valElement(tag,text,className){const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(className)el.className=className;return el;}
 function renderFinancialTable(section){const wrap=valElement('div',undefined,'val-table-wrap'),table=valElement('table',undefined,'val-table'),head=document.createElement('thead'),tr=document.createElement('tr');table.append(valElement('caption',section.title));for(const cell of section.headers)tr.append(valElement('th',showValue(cell)));head.append(tr);table.append(head);const body=document.createElement('tbody');for(const record of section.rows){const row=valElement('tr',undefined,record.total?'val-total':'');for(const cell of record.cells||record){const td=valElement('td',showValue(cell));if(typeof cell==='string'&&cell.startsWith('https://www.sec.gov/')){td.replaceChildren();const a=valElement('a','Open filing ↗');a.href=cell;a.target='_blank';a.rel='noopener noreferrer';td.className='val-source';td.append(a);}row.append(td);}body.append(row);}table.append(body);wrap.append(table);return wrap;}
+function interimModelEvidence(row) {
+  const filing = row.quarterly_filing;
+  const trailing = row.trailing;
+  const annualPeriod = row.period_end || "Annual period unavailable";
+  const sections = [{
+    title: "Annual and trailing free cash flow",
+    headers: ["Cash flow measure", "Period end", "USD millions"],
+    rows: [
+      ["Annual CFO less capex", annualPeriod, valueCell(row.metrics.free_cash_flow)],
+      ["Trailing CFO less capex", trailing?.period_end || "Unavailable",
+        valueCell(trailing?.status === "available" ? trailing.free_cash_flow : null)],
+    ],
+  }];
+  if (trailing?.status === "available") {
+    sections[0].rows.push(
+      ["Current comparable YTD FCF", trailing.period_end, valueCell(trailing.current_ytd_fcf)],
+      ["Prior comparable YTD FCF", trailing.comparable_end || "Prior comparable period", valueCell(trailing.prior_ytd_fcf)],
+    );
+  }
+  if (filing?.status !== "available") return sections;
+  const factLabels = {
+    revenue: "Revenue", operating_income: "Operating income",
+    operating_cash: "Operating cash flow", capex: "Capital expenditures",
+    cash: "Cash and equivalents", debt_current: "Current portion of long-term debt",
+    debt_noncurrent: "Noncurrent long-term debt", shares_outstanding: "Common shares outstanding",
+    diluted_weighted_average_shares: "Diluted weighted-average shares (EPS basis)",
+  };
+  const basisLabels = {
+    three_months: "Three months", year_to_date: "Fiscal year to date",
+    point_in_time: "Point in time",
+  };
+  const facts = (filing.facts || []).filter(fact => Object.hasOwn(factLabels, fact.key));
+  sections.push({
+    title: "Selected " + filing.form + " evidence",
+    headers: ["Metric", "Basis", "Period / observation", "Amount (millions)", "SEC tag", "Filed", "Accession", "Source"],
+    rows: facts.map(fact => [
+      factLabels[fact.key], basisLabels[fact.basis],
+      fact.start ? fact.start + " to " + fact.end : fact.end,
+      valueCell(fact.value, fact.unit === "shares" ? "shares" : "usd"),
+      fact.tag, filing.filed, filing.accession, filing.source_url,
+    ]),
+  });
+  return sections;
+}
+
 async function openValuation(row){
   if(typeof navigateWorkspace==='function')navigateWorkspace('models');
   valuationCompany=row;valuationState=null;
@@ -143,18 +188,52 @@ function renderValuationStudio(){
   const linkedDraft={};
   const row=valuationCompany,body=valElement('div',undefined,'val-body');root.append(body);
   const sectionsHost=document.createElement('div'),tabs=valElement('div',undefined,'val-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Financial model sections');body.append(tabs);
-  const pages=['Overview','Model templates','Historical statements','Assumptions & forecast','Time-period projections','Valuation & sensitivity','Three-statement model','Comparable companies','Scenario analysis','Factor analysis','Extended research','Sources'];let active='Overview',selectedPeriod='twelve_months';
+  const pages=['Overview','Model templates','Historical statements','10-Q & assumptions','Assumptions & forecast','Time-period projections','Valuation & sensitivity','Three-statement model','Comparable companies','Scenario analysis','Factor analysis','Extended research','Sources'];let active='Overview',selectedPeriod='twelve_months';
   const allInputs={};let mode='proxy';const eligible=row.model?.model_type==='operating_dcf'&&row.model.defaults;
   if(eligible){for(const [k,v] of Object.entries(row.model.defaults))allInputs[k]=v;allInputs.da_ratio=Number.isFinite(row.metrics.depreciation_amortization)?row.metrics.depreciation_amortization/row.metrics.revenue:null;allInputs.capex_ratio=Number.isFinite(row.metrics.capex)?row.metrics.capex/row.metrics.revenue:null;allInputs.nwc_ratio=null;
     if(row.model.warnings.some(w=>w.startsWith('Net debt defaults')))allInputs.net_debt=null;allInputs.shares=null;}
   let inputs={},sections=[],current=null;
   const inputPanel=document.createElement('div'),output=document.createElement('div');body.append(inputPanel,sectionsHost,output);
-  const actions=valElement('div',undefined,'val-actions');actions.append(action('Download formatted Excel (.xlsx)',()=>{if(active!=='Three-statement model')recalculate();if(!sections.length)return;saveDownload(financialWorkbook(sections,row.ticker,report.as_of),row.ticker+'-financial-model.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');}),action('Print current view / PDF',()=>window.print()));body.append(actions);
+  const actions=valElement('div',undefined,'val-actions');actions.append(action('Download formatted Excel (.xlsx)',()=>{if(!sections.length)return;saveDownload(financialWorkbook(sections,row.ticker,report.as_of),row.ticker+'-financial-model.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');}),action('Print current view / PDF',()=>window.print()));body.append(actions);
   const draftStatus=valElement('p','','val-note');body.append(draftStatus);
   const draftKey='yelsky.model.'+[row.cik,row.exchange,row.ticker].join(':');
   actions.append(action('Save model draft',()=>{try{localStorage.setItem(draftKey,JSON.stringify({snapshot_id:report.snapshot_id,company:row.cik,mode,inputs:Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value])),linkedDraft}));draftStatus.textContent='Model draft saved in this browser. Use Data & coverage to sync privately.';}catch{draftStatus.textContent='Browser storage unavailable; export the workbook before leaving.';}}),action('Load saved model draft',()=>{try{const draft=JSON.parse(localStorage.getItem(draftKey)||'null');if(!draft||draft.company!==row.cik)throw Error('No matching saved draft.');if(draft.snapshot_id!==report.snapshot_id&&!confirm('This draft uses an older source snapshot. Apply its assumptions to current figures and review every input?'))return;for(const [key,value] of Object.entries(draft.inputs||{}))if(inputs[key]&&typeof value==='string')inputs[key].value=value;if(draft.mode==='proxy'||draft.mode==='bridge'){mode=draft.mode;const select=inputPanel.querySelector('select');if(select){select.value=mode;select.dispatchEvent(new Event('change'));}}Object.assign(linkedDraft,draft.linkedDraft||{});recalculate();draftStatus.textContent='Draft loaded. Verify source dates, financing and assumptions.';}catch(error){draftStatus.textContent=error.message;}}));
-  function tab(name){active=name;for(const b of tabs.children)b.setAttribute('aria-selected',String(b.textContent===name));inputPanel.hidden=name!=='Assumptions & forecast';recalculate();}
-  for(const name of pages){const b=valElement('button',name);b.type='button';b.setAttribute('role','tab');b.setAttribute('aria-selected',String(name===active));b.onclick=()=>tab(name);tabs.append(b);}
+  const panel = valElement('div', undefined, 'val-panel');
+  panel.id = 'financial-model-panel';
+  panel.setAttribute('role', 'tabpanel');
+  body.insertBefore(panel, inputPanel);
+  panel.append(inputPanel, sectionsHost, output);
+  function tab(name) {
+    active = name;
+    for (const button of tabs.children) {
+      const selected = button.textContent === name;
+      button.setAttribute('aria-selected', String(selected));
+      button.tabIndex = selected ? 0 : -1;
+      if (selected) panel.setAttribute('aria-labelledby', button.id);
+    }
+    inputPanel.hidden = name !== 'Assumptions & forecast';
+    recalculate();
+  }
+  for (const [index, name] of pages.entries()) {
+    const button = valElement('button', name);
+    button.id = 'financial-model-tab-' + index;
+    button.type = 'button';
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-controls', panel.id);
+    button.onclick = () => tab(name);
+    button.onkeydown = event => {
+      const next = {
+        ArrowLeft: (index + pages.length - 1) % pages.length,
+        ArrowRight: (index + 1) % pages.length,
+        Home: 0, End: pages.length - 1,
+      }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      tab(pages[next]);
+      tabs.children[next].focus();
+    };
+    tabs.append(button);
+  }
   if(eligible){inputPanel.append(valElement('h3','Scenario assumptions'),valElement('p','Blue input fields are editable. Rates are percentages; debt and diluted shares are entered in millions. Blank means unknown.','val-note'));
     const label=valElement('label','Cash-flow method'),method=document.createElement('select');for(const [v,t] of [['proxy','FCFF proxy · existing research method'],['bridge','Explicit FCFF bridge · NOPAT + D&A − capex − ΔNWC']]){const o=valElement('option',t);o.value=v;method.append(o);}label.append(method);inputPanel.append(label);method.onchange=()=>{mode=method.value;for(const k of ['da_ratio','capex_ratio','nwc_ratio'])inputs[k].closest('label').hidden=mode!=='bridge';recalculate();};
     const grid=valElement('div',undefined,'val-inputs');inputPanel.append(grid);
@@ -168,7 +247,7 @@ function renderValuationStudio(){
     sections=financialSections(row,a,result,mode,debtKnown,sharesKnown,report.as_of);current={a,result};sectionsHost.replaceChildren();output.replaceChildren();
     if(active==='Overview'){
       sectionsHost.append(valElement('h3','Investment model summary'),valElement('p','SEC annual period: '+(row.period_end||'Unavailable')+' · '+row.exchange+' · '+(row.category||'Unknown category').replaceAll('_',' '),'val-note'));
-      const kpis=valElement('div',undefined,'val-kpis');for(const [label,value] of [['Annual revenue ($m)',valueCell(row.metrics.revenue)],['Operating margin',valueCell(row.metrics.revenue>0?row.metrics.operating_income/row.metrics.revenue:null,'percent')],['Free cash flow ($m)',valueCell(row.metrics.free_cash_flow)],['DCF enterprise value ($m)',valueCell(result?.enterprise)]]){const card=valElement('div',undefined,'val-kpi');card.append(valElement('span',label),valElement('strong',showValue(value)));kpis.append(card);}sectionsHost.append(kpis);
+      const kpis=valElement('div',undefined,'val-kpis');for(const [label,value] of [['Annual revenue ($m)',valueCell(row.metrics.revenue)],['Operating margin',valueCell(row.metrics.revenue>0&&Number.isFinite(row.metrics.operating_income)?row.metrics.operating_income/row.metrics.revenue:null,'percent')],['Free cash flow ($m)',valueCell(row.metrics.free_cash_flow)],['DCF enterprise value ($m)',valueCell(result?.enterprise)]]){const card=valElement('div',undefined,'val-kpi');card.append(valElement('span',label),valElement('strong',showValue(value)));kpis.append(card);}sectionsHost.append(kpis);
       if(row.market_price){const quote=row.market_price;sectionsHost.append(valElement('p','Last daily close: $'+showValue(valueCell(quote.close,'price'))+' · '+quote.as_of+' · '+quote.source+' · End-of-day, not live.','val-note'));}
       else sectionsHost.append(valElement('p','Market price unavailable. Financial modeling remains available without invented prices.','val-note'));
       sectionsHost.append(valElement('p','Historical statements are selected standardized SEC facts, not complete reproduced audited statements. A dash means unavailable, never zero. The DCF forecast uses valuation assumptions. Open Three-statement model for the linked accounting forecast.','val-note'));
@@ -176,6 +255,7 @@ function renderValuationStudio(){
       else if(row.model.warnings.length){const details=valElement('details',undefined,'model-notes'),summary=valElement('summary','Source assumptions & missing inputs · '+row.model.warnings.length+' notes');details.append(summary);for(const warning of row.model.warnings)details.append(valElement('p',warning,'val-note'));sectionsHost.append(details);}
       const checks=valElement('details'),checkSummary=valElement('summary','Accounting verification checks');checks.append(checkSummary);for(const check of row.accounting_checks||[])checks.append(line(check.name,check.status+(Number.isFinite(check.difference)?' · difference '+money(check.difference):'')));checks.append(valElement('p','These checks identify missing inputs and accounting inconsistencies; they do not certify a model or replace review of original filings.','val-note'));sectionsHost.append(checks);
       if(row.market_cap_provenance)sectionsHost.append(valElement('p','Market-cap basis: '+row.market_cap_provenance.source+(row.market_cap_provenance.estimated?' · estimate; reported shares '+row.market_cap_provenance.shares_date+', filed '+row.market_cap_provenance.shares_filed+'. Not diluted valuation shares.':''),'val-note'));
+      sectionsHost.append(action('Review 10-Q & assumptions', () => { tab('10-Q & assumptions'); tabs.children[pages.indexOf('10-Q & assumptions')].focus(); }));
       appendFinancialTrend(sectionsHost,row);
     }
     if(row.history_warning)output.append(valElement('p',row.history_warning,'val-alert'));
@@ -198,6 +278,22 @@ function renderValuationStudio(){
         });button.disabled=!template.enabled;card.append(button);grid.append(card);
       }
     }
+    if (active === '10-Q & assumptions') {
+      const filing = row.quarterly_filing;
+      sectionsHost.append(valElement('h3', 'Interim evidence for your scenario'),
+        valElement('p', filing?.status === 'available'
+          ? filing.form + ' · period ended ' + (filing.period_end || 'unavailable') + ' · filed ' + filing.filed + ' · ' + filing.accession
+          : 'No eligible 10-Q is available in this snapshot.', 'val-note'),
+        valElement('p', 'DCF starts with the reported annual revenue base. Use interim revenue and EBIT to challenge growth and margin, and compare trailing with annual free cash flow to assess cash conversion. Check seasonality and one-time items before editing assumptions.', 'val-note'),
+        valElement('p', 'Review current debt, cash, transactions and financing notes before entering net debt. Verify the diluted valuation share count independently. Outstanding shares and diluted weighted-average EPS shares measure different things.', 'val-note'));
+      sections = interimModelEvidence(row);
+      for (const section of sections) sectionsHost.append(renderFinancialTable(section));
+      if (filing?.status === 'available') sectionsHost.append(action('Inspect 10-Q in research terminal', () => {
+        navigateWorkspace('terminal');
+        terminalSelect(row);
+        terminalTab('filing');
+      }));
+    }
     if(active==='Historical statements')for(const section of sections.slice(0,3))sectionsHost.append(renderFinancialTable(section));
     if(active==='Assumptions & forecast'){if(!eligible)sectionsHost.append(valElement('p','Generic DCF is unavailable for this company. Historical statements and sources remain accessible.','val-alert'));for(const s of sections.filter(s=>s.title==='DCF forecast'))sectionsHost.append(renderFinancialTable(s));}
     if(active==='Time-period projections'){
@@ -214,7 +310,7 @@ function renderValuationStudio(){
     }
     if(active==='Valuation & sensitivity'){for(const s of sections.filter(s=>['Valuation bridge','Sensitivity'].includes(s.title)))sectionsHost.append(renderFinancialTable(s));sectionsHost.append(valElement('p','Sensitivity shows enterprise value in USD millions: columns vary terminal growth and rows vary discount rate. Dashes mark unsupported scenarios. Exit multiples show future exit-year values separately from present values.','val-note'));}
     if(active==='Three-statement model')renderThreeStatement(sectionsHost,row,s=>{sections=s;actions.querySelector('button').disabled=s.length===0;},linkedDraft);
-    if(active!=='Three-statement model')actions.querySelector('button').disabled=false;
+
     if(active==='Comparable companies'&&row.category!=='operating'){sections=[];sectionsHost.append(valElement('p','Operating-company comps are unavailable for this specialized business. Use the sector model and verify sector-specific peers.','val-alert'));}
     if(active==='Comparable companies'&&row.category==='operating'){
       const comps=comparableCompanies(row,report.rows);
@@ -230,12 +326,14 @@ function renderValuationStudio(){
     }
     if(active==='Factor analysis'){
       sectionsHost.append(valElement('h3','Factor and quantitative model'),valElement('p','Saved value, quality, growth and profitability peer ranks. Custom weights and investment-funnel thresholds are configured in Scan builder. Momentum, volatility, analyst revisions and insider ownership require additional verified source history; news alone does not supply these signals.','val-note'));
-      sections=[{title:'Saved factor rankings',headers:['Strategy','Score','Coverage / exclusion'],rows:Object.entries(originalScreens.get(row)||row.screens).map(([name,s])=>[displayStrategy(name),Number.isFinite(s.score)?String(s.score):'Unavailable',describe(s.reason)])}];for(const s of sections)sectionsHost.append(renderFinancialTable(s));
+      sections=[{title:'Saved factor rankings',headers:['Strategy','Score','Coverage / exclusion'],rows:Object.entries(originalScreens.get(row)||row.screens).map(([name,s])=>[displayStrategy(name),formatScreenScore(s.score),describe(s.reason)])}];for(const s of sections)sectionsHost.append(renderFinancialTable(s));
     }
     if(active==='Extended research')renderExtendedResearch(sectionsHost,row,s=>{sections=s;actions.querySelector('button').disabled=s.length===0;});
     if(active==='Sources')sectionsHost.append(renderFinancialTable(sections.at(-1)));
-    if(error)output.append(valElement('p',error,'val-alert'));
-    if(eligible&&active!=='Historical statements'&&active!=='Sources'){output.append(valElement('p',mode==='proxy'?'Proxy method: CFO minus capex is not unlevered FCFF. The conversion factor is a modeling approximation. Select the explicit bridge to enter reinvestment and working-capital assumptions.':'Explicit bridge: cash taxes assume EBIT × tax rate, including modeled tax benefits on losses. ΔNWC assumes constant incremental working-capital intensity. These are analyst assumptions.','val-note'));if(!debtKnown||!sharesKnown){const missing=valElement('div',undefined,'val-alert');missing.append(valElement('strong','Complete the per-share bridge'),valElement('p','Enter verified net debt and diluted shares under Assumptions & forecast. A blank is unknown; enter zero only if supported by the filings. The SEC common-share figure used for estimated market cap is not a verified diluted share count.'));if(active!=='Assumptions & forecast')missing.append(action('Review missing inputs',()=>tab('Assumptions & forecast')));output.append(missing);}}
+    const usesDcf = ['Overview','Assumptions & forecast','Time-period projections','Valuation & sensitivity','Scenario analysis'].includes(active);
+    if(error&&usesDcf)output.append(valElement('p',error,'val-alert'));
+    if(eligible&&usesDcf){output.append(valElement('p',mode==='proxy'?'Proxy method: CFO minus capex is not unlevered FCFF. The conversion factor is a modeling approximation. Select the explicit bridge to enter reinvestment and working-capital assumptions.':'Explicit bridge: cash taxes assume EBIT × tax rate, including modeled tax benefits on losses. ΔNWC assumes constant incremental working-capital intensity. These are analyst assumptions.','val-note'));if(!debtKnown||!sharesKnown){const missing=valElement('div',undefined,'val-alert');missing.append(valElement('strong','Complete the per-share bridge'),valElement('p','Enter verified net debt and diluted shares under Assumptions & forecast. A blank is unknown; enter zero only if supported by the filings. The SEC common-share figure used for estimated market cap is not a verified diluted share count.'));if(active!=='Assumptions & forecast')missing.append(action('Review missing inputs',()=>tab('Assumptions & forecast')));output.append(missing);}}
+    actions.querySelector('button').disabled = !sections.length;
     valuationState={company:row.ticker,mode,assumptions:a};
   }
   tab('Overview');root.append(valElement('div','Research scenario · No live market prices · No investment recommendation · Historical periods use each company’s fiscal calendar. Excel exports contain formatted numeric snapshots; change assumptions in the dashboard to recalculate.','val-footer'));

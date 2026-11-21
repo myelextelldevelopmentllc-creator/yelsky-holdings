@@ -15,4 +15,8 @@ class PhaseControlTests(unittest.TestCase):
         self.assertEqual(validate_manifest(data,now)['status'],'healthy')
         for age in (4,-1):
             with self.assertRaises(ValueError):validate_manifest(dict(data,generated_at_utc=(now-timedelta(hours=age)).isoformat()),now)
+        with self.assertRaisesRegex(ValueError,'stale: generated'):
+            validate_manifest(dict(data,generated_at_utc=(now-timedelta(hours=4)).isoformat()),now)
+        with self.assertRaisesRegex(ValueError,'future dated'):
+            validate_manifest(dict(data,generated_at_utc=(now+timedelta(hours=1)).isoformat()),now)
         with self.assertRaises(ValueError):validate_manifest(dict(data,screen_runs={}),now)
