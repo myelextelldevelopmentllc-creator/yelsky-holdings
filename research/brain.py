@@ -1,4 +1,4 @@
-"""Prepare a private, page-addressable research index from a user supplied pilot ZIP."""
+"""Prepare a private, page-addressable research index from a user-supplied ZIP."""
 from __future__ import annotations
 
 import argparse
@@ -24,6 +24,13 @@ def build_index(archive_path: Path) -> dict:
     sources = []
     original_pdfs = []
     with ZipFile(archive_path) as archive:
+        archive_names = set(archive.namelist())
+        manifest = {}
+        if "BRAIN_MANIFEST.json" in archive_names:
+            raw_manifest = archive.read("BRAIN_MANIFEST.json")
+            if len(raw_manifest) > 100_000:
+                raise ValueError("Oversized Brain manifest")
+            manifest = json.loads(raw_manifest)
         for name in sorted(set(archive.namelist())):
             if not name.startswith("knowledge/original/") or not name.lower().endswith(".pdf"):
                 continue
@@ -35,7 +42,7 @@ def build_index(archive_path: Path) -> dict:
                 while chunk := source_file.read(1024 * 1024):
                     digest.update(chunk)
             original_pdfs.append({"path": name, "sha256": digest.hexdigest(), "bytes": info.file_size})
-        names = [name for name in archive.namelist() if name in POLICY_FILES or
+        names = [name for name in archive_names if name in POLICY_FILES or
                  (name.startswith("knowledge/extracted_pdfs/") and name.endswith(".md")) or
                  (name.startswith("knowledge/original/Notes/PDFs/") and name.endswith(".md"))]
         if not names:
@@ -83,8 +90,25 @@ def build_index(archive_path: Path) -> dict:
                             "version_sha256": version_id,
                             "text": passage,
                         })
+    expected = manifest.get("corpus_manifest", {}).get("stats", {}) if isinstance(manifest, dict) else {}
+    observed_pdfs = sum(source["extracted_path"].startswith("knowledge/extracted_pdfs/") for source in sources)
+    observed_markdown = sum(name.startswith("knowledge/original/") and name.endswith(".md")
+                            for name in archive_names)
+    expected_pdfs = expected.get("pdfs") if isinstance(expected.get("pdfs"), int) else None
+    expected_markdown = expected.get("md") if isinstance(expected.get("md"), int) else None
+    complete = (expected_pdfs is not None and expected_markdown is not None and
+                observed_pdfs >= expected_pdfs and len(original_pdfs) >= expected_pdfs and
+                observed_markdown >= expected_markdown)
+    coverage = {"status": "complete" if complete else "partial" if expected else "unverified",
+                "expected_pdfs": expected_pdfs, "extracted_pdfs": observed_pdfs,
+                "original_pdfs": len(original_pdfs), "expected_original_markdown": expected_markdown,
+                "original_markdown": observed_markdown,
+                "expected_source_chunks": expected.get("chunks"),
+                "indexed_passages": len(documents),
+                "manifest_version": manifest.get("version") if isinstance(manifest, dict) else None}
     return {"format": "yelsky-brain-pilot-v1", "documents": sources,
             "original_pdfs": original_pdfs,
+            "coverage": coverage,
             "passages": documents}
 
 
@@ -96,7 +120,7 @@ def main() -> None:
     index = build_index(args.archive)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
-    print(f"Wrote {len(index['passages'])} passages to {args.out}")
+    print(f"Wrote {len(index['passages'])} passages to {args.out}; coverage {index['coverage']['status']}")
 
 
 if __name__ == "__main__":

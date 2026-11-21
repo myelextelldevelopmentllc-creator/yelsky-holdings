@@ -239,9 +239,14 @@ $("brain-import").onchange = async event => {
         typeof p.document_id !== "string" || typeof p.chunk_id !== "string"))
       throw Error("Unsupported research index.");
     brainPassages = index.passages;
+    const coverage = index.coverage || {};
     $("brain-status").textContent = brainPassages.length + " passages loaded in this tab from " +
-      file.name + " · " + (Array.isArray(index.original_pdfs) ? index.original_pdfs.length : 0) +
-      " original PDF files inventoried in the private archive. The PDFs themselves stay in the archive.";
+      file.name + " · corpus coverage " + (coverage.status || "unverified") +
+      " · extracted PDFs " + (coverage.extracted_pdfs ?? "unknown") + " / " +
+      (coverage.expected_pdfs ?? "unknown") + " · original PDFs " +
+      (coverage.original_pdfs ?? (Array.isArray(index.original_pdfs) ? index.original_pdfs.length : 0)) +
+      " / " + (coverage.expected_pdfs ?? "unknown") +
+      ". The PDFs themselves stay in the archive.";
     renderBrainSources();
     renderBrainSearch();
   } catch (error) {

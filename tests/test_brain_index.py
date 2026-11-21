@@ -12,6 +12,8 @@ class BrainIndexTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             archive = Path(temporary) / 'brain.zip'
             with ZipFile(archive, 'w') as output:
+                output.writestr('BRAIN_MANIFEST.json',
+                                '{"version":"1.0","corpus_manifest":{"stats":{"pdfs":1,"md":0,"chunks":1}}}')
                 output.writestr('knowledge/extracted_pdfs/source.md',
                                 '# Research example\n\n## Page 2\n\nA research passage with enough words to be searchable and citeable.\n')
                 output.writestr('knowledge/original/Notes/PDFs/source.pdf', b'%PDF-1.7 example')
@@ -24,3 +26,5 @@ class BrainIndexTests(unittest.TestCase):
             self.assertEqual(len(index['documents'][0]['version_sha256']), 64)
             self.assertEqual(len(index['original_pdfs']), 1)
             self.assertEqual(index['original_pdfs'][0]['bytes'], 16)
+            self.assertEqual(index['coverage']['status'], 'complete')
+            self.assertEqual(index['coverage']['expected_pdfs'], 1)
