@@ -680,3 +680,7 @@ The AI draft now receives a bounded evidence packet containing selected annual a
 ### Selected-company historical prices
 
 `python3 -m research.massive_history` requests up to five configured `MASSIVE_HISTORY_SYMBOLS` through the Massive daily aggregate endpoint with `adjusted=true`. The refresh workflow caches its validated response for the day. A denied or malformed endpoint leaves history unavailable and does not block the financial refresh. Published rows keep the source, exact dates, provider adjustment flag, and `verified: false`; the chart does not treat provider adjustment as independently reconciled corporate actions. The sample does not establish universe-wide historical coverage, total returns, delisting outcomes, or point-in-time estimates.
+
+### Full private Brain text export
+
+The full user-provided text export can be indexed privately with `python3 -m research.brain --documents /private/documents.jsonl --chunks /private/chunks.jsonl --extracts-root /private/extracted_pdfs --manifest /private/manifest.json --out /private/brain-index.json`. The builder checks all 52 PDF extracts, 78 Markdown document records, 5,333 chunk IDs and source paths, and 2,707 PDF pages including six empty pages. Keep the JSON outside `data/site/` and the repository; import it through Investment Brain in the browser. Source metadata records original PDF hashes, but the binaries are still required to verify tables and formulas.

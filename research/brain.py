@@ -112,12 +112,85 @@ def build_index(archive_path: Path) -> dict:
             "passages": documents}
 
 
+def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: Path,
+                       manifest_path: Path) -> dict:
+    """Validate the user's full text export without copying its contents into site assets."""
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    expected = manifest["stats"]
+    records = [json.loads(line) for line in documents_path.read_text(encoding="utf-8").splitlines() if line]
+    if len(records) > 1000 or len({item.get("id") for item in records}) != len(records):
+        raise ValueError("Invalid or duplicate document IDs")
+    by_id = {item["id"]: item for item in records}
+    pdfs = [item for item in records if item.get("file_type") == ".pdf"]
+    markdown = [item for item in records if item.get("file_type") == ".md"]
+    if len(pdfs) != expected["pdfs"] or len(markdown) != expected["md"]:
+        raise ValueError("Document inventory does not match the manifest")
+    extracts = {}
+    for item in pdfs:
+        paths = list(extracts_root.rglob(item["id"] + ".md"))
+        if len(paths) != 1 or paths[0].stat().st_size > 5_000_000:
+            raise ValueError("Missing, duplicate, or oversized PDF text extract: " + item["id"])
+        extracts[item["id"]] = paths[0].read_text(encoding="utf-8")
+    passages = []
+    seen = set()
+    for line in chunks_path.read_text(encoding="utf-8").splitlines():
+        if not line:
+            continue
+        chunk = json.loads(line)
+        document = by_id.get(chunk.get("document_id"))
+        if not document or chunk.get("source_path") != document.get("source_path"):
+            raise ValueError("Chunk source does not match document inventory")
+        identifier, content = chunk.get("chunk_id"), chunk.get("text")
+        if (not isinstance(identifier, str) or identifier in seen or not isinstance(content, str)
+                or not content.strip() or len(content) > 2000):
+            raise ValueError("Invalid or duplicate research chunk")
+        seen.add(identifier)
+        page = chunk.get("page")
+        if document.get("file_type") == ".pdf" and (not isinstance(page, int) or page < 1 or page > document.get("pages", 0)):
+            raise ValueError("PDF chunk has an invalid page")
+        publication = re.search(r"To cite this article[^\n]*\((\d{4})\)", extracts.get(document["id"], "")[:1500])
+        passages.append({"document_id": document["id"], "chunk_id": identifier,
+                         "title": chunk.get("title") or document.get("title") or "Untitled source",
+                         "source_path": document["source_path"], "page": page,
+                         "publication_year": int(publication.group(1)) if publication else None,
+                         "version_sha256": document.get("sha256"), "text": content})
+    if len(passages) != expected["chunks"]:
+        raise ValueError("Chunk count does not match the manifest")
+    indexed_pages = len({(item["document_id"], item["page"]) for item in passages
+                         if item["page"] is not None})
+    if indexed_pages + expected.get("empty_pdf_pages", 0) != expected["pdf_pages"]:
+        raise ValueError("PDF page coverage does not match the manifest")
+    coverage = {"status": "text_complete_originals_missing", "expected_pdfs": expected["pdfs"],
+                "extracted_pdfs": len(extracts), "original_pdfs": 0,
+                "original_pdf_metadata": len(pdfs),
+                "indexed_pdf_pages": indexed_pages, "expected_pdf_pages": expected["pdf_pages"],
+                "empty_pdf_pages": expected.get("empty_pdf_pages", 0),
+                "expected_original_markdown": expected["md"], "original_markdown": len(markdown),
+                "expected_source_chunks": expected["chunks"], "indexed_passages": len(passages),
+                "manifest_version": manifest.get("version")}
+    sources = [{"document_id": item["id"], "title": item.get("title"),
+                "source_path": item.get("source_path"), "version_sha256": item.get("sha256"),
+                "file_type": item.get("file_type"), "pages": item.get("pages")}
+               for item in records]
+    return {"format": "yelsky-brain-pilot-v1", "documents": sources,
+            "original_pdfs": [], "coverage": coverage, "passages": passages}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build a browser import for the private research library")
-    parser.add_argument("archive", type=Path)
+    parser.add_argument("archive", type=Path, nargs="?")
+    parser.add_argument("--documents", type=Path)
+    parser.add_argument("--chunks", type=Path)
+    parser.add_argument("--extracts-root", type=Path)
+    parser.add_argument("--manifest", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    index = build_index(args.archive)
+    if args.archive:
+        index = build_index(args.archive)
+    elif all((args.documents, args.chunks, args.extracts_root, args.manifest)):
+        index = build_export_index(args.documents, args.chunks, args.extracts_root, args.manifest)
+    else:
+        parser.error("Provide a ZIP archive or all four full-export paths")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
     print(f"Wrote {len(index['passages'])} passages to {args.out}; coverage {index['coverage']['status']}")

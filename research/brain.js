@@ -234,19 +234,22 @@ $("brain-import").onchange = async event => {
     if (file.size > 20_000_000) throw Error("Research index exceeds 20 MB.");
     const index = JSON.parse(await file.text());
     if (index.format !== "yelsky-brain-pilot-v1" || !Array.isArray(index.passages) || index.passages.length > 15000 ||
-      index.passages.some(p => typeof p.text !== "string" || p.text.length > 1600 ||
+      index.passages.some(p => typeof p.text !== "string" || p.text.length > 2000 ||
         typeof p.title !== "string" || typeof p.source_path !== "string" ||
         typeof p.document_id !== "string" || typeof p.chunk_id !== "string"))
       throw Error("Unsupported research index.");
     brainPassages = index.passages;
     const coverage = index.coverage || {};
+    const coverageLabel = coverage.status === "text_complete_originals_missing"
+      ? "all indexed text received; original PDFs pending"
+      : coverage.status || "unverified";
     $("brain-status").textContent = brainPassages.length + " passages loaded in this tab from " +
-      file.name + " · corpus coverage " + (coverage.status || "unverified") +
+      file.name + " · corpus coverage: " + coverageLabel +
       " · extracted PDFs " + (coverage.extracted_pdfs ?? "unknown") + " / " +
       (coverage.expected_pdfs ?? "unknown") + " · original PDFs " +
       (coverage.original_pdfs ?? (Array.isArray(index.original_pdfs) ? index.original_pdfs.length : 0)) +
       " / " + (coverage.expected_pdfs ?? "unknown") +
-      ". The PDFs themselves stay in the archive.";
+      ". Original PDF metadata does not replace the source files; verify tables and formulas against them.";
     renderBrainSources();
     renderBrainSearch();
   } catch (error) {
