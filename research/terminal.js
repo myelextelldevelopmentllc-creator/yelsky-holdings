@@ -999,7 +999,16 @@ function renderTerminalPortfolio() {
       if (pairs.length) section.append(tn("h4", "Overlapping daily return correlations"),
         terminalTable(["Position A", "Position B", "Correlation", "Paired days"], pairs));
       section.append(tn("p", "Correlations require at least 30 matching daily returns from browser-imported split or total-return adjusted prices. Up to ten largest marked positions are compared. Import policies are user-attested; mixed dividend policies can change results.", "val-note"));
-      section.append(tn("p", "Uses dated published closes and current SIC labels. Beta, liquidity, currency exposure and drawdown still need verified history and position data.", "val-note"));
+      const liquidity = priced.map(position => {
+        const quote = quotes.get(position.key);
+        const dailyDollars = Number.isFinite(quote?.volume_shares) && quote.volume_shares > 0 &&
+          Number.isFinite(quote.close) ? quote.volume_shares * quote.close : null;
+        return dailyDollars ? [position.key, quote.as_of, money(dailyDollars),
+          (100 * position.value / dailyDollars).toFixed(2) + "%"] : null;
+      }).filter(Boolean).slice(0, 10);
+      if (liquidity.length) section.append(tn("h4", "One-session liquidity observations"),
+        terminalTable(["Position", "Observation date", "Reported dollar turnover", "Paper position / turnover"], liquidity));
+      section.append(tn("p", "Uses dated published closes and current SIC labels. One session’s share volume × close is an approximate dollar turnover, not normal liquidity or executable capacity. Beta, currency exposure and drawdown still need verified history and position data.", "val-note"));
       host.append(section);
     }
     host.append(

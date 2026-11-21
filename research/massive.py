@@ -87,8 +87,13 @@ def fetch_eod(key: str, cache: Path, as_of: str, *, opener=urlopen, sleep=time.s
                     raise ValueError('Massive returned an invalid daily price')
                 if ticker in prices:
                     raise ValueError('Massive returned duplicate ticker prices')
+                volume = record.get('v')
+                if (isinstance(volume, bool) or not isinstance(volume, (int, float))
+                        or not math.isfinite(volume) or volume < 0):
+                    volume = None
                 prices[ticker] = {'close': close, 'as_of': day.isoformat(), 'source': SOURCE,
-                                  'adjustment_policy': 'unadjusted', 'currency': 'USD'}
+                                  'adjustment_policy': 'unadjusted', 'currency': 'USD',
+                                  'volume_shares': volume}
             result = {'source': SOURCE, 'mode': 'end_of_day', 'requested_session': requested,
                       'as_of': day.isoformat(), 'retrieved_at_utc': datetime.now(timezone.utc).isoformat(),
                       'prices': prices}
@@ -118,7 +123,11 @@ def read_eod(path: Path, as_of: str) -> dict | None:
         if (not isinstance(ticker, str) or not ticker or isinstance(close, bool)
                 or not isinstance(close, (int, float)) or not math.isfinite(close) or close <= 0
                 or quote.get('as_of') != result['as_of'] or quote.get('currency') != 'USD'
-                or quote.get('adjustment_policy') != 'unadjusted'):
+                or quote.get('adjustment_policy') != 'unadjusted'
+                or (quote.get('volume_shares') is not None and
+                    (isinstance(quote['volume_shares'], bool) or
+                     not isinstance(quote['volume_shares'], (int, float)) or
+                     not math.isfinite(quote['volume_shares']) or quote['volume_shares'] < 0))):
             raise ValueError('Invalid price record in the end-of-day cache')
     return result
 
