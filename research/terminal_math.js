@@ -259,5 +259,27 @@ const TerminalMath = (() => {
       std: Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / v.length),
     };
   }
-  return { series, transform, technical, csv, ledger, statistics };
+  function returnCorrelation(first, second, minimum = 30) {
+    function returns(points) {
+      const observations = series(points);
+      const changes = new Map();
+      for (let index = 1; index < observations.length; index++) {
+        const previous = observations[index - 1].value, current = observations[index].value;
+        if (previous > 0 && current > 0)
+          changes.set(observations[index].date, Math.log(current / previous));
+      }
+      return changes;
+    }
+    const a = returns(first), b = returns(second);
+    const paired = [...a].filter(([date]) => b.has(date)).map(([date, value]) => [value, b.get(date)]);
+    if (paired.length < minimum) return null;
+    const meanA = paired.reduce((sum, point) => sum + point[0], 0) / paired.length;
+    const meanB = paired.reduce((sum, point) => sum + point[1], 0) / paired.length;
+    const covariance = paired.reduce((sum, point) => sum + (point[0] - meanA) * (point[1] - meanB), 0);
+    const varianceA = paired.reduce((sum, point) => sum + (point[0] - meanA) ** 2, 0);
+    const varianceB = paired.reduce((sum, point) => sum + (point[1] - meanB) ** 2, 0);
+    if (varianceA <= 0 || varianceB <= 0) return null;
+    return { value: covariance / Math.sqrt(varianceA * varianceB), observations: paired.length };
+  }
+  return { series, transform, technical, csv, ledger, statistics, returnCorrelation };
 })();

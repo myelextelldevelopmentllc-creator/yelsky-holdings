@@ -14,6 +14,9 @@ const points = Array.from({ length: 40 }, (_, i) => ({
   date: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10),
   value: i + 1,
 }));
+const paired = points.map((point, index) => ({ ...point, value: 100 + index * index }));
+assert.ok(M.returnCorrelation(paired, paired).value > .999);
+assert.equal(M.returnCorrelation(paired.slice(0, 20), paired), null);
 assert.equal(M.technical(points, "sma", 3)[2].value, 2);
 assert.equal(M.technical(points, "ema", 3)[2].value, 2);
 assert.equal(M.technical(points, "ema", 3)[3].value, 3);

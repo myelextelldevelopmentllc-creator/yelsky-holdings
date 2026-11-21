@@ -48,6 +48,7 @@ jobs:
       FMP_FORCE_RESEARCH_REFRESH: ${{ inputs.force_fmp_research == true || vars.FMP_FORCE_RESEARCH_REFRESH == 'true' }}
       FMP_MAX_REQUESTS: ${{ vars.FMP_MAX_REQUESTS || '100' }}
       FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+      MASSIVE_HISTORY_SYMBOLS: ${{ vars.MASSIVE_HISTORY_SYMBOLS || 'AAPL,MSFT,GOOG' }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -63,6 +64,7 @@ jobs:
           node tests/test_scan_js.cjs
           node tests/test_model_suite_js.cjs
           node tests/test_private_worker.mjs
+          node tests/test_private_sync.cjs
           node tests/test_ai_research.mjs
           node tests/test_brain_decision.cjs
           node tests/test_fmp_transcript.mjs
@@ -93,6 +95,14 @@ jobs:
         with:
           path: data/raw/market/massive-eod.json
           key: massive-eod-v1-${{ steps.market-cache-date.outputs.day }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Reuse selected-company adjusted price history
+        if: env.MASSIVE_API_KEY != ''
+        uses: actions/cache@v4
+        with:
+          path: data/raw/market/massive-history.json
+          key: massive-history-v1-${{ steps.market-cache-date.outputs.day }}-${{ env.MASSIVE_HISTORY_SYMBOLS }}
+      - name: Fetch selected-company adjusted daily history
+        run: python3 -m research.massive_history
       - name: Fetch optional stock-news headlines
         run: |
           if [ -n "$MASSIVE_API_KEY" ]; then sleep 13; fi

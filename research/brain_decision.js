@@ -33,28 +33,39 @@ function relevantBrainNews(row, snapshot, since) {
 function completedBrainOutcomes(notes) {
   return notes.filter(note => note.outcome?.status === "observed" &&
     note.outcome.verified === true &&
+    Number.isFinite(note.cost_bps) && note.cost_bps >= 0 &&
     Number.isFinite(note.outcome.base_error_pct) &&
     note.evaluation?.state === "LONG_CANDIDATE");
 }
 function learnedBrainMargin(notes, requested) {
   const completed = completedBrainOutcomes(notes)
-    .filter(note => Number.isFinite(note.evaluation?.margin) && Number.isFinite(note.outcome?.change_pct))
+    .filter(note => Number.isFinite(note.evaluation?.margin) && Number.isFinite(note.outcome?.net_change_pct))
     .sort((a, b) => a.created_at_utc.localeCompare(b.created_at_utc));
-  const pending = { value: requested, count: completed.length, adjustment: 0, validated: false };
-  if (completed.length < 10) return pending;
+  const rejected = notes.filter(note => ["NO_TRADE", "WATCHLIST"].includes(note.evaluation?.state) &&
+    note.outcome?.status === "observed" && note.outcome.verified === true &&
+    Number.isFinite(note.cost_bps) && Number.isFinite(note.outcome.net_change_pct));
+  const pending = { value: requested, count: completed.length, rejected_count: rejected.length,
+    adjustment: 0, validated: false };
+  if (completed.length < 10 || rejected.length < 5) return pending;
   const split = Math.floor(completed.length / 2);
   const training = completed.slice(0, split);
   const holdout = completed.slice(split);
+  const firstHoldoutDate = holdout[0].created_at_utc.slice(0, 10);
+  if (training.some(note => !note.outcome.date || note.outcome.date >= firstHoldoutDate))
+    return pending;
   const errors = training.map(note => Math.abs(note.outcome.base_error_pct)).sort((a, b) => a - b);
   const medianError = errors[Math.floor(errors.length / 2)];
   const adjustment = medianError >= 30 ? .1 : medianError >= 15 ? .05 : 0;
   if (!adjustment) return pending;
   const candidate = Math.max(requested, Math.min(.5, requested + adjustment));
-  const losers = cutoff => holdout.filter(note => note.evaluation.margin >= cutoff && note.outcome.change_pct <= 0).length;
-  const winners = cutoff => holdout.filter(note => note.evaluation.margin >= cutoff && note.outcome.change_pct > 0).length;
-  if (losers(candidate) >= losers(requested) || winners(candidate) === 0) return pending;
+  const losers = cutoff => holdout.filter(note => note.evaluation.margin >= cutoff && note.outcome.net_change_pct <= 0).length;
+  const winners = cutoff => holdout.filter(note => note.evaluation.margin >= cutoff && note.outcome.net_change_pct > 0).length;
+  const missedWinners = rejected.filter(note => note.outcome.net_change_pct > 0).length;
+  if (losers(candidate) >= losers(requested) || winners(candidate) === 0 ||
+      missedWinners > Math.floor(rejected.length / 2)) return pending;
   return { value: candidate, count: completed.length, adjustment: candidate - requested,
-    validated: true, holdout_count: holdout.length };
+    validated: true, holdout_count: holdout.length, rejected_count: rejected.length,
+    missed_winners: missedWinners };
 }
 function brainOutcome(note, row, snapshot) {
   const close = row?.market_price;
@@ -65,10 +76,13 @@ function brainOutcome(note, row, snapshot) {
     return { status: "pending" };
   const base = note.evaluation?.assumptions?.base;
   if (!Number.isFinite(base) || base <= 0) return { status: "pending" };
+  const change = 100 * (close.close - baseline.value) / baseline.value;
+  const costBps = Number.isFinite(note.cost_bps) ? note.cost_bps : null;
   return { status: "observed", date: close.as_of, close: close.close,
     source: close.source, adjustment_policy: close.adjustment_policy,
     base_error_pct: 100 * (close.close - base) / base,
-    change_pct: 100 * (close.close - baseline.value) / baseline.value,
+    change_pct: change,
+    net_change_pct: costBps === null ? null : change - 2 * costBps / 100,
     snapshot_id: snapshot.snapshot_id };
 }
 

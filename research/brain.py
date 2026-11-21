@@ -21,7 +21,20 @@ PAGE = re.compile(r"^## Page (\d+)\s*$", re.MULTILINE)
 
 def build_index(archive_path: Path) -> dict:
     documents = []
+    sources = []
+    original_pdfs = []
     with ZipFile(archive_path) as archive:
+        for name in sorted(set(archive.namelist())):
+            if not name.startswith("knowledge/original/") or not name.lower().endswith(".pdf"):
+                continue
+            info = archive.getinfo(name)
+            if info.file_size > 100_000_000:
+                raise ValueError(f"Oversized original PDF: {name}")
+            digest = hashlib.sha256()
+            with archive.open(name) as source_file:
+                while chunk := source_file.read(1024 * 1024):
+                    digest.update(chunk)
+            original_pdfs.append({"path": name, "sha256": digest.hexdigest(), "bytes": info.file_size})
         names = [name for name in archive.namelist() if name in POLICY_FILES or
                  (name.startswith("knowledge/extracted_pdfs/") and name.endswith(".md")) or
                  (name.startswith("knowledge/original/Notes/PDFs/") and name.endswith(".md"))]
@@ -32,6 +45,7 @@ def build_index(archive_path: Path) -> dict:
             if info.file_size > 5_000_000:
                 raise ValueError(f"Oversized source: {name}")
             source = archive.read(name).decode("utf-8")
+            version_id = hashlib.sha256(source.encode("utf-8")).hexdigest()
             title = source.splitlines()[0].lstrip("# ").strip()
             document_id = hashlib.sha256(name.encode()).hexdigest()[:16]
             source_path = name
@@ -41,6 +55,11 @@ def build_index(archive_path: Path) -> dict:
                 match = re.search(r"^Source: `([^`]+)`", source, re.MULTILINE)
                 if match:
                     source_path = "knowledge/" + match.group(1)
+            sources.append({"document_id": document_id, "title": title,
+                            "source_path": source_path, "extracted_path": name,
+                            "version_sha256": version_id,
+                            "publication_year": publication_year,
+                            "page_marked": bool(PAGE.search(source))})
             sections = PAGE.split(source)
             pages = [(None, sections[0])] if len(sections) == 1 else [
                 (int(sections[index]), sections[index + 1])
@@ -61,9 +80,12 @@ def build_index(archive_path: Path) -> dict:
                             "extracted_path": name,
                             "page": page,
                             "publication_year": publication_year,
+                            "version_sha256": version_id,
                             "text": passage,
                         })
-    return {"format": "yelsky-brain-pilot-v1", "passages": documents}
+    return {"format": "yelsky-brain-pilot-v1", "documents": sources,
+            "original_pdfs": original_pdfs,
+            "passages": documents}
 
 
 def main() -> None:

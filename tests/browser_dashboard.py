@@ -57,6 +57,7 @@ for i in range(36):
 data['extended_research']={'status':'available','symbols':['BRAVO'],'calendar':{'status':'available','rows':[{'symbol':'BRAVO','date':'2026-11-20','values':{'epsEstimated':2,'epsActual':None,'revenueEstimated':100000000,'revenueActual':None}}]}}
 data['price_refresh']={'status':'cached','provider_status':'access_denied','price_date':'2026-11-13','message':'Provider refresh denied; prior data retained.'}
 data['benchmark_prices']={'SPY':{'close':501.23,'as_of':'2026-11-13','source':'Synthetic fixture'}}
+rows[1]['published_price_history']={'symbol':'BRAVO','source':'Synthetic history fixture','adjustment':'split','adjustment_note':'Provider adjustment unverified','verified':False,'points':[{'date':'2026-11-12','value':45},{'date':'2026-11-13','value':46}]}
 data['rows']=rows;data['score_method']={k:'percentile' for k in config['strategies']};data['screen_configs']=config['strategies'];data['run_ids']={k:'demonstration-only' for k in config['strategies']};data['strategy_catalog']={k:('Illustrative '+k.replace('_',' ')+' research lens') for k in config['strategies']}
 html=html.replace('const report='+old,'const report='+json.dumps(data).replace('<','\\u003c')).replace('EQUITY RESEARCH</div>','INTERFACE PREVIEW · FICTIONAL DATA</div>').replace('RESEARCH DESK <time','FICTIONAL UI PREVIEW <time')
 (root/'index.html').write_text(html)
@@ -101,8 +102,9 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert page.locator('#universe-heading').inner_text()=='Your watchlist.'
  ring=page.locator('#rows .ring')
  assert ring.get_attribute('aria-label')=='Quality score '+ring.inner_text()+' out of 100'
- assert page.locator('#rows .company-price-plot').inner_text()=='No price history'
+ assert page.locator('#rows .company-price-plot svg').count()==1
  page.locator('#rows button:not(.row-star)').first.click()
+ assert 'Synthetic history fixture' in page.locator('#drawer-content .company-price-plot').inner_text()
  page.get_by_text('Import or replace price history',exact=True).click()
  page.get_by_label('Price source',exact=True).fill('Licensed synthetic fixture')
  page.get_by_label('Adjustment policy',exact=True).select_option('split')
@@ -243,6 +245,12 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#calendar-from').fill('')
  page.locator('a[data-route=brain]').first.click()
  assert page.get_by_role('heading',name='Investment Brain',exact=True).is_visible()
+ page.locator('#brain-thesis').fill('Fictional long thesis; contrary case is lower cash flow.')
+ page.locator('#brain-missing').fill('Review the next SEC filing and source pages.')
+ page.locator('#brain-cost-bps').fill('15')
+ page.locator('#brain-save').click()
+ assert 'Decision saved with its source and snapshot dates in this browser.' in page.locator('#brain-note-status').inner_text()
+ assert page.locator('#brain-save-private').is_checked() is False
  page.locator('a[data-route=storage]').first.click()
  assert page.get_by_role('heading',name='Private research storage',exact=True).is_visible()
  page.locator('a[data-route=guide]').first.click()

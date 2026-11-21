@@ -24,6 +24,20 @@ async function privateRequest(path, options = {}) {
     throw Error("Private sync failed (" + response.status + ").");
   return response.json();
 }
+async function privateSaveRecord(key) {
+  if (!privateRecordKey(key)) throw Error("This record cannot be synced.");
+  const revisions = JSON.parse(localStorage.getItem("yelsky.sync.revisions") || "{}");
+  const remote = await privateRequest("records/" + encodeURIComponent(key));
+  if (remote.revision !== 0 && revisions[key] !== remote.revision)
+    throw Error("A saved server version exists. Download and review it before uploading.");
+  const result = await privateRequest("records/" + encodeURIComponent(key), {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ revision: remote.revision, value: localStorage.getItem(key) }),
+  });
+  revisions[key] = result.revision;
+  localStorage.setItem("yelsky.sync.revisions", JSON.stringify(revisions));
+  return result;
+}
 function initPrivateSync() {
   const panel = interfaceNode("section", undefined, "health-section"),
     status = interfaceNode(

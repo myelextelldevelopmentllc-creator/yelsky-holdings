@@ -150,6 +150,10 @@ function renderDataHealth() {
   const priceRefresh = report.price_refresh || {};
   if (priceRefresh.status && priceRefresh.status !== 'not_recorded')
     host.append(interfaceNode('p', 'Price refresh: '+priceRefresh.status+' · provider: '+(priceRefresh.provider_status||'available')+' · price date: '+(priceRefresh.price_date||'unavailable')+'. '+(priceRefresh.message||''), 'val-note'));
+  const historyStatus = report.history_status || {};
+  host.append(interfaceNode("p", "Selected-company adjusted history: " + (historyStatus.status || "unconfigured") +
+    " · " + (historyStatus.available || 0) + " / " + (historyStatus.requested || 0) +
+    " selected symbols. Provider adjustments and corporate actions require independent review; this sample does not cover the screening universe.", "val-note"));
   const companies = new Set(report.rows.map((r) => r.cik)).size;
   host.append(interfaceNode("p", "Coverage definitions: " + fmt(report.rows.length) + " listed security rows (scan universe), " + fmt(companies) + " distinct SEC company identifiers, and dated prices counted only when a published security has a valid close. Provider market-data totals can include symbols outside this candidate universe. These figures use different denominators.", "val-note"));
   const withFinancials = report.rows.filter(
@@ -575,6 +579,8 @@ function companyPriceChart(row, expanded = false) {
   try {
     history = JSON.parse(readPreference(storageKey, "null"));
   } catch {}
+  const imported = Array.isArray(history?.points) && history.points.length >= 2;
+  if (!imported) history = row.published_price_history;
   if (!expanded) chart.dataset.priceHistory = securityKey(row);
   if (!Array.isArray(history?.points) || history.points.length < 2 || !Object.hasOwn(priceAdjustmentLabels, history.adjustment)) {
     chart.append(interfaceNode("small", "No price history", "val-note"));
@@ -593,11 +599,12 @@ function companyPriceChart(row, expanded = false) {
   ].join(",")).join(" ");
   const pricing = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
   const description = first.date + " to " + last.date + " · " + pricing.format(first.value) +
-    " to " + pricing.format(last.value) + " · " + priceAdjustmentLabels[adjustment] + " · " + source;
+    " to " + pricing.format(last.value) + " · " + priceAdjustmentLabels[adjustment] + " · " + source +
+    (history.adjustment_note ? " · " + history.adjustment_note : "");
   const svg = macroSvg("svg", {
     viewBox: "0 0 " + width + " " + height,
     role: "img",
-    "aria-label": row.ticker + " imported USD price history. " + description,
+    "aria-label": row.ticker + " USD price history. " + description,
   });
   svg.append(macroSvg("polyline", {
     points: coordinates, fill: "none", stroke: "currentColor",
@@ -625,7 +632,9 @@ function companyPriceChart(row, expanded = false) {
     inspect.oninput = showObservation;
     showObservation();
     chart.append(axis, inspect, readout, interfaceNode("p", "Range " + pricing.format(low) + "–" + pricing.format(high), "val-note"),
-      interfaceNode("p", priceAdjustmentLabels[adjustment] + " · " + source + " · " + points.length + " observations · browser import", "val-note"));
+      interfaceNode("p", priceAdjustmentLabels[adjustment] + " · " + source + " · " + points.length +
+        " observations · " + (imported ? "browser import" : "published selected-company feed") +
+        (history.adjustment_note ? " · " + history.adjustment_note : ""), "val-note"));
   }
   return chart;
 }

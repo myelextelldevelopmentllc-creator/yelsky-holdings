@@ -1,0 +1,26 @@
+"""Private Brain indexes retain source versions and page locations."""
+import tempfile
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+from research.brain import build_index
+
+
+class BrainIndexTests(unittest.TestCase):
+    def test_versions_and_pages(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / 'brain.zip'
+            with ZipFile(archive, 'w') as output:
+                output.writestr('knowledge/extracted_pdfs/source.md',
+                                '# Research example\n\n## Page 2\n\nA research passage with enough words to be searchable and citeable.\n')
+                output.writestr('knowledge/original/Notes/PDFs/source.pdf', b'%PDF-1.7 example')
+            index = build_index(archive)
+            self.assertEqual(len(index['documents']), 1)
+            self.assertTrue(index['documents'][0]['page_marked'])
+            self.assertEqual(index['passages'][0]['page'], 2)
+            self.assertEqual(index['passages'][0]['version_sha256'],
+                             index['documents'][0]['version_sha256'])
+            self.assertEqual(len(index['documents'][0]['version_sha256']), 64)
+            self.assertEqual(len(index['original_pdfs']), 1)
+            self.assertEqual(index['original_pdfs'][0]['bytes'], 16)

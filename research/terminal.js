@@ -961,7 +961,45 @@ function renderTerminalPortfolio() {
             [sector, value, (value / book.equity * 100).toFixed(1) + "%"])));
       if (largest && largest.value / book.equity > .25)
         section.append(tn("p", "The largest issuer exceeds 25% of marked equity. Review your own concentration limit.", "val-alert"));
-      section.append(tn("p", "Uses dated published closes and current SIC labels. Correlations, beta, liquidity, currency exposure and drawdown need verified history and position data.", "val-note"));
+      let scenarioValue = 0, scenarioMarked = 0, scenarioCount = 0;
+      for (const position of priced) {
+        let notes = [];
+        try { notes = JSON.parse(localStorage.getItem("yelsky.brain.notes." + position.key) || "[]"); }
+        catch { /* Ignore invalid local research records. */ }
+        if (!Array.isArray(notes)) continue;
+        const withBear = notes.slice().reverse().find(note =>
+          Number.isFinite(note.evaluation?.assumptions?.bear) &&
+          note.evaluation.assumptions.bear >= 0);
+        if (!withBear) continue;
+        scenarioValue += position.quantity * withBear.evaluation.assumptions.bear;
+        scenarioMarked += position.value;
+        scenarioCount++;
+      }
+      section.append(tn("p", scenarioCount ?
+        "Analyst bear scenarios cover " + scenarioCount + " of " + priced.length +
+        " marked positions · current value " + money(scenarioMarked) +
+        " · scenario value " + money(scenarioValue) +
+        " · difference " + money(scenarioValue - scenarioMarked) +
+        ". Scenarios use saved values per share and may be stale." :
+        "No saved per-share bear scenarios cover marked positions. Save an evaluated Brain decision to compare downside.", "val-note"));
+      const histories = priced.slice().sort((a, b) => b.value - a.value).slice(0, 10).map(position => {
+        try {
+          const history = JSON.parse(localStorage.getItem("yelsky.price-history.v1." + position.key) || "null");
+          return [position.key, history && ["split", "total_return"].includes(history.adjustment) &&
+            Array.isArray(history.points) ? history : null];
+        } catch { return [position.key, null]; }
+      }).filter(([, history]) => history);
+      const pairs = [];
+      for (let first = 0; first < histories.length; first++)
+        for (let second = first + 1; second < histories.length; second++) {
+          const result = TerminalMath.returnCorrelation(histories[first][1].points, histories[second][1].points);
+          if (result) pairs.push([histories[first][0], histories[second][0],
+            result.value.toFixed(2), result.observations]);
+        }
+      if (pairs.length) section.append(tn("h4", "Overlapping daily return correlations"),
+        terminalTable(["Position A", "Position B", "Correlation", "Paired days"], pairs));
+      section.append(tn("p", "Correlations require at least 30 matching daily returns from browser-imported split or total-return adjusted prices. Up to ten largest marked positions are compared. Import policies are user-attested; mixed dividend policies can change results.", "val-note"));
+      section.append(tn("p", "Uses dated published closes and current SIC labels. Beta, liquidity, currency exposure and drawdown still need verified history and position data.", "val-note"));
       host.append(section);
     }
     host.append(

@@ -38,8 +38,9 @@ console.log('Brain decision gates, margin, negative cash flow, missing citations
 const learn = vm.runInContext('learnedBrainMargin', sandbox);
 const outcomes = Array.from({ length: 5 }, (_, index) => ({
   created_at_utc: `2026-01-0${index + 1}`,
+  cost_bps: 10,
   evaluation: { state: 'LONG_CANDIDATE', margin: .25 },
-  outcome: { status: 'observed', verified: true, base_error_pct: 20 + index, change_pct: -10 },
+  outcome: { status: 'observed', verified: true, date: '2026-01-20', base_error_pct: 20 + index, change_pct: -10, net_change_pct: -10.2 },
 }));
 assert.equal(learn(outcomes, .2).value, .2);
 assert.equal(learn(outcomes.slice(0, 4), .2).value, .2);
@@ -50,6 +51,7 @@ assert.equal(news(row, { as_of: '2026-11-20', news: { items: [
 ] } }).length, 1);
 const outcome = vm.runInContext('brainOutcome', sandbox);
 const historical = {
+  cost_bps: 10,
   review_date: '2026-12-01',
   evaluation: { assumptions: { base: 150 }, facts: [
     { label: 'Dated close', value: 100, date: '2026-11-19', adjustment_policy: 'unadjusted' },
@@ -59,8 +61,11 @@ assert.equal(outcome(historical, row, snapshot).status, 'pending');
 const later = { ...row, market_price: { close: 120, as_of: '2026-12-02', source: 'Fixture', adjustment_policy: 'unadjusted' } };
 assert.equal(outcome(historical, later, { snapshot_id: 'later' }).status, 'observed');
 assert.equal(outcome(historical, later, { snapshot_id: 'later' }).base_error_pct, -20);
+assert.equal(outcome(historical, later, { snapshot_id: 'later' }).net_change_pct, 19.8);
 assert.equal(outcome(historical, { ...later, market_price: { ...later.market_price, adjustment_policy: 'split_adjusted' } }, { snapshot_id: 'later' }).status, 'pending');
 
 assert.equal(learn(outcomes, .6).value, .6);
-const holdout = Array.from({length: 5}, (_, index) => ({ created_at_utc: `2026-02-0${index + 1}`, evaluation: {state: 'LONG_CANDIDATE', margin: index ? .35 : .22}, outcome: {status: 'observed', verified: true, base_error_pct: 20, change_pct: index ? 10 : -10} }));
-assert.equal(learn([...outcomes, ...holdout], .2).value, .25);
+const holdout = Array.from({length: 5}, (_, index) => ({ created_at_utc: `2026-02-0${index + 1}`, cost_bps: 10, evaluation: {state: 'LONG_CANDIDATE', margin: index ? .35 : .22}, outcome: {status: 'observed', verified: true, base_error_pct: 20, change_pct: index ? 10 : -10, net_change_pct: index ? 9.8 : -10.2} }));
+const rejected = Array.from({length: 5}, (_, index) => ({ created_at_utc: `2026-03-0${index + 1}`, cost_bps: 10, evaluation: {state: 'NO_TRADE', margin: .1}, outcome: {status: 'observed', verified: true, base_error_pct: 20, change_pct: -5, net_change_pct: -5.2} }));
+assert.equal(learn([...outcomes, ...holdout], .2).value, .2);
+assert.equal(learn([...outcomes, ...holdout, ...rejected], .2).value, .25);

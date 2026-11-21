@@ -21,15 +21,18 @@ function brainSearch(query, passages, limit = 20) {
 }
 function brainCitation(passage) {
   return passage.title + (passage.page ? " · p. " + passage.page : " · section") +
-    " · " + passage.source_path + " · " + passage.chunk_id;
+    " · " + passage.source_path +
+    (passage.publication_year ? " · " + passage.publication_year : "") +
+    (passage.version_sha256 ? " · version " + passage.version_sha256.slice(0, 12) : "") +
+    " · " + passage.chunk_id;
 }
 function renderBrainSources() {
   const host = $("brain-sources");
   host.replaceChildren();
   const documents = new Map();
-  for (const passage of brainPassages) documents.set(passage.document_id, passage.title);
-  for (const [id, title] of [...documents].sort((a, b) => a[1].localeCompare(b[1]))) {
-    const button = tb(title, () => {
+  for (const passage of brainPassages) documents.set(passage.document_id, passage);
+  for (const [id, passage] of [...documents].sort((a, b) => a[1].title.localeCompare(b[1].title))) {
+    const button = tb(passage.title + (passage.publication_year ? " · " + passage.publication_year : ""), () => {
       brainSource = brainSource === id ? "" : id;
       renderBrainSources();
       renderBrainSearch();
@@ -107,9 +110,10 @@ function renderBrainLearning() {
   const requested = Number($("brain-margin").value) / 100;
   const learning = learnedBrainMargin(readBrainNotes(), requested);
   host.append(tn("h4", "Feedback"), tn("p", learning.count +
-    " verified completed long-candidate outcomes · effective margin " +
+    " verified long-candidate outcomes · " + learning.rejected_count +
+    " verified rejected or watchlist outcomes · effective margin " +
     (learning.value * 100).toFixed(0) + "%", "val-note"));
-  if (!learning.validated) host.append(tn("p", "The requested margin is active. A change requires at least ten verified outcomes and a later holdout where it reduces losing cases while retaining a winning case.", "val-note"));
+  if (!learning.validated) host.append(tn("p", "The requested margin is active. A change requires ten verified long outcomes, five verified rejected or watchlist outcomes, recorded costs, and a later holdout that reduces net losing cases without excessive missed winners.", "val-note"));
   if (learning.adjustment) host.append(tn("p", "The required margin increased by " +
     (learning.adjustment * 100).toFixed(0) + " percentage points after larger forecast errors.", "val-note"));
 }
@@ -195,14 +199,22 @@ function renderBrainNotes() {
     if (note.outcome?.status === "observed") {
       details.append(tn("p", "Outcome at " + note.outcome.date + " · close $" +
         note.outcome.close.toFixed(2) + " · base forecast error " +
-        note.outcome.base_error_pct.toFixed(1) + "%", "val-note"));
-      const verify = tb(note.outcome.verified ? "Outcome verified" : "Verify corporate actions and outcome", () => {
+        note.outcome.base_error_pct.toFixed(1) + "%" +
+        (Number.isFinite(note.outcome.net_change_pct) ?
+          " · hypothetical net change " + note.outcome.net_change_pct.toFixed(1) + "% after recorded costs" :
+          " · costs not recorded"), "val-note"));
+      const verify = tb(note.outcome.verified ? "Outcome verified" : "Verify corporate actions and outcome", async () => {
         note.outcome.verified = true;
-        try { localStorage.setItem(brainNoteKey(), JSON.stringify(readBrainNotes().map(item =>
+        const key = brainNoteKey();
+        try { localStorage.setItem(key, JSON.stringify(readBrainNotes().map(item =>
           item.created_at_utc === note.created_at_utc ? note : item))); }
         catch { $("brain-note-status").textContent = "Outcome verification could not be saved."; return; }
         renderBrainNotes();
         renderBrainLearning();
+        if ($("brain-save-private").checked) {
+          try { await privateSaveRecord(key); $("brain-note-status").textContent = "Verified outcome saved in private storage."; }
+          catch (error) { $("brain-note-status").textContent = "Verified outcome saved in this browser. Server copy: " + error.message; }
+        }
       });
       verify.disabled = !!note.outcome.verified;
       details.append(verify);
@@ -227,7 +239,9 @@ $("brain-import").onchange = async event => {
         typeof p.document_id !== "string" || typeof p.chunk_id !== "string"))
       throw Error("Unsupported research index.");
     brainPassages = index.passages;
-    $("brain-status").textContent = brainPassages.length + " passages loaded in this tab from " + file.name + ".";
+    $("brain-status").textContent = brainPassages.length + " passages loaded in this tab from " +
+      file.name + " · " + (Array.isArray(index.original_pdfs) ? index.original_pdfs.length : 0) +
+      " original PDF files inventoried in the private archive. The PDFs themselves stay in the archive.";
     renderBrainSources();
     renderBrainSearch();
   } catch (error) {
@@ -239,7 +253,7 @@ $("brain-query").oninput = renderBrainSearch;
 $("brain-query").onkeydown = event => {
   if (event.key === "Enter") renderBrainSearch();
 };
-$("brain-save").onclick = () => {
+$("brain-save").onclick = async () => {
   const thesis = $("brain-thesis").value.trim();
   const missing = $("brain-missing").value.trim();
   if (!thesis || !missing) {
@@ -248,6 +262,11 @@ $("brain-save").onclick = () => {
   }
   if (lastBrainDecision && !$("brain-review-date").value) {
     $("brain-note-status").textContent = "Set a review date to track the decision outcome.";
+    return;
+  }
+  const costBps = Number($("brain-cost-bps").value);
+  if (!$("brain-cost-bps").value.trim() || !Number.isInteger(costBps) || costBps < 0 || costBps > 1000) {
+    $("brain-note-status").textContent = "Enter a hypothetical cost from 0 to 1,000 basis points per side.";
     return;
   }
   const citations = brainPassages.filter(p => brainCitations.has(p.chunk_id)).map(brainCitation);
@@ -261,16 +280,22 @@ $("brain-save").onclick = () => {
     annual_period: row?.period_end || null,
     price_date: row?.market_price?.as_of || null,
     decision: $("brain-decision").value,
+    cost_bps: costBps,
     review_date: $("brain-review-date").value || null,
     thesis, missing, citations,
   };
   try {
     const notes = readBrainNotes();
     notes.push(note);
-    localStorage.setItem(brainNoteKey(), JSON.stringify(notes.slice(-100)));
+    const key = brainNoteKey();
+    localStorage.setItem(key, JSON.stringify(notes.slice(-100)));
     $("brain-note-status").textContent = "Decision saved with its source and snapshot dates in this browser.";
     renderBrainNotes();
     renderBrainLearning();
+    if ($("brain-save-private").checked) {
+      try { await privateSaveRecord(key); $("brain-note-status").textContent = "Decision saved in this browser and private storage."; }
+      catch (error) { $("brain-note-status").textContent = "Decision saved in this browser. Server copy: " + error.message; }
+    }
   } catch {
     $("brain-note-status").textContent = "Browser storage is unavailable. Copy your note before leaving.";
   }
@@ -293,13 +318,32 @@ $("brain-ai-draft").onclick = async () => {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ticker: row.ticker, question: $("brain-ai-question").value.trim(),
         snapshot: { as_of: report.as_of, annual_period: row.period_end,
-          close: row.market_price, trailing: row.trailing, filing: row.quarterly_filing?.accession },
+          close: row.market_price, trailing: row.trailing, filing: row.quarterly_filing?.accession,
+          filing_period: row.quarterly_filing?.period_end,
+          filing_facts: (row.quarterly_filing?.facts || []).slice(0, 12).map(fact => ({
+            key: fact.key, value: fact.value, unit: fact.unit, end: fact.end, basis: fact.basis })),
+          annual: { revenue: row.metrics?.revenue, operating_income: row.metrics?.operating_income,
+            free_cash_flow: row.metrics?.free_cash_flow }, model_type: row.model?.model_type },
+        assumptions: { base: Number($("brain-base-value").value) || null,
+          bear: Number($("brain-bear-value").value) || null },
+        thesis: $("brain-thesis").value.trim().slice(0, 2000),
         news: relevantBrainNews(row, report).map(item => ({ title: item.title,
           summary: item.summary, published_at_utc: item.published_at_utc, url: safeArticleLink(item) })),
         sources }),
     });
     if (typeof result.memo !== "string") throw Error("AI draft unavailable.");
     host.append(tn("p", result.memo, "brain-passage"));
+    if (result.calculations && Object.keys(result.calculations).length)
+      host.append(tn("p", "Checked arithmetic · base margin " +
+        (result.calculations.base_margin_pct ?? "unavailable") + "% · bear change " +
+        (result.calculations.bear_change_pct ?? "unavailable") + "%", "val-note"));
+    if (Array.isArray(result.references)) {
+      const refs = tn("details");
+      refs.append(tn("summary", "Evidence IDs supplied to the draft"));
+      for (const ref of result.references) refs.append(tn("p", ref.id + " · " + ref.type +
+        " · " + (ref.citation || ref.title || ref.accession || "Source details unavailable"), "val-note"));
+      host.append(refs);
+    }
     status.textContent = "Draft from " + result.model + " · verify against original sources.";
   } catch (error) { status.textContent = error.message; }
 };
