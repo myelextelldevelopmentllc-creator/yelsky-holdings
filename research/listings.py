@@ -10,6 +10,7 @@ import time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -28,15 +29,38 @@ EXCLUDED = (
 COMMON = re.compile(r"\b(?:common stock|common shares|ordinary shares|ordinary stock)\b", re.I)
 
 
-def download_directories(directory: Path, contact: str) -> tuple[Path, Path]:
+def _download_directory(kind: str, url: str, contact: str, *, opener=urlopen,
+                        sleep=time.sleep, retries: int = 3) -> bytes:
+    request = Request(url, headers={"User-Agent": f"EquityResearchLab/0.1 {contact}"})
+    for attempt in range(retries + 1):
+        try:
+            with opener(request, timeout=45) as response:
+                return response.read(20_000_001)
+        except HTTPError as error:
+            if error.code not in {429, 500, 502, 503, 504} or attempt == retries:
+                raise RuntimeError(f"{kind} directory request failed with HTTP {error.code}") from error
+            retry_after = error.headers.get("Retry-After")
+            try:
+                delay = max(0, min(int(retry_after), 60)) if retry_after is not None else 0
+            except (TypeError, ValueError):
+                delay = 0
+            sleep(max(delay, min(2 ** attempt, 30)))
+        except (URLError, TimeoutError) as error:
+            if attempt == retries:
+                raise RuntimeError(f"{kind} directory request failed: {type(error).__name__}") from error
+            sleep(min(2 ** attempt, 30))
+    raise AssertionError("unreachable")
+
+
+def download_directories(directory: Path, contact: str, *, opener=urlopen,
+                         sleep=time.sleep, retries: int = 3) -> tuple[Path, Path]:
     if not contact or "@" not in contact or "example." in contact.lower():
         raise ValueError("Set SEC_CONTACT to a real contact before downloading listing files")
     directory.mkdir(parents=True, exist_ok=True)
     paths = []
     for kind, url in DIRECTORIES.items():
-        request = Request(url, headers={"User-Agent": f"EquityResearchLab/0.1 {contact}"})
-        with urlopen(request, timeout=45) as response:
-            raw = response.read(20_000_001)
+        raw = _download_directory(kind, url, contact, opener=opener,
+                                  sleep=sleep, retries=retries)
         if len(raw) > 20_000_000:
             raise ValueError(f"{kind} directory exceeded 20 MB")
         # Reject a sign-in, error or marketing page before writing to disk.
