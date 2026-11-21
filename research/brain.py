@@ -113,7 +113,7 @@ def build_index(archive_path: Path) -> dict:
 
 
 def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: Path,
-                       manifest_path: Path) -> dict:
+                       manifest_path: Path, pdf_root: Path | None = None) -> dict:
     """Validate the user's full text export without copying its contents into site assets."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     expected = manifest["stats"]
@@ -131,6 +131,18 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
         if len(paths) != 1 or paths[0].stat().st_size > 5_000_000:
             raise ValueError("Missing, duplicate, or oversized PDF text extract: " + item["id"])
         extracts[item["id"]] = paths[0].read_text(encoding="utf-8")
+    original_pdfs = []
+    if pdf_root:
+        for item in pdfs:
+            candidates = list(pdf_root.rglob(Path(item["source_path"]).name))
+            if len(candidates) != 1:
+                raise ValueError("Missing or duplicate original PDF: " + item["source_path"])
+            candidate = candidates[0]
+            digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+            if digest != item.get("sha256"):
+                raise ValueError("Original PDF hash mismatch: " + item["source_path"])
+            original_pdfs.append({"path": item["source_path"], "sha256": digest,
+                                  "bytes": candidate.stat().st_size})
     passages = []
     seen = set()
     for line in chunks_path.read_text(encoding="utf-8").splitlines():
@@ -160,20 +172,37 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
                          if item["page"] is not None})
     if indexed_pages + expected.get("empty_pdf_pages", 0) != expected["pdf_pages"]:
         raise ValueError("PDF page coverage does not match the manifest")
-    coverage = {"status": "text_complete_originals_missing", "expected_pdfs": expected["pdfs"],
-                "extracted_pdfs": len(extracts), "original_pdfs": 0,
+    coverage = {"status": "complete" if len(original_pdfs) == len(pdfs) else "text_complete_originals_missing", "expected_pdfs": expected["pdfs"],
+                "extracted_pdfs": len(extracts), "original_pdfs": len(original_pdfs),
                 "original_pdf_metadata": len(pdfs),
                 "indexed_pdf_pages": indexed_pages, "expected_pdf_pages": expected["pdf_pages"],
                 "empty_pdf_pages": expected.get("empty_pdf_pages", 0),
                 "expected_original_markdown": expected["md"], "original_markdown": len(markdown),
                 "expected_source_chunks": expected["chunks"], "indexed_passages": len(passages),
                 "manifest_version": manifest.get("version")}
+    if pdf_root:
+        for source_pdf in original_pdfs:
+            pdf_path = next(pdf_root.rglob(Path(source_pdf["path"]).name))
+            from pypdf import PdfReader
+            reader = PdfReader(str(pdf_path))
+            for page_number, page_obj in enumerate(reader.pages, 1):
+                text = page_obj.extract_text() or ""
+                for offset in range(0, len(text), 1500):
+                    passage = text[offset:offset + 1500].strip()
+                    if len(passage) < 30:
+                        continue
+                    document_id = next(item["document_id"] for item in records if item.get("source_path") == source_pdf["path"])
+                    passages.append({"document_id": document_id,
+                        "chunk_id": f"supp-{document_id}-p{page_number}-c{offset//1500}",
+                        "title": Path(source_pdf["path"]).stem, "source_path": source_pdf["path"],
+                        "page": page_number, "publication_year": None,
+                        "version_sha256": source_pdf["sha256"], "text": passage})
     sources = [{"document_id": item["id"], "title": item.get("title"),
                 "source_path": item.get("source_path"), "version_sha256": item.get("sha256"),
                 "file_type": item.get("file_type"), "pages": item.get("pages")}
                for item in records]
     return {"format": "yelsky-brain-pilot-v1", "documents": sources,
-            "original_pdfs": [], "coverage": coverage, "passages": passages}
+            "original_pdfs": original_pdfs, "coverage": coverage, "passages": passages}
 
 
 def main() -> None:
@@ -183,12 +212,13 @@ def main() -> None:
     parser.add_argument("--chunks", type=Path)
     parser.add_argument("--extracts-root", type=Path)
     parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--pdf-root", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.archive:
         index = build_index(args.archive)
     elif all((args.documents, args.chunks, args.extracts_root, args.manifest)):
-        index = build_export_index(args.documents, args.chunks, args.extracts_root, args.manifest)
+        index = build_export_index(args.documents, args.chunks, args.extracts_root, args.manifest, args.pdf_root)
     else:
         parser.error("Provide a ZIP archive or all four full-export paths")
     args.out.parent.mkdir(parents=True, exist_ok=True)
