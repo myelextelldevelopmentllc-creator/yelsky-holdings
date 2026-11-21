@@ -74,6 +74,20 @@ jobs:
       - name: Prepare daily market-data cache keys
         id: market-cache-date
         run: python3 scripts/market_cache_keys.py
+      - name: Prepare selected history cache key
+        id: history-cache-key
+        env:
+          HISTORY_SYMBOLS: ${{ env.MASSIVE_HISTORY_SYMBOLS }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import os
+
+          symbols = os.environ['HISTORY_SYMBOLS']
+          digest = hashlib.sha256(symbols.encode()).hexdigest()[:16]
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write(f'symbols_hash={digest}\n')
+          PY
       - name: Restore prior validated daily prices
         uses: actions/cache/restore@v4
         with:
@@ -100,7 +114,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: data/raw/market/massive-history.json
-          key: massive-history-v1-${{ steps.market-cache-date.outputs.day }}-${{ env.MASSIVE_HISTORY_SYMBOLS }}
+          key: massive-history-v1-${{ steps.market-cache-date.outputs.day }}-${{ steps.history-cache-key.outputs.symbols_hash }}
       - name: Fetch selected-company adjusted daily history
         run: python3 -m research.massive_history
       - name: Fetch optional stock-news headlines
