@@ -1,6 +1,6 @@
 // Deliberate upload/download. Private research is never embedded in public assets.
 function privateRecordKey(key) {
-  return /^yelsky\.(watchlist\.v1|scans\.v1|note\..+|review\..+|model\..+)$/.test(
+  return /^yelsky\.(watchlist\.v1|scans\.v1|note\..+|review\..+|model\..+|brain\.notes\..+|terminal\.ledger)$/.test(
     key,
   );
 }
@@ -24,14 +24,30 @@ async function privateRequest(path, options = {}) {
     throw Error("Private sync failed (" + response.status + ").");
   return response.json();
 }
+async function privateSaveRecord(key) {
+  if (!privateRecordKey(key)) throw Error("This record cannot be synced.");
+  const revisions = JSON.parse(localStorage.getItem("yelsky.sync.revisions") || "{}");
+  const remote = await privateRequest("records/" + encodeURIComponent(key));
+  if (remote.revision !== 0 && revisions[key] !== remote.revision)
+    throw Error("A saved server version exists. Download and review it before uploading.");
+  const result = await privateRequest("records/" + encodeURIComponent(key), {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ revision: remote.revision, value: localStorage.getItem(key) }),
+  });
+  revisions[key] = result.revision;
+  localStorage.setItem("yelsky.sync.revisions", JSON.stringify(revisions));
+  return result;
+}
 function initPrivateSync() {
   const panel = interfaceNode("section", undefined, "health-section"),
     status = interfaceNode(
       "p",
-      "Notes, watchlists, presets and model drafts remain in this browser until you explicitly sync.",
+      "Notes, Brain decisions, the paper ledger, watchlists, presets and model drafts remain in this browser until you explicitly sync.",
       "val-note",
     );
+  panel.id = "private-storage";
   panel.append(interfaceNode("h2", "Private research storage"));
+  panel.append(interfaceNode("p", "Optional account storage for your private notes, Brain decisions, watchlists, paper ledger and model drafts. Upload and download are manual; this does not store the imported Brain library or place trades.", "val-note"));
   const sign = interfaceNode(
     "a",
     "Sign in to private research ↗",

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import uuid
 from datetime import date
 from pathlib import Path
@@ -148,6 +149,10 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     financial_histories = {}
     from .providers import read_snapshot
     fmp_research = read_snapshot(output.parent.parent / "raw" / "market" / "fmp-research.json", hours=36)
+    history_snapshot = read_snapshot(output.parent.parent / "raw" / "market" / "massive-history.json", hours=36)
+    history_series = history_snapshot.get("series", {}) if history_snapshot.get("as_of") == as_of else {}
+    if not isinstance(history_series, dict):
+        history_series = {}
     for listing in rows:
         cik = listing["cik"]
         if cik not in cache:
@@ -195,6 +200,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
                         "market_price": quotes.get(listing["ticker"]),
+                        "published_price_history": history_series.get(listing["ticker"]),
                         "metrics": metrics["values"], "history_path": f"{output.stem}-financials/{cik}.json", "missing": metrics["missing"],
                         "evidence": metrics["evidence"], "event_evidence": event_evidence,
                         "market_cap_usd": cap, "market_cap_provenance": cap_details.get(listing["ticker"]),
@@ -228,12 +234,16 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         encoding="utf-8")
     from .providers import read_snapshot
     macro = read_snapshot(output.parent.parent / "raw" / "macro" / "fred.json", hours=36)
-    from .news import read_news
+    from .news import attach_authorized_articles, read_news
     news_dir = output.parent.parent / "raw" / "market"
     news = read_news(news_dir / "news.json" if (news_dir / "news.json").exists() else news_dir / "massive-news.json")
+    news = attach_authorized_articles(news, news_dir / "authorized-articles.json")
     benchmark_prices = {ticker: daily_prices["prices"].get(ticker) for ticker in ("SPY", "QQQ", "DIA", "IWM")} if daily_prices else {}
     from .massive import read_price_status
-    data = {"price_refresh": read_price_status(news_dir / "massive-status.json", as_of), "extended_research": {"status":fmp_research.get("status"),"symbols":fmp_research.get("symbols",[]),"calendar":fmp_research.get("calendar",{}),"retrieved_at_utc":fmp_research.get("retrieved_at_utc")}, "macro": macro, "news": news, "benchmark_prices": benchmark_prices, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
+    build_commit = os.getenv("GITHUB_SHA", "")
+    if len(build_commit) != 40 or any(c not in "0123456789abcdef" for c in build_commit.lower()):
+        build_commit = None
+    data = {"build_commit": build_commit, "history_status": {"status": history_snapshot.get("status"), "available": len(history_series), "requested": len(history_snapshot.get("symbols", [])), "retrieved_at_utc": history_snapshot.get("retrieved_at_utc")}, "price_refresh": read_price_status(news_dir / "massive-status.json", as_of), "extended_research": {"status":fmp_research.get("status"),"symbols":fmp_research.get("symbols",[]),"calendar":fmp_research.get("calendar",{}),"additional_calendars":fmp_research.get("additional_calendars",{}),"retrieved_at_utc":fmp_research.get("retrieved_at_utc")}, "macro": macro, "news": news, "benchmark_prices": benchmark_prices, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
             "nasdaq_file_time": snapshot["nasdaq_file_time"],
             "other_file_time": snapshot["other_file_time"], "price_source": str(price_csv) if price_csv else None,
             "score_method": score_method, "run_ids": run_ids, "screen_configs": screen_configs,
@@ -256,6 +266,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     template = template.replace("/*INTERFACE_CODE*/", (Path(__file__).parent / "interface.js").read_text(encoding="utf-8"))
     template = template.replace("/*WORKBENCH_CODE*/", (Path(__file__).parent / "workbench.js").read_text(encoding="utf-8"))
     template = template.replace("/*VALUATION_CODE*/", (Path(__file__).parent / "valuation.js").read_text(encoding="utf-8"))
+    template = template.replace("/*BRAIN_CODE*/", (Path(__file__).parent / "brain.js").read_text(encoding="utf-8"))
+    template = template.replace("/*BRAIN_DECISION_CODE*/", (Path(__file__).parent / "brain_decision.js").read_text(encoding="utf-8"))
     output.write_text(template.replace("/*REPORT_DATA*/null", payload), encoding="utf-8")
     csv_path = output.with_suffix(".csv")
     with csv_path.open("w", newline="", encoding="utf-8") as file:
@@ -289,6 +301,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     screened_counts = {name: sum(row["screens"].get(name, {}).get("score") is not None
                                  for row in results) for name in score_method}
     return {"html": str(output), "csv": str(csv_path), "as_of": as_of,
+            "build_commit": build_commit,
             "score_method": data["score_method"], "run_ids": run_ids,
             "screened_counts": screened_counts, "news_status": news.get("status"),
             "candidates": len(results), "quality_screened": sum(r["screens"]["quality"]["score"] is not None for r in results),

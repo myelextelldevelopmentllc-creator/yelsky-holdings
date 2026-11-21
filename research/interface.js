@@ -15,6 +15,12 @@ function writePreference(key, value) {
 function securityKey(row) {
   return [row.cik, row.exchange, row.ticker].join(":");
 }
+const priceAdjustmentLabels = {
+  unadjusted: "Unadjusted close",
+  split: "Split-adjusted close",
+  total_return: "Dividend- and split-adjusted close",
+};
+
 let watched = new Set();
 try {
   const values = JSON.parse(readPreference("yelsky.watchlist.v1", "[]"));
@@ -46,6 +52,9 @@ function displayStrategy(name) {
   return name.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 const viewNames = {
+  brain: "Investment Brain",
+  calendar: "Financial calendar",
+  guide: "AI & user guide",
   desk: "Desk overview",
   news: "News & events",
   universe: "Scan builder",
@@ -54,6 +63,7 @@ const viewNames = {
   terminal: "Research terminal",
   methodology: "Methodology",
   data: "Data & coverage",
+  storage: "Private research storage",
 };
 function normalizeView(hash) {
   const name = hash.replace(/^#\/?/, "");
@@ -67,7 +77,8 @@ function normalizeView(hash) {
 }
 function navigateWorkspace(view, changeHistory = true) {
   view = normalizeView(view);
-  const section = view === "watchlist" ? "universe" : view;
+  const section = view === "watchlist" ? "universe" :
+    view === "brain" ? "terminal" : view === "storage" ? "data" : view;
   for (const panel of document.querySelectorAll("[data-workspace]"))
     panel.hidden = panel.dataset.workspace !== section;
   for (const link of document.querySelectorAll("[data-route]")) {
@@ -95,14 +106,18 @@ function navigateWorkspace(view, changeHistory = true) {
   $("export-scan").hidden = watchlistOnly;
   if (view === "desk") renderDesk();
   if (view === "news") renderNews();
+  if (view === "calendar") renderFinancialCalendar();
   if (section === "universe") {
     page = 0;
     render();
   }
-  if (view === "data") renderDataHealth();
+  if (section === "data") renderDataHealth();
+  if (view === "brain") terminalTab("brain");
   if (changeHistory && location.hash !== "#" + view)
     history.pushState(null, "", location.href.split("#")[0] + "#" + view);
   window.scrollTo({ top: 0, behavior: "auto" });
+  if (view === "storage") requestAnimationFrame(() =>
+    $("private-storage").scrollIntoView({ behavior: "auto", block: "start" }));
 }
 function updateEmptyState() {
   const title = $("empty").querySelector("strong"),
@@ -128,10 +143,17 @@ function interfaceNode(tag, text, className) {
 function renderDataHealth() {
   const host = $("data-health");
   host.replaceChildren();
+  host.append(interfaceNode("p", "Application build: " +
+    (report.build_commit ? report.build_commit.slice(0, 7) : "local or unavailable") +
+    " · financial cutoff: " + report.as_of + ". Compare this build with the latest merged commit before assuming a feature is deployed.", "val-note"));
   host.append(interfaceNode('p','Extended FMP research: '+(report.extended_research?.status||'unconfigured')+' · loaded symbols: '+(report.extended_research?.symbols?.join(', ')||'none')+'. Full-universe screening coverage is independent of this selected-company research sample.','val-note'));
   const priceRefresh = report.price_refresh || {};
   if (priceRefresh.status && priceRefresh.status !== 'not_recorded')
     host.append(interfaceNode('p', 'Price refresh: '+priceRefresh.status+' · provider: '+(priceRefresh.provider_status||'available')+' · price date: '+(priceRefresh.price_date||'unavailable')+'. '+(priceRefresh.message||''), 'val-note'));
+  const historyStatus = report.history_status || {};
+  host.append(interfaceNode("p", "Selected-company adjusted history: " + (historyStatus.status || "unconfigured") +
+    " · " + (historyStatus.available || 0) + " / " + (historyStatus.requested || 0) +
+    " selected symbols. Provider adjustments and corporate actions require independent review; this sample does not cover the screening universe.", "val-note"));
   const companies = new Set(report.rows.map((r) => r.cik)).size;
   host.append(interfaceNode("p", "Coverage definitions: " + fmt(report.rows.length) + " listed security rows (scan universe), " + fmt(companies) + " distinct SEC company identifiers, and dated prices counted only when a published security has a valid close. Provider market-data totals can include symbols outside this candidate universe. These figures use different denominators.", "val-note"));
   const withFinancials = report.rows.filter(
@@ -533,3 +555,293 @@ initDesk();
 initPrivateSync();
 initTerminal();
 navigateWorkspace(location.hash, false);
+
+function formatScreenScore(score) {
+  return Number.isFinite(score) ? score.toFixed(1) : "—";
+}
+
+function screenScoreRing(score, label) {
+  const ring = interfaceNode("span", undefined, "ring");
+  const available = Number.isFinite(score);
+  ring.setAttribute("role", "img");
+  ring.setAttribute("aria-label", label + (available ? " " + formatScreenScore(score) + " out of 100" : " unavailable"));
+  ring.style.setProperty("--progress", (available ? Math.min(100, Math.max(0, score)) : 0) + "%");
+  const value = interfaceNode("span", formatScreenScore(score));
+  value.setAttribute("aria-hidden", "true");
+  ring.append(value);
+  return ring;
+}
+
+function companyPriceChart(row, expanded = false) {
+  const chart = interfaceNode("div", undefined, expanded ? "company-price-plot expanded" : "company-price-plot");
+  const storageKey = "yelsky.price-history.v1." + securityKey(row);
+  let history;
+  try {
+    history = JSON.parse(readPreference(storageKey, "null"));
+  } catch {}
+  const imported = Array.isArray(history?.points) && history.points.length >= 2;
+  if (!imported) history = row.published_price_history;
+  if (!expanded) chart.dataset.priceHistory = securityKey(row);
+  if (!Array.isArray(history?.points) || history.points.length < 2 || !Object.hasOwn(priceAdjustmentLabels, history.adjustment)) {
+    chart.append(interfaceNode("small", "No price history", "val-note"));
+    return chart;
+  }
+
+  const { points, source, adjustment } = history;
+  const first = points[0], last = points.at(-1);
+  const low = Math.min(...points.map(p => p.value));
+  const high = Math.max(...points.map(p => p.value));
+  const width = expanded ? 320 : 96, height = expanded ? 130 : 28;
+  const start = Date.parse(first.date), end = Date.parse(last.date);
+  const coordinates = points.map(p => [
+    3 + (width - 6) * (Date.parse(p.date) - start) / (end - start),
+    high === low ? height / 2 : 3 + (height - 6) * (high - p.value) / (high - low),
+  ].join(",")).join(" ");
+  const pricing = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
+  const description = first.date + " to " + last.date + " · " + pricing.format(first.value) +
+    " to " + pricing.format(last.value) + " · " + priceAdjustmentLabels[adjustment] + " · " + source +
+    (history.adjustment_note ? " · " + history.adjustment_note : "");
+  const svg = macroSvg("svg", {
+    viewBox: "0 0 " + width + " " + height,
+    role: "img",
+    "aria-label": row.ticker + " USD price history. " + description,
+  });
+  svg.append(macroSvg("polyline", {
+    points: coordinates, fill: "none", stroke: "currentColor",
+    "stroke-width": "2", "vector-effect": "non-scaling-stroke",
+  }));
+  chart.title = description;
+  chart.append(svg);
+  if (expanded) {
+    const axis = interfaceNode("div", undefined, "company-price-axis");
+    axis.append(interfaceNode("span", first.date), interfaceNode("span", last.date));
+    const inspect = document.createElement("input");
+    inspect.type = "range";
+    inspect.min = 0;
+    inspect.max = points.length - 1;
+    inspect.value = inspect.max;
+    inspect.setAttribute("aria-label", "Inspect daily close");
+    const readout = interfaceNode("p", "", "val-note");
+    readout.setAttribute("aria-live", "polite");
+    function showObservation() {
+      const point = points[Number(inspect.value)];
+      const text = point.date + " · " + pricing.format(point.value);
+      readout.textContent = text;
+      inspect.setAttribute("aria-valuetext", text);
+    }
+    inspect.oninput = showObservation;
+    showObservation();
+    chart.append(axis, inspect, readout, interfaceNode("p", "Range " + pricing.format(low) + "–" + pricing.format(high), "val-note"),
+      interfaceNode("p", priceAdjustmentLabels[adjustment] + " · " + source + " · " + points.length +
+        " observations · " + (imported ? "browser import" : "published selected-company feed") +
+        (history.adjustment_note ? " · " + history.adjustment_note : ""), "val-note"));
+  }
+  return chart;
+}
+
+function appendCompanyPriceHistory(host, row) {
+  const section = interfaceNode("section", undefined, "company-price-history");
+  const plot = interfaceNode("div");
+  const status = interfaceNode("p", "", "val-note");
+  status.setAttribute("role", "status");
+  const controls = interfaceNode("details");
+  const source = document.createElement("input");
+  source.required = true;
+  source.maxLength = 120;
+  const adjustment = document.createElement("select");
+  adjustment.required = true;
+  adjustment.append(new Option("Select adjustment policy", ""));
+  for (const [key, label] of Object.entries(priceAdjustmentLabels)) adjustment.append(new Option(label, key));
+  const file = document.createElement("input");
+  file.type = "file";
+  file.accept = ".csv,text/csv";
+  file.required = true;
+  const authorized = document.createElement("input");
+  authorized.type = "checkbox";
+  authorized.required = true;
+  function control(text, input) {
+    const label = interfaceNode("label", text);
+    input.setAttribute("aria-label", text.trim());
+    label.append(input);
+    return label;
+  }
+  const form = document.createElement("form");
+  const save = interfaceNode("button", "Save price history", "btn secondary");
+  const key = "yelsky.price-history.v1." + securityKey(row);
+  const remove = action("Remove imported history", () => {
+    try {
+      localStorage.removeItem(key);
+      refresh();
+      status.textContent = "Imported history removed.";
+      controls.querySelector("summary").focus();
+    } catch {
+      status.textContent = "Browser storage is unavailable.";
+    }
+  });
+  function refresh() {
+    plot.replaceChildren(companyPriceChart(row, true));
+    remove.hidden = readPreference(key, "null") === "null";
+    for (const node of document.querySelectorAll("[data-price-history]")) {
+      if (node.dataset.priceHistory === securityKey(row)) node.replaceWith(companyPriceChart(row));
+    }
+  }
+  form.append(control("Price source", source), control("Adjustment policy", adjustment), control("Daily USD CSV", file),
+    control(" I have permission to display these prices", authorized), save);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    save.disabled = true;
+    try {
+      const csv = file.files[0];
+      const origin = source.value.trim();
+      const policy = adjustment.value;
+      if (!origin) throw Error("Enter the price provider or dataset name.");
+      if (csv.size > 2 * 1024 * 1024) throw Error("CSV must be smaller than 2 MB.");
+      const points = TerminalMath.csv(await csv.text());
+      const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York" }).format(new Date());
+      if (points.some(p => p.value <= 0 || p.date > today)) throw Error("Use positive closes and dates through today.");
+      localStorage.setItem(key, JSON.stringify({ source: origin, adjustment: policy, points }));
+      refresh();
+      form.reset();
+      status.textContent = "Price history saved in this browser.";
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      save.disabled = false;
+    }
+  };
+  controls.append(interfaceNode("summary", "Import or replace price history"),
+    interfaceNode("p", "Use date,value headers with unique trading dates (YYYY-MM-DD) and positive USD closes for this security. Check the dataset’s source, adjustment policy and display terms.", "val-note"),
+    form, remove);
+  section.append(heading("Daily price history"), plot, controls, status);
+  host.append(section);
+  refresh();
+}
+
+let calendarSelectedDate = null;
+function calendarToday() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York", year: "numeric",
+    month: "2-digit", day: "2-digit" }).format(new Date());
+}
+function moveCalendarMonth(amount) {
+  const month = $("calendar-month").value || calendarToday().slice(0, 7);
+  const date = new Date(month + "-01T12:00:00Z");
+  date.setUTCMonth(date.getUTCMonth() + amount);
+  $("calendar-month").value = date.toISOString().slice(0, 7);
+  calendarSelectedDate = null;
+  renderFinancialCalendar();
+}
+function renderFinancialCalendar() {
+  const host = $("calendar-events"), agenda = $("calendar-day-events");
+  host.replaceChildren();
+  agenda.replaceChildren();
+  const today = calendarToday();
+  const monthInput = $("calendar-month");
+  if (!monthInput.value) monthInput.value = today.slice(0, 7);
+  const month = monthInput.value;
+  if (!/^\d{4}-\d{2}$/.test(month)) return;
+  const feed = report.extended_research?.calendar || { status: "unconfigured", rows: [] };
+  const events = (feed.rows || []).map(item => ({
+    date: item.date, ticker: item.symbol, kind: "earnings", title: "Earnings · provider scheduled date",
+    source: "FMP", details: "EPS estimate " + showValue(valueCell(item.values?.epsEstimated, "price")) +
+      " · EPS actual " + showValue(valueCell(item.values?.epsActual, "price")),
+  }));
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith("yelsky.brain.notes.")) continue;
+      let notes;
+      try { notes = JSON.parse(localStorage.getItem(key)); } catch { continue; }
+      if (!Array.isArray(notes)) continue;
+      for (const note of notes) {
+        if (note?.review_date) events.push({ date: note.review_date, ticker: note.ticker || "General",
+          kind: "review", title: "Research review", source: "Browser decision journal",
+          details: note.missing || "Review the saved thesis" });
+      }
+    }
+  } catch {}
+  const additional = report.extended_research?.additional_calendars || {};
+  for (const item of additional["economic-calendar"]?.rows || []) {
+    events.push({ date: item.date, ticker: item.country || "Global", kind: "economic", title: item.event,
+      source: "FMP economic calendar", details: "Previous " + (item.previous ?? "Unavailable") +
+        " · estimate " + (item.estimate ?? "Unavailable") + " · actual " + (item.actual ?? "Unavailable") +
+        " · source event units" });
+  }
+  for (const item of additional["dividends-calendar"]?.rows || []) {
+    events.push({ date: item.date, ticker: item.symbol, kind: "dividend", title: "Ex-dividend date",
+      source: "FMP dividend calendar", details: "Dividend per share " + (item.dividend ?? "Unavailable") +
+        " · currency " + (item.currency || "not supplied") + " · payment date " + (item.paymentDate || "unavailable") });
+  }
+  const query = $("calendar-query").value.trim().toLowerCase();
+  const from = $("calendar-from").value, through = $("calendar-through").value;
+  const kind = $("calendar-kind").value;
+  const watchedTickers = new Set(report.rows.filter(isWatched).map(row => row.ticker));
+  const visible = events.filter(event => /^\d{4}-\d{2}-\d{2}$/.test(event.date || "") &&
+    event.date.slice(0, 7) === month && (!from || event.date >= from) && (!through || event.date <= through) &&
+    (kind === "all" || event.kind === kind) &&
+    (!$("calendar-watchlist").checked || watchedTickers.has(event.ticker)) &&
+    (event.ticker + " " + event.title + " " + event.details).toLowerCase().includes(query))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.ticker.localeCompare(b.ticker));
+  $("calendar-status").textContent = "FMP earnings " + feed.status + " · snapshot " + report.as_of +
+    " · " + visible.length + " events in " + month + " · economic " +
+    (additional["economic-calendar"]?.status || "unconfigured") + " · dividends " +
+    (additional["dividends-calendar"]?.status || "unconfigured");
+  if (from && through && from > through) {
+    $("calendar-status").textContent = "Choose a Through date on or after From.";
+    return;
+  }
+  const first = new Date(month + "-01T12:00:00Z");
+  const days = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  const byDate = new Map();
+  for (const event of visible) {
+    if (!byDate.has(event.date)) byDate.set(event.date, []);
+    byDate.get(event.date).push(event);
+  }
+  if (!calendarSelectedDate?.startsWith(month)) {
+    calendarSelectedDate = month === today.slice(0, 7) ? today :
+      ([...byDate.keys()][0] || month + "-01");
+  }
+  for (const label of ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
+    host.append(interfaceNode("div", label, "calendar-weekday"));
+  for (let empty = 0; empty < first.getUTCDay(); empty++) {
+    const spacer = interfaceNode("div", undefined, "calendar-spacer");
+    spacer.setAttribute("aria-hidden", "true");
+    host.append(spacer);
+  }
+  for (let day = 1; day <= days; day++) {
+    const date = month + "-" + String(day).padStart(2, "0");
+    const items = byDate.get(date) || [];
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "calendar-day" + (date === today ? " is-today" : "");
+    button.setAttribute("aria-label", date + ", " + items.length +
+      (items.length === 1 ? " event" : " events"));
+    button.setAttribute("aria-pressed", String(date === calendarSelectedDate));
+    button.append(interfaceNode("strong", String(day), "calendar-date"));
+    if (items.length) button.append(interfaceNode("span", items.length + (items.length === 1 ? " event" : " events"), "calendar-count"));
+    for (const item of items.slice(0, 2))
+      button.append(interfaceNode("span", item.ticker + " · " + item.title, "calendar-preview calendar-preview-" + item.kind));
+    if (items.length > 2) button.append(interfaceNode("span", "+" + (items.length - 2) + " more", "calendar-more"));
+    button.onclick = () => { calendarSelectedDate = date; renderFinancialCalendar(); };
+    host.append(button);
+  }
+  $("calendar-agenda-title").textContent = "Events · " + calendarSelectedDate;
+  const selected = byDate.get(calendarSelectedDate) || [];
+  if (!selected.length) agenda.append(interfaceNode("p", "No events on this day for these filters.", "val-note"));
+  for (const event of selected) {
+    const card = interfaceNode("article", undefined, "calendar-event calendar-event-" + event.kind);
+    card.append(interfaceNode("small", event.kind.toUpperCase() + " · " + event.source),
+      interfaceNode("h3", event.ticker + " · " + event.title),
+      interfaceNode("p", event.details, "val-note"));
+    const row = report.rows.find(row => row.ticker === event.ticker);
+    if (row) card.append(action("Open " + row.ticker, () => {
+      navigateWorkspace("terminal"); terminalSelect(row); terminalTab("snapshot");
+    }));
+    agenda.append(card);
+  }
+}
+$("calendar-prev").onclick = () => moveCalendarMonth(-1);
+$("calendar-next").onclick = () => moveCalendarMonth(1);
+$("calendar-today").onclick = () => { $("calendar-month").value = calendarToday().slice(0, 7); calendarSelectedDate = null; renderFinancialCalendar(); };
+
+for (const id of ["calendar-month", "calendar-query", "calendar-kind", "calendar-from", "calendar-through", "calendar-watchlist"])
+  $(id).addEventListener("input", renderFinancialCalendar);

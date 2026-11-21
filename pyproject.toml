@@ -20,7 +20,7 @@ erl = "research.cli:main"
 include = ["research*"]
 
 [tool.setuptools.package-data]
-research = ["dashboard.html", "workbench.js", "valuation.js", "design.css", "interface.js", "scan.js", "desk.js", "funnel.js", "model_suite.js", "private_sync.js", "fmp_research.js", "market_views.js", "terminal_math.js", "terminal.js"]
+research = ["dashboard.html", "workbench.js", "valuation.js", "design.css", "interface.js", "scan.js", "desk.js", "funnel.js", "model_suite.js", "private_sync.js", "fmp_research.js", "market_views.js", "terminal_math.js", "terminal.js", "brain.js", "brain_decision.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

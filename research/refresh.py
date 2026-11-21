@@ -118,6 +118,7 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
         if min_candidates >= 1000 and not (report["quality_screened"] or report["growth_screened"]):
             raise ValueError("No operating companies scored; keeping previous site")
         manifest = {"as_of": as_of, "generated_at_utc": utcnow(),
+                    "build_commit": report.get("build_commit"),
                     "snapshot_id": universe["snapshot_id"],
                     "candidate_common": universe["candidate_common"],
                     "facts_with_rows": bulk["facts_with_rows"],

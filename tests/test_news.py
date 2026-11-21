@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from urllib.error import HTTPError
-from research.news import fetch_news, read_news
+from research.news import attach_authorized_articles, fetch_news, read_news
 
 class NewsTests(unittest.TestCase):
     now = datetime(2026, 11, 16, 15, tzinfo=timezone.utc)
@@ -32,6 +32,27 @@ class NewsTests(unittest.TestCase):
             self.assertEqual(fetch_news('',path,now=self.now)['status'],'unconfigured')
             self.assertEqual(fetch_news('TEST_KEY',path,now=self.now,opener=lambda *a,**kw:io.BytesIO(b'[]'))['status'],'unavailable')
             path.write_text('[]');self.assertEqual(read_news(path,now=self.now)['status'],'unavailable')
+    def test_full_article_requires_matching_active_display_permission(self):
+        urls = [f"https://publisher.example/{index}" for index in range(4)]
+        news = {"items": [{"url": url} for url in urls]}
+        approved = {
+            "public_display_authorized": True,
+            "text": "Cleared test article",
+            "credit": "Courtesy of the test publisher",
+            "display_until_utc": (self.now + timedelta(days=1)).isoformat(),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "authorized-articles.json"
+            path.write_text(json.dumps({
+                urls[0]: approved,
+                urls[1]: dict(approved, display_until_utc=self.now.isoformat()),
+                urls[2]: dict(approved, public_display_authorized=False),
+            }))
+            result = attach_authorized_articles(news, path, now=self.now)
+        self.assertEqual(result["items"][0]["authorized_article"]["text"], approved["text"])
+        self.assertTrue(all("authorized_article" not in item for item in result["items"][1:]))
+        self.assertNotIn("authorized_article", news["items"][0])
+
     def test_report_embeds_optional_news_and_benchmark_metadata(self):
         from test_research import ResearchTests
         from research.report import build_report

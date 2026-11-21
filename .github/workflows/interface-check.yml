@@ -5,12 +5,17 @@ on:
       - 'research/**'
       - 'cloudflare/**'
       - 'tests/test_private_worker.mjs'
+      - 'tests/test_private_sync.cjs'
+      - 'tests/test_ai_research.mjs'
+      - 'tests/test_brain_decision.cjs'
       - 'tests/test_fmp_transcript.mjs'
       - 'tests/test_fmp_expansion.py'
       - 'tests/test_sec_market_caps.py'
       - 'tests/test_market_views.cjs'
       - 'tests/test_news_media.py'
       - 'tests/test_price_refresh_recovery.py'
+      - 'tests/test_massive_history.py'
+      - 'tests/test_brain_index.py'
       - 'tests/browser_dashboard.py'
       - 'tests/browser_market_views.py'
       - 'tests/browser_terminal.py'
@@ -30,12 +35,17 @@ on:
       - 'research/**'
       - 'cloudflare/**'
       - 'tests/test_private_worker.mjs'
+      - 'tests/test_private_sync.cjs'
+      - 'tests/test_ai_research.mjs'
+      - 'tests/test_brain_decision.cjs'
       - 'tests/test_fmp_transcript.mjs'
       - 'tests/test_fmp_expansion.py'
       - 'tests/test_sec_market_caps.py'
       - 'tests/test_market_views.cjs'
       - 'tests/test_news_media.py'
       - 'tests/test_price_refresh_recovery.py'
+      - 'tests/test_massive_history.py'
+      - 'tests/test_brain_index.py'
       - 'tests/browser_dashboard.py'
       - 'tests/browser_market_views.py'
       - 'tests/browser_terminal.py'
@@ -74,6 +84,9 @@ jobs:
           node tests/test_scan_js.cjs
           node tests/test_model_suite_js.cjs
           node tests/test_private_worker.mjs
+          node tests/test_private_sync.cjs
+          node tests/test_ai_research.mjs
+          node tests/test_brain_decision.cjs
           node tests/test_fmp_transcript.mjs
           node tests/test_market_views.cjs
           node tests/test_terminal_math.cjs

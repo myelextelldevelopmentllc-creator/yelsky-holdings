@@ -14,11 +14,12 @@ class MassiveTests(unittest.TestCase):
         calls=[]
         def opener(request,**kwargs):
             calls.append(request)
-            return Response(json.dumps({'status':'OK','results':[{'T':'AAPL','c':123.45},{'T':'PAY','c':20}]}).encode())
+            return Response(json.dumps({'status':'OK','results':[{'T':'AAPL','c':123.45,'v':1000},{'T':'PAY','c':20}]}).encode())
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'prices.json'
             result=fetch_eod('TEST_SECRET_NOT_REAL',path,'2026-11-16',opener=opener)
             self.assertEqual(result['as_of'],'2026-11-13')
+            self.assertEqual(read_eod(path,'2026-11-16')['prices']['AAPL']['volume_shares'],1000)
             self.assertEqual(len(calls),1)
             self.assertNotIn('TEST_SECRET_NOT_REAL',path.read_text())
             self.assertNotIn('TEST_SECRET_NOT_REAL',calls[0].full_url)

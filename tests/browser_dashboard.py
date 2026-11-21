@@ -48,6 +48,7 @@ for i in range(36):
  r['market_cap_date']='2026-11-13' if r['market_price'] else None
  r['market_cap_provenance']={'estimated':True,'source':'SEC reported shares × dated close (estimate)','shares':10000000,'shares_date':'2026-10-20','shares_filed':'2026-11-01','price_date':'2026-11-13','split_adjustment':1,'split_source':'Synthetic split fixture','filing_url':'https://www.sec.gov/Archives/edgar/data/9000000001/900000000126000001/9000000001-26-000001-index.html'} if r['market_price'] else None
  r['category']='operating'
+ r['quarterly_filing']={'status':'available','form':'10-Q','filed':'2026-11-01','period_end':'2026-09-30','accession':'9000000001-26-000001','source_url':'https://www.sec.gov/Archives/edgar/data/9000000001/900000000126000001/9000000001-26-000001-index.html','facts':[{'key':'diluted_weighted_average_shares','basis':'three_months','value':11000000,'unit':'shares','start':'2026-07-01','end':'2026-09-30','tag':'WeightedAverageNumberOfDilutedSharesOutstanding'}]}
  r['model']['defaults']['net_debt']=30000000;r['model']['defaults']['shares']=0
  for j,name in enumerate(config['strategies']):r['screens'][name]={'score':round(94.5-i*1.8-j*.4,1) if i%7!=0 else None,'reason':'screened' if i%7!=0 else 'insufficient_factor_coverage','signals':{},'rank':i+1,'peer_cohort':'SIC 73','components':{},'run_id':'demonstration-only'}
  history=copy.deepcopy(base_history)
@@ -56,6 +57,7 @@ for i in range(36):
 data['extended_research']={'status':'available','symbols':['BRAVO'],'calendar':{'status':'available','rows':[{'symbol':'BRAVO','date':'2026-11-20','values':{'epsEstimated':2,'epsActual':None,'revenueEstimated':100000000,'revenueActual':None}}]}}
 data['price_refresh']={'status':'cached','provider_status':'access_denied','price_date':'2026-11-13','message':'Provider refresh denied; prior data retained.'}
 data['benchmark_prices']={'SPY':{'close':501.23,'as_of':'2026-11-13','source':'Synthetic fixture'}}
+rows[1]['published_price_history']={'symbol':'BRAVO','source':'Synthetic history fixture','adjustment':'split','adjustment_note':'Provider adjustment unverified','verified':False,'points':[{'date':'2026-11-12','value':45},{'date':'2026-11-13','value':46}]}
 data['rows']=rows;data['score_method']={k:'percentile' for k in config['strategies']};data['screen_configs']=config['strategies'];data['run_ids']={k:'demonstration-only' for k in config['strategies']};data['strategy_catalog']={k:('Illustrative '+k.replace('_',' ')+' research lens') for k in config['strategies']}
 html=html.replace('const report='+old,'const report='+json.dumps(data).replace('<','\\u003c')).replace('EQUITY RESEARCH</div>','INTERFACE PREVIEW · FICTIONAL DATA</div>').replace('RESEARCH DESK <time','FICTIONAL UI PREVIEW <time')
 (root/'index.html').write_text(html)
@@ -98,7 +100,30 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_role('link',name='Watchlist',exact=False).first.click();assert page.locator('#rows tr').count()==1
  assert page.locator('#scan-summary').is_hidden() and page.locator('#screen-title').inner_text()=='Saved companies'
  assert page.locator('#universe-heading').inner_text()=='Your watchlist.'
+ ring=page.locator('#rows .ring')
+ assert ring.get_attribute('aria-label')=='Quality score '+ring.inner_text()+' out of 100'
+ assert page.locator('#rows .company-price-plot svg').count()==1
+ page.locator('#rows button:not(.row-star)').first.click()
+ assert 'Synthetic history fixture' in page.locator('#drawer-content .company-price-plot').inner_text()
+ page.get_by_text('Import or replace price history',exact=True).click()
+ page.get_by_label('Price source',exact=True).fill('Licensed synthetic fixture')
+ page.get_by_label('Adjustment policy',exact=True).select_option('split')
+ page.get_by_label('Daily USD CSV',exact=True).set_input_files({'name':'closes.csv','mimeType':'text/csv','buffer':b'date,value\n2026-11-12,40\n2026-11-13,41'})
+ page.get_by_label('I have permission to display these prices').check()
+ page.get_by_role('button',name='Save price history',exact=True).click()
+ chart=page.locator('#drawer-content .company-price-plot')
+ chart.get_by_role('img').wait_for()
+ assert 'Split-adjusted close' in chart.inner_text()
+ chart.get_by_role('slider').press('Home')
+ assert chart.get_by_role('slider').get_attribute('aria-valuetext')=='2026-11-12 · $40.00'
+ page.keyboard.press('Escape')
+ assert page.locator('#rows .company-price-plot svg').count()==1
+ page.reload();page.wait_for_function('window.yelskyReportReady===true')
+ assert page.locator('#rows .company-price-plot svg').count()==1
+ page.get_by_role('link',name='Desk overview',exact=False).first.click()
+ assert page.locator('#desk-watchlist .company-price-plot svg').count()==1
  page.get_by_role('link',name='Scan builder',exact=False).first.click()
+ page.get_by_role('button',name='Run scan',exact=True).click()
  page.locator('#density-toggle').click();assert page.locator('html').get_attribute('data-density')=='compact'
  page.locator('#search').fill('ZZZ-NO-MATCH');assert page.locator('#empty').is_visible()
  page.locator('#reset-filters').click()
@@ -144,7 +169,11 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert page.locator('.financial-trend svg').count()==1
  page.locator('.trend-controls').get_by_role('button',name='Free cash flow',exact=True).click();assert 'Free cash flow' in page.locator('.financial-trend svg').get_attribute('aria-label')
  screenshot(page,'Dashboard-Redesign-Overview.png')
- page.get_by_role('tab',name='Historical statements',exact=True).click();assert page.locator('#valuation-studio table').count()==3
+ page.get_by_role('tab',name='10-Q & assumptions',exact=True).click()
+ assert page.get_by_text('Diluted weighted-average shares (EPS basis)',exact=True).is_visible()
+ page.get_by_role('tab',name='10-Q & assumptions',exact=True).press('ArrowLeft')
+ assert page.get_by_role('tab',name='Historical statements').get_attribute('aria-selected')=='true'
+ assert page.locator('#valuation-studio table').count()==3
  screenshot(page,'Dashboard-Redesign-Models.png')
  page.get_by_role('tab',name='Three-statement model',exact=True).click()
  opening={'revenue':1000,'cash':100,'working assets':200,'ppe':300,'other assets':100,'payables':100,'debt':200,'other liabilities':50,'equity':350}
@@ -203,6 +232,38 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#theme-toggle').click()
  page.set_viewport_size({'width':390,'height':844});screenshot(page,'Dashboard-Redesign-Mobile.png')
  overflow=page.evaluate('document.documentElement.scrollWidth>innerWidth');assert not overflow, 'Page-level horizontal overflow on mobile'
+ page.locator('a[data-route=calendar]').first.click()
+ page.locator('#calendar-month').fill('2026-11')
+ page.locator('#calendar-query').fill('BRAVO')
+ assert page.locator('.calendar-day[aria-label="2026-11-20, 1 event"]').count()==1
+ page.locator('.calendar-day[aria-label="2026-11-20, 1 event"]').click()
+ assert 'BRAVO' in page.locator('#calendar-day-events').inner_text()
+ screenshot(page,'Calendar-Mobile.png')
+ page.set_viewport_size({'width':1440,'height':900});screenshot(page,'Calendar-Desktop.png')
+ page.locator('#calendar-from').fill('2026-11-21')
+ assert 'No events' in page.locator('#calendar-day-events').inner_text()
+ page.locator('#calendar-from').fill('')
+ page.locator('a[data-route=brain]').first.click()
+ assert page.get_by_role('heading',name='Investment Brain',exact=True).is_visible()
+ page.locator('#brain-thesis').fill('Fictional long thesis; contrary case is lower cash flow.')
+ page.locator('#brain-missing').fill('Review the next SEC filing and source pages.')
+ page.locator('#brain-cost-bps').fill('15')
+ page.locator('#brain-save').click()
+ assert 'Decision saved with its source and snapshot dates in this browser.' in page.locator('#brain-note-status').inner_text()
+ assert page.locator('#brain-save-private').is_checked() is False
+ page.locator('a[data-route=storage]').first.click()
+ assert page.get_by_role('heading',name='Private research storage',exact=True).is_visible()
+ page.locator('a[data-route=guide]').first.click()
+ assert page.get_by_role('heading',name='Rules for AI-assisted research').is_visible()
+ for width in (1440,390,320):
+  page.set_viewport_size({'width':width,'height':844})
+  for route in ('desk','news','universe','watchlist','terminal','brain','models','methodology','data','storage','calendar','guide'):
+   page.locator(f'a[data-route={route}]').first.click()
+   assert not page.evaluate('document.documentElement.scrollWidth>innerWidth'), (route,width)
+  page.locator('a[data-route=models]').first.click()
+  for tab in ('Overview','Assumptions & forecast','10-Q & assumptions','Historical statements','Time-period projections','Valuation & sensitivity','Three-statement model','Extended research','Sources'):
+   page.get_by_role('tab',name=tab,exact=True).click()
+   assert not page.evaluate('document.documentElement.scrollWidth>innerWidth'), (tab,width)
  assert not errors,errors
  print('Desk overview, explicit scans, caps, presets, invalidation, notes, news states, navigation, models and mobile layout passed.');b.close()
 

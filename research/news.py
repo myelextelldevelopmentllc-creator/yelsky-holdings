@@ -1,4 +1,4 @@
-"""Optional link-only Massive news snapshots, with graceful unavailable states."""
+"""Optional market news snapshots and explicitly cleared article text."""
 from __future__ import annotations
 import json
 import os
@@ -139,6 +139,43 @@ def fetch_all_news(massive_key: str, finnhub_key: str, directory: Path, *,
     temporary.write_text(json.dumps(result, ensure_ascii=True, separators=(',', ':')), encoding='utf-8')
     temporary.replace(path)
     return result
+
+
+def attach_authorized_articles(news: dict, path: Path, *, now=None) -> dict:
+    """Attach operator-cleared plaintext by exact article URL from a separate manifest."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        if path.stat().st_size > 2 * 1024 * 1024:
+            return news
+        records = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return news
+    if not isinstance(records, dict):
+        return news
+
+    items = []
+    for item in news["items"]:
+        if not isinstance(item, dict) or not isinstance(item.get("url"), str):
+            continue
+        approved = records.get(item["url"])
+        if isinstance(approved, dict):
+            text = approved.get("text")
+            credit = approved.get("credit")
+            expires = approved.get("display_until_utc")
+            try:
+                expiry = datetime.fromisoformat(expires)
+                active = expiry.tzinfo is not None and now < expiry
+            except (TypeError, ValueError):
+                active = False
+            if (approved.get("public_display_authorized") is True and active
+                    and isinstance(text, str) and 0 < len(text.strip()) <= 60000
+                    and isinstance(credit, str) and 0 < len(credit.strip()) <= 300):
+                item = dict(item, authorized_article={
+                    "text": text.strip(), "credit": credit.strip(),
+                    "display_until_utc": expiry.astimezone(timezone.utc).isoformat(),
+                })
+        items.append(item)
+    return dict(news, items=items)
 
 
 if __name__ == '__main__':

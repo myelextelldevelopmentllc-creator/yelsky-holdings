@@ -136,6 +136,7 @@ function terminalSelect(row) {
   renderTerminalSnapshot();
   renderTerminalFiling();
   renderTerminalCheck();
+  renderBrainCompany();
 }
 function terminalTab(name) {
   terminalState.tab = name;
@@ -149,6 +150,7 @@ function terminalTab(name) {
     );
   if (name === "compare") renderTerminalCompare();
   if (name === "filing") renderTerminalFiling();
+  if (name === "brain") renderBrainCompany();
   if (name === "ideas") renderTerminalIdeas();
   if (name === "portfolio") renderTerminalPortfolio();
   if (name === "alerts") renderTerminalAlerts();
@@ -364,7 +366,7 @@ function renderTerminalSnapshot() {
       a.rel = "noopener noreferrer";
     }
     section.append(
-      a,
+      safeArticleLink(n) ? newsReaderControl(n) : a,
       tn(
         "p",
         (n.published_at_utc || "") + " · " + (n.publisher || ""),
@@ -939,6 +941,76 @@ function renderTerminalPortfolio() {
         "val-note",
       ),
     );
+    if (Number.isFinite(book.equity) && book.equity > 0) {
+      const priced = book.positions.filter(position => Number.isFinite(position.value) && position.value > 0);
+      const holdingsValue = priced.reduce((sum, position) => sum + position.value, 0);
+      const groups = new Map();
+      for (const position of priced) {
+        const issuer = report.rows.find(row => securityKey(row) === position.key);
+        const sector = issuer?.sic?.slice(0, 2) || "Unknown";
+        groups.set(sector, (groups.get(sector) || 0) + position.value);
+      }
+      const largest = priced.reduce((best, position) => position.value > (best?.value || 0) ? position : best, null);
+      const section = tn("section", undefined, "health-section");
+      section.append(tn("h3", "Portfolio concentration"),
+        tn("p", "Positions marked " + money(holdingsValue) +
+          " · largest issuer " + (largest?.key || "unavailable") +
+          " · " + (largest ? (largest.value / book.equity * 100).toFixed(1) : "—") + "% of marked equity", "val-note"),
+        terminalTable(["SIC group", "Marked value ($)", "Share of marked equity"],
+          [...groups].sort((a, b) => b[1] - a[1]).map(([sector, value]) =>
+            [sector, value, (value / book.equity * 100).toFixed(1) + "%"])));
+      if (largest && largest.value / book.equity > .25)
+        section.append(tn("p", "The largest issuer exceeds 25% of marked equity. Review your own concentration limit.", "val-alert"));
+      let scenarioValue = 0, scenarioMarked = 0, scenarioCount = 0;
+      for (const position of priced) {
+        let notes = [];
+        try { notes = JSON.parse(localStorage.getItem("yelsky.brain.notes." + position.key) || "[]"); }
+        catch { /* Ignore invalid local research records. */ }
+        if (!Array.isArray(notes)) continue;
+        const withBear = notes.slice().reverse().find(note =>
+          Number.isFinite(note.evaluation?.assumptions?.bear) &&
+          note.evaluation.assumptions.bear >= 0);
+        if (!withBear) continue;
+        scenarioValue += position.quantity * withBear.evaluation.assumptions.bear;
+        scenarioMarked += position.value;
+        scenarioCount++;
+      }
+      section.append(tn("p", scenarioCount ?
+        "Analyst bear scenarios cover " + scenarioCount + " of " + priced.length +
+        " marked positions · current value " + money(scenarioMarked) +
+        " · scenario value " + money(scenarioValue) +
+        " · difference " + money(scenarioValue - scenarioMarked) +
+        ". Scenarios use saved values per share and may be stale." :
+        "No saved per-share bear scenarios cover marked positions. Save an evaluated Brain decision to compare downside.", "val-note"));
+      const histories = priced.slice().sort((a, b) => b.value - a.value).slice(0, 10).map(position => {
+        try {
+          const history = JSON.parse(localStorage.getItem("yelsky.price-history.v1." + position.key) || "null");
+          return [position.key, history && ["split", "total_return"].includes(history.adjustment) &&
+            Array.isArray(history.points) ? history : null];
+        } catch { return [position.key, null]; }
+      }).filter(([, history]) => history);
+      const pairs = [];
+      for (let first = 0; first < histories.length; first++)
+        for (let second = first + 1; second < histories.length; second++) {
+          const result = TerminalMath.returnCorrelation(histories[first][1].points, histories[second][1].points);
+          if (result) pairs.push([histories[first][0], histories[second][0],
+            result.value.toFixed(2), result.observations]);
+        }
+      if (pairs.length) section.append(tn("h4", "Overlapping daily return correlations"),
+        terminalTable(["Position A", "Position B", "Correlation", "Paired days"], pairs));
+      section.append(tn("p", "Correlations require at least 30 matching daily returns from browser-imported split or total-return adjusted prices. Up to ten largest marked positions are compared. Import policies are user-attested; mixed dividend policies can change results.", "val-note"));
+      const liquidity = priced.map(position => {
+        const quote = quotes.get(position.key);
+        const dailyDollars = Number.isFinite(quote?.volume_shares) && quote.volume_shares > 0 &&
+          Number.isFinite(quote.close) ? quote.volume_shares * quote.close : null;
+        return dailyDollars ? [position.key, quote.as_of, money(dailyDollars),
+          (100 * position.value / dailyDollars).toFixed(2) + "%"] : null;
+      }).filter(Boolean).slice(0, 10);
+      if (liquidity.length) section.append(tn("h4", "One-session liquidity observations"),
+        terminalTable(["Position", "Observation date", "Reported dollar turnover", "Paper position / turnover"], liquidity));
+      section.append(tn("p", "Uses dated published closes and current SIC labels. One session’s share volume × close is an approximate dollar turnover, not normal liquidity or executable capacity. Beta, currency exposure and drawdown still need verified history and position data.", "val-note"));
+      host.append(section);
+    }
     host.append(
       terminalTable(
         [
