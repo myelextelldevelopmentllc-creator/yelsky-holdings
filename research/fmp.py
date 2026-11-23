@@ -10,6 +10,13 @@ from urllib.parse import urlencode
 from .providers import request_json,save_json
 
 
+def market_cap_api_key(environ=None):
+    """Use the FMP market-cap endpoints only after plan access is confirmed."""
+    environ = os.environ if environ is None else environ
+    enabled = str(environ.get('FMP_MARKET_CAPS_ENABLED', 'false')).strip().lower()
+    return environ.get('FMP_API_KEY', '') if enabled in {'1', 'true', 'yes', 'on'} else ''
+
+
 def fetch_caps(key,symbols,path,*,as_of,opener=None,sleep=time.sleep,max_requests=100):
     from .fmp_client import fmp_request
     if not 1<=max_requests<=200:raise ValueError('FMP_MAX_REQUESTS must be 1–200')
