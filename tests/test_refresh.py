@@ -31,8 +31,7 @@ class RefreshTests(unittest.TestCase):
             with zipfile.ZipFile(facts, "w") as file:
                 file.writestr("CIK0000320193.json", json.dumps(fixture_facts()))
             args = dict(as_of="2026-11-15", offline=True, nasdaq_file=nasdaq,
-                        other_file=other, min_candidates=1, min_facts_coverage=.5,
-                        max_directory_age_days=365)
+                        other_file=other, min_candidates=1, min_facts_coverage=.5)
             result = refresh(root, client.contact, submissions, facts, **args)
             self.assertEqual(result["manifest"]["facts_coverage_pct"], 50)
             self.assertEqual(set(p.name for p in (root / "site").iterdir()),

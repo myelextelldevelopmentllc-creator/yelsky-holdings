@@ -43,7 +43,6 @@ jobs:
       MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
       FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
       FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
-      FMP_MARKET_CAPS_ENABLED: ${{ vars.FMP_MARKET_CAPS_ENABLED || 'false' }}
       FMP_RESEARCH_SYMBOLS: ${{ vars.FMP_RESEARCH_SYMBOLS || 'AAPL,MSFT,GOOG' }}
       FMP_RESEARCH_MAX_REQUESTS: ${{ vars.FMP_RESEARCH_MAX_REQUESTS || '30' }}
       FMP_FORCE_RESEARCH_REFRESH: ${{ inputs.force_fmp_research == true || vars.FMP_FORCE_RESEARCH_REFRESH == 'true' }}
@@ -125,7 +124,7 @@ jobs:
       - name: Fetch optional Federal Reserve indicators
         run: python3 -m research.fred
       - name: Reuse daily market-cap requests
-        if: env.FMP_API_KEY != '' && env.FMP_MARKET_CAPS_ENABLED == 'true'
+        if: env.FMP_API_KEY != ''
         uses: actions/cache@v4
         with:
           path: data/raw/market/fmp-caps.json
@@ -143,7 +142,6 @@ jobs:
           path: data/raw/market/fmp-research.json
           key: fmp-research-v2-${{ steps.market-cache-date.outputs.day }}-${{ steps.market-cache-date.outputs.research_hash }}
       - name: Diagnose FMP market-cap access
-        if: env.FMP_API_KEY != '' && env.FMP_MARKET_CAPS_ENABLED == 'true'
         run: python3 -m research.fmp_probe
       - name: Fetch extended FMP research
         run: python3 -m research.fmp_research

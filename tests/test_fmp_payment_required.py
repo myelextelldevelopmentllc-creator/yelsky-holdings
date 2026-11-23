@@ -4,18 +4,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from urllib.error import HTTPError
-from research.fmp import fetch_caps, market_cap_api_key
+from research.fmp import fetch_caps
 from research.fmp_client import fmp_request, category
 
 
 class FmpPaymentRequiredTests(unittest.TestCase):
-    def test_market_cap_endpoint_is_opt_in(self):
-        self.assertEqual(market_cap_api_key({'FMP_API_KEY': 'secret'}), '')
-        self.assertEqual(market_cap_api_key({'FMP_API_KEY': 'secret',
-                                             'FMP_MARKET_CAPS_ENABLED': 'true'}), 'secret')
-        self.assertEqual(market_cap_api_key({'FMP_API_KEY': 'secret',
-                                             'FMP_MARKET_CAPS_ENABLED': 'false'}), '')
-
     def test_http_status_wins_over_ambiguous_error_text(self):
         self.assertEqual(category('Limit reach: upgrade plan', 402), 'access_denied')
         self.assertEqual(category('Limit reach', 429), 'rate_limited')
