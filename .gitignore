@@ -3,3 +3,4 @@ data/
 __pycache__/
 *.py[cod]
 .venv/
+wrangler.private.jsonc

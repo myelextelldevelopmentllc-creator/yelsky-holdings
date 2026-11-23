@@ -17,8 +17,12 @@ for(const changes of [{email:'other@example.org'},{iss:'https://evil.example'},{
 
 const none=await token({}, {alg:'none',kid:'test-key'});await assert.rejects(()=>authenticate(req('session',{},none),env));
 assert.equal((await handle(new Request('https://research.example.org/api/session'),env)).status,401);
-assert.equal((await handle(req('session'),{})).status,503);
-assert.equal((await handle(req('records/yelsky.note.test'),env)).status,503);
+const noAccess=await handle(req('session'),{});
+assert.equal(noAccess.status,503);
+assert.equal((await noAccess.json()).error,'Private storage needs Cloudflare Access settings');
+const noDatabase=await handle(req('records/yelsky.note.test'),env);
+assert.equal(noDatabase.status,503);
+assert.equal((await noDatabase.json()).error,'Private storage needs a RESEARCH_DB binding');
 const folder=mkdtempSync(join(tmpdir(),'yelsky-private-')),file=join(folder,'test.sqlite');
 const py=`import sys,json,sqlite3
 v=json.load(sys.stdin);db=sqlite3.connect(v['file']);db.row_factory=sqlite3.Row

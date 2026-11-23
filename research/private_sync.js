@@ -12,10 +12,11 @@ async function privateRequest(path, options = {}) {
   });
   if (response.status === 401)
     throw Error("Sign in before syncing private research.");
-  if (response.status === 503)
-    throw Error(
-      "Private storage is not configured yet. Your browser records remain available.",
-    );
+  if (response.status === 503) {
+    const detail = await response.json().catch(() => ({}));
+    throw Error((typeof detail.error === "string" ? detail.error : "Private storage is not configured yet") +
+      ". Your browser records remain available.");
+  }
   if (response.status === 409)
     throw Error(
       "Another device changed this record. Download and review before uploading.",

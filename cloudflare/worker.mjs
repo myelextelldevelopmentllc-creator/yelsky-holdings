@@ -132,7 +132,7 @@ export async function handle(request, env) {
       {
         error:
           error.message === "unconfigured"
-            ? "Private storage is not configured"
+            ? "Private storage needs Cloudflare Access settings"
             : "Sign in to access private research",
       },
       error.message === "unconfigured" ? 503 : 401,
@@ -143,7 +143,7 @@ export async function handle(request, env) {
   if (url.pathname === "/api/session" && request.method === "GET")
     return reply({ authenticated: true });
   if (!env.RESEARCH_DB)
-    return reply({ error: "Private storage is not configured" }, 503);
+    return reply({ error: "Private storage needs a RESEARCH_DB binding" }, 503);
   if (url.pathname === "/api/fmp/transcript" && request.method === "GET")
     return privateTranscript(request, env, owner);
   if (["PUT", "DELETE", "POST"].includes(request.method)) {
