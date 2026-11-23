@@ -2,6 +2,42 @@
 let brainPassages = [];
 let brainCitations = new Set();
 let brainSource = "";
+let brainImportGeneration = 0;
+function brainLibraryStore(mode, operation) {
+  return new Promise((resolve, reject) => {
+    if (!globalThis.indexedDB) { reject(Error("Local library storage is unavailable.")); return; }
+    const request = indexedDB.open("yelsky-brain-library", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("indexes");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const database = request.result;
+      const transaction = database.transaction("indexes", mode);
+      const item = operation(transaction.objectStore("indexes"));
+      item.onsuccess = () => resolve(item.result);
+      item.onerror = () => reject(item.error);
+      transaction.oncomplete = () => database.close();
+      transaction.onabort = () => database.close();
+    };
+  });
+}
+function brainLibraryStatus(index, name, suffix) {
+  const coverage = index.coverage || {};
+  const coverageLabel = coverage.status === "text_complete_originals_missing"
+    ? "all indexed text received; original PDFs pending" : coverage.status || "unverified";
+  return index.passages.length + " passages loaded from " + name + " · corpus coverage: " + coverageLabel +
+    " · extracted PDFs " + (coverage.extracted_pdfs ?? "unknown") + " / " +
+    (coverage.expected_pdfs ?? "unknown") + " · original PDFs " +
+    (coverage.original_pdfs ?? (Array.isArray(index.original_pdfs) ? index.original_pdfs.length : 0)) +
+    " / " + (coverage.expected_pdfs ?? "unknown") + ". " + suffix +
+    " Verify tables and formulas against original PDFs.";
+}
+function validBrainIndex(index) {
+  return index?.format === "yelsky-brain-pilot-v1" && Array.isArray(index.passages) &&
+    index.passages.length <= 15000 && index.passages.every(p =>
+      typeof p.text === "string" && p.text.length <= 2000 &&
+      typeof p.title === "string" && typeof p.source_path === "string" &&
+      typeof p.document_id === "string" && typeof p.chunk_id === "string");
+}
 const brainStopWords = new Set(["the", "and", "for", "with", "from", "this", "that"]);
 function brainTokens(value) {
   return (value.toLowerCase().match(/[a-z0-9]{3,}/g) || []).filter(term => !brainStopWords.has(term));
@@ -166,8 +202,13 @@ function renderBrainCompany() {
       tn("p", "Annual revenue " + money(row.metrics.revenue) +
         " · Annual free cash flow " + money(row.metrics.free_cash_flow) +
         " · Trailing free cash flow " + (row.trailing?.status === "available" ? money(row.trailing.free_cash_flow) : "unavailable"), "val-note"),
-      tb("Inspect SEC evidence", () => terminalTab("filing")),
-      tb("Open financial model", () => openValuation(row)));
+      tn("p", "Review this company: 1. Verify the filing. 2. Model base and bear values. 3. Cite a research passage. 4. Evaluate and save the dated decision.", "val-note"));
+    const steps = tn("div", undefined, "terminal-actions");
+    steps.append(tb("1 · Inspect SEC evidence", () => terminalTab("filing")),
+      tb("2 · Open financial model", () => openValuation(row)),
+      tb("3 · Search research", () => $("brain-query").focus()),
+      tb("4 · Evaluate case", () => $("brain-base-value").focus()));
+    host.append(steps);
   }
   renderBrainNews();
   updateBrainNotes(row);
@@ -181,6 +222,37 @@ function renderBrainNotes() {
     const details = tn("details", undefined, "brain-saved-note");
     details.append(tn("summary", note.decision + " · " + note.created_at_utc),
       tn("p", note.thesis), tn("p", "Missing evidence / trigger: " + note.missing, "val-note"));
+    details.append(tb("Download research note (.md)", () => {
+      const evaluation = note.evaluation || {};
+      const calculations = evaluation.calculations || {};
+      const percentage = value => Number.isFinite(value) ? (value * 100).toFixed(1) + "%" : "Unavailable";
+      const lines = ["# " + (note.ticker || "General") + " · research decision", "",
+        "Private draft. Verify sources and redact account details before publishing.", "",
+        "- Recorded: " + note.created_at_utc,
+        "- Research cutoff: " + note.cutoff,
+        "- Snapshot ID: " + note.snapshot_id,
+        "- Annual period: " + (note.annual_period || "Unavailable"),
+        "- Dated close: " + (note.price_date || "Unavailable"),
+        "- Analyst decision: " + note.decision,
+        "- Evidence classification: " + (evaluation.state || "Not evaluated"),
+        "- Review date: " + (note.review_date || "Not set"), "",
+        "## Thesis and opposing case", "", note.thesis, "",
+        "## Scenario and company calculations", "",
+        "- Base value per share: " + (evaluation.assumptions?.base ?? "Unavailable"),
+        "- Bear value per share: " + (evaluation.assumptions?.bear ?? "Unavailable"),
+        "- Maximum entry price at selected margin: " + (calculations.maximumEntryPrice ?? "Unavailable"),
+        "- Annual FCF yield: " + percentage(calculations.annualFcfYield),
+        "- Trailing FCF yield: " + percentage(calculations.trailingFcfYield),
+        "- Market-cap basis: " + (calculations.capBasis || "Unavailable"), "",
+        "## Missing evidence and review trigger", "", note.missing, "",
+        "## Source references", "", ...(note.citations?.length ? note.citations.map(citation => "- " + citation) : ["- None recorded"]), "",
+        "## Outcome and later review", "",
+        note.outcome?.status === "observed" ? "Observed close " + note.outcome.close + " on " + note.outcome.date +
+          "; corporate actions verified: " + !!note.outcome.verified : "Pending a later verified close.", ""];
+      const name = "yelsky-" + String(note.ticker || "general").replace(/[^a-z0-9-]/gi, "-") +
+        "-" + note.created_at_utc.slice(0, 10) + "-research-note.md";
+      saveDownload(lines.join("\n"), name, "text/markdown;charset=utf-8");
+    }));
     for (const citation of note.citations) details.append(tn("p", citation, "val-note"));
     const savedPrice = note.evaluation?.facts?.find(fact => fact.label === "Dated close");
     const currentPrice = terminalState.selected?.market_price;
@@ -225,6 +297,7 @@ function renderBrainNotes() {
 $("brain-import").onchange = async event => {
   const file = event.target.files[0];
   if (!file) return;
+  brainImportGeneration++;
   brainPassages = [];
   lastBrainDecision = null;
   brainCitations.clear();
@@ -233,29 +306,48 @@ $("brain-import").onchange = async event => {
   try {
     if (file.size > 20_000_000) throw Error("Research index exceeds 20 MB.");
     const index = JSON.parse(await file.text());
-    if (index.format !== "yelsky-brain-pilot-v1" || !Array.isArray(index.passages) || index.passages.length > 15000 ||
-      index.passages.some(p => typeof p.text !== "string" || p.text.length > 2000 ||
-        typeof p.title !== "string" || typeof p.source_path !== "string" ||
-        typeof p.document_id !== "string" || typeof p.chunk_id !== "string"))
+    if (!validBrainIndex(index))
       throw Error("Unsupported research index.");
     brainPassages = index.passages;
-    const coverage = index.coverage || {};
-    const coverageLabel = coverage.status === "text_complete_originals_missing"
-      ? "all indexed text received; original PDFs pending"
-      : coverage.status || "unverified";
-    $("brain-status").textContent = brainPassages.length + " passages loaded in this tab from " +
-      file.name + " · corpus coverage: " + coverageLabel +
-      " · extracted PDFs " + (coverage.extracted_pdfs ?? "unknown") + " / " +
-      (coverage.expected_pdfs ?? "unknown") + " · original PDFs " +
-      (coverage.original_pdfs ?? (Array.isArray(index.original_pdfs) ? index.original_pdfs.length : 0)) +
-      " / " + (coverage.expected_pdfs ?? "unknown") +
-      ". Original PDF metadata does not replace the source files; verify tables and formulas against them.";
+    $("brain-status").textContent = brainLibraryStatus(index, file.name, "Saving privately on this browser.");
     renderBrainSources();
     renderBrainSearch();
+    try {
+      await brainLibraryStore("readwrite", store => store.put({ index, name: file.name }, "current"));
+      $("brain-status").textContent = brainLibraryStatus(index, file.name, "Saved on this browser; use Remove saved library to clear it.");
+    } catch {
+      $("brain-status").textContent = brainLibraryStatus(index, file.name, "Available in this tab only; browser storage failed.");
+    }
   } catch (error) {
     $("brain-status").textContent = error.message;
   }
 };
+const forgetBrainLibrary = tb("Remove saved library", async () => {
+  try {
+    await brainLibraryStore("readwrite", store => store.delete("current"));
+    brainImportGeneration++;
+    brainPassages = [];
+    brainCitations.clear();
+    brainSource = "";
+    $("brain-sources").replaceChildren();
+    $("brain-results").replaceChildren();
+    $("brain-status").textContent = "Saved research library removed from this browser. Decision notes remain available.";
+  } catch { $("brain-status").textContent = "Could not remove the saved library from this browser."; }
+});
+forgetBrainLibrary.classList.add("brain-remove-library");
+$("brain-import").closest(".brain-heading").append(forgetBrainLibrary);
+const researchPlaybook = document.createElement("a");
+researchPlaybook.href = "PASSION_PROJECT_PLAYBOOK.md";
+researchPlaybook.textContent = "Research and publication playbook";
+$("brain-import").closest(".brain-heading").append(researchPlaybook);
+const restoreGeneration = brainImportGeneration;
+brainLibraryStore("readonly", store => store.get("current")).then(saved => {
+  if (brainImportGeneration !== restoreGeneration || !saved?.index || !validBrainIndex(saved.index)) return;
+  brainPassages = saved.index.passages;
+  $("brain-status").textContent = brainLibraryStatus(saved.index, saved.name || "saved index", "Saved on this browser; use Remove saved library to clear it.");
+  renderBrainSources();
+  renderBrainSearch();
+}).catch(() => {});
 $("brain-search").onclick = renderBrainSearch;
 $("brain-query").oninput = renderBrainSearch;
 $("brain-query").onkeydown = event => {

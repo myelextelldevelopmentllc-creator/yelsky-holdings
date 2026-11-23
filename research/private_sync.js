@@ -47,7 +47,7 @@ function initPrivateSync() {
     );
   panel.id = "private-storage";
   panel.append(interfaceNode("h2", "Private research storage"));
-  panel.append(interfaceNode("p", "Optional account storage for your private notes, Brain decisions, watchlists, paper ledger and model drafts. Upload and download are manual; this does not store the imported Brain library or place trades.", "val-note"));
+  panel.append(interfaceNode("p", "Your browser saves notes, Brain decisions, watchlists, scan presets, model drafts and the paper ledger locally. Sign in and choose Upload browser research to copy eligible records to your private account. Download private research copies server records into this browser and replaces matching local records. The imported Brain library stays on this device; private storage does not contain its research text, connect to a broker or place trades.", "val-note"));
   const sign = interfaceNode(
     "a",
     "Sign in to private research ↗",

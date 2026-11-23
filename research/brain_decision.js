@@ -86,6 +86,31 @@ function brainOutcome(note, row, snapshot) {
     snapshot_id: snapshot.snapshot_id };
 }
 
+function brainFinancialCalculations(row, inputs) {
+  const price = row.market_price?.close;
+  const cap = row.market_cap_usd;
+  const annual = row.metrics || {};
+  const trailing = row.trailing?.status === "available" ? row.trailing.free_cash_flow : null;
+  const validCap = Number.isFinite(cap) && cap > 0 && !!row.market_cap_date;
+  const ratio = (numerator, denominator) => Number.isFinite(numerator) &&
+    Number.isFinite(denominator) && denominator > 0 ? numerator / denominator : null;
+  return {
+    baseUpside: ratio(inputs.base, price) === null ? null : inputs.base / price - 1,
+    bearDownside: ratio(inputs.bear, price) === null ? null : inputs.bear / price - 1,
+    maximumEntryPrice: Number.isFinite(inputs.base) && inputs.base > 0 &&
+      Number.isFinite(inputs.minimumMargin) && inputs.minimumMargin >= 0 && inputs.minimumMargin <= 1
+      ? inputs.base * (1 - inputs.minimumMargin) : null,
+    annualFcfYield: validCap ? ratio(annual.free_cash_flow, cap) : null,
+    trailingFcfYield: validCap ? ratio(trailing, cap) : null,
+    earningsYield: validCap ? ratio(annual.net_income, cap) : null,
+    operatingMargin: ratio(annual.operating_income, annual.revenue),
+    capBasis: row.market_cap_provenance?.source || "Market-cap input",
+    capDate: row.market_cap_date || null,
+    annualPeriod: row.period_end || null,
+    trailingPeriod: row.trailing?.period_end || null,
+  };
+}
+
 function evaluateBrainEvidence(row, snapshot, inputs) {
   const gaps = [];
   if (!row) gaps.push("Select a company in Research terminal.");
@@ -147,7 +172,8 @@ function evaluateBrainEvidence(row, snapshot, inputs) {
     else if (margin >= inputs.minimumMargin) state = "LONG_CANDIDATE";
     else state = "WATCHLIST";
   }
-  return { state, gaps, facts, margin, bearLoss, citations: inputs.citations,
+  return { state, gaps, facts, margin, bearLoss,
+    calculations: brainFinancialCalculations(row, inputs), citations: inputs.citations,
     assumptions: { base: inputs.base, bear: inputs.bear, minimum_margin: inputs.minimumMargin,
       balance_reviewed: inputs.balanceVerified, risk_reviewed: inputs.riskVerified,
       news_reviewed_at: inputs.newsReviewed ? new Date().toISOString() : null },
@@ -165,6 +191,22 @@ function renderBrainDecision(result) {
     host.append(tn("p", "Base margin at dated close: " + (result.margin * 100).toFixed(1) + "%"));
   if (result.bearLoss !== null && Number.isFinite(result.bearLoss))
     host.append(tn("p", "Bear scenario change from dated close: " + (result.bearLoss * 100).toFixed(1) + "%"));
+  if (result.calculations) {
+    const c = result.calculations;
+    const showPct = value => Number.isFinite(value) ? (value * 100).toFixed(1) + "%" : "Unavailable";
+    const showPrice = value => Number.isFinite(value) ? "$" + value.toFixed(2) : "Unavailable";
+    const math = tn("details");
+    math.open = true;
+    math.append(tn("summary", "Company and scenario calculations"),
+      tn("p", "Base upside: " + showPct(c.baseUpside) + " · bear change: " + showPct(c.bearDownside), "val-note"),
+      tn("p", "Highest entry price for requested base margin: " + showPrice(c.maximumEntryPrice), "val-note"),
+      tn("p", "Annual FCF yield: " + showPct(c.annualFcfYield) + " · trailing FCF yield: " + showPct(c.trailingFcfYield), "val-note"),
+      tn("p", "Annual earnings yield: " + showPct(c.earningsYield) + " · operating margin: " + showPct(c.operatingMargin), "val-note"),
+      tn("p", "Market cap: " + c.capBasis + " · " + (c.capDate || "date unavailable") +
+        ". Annual period " + (c.annualPeriod || "unavailable") + "; trailing period " +
+        (c.trailingPeriod || "unavailable") + ". Yields inherit market-cap and accounting limitations.", "val-note"));
+    host.append(math);
+  }
   const facts = tn("details");
   facts.append(tn("summary", "Dated facts and sources"));
   for (const fact of result.facts) facts.append(tn("p", fact.label + ": " +
