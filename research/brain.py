@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import re
@@ -114,7 +115,9 @@ def build_index(archive_path: Path) -> dict:
 
 def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: Path,
                        manifest_path: Path, pdf_root: Path | None = None,
-                       supplemental_pdfs: list[Path] | None = None) -> dict:
+                       supplemental_pdfs: list[Path] | None = None,
+                       data_root: Path | None = None,
+                       supplemental_texts: list[Path] | None = None) -> dict:
     """Validate the user's full text export without copying its contents into site assets."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     expected = manifest["stats"]
@@ -217,6 +220,102 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
                         "version_sha256": digest, "text": passage})
     coverage["supplemental_pdfs"] = len(supplemental)
     coverage["supplemental_pages"] = sum(item["pages"] for item in supplemental)
+    data_files = [item for item in records if item.get("file_type") in (".csv", ".xls", ".xlsx")]
+    indexed_data_files = 0
+    if data_root:
+        for item in data_files:
+            candidates = list(data_root.rglob(Path(item["source_path"]).name))
+            if len(candidates) != 1 or candidates[0].stat().st_size > 10_000_000:
+                raise ValueError("Missing, duplicate, or oversized data file: " + item["source_path"])
+            path = candidates[0]
+            if hashlib.sha256(path.read_bytes()).hexdigest() != item.get("sha256"):
+                raise ValueError("Data file hash mismatch: " + item["source_path"])
+
+            def add_rows(sheet_name, sheet_number, rows):
+                buffer, first, last, chunk_number = "", None, None, 0
+
+                def flush():
+                    nonlocal buffer, first, last, chunk_number
+                    if not buffer:
+                        return
+                    passages.append({"document_id": item["id"],
+                        "chunk_id": f"data-{item['id']}-{sheet_number}-{chunk_number}",
+                        "title": item.get("title") or path.stem,
+                        "source_path": item["source_path"], "page": None,
+                        "sheet": sheet_name, "row_start": first, "row_end": last,
+                        "publication_year": None, "version_sha256": item["sha256"],
+                        "text": f"Sheet {sheet_name} · rows {first}–{last}\n" + buffer.rstrip()})
+                    chunk_number += 1
+                    buffer, first, last = "", None, None
+
+                for row_number, row in enumerate(rows, 1):
+                    if row_number > 100_000 or len(row) > 200:
+                        raise ValueError("Data file exceeds supported sheet dimensions: " + str(path))
+                    cells = [f"{column + 1}={json.dumps(value, ensure_ascii=False, default=str)}"
+                             for column, value in enumerate(row) if value is not None and value != ""]
+                    if not cells:
+                        continue
+                    line = f"Row {row_number}: " + " | ".join(cells)
+                    for offset in range(0, len(line), 1400):
+                        segment = line[offset:offset + 1400]
+                        if len(buffer) + len(segment) + 1 > 1500:
+                            flush()
+                        if first is None:
+                            first = row_number
+                        last = row_number
+                        buffer += segment + "\n"
+                flush()
+
+            if item["file_type"] == ".csv":
+                with path.open(encoding="utf-8-sig", newline="") as source:
+                    add_rows("CSV", 0, csv.reader(source))
+            elif item["file_type"] == ".xlsx":
+                from openpyxl import load_workbook
+                workbook = load_workbook(path, read_only=True, data_only=True, keep_links=False)
+                try:
+                    for number, sheet in enumerate(workbook.worksheets):
+                        add_rows(sheet.title, number, sheet.iter_rows(values_only=True))
+                finally:
+                    workbook.close()
+            else:
+                import xlrd
+                workbook = xlrd.open_workbook(path, on_demand=True)
+                try:
+                    for number, sheet in enumerate(workbook.sheets()):
+                        add_rows(sheet.name, number,
+                                 (sheet.row_values(row) for row in range(sheet.nrows)))
+                finally:
+                    workbook.release_resources()
+            indexed_data_files += 1
+    coverage["expected_data_files"] = len(data_files)
+    coverage["indexed_data_files"] = indexed_data_files
+    if coverage["status"] == "complete" and indexed_data_files < len(data_files):
+        coverage["status"] = "source_files_pending"
+    supplemental_text_count = 0
+    for path in supplemental_texts or []:
+        if not path.is_file() or path.stat().st_size > 1_000_000 or path.suffix.lower() not in (".md", ".json", ".jsonl", ".txt"):
+            raise ValueError("Missing or unsupported supplemental text: " + str(path))
+        source_path = "user_uploads/" + path.name
+        if any(item["source_path"] == source_path for item in sources):
+            raise ValueError("Duplicate supplemental text: " + source_path)
+        raw = path.read_bytes()
+        content = raw.decode("utf-8-sig")
+        digest = hashlib.sha256(raw).hexdigest()
+        document_id = "supp-" + digest[:16]
+        sources.append({"document_id": document_id, "title": path.stem,
+                        "source_path": source_path, "version_sha256": digest,
+                        "file_type": path.suffix.lower(), "pages": None})
+        for offset in range(0, len(content), 1500):
+            passage = content[offset:offset + 1500]
+            if not passage.strip():
+                continue
+            passages.append({"document_id": document_id,
+                "chunk_id": f"{document_id}-c{offset//1500}",
+                "title": path.stem, "source_path": source_path,
+                "page": None, "publication_year": None,
+                "version_sha256": digest, "text": passage})
+        supplemental_text_count += 1
+    coverage["supplemental_text_files"] = supplemental_text_count
     coverage["indexed_passages"] = len(passages)
     return {"format": "yelsky-brain-pilot-v1", "documents": sources,
             "original_pdfs": original_pdfs, "supplemental_pdfs": supplemental,
@@ -232,13 +331,16 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--pdf-root", type=Path)
     parser.add_argument("--supplemental-pdf", type=Path, action="append", default=[])
+    parser.add_argument("--data-root", type=Path)
+    parser.add_argument("--supplemental-text", type=Path, action="append", default=[])
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.archive:
         index = build_index(args.archive)
     elif all((args.documents, args.chunks, args.extracts_root, args.manifest)):
         index = build_export_index(args.documents, args.chunks, args.extracts_root, args.manifest,
-                                   args.pdf_root, args.supplemental_pdf)
+                                   args.pdf_root, args.supplemental_pdf, args.data_root,
+                                   args.supplemental_text)
     else:
         parser.error("Provide a ZIP archive or all four full-export paths")
     args.out.parent.mkdir(parents=True, exist_ok=True)

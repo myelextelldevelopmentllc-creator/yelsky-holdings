@@ -1,7 +1,10 @@
 // Research text is loaded into memory by an explicit browser import.
 let brainPassages = [];
+let brainDocuments = [];
 let brainCitations = new Set();
 let brainSource = "";
+let brainFilePage = 0;
+let brainFileSheet = "";
 let brainImportGeneration = 0;
 function brainLibraryStore(mode, operation) {
   return new Promise((resolve, reject) => {
@@ -25,19 +28,27 @@ function brainLibraryStatus(index, name, suffix) {
   const coverage = index.coverage || {};
   const coverageLabel = coverage.status === "text_complete_originals_missing"
     ? "all indexed text received; original PDFs pending"
+    : coverage.status === "source_files_pending" ? "PDFs verified; table files pending"
     : coverage.status === "complete" ? "manifest PDF hashes verified" : coverage.status || "unverified";
   return index.passages.length + " passages loaded from " + name + " · corpus coverage: " + coverageLabel +
     " · extracted PDFs " + (coverage.extracted_pdfs ?? "unknown") + " / " +
     (coverage.expected_pdfs ?? "unknown") + " · original PDFs " +
     (coverage.original_pdfs ?? (Array.isArray(index.original_pdfs) ? index.original_pdfs.length : 0)) +
     " / " + (coverage.expected_pdfs ?? "unknown") +
-    " · supplemental PDFs " + (coverage.supplemental_pdfs ?? 0) + ". " + suffix +
+    " · supplemental PDFs " + (coverage.supplemental_pdfs ?? 0) +
+    " · supplemental text files " + (coverage.supplemental_text_files ?? 0) +
+    " · data files " + (coverage.indexed_data_files ?? 0) + " / " +
+    (coverage.expected_data_files ?? "unknown") + ". " + suffix +
     " Verify tables and formulas against original PDFs.";
 }
 function validBrainIndex(index) {
   return index?.format === "yelsky-brain-pilot-v1" && Array.isArray(index.passages) &&
-    index.passages.length <= 15000 && index.passages.every(p =>
-      typeof p.text === "string" && p.text.length <= 2000 &&
+    index.passages.length <= 15000 && (!index.documents ||
+      (Array.isArray(index.documents) && index.documents.length <= 1000 &&
+        index.documents.every(d => typeof d.document_id === "string" &&
+          typeof d.title === "string" && typeof d.source_path === "string"))) &&
+    index.passages.every(p =>
+      typeof p.text === "string" && p.text.length <= 3000 &&
       typeof p.title === "string" && typeof p.source_path === "string" &&
       typeof p.document_id === "string" && typeof p.chunk_id === "string");
 }
@@ -59,25 +70,102 @@ function brainSearch(query, passages, limit = 20) {
     .slice(0, limit).map(result => result.passage);
 }
 function brainCitation(passage) {
-  return passage.title + (passage.page ? " · p. " + passage.page : " · section") +
+  return passage.title + (passage.page ? " · p. " + passage.page :
+      passage.sheet ? " · " + passage.sheet + " rows " + passage.row_start + "–" + passage.row_end : " · section") +
     " · " + passage.source_path +
     (passage.publication_year ? " · " + passage.publication_year : "") +
     (passage.version_sha256 ? " · version " + passage.version_sha256.slice(0, 12) : "") +
     " · " + passage.chunk_id;
 }
+function loadBrainDocuments(index) {
+  brainDocuments = index.documents?.length ? index.documents : [...new Map(index.passages.map(p =>
+    [p.document_id, { document_id: p.document_id, title: p.title,
+      source_path: p.source_path, file_type: p.source_path.split(".").at(-1) }])).values()];
+  brainSource = "";
+  brainFilePage = 0;
+  brainFileSheet = "";
+  renderBrainSources();
+  renderBrainFileReader();
+}
 function renderBrainSources() {
   const host = $("brain-sources");
   host.replaceChildren();
-  const documents = new Map();
-  for (const passage of brainPassages) documents.set(passage.document_id, passage);
-  for (const [id, passage] of [...documents].sort((a, b) => a[1].title.localeCompare(b[1].title))) {
-    const button = tb(passage.title + (passage.publication_year ? " · " + passage.publication_year : ""), () => {
-      brainSource = brainSource === id ? "" : id;
+  const query = $("brain-files-filter").value.trim().toLowerCase();
+  const documents = brainDocuments.filter(doc =>
+    !query || (doc.title + " " + doc.source_path).toLowerCase().includes(query));
+  $("brain-file-count").textContent = documents.length + " / " + brainDocuments.length + " files shown";
+  for (const doc of documents.slice().sort((a, b) => a.title.localeCompare(b.title))) {
+    const button = tb(doc.title + " · " + (doc.file_type || "text"), () => {
+      brainSource = brainSource === doc.document_id ? "" : doc.document_id;
+      brainFilePage = 0;
+      brainFileSheet = "";
       renderBrainSources();
+      renderBrainFileReader();
       renderBrainSearch();
     });
-    button.setAttribute("aria-pressed", String(brainSource === id));
+    button.setAttribute("aria-pressed", String(brainSource === doc.document_id));
     host.append(button);
+  }
+}
+function renderBrainFileReader() {
+  const host = $("brain-file-reader");
+  host.replaceChildren();
+  const doc = brainDocuments.find(item => item.document_id === brainSource);
+  if (!doc) {
+    host.append(tn("p", "Select a source file to read its extracted text, pages or table rows here.", "val-note"));
+    return;
+  }
+  host.append(tn("h3", doc.title), tn("p", doc.source_path + " · " +
+    (doc.file_type || "text") + (doc.version_sha256 ? " · SHA-256 " + doc.version_sha256.slice(0, 16) : ""), "val-note"));
+  const all = brainPassages.filter(p => p.document_id === doc.document_id);
+  const sheets = [...new Set(all.map(p => p.sheet).filter(Boolean))];
+  if (sheets.length) {
+    const label = tn("label", "Sheet");
+    const select = tn("select");
+    for (const name of sheets) {
+      const option = tn("option", name);
+      option.value = name;
+      select.append(option);
+    }
+    if (!sheets.includes(brainFileSheet)) brainFileSheet = sheets[0];
+    select.value = brainFileSheet;
+    select.onchange = () => { brainFileSheet = select.value; brainFilePage = 0; renderBrainFileReader(); };
+    label.append(select);
+    host.append(label);
+  }
+  const passages = sheets.length ? all.filter(p => p.sheet === brainFileSheet) : all;
+  if (!passages.length) {
+    host.append(tn("p", "This file has no readable text in the imported index. Open its original source to inspect it.", "val-note"));
+    return;
+  }
+  const pageCount = Math.ceil(passages.length / 8);
+  brainFilePage = Math.max(0, Math.min(brainFilePage, pageCount - 1));
+  const controls = tn("div", undefined, "brain-file-controls");
+  const previous = tb("Previous", () => { brainFilePage--; renderBrainFileReader(); });
+  previous.disabled = brainFilePage === 0;
+  const next = tb("Next", () => { brainFilePage++; renderBrainFileReader(); });
+  next.disabled = brainFilePage === pageCount - 1;
+  const position = tn("label", "Page of extracted text ");
+  const number = tn("input");
+  number.type = "number"; number.min = "1"; number.max = String(pageCount);
+  number.value = String(brainFilePage + 1);
+  number.setAttribute("aria-label", "Extracted text page");
+  number.onchange = () => { brainFilePage = Number(number.value) - 1; renderBrainFileReader(); };
+  position.append(number, tn("span", " / " + pageCount));
+  controls.append(previous, position, next);
+  host.append(tn("p", passages.length + " text sections available. PDF pages are shown when present; spreadsheet rows are extracted values. Check original files before relying on tables or formulas.", "val-note"), controls);
+  for (const passage of passages.slice(brainFilePage * 8, brainFilePage * 8 + 8)) {
+    const card = tn("article", undefined, "brain-result");
+    const cite = tb("Cite this section", () => {
+      brainCitations.add(passage.chunk_id);
+      lastBrainDecision = null;
+      cite.textContent = "Section cited";
+      cite.disabled = true;
+    });
+    if (brainCitations.has(passage.chunk_id)) { cite.textContent = "Section cited"; cite.disabled = true; }
+    card.append(tn("small", brainCitation(passage), "val-note"),
+      tn("p", passage.text, "brain-passage"), cite);
+    host.append(card);
   }
 }
 function renderBrainSearch() {
@@ -309,10 +397,13 @@ $("brain-import").onchange = async event => {
   if (!file) return;
   brainImportGeneration++;
   brainPassages = [];
+  brainDocuments = [];
   lastBrainDecision = null;
   brainCitations.clear();
   brainSource = "";
   $("brain-results").replaceChildren();
+  renderBrainSources();
+  renderBrainFileReader();
   try {
     if (file.size > 20_000_000) throw Error("Research index exceeds 20 MB.");
     const index = JSON.parse(await file.text());
@@ -320,7 +411,7 @@ $("brain-import").onchange = async event => {
       throw Error("Unsupported research index.");
     brainPassages = index.passages;
     $("brain-status").textContent = brainLibraryStatus(index, file.name, "Saving privately on this browser.");
-    renderBrainSources();
+    loadBrainDocuments(index);
     renderBrainSearch();
     try {
       await brainLibraryStore("readwrite", store => store.put({ index, name: file.name }, "current"));
@@ -337,9 +428,11 @@ const forgetBrainLibrary = tb("Remove saved library", async () => {
     await brainLibraryStore("readwrite", store => store.delete("current"));
     brainImportGeneration++;
     brainPassages = [];
+    brainDocuments = [];
     brainCitations.clear();
     brainSource = "";
-    $("brain-sources").replaceChildren();
+    renderBrainSources();
+    renderBrainFileReader();
     $("brain-results").replaceChildren();
     $("brain-status").textContent = "Saved research library removed from this browser. Decision notes remain available.";
   } catch { $("brain-status").textContent = "Could not remove the saved library from this browser."; }
@@ -355,9 +448,11 @@ brainLibraryStore("readonly", store => store.get("current")).then(saved => {
   if (brainImportGeneration !== restoreGeneration || !saved?.index || !validBrainIndex(saved.index)) return;
   brainPassages = saved.index.passages;
   $("brain-status").textContent = brainLibraryStatus(saved.index, saved.name || "saved index", "Saved on this browser; use Remove saved library to clear it.");
-  renderBrainSources();
+  loadBrainDocuments(saved.index);
   renderBrainSearch();
 }).catch(() => {});
+$("brain-files-filter").oninput = renderBrainSources;
+renderBrainFileReader();
 $("brain-search").onclick = renderBrainSearch;
 $("brain-query").oninput = renderBrainSearch;
 $("brain-query").onkeydown = event => {

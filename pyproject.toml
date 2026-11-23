@@ -12,7 +12,7 @@ dependencies = []
 [project.optional-dependencies]
 modeling = ["openpyxl>=3.1,<4"]
 ui = ["playwright>=1.51,<2"]
-brain = ["pypdf>=6,<7"]
+brain = ["pypdf>=6,<7", "openpyxl>=3.1,<4", "xlrd>=2,<3"]
 
 [project.scripts]
 erl = "research.cli:main"

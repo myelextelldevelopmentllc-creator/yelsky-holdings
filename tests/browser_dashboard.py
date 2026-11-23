@@ -284,6 +284,27 @@ with local_server(root) as base_url, sync_playwright() as p:
  library_page.get_by_text('Saved on this browser; use Remove saved library to clear it.',exact=False).wait_for()
  library_page.locator('#brain-query').fill('cash flow')
  assert 'Fictional research' in library_page.locator('#brain-results').inner_text()
+ assert library_page.locator('#brain-file-count').inner_text()=='1 / 1 files shown'
+ library_page.locator('#brain-sources button').first.click()
+ assert 'Cash flow matters for valuation.' in library_page.locator('#brain-file-reader').inner_text()
+ full_brain=os.environ.get('YELSKY_PRIVATE_BRAIN_INDEX')
+ if full_brain:
+  library_page.locator('#brain-import').set_input_files(full_brain)
+  try: library_page.get_by_text('153 / 153 files shown',exact=True).wait_for(timeout=30000)
+  except Exception:
+   raise AssertionError(library_page.locator('#brain-status').inner_text()+' · '+library_page.locator('#brain-file-count').inner_text())
+  assert library_page.locator('#brain-file-count').inner_text()=='153 / 153 files shown'
+  library_page.locator('#brain-files-filter').fill('histretSP')
+  assert library_page.locator('#brain-sources button').count()==2
+  library_page.get_by_role('button',name='histretSP · .xls',exact=True).click()
+  assert 'Sheet' in library_page.locator('#brain-file-reader').inner_text()
+  assert 'Row ' in library_page.locator('#brain-file-reader').inner_text()
+  library_page.locator('#brain-files-filter').fill('Buffett s Alpha')
+  library_page.get_by_role('button',name='Buffett s Alpha · .pdf',exact=True).click()
+  assert 'p. ' in library_page.locator('#brain-file-reader').inner_text()
+  library_page.get_by_text('Saved on this browser; use Remove saved library to clear it.',exact=False).wait_for(timeout=30000)
+  library_page.reload();library_page.wait_for_function('window.yelskyReportReady===true')
+  library_page.get_by_text('153 / 153 files shown',exact=True).wait_for(timeout=30000)
  library_page.get_by_role('button',name='Remove saved library').click()
  library_page.get_by_text('Saved research library removed',exact=False).wait_for()
  library_page.close()

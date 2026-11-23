@@ -19,7 +19,7 @@ The [fictional sample review](SAMPLE_RESEARCH_CASE.md) illustrates this process 
 
 ## What works today
 
-The app publishes screening coverage and source dates, company details, a 10-Q view, news briefings, financial models, calendar events, and a rule-based Brain evaluation. A private browser import can search 5,413 page-marked passages from the supplied corpus. The original 52 PDFs in the manifest matched their recorded hashes; three additional PDFs are included. An optional AI draft requires private authentication and a configured model provider. Browser-local decision and investment journals can be manually copied to owner-scoped account storage after that service is configured.
+The app publishes screening coverage and source dates, company details, a 10-Q view, news briefings, financial models, calendar events, and a rule-based Brain evaluation. A private browser import can search 9,411 searchable passages across 153 supplied file entries. The original 52 PDFs in the manifest matched their recorded hashes; three additional PDFs are included. An optional AI draft requires private authentication and a configured model provider. Browser-local decision and investment journals can be manually copied to owner-scoped account storage after that service is configured.
 
 These are research tools. Brain classifications are evidence checks, and the outcome rule is experimental. The private investment journal accepts user-entered broker-confirmed buys but does not connect to a broker or verify account performance.
 
