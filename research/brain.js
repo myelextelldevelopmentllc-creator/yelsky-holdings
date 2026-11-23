@@ -13,10 +13,11 @@ function brainLibraryStore(mode, operation) {
       const database = request.result;
       const transaction = database.transaction("indexes", mode);
       const item = operation(transaction.objectStore("indexes"));
-      item.onsuccess = () => resolve(item.result);
-      item.onerror = () => reject(item.error);
-      transaction.oncomplete = () => database.close();
-      transaction.onabort = () => database.close();
+      let value;
+      item.onsuccess = () => { value = item.result; };
+      transaction.oncomplete = () => { database.close(); resolve(value); };
+      transaction.onerror = () => { database.close(); reject(transaction.error); };
+      transaction.onabort = () => { database.close(); reject(transaction.error); };
     };
   });
 }
