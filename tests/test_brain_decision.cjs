@@ -33,6 +33,17 @@ assert.equal(evaluate({ ...row, trailing: { ...row.trailing, free_cash_flow: -1 
 assert.equal(evaluate(row, snapshot, { ...inputs, citations: [] }).state, 'INSUFFICIENT_EVIDENCE');
 assert.equal(evaluate(row, snapshot, { ...inputs, base: NaN }).state, 'INSUFFICIENT_EVIDENCE');
 assert.equal(evaluate(row, snapshot, { ...inputs, today: '2027-01-01' }).state, 'INSUFFICIENT_EVIDENCE');
+const calculations = vm.runInContext('brainFinancialCalculations', sandbox)({
+  ...row, market_cap_usd: 20000000, market_cap_date: '2026-11-19',
+  market_cap_provenance: { source: 'Fixture estimated cap' },
+  metrics: { ...row.metrics, net_income: 1500000 },
+}, inputs);
+assert.equal(calculations.maximumEntryPrice, 120);
+assert.equal(calculations.annualFcfYield, .045);
+assert.equal(calculations.trailingFcfYield, .05);
+assert.equal(calculations.earningsYield, .075);
+assert.equal(calculations.operatingMargin, .2);
+assert.equal(vm.runInContext('brainFinancialCalculations', sandbox)(row, inputs).annualFcfYield, null);
 console.log('Brain decision gates, margin, negative cash flow, missing citations and freshness passed.');
 
 const learn = vm.runInContext('learnedBrainMargin', sandbox);

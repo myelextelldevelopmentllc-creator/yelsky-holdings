@@ -54,6 +54,7 @@ function displayStrategy(name) {
 }
 const viewNames = {
   brain: "Investment Brain",
+  investments: "Investment journal",
   calendar: "Financial calendar",
   guide: "AI & user guide",
   desk: "Desk overview",
@@ -79,7 +80,7 @@ function normalizeView(hash) {
 function navigateWorkspace(view, changeHistory = true) {
   view = normalizeView(view);
   const section = view === "watchlist" ? "universe" :
-    view === "brain" ? "terminal" : view === "storage" ? "data" : view;
+    ["brain", "investments"].includes(view) ? "terminal" : view === "storage" ? "data" : view;
   for (const panel of document.querySelectorAll("[data-workspace]"))
     panel.hidden = panel.dataset.workspace !== section;
   for (const link of document.querySelectorAll("[data-route]")) {
@@ -87,6 +88,7 @@ function navigateWorkspace(view, changeHistory = true) {
     link.classList.toggle("active", active);
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
+    if (active && link.closest(".side-drawer")) link.closest(".side-drawer").open = true;
   }
   document.title = viewNames[view] + " — YELSKY HOLDINGS";
   $("view-name").textContent = viewNames[view];
@@ -113,7 +115,9 @@ function navigateWorkspace(view, changeHistory = true) {
     render();
   }
   if (section === "data") renderDataHealth();
+  if (view === "terminal") terminalTab("snapshot");
   if (view === "brain") terminalTab("brain");
+  if (view === "investments") terminalTab("investments");
   if (changeHistory && location.hash !== "#" + view)
     history.pushState(null, "", location.href.split("#")[0] + "#" + view);
   window.scrollTo({ top: 0, behavior: "auto" });

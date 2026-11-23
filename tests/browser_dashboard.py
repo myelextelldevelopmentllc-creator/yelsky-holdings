@@ -17,6 +17,10 @@ def screenshot(page,name):
  if args.screenshots:
   page.evaluate('window.scrollTo(0,0)')
   page.screenshot(path=str(args.screenshots/name),full_page=True)
+def click_route(page,route):
+ link=page.locator(f'a[data-route={route}]').first
+ if not link.is_visible():page.locator(f'details.side-drawer:has(a[data-route={route}]) > summary').click()
+ link.click()
 @contextmanager
 def local_server(root):
  class Handler(SimpleHTTPRequestHandler):
@@ -163,7 +167,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.keyboard.press('Escape');assert page.locator('#overlay').get_attribute('aria-hidden')=='true'
  page.locator('#rows button:not(.row-star)').first.click();assert page.get_by_role('textbox',name='Research notes for',exact=False).input_value()=='Verify cash flow in original filing.'
  page.keyboard.press('Escape')
- page.get_by_role('link',name='News & events',exact=False).first.click();assert 'repository secret' in page.locator('#news-status').inner_text()
+ click_route(page,'news');assert 'repository secret' in page.locator('#news-status').inner_text()
  page.locator('.event-drawer').filter(has=page.get_by_text('Earnings calendar',exact=False)).first.locator('summary').click()
  assert 'BRAVO' in page.locator('#earnings-calendar').inner_text()
  screenshot(page,'Dashboard-News-Empty.png')
@@ -177,7 +181,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#news-query').fill('NO-MATCH');assert page.locator('#news-items a').count()==0
  page.locator('#news-query').fill('BRAVO');assert page.locator('#news-items a').count()==1
 
- page.get_by_role('link',name='Financial models',exact=False).first.click()
+ click_route(page,'models')
  page.get_by_role('searchbox',name='Find company for financial model').fill('BRAVO');page.get_by_role('button',name='Open model',exact=True).click()
  page.locator('.financial-trend svg').wait_for(state='visible')
  assert page.locator('.financial-trend svg').count()==1
@@ -212,6 +216,14 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_role('button',name='Calculate linked statements',exact=True).click();assert 'does not balance' in page.locator('#valuation-studio').inner_text()
  page.get_by_role('tab',name='Scenario analysis',exact=True).click();assert page.locator('#valuation-studio table').count()==2
  screenshot(page,'DCF-Scenario-Analysis.png')
+ page.get_by_role('tab',name='Assumptions & forecast',exact=True).click()
+ page.get_by_label('Net debt / (cash), USD millions',exact=True).fill('30')
+ page.get_by_label('Verified diluted shares, millions',exact=True).fill('10')
+ page.get_by_role('button',name='Use DCF scenarios in Investment Brain').click()
+ assert page.locator('#view-terminal').is_visible(),page.locator('.val-actions').last.evaluate('(e)=>e.nextElementSibling?.textContent')
+ assert 'Model scenarios loaded' in page.locator('#brain-company').inner_text()
+ assert float(page.locator('#brain-base-value').input_value())>0
+ click_route(page,'models')
  page.get_by_role('tab',name='Comparable companies',exact=True).click();assert page.locator('#valuation-studio table').count()==2
  page.get_by_role('tab',name='Extended research',exact=True).click()
  assert page.locator('#valuation-studio table').count()==6
@@ -229,7 +241,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert all('Private transcript fixture.' not in str(cell.value) for sheet in research_workbook for row in sheet for cell in row)
  page.get_by_role('tab',name='Factor analysis',exact=True).click();assert page.locator('#valuation-studio table').count()==1
  page.get_by_role('tab',name='Model templates',exact=True).click();assert page.locator('#valuation-studio .val-template').count()==13
- page.get_by_role('link',name='Data & coverage',exact=False).first.click();assert page.locator('#data-health .health-card').count()==3;assert 'Price refresh: cached' in page.locator('#data-health').inner_text();assert 'prior cache; provider refresh failed' in page.locator('#price-connection').inner_text()
+ click_route(page,'data');assert page.locator('#data-health .health-card').count()==3;assert 'Price refresh: cached' in page.locator('#data-health').inner_text();assert 'prior cache; provider refresh failed' in page.locator('#price-connection').inner_text()
  page.route('**/api/**',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'))
  page.get_by_role('button',name='Upload browser research',exact=True).click()
  page.get_by_text('Private storage is not configured yet. Your browser records remain available.',exact=True).wait_for()
@@ -238,7 +250,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_role('link',name='Scan builder',exact=False).first.click();page.get_by_role('button',name='Run scan',exact=True).click();page.locator('#reset-filters').click()
  page.locator('#theme-toggle').click();assert page.locator('html').get_attribute('data-theme')=='dark'
  screenshot(page,'Dashboard-Redesign-Dark.png')
- page.get_by_role('link',name='Financial models',exact=False).first.click()
+ click_route(page,'models')
  page.emulate_media(media='print')
  assert page.locator('.val-top').evaluate('(el)=>getComputedStyle(el).backgroundColor')=='rgb(255, 255, 255)'
  page.emulate_media(media='screen')
@@ -246,7 +258,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#theme-toggle').click()
  page.set_viewport_size({'width':390,'height':844});screenshot(page,'Dashboard-Redesign-Mobile.png')
  overflow=page.evaluate('document.documentElement.scrollWidth>innerWidth');assert not overflow, 'Page-level horizontal overflow on mobile'
- page.locator('a[data-route=calendar]').first.click()
+ click_route(page,'calendar')
  page.locator('#calendar-month').fill('2026-11')
  page.locator('#calendar-query').fill('BRAVO')
  assert page.locator('.calendar-day[aria-label="2026-11-20, 2 events"]').count()==1
@@ -263,25 +275,86 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#calendar-from').fill('')
  page.locator('a[data-route=brain]').first.click()
  assert page.get_by_role('heading',name='Investment Brain',exact=True).is_visible()
+ library_page=b.new_page()
+ library_page.goto(base_url+'/index.html#brain');library_page.wait_for_function('window.yelskyReportReady===true')
+ index={'format':'yelsky-brain-pilot-v1','passages':[{'document_id':'fixture','chunk_id':'fixture-1','title':'Fictional research','source_path':'fixture.pdf','text':'Cash flow matters for valuation.'}]}
+ library_page.locator('#brain-import').set_input_files({'name':'fixture-index.json','mimeType':'application/json','buffer':json.dumps(index).encode()})
+ library_page.get_by_text('Saved on this browser; use Remove saved library to clear it.',exact=False).wait_for()
+ library_page.reload();library_page.wait_for_function('window.yelskyReportReady===true')
+ library_page.get_by_text('Saved on this browser; use Remove saved library to clear it.',exact=False).wait_for()
+ library_page.locator('#brain-query').fill('cash flow')
+ assert 'Fictional research' in library_page.locator('#brain-results').inner_text()
+ assert library_page.locator('#brain-file-count').inner_text()=='1 / 1 files shown'
+ library_page.locator('#brain-sources button').first.click()
+ assert 'Cash flow matters for valuation.' in library_page.locator('#brain-file-reader').inner_text()
+ full_brain=os.environ.get('YELSKY_PRIVATE_BRAIN_INDEX')
+ if full_brain:
+  library_page.locator('#brain-import').set_input_files(full_brain)
+  try: library_page.get_by_text('153 / 153 files shown',exact=True).wait_for(timeout=30000)
+  except Exception:
+   raise AssertionError(library_page.locator('#brain-status').inner_text()+' · '+library_page.locator('#brain-file-count').inner_text())
+  assert library_page.locator('#brain-file-count').inner_text()=='153 / 153 files shown'
+  library_page.locator('#brain-files-filter').fill('histretSP')
+  assert library_page.locator('#brain-sources button').count()==2
+  library_page.get_by_role('button',name='histretSP · .xls',exact=True).click()
+  assert 'Sheet' in library_page.locator('#brain-file-reader').inner_text()
+  assert 'Row ' in library_page.locator('#brain-file-reader').inner_text()
+  library_page.locator('#brain-files-filter').fill('Buffett s Alpha')
+  library_page.get_by_role('button',name='Buffett s Alpha · .pdf',exact=True).click()
+  assert 'p. ' in library_page.locator('#brain-file-reader').inner_text()
+  library_page.get_by_text('Saved on this browser; use Remove saved library to clear it.',exact=False).wait_for(timeout=30000)
+  library_page.reload();library_page.wait_for_function('window.yelskyReportReady===true')
+  library_page.get_by_text('153 / 153 files shown',exact=True).wait_for(timeout=30000)
+ library_page.get_by_role('button',name='Remove saved library').click()
+ library_page.get_by_text('Saved research library removed',exact=False).wait_for()
+ library_page.close()
  page.locator('#brain-thesis').fill('Fictional long thesis; contrary case is lower cash flow.')
  page.locator('#brain-missing').fill('Review the next SEC filing and source pages.')
  page.locator('#brain-cost-bps').fill('15')
  page.locator('#brain-save').click()
  assert 'Decision saved with its source and snapshot dates in this browser.' in page.locator('#brain-note-status').inner_text()
+ page.locator('#brain-notes details').first.locator('summary').click()
+ with page.expect_download() as note_download:
+  page.get_by_role('button',name='Download research note (.md)').first.click()
+ assert 'Fictional long thesis' in note_download.value.path().read_text()
  assert page.locator('#brain-save-private').is_checked() is False
- page.locator('a[data-route=storage]').first.click()
+ click_route(page,'investments')
+ page.locator('#investment-from-brain').click()
+ assert 'Fictional long thesis' in page.locator('#investment-thesis').input_value()
+ page.locator('#investment-security').select_option(index=1)
+ page.locator('#investment-choice').select_option('watch')
+ page.locator('#investment-horizon').fill('Fictional three-year review')
+ page.locator('#investment-benchmark').fill('Fictional benchmark')
+ page.locator('#investment-review-date').fill('2099-01-01')
+ page.locator('#investment-observed-price').fill('40')
+ page.locator('#investment-price-date').fill('2026-11-13')
+ page.locator('#investment-price-source').fill('Fictional dated close')
+ page.locator('#investment-thesis').fill('Fictional research thesis')
+ page.locator('#investment-counter').fill('Cash flow may deteriorate')
+ page.locator('#investment-sources').fill('Fictional SEC filing accession')
+ page.locator('#investment-trigger').fill('Review next report')
+ page.locator('#investment-decision-form button').click()
+ assert 'Original decision saved' in page.locator('#investment-status').inner_text()
+ assert 'BRAVO' in page.locator('#investment-records').inner_text()
+ with page.expect_download() as journal_download:
+  page.get_by_role('button',name='Download private investment journal JSON').click()
+ assert 'Fictional research thesis' in journal_download.value.path().read_text()
+ click_route(page,'storage')
  assert page.get_by_role('heading',name='Private research storage',exact=True).is_visible()
- page.locator('a[data-route=guide]').first.click()
+ click_route(page,'guide')
  assert page.get_by_role('heading',name='Rules for AI-assisted research').is_visible()
  for width in (1440,390,320):
   page.set_viewport_size({'width':width,'height':844})
-  for route in ('desk','news','universe','watchlist','terminal','brain','models','methodology','data','storage','calendar','guide'):
-   page.locator(f'a[data-route={route}]').first.click()
-   assert not page.evaluate('document.documentElement.scrollWidth>innerWidth'), (route,width)
-  page.locator('a[data-route=models]').first.click()
+  for route in ('desk','news','universe','watchlist','terminal','brain','investments','models','methodology','data','storage','calendar','guide'):
+   click_route(page,route)
+   assert not page.evaluate('document.documentElement.scrollWidth>innerWidth'), (route,width,page.evaluate('''[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1&&getComputedStyle(e).display!=='none').slice(0,8).map(e=>[e.tagName,e.className,e.id,e.textContent?.slice(0,40),Math.round(e.getBoundingClientRect().right)])'''))
+  click_route(page,'models')
   for tab in ('Overview','Assumptions & forecast','10-Q & assumptions','Historical statements','Time-period projections','Valuation & sensitivity','Three-statement model','Extended research','Sources'):
    page.get_by_role('tab',name=tab,exact=True).click()
    assert not page.evaluate('document.documentElement.scrollWidth>innerWidth'), (tab,width)
+ page.reload();page.wait_for_function('window.yelskyReportReady===true')
+ click_route(page,'investments')
+ assert 'BRAVO' in page.locator('#investment-records').inner_text()
  assert not errors,errors
  print('Desk overview, explicit scans, caps, presets, invalidation, notes, news states, navigation, models and mobile layout passed.');b.close()
 

@@ -70,6 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
    def screenshot(name):
     if args.screenshots:page.evaluate('window.scrollTo(0,0)');page.screenshot(path=str(args.screenshots/name),full_page=True)
    screenshot('Macro-Charts-Desktop.png')
+   page.locator('details.side-drawer:has(a[data-route=news]) > summary').click()
    page.get_by_role('link',name='News & events',exact=False).first.click();assert page.locator('.news-story').count()==9
    assert 'earnings guidance' in page.locator('.lead-story h3').inner_text();assert 'Watchlist' in page.locator('.lead-story .story-tags').inner_text()
    assert page.locator('.lead-story img').count()==1;page.locator('.lead-story img').evaluate('(img)=>img.decode()')

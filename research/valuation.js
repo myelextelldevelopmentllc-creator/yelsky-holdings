@@ -198,6 +198,28 @@ function renderValuationStudio(){
   const draftStatus=valElement('p','','val-note');body.append(draftStatus);
   const draftKey='yelsky.model.'+[row.cik,row.exchange,row.ticker].join(':');
   actions.append(action('Save model draft',()=>{try{localStorage.setItem(draftKey,JSON.stringify({snapshot_id:report.snapshot_id,company:row.cik,mode,inputs:Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value])),linkedDraft}));draftStatus.textContent='Model draft saved in this browser. Use Data & coverage to sync privately.';}catch{draftStatus.textContent='Browser storage unavailable; export the workbook before leaving.';}}),action('Load saved model draft',()=>{try{const draft=JSON.parse(localStorage.getItem(draftKey)||'null');if(!draft||draft.company!==row.cik)throw Error('No matching saved draft.');if(draft.snapshot_id!==report.snapshot_id&&!confirm('This draft uses an older source snapshot. Apply its assumptions to current figures and review every input?'))return;for(const [key,value] of Object.entries(draft.inputs||{}))if(inputs[key]&&typeof value==='string')inputs[key].value=value;if(draft.mode==='proxy'||draft.mode==='bridge'){mode=draft.mode;const select=inputPanel.querySelector('select');if(select){select.value=mode;select.dispatchEvent(new Event('change'));}}Object.assign(linkedDraft,draft.linkedDraft||{});recalculate();draftStatus.textContent='Draft loaded. Verify source dates, financing and assumptions.';}catch(error){draftStatus.textContent=error.message;}}));
+  actions.append(action('Use DCF scenarios in Investment Brain',()=>{
+    if(!eligible){draftStatus.textContent='This company needs a suitable model before scenario transfer.';return;}
+    const debtKnown=inputs.net_debt.value.trim()!=='',sharesKnown=inputs.shares.value.trim()!==''&&Number(inputs.shares.value)>0;
+    if(!debtKnown||!sharesKnown||!current?.result){draftStatus.textContent='Enter verified net debt and diluted shares, then complete valid DCF assumptions.';return;}
+    const scenarios=dcfScenarioSet(row.metrics.revenue,current.a,mode);
+    const bear=scenarios.find(s=>s.name==='Bear')?.result?.perShare;
+    const base=scenarios.find(s=>s.name==='Base')?.result?.perShare;
+    const bull=scenarios.find(s=>s.name==='Bull')?.result?.perShare;
+    if(![bear,base,bull].every(v=>Number.isFinite(v)&&v>0)||bear>base||base>bull){draftStatus.textContent='Scenario values are incomplete or out of order. Review model assumptions.';return;}
+    brainModelSource={ticker:row.ticker,snapshot_id:report.snapshot_id,annual_period:row.period_end,
+      method:mode==='bridge'?'Explicit FCFF DCF':'FCFF proxy DCF',mode,assumptions:{...current.a},
+      bear,base,bull,transferred_at_utc:new Date().toISOString()};
+    $('brain-bear-value').value=bear.toFixed(2);
+    $('brain-base-value').value=base.toFixed(2);
+    // Save the displayed precision so provenance matches the values actually evaluated.
+    brainModelSource.bear=Number($('brain-bear-value').value);
+    brainModelSource.base=Number($('brain-base-value').value);
+    lastBrainDecision=null;
+    terminalSelect(row);
+    navigateWorkspace('brain');
+    $('brain-base-value').focus();
+  }));
   const panel = valElement('div', undefined, 'val-panel');
   panel.id = 'financial-model-panel';
   panel.setAttribute('role', 'tabpanel');
