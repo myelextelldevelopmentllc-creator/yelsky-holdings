@@ -36,7 +36,7 @@ class RefreshTests(unittest.TestCase):
             result = refresh(root, client.contact, submissions, facts, **args)
             self.assertEqual(result["manifest"]["facts_coverage_pct"], 50)
             self.assertEqual(set(p.name for p in (root / "site").iterdir()),
-                             {"index.html", "index.csv", "index-financials", "index-data", "refresh.json", "AI_USER_GUIDE.md", "PASSION_PROJECT_PLAYBOOK.md", "INVESTMENT_DECISION_TEMPLATE.md", "filing-index.json"})
+                             {"index.html", "index.csv", "index-financials", "index-data", "refresh.json", "AI_USER_GUIDE.md", "PASSION_PROJECT_PLAYBOOK.md", "INVESTMENT_DECISION_TEMPLATE.md", "SAMPLE_RESEARCH_CASE.md", "PROJECT_OVERVIEW.md", "filing-index.json"})
             original = (root / "site" / "index.html").read_bytes()
             from unittest.mock import patch
             with patch("research.refresh.validate_site_assets", side_effect=ValueError("Asset too large")):

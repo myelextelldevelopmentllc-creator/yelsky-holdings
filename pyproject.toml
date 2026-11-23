@@ -12,6 +12,7 @@ dependencies = []
 [project.optional-dependencies]
 modeling = ["openpyxl>=3.1,<4"]
 ui = ["playwright>=1.51,<2"]
+brain = ["pypdf>=6,<7"]
 
 [project.scripts]
 erl = "research.cli:main"
@@ -20,7 +21,7 @@ erl = "research.cli:main"
 include = ["research*"]
 
 [tool.setuptools.package-data]
-research = ["dashboard.html", "workbench.js", "valuation.js", "design.css", "interface.js", "scan.js", "desk.js", "funnel.js", "model_suite.js", "private_sync.js", "fmp_research.js", "market_views.js", "terminal_math.js", "terminal.js", "brain.js", "brain_decision.js"]
+research = ["dashboard.html", "workbench.js", "valuation.js", "design.css", "interface.js", "scan.js", "desk.js", "funnel.js", "model_suite.js", "private_sync.js", "fmp_research.js", "market_views.js", "terminal_math.js", "terminal.js", "brain.js", "brain_decision.js", "investments.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

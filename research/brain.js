@@ -24,12 +24,14 @@ function brainLibraryStore(mode, operation) {
 function brainLibraryStatus(index, name, suffix) {
   const coverage = index.coverage || {};
   const coverageLabel = coverage.status === "text_complete_originals_missing"
-    ? "all indexed text received; original PDFs pending" : coverage.status || "unverified";
+    ? "all indexed text received; original PDFs pending"
+    : coverage.status === "complete" ? "manifest PDF hashes verified" : coverage.status || "unverified";
   return index.passages.length + " passages loaded from " + name + " · corpus coverage: " + coverageLabel +
     " · extracted PDFs " + (coverage.extracted_pdfs ?? "unknown") + " / " +
     (coverage.expected_pdfs ?? "unknown") + " · original PDFs " +
     (coverage.original_pdfs ?? (Array.isArray(index.original_pdfs) ? index.original_pdfs.length : 0)) +
-    " / " + (coverage.expected_pdfs ?? "unknown") + ". " + suffix +
+    " / " + (coverage.expected_pdfs ?? "unknown") +
+    " · supplemental PDFs " + (coverage.supplemental_pdfs ?? 0) + ". " + suffix +
     " Verify tables and formulas against original PDFs.";
 }
 function validBrainIndex(index) {
@@ -208,8 +210,13 @@ function renderBrainCompany() {
     steps.append(tb("1 · Inspect SEC evidence", () => terminalTab("filing")),
       tb("2 · Open financial model", () => openValuation(row)),
       tb("3 · Search research", () => $("brain-query").focus()),
-      tb("4 · Evaluate case", () => $("brain-base-value").focus()));
+      tb("4 · Evaluate case", () => $("brain-base-value").focus()),
+      tb("5 · Journal decision", () => navigateWorkspace("investments")));
     host.append(steps);
+    if (brainModelSource?.ticker === row.ticker && brainModelSource.snapshot_id === report.snapshot_id)
+      host.append(tn("p", "Model scenarios loaded: bear $" + brainModelSource.bear.toFixed(2) +
+        " · base $" + brainModelSource.base.toFixed(2) + " · bull $" + brainModelSource.bull.toFixed(2) +
+        ". Verify all assumptions before evaluating.", "val-note"));
   }
   renderBrainNews();
   updateBrainNotes(row);
@@ -241,6 +248,8 @@ function renderBrainNotes() {
         "## Scenario and company calculations", "",
         "- Base value per share: " + (evaluation.assumptions?.base ?? "Unavailable"),
         "- Bear value per share: " + (evaluation.assumptions?.bear ?? "Unavailable"),
+        "- Valuation method: " + (evaluation.model_source?.method || "Analyst values entered manually"),
+        "- Model snapshot: " + (evaluation.model_source?.snapshot_id || "Unavailable"),
         "- Maximum entry price at selected margin: " + (calculations.maximumEntryPrice ?? "Unavailable"),
         "- Annual FCF yield: " + percentage(calculations.annualFcfYield),
         "- Trailing FCF yield: " + percentage(calculations.trailingFcfYield),

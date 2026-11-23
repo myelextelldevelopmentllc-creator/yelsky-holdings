@@ -113,7 +113,7 @@ select:focus {
   padding: 30px 16px 20px;
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 18px;
   position: sticky;
   top: 0;
   height: 100vh;
@@ -123,6 +123,10 @@ select:focus {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
+.side-drawer { min-width: 0; }
+.side-drawer > summary { cursor: pointer; padding: 10px 12px; border: 1px solid #34475b; border-radius: 7px; color: #c9d8e9; font-size: 13px; font-weight: 650; }
+.side-drawer[open] > summary { margin-bottom: 8px; color: #b5f0df; }
+.side-drawer > summary:focus-visible { outline: 2px solid #76d8c1; outline-offset: 2px; }
 .identity {
   display: flex;
   align-items: center;
@@ -1497,6 +1501,7 @@ h1 {
   .side-section {
     display: contents;
   }
+  .side-drawer { display: block; }
   .side-nav {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2931,6 +2936,12 @@ textarea {
   color: white;
   border-color: #0f766e;
 }
+.terminal-toolbox { min-width: 0; }
+.terminal-toolbox > summary { cursor: pointer; padding: 10px 15px; border: 1px solid var(--border); border-radius: 7px; }
+.terminal-toolbox[open] { flex-basis: 100%; }
+.terminal-toolbox[open] > summary { width: fit-content; margin-bottom: 8px; }
+.terminal-toolbox > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.investment-export { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .terminal-search-results {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1,6 +1,6 @@
 // Deliberate upload/download. Private research is never embedded in public assets.
 function privateRecordKey(key) {
-  return /^yelsky\.(watchlist\.v1|scans\.v1|note\..+|review\..+|model\..+|brain\.notes\..+|terminal\.ledger)$/.test(
+  return /^yelsky\.(watchlist\.v1|scans\.v1|investment\.[a-f0-9-]+|note\..+|review\..+|model\..+|brain\.notes\..+|terminal\.ledger)$/.test(
     key,
   );
 }
@@ -57,6 +57,15 @@ function initPrivateSync() {
   sign.target = "_blank";
   sign.rel = "noopener";
   panel.append(sign);
+  panel.append(action("Check account storage", async () => {
+    status.textContent = "Checking private account storage…";
+    try {
+      await privateRequest("records");
+      status.textContent = "Private account storage is available for this signed-in browser. Upload and download remain manual.";
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  }));
   const upload = action("Upload browser research", async () => {
     upload.disabled = true;
     try {

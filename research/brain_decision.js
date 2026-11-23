@@ -1,5 +1,6 @@
 // Decision support uses dated published observations and explicit analyst inputs.
 let lastBrainDecision = null;
+let brainModelSource = null;
 function daysSince(date, asOf) {
   const current = Date.parse(asOf + "T00:00:00Z");
   const observed = Date.parse(date + "T00:00:00Z");
@@ -173,6 +174,7 @@ function evaluateBrainEvidence(row, snapshot, inputs) {
     else state = "WATCHLIST";
   }
   return { state, gaps, facts, margin, bearLoss,
+    model_source: inputs.modelSource || null,
     calculations: brainFinancialCalculations(row, inputs), citations: inputs.citations,
     assumptions: { base: inputs.base, bear: inputs.bear, minimum_margin: inputs.minimumMargin,
       balance_reviewed: inputs.balanceVerified, risk_reviewed: inputs.riskVerified,
@@ -187,6 +189,10 @@ function renderBrainDecision(result) {
   const host = $("brain-evaluation-result");
   host.replaceChildren();
   host.append(tn("h4", result.state.replaceAll("_", " ")));
+  if (result.model_source)
+    host.append(tn("p", "Scenario source: " + result.model_source.method + " · snapshot " +
+      result.model_source.snapshot_id + " · annual period " + result.model_source.annual_period +
+      ". Bear and base values were transferred from the editable model; review its debt and diluted-share inputs.", "val-note"));
   if (result.margin !== null && Number.isFinite(result.margin))
     host.append(tn("p", "Base margin at dated close: " + (result.margin * 100).toFixed(1) + "%"));
   if (result.bearLoss !== null && Number.isFinite(result.bearLoss))
@@ -259,6 +265,11 @@ function brainEvaluationInputs() {
     newsReviewed: $("brain-news-reviewed").checked,
     news: relevantBrainNews(row, report),
     lastReviewUtc: null,
+    modelSource: brainModelSource?.ticker === row?.ticker &&
+      brainModelSource.snapshot_id === report.snapshot_id &&
+      brainModelSource.base === Number($("brain-base-value").value) &&
+      brainModelSource.bear === Number($("brain-bear-value").value)
+      ? brainModelSource : null,
   };
 }
 $("brain-evaluate").onclick = () => {
@@ -270,5 +281,8 @@ $("brain-evaluate").onclick = () => {
 };
 
 for (const id of ["brain-base-value", "brain-bear-value", "brain-margin", "brain-balance-verified", "brain-risk-verified", "brain-news-reviewed", "brain-thesis"]) {
-  $(id).addEventListener("input", () => { lastBrainDecision = null; });
+  $(id).addEventListener("input", () => {
+    lastBrainDecision = null;
+    if (id === "brain-base-value" || id === "brain-bear-value") brainModelSource = null;
+  });
 }

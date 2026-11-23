@@ -113,7 +113,8 @@ def build_index(archive_path: Path) -> dict:
 
 
 def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: Path,
-                       manifest_path: Path, pdf_root: Path | None = None) -> dict:
+                       manifest_path: Path, pdf_root: Path | None = None,
+                       supplemental_pdfs: list[Path] | None = None) -> dict:
     """Validate the user's full text export without copying its contents into site assets."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     expected = manifest["stats"]
@@ -180,29 +181,46 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
                 "expected_original_markdown": expected["md"], "original_markdown": len(markdown),
                 "expected_source_chunks": expected["chunks"], "indexed_passages": len(passages),
                 "manifest_version": manifest.get("version")}
-    if pdf_root:
-        for source_pdf in original_pdfs:
-            pdf_path = next(pdf_root.rglob(Path(source_pdf["path"]).name))
-            from pypdf import PdfReader
-            reader = PdfReader(str(pdf_path))
-            for page_number, page_obj in enumerate(reader.pages, 1):
-                text = page_obj.extract_text() or ""
-                for offset in range(0, len(text), 1500):
-                    passage = text[offset:offset + 1500].strip()
-                    if len(passage) < 30:
-                        continue
-                    document_id = next(item["document_id"] for item in records if item.get("source_path") == source_pdf["path"])
-                    passages.append({"document_id": document_id,
-                        "chunk_id": f"supp-{document_id}-p{page_number}-c{offset//1500}",
-                        "title": Path(source_pdf["path"]).stem, "source_path": source_pdf["path"],
-                        "page": page_number, "publication_year": None,
-                        "version_sha256": source_pdf["sha256"], "text": passage})
     sources = [{"document_id": item["id"], "title": item.get("title"),
                 "source_path": item.get("source_path"), "version_sha256": item.get("sha256"),
                 "file_type": item.get("file_type"), "pages": item.get("pages")}
                for item in records]
+    supplemental = []
+    if supplemental_pdfs:
+        from pypdf import PdfReader
+        for path in supplemental_pdfs:
+            if not path.is_file() or path.stat().st_size > 25_000_000:
+                raise ValueError("Missing or oversized supplemental PDF: " + str(path))
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            source_path = "user_uploads/" + path.name
+            if any(item["source_path"] == source_path for item in sources):
+                raise ValueError("Duplicate supplemental PDF: " + source_path)
+            reader = PdfReader(str(path))
+            if len(reader.pages) > 300:
+                raise ValueError("Supplemental PDF exceeds 300 pages: " + str(path))
+            document_id = "supp-" + digest[:16]
+            sources.append({"document_id": document_id, "title": path.stem,
+                            "source_path": source_path, "version_sha256": digest,
+                            "file_type": ".pdf", "pages": len(reader.pages)})
+            supplemental.append({"path": source_path, "sha256": digest,
+                                 "bytes": path.stat().st_size, "pages": len(reader.pages)})
+            for page_number, page_obj in enumerate(reader.pages, 1):
+                page_text = " ".join((page_obj.extract_text() or "").split())
+                for offset in range(0, len(page_text), 1500):
+                    passage = page_text[offset:offset + 1500].strip()
+                    if len(passage) < 30:
+                        continue
+                    passages.append({"document_id": document_id,
+                        "chunk_id": f"{document_id}-p{page_number}-c{offset//1500}",
+                        "title": path.stem, "source_path": source_path,
+                        "page": page_number, "publication_year": None,
+                        "version_sha256": digest, "text": passage})
+    coverage["supplemental_pdfs"] = len(supplemental)
+    coverage["supplemental_pages"] = sum(item["pages"] for item in supplemental)
+    coverage["indexed_passages"] = len(passages)
     return {"format": "yelsky-brain-pilot-v1", "documents": sources,
-            "original_pdfs": original_pdfs, "coverage": coverage, "passages": passages}
+            "original_pdfs": original_pdfs, "supplemental_pdfs": supplemental,
+            "coverage": coverage, "passages": passages}
 
 
 def main() -> None:
@@ -213,12 +231,14 @@ def main() -> None:
     parser.add_argument("--extracts-root", type=Path)
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--pdf-root", type=Path)
+    parser.add_argument("--supplemental-pdf", type=Path, action="append", default=[])
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.archive:
         index = build_index(args.archive)
     elif all((args.documents, args.chunks, args.extracts_root, args.manifest)):
-        index = build_export_index(args.documents, args.chunks, args.extracts_root, args.manifest, args.pdf_root)
+        index = build_export_index(args.documents, args.chunks, args.extracts_root, args.manifest,
+                                   args.pdf_root, args.supplemental_pdf)
     else:
         parser.error("Provide a ZIP archive or all four full-export paths")
     args.out.parent.mkdir(parents=True, exist_ok=True)

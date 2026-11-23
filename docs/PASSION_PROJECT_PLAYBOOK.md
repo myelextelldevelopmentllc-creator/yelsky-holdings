@@ -6,6 +6,8 @@ YELSKY should demonstrate a repeatable path from an investable question to a dat
 
 ## One company review
 
+Start with the [fictional sample company review](SAMPLE_RESEARCH_CASE.md), then replace every invented input with cited observations for a real issuer.
+
 1. **Identify.** State the ticker, exact share class, thesis question, horizon, benchmark, and decision cutoff. Use the Scan builder only to choose what deserves research.
 2. **Verify.** Open the annual filing, latest 10-Q, debt and share-count disclosures, and relevant primary event releases. Record accession numbers and the date each fact became available. Read the original Brain PDF pages before relying on extracted tables.
 3. **Calculate.** Build at least a base and bear case in Financial models. Use explicit FCFF when the cash-flow bridge is supportable; compare a second method such as earnings yield, an appropriate peer range, or a sector-specific model. Reconcile enterprise value, net debt, diluted shares, and per-share value. Label estimated market caps and missing inputs.
@@ -38,9 +40,9 @@ Publish the public-facing site and method notes on a stable project page, with v
 
 ## Make the Brain more useful
 
-**Current:** A private text index can be searched and cited; published SEC facts, 10-Q extracts, dated price and news feed a rule-based evidence check; Financial models has DCF, sensitivity and sector templates. The Brain calculates margin, downside, entry ceiling, FCF and earnings yields where inputs exist. An AI draft is optional and requires private sign-in and a configured provider. Imported text does not become a trained model. Review its source pages.
+**Current:** A private text index can be searched and cited; its complete export has 5,333 passages and three supplemental PDFs add 80 more. The 52 original PDFs named in the export match their recorded hashes. Published SEC facts, 10-Q extracts, dated price and news feed a rule-based evidence check; Financial models has DCF, sensitivity and sector templates. A valid operating DCF with reviewed net debt and diluted shares can transfer scenario values and model assumptions into the Brain. The Brain calculates margin, downside, entry ceiling, FCF and earnings yields where inputs exist. An AI draft is optional and requires private sign-in and a configured provider. Imported text does not become a trained model. Review its source pages.
 
-**Next engineering gates:** Add retrieval evaluation against a set of questions with known source pages; compare model claims to those pages and to arithmetic checks. Add a source-linked company review packet that carries chosen model scenarios into the Brain without manual retyping. Add security-level historical prices, verified corporate actions, filing availability dates, delisted names, and point-in-time estimates before using historical outcomes for model selection or return claims. Evaluate any adaptive rule on later unseen decisions, with costs, missed winners, and failed ideas. Add a real-investment journal only after defining its scope, source records, privacy, and broker reconciliation; do not mix it with the paper ledger.
+**Next engineering gates:** Add retrieval evaluation against a set of questions with known source pages; compare model claims to those pages and to arithmetic checks. Extend model transfer to validated sector and peer methods. Add security-level historical prices, verified corporate actions, filing availability dates, delisted names, and point-in-time estimates before using historical outcomes for model selection or return claims. Evaluate any adaptive rule on later unseen decisions, with costs, missed winners, and failed ideas. The browser journal records decisions and manually entered confirmed buys; broker import, sale/dividend reconciliation, tax handling, and verified performance require a separate accounting project.
 
 ## Website simplification
 
@@ -55,14 +57,16 @@ Organize the site around five actions: **Overview**, **Find a company**, **Revie
 
 ## Private storage in plain language
 
-The browser holds watchlists, saved scans, notes, Brain decisions, model drafts, and the paper ledger. Account storage is an optional manual copy of eligible browser records to owner-scoped server records. **Upload browser research** copies them to the account; **Download private research** replaces matching local records and then requires a reload. Server revisions guard against overwriting an unseen change and retain bounded history. The imported Brain corpus stays in browser-local library storage; it is not copied to the account. Chart imports and certain terminal settings are also browser local. Neither private storage nor the paper ledger connects to a broker or places an investment.
+The browser holds watchlists, saved scans, notes, Brain decisions, investment journal records, model drafts, and the paper ledger. Account storage is an optional manual copy of eligible browser records to owner-scoped server records. **Upload browser research** copies them to the account; **Download private research** replaces matching local records and then requires a reload. Server revisions guard against overwriting an unseen change and retain bounded history. The imported Brain corpus stays in browser-local library storage; it is not copied to the account. Chart imports and certain terminal settings are also browser local. Neither private storage nor the paper ledger connects to a broker or places an investment.
 
 ## Release checklist
 
 - [x] Existing source search, citations, evidence gates, model workspace, and dated notes
 - [x] Browser persistence for the imported index and additional Brain calculations
-- [ ] Guided company review with model scenarios carried into a cited decision packet
-- [ ] Full navigation and responsive layout redesign with all existing tools reachable
+- [x] Operating DCF scenarios transferred into the Brain with model provenance
+- [x] Main workflow navigation simplified, advanced tools kept reachable, desktop and phone browser checks
 - [ ] Verified historical data and reproducible outcome evaluation
-- [ ] Separate, reconciled real-investment journal and optional redacted public results
-- [ ] Published method note, company cases, outcome reviews, and project landing page
+- [x] Separate browser journal for original decisions and manually entered confirmed buys
+- [ ] Broker reconciliation, verified performance, and optional redacted public results
+- [x] Public project overview, method playbook, and fictional sample case
+- [ ] Real company notes and later outcome reviews after decisions and observations exist

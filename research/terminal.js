@@ -140,6 +140,8 @@ function terminalSelect(row) {
 }
 function terminalTab(name) {
   terminalState.tab = name;
+  if (document.querySelector('.terminal-toolbox [data-terminal-tab="' + name + '"]'))
+    document.querySelector('.terminal-toolbox').open = true;
   document
     .querySelectorAll("[data-terminal-panel]")
     .forEach((p) => (p.hidden = p.dataset.terminalPanel !== name));
@@ -153,6 +155,7 @@ function terminalTab(name) {
   if (name === "brain") renderBrainCompany();
   if (name === "ideas") renderTerminalIdeas();
   if (name === "portfolio") renderTerminalPortfolio();
+  if (name === "investments") renderInvestmentJournal();
   if (name === "alerts") renderTerminalAlerts();
 }
 async function showFilingDocument(reader, status, path, title) {
@@ -1153,6 +1156,7 @@ function renderTerminalIdeas() {
   });
 }
 function initTerminal() {
+  initInvestmentJournal();
   renderTerminalSearch();
   $("terminal-search").oninput = () => {
     renderTerminalSearch();

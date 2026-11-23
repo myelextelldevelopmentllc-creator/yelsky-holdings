@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory() as folder:
    page.locator('[data-terminal-tab="filing"]').click();assert '42' in page.locator('#terminal-filing').inner_text();assert 'diluted weighted average shares' in page.locator('#terminal-filing').inner_text().lower();assert page.locator('#terminal-filing button').filter(has_text='Read complete 10-Q').count()==1
    page.locator('[data-terminal-tab="snapshot"]').click()
    page.get_by_role('button',name='Add to peer comparison',exact=True).click();assert 'AAPL' in page.locator('#terminal-compare-table').inner_text()
+   if not page.locator('.terminal-toolbox').evaluate('(e)=>e.open'):page.locator('.terminal-toolbox summary').click()
    page.locator('[data-terminal-tab="settings"]').click();page.locator('#terminal-theme').select_option('dark');assert page.locator('html').get_attribute('data-theme')=='dark';page.locator('#terminal-theme').select_option('light');page.locator('#terminal-nav-settings button').nth(1).click();page.locator('#terminal-nav-reset').click();
    page.locator('[data-terminal-tab="check"]').click();page.locator('#terminal-check-button').click();assert 'Original quality eligibility' in page.locator('#terminal-check').inner_text()
    page.locator('[data-terminal-tab="snapshot"]').click();page.get_by_role('button',name='Load financial history',exact=True).click();page.locator('#terminal-chart svg').wait_for();assert 'SEC annual history' in page.locator('#terminal-chart').inner_text()
@@ -51,7 +52,7 @@ with tempfile.TemporaryDirectory() as folder:
    with page.expect_download() as download:page.get_by_role('button',name='Export idea journal CSV').click()
    assert 'no_trade' in Path(download.value.path()).read_text()
    page.keyboard.press('Control+k');page.locator('#terminal-command-query').fill('AAPL');page.locator('#terminal-command-results button').first.click();assert not page.locator('#terminal-command').is_visible()
-   page.reload();page.wait_for_function('window.yelskyReportReady===true');page.locator('[data-terminal-tab="portfolio"]').click();assert '980' in page.locator('#terminal-portfolio-table').inner_text()
+   page.reload();page.wait_for_function('window.yelskyReportReady===true');page.locator('.terminal-toolbox summary').click();page.locator('[data-terminal-tab="portfolio"]').click();assert '980' in page.locator('#terminal-portfolio-table').inner_text()
    page.locator('[data-terminal-tab="ideas"]').click();assert 'Fictional earnings' in page.locator('#terminal-idea-list').inner_text()
    page.locator('[data-terminal-tab="settings"]').click();assert page.locator('#terminal-theme').input_value()=='light'
    page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')

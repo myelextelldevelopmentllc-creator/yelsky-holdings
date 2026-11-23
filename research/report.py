@@ -268,6 +268,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     template = template.replace("/*VALUATION_CODE*/", (Path(__file__).parent / "valuation.js").read_text(encoding="utf-8"))
     template = template.replace("/*BRAIN_CODE*/", (Path(__file__).parent / "brain.js").read_text(encoding="utf-8"))
     template = template.replace("/*BRAIN_DECISION_CODE*/", (Path(__file__).parent / "brain_decision.js").read_text(encoding="utf-8"))
+    template = template.replace("/*INVESTMENTS_CODE*/", (Path(__file__).parent / "investments.js").read_text(encoding="utf-8"))
     output.write_text(template.replace("/*REPORT_DATA*/null", payload), encoding="utf-8")
     csv_path = output.with_suffix(".csv")
     with csv_path.open("w", newline="", encoding="utf-8") as file:
