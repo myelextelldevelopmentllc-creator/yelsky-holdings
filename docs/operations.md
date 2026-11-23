@@ -346,7 +346,12 @@ automatically substituted for WACC.
 After universe/SEC import, FMP's stable market-capitalization-batch endpoint
 requests dated market caps in batches of 50. It supplies caps only, not diluted
 shares, full fundamentals, ownership, estimates, transcripts or options. Confirm
-this endpoint and your intended public display are permitted by your plan. `FMP_MAX_REQUESTS` is a repository
+this endpoint and your intended public display are permitted by your plan. The
+market-cap endpoint is opt-in: set GitHub Actions repository variable
+`FMP_MARKET_CAPS_ENABLED=true` only after confirming entitlement and display
+rights. It defaults to false so an unentitled plan does not repeatedly receive
+HTTP 402; SEC-based share-count estimates remain available and labeled as
+estimates. `FMP_MAX_REQUESTS` is a repository
 variable, default 100 (maximum 200); select it to fit the account's limits.
 FMP requests are paced, with a strict per-run request budget and no hidden retries; FRED transient failures use bounded backoff. Usable caps
 are cached daily and wired into both saved screens and report valuation inputs.
@@ -458,7 +463,9 @@ MSFT and GOOG. It reports endpoint name, HTTP status, categorized failure,
 credential-redacted provider message and returned row count. It fails visibly
 on denied access, missing keys or an empty result. It does not import SEC data
 or deploy anything. Copy its diagnostic output, not the key or raw request URL.
-The normal refresh also prints this probe without blocking unrelated providers.
+The normal refresh runs this probe only when `FMP_MARKET_CAPS_ENABLED=true`;
+otherwise it skips the unentitled market-cap endpoint and uses eligible SEC
+estimates instead.
 
 The connector previously stopped after the first failed market-cap batch.
 The new connector splits invalid-symbol batches, uses the single-symbol endpoint
