@@ -375,10 +375,15 @@ limits records to 64 KiB, rejects revision conflicts and retains 20 versions per
 record. This is not a multi-user sharing feature.
 
 In Cloudflare Zero Trust, create a self-hosted Access application protecting
-**your actual hostname `/api/*`**. If your workers.dev hostname cannot use a path-scoped Access application, use a custom Cloudflare domain or protect the entire Worker (which also makes the dashboard private). Restrict Allow to your account email; do not
-add a Bypass policy. Copy the team's `TEAM.cloudflareaccess.com` hostname and the
-application audience tag. Configure Worker variables `ACCESS_TEAM_DOMAIN`,
-`ACCESS_AUD`, `PRIVATE_RESEARCH_EMAIL`. Do not use webhook secrets as API keys.
+**your actual hostname `/api/*`** when path-scoped Access is supported. Restrict
+Allow to your account email; do not add a Bypass policy. On your current
+`workers.dev` deployment, the Worker's **Access** tab can protect the entire
+Worker for private testing without a custom domain. That also makes the public
+dashboard private. If path-scoped Access is unavailable and the dashboard must
+stay public, use a separate supported private API hostname or a custom domain
+before enabling account storage. Copy the team's `TEAM.cloudflareaccess.com`
+hostname and the application audience tag. Cloudflare Access must send its JWT
+to `/api/*`; the Worker rejects unauthenticated requests.
 
 Using Wrangler authenticated to your Cloudflare account (D1 Edit permission is required for database creation and migrations):
 
@@ -386,20 +391,27 @@ Using Wrangler authenticated to your Cloudflare account (D1 Edit permission is r
 npx wrangler d1 create yelsky-private-research
 ```
 
-Add the returned database ID to `wrangler.jsonc` using the structure in
-`cloudflare/private.example.jsonc`. Add the `RESEARCH_DB` binding and
-`migrations_dir: cloudflare/migrations`, keeping the asset binding and `/api/*`
-worker routing. Apply migrations:
+The GitHub deployment now adds the `RESEARCH_DB` binding and Access variables
+from four repository **Actions secrets**: `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`,
+`PRIVATE_RESEARCH_EMAIL`, and `RESEARCH_D1_DATABASE_ID`. The last is the UUID
+returned by D1 creation. Set all four together in **GitHub → repository Settings
+→ Secrets and variables → Actions**; a partial set stops deployment and names
+the missing settings. Do not paste their values in chat. The deploy job applies
+the D1 migrations before deploying the Worker. The Cloudflare API token must
+have D1 Edit permission for that step. For a manual deployment, copy
+`cloudflare/private.example.jsonc` to the ignored `wrangler.private.jsonc` in
+the repository root, fill in its private values, and run:
 
 ```bash
-npx wrangler d1 migrations apply yelsky-private-research --remote
+npx wrangler d1 migrations apply yelsky-private-research --remote --config wrangler.private.jsonc
+npx wrangler deploy --config wrangler.private.jsonc
 ```
 
 Review the exact configuration before deploying. No remote database or Access
-application has been created by this code change. Prefer adding identity vars
-to the reviewed Wrangler configuration so deployments preserve them. D1 needs
-to be bound in that same deployment configuration. Set your Access email policy
-before enabling private storage.
+application is created by the code change. Set the Access email policy before
+enabling private storage. The four GitHub secrets make the settings survive
+subsequent automated site deployments. Until they and the Access application
+exist, `/api/login` returns a setup error and browser research remains local.
 
 Once deployed, open **Data & coverage → Private research storage**. Sign in, then
 explicitly upload browser records or download saved records. On a new device,
