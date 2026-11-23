@@ -58,6 +58,7 @@ data['extended_research']={'status':'available','symbols':['BRAVO'],'calendar':{
 data['price_refresh']={'status':'cached','provider_status':'access_denied','price_date':'2026-11-13','message':'Provider refresh denied; prior data retained.'}
 data['benchmark_prices']={'SPY':{'close':501.23,'as_of':'2026-11-13','source':'Synthetic fixture'}}
 rows[1]['published_price_history']={'symbol':'BRAVO','source':'Synthetic history fixture','adjustment':'split','adjustment_note':'Provider adjustment unverified','verified':False,'points':[{'date':'2026-11-12','value':45},{'date':'2026-11-13','value':46}]}
+rows[1]['event_evidence']=[{'form':'8-K','filing_date':'2026-11-20','accession':'9000000001-26-000001','primary_document':'bravo-8k.htm'}]
 data['rows']=rows;data['score_method']={k:'percentile' for k in config['strategies']};data['screen_configs']=config['strategies'];data['run_ids']={k:'demonstration-only' for k in config['strategies']};data['strategy_catalog']={k:('Illustrative '+k.replace('_',' ')+' research lens') for k in config['strategies']}
 html=html.replace('const report='+old,'const report='+json.dumps(data).replace('<','\\u003c')).replace('EQUITY RESEARCH</div>','INTERFACE PREVIEW · FICTIONAL DATA</div>').replace('RESEARCH DESK <time','FICTIONAL UI PREVIEW <time')
 (root/'index.html').write_text(html)
@@ -248,9 +249,13 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('a[data-route=calendar]').first.click()
  page.locator('#calendar-month').fill('2026-11')
  page.locator('#calendar-query').fill('BRAVO')
- assert page.locator('.calendar-day[aria-label="2026-11-20, 1 event"]').count()==1
- page.locator('.calendar-day[aria-label="2026-11-20, 1 event"]').click()
+ assert page.locator('.calendar-day[aria-label="2026-11-20, 2 events"]').count()==1
+ page.locator('.calendar-day[aria-label="2026-11-20, 2 events"]').click()
  assert 'BRAVO' in page.locator('#calendar-day-events').inner_text()
+ page.locator('#calendar-kind').select_option('filing')
+ assert 'SEC filing · 8-K' in page.locator('#calendar-day-events').inner_text()
+ assert page.locator('#calendar-day-events a[href^="https://www.sec.gov/Archives/edgar/data/"]').count()==1
+ page.locator('#calendar-kind').select_option('all')
  screenshot(page,'Calendar-Mobile.png')
  page.set_viewport_size({'width':1440,'height':900});screenshot(page,'Calendar-Desktop.png')
  page.locator('#calendar-from').fill('2026-11-21')

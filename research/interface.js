@@ -771,6 +771,17 @@ function renderFinancialCalendar() {
       source: "FMP dividend calendar", details: "Dividend per share " + (item.dividend ?? "Unavailable") +
         " · currency " + (item.currency || "not supplied") + " · payment date " + (item.paymentDate || "unavailable") });
   }
+  // SEC filing dates are observed events, unlike provider-scheduled earnings.
+  // Restrict to the selected month before adding to the calendar event list.
+  for (const row of report.rows) {
+    for (const filing of row.event_evidence || []) {
+      if (filing.filing_date?.slice(0, 7) !== month) continue;
+      events.push({ date: filing.filing_date, ticker: row.ticker, kind: "filing",
+        title: "SEC filing · " + filing.form, source: "SEC EDGAR",
+        details: "Filed " + filing.filing_date + " · accession " + filing.accession,
+        cik: row.cik, accession: filing.accession, document: filing.primary_document });
+    }
+  }
   const query = $("calendar-query").value.trim().toLowerCase();
   const from = $("calendar-from").value, through = $("calendar-through").value;
   const kind = $("calendar-kind").value;
@@ -832,6 +843,16 @@ function renderFinancialCalendar() {
     card.append(interfaceNode("small", event.kind.toUpperCase() + " · " + event.source),
       interfaceNode("h3", event.ticker + " · " + event.title),
       interfaceNode("p", event.details, "val-note"));
+    if (event.kind === "filing" && /^\d+$/.test(event.cik || "") &&
+        /^[\w.-]+$/.test(event.accession || "") && /^[\w.-]+\.htm(l)?$/i.test(event.document || "")) {
+      const filingLink = document.createElement("a");
+      filingLink.href = "https://www.sec.gov/Archives/edgar/data/" + String(Number(event.cik)) + "/" +
+        event.accession.replaceAll("-", "") + "/" + event.document;
+      filingLink.target = "_blank";
+      filingLink.rel = "noopener noreferrer";
+      filingLink.textContent = "Open filing at SEC.gov";
+      card.append(filingLink);
+    }
     const row = report.rows.find(row => row.ticker === event.ticker);
     if (row) card.append(action("Open " + row.ticker, () => {
       navigateWorkspace("terminal"); terminalSelect(row); terminalTab("snapshot");
