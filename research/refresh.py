@@ -95,13 +95,17 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
         from .massive import read_eod, import_eod, read_price_status
         daily_prices = read_eod(data_root / "raw" / "market" / "massive-eod.json", as_of)
         price_summary = import_eod(db, daily_prices) if daily_prices else None
-        from .fmp import fetch_caps, caps_csv
+        from .fmp import fetch_caps, caps_csv, market_cap_api_key
         from .providers import read_snapshot
         symbols = [r[0] for r in db.execute("SELECT ticker FROM listing_observations WHERE snapshot_id=? AND classification='candidate_common' GROUP BY ticker HAVING COUNT(*)=1", (universe['snapshot_id'],))]
         caps_path = data_root / 'raw' / 'market' / 'fmp-caps.json'
-        cap_data = (fetch_caps(os.getenv('FMP_API_KEY',''), symbols, caps_path, as_of=as_of,
-                              max_requests=int(os.getenv('FMP_MAX_REQUESTS','100')))
-                    if not offline else read_snapshot(caps_path, hours=36))
+        fmp_cap_key = market_cap_api_key()
+        if fmp_cap_key:
+            cap_data = (read_snapshot(caps_path, hours=36) if offline else
+                        fetch_caps(fmp_cap_key, symbols, caps_path, as_of=as_of,
+                                   max_requests=int(os.getenv('FMP_MAX_REQUESTS','100'))))
+        else:
+            cap_data = {'status': 'unconfigured', 'prices': {}}
         from .splits import fetch_splits
         from .sec_market_caps import merge_caps
         splits_path = data_root / 'raw' / 'market' / 'massive-splits.json'
