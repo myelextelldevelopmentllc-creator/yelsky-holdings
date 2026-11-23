@@ -1,5 +1,6 @@
 // Workspace navigation and local preferences. Research facts remain unchanged.
 let watchlistOnly = false;
+let calendarSelectedDate = null;
 function readPreference(key, fallback) {
   try {
     return localStorage.getItem(key) ?? fallback;
@@ -717,7 +718,6 @@ function appendCompanyPriceHistory(host, row) {
   refresh();
 }
 
-let calendarSelectedDate = null;
 function calendarToday() {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York", year: "numeric",
     month: "2-digit", day: "2-digit" }).format(new Date());

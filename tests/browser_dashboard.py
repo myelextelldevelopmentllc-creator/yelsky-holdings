@@ -65,7 +65,14 @@ with local_server(root) as base_url, sync_playwright() as p:
  executable=shutil.which('chromium') or shutil.which('google-chrome')
  options={'headless':True,'args':['--no-sandbox']}
  if executable:options['executable_path']=executable
- b=p.chromium.launch(**options);page=b.new_page(viewport={'width':1512,'height':1200});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+ b=p.chromium.launch(**options)
+ calendar_page=b.new_page(viewport={'width':1280,'height':900})
+ calendar_page.goto(base_url+'/index.html#calendar')
+ calendar_page.wait_for_function("window.yelskyReportReady===true || document.getElementById('report-load-status').textContent.includes('Unable to load')")
+ assert calendar_page.evaluate('window.yelskyReportReady===true'), calendar_page.locator('#report-load-status').inner_text()
+ assert calendar_page.locator('#calendar-events .calendar-day').count()>=28
+ calendar_page.close()
+ page=b.new_page(viewport={'width':1512,'height':1200});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto(base_url+'/index.html')
  page.wait_for_function('window.yelskyReportReady===true')
  assert page.locator('#view-desk').is_visible()
