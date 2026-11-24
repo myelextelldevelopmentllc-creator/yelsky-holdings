@@ -277,7 +277,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert page.get_by_role('heading',name='Investment Brain',exact=True).is_visible()
  library_page=b.new_page()
  library_page.goto(base_url+'/index.html#brain');library_page.wait_for_function('window.yelskyReportReady===true')
- index={'format':'yelsky-brain-pilot-v1','passages':[{'document_id':'fixture','chunk_id':'fixture-1','title':'Fictional research','source_path':'fixture.pdf','text':'Cash flow matters for valuation.'}]}
+ index={'format':'yelsky-brain-pilot-v1','passages':[{'document_id':'fixture','chunk_id':'fixture-1','title':'Fictional research','source_path':'fixture.pdf','text':'Cash flow matters for valuation.'},{'document_id':'fixture','chunk_id':'fixture-2','title':'Fictional research','source_path':'fixture.pdf','text':'A market crash may involve drawdowns, credit stress and weak liquidity.'}]}
  library_page.locator('#brain-import').set_input_files({'name':'fixture-index.json','mimeType':'application/json','buffer':json.dumps(index).encode()})
  library_page.get_by_text('Saved on this browser; use Remove saved library to clear it.',exact=False).wait_for()
  library_page.reload();library_page.wait_for_function('window.yelskyReportReady===true')
@@ -287,6 +287,10 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert library_page.locator('#brain-file-count').inner_text()=='1 / 1 files shown'
  library_page.locator('#brain-sources button').first.click()
  assert 'Cash flow matters for valuation.' in library_page.locator('#brain-file-reader').inner_text()
+ library_page.locator('#brain-market-sample').click()
+ assert 'Insufficient evidence to decide whether a market crash is beginning' in library_page.locator('#brain-market-evidence').inner_text()
+ assert '1 relevant Brain passages selected' in library_page.locator('#brain-market-status').inner_text()
+ assert 'Fictional research' in library_page.locator('#brain-market-evidence').inner_text()
  full_brain=os.environ.get('YELSKY_PRIVATE_BRAIN_INDEX')
  if full_brain:
   library_page.locator('#brain-import').set_input_files(full_brain)
@@ -294,6 +298,9 @@ with local_server(root) as base_url, sync_playwright() as p:
   except Exception:
    raise AssertionError(library_page.locator('#brain-status').inner_text()+' · '+library_page.locator('#brain-file-count').inner_text())
   assert library_page.locator('#brain-file-count').inner_text()=='153 / 153 files shown'
+  library_page.locator('#brain-market-sample').click()
+  assert '8 relevant Brain passages selected' in library_page.locator('#brain-market-status').inner_text()
+  assert '[B1]' in library_page.locator('#brain-market-evidence').inner_text()
   library_page.locator('#brain-files-filter').fill('histretSP')
   assert library_page.locator('#brain-sources button').count()==2
   library_page.get_by_role('button',name='histretSP · .xls',exact=True).click()

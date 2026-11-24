@@ -239,11 +239,15 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     news = read_news(news_dir / "news.json" if (news_dir / "news.json").exists() else news_dir / "massive-news.json")
     news = attach_authorized_articles(news, news_dir / "authorized-articles.json")
     benchmark_prices = {ticker: daily_prices["prices"].get(ticker) for ticker in ("SPY", "QQQ", "DIA", "IWM")} if daily_prices else {}
+    from .market_questions import market_evidence
+    market_packet = market_evidence(as_of, snapshot["snapshot_id"], macro, benchmark_prices, news)
+    (output.parent / "market-evidence.json").write_text(
+        json.dumps(market_packet, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
     from .massive import read_price_status
     build_commit = os.getenv("GITHUB_SHA", "")
     if len(build_commit) != 40 or any(c not in "0123456789abcdef" for c in build_commit.lower()):
         build_commit = None
-    data = {"build_commit": build_commit, "history_status": {"status": history_snapshot.get("status"), "available": len(history_series), "requested": len(history_snapshot.get("symbols", [])), "retrieved_at_utc": history_snapshot.get("retrieved_at_utc")}, "price_refresh": read_price_status(news_dir / "massive-status.json", as_of), "extended_research": {"status":fmp_research.get("status"),"symbols":fmp_research.get("symbols",[]),"calendar":fmp_research.get("calendar",{}),"additional_calendars":fmp_research.get("additional_calendars",{}),"retrieved_at_utc":fmp_research.get("retrieved_at_utc")}, "macro": macro, "news": news, "benchmark_prices": benchmark_prices, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
+    data = {"build_commit": build_commit, "history_status": {"status": history_snapshot.get("status"), "available": len(history_series), "requested": len(history_snapshot.get("symbols", [])), "retrieved_at_utc": history_snapshot.get("retrieved_at_utc")}, "price_refresh": read_price_status(news_dir / "massive-status.json", as_of), "extended_research": {"status":fmp_research.get("status"),"symbols":fmp_research.get("symbols",[]),"calendar":fmp_research.get("calendar",{}),"additional_calendars":fmp_research.get("additional_calendars",{}),"retrieved_at_utc":fmp_research.get("retrieved_at_utc")}, "macro": macro, "news": news, "benchmark_prices": benchmark_prices, "market_evidence": market_packet, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
             "nasdaq_file_time": snapshot["nasdaq_file_time"],
             "other_file_time": snapshot["other_file_time"], "price_source": str(price_csv) if price_csv else None,
             "score_method": score_method, "run_ids": run_ids, "screen_configs": screen_configs,
@@ -268,6 +272,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     template = template.replace("/*VALUATION_CODE*/", (Path(__file__).parent / "valuation.js").read_text(encoding="utf-8"))
     template = template.replace("/*BRAIN_CODE*/", (Path(__file__).parent / "brain.js").read_text(encoding="utf-8"))
     template = template.replace("/*BRAIN_DECISION_CODE*/", (Path(__file__).parent / "brain_decision.js").read_text(encoding="utf-8"))
+    template = template.replace("/*MARKET_QUESTIONS_CODE*/", (Path(__file__).parent / "market_questions.js").read_text(encoding="utf-8"))
     template = template.replace("/*INVESTMENTS_CODE*/", (Path(__file__).parent / "investments.js").read_text(encoding="utf-8"))
     output.write_text(template.replace("/*REPORT_DATA*/null", payload), encoding="utf-8")
     csv_path = output.with_suffix(".csv")

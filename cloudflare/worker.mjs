@@ -1,4 +1,5 @@
 import { draftResearch } from "./ai-research.mjs";
+import { draftMarketAnswer } from "./market-questions.mjs";
 import { privateTranscript } from "./fmp-transcript.mjs";
 // Public research assets; authenticated, owner-scoped private record API.
 const keyCache = new Map();
@@ -142,10 +143,6 @@ export async function handle(request, env) {
     return Response.redirect(url.origin + "/#desk", 303);
   if (url.pathname === "/api/session" && request.method === "GET")
     return reply({ authenticated: true });
-  if (!env.RESEARCH_DB)
-    return reply({ error: "Private storage is not configured" }, 503);
-  if (url.pathname === "/api/fmp/transcript" && request.method === "GET")
-    return privateTranscript(request, env, owner);
   if (["PUT", "DELETE", "POST"].includes(request.method)) {
     if (request.headers.get("origin") !== url.origin)
       return reply({ error: "Origin rejected" }, 403);
@@ -154,6 +151,12 @@ export async function handle(request, env) {
   }
   if (url.pathname === "/api/ai/research" && request.method === "POST")
     return draftResearch(request, env);
+  if (url.pathname === "/api/ai/market" && request.method === "POST")
+    return draftMarketAnswer(request, env);
+  if (!env.RESEARCH_DB)
+    return reply({ error: "Private storage is not configured" }, 503);
+  if (url.pathname === "/api/fmp/transcript" && request.method === "GET")
+    return privateTranscript(request, env, owner);
   if (url.pathname === "/api/records" && request.method === "GET") {
     const after = url.searchParams.get("after") || "";
     if (after.length > 220) return reply({ error: "Invalid cursor" }, 400);
