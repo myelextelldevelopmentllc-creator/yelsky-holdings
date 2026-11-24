@@ -3170,6 +3170,8 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 @media (max-width: 1050px) { .brain-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); } }
 @media (max-width: 650px) { .brain-layout { grid-template-columns: minmax(0, 1fr); } .brain-note { grid-column: auto; } }
 .brain-evaluation { margin-top: 1.5rem; border-top: 1px solid var(--border); padding-top: 1rem; }
+.brain-market { margin-top: 1.5rem; border-top: 1px solid var(--border); padding-top: 1rem; }
+.brain-market #brain-market-evidence { max-height: 32rem; overflow: auto; }
 .brain-evaluation-inputs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 0.7rem; }
 .brain-evaluation > label { margin-top: 0.7rem; }
 #brain-evaluation-result { border-left: 3px solid var(--accent); padding-left: 1rem; margin-top: 1rem; }
