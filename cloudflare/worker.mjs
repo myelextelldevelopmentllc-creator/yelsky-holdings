@@ -129,12 +129,15 @@ export async function handle(request, env) {
   try {
     owner = await authenticate(request, env);
   } catch (error) {
+    const isAiRoute = url.pathname === "/api/ai/research" || url.pathname === "/api/ai/market";
     return reply(
       {
         error:
           error.message === "unconfigured"
-            ? "Private storage is not configured"
-            : "Sign in to access private research",
+            ? (isAiRoute
+                ? "AI sign-in is not configured. Set Cloudflare Access and the Worker's ACCESS_TEAM_DOMAIN, ACCESS_AUD, and PRIVATE_RESEARCH_EMAIL settings."
+                : "Private storage needs Cloudflare Access settings")
+            : (isAiRoute ? "Sign in with Cloudflare Access to use AI research" : "Sign in to access private research"),
       },
       error.message === "unconfigured" ? 503 : 401,
     );

@@ -19,6 +19,9 @@ const none=await token({}, {alg:'none',kid:'test-key'});await assert.rejects(()=
 assert.equal((await handle(new Request('https://research.example.org/api/session'),env)).status,401);
 assert.equal((await handle(req('session'),{})).status,503);
 assert.equal((await handle(req('records/yelsky.note.test'),env)).status,503);
+const aiMissingAccess=await handle(req('ai/market',{method:'POST',body:'{}'}),{OPENAI_API_KEY:'test-key'});
+assert.equal(aiMissingAccess.status,503);
+assert.match((await aiMissingAccess.json()).error,/AI sign-in is not configured/);
 const aiOnlyEnv={...env,OPENAI_API_KEY:'test-key'};
 assert.equal((await handle(req('ai/market',{method:'POST',body:'{}'}),aiOnlyEnv)).status,400);
 assert.equal((await handle(req('ai/market',{method:'POST',body:'{}',headers:{Origin:'https://outside.example'}}),aiOnlyEnv)).status,403);
