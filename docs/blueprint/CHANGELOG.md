@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3 — 2026-11-26 (proposed)
+- Recorded owner approval of prior proposals; retained 393 previous feature rows unchanged; appended five UI IDs (398 total).
+- Added eight source/access entries (125 total); credential/access mapping for all 125 and candidate source pools for all 398 feature IDs.
+- Added phased implementation plan and feature-preservation acceptance gates; no implementation status changes, secrets, paid calls or production changes.
+
 ## v0.2 — 2026-11-26 (proposed)
 - Mapped 53 requested proposals; 34 new permanent IDs and 19 expanded existing requirements.
 - Retained all 359 original registry rows and statuses; 393 IDs total.

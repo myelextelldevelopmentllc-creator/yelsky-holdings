@@ -34,3 +34,6 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 | YEL-CORE-010 | Provider coverage comparison | Existing ID — expanded scope, status unchanged |
 | YEL-CORE-012 | Dataset revision comparison | Existing ID — expanded scope, status unchanged |
 | YEL-CORE-009 | Source licensing registry | Existing ID — expanded scope, status unchanged |
+
+## v0.3 provider governance
+See [credential registry](../API_CREDENTIAL_REGISTRY.md) and [feature source coverage](../FEATURE_SOURCE_COVERAGE.csv). Existing CORE-009/010/011/017/018/019 cover rights, coverage, refresh, entitlement, quota and fallback; no new duplicate core ID. UI-027 is the operator-facing control center.

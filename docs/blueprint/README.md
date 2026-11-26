@@ -4,3 +4,6 @@ Start with [Master Blueprint](MASTER_BLUEPRINT.md), [feature registry](FEATURE_R
 
 ## v0.2
 [Expansion requirements](V02_EXPANSION.md) · [Proposal mapping CSV](V02_PROPOSAL_MAP.csv) · [Source access and licensing](V02_SOURCE_GATES.md). All earlier feature IDs and docs retained. Draft until reviewed and merged.
+
+## v0.3
+[Approved scope](V03_APPROVED_SCOPE.md) · [API credential registry](API_CREDENTIAL_REGISTRY.md) · [Feature-to-source coverage](FEATURE_SOURCE_COVERAGE.csv) · [Implementation plan](IMPLEMENTATION_PLAN_V03.md). Source registry remains canonical for candidate datasets; CSV contains credential names only. This revision is pending PR review; implementation status unchanged.

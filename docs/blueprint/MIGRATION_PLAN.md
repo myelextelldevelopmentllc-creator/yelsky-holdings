@@ -12,3 +12,6 @@ Release gate: run Python/JS/browser tests, full SEC bulk refresh and deployed pu
 
 ## v0.2 sequencing overlay
 P0: baseline parity inventory and regression fixtures before any terminal redesign, universal identity, entitlement scanner, quota and license controls. P2: pilot liquidity (OFR/NY Fed), industry input-output and entity registry analytics using dated public datasets; then industrial, hazard and research graphs. P3: digital assets only after explicit rights review and identity normalization. No destructive migration, paid API call, deployment or UI change in this documentation release. See [v0.2 acceptance criteria](V02_EXPANSION.md).
+
+## v0.3 execution overlay
+Follow [implementation plan](IMPLEMENTATION_PLAN_V03.md): parity baseline → optional Terminal shell → identity pilot and provider control → evidence graph → global analytics and Brain. Keyless pilots can proceed after baseline in parallel; no default redesign without parity tests. Existing migration constraints retained.
