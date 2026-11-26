@@ -1,0 +1,31 @@
+# Quantitative research
+
+See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.md). Global scope and source rights apply.
+
+| ID | Requirement | Status |
+|---|---|---|
+| YEL-QUANT-001 | Custom equity screener | Partial / repo evidence; untested |
+| YEL-QUANT-002 | Quality | Partial / repo evidence; untested |
+| YEL-QUANT-003 | Value | Partial / repo evidence; untested |
+| YEL-QUANT-004 | Growth | Partial / repo evidence; untested |
+| YEL-QUANT-005 | Momentum | Planned / unverified |
+| YEL-QUANT-006 | Short candidates | Planned / unverified |
+| YEL-QUANT-007 | Distress | Planned / unverified |
+| YEL-QUANT-008 | Deep value | Partial / repo evidence; untested |
+| YEL-QUANT-009 | GARP | Partial / repo evidence; untested |
+| YEL-QUANT-010 | Dividend | Planned / unverified |
+| YEL-QUANT-011 | Microcap | Planned / unverified |
+| YEL-QUANT-012 | Turnaround | Partial / repo evidence; untested |
+| YEL-QUANT-013 | Event-driven | Partial / repo evidence; untested |
+| YEL-QUANT-014 | Hedge candidates | Planned / unverified |
+| YEL-QUANT-015 | Magic Formula | Planned / unverified |
+| YEL-QUANT-016 | Piotroski F-score | Planned / unverified |
+| YEL-QUANT-017 | Altman Z-score | Planned / unverified |
+| YEL-QUANT-018 | Beneish M-score | Planned / unverified |
+| YEL-QUANT-019 | Multi-factor scoring | Partial / repo evidence; untested |
+| YEL-QUANT-020 | User strategies | Partial / repo evidence; untested |
+| YEL-QUANT-021 | Factor percentile normalization | Partial / repo evidence; untested |
+| YEL-QUANT-022 | Sector and country peer ranking | Partial / repo evidence; untested |
+| YEL-QUANT-023 | Screen exclusions and explanations | Partial / repo evidence; untested |
+| YEL-QUANT-024 | Historical factor snapshots | Partial / repo evidence; untested |
+| YEL-QUANT-025 | Strategy comparison | Planned / unverified |

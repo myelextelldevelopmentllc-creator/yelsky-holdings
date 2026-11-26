@@ -1,0 +1,2 @@
+# Private interface references
+Original user-supplied Bloomberg screenshots: IMG_0370.webp (Boeing SPLC); IMG_0371.png, IMG_0372.png, IMG_0373.jpeg (money markets, industry intelligence and global event dashboards). Use as functional references, not copied assets. Original files remain in supplied documentation archive; no redistribution until rights review. Design specification is in Master Blueprint.
