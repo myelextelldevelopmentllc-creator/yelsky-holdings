@@ -56,3 +56,11 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-TERMINAL-050 | Alerts | Partial / repo evidence; untested |
 | YEL-TERMINAL-051 | Earnings and guidance | Planned / unverified |
 | YEL-TERMINAL-052 | Analyst estimates where licensed | Planned / unverified |
+
+## v0.2 extension
+
+See [expansion specification](../V02_EXPANSION.md).
+
+| ID | Expanded scope | Disposition |
+|---|---|---|
+| YEL-TERMINAL-050 | Funding market stress alerts | Existing ID — expanded scope, status unchanged |

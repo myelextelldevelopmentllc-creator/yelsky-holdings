@@ -1,4 +1,4 @@
-# Feature registry — v0.1 reconciled
+# Feature registry — v0.2 — v0.1 retained
 
 Partial means repository evidence of a related capability, not verified full implementation. Planned/unverified does not establish absence. No runtime checks performed.
 
@@ -421,3 +421,44 @@ Partial means repository evidence of a related capability, not verified full imp
 | YEL-UI-019 | Notifications | Planned / unverified |
 | YEL-UI-020 | Accessibility | Planned / unverified |
 
+
+## v0.2 additions
+
+Existing IDs and status unchanged. See [proposal mapping and acceptance criteria](V02_EXPANSION.md) for all 53 proposals, including expanded existing requirements.
+
+| ID | Requirement | Status |
+|---|---|---|
+| YEL-MACRO-039 | Repo market monitor | Planned / unverified |
+| YEL-MACRO-040 | Primary dealer positioning | Planned / unverified |
+| YEL-RISK-022 | Banking stress-test comparison | Planned / unverified |
+| YEL-MACRO-041 | Credit cycle dashboard | Planned / unverified |
+| YEL-CORE-016 | International corporate registry search | Planned / unverified |
+| YEL-EQUITY-032 | Common shareholder graph | Planned / unverified |
+| YEL-EQUITY-033 | Overlapping directorships | Planned / unverified |
+| YEL-EQUITY-034 | Historical corporate control graph | Planned / unverified |
+| YEL-EQUITY-035 | Fund portfolio overlap analysis | Planned / unverified |
+| YEL-EXPOSURE-026 | Global input-output model | Planned / unverified |
+| YEL-EXPOSURE-027 | Industry dependency matrix | Planned / unverified |
+| YEL-MACRO-042 | Trade value-added analysis | Planned / unverified |
+| YEL-EXPOSURE-028 | Tariff impact simulator | Planned / unverified |
+| YEL-MACRO-043 | Import dependency scoring | Planned / unverified |
+| YEL-MACRO-044 | Export concentration scoring | Planned / unverified |
+| YEL-EXPOSURE-029 | Critical mineral dependency | Planned / unverified |
+| YEL-MACRO-045 | Industrial production proxy | Planned / unverified |
+| YEL-EQUITY-036 | Manufacturer and brand intelligence | Planned / unverified |
+| YEL-MACRO-046 | Regional wage pressure | Planned / unverified |
+| YEL-ATLAS-044 | Satellite fire detection | Planned / unverified |
+| YEL-ATLAS-045 | Weather-adjusted economic activity | Planned / unverified |
+| YEL-INTEL-032 | Patent technology classification | Planned / unverified |
+| YEL-INTEL-033 | Scientific innovation graph | Planned / unverified |
+| YEL-INTEL-034 | Research collaboration mapping | Planned / unverified |
+| YEL-DIGITAL-001 | Cryptocurrency market dashboard | Planned / unverified |
+| YEL-DIGITAL-002 | Stablecoin supply monitor | Planned / unverified |
+| YEL-DIGITAL-003 | DeFi liquidity dashboard | Planned / unverified |
+| YEL-DIGITAL-004 | Protocol revenue analytics | Planned / unverified |
+| YEL-DIGITAL-005 | Digital asset market concentration | Planned / unverified |
+| YEL-CORE-017 | API entitlement scanner | Planned / unverified |
+| YEL-CORE-018 | Provider request budgeting | Planned / unverified |
+| YEL-CORE-019 | Automatic source fallback | Planned / unverified |
+| YEL-UI-021 | Feature parity validation | Planned / unverified |
+| YEL-UI-022 | Cross-panel data inspector | Planned / unverified |

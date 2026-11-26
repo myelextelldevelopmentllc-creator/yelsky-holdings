@@ -35,3 +35,17 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-EQUITY-029 | Physical assets | Planned / unverified |
 | YEL-EQUITY-030 | ESG | Planned / unverified |
 | YEL-EQUITY-031 | Corporate events | Planned / unverified |
+
+## v0.2 extension
+
+See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence and acceptance criteria. Existing requirements above remain unchanged.
+
+| ID | Requirement or expanded scope | Disposition |
+|---|---|---|
+| YEL-EQUITY-032 | Common shareholder graph | New — planned / unverified |
+| YEL-EQUITY-033 | Overlapping directorships | New — planned / unverified |
+| YEL-EQUITY-034 | Historical corporate control graph | New — planned / unverified |
+| YEL-EQUITY-035 | Fund portfolio overlap analysis | New — planned / unverified |
+| YEL-EQUITY-036 | Manufacturer and brand intelligence | New — planned / unverified |
+| YEL-EQUITY-017 | Regional workforce monitor | Existing ID — expanded scope, status unchanged |
+| YEL-EQUITY-028 | Corporate litigation monitor | Existing ID — expanded scope, status unchanged |

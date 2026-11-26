@@ -25,3 +25,11 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-RISK-019 | Hedge modeling | Planned / unverified |
 | YEL-RISK-020 | Trade journal | Partial / repo evidence; untested |
 | YEL-RISK-021 | Liquidity and concentration | Planned / unverified |
+
+## v0.2 extension
+
+See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence and acceptance criteria. Existing requirements above remain unchanged.
+
+| ID | Requirement or expanded scope | Disposition |
+|---|---|---|
+| YEL-RISK-022 | Banking stress-test comparison | New — planned / unverified |

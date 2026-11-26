@@ -24,3 +24,12 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-UI-018 | User accounts and permissions | Partial / repo evidence; untested |
 | YEL-UI-019 | Notifications | Planned / unverified |
 | YEL-UI-020 | Accessibility | Planned / unverified |
+
+## v0.2 extension
+
+See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence and acceptance criteria. Existing requirements above remain unchanged.
+
+| ID | Requirement or expanded scope | Disposition |
+|---|---|---|
+| YEL-UI-021 | Feature parity validation | New — planned / unverified |
+| YEL-UI-022 | Cross-panel data inspector | New — planned / unverified |

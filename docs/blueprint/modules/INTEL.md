@@ -35,3 +35,19 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-INTEL-029 | Natural disasters | Planned / unverified |
 | YEL-INTEL-030 | Web attention | Planned / unverified |
 | YEL-INTEL-031 | Global news trends | Planned / unverified |
+
+## v0.2 extension
+
+See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence and acceptance criteria. Existing requirements above remain unchanged.
+
+| ID | Requirement or expanded scope | Disposition |
+|---|---|---|
+| YEL-INTEL-028 | Electricity demand monitor | Existing ID — expanded scope, status unchanged |
+| YEL-INTEL-022 | Automotive recall monitor | Existing ID — expanded scope, status unchanged |
+| YEL-INTEL-029 | Natural disaster event monitor | Existing ID — expanded scope, status unchanged |
+| YEL-INTEL-028 | European electricity monitor | Existing ID — expanded scope, status unchanged |
+| YEL-INTEL-019 | International patent discovery | Existing ID — expanded scope, status unchanged |
+| YEL-INTEL-032 | Patent technology classification | New — planned / unverified |
+| YEL-INTEL-033 | Scientific innovation graph | New — planned / unverified |
+| YEL-INTEL-034 | Research collaboration mapping | New — planned / unverified |
+| YEL-INTEL-014 | Legal event timeline | Existing ID — expanded scope, status unchanged |

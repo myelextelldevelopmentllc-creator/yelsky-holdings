@@ -29,3 +29,17 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-EXPOSURE-023 | Filters and sorting | Planned / unverified |
 | YEL-EXPOSURE-024 | Graph export | Planned / unverified |
 | YEL-EXPOSURE-025 | Company comparison | Planned / unverified |
+
+## v0.2 extension
+
+See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence and acceptance criteria. Existing requirements above remain unchanged.
+
+| ID | Requirement or expanded scope | Disposition |
+|---|---|---|
+| YEL-EXPOSURE-026 | Global input-output model | New — planned / unverified |
+| YEL-EXPOSURE-027 | Industry dependency matrix | New — planned / unverified |
+| YEL-EXPOSURE-016 | Economic shock transmission | Existing ID — expanded scope, status unchanged |
+| YEL-EXPOSURE-028 | Tariff impact simulator | New — planned / unverified |
+| YEL-EXPOSURE-011 | Indirect commodity exposure | Existing ID — expanded scope, status unchanged |
+| YEL-EXPOSURE-029 | Critical mineral dependency | New — planned / unverified |
+| YEL-EXPOSURE-009 | Corporate regional exposure analysis | Existing ID — expanded scope, status unchanged |

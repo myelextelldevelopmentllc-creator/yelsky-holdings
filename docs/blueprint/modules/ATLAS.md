@@ -47,3 +47,12 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-ATLAS-041 | Geospatial event detection | Planned / unverified |
 | YEL-ATLAS-042 | Selectable map layers | Planned / unverified |
 | YEL-ATLAS-043 | Asset-company links | Planned / unverified |
+
+## v0.2 extension
+
+See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence and acceptance criteria. Existing requirements above remain unchanged.
+
+| ID | Requirement or expanded scope | Disposition |
+|---|---|---|
+| YEL-ATLAS-044 | Satellite fire detection | New — planned / unverified |
+| YEL-ATLAS-045 | Weather-adjusted economic activity | New — planned / unverified |
