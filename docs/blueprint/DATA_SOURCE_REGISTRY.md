@@ -128,3 +128,16 @@ See [source access gates](V02_SOURCE_GATES.md). Entries include datasets from al
 | CourtListener | https://wiki.free.law/c/courtlistener/help/api/rest/v4/api-usage | Litigation and opinions |
 | CoinGecko | https://www.coingecko.com/en/api/pricing | Digital asset prices |
 | DefiLlama | https://api-docs.defillama.com/ | DeFi and stablecoins |
+
+## v0.3 additional candidate entries
+
+| Source | URL | Coverage |
+|---|---|---|
+| Alpaca Market Data | https://docs.alpaca.markets/us/docs/about-market-data-api | Equities, options and digital asset data |
+| SEC Insider Transactions | https://www.sec.gov/data-research/sec-markets-data/insider-transactions-data-sets | Form 3/4/5 ownership and transactions |
+| SEC Form N-PORT | https://www.sec.gov/data-research/sec-markets-data/form-n-port-data-sets | Registered fund holdings |
+| api.data.gov | https://api.data.gov/signup/ | Shared credential gateway for participating federal APIs |
+| Worldwide Governance Indicators | https://www.worldbank.org/en/publication/worldwide-governance-indicators | Governance and institutional risk |
+| OpenAI API | https://platform.openai.com/docs/overview | Optional hosted Brain model |
+| Daloopa | https://www.daloopa.com/ | Commercial standardized financial statements |
+| OpenStreetMap | https://www.openstreetmap.org/copyright | Atlas basemap geographic data |

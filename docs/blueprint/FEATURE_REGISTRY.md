@@ -1,4 +1,4 @@
-# Feature registry — v0.2 — v0.1 retained
+# Feature registry — v0.3 — prior requirements retained
 
 Partial means repository evidence of a related capability, not verified full implementation. Planned/unverified does not establish absence. No runtime checks performed.
 
@@ -462,3 +462,13 @@ Existing IDs and status unchanged. See [proposal mapping and acceptance criteria
 | YEL-CORE-019 | Automatic source fallback | Planned / unverified |
 | YEL-UI-021 | Feature parity validation | Planned / unverified |
 | YEL-UI-022 | Cross-panel data inspector | Planned / unverified |
+
+## v0.3 additional IDs
+
+| ID | Requirement | Status |
+|---|---|---|
+| YEL-UI-023 | Function favorites and pins | Planned / unverified |
+| YEL-UI-024 | Navigation and entity history | Planned / unverified |
+| YEL-UI-025 | Shared historical date context | Planned / unverified |
+| YEL-UI-026 | Cross-panel filter propagation | Planned / unverified |
+| YEL-UI-027 | API Control Center | Planned / unverified |

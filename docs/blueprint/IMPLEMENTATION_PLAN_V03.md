@@ -1,0 +1,41 @@
+# Implementation plan — v0.3
+## PR A: feature-preservation audit and baseline (P0; first code change)
+Branch feature/terminal-v2-foundation from latest approved main. Read dashboard.html, interface.js, terminal.js, workbench.js, valuation.js, all other client modules and existing tests; inventory every route/tab/control/storage key/API/export. Record expected behavior, fixture, test ID and new location; do not move or delete features yet. Run python3 -m unittest discover -s tests -v, existing JS and browser CI as documented in workflow; verify anonymous and owner-isolated behavior with safe fixtures. Capture screenshots and build snapshot, record failures rather than silently relax tests. Add tests for route aliases, back/forward, saved scan/watchlist, private sync isolation, model edits, filings, chart data, notes, paper ledger, price rules, export/download and missing data. Gate: every legacy route and control has a mapped destination and regression coverage; existing tests pass or explicit blocker recorded. No live credentials needed for synthetic baseline.
+
+## Existing navigation map (static evidence; verify in PR A)
+| Legacy route | New workspace |
+|---|---|
+| desk | Home |
+| universe | Quant / Scan builder |
+| watchlist | Portfolio / Markets |
+| terminal | Equities / Research terminal |
+| brain | Brain |
+| investments | Portfolio / Decisions |
+| news | Intelligence / News |
+| models | Deals / Modeling |
+| calendar | Intelligence / Calendar |
+| methodology | Quant / Methodology |
+| guide | Help |
+| data | System / Coverage |
+| storage | System / Private storage |
+Terminal tabs: snapshot, filing, brain, investments, check, charts, compare, ideas, portfolio, alerts, settings. Preserve direct routes and all tab functions; add new links without deleting old ones. Keep legacy accessible until parity proven. 
+
+## PR B: alternative Terminal 2.0 shell
+Use original dark navy/gold design, light/system retained, responsive keyboard and accessible controls. Reuse DOM/component APIs and calculations, shared context with opt-in links. Feature flag, no forced default change; route compatibility and storage round-trip. Add autocomplete, pins, history, linked groups, templates, inspector, AI entry and function directory. Regression tests compare old and new data, exports and settings. No fake data on production panels.
+
+## PR C: universal entity registry
+Inspect real SQLite schema. Add reversible entity and identifier tables alongside existing CIK/listings, deterministic mapping, effective date and provenance. Seed existing US issuer/security rows without destructive re-key. Test idempotency, collision handling (same ticker different exchange, ADR/cross-listing), as-of, rollback, and baseline screen/valuation equality. Then GLEIF/OpenFIGI/foreign listing pilots.
+
+## PR D: provider control and first data pilots
+Implement registry manifest validator, endpoint allowlist, redacted diagnostics, cache, rate budget, no paid overage, source freshness, rights gate and UI status. Probe existing credentials only when owner supplies them in secret manager and endpoint cost verified. Keyless NY Fed, OFR, World Bank, GLEIF pilots plus permitted SEC 13F/Form 4. Then BEA/EIA and approved keys. Store source time, retrieved time, revision, coverage and units. Do not publish before permission review; failures leave existing refresh working.
+
+## PR E onward: graph and analytical expansion
+1. Evidence-backed typed edges and US supplier/customer pilot, index/ownership/board graphs; company links distinguish estimates and disclosed relationships.
+2. Global financial and macro sources in jurisdiction batches; preserve separate discovery and eligibility, FX/accounting/vintages.
+3. Brain typed read-only tool orchestration, local model preferred, private corpus isolation, citations and reproducible calculations.
+4. Atlas aggregate port/trade first, permitted commercial AIS/ADS-B and hazard/satellite later, cargo uncertainty and privacy.
+5. Liquidity, industry IO, industrial and research networks, deals/risk/backtests; digital assets after source rights.
+6. Complete data/feature matrix and tests by module before announcing coverage or release. No production deployment without validated snapshot and review.
+
+## Review and change management
+Every new idea mapped to stable ID or explicit extension, dependencies, access/license, acceptance test, status and changelog. Feature statuses only changed with implementation evidence; a merged doc PR does not count as implemented. Each code PR reviewable and reversible, no auto merge or production deployment. P0 gate precedes redesigned default interface.

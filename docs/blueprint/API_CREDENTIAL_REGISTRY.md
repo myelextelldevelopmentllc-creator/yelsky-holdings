@@ -1,0 +1,137 @@
+# API and source access registry — v0.3
+
+All 125 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 51 source rows have named credential/contact references (47 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
+
+| Source | Credential reference | Access | Priority | Setup / documentation |
+|---|---|---|---|---|
+| SEC EDGAR | `SEC_CONTACT` | Contact header (not API key) | P0 | [Official portal](https://www.sec.gov/about/developer-resources) |
+| SEC bulk | `SEC_CONTACT` | Public bulk; contact header for automated requests | P0 | [Official portal](https://www.sec.gov/data-research/sec-data-resources) |
+| FINRA | `FINRA_CLIENT_ID`, `FINRA_CLIENT_SECRET` | OAuth credentials; entitlement/fees depend on access | Deferred | [Official portal](https://developer.finra.org/APICredentials) |
+| CFTC | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://publicreporting.cftc.gov/) |
+| FDIC | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://banks.data.fdic.gov/docs/) |
+| FFIEC | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://cdr.ffiec.gov/public/) |
+| EMMA | — | Public/reference or bulk/manual access; API auth unverified | P2 | [Official portal](https://emma.msrb.org/) |
+| OpenFIGI | `OPENFIGI_API_KEY` | Optional API key | P0 | [Official portal](https://www.openfigi.com/api/documentation) |
+| GLEIF | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.gleif.org/) |
+| ESMA | — | Public/reference or bulk/manual access; API auth unverified | P2 | [Official portal](https://registers.esma.europa.eu/) |
+| FCA | — | Public/reference or bulk/manual access; API auth unverified | P2 | [Official portal](https://data.fca.org.uk/) |
+| SEDAR+ | — | Account or manual access; API unverified | P3 | [Official portal](https://www.sedarplus.ca/) |
+| EDINET | `EDINET_API_KEY` | API key | P1 | [Official portal](https://api.edinet-fsa.go.jp/api/auth/index.aspx) |
+| Open DART | `DART_API_KEY` | API key | P1 | [Official portal](https://opendart.fss.or.kr/) |
+| CNINFO | — | Public/reference or bulk/manual access; API auth unverified | P2 | [Official portal](https://www.cninfo.com.cn/) |
+| HKEXnews | — | Public/reference or bulk/manual access; API auth unverified | P2 | [Official portal](https://www.hkexnews.hk/) |
+| MOPS | — | Public/reference or bulk/manual access; API auth unverified | P2 | [Official portal](https://mops.twse.com.tw/) |
+| NSE | — | Public/reference or bulk/manual access; API auth unverified | P2 | [Official portal](https://www.nseindia.com/) |
+| BSE | — | Public/reference or bulk/manual access; API auth unverified | P2 | [Official portal](https://www.bseindia.com/) |
+| CVM | — | Public/reference or bulk/manual access; API auth unverified | P2 | [Official portal](https://dados.cvm.gov.br/) |
+| ASX | — | Public/reference or bulk/manual access; API auth unverified | P2 | [Official portal](https://www.asx.com.au/) |
+| WFE | — | Public/reference or bulk/manual access; API auth unverified | P2 | [Official portal](https://www.world-exchanges.org/) |
+| FRED | `FRED_API_KEY` | API key | P0 | [Official portal](https://fred.stlouisfed.org/docs/api/api_key.html) |
+| ALFRED | `FRED_API_KEY` | API key | P0 | [Official portal](https://fred.stlouisfed.org/docs/api/api_key.html) |
+| BLS | `BLS_API_KEY` | Registered API v2; v1 limited | P1 | [Official portal](https://www.bls.gov/developers/) |
+| BEA | `BEA_API_KEY` | API key | P1 | [Official portal](https://apps.bea.gov/API/) |
+| Census | `CENSUS_API_KEY` | API key | P1 | [Official portal](https://api.census.gov/data/key_signup.html) |
+| Treasury | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://fiscaldata.treasury.gov/) |
+| EIA | `EIA_API_KEY` | API key; bulk keyless | P1 | [Official portal](https://www.eia.gov/opendata/v1/register.php) |
+| World Bank | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://data.worldbank.org/) |
+| IMF | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://data.imf.org/) |
+| OECD | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://data-explorer.oecd.org/) |
+| BIS | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://data.bis.org/) |
+| ECB | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://data.ecb.europa.eu/) |
+| Eurostat | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://ec.europa.eu/eurostat/) |
+| ILOSTAT | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://ilostat.ilo.org/) |
+| WTO | `WTO_API_KEY` | API credential candidate | P2 | [Official portal](https://stats.wto.org/) |
+| UN Comtrade | `COMTRADE_API_KEY` | Optional for preview; required for subscribed endpoints | P1 | [Official portal](https://uncomtrade.org/docs/api-subscription-keys/) |
+| UN Population | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://population.un.org/wpp/) |
+| FAOSTAT | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.fao.org/faostat/) |
+| AISStream | `AISSTREAM_API_KEY` | API key candidate | P2 | [Official portal](https://aisstream.io/) |
+| AISHub | — | Contributor account / data-sharing conditional | P3 | [Official portal](https://www.aishub.net/) |
+| Open Waters | — | Public/community or conditional access; auth unverified | P3 | [Official portal](https://openwaters.io/) |
+| Open AIS | — | Contributor account / data-sharing conditional | P3 | [Official portal](https://open-ais.com/) |
+| MarineCadastre | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://marinecadastre.gov/) |
+| Global Fishing Watch | `GFW_API_TOKEN` | Access token | P2 | [Official portal](https://globalfishingwatch.org/our-apis/documentation/docs/authentication) |
+| Equasis | — | Account or manual access; API unverified | P3 | [Official portal](https://www.equasis.org/) |
+| IMO GISIS | — | Account or manual access; API unverified | P3 | [Official portal](https://gisis.imo.org/) |
+| PortWatch | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://portwatch.imf.org/) |
+| World Port Index | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://msi.nga.mil/Publications/WPI) |
+| UNCTAD | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://unctadstat.unctad.org/) |
+| BTS | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.bts.gov/) |
+| USACE | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.iwr.usace.army.mil/) |
+| OpenSky | `OPENSKY_CLIENT_ID`, `OPENSKY_CLIENT_SECRET` | OAuth2 client pair | P2 | [Official portal](https://opensky-network.org/about/faq) |
+| ADSB.lol | — | Public/community or conditional access; auth unverified | P3 | [Official portal](https://api.adsb.lol/) |
+| ADSB.fi | — | Public/community or conditional access; auth unverified | P3 | [Official portal](https://adsb.fi/) |
+| Airplanes.live | — | Public/community or conditional access; auth unverified | P3 | [Official portal](https://airplanes.live/) |
+| AvioADSB | — | Public/community or conditional access; auth unverified | P3 | [Official portal](https://avioadsb.org/) |
+| Copernicus | `COPERNICUS_CLIENT_ID`, `COPERNICUS_CLIENT_SECRET` | OAuth2 client pair | P2 | [Official portal](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Overview/Authentication.html) |
+| NASA Earthdata | `EARTHDATA_TOKEN` | Account/token for selected downloads | P2 | [Official portal](https://urs.earthdata.nasa.gov/) |
+| NOAA | `NOAA_CDO_TOKEN` | Endpoint-specific token | P2 | [Official portal](https://www.ncdc.noaa.gov/cdo-web/token) |
+| GDELT | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.gdeltproject.org/) |
+| USAspending | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://api.usaspending.gov/) |
+| SAM.gov | `DATA_GOV_API_KEY` | Shared gateway key, endpoint-dependent | P1 | [Official portal](https://api.data.gov/signup/) |
+| FDA | `DATA_GOV_API_KEY` | Shared gateway key, endpoint-dependent | P1 | [Official portal](https://api.data.gov/signup/) |
+| EPA | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://echo.epa.gov/tools/web-services) |
+| USPTO | `USPTO_ODP_API_KEY` | Endpoint-specific API key candidate | P2 | [Official portal](https://data.uspto.gov/) |
+| FEC | `DATA_GOV_API_KEY` | Shared gateway key, endpoint-dependent | P1 | [Official portal](https://api.data.gov/signup/) |
+| ClinicalTrials | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://clinicaltrials.gov/data-api/about-api) |
+| OFAC | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://ofac.treasury.gov/) |
+| Alpha Vantage | `ALPHA_VANTAGE_API_KEY` | API key | P3 | [Official portal](https://www.alphavantage.co/support/#api-key) |
+| Finnhub | `FINNHUB_API_KEY` | API key | P0 | [Official portal](https://finnhub.io/) |
+| Twelve Data | `TWELVE_DATA_API_KEY` | API key | P3 | [Official portal](https://twelvedata.com/) |
+| Tiingo | `TIINGO_API_TOKEN` | API token | P3 | [Official portal](https://www.tiingo.com/) |
+| Massive | `MASSIVE_API_KEY` | API key | P0 | [Official portal](https://massive.com/dashboard/keys) |
+| Stooq | — | Public-facing data; no supported free commercial API assumed | P3 | [Official portal](https://stooq.com/) |
+| Yahoo Finance | — | Public-facing data; no supported free commercial API assumed | P3 | [Official portal](https://finance.yahoo.com/) |
+| Kenneth French | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html) |
+| Wikimedia | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://wikitech.wikimedia.org/wiki/Analytics/AQS/Pageviews) |
+| OSHA | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.osha.gov/) |
+| FEMA | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.fema.gov/) |
+| USDA | `USDA_NASS_API_KEY` | Endpoint-specific API key candidate | P2 | [Official portal](https://quickstats.nass.usda.gov/api) |
+| Senate LDA | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://lda.senate.gov/) |
+| House disclosures | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://disclosures-clerk.house.gov/) |
+| Senate disclosures | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://efdsearch.senate.gov/) |
+| Nasdaq Trader | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.nasdaqtrader.com/) |
+| Financial Modeling Prep | `FMP_API_KEY` | API key | P0 | [Official portal](https://financialmodelingprep.com/) |
+| New York Fed Markets API | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://markets.newyorkfed.org/static/docs/markets-api.html) |
+| OFR Short-term Funding Monitor | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.financialresearch.gov/short-term-funding-monitor/api/) |
+| OFR Financial Stress Index | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.financialresearch.gov/financial-stress-index/) |
+| Federal Reserve Stress Tests | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.federalreserve.gov/supervisionreg/dfa-stress-tests.htm) |
+| Companies House | `COMPANIES_HOUSE_API_KEY` | API key | P1 | [Official portal](https://developer.company-information.service.gov.uk/get-started/) |
+| OpenCorporates | `OPENCORPORATES_API_TOKEN` | Conditional token | Deferred | [Official portal](https://api.opencorporates.com/) |
+| Wikidata | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.wikidata.org/wiki/Wikidata:Licensing) |
+| OpenSanctions | `OPENSANCTIONS_API_KEY` | Conditional access | Deferred | [Official portal](https://www.opensanctions.org/docs/api/) |
+| SEC Form 13F | `SEC_CONTACT` | Public bulk; contact header for automated requests | P0 | [Official portal](https://www.sec.gov/data-research/sec-data-resources) |
+| BEA Input-Output Accounts | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.bea.gov/data/industries/input-output-accounts-data) |
+| OECD ICIO | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.oecd.org/en/data/datasets/inter-country-input-output-tables.html) |
+| OECD TiVA | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.oecd.org/en/data/datasets/global-value-chain-data-across-trade-multinationals-and-services.html) |
+| USITC DataWeb | `USITC_API_KEY` | Account/API key | P1 | [Official portal](https://dataweb.usitc.gov/api-key) |
+| World Bank WITS | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://wits.worldbank.org/witsapiintro.aspx) |
+| USGS Mineral Commodity Summaries | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.usgs.gov/centers/national-minerals-information-center/mineral-commodity-summaries) |
+| EIA Hourly Electric Grid Monitor | `EIA_API_KEY` | API key; bulk keyless | P1 | [Official portal](https://www.eia.gov/opendata/v1/register.php) |
+| NHTSA vPIC | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://vpic.nhtsa.dot.gov/api/) |
+| NHTSA Recalls and Investigations | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.nhtsa.gov/nhtsa-datasets-and-apis) |
+| Census LEHD | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://lehd.ces.census.gov/data/) |
+| BLS QCEW | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.bls.gov/cew/data.htm) |
+| NASA FIRMS | `FIRMS_MAP_KEY` | API map key | P2 | [Official portal](https://firms.modaps.eosdis.nasa.gov/api/map_key/) |
+| USGS Earthquake API | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://earthquake.usgs.gov/fdsnws/event/1/) |
+| GDACS | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.gdacs.org/) |
+| Open-Meteo | `OPEN_METEO_API_KEY` | Keyless noncommercial; commercial key deferred | P3 | [Official portal](https://open-meteo.com/en/pricing) |
+| ENTSO-E | `ENTSOE_API_TOKEN` | Registered access token candidate | P2 | [Official portal](https://transparency.entsoe.eu/) |
+| EPO OPS | `EPO_CLIENT_KEY`, `EPO_CLIENT_SECRET` | OAuth client pair | P2 | [Official portal](https://developers.epo.org/) |
+| OpenAlex | `OPENALEX_API_KEY` | Optional for casual; needed for scale | P2 | [Official portal](https://openalex.org/settings/api) |
+| CourtListener | `COURTLISTENER_API_TOKEN` | Authenticated API token candidate | P2 | [Official portal](https://wiki.free.law/c/courtlistener/help/api/rest/v4/api-usage) |
+| CoinGecko | `COINGECKO_DEMO_API_KEY` | Demo key | P3 | [Official portal](https://www.coingecko.com/en/api/pricing) |
+| DefiLlama | `DEFILLAMA_PRO_API_KEY` | Keyless free endpoints; Pro key deferred | P3 | [Official portal](https://api-docs.defillama.com/) |
+| Alpaca Market Data | `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | API key pair | P3 | [Official portal](https://docs.alpaca.markets/us/docs/about-market-data-api) |
+| SEC Insider Transactions | `SEC_CONTACT` | Public bulk; contact header for automated requests | P0 | [Official portal](https://www.sec.gov/data-research/sec-data-resources) |
+| SEC Form N-PORT | `SEC_CONTACT` | Public bulk; contact header for automated requests | P0 | [Official portal](https://www.sec.gov/data-research/sec-data-resources) |
+| api.data.gov | `DATA_GOV_API_KEY` | Shared gateway key, endpoint-dependent | P1 | [Official portal](https://api.data.gov/signup/) |
+| Worldwide Governance Indicators | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.worldbank.org/en/publication/worldwide-governance-indicators) |
+| OpenAI API | `OPENAI_API_KEY` | API key; paid optional | Deferred | [Official portal](https://platform.openai.com/api-keys) |
+| Daloopa | `DALOOPA_API_KEY` | Commercial API deferred | Deferred | [Official portal](https://www.daloopa.com/) |
+| OpenStreetMap | — | Public data/bulk or keyless candidate | P1 | [Official portal](https://www.openstreetmap.org/copyright) |
+
+## Acquisition waves
+P0: verify existing SEC contact, FRED/Massive/Finnhub/FMP only via redacted low-cost tests; OpenFIGI optional. P1: BEA, EIA, Companies House, BLS, Census, EDINET, DART, Comtrade, USITC and participating api.data.gov services where needed. P2: transport, imagery, patents, research, court and other specialist access after pilot scope, eligibility and rights checks. P3/deferred: alternate market feeds and digital assets only if justified; no paid access by default. Keyless sources (World Bank, GLEIF, NY Fed, OFR, SEC bulk etc.) may be implemented before key acquisition. Never register ineligible accounts or circumvent restrictions.
+
+## Infrastructure credentials (not data sources)
+Existing workflow references CLOUDFLARE_API_TOKEN and GH_TOKEN. Keep deployment tokens scoped to deployment only; use built-in GitHub Actions token where feasible. OpenAI API usage is separate from ChatGPT; disable hosted calls unless a budget and explicit authorization exist. Local Ollama does not require API key; model license, hardware and local access controls still apply. Local data, UI, calculators and user-uploaded files need no external key. Use secret manager/GitHub Actions secrets for ingestion, Cloudflare Worker secrets for authorized server-side requests, and no secret-bearing artifacts. Use account eligibility and provider-specific terms. No secrets were read or created in this release.

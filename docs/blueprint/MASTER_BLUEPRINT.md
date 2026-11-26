@@ -1,5 +1,5 @@
-# YELSKY | Master Development Blueprint v0.2
-26 November 2026 • Proposed v0.2 expansion • v0.1 baseline retained
+# YELSKY | Master Development Blueprint v0.3
+26 November 2026 • Owner-approved direction • v0.3 documentation review • prior baselines retained
 
 ## Vision
 A global interconnected financial intelligence operating system. Include all discoverable publicly listed securities without artificial numerical or geographic caps, historical and delisted securities, multiple share classes and cross-listings. Target 190+ economies where reliable data exists. Free/public/open-source first; no promise of complete free coverage or unrestricted redistribution. No autonomous trading. Every module shares identity, evidence, analytical tools and AI.
@@ -33,3 +33,6 @@ See [migration plan](MIGRATION_PLAN.md), [audit](REPOSITORY_AUDIT.md), [feature 
 
 ## v0.2 expansion
 The owner requested documentation of 53 proposals. See [expansion specifications](V02_EXPANSION.md), [proposal-to-ID mapping](V02_PROPOSAL_MAP.csv) and [source access gates](V02_SOURCE_GATES.md). 34 new IDs, 19 extensions, 393 total permanent IDs. Add liquidity intelligence, international corporate registry/ownership analytics, economic input-output and tariff models, industrial and regional intelligence, disaster/weather analysis, research and patent networks, digital asset analytics, API control and feature parity. All remain subject to source rights, deterministic methods and shared graph/Brain architecture. Digital assets are research only; no broker, wallet or trade execution. Prioritize non-destructive feature parity and core identity/provider governance before expansion.
+
+## v0.3 implementation readiness
+Owner approved recent proposals. Preserve all 393 previous feature records; add five distinct UI requirements (398 total). Add eight source/access candidates (125 total), map all source rows to credential/access records and all IDs to candidate source pools. See [approved scope](V03_APPROVED_SCOPE.md), [credentials](API_CREDENTIAL_REGISTRY.md), [coverage matrix](FEATURE_SOURCE_COVERAGE.csv), [implementation plan](IMPLEMENTATION_PLAN_V03.md). Exact feature-to-endpoint validation remains a release gate; no real credentials in Git, no paid or production actions. First implementation PR is feature parity and navigation foundation; keep legacy until tested. Existing v0.2 specs remain binding.
