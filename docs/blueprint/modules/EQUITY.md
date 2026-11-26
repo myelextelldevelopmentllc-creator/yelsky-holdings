@@ -1,0 +1,37 @@
+# Equity intelligence
+
+See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.md). Global scope and source rights apply.
+
+| ID | Requirement | Status |
+|---|---|---|
+| YEL-EQUITY-001 | Index membership and weights | Planned / unverified |
+| YEL-EQUITY-002 | Institutional holdings | Planned / unverified |
+| YEL-EQUITY-003 | Insider ownership and transactions | Planned / unverified |
+| YEL-EQUITY-004 | Hedge fund holdings | Planned / unverified |
+| YEL-EQUITY-005 | ETF holdings | Planned / unverified |
+| YEL-EQUITY-006 | Activist and significant shareholders | Planned / unverified |
+| YEL-EQUITY-007 | Congressional disclosures | Planned / unverified |
+| YEL-EQUITY-008 | Short interest | Planned / unverified |
+| YEL-EQUITY-009 | Short-sale volume | Planned / unverified |
+| YEL-EQUITY-010 | Failures to deliver | Planned / unverified |
+| YEL-EQUITY-011 | CFTC positioning | Planned / unverified |
+| YEL-EQUITY-012 | Insider clusters | Planned / unverified |
+| YEL-EQUITY-013 | Analyst coverage and public ratings | Planned / unverified |
+| YEL-EQUITY-014 | Competitor network | Planned / unverified |
+| YEL-EQUITY-015 | Board members and committees | Planned / unverified |
+| YEL-EQUITY-016 | Public executive and professional roles | Planned / unverified |
+| YEL-EQUITY-017 | Workforce statistics | Planned / unverified |
+| YEL-EQUITY-018 | Subsidiaries and joint ventures | Planned / unverified |
+| YEL-EQUITY-019 | Acquisitions | Planned / unverified |
+| YEL-EQUITY-020 | Auditors | Planned / unverified |
+| YEL-EQUITY-021 | Legal and financial advisors | Planned / unverified |
+| YEL-EQUITY-022 | Lenders | Planned / unverified |
+| YEL-EQUITY-023 | Credit ratings where available | Planned / unverified |
+| YEL-EQUITY-024 | Corporate bonds | Planned / unverified |
+| YEL-EQUITY-025 | Government contracts | Planned / unverified |
+| YEL-EQUITY-026 | Lobbying | Planned / unverified |
+| YEL-EQUITY-027 | IP | Planned / unverified |
+| YEL-EQUITY-028 | Litigation | Planned / unverified |
+| YEL-EQUITY-029 | Physical assets | Planned / unverified |
+| YEL-EQUITY-030 | ESG | Planned / unverified |
+| YEL-EQUITY-031 | Corporate events | Planned / unverified |

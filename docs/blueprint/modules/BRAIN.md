@@ -1,0 +1,35 @@
+# AI and knowledge graph
+
+See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.md). Global scope and source rights apply.
+
+| ID | Requirement | Status |
+|---|---|---|
+| YEL-BRAIN-001 | Universal relationship graph | Planned / unverified |
+| YEL-BRAIN-002 | Natural language search | Partial / repo evidence; untested |
+| YEL-BRAIN-003 | Semantic document search | Partial / repo evidence; untested |
+| YEL-BRAIN-004 | Filing summarization | Planned / unverified |
+| YEL-BRAIN-005 | Table extraction | Planned / unverified |
+| YEL-BRAIN-006 | Document comparison | Planned / unverified |
+| YEL-BRAIN-007 | Financial analysis | Partial / repo evidence; untested |
+| YEL-BRAIN-008 | Economic analysis | Partial / repo evidence; untested |
+| YEL-BRAIN-009 | Graph reasoning | Planned / unverified |
+| YEL-BRAIN-010 | Geospatial analysis | Planned / unverified |
+| YEL-BRAIN-011 | Anomaly detection | Planned / unverified |
+| YEL-BRAIN-012 | Thesis generation | Partial / repo evidence; untested |
+| YEL-BRAIN-013 | Counterargument discovery | Partial / repo evidence; untested |
+| YEL-BRAIN-014 | Catalyst extraction | Planned / unverified |
+| YEL-BRAIN-015 | Scenario modeling | Partial / repo evidence; untested |
+| YEL-BRAIN-016 | Forecasting | Planned / unverified |
+| YEL-BRAIN-017 | Risk analysis | Planned / unverified |
+| YEL-BRAIN-018 | Backtest orchestration | Planned / unverified |
+| YEL-BRAIN-019 | Research reports and tearsheets | Partial / repo evidence; untested |
+| YEL-BRAIN-020 | Continuous monitoring | Planned / unverified |
+| YEL-BRAIN-021 | Data validation | Partial / repo evidence; untested |
+| YEL-BRAIN-022 | Research planning | Planned / unverified |
+| YEL-BRAIN-023 | Natural language screening | Planned / unverified |
+| YEL-BRAIN-024 | Tool execution and audit logs | Planned / unverified |
+| YEL-BRAIN-025 | Chief research orchestrator | Planned / unverified |
+| YEL-BRAIN-026 | Equity macro quant risk agents | Planned / unverified |
+| YEL-BRAIN-027 | Supply chain commodity geospatial agents | Planned / unverified |
+| YEL-BRAIN-028 | Forensic accounting banking news agents | Planned / unverified |
+| YEL-BRAIN-029 | Data engineering and research audit agents | Planned / unverified |

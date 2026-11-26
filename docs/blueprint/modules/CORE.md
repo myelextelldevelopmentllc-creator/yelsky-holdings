@@ -1,0 +1,21 @@
+# Core platform
+
+See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.md). Global scope and source rights apply.
+
+| ID | Requirement | Status |
+|---|---|---|
+| YEL-CORE-001 | Universal entity registry | Planned / unverified |
+| YEL-CORE-002 | Global issuer and security discovery | Partial / repo evidence; untested |
+| YEL-CORE-003 | Exchange and listing registry | Partial / repo evidence; untested |
+| YEL-CORE-004 | Historical and delisted securities | Planned / unverified |
+| YEL-CORE-005 | Identifier mapping CIK LEI ISIN FIGI | Partial / repo evidence; untested |
+| YEL-CORE-006 | Currency and FX normalization | Planned / unverified |
+| YEL-CORE-007 | IFRS GAAP mapping | Planned / unverified |
+| YEL-CORE-008 | Point-in-time data | Partial / repo evidence; untested |
+| YEL-CORE-009 | Source provenance and licensing | Partial / repo evidence; untested |
+| YEL-CORE-010 | Coverage and quality scoring | Partial / repo evidence; untested |
+| YEL-CORE-011 | Ingestion scheduling and retries | Partial / repo evidence; untested |
+| YEL-CORE-012 | Data revision history | Partial / repo evidence; untested |
+| YEL-CORE-013 | Corporate actions | Planned / unverified |
+| YEL-CORE-014 | Universal search | Partial / repo evidence; untested |
+| YEL-CORE-015 | Developer API | Planned / unverified |
