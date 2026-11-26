@@ -19,3 +19,18 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-CORE-013 | Corporate actions | Planned / unverified |
 | YEL-CORE-014 | Universal search | Partial / repo evidence; untested |
 | YEL-CORE-015 | Developer API | Planned / unverified |
+
+## v0.2 extension
+
+See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence and acceptance criteria. Existing requirements above remain unchanged.
+
+| ID | Requirement or expanded scope | Disposition |
+|---|---|---|
+| YEL-CORE-001 | Corporate legal entity resolution | Existing ID — expanded scope, status unchanged |
+| YEL-CORE-016 | International corporate registry search | New — planned / unverified |
+| YEL-CORE-017 | API entitlement scanner | New — planned / unverified |
+| YEL-CORE-018 | Provider request budgeting | New — planned / unverified |
+| YEL-CORE-019 | Automatic source fallback | New — planned / unverified |
+| YEL-CORE-010 | Provider coverage comparison | Existing ID — expanded scope, status unchanged |
+| YEL-CORE-012 | Dataset revision comparison | Existing ID — expanded scope, status unchanged |
+| YEL-CORE-009 | Source licensing registry | Existing ID — expanded scope, status unchanged |

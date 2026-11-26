@@ -9,3 +9,6 @@
 7. Risk, deals, backtesting and Lab: require point-in-time data, delistings, adjusted returns, fees and independently checked calculations before claims.
 Database migration proposal: first extend SQLite and use an adapter interface; benchmark PostgreSQL/PostGIS only after workloads justify it. Dual-read comparison, checksums and rollback before moving production. Keep D1 private storage separate; no destructive schema changes. 
 Release gate: run Python/JS/browser tests, full SEC bulk refresh and deployed public/private checks from existing release backlog. Each phase requires a reviewed PR, feature IDs and explicit verification evidence.
+
+## v0.2 sequencing overlay
+P0: baseline parity inventory and regression fixtures before any terminal redesign, universal identity, entitlement scanner, quota and license controls. P2: pilot liquidity (OFR/NY Fed), industry input-output and entity registry analytics using dated public datasets; then industrial, hazard and research graphs. P3: digital assets only after explicit rights review and identity normalization. No destructive migration, paid API call, deployment or UI change in this documentation release. See [v0.2 acceptance criteria](V02_EXPANSION.md).

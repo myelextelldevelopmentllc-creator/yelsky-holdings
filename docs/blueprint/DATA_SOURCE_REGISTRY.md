@@ -91,3 +91,40 @@ Free access does not establish redistribution rights. Existing connectors are no
 | Senate disclosures | https://efdsearch.senate.gov/ | Congressional disclosures |
 | Nasdaq Trader | https://www.nasdaqtrader.com/ | Existing listings connector |
 | Financial Modeling Prep | https://financialmodelingprep.com/ | Existing entitlement-dependent connector |
+
+## v0.2 candidate sources and dataset extensions
+
+See [source access gates](V02_SOURCE_GATES.md). Entries include datasets from already registered providers; not all require separate API keys.
+
+| Source | URL | Coverage |
+|---|---|---|
+| New York Fed Markets API | https://markets.newyorkfed.org/static/docs/markets-api.html | Repo and primary dealer data |
+| OFR Short-term Funding Monitor | https://www.financialresearch.gov/short-term-funding-monitor/api/ | Funding and dealer statistics |
+| OFR Financial Stress Index | https://www.financialresearch.gov/financial-stress-index/ | Systemic stress |
+| Federal Reserve Stress Tests | https://www.federalreserve.gov/supervisionreg/dfa-stress-tests.htm | Bank stress test comparison |
+| Companies House | https://developer.company-information.service.gov.uk/ | UK registry and officers |
+| OpenCorporates | https://api.opencorporates.com/documentation/API-Reference | International registries |
+| Wikidata | https://www.wikidata.org/wiki/Wikidata:Licensing | Entity and brand metadata |
+| OpenSanctions | https://www.opensanctions.org/docs/api/ | Entity sanctions matching |
+| SEC Form 13F | https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets | Disclosed institutional holdings |
+| BEA Input-Output Accounts | https://www.bea.gov/data/industries/input-output-accounts-data | US industry dependencies |
+| OECD ICIO | https://www.oecd.org/en/data/datasets/inter-country-input-output-tables.html | Country-industry matrices |
+| OECD TiVA | https://www.oecd.org/en/data/datasets/global-value-chain-data-across-trade-multinationals-and-services.html | Trade value added |
+| USITC DataWeb | https://dataweb.usitc.gov/api-key | Trade and tariffs |
+| World Bank WITS | https://wits.worldbank.org/witsapiintro.aspx | Trade and tariffs |
+| USGS Mineral Commodity Summaries | https://www.usgs.gov/centers/national-minerals-information-center/mineral-commodity-summaries | Critical minerals |
+| EIA Hourly Electric Grid Monitor | https://www.eia.gov/electricity/gridmonitor/ | Electricity demand and supply |
+| NHTSA vPIC | https://vpic.nhtsa.dot.gov/api/ | Vehicle manufacturer and brand |
+| NHTSA Recalls and Investigations | https://www.nhtsa.gov/nhtsa-datasets-and-apis | Vehicle recalls |
+| Census LEHD | https://lehd.ces.census.gov/data/ | Regional workforce |
+| BLS QCEW | https://www.bls.gov/cew/data.htm | Regional wages and employment |
+| NASA FIRMS | https://firms.modaps.eosdis.nasa.gov/api/map_key | Thermal anomalies |
+| USGS Earthquake API | https://earthquake.usgs.gov/fdsnws/event/1/ | Earthquakes |
+| GDACS | https://www.gdacs.org/ | Disaster alerts |
+| Open-Meteo | https://open-meteo.com/en/pricing | Weather |
+| ENTSO-E | https://transparency.entsoe.eu/ | European electricity |
+| EPO OPS | https://www.epo.org/en/service-support/ordering/fair-use | International patents |
+| OpenAlex | https://help.openalex.org/access/pricing/ | Scientific research graph |
+| CourtListener | https://wiki.free.law/c/courtlistener/help/api/rest/v4/api-usage | Litigation and opinions |
+| CoinGecko | https://www.coingecko.com/en/api/pricing | Digital asset prices |
+| DefiLlama | https://api-docs.defillama.com/ | DeFi and stablecoins |

@@ -42,3 +42,21 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-MACRO-036 | Economic vintages | Planned / unverified |
 | YEL-MACRO-037 | Country scoring | Planned / unverified |
 | YEL-MACRO-038 | Sector sensitivity | Planned / unverified |
+
+## v0.2 extension
+
+See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence and acceptance criteria. Existing requirements above remain unchanged.
+
+| ID | Requirement or expanded scope | Disposition |
+|---|---|---|
+| YEL-MACRO-020 | Systemic financial stress monitor | Existing ID — expanded scope, status unchanged |
+| YEL-MACRO-039 | Repo market monitor | New — planned / unverified |
+| YEL-MACRO-040 | Primary dealer positioning | New — planned / unverified |
+| YEL-MACRO-007 | Central bank liquidity analysis | Existing ID — expanded scope, status unchanged |
+| YEL-MACRO-041 | Credit cycle dashboard | New — planned / unverified |
+| YEL-MACRO-023 | Entity sanctions screening | Existing ID — expanded scope, status unchanged |
+| YEL-MACRO-042 | Trade value-added analysis | New — planned / unverified |
+| YEL-MACRO-043 | Import dependency scoring | New — planned / unverified |
+| YEL-MACRO-044 | Export concentration scoring | New — planned / unverified |
+| YEL-MACRO-045 | Industrial production proxy | New — planned / unverified |
+| YEL-MACRO-046 | Regional wage pressure | New — planned / unverified |
