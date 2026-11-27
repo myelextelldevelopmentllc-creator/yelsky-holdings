@@ -102,3 +102,7 @@ See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria.
 - YEL-TERMINAL-026 — Commercial paper and short-term bonds (Extend).
 - YEL-TERMINAL-054 — Fund and securitization disclosures (Extend).
 See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Eight sample requests passed; full endpoint, bulk, data rights and runtime remain gated.
+
+## UN Comtrade owner-approved scope
+- YEL-TERMINAL-050 — Trade Publication Alerts (Extend).
+See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Five HTTP 200; four nonempty samples, annual services empty. Country-level evidence only; free access with attribution, no raw external redistribution, no paid fallback or upgrade; runtime quota enforcement and remaining data/rights pending.
