@@ -1,0 +1,144 @@
+name: BEA and EIA public data checks
+on:
+  push:
+    branches: [feature/bea-and-eia-public-check]
+    paths: ['.github/workflows/bea-eia-public-check.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  bea:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/bea-and-eia-public-check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify BEA catalog and annual GDP growth
+        env:
+          BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, math, time
+          import urllib.request as u, urllib.parse as p
+          from urllib.error import HTTPError
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = u.build_opener(NoRedirect())
+          key = os.getenv('BEA_API_KEY', '').strip()
+          if not key:
+              print('BEA: unconfigured')
+              raise SystemExit(1)
+          def probe(label, params, validate):
+              try:
+                  q = {'UserID':key, 'ResultFormat':'JSON', **params}
+                  url = 'https://apps.bea.gov/api/data/?' + p.urlencode(q)
+                  with opener.open(u.Request(url, headers={'User-Agent':'YelskyResearch/1.0','Accept':'application/json'}), timeout=35) as res:
+                      raw = res.read(1048577)
+                  if len(raw)>1048576:
+                      raise ValueError('oversized')
+                  results=json.loads(raw)['BEAAPI']['Results']
+                  if not isinstance(results,dict) or 'Error' in results:
+                      print(label + ': provider_error')
+                      return False
+                  ok=validate(results)
+                  print(label + (': sample_ok' if ok else ': unexpected_response'))
+                  return ok
+              except HTTPError as e:
+                  print(label + ': HTTP ' + str(e.code))
+              except Exception as e:
+                  print(label + ': ' + type(e).__name__)
+              return False
+          def catalog(r):
+              ds=r.get('Dataset',[])
+              names=sorted({d['DatasetName'] for d in ds if isinstance(d,dict) and isinstance(d.get('DatasetName'),str)})
+              if 'NIPA' not in names or 'Regional' not in names:
+                  return False
+              print('BEA datasets: ' + str(len(names)))
+              print('BEA dataset names: ' + ', '.join(n for n in names if n.isalnum()))
+              return True
+          def gdp(r):
+              rows=r.get('Data',[])
+              for row in rows:
+                  if str(row.get('LineNumber'))=='1' and row.get('TimePeriod')=='2024' and row.get('SeriesCode')=='A191RL' and row.get('TableName')=='T10101':
+                      v=float(str(row['DataValue']).replace(',',''))
+                      if math.isfinite(v) and 'percent' in str(row.get('CL_UNIT','')).lower():
+                          print('BEA annual real GDP growth: validated 2024 observation')
+                          return True
+              return False
+          a=probe('BEA catalog',{'method':'GetDatasetList'},catalog)
+          time.sleep(1)
+          b=probe('BEA NIPA T10101',{'method':'GetData','DatasetName':'NIPA','TableName':'T10101','Frequency':'A','Year':'2024'},gdp)
+          raise SystemExit(0 if a and b else 1)
+          PY
+  electricity_public:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/bea-and-eia-public-check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Validate official EIA published table 5.6.A
+        run: |
+          python3 - <<'PY'
+          import re, math, urllib.request as u
+          from html.parser import HTMLParser
+          from urllib.error import HTTPError
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs):
+                  return None
+          class TableParser(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.text=[]
+                  self.rows=[]
+                  self.row=None
+                  self.cell=None
+              def handle_starttag(self,tag,attrs):
+                  if tag=='tr':
+                      self.row=[]
+                  elif tag in ('td','th') and self.row is not None:
+                      self.cell=[]
+              def handle_data(self,data):
+                  self.text.append(data)
+                  if self.cell is not None:
+                      self.cell.append(data)
+              def handle_endtag(self,tag):
+                  if tag in ('td','th') and self.cell is not None and self.row is not None:
+                      self.row.append(' '.join(''.join(self.cell).split()))
+                      self.cell=None
+                  elif tag=='tr' and self.row is not None:
+                      self.rows.append(self.row)
+                      self.row=None
+                      self.cell=None
+          try:
+              url='https://www.eia.gov/electricity/monthly/epm_table_grapher.php?t=table_5_06_a'
+              opener=u.build_opener(NoRedirect())
+              with opener.open(u.Request(url,headers={'User-Agent':'YelskyResearch/1.0'}),timeout=35) as res:
+                  raw=res.read(2097153)
+              if len(raw)>2097152:
+                  raise ValueError('oversized')
+              parser=TableParser()
+              parser.feed(raw.decode('utf-8',errors='strict'))
+              text=' '.join(' '.join(parser.text).split())
+              month=r'(?:January|February|March|April|May|June|July|August|September|October|November|December)'
+              dates=re.search(r'Data for ('+month+r' \d{4})\s+Release Date:\s+('+month+r' \d{1,2}, \d{4})',text)
+              if not dates or not re.search(r'Table 5\.6\.A\.',text) or 'cents per kilowatthour' not in text.lower():
+                  raise ValueError('table identity or dates')
+              headers=[r for r in parser.rows if any(c=='Residential' for c in r) and any(c=='Commercial' for c in r)]
+              periods=[r for r in parser.rows if len(r)==11 and dates[1] in r[1] and dates[1] in r[3]]
+              rows=[r for r in parser.rows if len(r)==11 and r[0]=='Colorado']
+              if not headers or not periods or len(rows)!=1:
+                  raise ValueError('table layout changed')
+              header=headers[0]
+              sectors=[c for c in header if c in ('Residential','Commercial','Industrial','Transportation','All Sectors')]
+              if sectors!=['Residential','Commercial','Industrial','Transportation','All Sectors']:
+                  raise ValueError('unexpected sector order')
+              price=float(rows[0][1])
+              if not math.isfinite(price) or price<0:
+                  raise ValueError('invalid price')
+              print('EIA published table sample_ok: Colorado residential; period='+dates[1]+'; release='+dates[2]+'; price='+str(price)+' cents/kWh')
+              print('EIA electricity API: not tested by this fallback')
+          except HTTPError as e:
+              print('EIA published table: HTTP '+str(e.code))
+              raise SystemExit(1)
+          except Exception as e:
+              print('EIA published table: '+type(e).__name__)
+              raise SystemExit(1)
+          PY
