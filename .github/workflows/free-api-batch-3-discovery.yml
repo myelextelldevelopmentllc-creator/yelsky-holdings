@@ -1,0 +1,49 @@
+name: Free API batch 3 credential discovery
+on:
+  push:
+    branches: [docs/free-api-batch-3-audit]
+    paths: ['.github/workflows/free-api-batch-3-discovery.yml', 'scripts/audits/free_api_batch_3.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: free-api-batch-3-discovery
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/free-api-batch-3-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - provider: EPO
+            primary: EPO_CLIENT_KEY
+            secondary: EPO_CLIENT_SECRET
+          - provider: CourtListener
+            primary: COURTLISTENER_API_TOKEN
+            secondary: COURTLISTENER_API_TOKEN
+          - provider: GridStatus
+            primary: GRIDSTATUS_API_KEY
+            secondary: GRIDSTATUS_API_KEY
+          - provider: ENTSOE
+            primary: ENTSOE_API_TOKEN
+            secondary: ENTSOE_API_TOKEN
+          - provider: PJM
+            primary: PJM_API_KEY
+            secondary: PJM_API_KEY
+    name: Verify ${{ matrix.provider }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile audit script
+        run: python3 -m py_compile scripts/audits/free_api_batch_3.py
+      - name: Bounded free-only acquisition probe
+        env:
+          PROVIDER: ${{ matrix.provider }}
+          API_CREDENTIAL: ${{ secrets[matrix.primary] }}
+          API_SECONDARY: ${{ secrets[matrix.secondary] }}
+        run: python3 scripts/audits/free_api_batch_3.py
