@@ -80,3 +80,12 @@ See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance 
 - YEL-CORE-005 — EDINET identifier reconciliation (Extend).
 - YEL-CORE-007 — Japanese GAAP and IFRS normalization (Extend).
 See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Six requests verified, document containers only; English format, detailed form-code coverage, rights and runtime remain gated.
+
+## Open DART owner-approved scope
+- YEL-CORE-005 — Korean corporate identifier mapping (Extend).
+- YEL-CORE-002 — Korean company discovery (Extend).
+- YEL-CORE-007 — Korean IFRS/XBRL normalization (Extend).
+- YEL-CORE-013 — Capital increases and reductions (Extend).
+- YEL-CORE-004 — Foreign listings and delistings (Extend).
+- YEL-CORE-007 — Bulk financial statements (Extend).
+See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Eight sample requests passed; full endpoint, bulk, data rights and runtime remain gated.
