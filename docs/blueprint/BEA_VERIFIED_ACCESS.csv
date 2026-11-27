@@ -1,0 +1,4 @@
+"Provider","Credential reference","Sample","Result","Observed UTC","Evidence","Limitations"
+"BEA","BEA_API_KEY","GetDatasetList (13 datasets)","Passed","2026-11-27T03:34:00Z","https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/45934899614","Catalog only; full dataset entitlement unverified"
+"BEA","BEA_API_KEY","NIPA T10101 annual real GDP growth, 2024","Passed","2026-11-27T03:34:00Z","https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/45934899614","One validated observation; numerical value not logged"
+"EIA","—","Published Table 5.6.A Colorado residential September 2026, 17.88 cents/kWh","Passed","2026-11-27T03:33:59Z","https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/45934899614","Public table only; direct electricity API unverified"
