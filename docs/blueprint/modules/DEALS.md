@@ -33,3 +33,10 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-DEALS-027 | Treasuries | Planned / unverified |
 | YEL-DEALS-028 | Municipal disclosures | Planned / unverified |
 | YEL-DEALS-029 | Default indicators | Planned / unverified |
+
+## OpenFIGI owner-approved scope
+- YEL-DEALS-018 — Mortgage-backed securities (Extend): Validate mortgage taxonomy, maturity filters and permitted IDs; distinct pool/tranche; no collateral or cash-flow inference.
+- YEL-DEALS-018 — Municipal bond discovery (Extend): Use supported stateCode and municipal taxonomy; corroborate issuer/state; no completeness claim.
+- YEL-DEALS-018 — Fixed-income discovery (Extend): Use supported coupon/maturity filters; inputs not guaranteed outputs; independent terms and price sources.
+- YEL-DEALS-017 — Syndicated loan identification (Extend): Probe permitted loan taxonomy/IDs where available; distinguish tranches/refinancings; terms independently sourced.
+See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.
