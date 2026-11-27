@@ -16,3 +16,5 @@ Start with [Master Blueprint](MASTER_BLUEPRINT.md), [feature registry](FEATURE_R
 [NASA capability plan](NASA_CAPABILITY_PLAN.md) · [NASA proposal mapping](NASA_PROPOSAL_MAP.csv) · [NASA capability inventory](NASA_CAPABILITY_INVENTORY.csv) · [Permanent provider capability audit policy](PROVIDER_CAPABILITY_AUDIT.md). Owner-approved scope; implementation pending.
 
 [Additional NASA plan](NASA_CAPABILITY_EXTENSIONS.md) · [Eight-proposal mapping](NASA_ADDITIONAL_PROPOSAL_MAP.csv). Owner-approved requirements; implementation pending.
+
+[NASA verified access evidence](NASA_VERIFIED_ACCESS.csv) — sample tests completed; broader entitlements pending.

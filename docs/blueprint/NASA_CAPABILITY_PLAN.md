@@ -70,3 +70,6 @@ Audit each Earthdata collection family, NASA Open APIs catalog, FIRMS (area/coun
 
 ## Subsequent approvals
 [Additional NASA plan](NASA_CAPABILITY_EXTENSIONS.md) adds three IDs and extends five. EPIC approved for dated Earth viewer; OSDR public metadata and media catalog approved subject to rights; other deferred catalog entries remain deferred. Preserve earlier constraints.
+
+## Verified credential smoke check — November 26, 2026 EST
+GitHub Actions [run 45925022494](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/45925022494) passed on main at `1c2c7a94dc8399a6889f326b1c542b57c73f4297`. Earthdata CMR GraphQL metadata sample passed (bearer header supplied; public metadata may not require authentication, so no proof of protected collection download); NASA DONKI CME sample passed (rate headers 2500/hour, 2499 remaining); replacement FIRMS status passed (5000 transactions/10 minutes, 0 current transactions). Owner confirmed key replacement and supplied Earthdata expiration January 25, 2027 20:36 EST (January 26 01:36 UTC); recommend rotation January 18. No secret values or response payloads stored. See [structured evidence](NASA_VERIFIED_ACCESS.csv). All broader endpoints, dataset downloads, licensing and feature implementation remain unverified. Quotas are dated observations, not guarantees.
