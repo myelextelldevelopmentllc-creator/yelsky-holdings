@@ -67,3 +67,15 @@ See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent I
 - YEL-EXPOSURE-031 — Multinational activity and overseas operating exposure (New permanent ID): Aggregate affiliate sales, jobs, capex, value added, R&D and trade by geography/industry; ownership and residence definitions; confidentiality suppression honored. Flag discontinued AMNE fields, ownership threshold and publication lag; no suppression reconstruction.
 - YEL-MACRO-012 — Cross-border services and affiliate delivery specialization (Extend existing): Cross-border exports/imports separately from affiliate sales; partner and service classification, affiliated/unaffiliated; no double counting. No overlap double counting across modes of supply.
 See [BEA approved capabilities](../BEA_APPROVED_CAPABILITIES.md); no runtime or entitlement claims.
+
+## UN Comtrade owner-approved scope
+- YEL-EXPOSURE-032 — Country-to-Country Trade Dependency Graph (New).
+- YEL-EXPOSURE-011 — Commodity Supply Chain Mapping (Extend).
+- YEL-EXPOSURE-029 — Critical Mineral Trade Dependencies (Extend).
+- YEL-EXPOSURE-011 — Semiconductor Trade Intelligence (Extend).
+- YEL-EXPOSURE-011 — Agricultural Trade Intelligence (Extend).
+- YEL-EXPOSURE-009 — Supplier Country Diversification (Extend).
+- YEL-EXPOSURE-016 — Trade Disruption Scenario Modeling (Extend).
+- YEL-EXPOSURE-028 — Tariff Exposure Estimation (Extend).
+- YEL-EXPOSURE-013 — Transport Mode Analysis (Extend).
+See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Five HTTP 200; four nonempty samples, annual services empty. Country-level evidence only; free access with attribution, no raw external redistribution, no paid fallback or upgrade; runtime quota enforcement and remaining data/rights pending.

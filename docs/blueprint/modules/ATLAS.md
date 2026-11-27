@@ -96,3 +96,11 @@ See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acce
 ## EIA approved scope
 - ATLAS-047: renewable capacity, deployment, generation and compatible capacity factors.
 See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent IDs, acceptance criteria, licensing and bulk ingestion gates.
+
+## UN Comtrade owner-approved scope
+- YEL-ATLAS-020 — Global Trade Flow Map (Extend).
+- YEL-ATLAS-025 — Commodity Trade Corridors (Extend).
+- YEL-ATLAS-020 — Customs Procedure Intelligence (Extend).
+- YEL-ATLAS-028 — Historical Seaborne Trade Estimates (Extend).
+- YEL-ATLAS-028 — Commodity Quantity and Weight Analysis (Extend).
+See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Five HTTP 200; four nonempty samples, annual services empty. Country-level evidence only; free access with attribution, no raw external redistribution, no paid fallback or upgrade; runtime quota enforcement and remaining data/rights pending.

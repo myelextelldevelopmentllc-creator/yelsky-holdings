@@ -36,7 +36,7 @@
 "Eurostat","https://ec.europa.eu/eurostat/","EU statistics","Access, limits and redistribution unverified"
 "ILOSTAT","https://ilostat.ilo.org/","Labor","Access, limits and redistribution unverified"
 "WTO","https://stats.wto.org/","Trade and tariffs","Access, limits and redistribution unverified"
-"UN Comtrade","https://comtradeplus.un.org/","Bilateral trade","Access, limits and redistribution unverified"
+"UN Comtrade","https://uncomtrade.org/docs/un-comtrade-api/","Annual/monthly merchandise, services, availability and releases, classification/reference and analytical candidates; historical seaborne archive only","Run 46017881854: five HTTP 200, four nonempty samples; services empty; key enforcement not independently tested; remaining routes and rights pending; no paid access"
 "UN Population","https://population.un.org/wpp/","Demographics","Access, limits and redistribution unverified"
 "FAOSTAT","https://www.fao.org/faostat/","Agriculture","Access, limits and redistribution unverified"
 "AISStream","https://aisstream.io/","Vessel positions","Access, limits and redistribution unverified"
