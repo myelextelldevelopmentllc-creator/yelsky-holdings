@@ -1,4 +1,4 @@
-# Batch 3 capability proposals — pending owner approval
+# Batch 3 capability proposals — historical proposal record (approved)
 
 63 candidates. Tentative deduplication targets, not new permanent IDs. All depend on lawful free access, dataset entitlements and rights. PJM internal-only, including derived data; no public distribution. No paid access or production activation. See [provider audit](FREE_API_BATCH_3_CAPABILITY_AUDIT.md). Final acceptance criteria and cross-module mapping after approval.
 
@@ -74,3 +74,6 @@
 - PJM Feed Revision and Settlement Version Monitor — tentative existing scope: CORE-012
 - PJM Internal Electricity Cost Exposure Scenarios — tentative existing scope: EXPOSURE-030
 - PJM Internal-Only Data Rights and Export Gate — tentative existing scope: CORE-009
+
+## Owner disposition — 2026-11-27 ET
+All 63 capabilities approved. Original proposals preserved for traceability. See [approved specifications](FREE_API_BATCH_3_APPROVED_CAPABILITIES.md) and [permanent ID map](FREE_API_BATCH_3_APPROVED_PROPOSAL_MAP.csv). Seven new IDs, 56 extensions; no paid access or production activation.

@@ -1,8 +1,5 @@
 name: Free API batch 3 credential discovery
 on:
-  push:
-    branches: [docs/free-api-batch-3-audit]
-    paths: ['.github/workflows/free-api-batch-3-discovery.yml', 'scripts/audits/free_api_batch_3.py']
   workflow_dispatch:
 permissions:
   contents: read
