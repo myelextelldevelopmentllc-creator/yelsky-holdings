@@ -89,3 +89,12 @@ See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance
 - YEL-EXPOSURE-030 — Climate-Adjusted Sector and Regional Exposure (Copernicus Climate Data Store (ERA5), Extend, P2).
 
 See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_2_CAPABILITY_AUDIT.md) for source rights and bounded evidence. Free-only; no paid fallback or production activation; all dataset rights and runtime gates retained.
+
+## Free API batch 3 owner-approved scope
+- Related: YEL-EXPOSURE-015 ↔ YEL-INTEL-014 — Antitrust and Competition Litigation Monitor.
+- YEL-EXPOSURE-015 — Corporate Legal Catalyst and Risk Signals (CourtListener, Extend, P2).
+- YEL-EXPOSURE-030 — Electricity Cost Sensitivity and Hedging Scenario Inputs (Grid Status hosted API, Extend, P2).
+- YEL-EXPOSURE-030 — Regional Electricity Price Shock Exposure (ENTSO-E, Extend, P2). Access deferred.
+- YEL-EXPOSURE-030 — PJM Internal Electricity Cost Exposure Scenarios (PJM Data Miner, Extend, P2). Access deferred.
+
+See [approved map](../FREE_API_BATCH_3_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_3_CAPABILITY_AUDIT.md) for provider-specific evidence and rights. No paid access or production activation; PJM raw and derived data internal-only; ENTSO-E and PJM deferred; exact dataset rights and runtime enforcement gated.

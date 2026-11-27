@@ -113,3 +113,20 @@ See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance
 - YEL-CORE-012 — Electricity Data Revision and Geographic Coverage Monitor (Ember electricity data, Extend, P1).
 
 See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_2_CAPABILITY_AUDIT.md) for source rights and bounded evidence. Free-only; no paid fallback or production activation; all dataset rights and runtime gates retained.
+
+## Free API batch 3 owner-approved scope
+- YEL-CORE-005 — Patent Application and Priority Number Normalization (EPO OPS, Extend, P2).
+- YEL-CORE-009 — Patent Document Availability and Provenance Monitor (EPO OPS, Extend, P2).
+- YEL-CORE-008 — Patent Publication and Priority Lag Analysis (EPO OPS, Extend, P2).
+- YEL-CORE-012 — Patent Legal Status Coverage and Revision Monitor (EPO OPS, Extend, P2).
+- YEL-CORE-010 — Legal Citation Verification Guardrail (CourtListener, Extend, P2).
+- Related: YEL-CORE-009 ↔ YEL-INTEL-014 — Public RECAP Document Availability Index.
+- YEL-CORE-012 — Court Coverage, Corrections and Redaction Monitor (CourtListener, Extend, P2).
+- YEL-CORE-009 — Power Market Pricing Geography and Settlement Metadata (Grid Status hosted API, Extend, P2).
+- YEL-CORE-012 — Grid Dataset Availability and Revision Monitor (Grid Status hosted API, Extend, P2).
+- YEL-CORE-006 — Electricity Market Interval, EIC and Currency Normalization (ENTSO-E, Extend, P2). Access deferred.
+- YEL-CORE-012 — European Power Data Vintage and Missingness Monitor (ENTSO-E, Extend, P2). Access deferred.
+- YEL-CORE-012 — PJM Feed Revision and Settlement Version Monitor (PJM Data Miner, Extend, P2). Access deferred.
+- YEL-CORE-009 — PJM Internal-Only Data Rights and Export Gate (PJM Data Miner, Extend, P1). Access deferred.
+
+See [approved map](../FREE_API_BATCH_3_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_3_CAPABILITY_AUDIT.md) for provider-specific evidence and rights. No paid access or production activation; PJM raw and derived data internal-only; ENTSO-E and PJM deferred; exact dataset rights and runtime enforcement gated.

@@ -154,3 +154,30 @@ See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance
 - Related: YEL-ATLAS-047 ↔ YEL-MACRO-025 — Electricity Transition and Renewable Penetration Indicators.
 
 See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_2_CAPABILITY_AUDIT.md) for source rights and bounded evidence. Free-only; no paid fallback or production activation; all dataset rights and runtime gates retained.
+
+## Free API batch 3 owner-approved scope
+- YEL-ATLAS-071 — North American Wholesale Electricity Price Dashboard (Grid Status hosted API, New, P1).
+- YEL-ATLAS-071 — Day-Ahead versus Real-Time Price Spread Monitor (Grid Status hosted API, Extend, P2).
+- YEL-ATLAS-071 — Locational Price Component Decomposition (Grid Status hosted API, Extend, P2).
+- YEL-ATLAS-071 — Electricity Market Price Volatility and Negative Price Monitor (Grid Status hosted API, Extend, P2).
+- YEL-ATLAS-047 — Regional Power Demand and Forecast Dashboard (Grid Status hosted API, Extend, P2).
+- YEL-ATLAS-046 — Renewable Generation and Curtailment Indicators (Grid Status hosted API, Extend, P2).
+- YEL-ATLAS-072 — Aggregate Energy Storage Market Indicators (Grid Status hosted API, New, P2).
+- YEL-ATLAS-073 — Interregional Electricity Interchange Monitor (Grid Status hosted API, New, P2).
+- YEL-ATLAS-074 — Reserve and Ancillary Service Price Research (Grid Status hosted API, New, P2).
+- YEL-ATLAS-071 — European Day-Ahead Electricity Prices (ENTSO-E, Extend, P1). Access deferred.
+- YEL-ATLAS-071 — European Intraday Market Price Research (ENTSO-E, Extend, P2). Access deferred.
+- YEL-ATLAS-047 — European Electricity Load and Forecasts (ENTSO-E, Extend, P2). Access deferred.
+- YEL-ATLAS-046 — European Generation by Technology and Renewable Forecasts (ENTSO-E, Extend, P2). Access deferred.
+- YEL-ATLAS-073 — Cross-Border Power Flow and Scheduled Exchange Monitor (ENTSO-E, Extend, P2). Access deferred.
+- YEL-ATLAS-073 — Interconnector Market Capacity and Allocation Research (ENTSO-E, Extend, P2). Access deferred.
+- YEL-ATLAS-074 — Balancing Energy and Reserve Market Research (ENTSO-E, Extend, P2). Access deferred.
+- YEL-ATLAS-047 — Historical Aggregate Grid Availability and Adequacy Research (ENTSO-E, Extend, P2). Access deferred.
+- YEL-ATLAS-071 — PJM Historical Day-Ahead and Real-Time Price Research (PJM Data Miner, Extend, P2). Access deferred.
+- YEL-ATLAS-047 — PJM Aggregate Load and Load Forecast Research (PJM Data Miner, Extend, P2). Access deferred.
+- YEL-ATLAS-075 — PJM Capacity Market Auction Intelligence (PJM Data Miner, New, P2). Access deferred.
+- YEL-ATLAS-074 — PJM Reserve and Ancillary Market Research (PJM Data Miner, Extend, P2). Access deferred.
+- YEL-ATLAS-047 — PJM Generation Mix and Interchange Research (PJM Data Miner, Extend, P2). Access deferred.
+- YEL-ATLAS-047 — PJM Historical Aggregate System Condition Research (PJM Data Miner, Extend, P2). Access deferred.
+
+See [approved map](../FREE_API_BATCH_3_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_3_CAPABILITY_AUDIT.md) for provider-specific evidence and rights. No paid access or production activation; PJM raw and derived data internal-only; ENTSO-E and PJM deferred; exact dataset rights and runtime enforcement gated.

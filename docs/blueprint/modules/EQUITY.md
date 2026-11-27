@@ -111,3 +111,12 @@ See [approved map](../FINRA_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. 
 - YEL-EQUITY-027 — Patent Assignment and Ownership History (USPTO, Extend, P2). Access deferred.
 
 See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_2_CAPABILITY_AUDIT.md) for source rights and bounded evidence. Free-only; no paid fallback or production activation; all dataset rights and runtime gates retained.
+
+## Free API batch 3 owner-approved scope
+- YEL-EQUITY-027 — Corporate Patent Portfolio and Applicant Matching (EPO OPS, Extend, P2).
+- Related: YEL-EQUITY-028 ↔ YEL-INTEL-014 — Corporate Litigation Docket Explorer.
+- YEL-EQUITY-028 — Patent and Intellectual Property Litigation Monitor (CourtListener, Extend, P2).
+- Related: YEL-EQUITY-028 ↔ YEL-INTEL-013 — Securities Litigation and Regulatory Enforcement Cases.
+- YEL-EQUITY-028 — Corporate Party and Public Counsel Relationship Evidence (CourtListener, Extend, P2).
+
+See [approved map](../FREE_API_BATCH_3_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_3_CAPABILITY_AUDIT.md) for provider-specific evidence and rights. No paid access or production activation; PJM raw and derived data internal-only; ENTSO-E and PJM deferred; exact dataset rights and runtime enforcement gated.
