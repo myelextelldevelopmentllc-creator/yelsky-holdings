@@ -275,3 +275,6 @@ See [initial audit](BEA_INITIAL_AUDIT_EIA_FALLBACK.md). EIA catalog/WTI/manifest
 
 ## OpenFIGI owner-approved scope
 Existing `OPENFIGI_API_KEY` (P0) reported configured by owner; no new credential. Documented keyed limits 250 mapping requests/min, 100 jobs/request, 20 search/filter requests/min. Live authentication pending. [Approved scope](OPENFIGI_APPROVED_CAPABILITIES.md).
+
+## Companies House owner-approved scope
+Owner approved all 36 Companies House capabilities on 2026-11-26 ET: five new permanent IDs, 31 existing/new-ID scope extensions; 441 features, 210 source/access rows, 55 distinct credential/contact references. [Approved specifications](COMPANIES_HOUSE_APPROVED_CAPABILITIES.md) and [proposal map](COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv). REST run 45939207721: nine HTTP 200 responses incl document metadata; one PSC statements sample HTTP 404. Owner reports both keys configured; streaming connection check pending. No substantial application coding, deployment or paid access. Existing COMPANIES_HOUSE_API_KEY reused for document metadata; new COMPANIES_HOUSE_STREAM_KEY recorded by name only; owner reports added. Three bulk products keyless.
