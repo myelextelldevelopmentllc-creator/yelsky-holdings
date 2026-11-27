@@ -55,3 +55,17 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 - YEL-EQUITY-002 — Institutional holdings reconciliation (Extend): Join authorized disclosed identifiers with as-of evidence; retain unknowns and manager discretion; no holdings from FIGI.
 - YEL-EQUITY-005 — ETF constituent reconciliation (Extend): Map dated permitted holdings; preserve classes and unresolved weights; no holdings supplied by OpenFIGI.
 See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.
+
+## Companies House owner-approved scope
+- YEL-EQUITY-034 — Corporate Control Transparency Monitor (Extend).
+- YEL-EQUITY-034 — Beneficial ownership graph (Extend).
+- YEL-EQUITY-034 — Historical corporate control (Extend).
+- YEL-EQUITY-033 — Common directorship network (Extend).
+- YEL-EQUITY-022 — Secured lender graph (Extend).
+- YEL-EQUITY-018 — Foreign company establishments (Extend).
+- YEL-EQUITY-034 — Overseas entity ownership (Extend).
+- YEL-EQUITY-034 — Bulk beneficial ownership (Extend).
+- YEL-EQUITY-034 — Real-time ownership alerts (Extend).
+- YEL-EQUITY-034 — Real-time exemption alerts (Extend).
+- YEL-EQUITY-034 — Real-time control statement alerts (Extend).
+See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.
