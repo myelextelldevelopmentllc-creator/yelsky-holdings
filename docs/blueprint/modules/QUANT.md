@@ -29,3 +29,7 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-QUANT-023 | Screen exclusions and explanations | Partial / repo evidence; untested |
 | YEL-QUANT-024 | Historical factor snapshots | Partial / repo evidence; untested |
 | YEL-QUANT-025 | Strategy comparison | Planned / unverified |
+
+## Companies House owner-approved scope
+- YEL-QUANT-026 — Private Company Screener (New).
+See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.
