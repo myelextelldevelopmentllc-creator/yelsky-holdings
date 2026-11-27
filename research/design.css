@@ -3227,7 +3227,8 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
   font: inherit;
   font-size: .84rem;
 }
-#shell-layout { display: contents; }
+#shell-layout, #shell-sidebar-nav { display: contents; }
+#shell-mobile-nav { display: none; }
 :root[data-shell="v2"] {
   --accent: #755312;
   --accent-soft: #f5eddb;
@@ -3256,6 +3257,7 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 [data-shell="v2"] .mark span, [data-shell="v2"] .side-drawer[open] > summary { color: #ebc98d; }
 [data-shell="v2"] .side-nav a.active { color: #f2d9aa; background: #23364b; box-shadow: inset 3px 0 #d7b679; }
 [data-shell="v2"] .topline { margin-bottom: 0; }
+[data-shell="v2"] .terminal-tabs button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
 [data-shell="v2"] .workspace-view :is(.health-section, .health-card, .metric-card) { border-radius: 4px; }
 [data-shell="v2"] #shell-layout { display: block; min-width: 0; }
 #shell-tools { margin-bottom: 1.25rem; border: 1px solid var(--border-strong); background: var(--paper); }
@@ -3329,6 +3331,14 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
   .with-inspector > #shell-inspector { grid-column: 2; grid-row: 1; position: sticky; top: .5rem; max-height: calc(100dvh - 1rem); overflow: auto; }
 }
 @media (max-width: 1099px) { #shell-inspector { margin-bottom: 1rem; } }
+@media (max-width: 850px) {
+  [data-shell="v2"] .sidebar { display: flex; flex-flow: row wrap; align-items: center; gap: .5rem; padding: .65rem 1rem; }
+  [data-shell="v2"] .sidebar .identity { margin-right: auto; padding: 0; }
+  [data-shell="v2"] .sidebar .shell-switch { margin: 0; align-self: center; }
+  [data-shell="v2"] #shell-mobile-nav { display: inline-block; }
+  [data-shell="v2"] #shell-sidebar-nav { display: none; width: 100%; }
+  [data-shell="v2"] #shell-mobile-nav[aria-expanded="true"] + #shell-sidebar-nav { display: block; }
+}
 @media (max-width: 760px) {
   .shell-shelf { grid-template-columns: minmax(0, 1fr); }
   .shell-switch { margin-bottom: .6rem; }

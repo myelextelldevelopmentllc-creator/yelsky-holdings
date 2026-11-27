@@ -4,7 +4,31 @@ from pathlib import Path
 from playwright.sync_api import expect
 
 
+def check_empty_link_group(browser, url):
+    fresh = browser.new_page()
+    try:
+        fresh.goto(url)
+        fresh.wait_for_function("window.yelskyReportReady === true")
+        fresh.locator("#shell-switch").click()
+        fresh.locator("#shell-inspect").click()
+        fresh.locator("#shell-inspector-group").select_option("A")
+        fresh.keyboard.press("Control+k")
+        query = fresh.locator("#terminal-command-query")
+        query.fill("AAPL DES")
+        query.press("Enter")
+        expect(fresh.locator("#shell-evidence")).to_contain_text("Select a company")
+        fresh.locator("#shell-research-group").select_option("A")
+        expect(fresh.locator("#terminal-selected")).to_contain_text("AAPL")
+        expect(fresh.locator("#shell-evidence")).to_contain_text("$120.00")
+        shell_snapshot = fresh.locator("#terminal-snapshot").inner_text()
+        fresh.locator("#shell-switch").click()
+        expect(fresh.locator("#terminal-snapshot")).to_have_text(shell_snapshot, use_inner_text=True)
+    finally:
+        fresh.close()
+
+
 def check_terminal_shell(page, contract, screenshots):
+    check_empty_link_group(page.context.browser, page.url)
     def command(text):
         page.keyboard.press("Control+k")
         query = page.locator("#terminal-command-query")
@@ -158,6 +182,17 @@ def check_terminal_shell(page, contract, screenshots):
         if screenshots:
             page.evaluate("window.scrollTo(0, 0)")
             page.screenshot(path=screenshots / f"Terminal-2-Fictional-{width}.png")
+    mobile_nav = page.locator("#shell-mobile-nav")
+    expect(page.locator("[data-route=universe]")).to_be_hidden()
+    mobile_nav.click()
+    expect(page.locator("[data-route=universe]")).to_be_visible()
+    mobile_nav.press("Escape")
+    expect(mobile_nav).to_be_focused()
+    expect(page.locator("[data-route=universe]")).to_be_hidden()
+    mobile_nav.click()
+    page.locator("[data-route=universe]").click()
+    expect(page.locator("#view-universe")).to_be_visible()
+    expect(mobile_nav).to_have_attribute("aria-expanded", "false")
     page.set_viewport_size({"width": 1440, "height": 1000})
     command("PORT")
     expect(page.locator("#terminal-portfolio-table")).to_contain_text("980")

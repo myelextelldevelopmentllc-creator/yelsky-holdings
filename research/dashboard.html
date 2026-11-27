@@ -12,6 +12,8 @@
 <aside class="sidebar">
   <a class="identity" href="#desk" aria-label="Yelsky Holdings home"><span class="mark">Y<span>.</span></span><span><strong>YELSKY</strong><small>HOLDINGS / RESEARCH</small></span></a>
   <button type="button" id="shell-switch" class="shell-switch" aria-pressed="false" hidden>Use Terminal 2.0</button>
+  <button type="button" id="shell-mobile-nav" class="shell-switch" aria-expanded="false" aria-controls="shell-sidebar-nav" hidden>Navigation</button>
+  <div id="shell-sidebar-nav">
   <div class="side-section"><p class="side-label">WORKSPACE</p><nav class="side-nav" aria-label="Main navigation">
     <a href="#desk" data-route="desk"><span class="nav-icon" aria-hidden="true">◫</span>Desk overview</a>
     <a href="#universe" data-route="universe"><span class="nav-icon" aria-hidden="true">▦</span>Scan builder<span class="nav-count" id="universe-nav-count"></span></a>
@@ -33,6 +35,7 @@
   </nav></details>
   <div class="side-bottom"><span class="source-label"><i class="dot"></i> SEC FILING SNAPSHOT</span><strong id="side-date">Loading…</strong><small id="side-hash">Verifying source data</small><a href="#data">Inspect data coverage <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a></div>
   <div class="side-foot">Independent research. Clear evidence.</div>
+  </div>
 </aside>
 <main class="main" id="main-content" tabindex="-1">
 <header class="topline"><div class="breadcrumb">Workspace <span>/</span> <strong id="view-name">Stock screener</strong></div><div class="global-search-wrap"><label class="global-search"><span aria-hidden="true">⌕</span><input type="search" id="global-search" aria-label="Search the research universe" aria-controls="global-suggestions" aria-expanded="false" autocomplete="off" placeholder="Company or ticker"><kbd>/</kbd></label><div id="global-suggestions" class="global-suggestions" role="listbox" hidden></div></div><button type="button" class="btn secondary" id="terminal-command-open" aria-label="Open command search">Search / Ctrl K</button><button class="icon-button" id="theme-toggle" aria-label="Switch to dark appearance" title="Switch appearance">◐</button></header>

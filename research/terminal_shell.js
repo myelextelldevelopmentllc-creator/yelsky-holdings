@@ -4,6 +4,7 @@ let terminalShell = null;
 function initTerminalShell() {
   const prefix = "yelsky.shell.v1.";
   const toggle = $("shell-switch");
+  const mobileNav = $("shell-mobile-nav");
   const dialog = $("terminal-command");
   const query = $("terminal-command-query");
   const results = $("terminal-command-results");
@@ -222,7 +223,8 @@ function initTerminalShell() {
     const prior = layout.entities[slot(panel)] || null;
     layout[panel] = group;
     const destination = slot(panel);
-    if (!Object.hasOwn(layout.entities, destination)) layout.entities[destination] = prior;
+    if (!Object.hasOwn(layout.entities, destination) || (group && !layout.entities[destination] && prior))
+      layout.entities[destination] = prior;
     if (panel === "research") selectKey(layout.entities[destination]);
     sync(true);
   }
@@ -280,6 +282,8 @@ function initTerminalShell() {
     terminalShell = on ? {changed, restore, commands} : null;
     document.documentElement.dataset.shell = on ? "v2" : "classic";
     $("shell-tools").hidden = !on;
+    mobileNav.hidden = !on;
+    mobileNav.setAttribute("aria-expanded", "false");
     toggle.textContent = on ? "Use classic view" : "Use Terminal 2.0";
     toggle.setAttribute("aria-pressed", String(on));
     launcher.textContent = on ? "Functions / Ctrl K" : launcherText;
@@ -305,6 +309,20 @@ function initTerminalShell() {
   }
   toggle.onclick = () => enable(!terminalShell);
   toggle.hidden = false;
+  mobileNav.onclick = () => mobileNav.setAttribute("aria-expanded",
+    String(mobileNav.getAttribute("aria-expanded") !== "true"));
+  $("shell-sidebar-nav").addEventListener("click", event => {
+    if (mobileNav.offsetWidth && event.target.closest('a[href^="#"]')) {
+      mobileNav.setAttribute("aria-expanded", "false");
+      $("main-content").focus({preventScroll: true});
+    }
+  });
+  mobileNav.closest(".sidebar").addEventListener("keydown", event => {
+    if (event.key === "Escape" && mobileNav.offsetWidth && mobileNav.getAttribute("aria-expanded") === "true") {
+      mobileNav.setAttribute("aria-expanded", "false");
+      mobileNav.focus();
+    }
+  });
   $("shell-cutoff").textContent = report.as_of ? "Cutoff " + report.as_of : "Cutoff unavailable";
   for (const panel of ["research", "inspector"]) {
     const select = $("shell-" + panel + "-group");
