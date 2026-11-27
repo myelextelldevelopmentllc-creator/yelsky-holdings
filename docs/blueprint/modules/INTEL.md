@@ -51,3 +51,12 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 | YEL-INTEL-033 | Scientific innovation graph | New — planned / unverified |
 | YEL-INTEL-034 | Research collaboration mapping | New — planned / unverified |
 | YEL-INTEL-014 | Legal event timeline | Existing ID — expanded scope, status unchanged |
+
+## NASA expansion — approved scope; implementation pending
+
+- YEL-INTEL-027 — Global crop health monitor (expanded scope): Use verified crop masks and growing-season comparisons; aggregate to regions; label missing cloud-covered observations, coverage and crop-type uncertainty.
+- YEL-INTEL-035 — Agricultural yield estimation models (new ID): Train on dated official yields, validate held-out regions and seasons with error and intervals; separate forecast from observed yields; no data leakage.
+- YEL-INTEL-036 — NASA technology project database (new ID): Ingest public project IDs, dates, technology taxonomy, status and disclosed organizations with evidence; no inference of revenue or awards from participation.
+- YEL-INTEL-019 — NASA patent and commercialization tracker (expanded scope): Separate patents, software and documented spinoffs; dedup patent families; licensing status and actual adoption only when sourced; no assumed rights to practice patent.
+- YEL-INTEL-037 — Emerging aerospace technology screener (new ID): Rank disclosed technology themes and evidenced issuer associations by configurable research criteria, not forecast returns; exclude unsupported linkages and missing evidence.
+See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).

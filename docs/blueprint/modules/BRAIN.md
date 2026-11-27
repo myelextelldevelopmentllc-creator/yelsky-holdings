@@ -33,3 +33,8 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-BRAIN-027 | Supply chain commodity geospatial agents | Planned / unverified |
 | YEL-BRAIN-028 | Forensic accounting banking news agents | Planned / unverified |
 | YEL-BRAIN-029 | Data engineering and research audit agents | Planned / unverified |
+
+## NASA expansion — approved scope; implementation pending
+
+- YEL-BRAIN-003 — Scientific research integration with Brain (expanded scope): Index permitted public text or metadata, cite exact report and date, distinguish research from commercial outcomes; enforce permissions, prompt-injection defenses and document rights.
+See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).

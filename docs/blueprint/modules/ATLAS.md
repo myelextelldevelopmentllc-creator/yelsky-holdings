@@ -67,3 +67,20 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 - YEL-ATLAS-045 — extended scope: Weather-adjusted economic activity with degree days, seasonality, validation and error metrics.
 - YEL-ATLAS-018 — extended scope: Port congestion, trade lane disruption and high-frequency trade proxies; no exact cargo assertion.
 See [Global monitoring plan](../GLOBAL_MONITORING_PLAN.md).
+
+## NASA expansion — approved scope; implementation pending
+
+- YEL-ATLAS-049 — Urban expansion and land-use change monitor (new ID): Compare aligned cloud-masked seasonal imagery and validated land-cover classification; report area, accuracy, date and uncertainty; no parcel-level construction claim without evidence.
+- YEL-ATLAS-050 — Soil moisture intelligence (new ID): Display volumetric units, surface/root-zone distinction, resolution, uncertainty, freeze/thaw and retrieval flags; no field-scale precision.
+- YEL-ATLAS-048 — Global groundwater and water scarcity monitor (expanded scope): Track total water storage anomaly separately from groundwater residual; subtract independently estimated snow/soil/surface components with uncertainty; scarcity needs demand data; no aquifer-level precision.
+- YEL-ATLAS-051 — Vegetation health index (new ID): Show NDVI and EVI plus documented anomaly baseline and optional validated composite; QA, crop mask and seasonal history required; not direct plant health diagnosis.
+- YEL-ATLAS-052 — Atmospheric pollution dashboard (new ID): Show pollutant, column units, quality, North American daytime coverage for TEMPO; surface concentrations only from validated independent data/model.
+- YEL-ATLAS-053 — Regional emissions trends (new ID): Separate measured atmospheric concentrations, reported emissions inventories and modeled flux; validate inversion before labeling an emissions estimate; no facility attribution.
+- YEL-ATLAS-054 — Ocean temperature anomaly monitor (new ID): Compute anomalies against stated climatology, area-weight grid cells, preserve analysis vs observation, latency and coverage; no implied exact fishery output.
+- YEL-ATLAS-048 — Snowpack and water resource monitoring (expanded scope): Separate snow extent, water equivalent and storage; use validated model or independent SWE data where available; mark cloud and coverage gaps.
+- YEL-ATLAS-055 — Space-weather risk dashboard (new ID): Show source event IDs, observed versus modeled event times, uncertainty and updates; no outage claim from event alone; aggregate research only.
+- YEL-ATLAS-055 — Satellite communications disruption research (expanded scope): Compare publicly reported service disruptions with dated space-weather events at aggregate level; distinguish coincidence from causal evidence; no targeting, vulnerabilities or precise operational asset tracking.
+- YEL-ATLAS-056 — Satellite dataset search engine (new ID): Search collections and granules by region, date, variable, version and resolution; expose access constraints, DOI, pagination and empty results; no automatic bulk download.
+- YEL-ATLAS-037 — Historical satellite image comparison (expanded scope): Compare same projection, extent, season and quality flags; display acquisition dates and scale; browse imagery labeled separately from calibrated rasters.
+- YEL-ATLAS-057 — Automated geospatial data processing (new ID): Run bounded reproducible subsetting/reprojection/aggregation jobs on supported collections, version parameters and checksums, enforce byte/time quotas and cancellation; no paid cloud execution by default.
+See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).

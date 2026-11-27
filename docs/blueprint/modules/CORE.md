@@ -37,3 +37,6 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 
 ## v0.3 provider governance
 See [credential registry](../API_CREDENTIAL_REGISTRY.md) and [feature source coverage](../FEATURE_SOURCE_COVERAGE.csv). Existing CORE-009/010/011/017/018/019 cover rights, coverage, refresh, entitlement, quota and fallback; no new duplicate core ID. UI-027 is the operator-facing control center.
+
+## Permanent provider capability audit
+YEL-CORE-009/010/017/018/019 and YEL-UI-027 governed by [Provider capability audit policy](../PROVIDER_CAPABILITY_AUDIT.md). Record all relevant permitted endpoints, gaps, proposed IDs, exclusions, quota and rights; approval before feature expansion or activation. No actual secrets in Git.

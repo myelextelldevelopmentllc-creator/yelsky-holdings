@@ -1,6 +1,6 @@
 # API and source access registry — v0.3
 
-All 154 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 62 source rows have named credential/contact references (54 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
+All 174 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 78 source rows have named credential/contact references (54 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
 
 | Source | Credential reference | Access | Priority | Setup / documentation |
 |---|---|---|---|---|
@@ -176,3 +176,29 @@ Landsat M2M username is an account identifier, not an additional API key. Patent
 | FAO Food Price Index | — | Public download | P1 | [Provider](https://www.fao.org/worldfoodsituation/foodpricesindex/en/) |
 | Cboe VIX historical data | — | Public historical download; real-time licensed separately | P3 | [Provider](https://www.cboe.com/tradable-products/vix/vix-historical-data) |
 Acquire CDS_API_TOKEN and EMBER_API_KEY first if eligible. PJM_API_KEY and GRIDSTATUS_API_KEY are optional/restricted; ELECTRICITY_MAPS_API_TOKEN deferred. Reuse Earthdata and FRED references. All new names are proposed, not actual values or proof of configured secrets.
+
+## NASA access extension
+
+| Source | Credential reference | Access | Priority |
+|---|---|---|---|
+| NASA Black Marble | `EARTHDATA_TOKEN` | Earthdata/LAADS account and token where required | P2 |
+| NASA HLS | `EARTHDATA_TOKEN` | Earthdata login for open COG data | P2 |
+| NASA MODIS vegetation indices | `EARTHDATA_TOKEN` | Earthdata archive access; exact collection required | P2 |
+| NASA SMAP | `EARTHDATA_TOKEN` | Earthdata/NSIDC access as applicable | P2 |
+| NASA GRACE / GRACE-FO | `EARTHDATA_TOKEN` | Earthdata/PO.DAAC as applicable | P2 |
+| NASA TEMPO | `EARTHDATA_TOKEN` | Earthdata collection and application access to validate | P2 |
+| NASA OCO-2 | `EARTHDATA_TOKEN` | Earthdata data access candidate | P2 |
+| NASA OPERA | `EARTHDATA_TOKEN` | NASA archive/Earthdata access per product | P2 |
+| NASA MERRA-2 | `EARTHDATA_TOKEN` | GES DISC/Earthdata access per collection | P2 |
+| NASA GHRSST MUR | `EARTHDATA_TOKEN` | PO.DAAC/Earthdata access per endpoint | P2 |
+| NASA MODIS snow cover | `EARTHDATA_TOKEN` | Earthdata/NSIDC collection access | P2 |
+| NASA DONKI | `DATA_GOV_API_KEY` | NASA Open APIs shared key; check endpoint quota | P2 |
+| NASA TechPort | — | Direct API documents session token obtained per session; gateway alternative listed; verify current supported auth before naming static secret | P2 |
+| NASA TechTransfer | `DATA_GOV_API_KEY` | NASA Open APIs gateway candidate; verify route auth | P2 |
+| NASA NTRS | — | Public API candidate; verify document access and limits | P2 |
+| NASA EONET | — | Public API candidate | P2 |
+| NASA CMR | `EARTHDATA_TOKEN` | Public search where allowed; authenticated access for protected results | P1 |
+| NASA Harmony | `EARTHDATA_TOKEN` | Earthdata bearer token and supported collection | P2 |
+| NASA GIBS | — | Public tile service candidate | P1 |
+| NASA Open APIs | `DATA_GOV_API_KEY` | Existing api.data.gov credential; endpoint-specific | P1 |
+Reuse EARTHDATA_TOKEN, DATA_GOV_API_KEY and existing FIRMS_MAP_KEY; no additional permanent secret names assumed. Earthdata tokens expire after 60 days: https://urs.earthdata.nasa.gov/documentation/for_users/user_token. TechPort direct session token is distinct; verify gateway/direct access before implementing. No account access tested.

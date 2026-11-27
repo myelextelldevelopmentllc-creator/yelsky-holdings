@@ -42,3 +42,6 @@ The 398 feature IDs remain unchanged. Candidate source registry grows to 127 wit
 
 ## Global monitoring expansion — proposed
 Add 7 distinct IDs and 9 existing-ID extensions, plus 27 source/dataset access entries. Total 405 feature IDs, 154 sources, 54 named credential/contact references. See [global monitoring plan](GLOBAL_MONITORING_PLAN.md) for weather, electricity, commodity, trade and risk index scope, source gates and implementation schedule. Keep all prior requirements and statuses unchanged; no source or feature declared implemented by this update.
+
+## NASA expansion and permanent capability audit
+Owner approved 23 proposals; 13 new permanent IDs and 10 extension mappings, 418 total IDs. 20 additional NASA source/dataset entries, 174 total, reusing existing credential references (54 total). See [NASA capability plan](NASA_CAPABILITY_PLAN.md), [proposal map](NASA_PROPOSAL_MAP.csv), [capability inventory](NASA_CAPABILITY_INVENTORY.csv), and [mandatory provider audit policy](PROVIDER_CAPABILITY_AUDIT.md). All prior requirements and statuses preserved; implementation, rights and access verification pending.
