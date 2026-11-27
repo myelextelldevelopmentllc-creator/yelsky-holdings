@@ -69,3 +69,12 @@ See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and 
 - YEL-EQUITY-034 — Real-time exemption alerts (Extend).
 - YEL-EQUITY-034 — Real-time control statement alerts (Extend).
 See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.
+
+## EDINET owner-approved scope
+- YEL-EQUITY-038 — Corporate Cross-Shareholding Intelligence (New).
+- YEL-EQUITY-006 — Large shareholder position changes (Extend).
+- YEL-EQUITY-031 — Extraordinary corporate event reports (Extend).
+- YEL-EQUITY-020 — Auditor opinions and internal control reports (Extend).
+- YEL-EQUITY-030 — Sustainability disclosures (Extend).
+- YEL-EQUITY-017 — Workforce and employee compensation statistics (Extend).
+See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Six requests verified, document containers only; English format, detailed form-code coverage, rights and runtime remain gated.
