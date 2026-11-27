@@ -6,7 +6,7 @@
 "FDIC","https://banks.data.fdic.gov/docs/","Bank health","Access, limits and redistribution unverified"
 "FFIEC","https://cdr.ffiec.gov/public/","Bank reports","Access, limits and redistribution unverified"
 "EMMA","https://emma.msrb.org/","Municipal disclosures","Access, limits and redistribution unverified"
-"OpenFIGI","https://www.openfigi.com/api/documentation","V3 instrument mapping, search, filter, eight enum catalogs and schema; no prices or holdings","Documented free; owner reports key configured; live sample pending; FIGI public domain, MIT open metadata; field-specific and third-party input rights pending"
+"OpenFIGI","https://www.openfigi.com/api/documentation","V3 instrument mapping, search, filter, eight enum catalogs and schema; no prices or holdings","Documented free; authenticated 14-call sample passed 2026-11-26 ET (run 45937742158); wider coverage unverified; FIGI public domain, MIT open metadata; field-specific and third-party input rights pending"
 "GLEIF","https://www.gleif.org/","Legal entities","Access, limits and redistribution unverified"
 "ESMA","https://registers.esma.europa.eu/","EU instruments","Access, limits and redistribution unverified"
 "FCA","https://data.fca.org.uk/","UK disclosures","Access, limits and redistribution unverified"
