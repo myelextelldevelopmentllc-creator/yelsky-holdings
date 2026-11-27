@@ -1,0 +1,94 @@
+name: OpenFIGI capability discovery
+on:
+  push:
+    branches: [docs/openfigi-capability-audit]
+    paths: ['.github/workflows/openfigi-capability-discovery.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/openfigi-capability-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe allowlisted OpenFIGI V3 samples
+        env:
+          OPENFIGI_API_KEY: ${{ secrets.OPENFIGI_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, time
+          import urllib.request as u
+          from urllib.error import HTTPError
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = u.build_opener(NoRedirect())
+          key = os.environ.get('OPENFIGI_API_KEY', '').strip()
+          if not key:
+              print('OpenFIGI: credential unconfigured')
+              raise SystemExit(1)
+          enums = ('idType','exchCode','micCode','currency','marketSecDes','securityType','securityType2','stateCode')
+          allowed = {'/schema','/v3/mapping','/v3/search','/v3/filter'} | {'/v3/mapping/values/'+v for v in enums}
+          calls = 0
+          def req(path, payload=None):
+              global calls
+              if path not in allowed or calls >= 14:
+                  raise ValueError('request budget or endpoint')
+              if calls:
+                  time.sleep(3.2)
+              calls += 1
+              headers = {'Accept':'application/json','User-Agent':'YelskyResearch/1.0'}
+              if path != '/schema':
+                  headers['X-OPENFIGI-APIKEY'] = key
+              data = None
+              if payload is not None:
+                  data = json.dumps(payload).encode('utf-8')
+                  headers['Content-Type'] = 'application/json'
+              request = u.Request('https://api.openfigi.com'+path,data=data,headers=headers)
+              try:
+                  with opener.open(request,timeout=15) as response:
+                      raw = response.read(2097153)
+                      limit = response.headers.get('ratelimit-limit','')
+                  if len(raw)>2097152:
+                      raise ValueError('response size')
+                  print(path+': HTTP 200; rate limit '+(limit if re.fullmatch(r'[0-9]{1,6}',limit) else 'not reported'))
+                  return json.loads(raw), limit
+              except HTTPError as e:
+                  print(path+': HTTP '+str(e.code)+'; stopping')
+                  raise SystemExit(1)
+          def check(ok, label):
+              if not ok:
+                  print(label+': validation failed')
+                  raise SystemExit(1)
+              print(label+': passed')
+          def valid_rows(data):
+              return isinstance(data,list) and bool(data) and all(isinstance(x,dict) and isinstance(x.get('figi'),str) and re.fullmatch(r'[A-Z0-9]{12}',x['figi']) for x in data)
+          def main():
+              schema,_ = req('/schema')
+              check(isinstance(schema,dict) and isinstance(schema.get('paths'),dict) and all(any(p.endswith(suffix) for p in schema['paths']) for suffix in ('/mapping','/search','/filter')), 'schema shape')
+              fixture = [{'idType':'ID_BB_GLOBAL','idValue':'BBG000BLNNH6'},{'idType':'TICKER','idValue':'IBM','exchCode':'US','includeUnlistedEquities':True}]
+              m,limit = req('/v3/mapping',fixture)
+              check(isinstance(m,list) and len(m)==2 and all(isinstance(x,dict) and valid_rows(x.get('data')) for x in m) and any(x['figi']=='BBG000BLNNH6' for x in m[0]['data']), 'mapping ordered known fixture')
+              check(limit=='250','authenticated mapping quota header')
+              for name in enums:
+                  obj,_ = req('/v3/mapping/values/'+name)
+                  check(isinstance(obj,dict) and isinstance(obj.get('values'),list) and bool(obj['values']) and all(isinstance(v,str) for v in obj['values']), 'enum '+name)
+              for path,payload in [('/v3/search',{'query':'IBM','exchCode':'US'}),('/v3/filter',{'exchCode':'US','marketSecDes':'Equity','securityType':'Common Stock'})]:
+                  obj,limit=req(path,payload)
+                  check(isinstance(obj,dict) and valid_rows(obj.get('data')),path+' first page')
+                  check(limit=='20',path+' authenticated quota header')
+                  if path.endswith('/filter'):
+                      check(isinstance(obj.get('total'),int) and obj['total']>=len(obj['data']), 'filter total')
+                  cursor=obj.get('next')
+                  check(isinstance(cursor,str) and bool(cursor),path+' cursor')
+                  second,_=req(path,{**payload,'start':cursor})
+                  check(isinstance(second,dict) and valid_rows(second.get('data')) and second.get('next')!=cursor,path+' second page')
+              print('OpenFIGI bounded audit: passed; calls='+str(calls)+'; sample coverage only')
+          try:
+              main()
+          except SystemExit:
+              raise
+          except Exception as e:
+              print('OpenFIGI: '+type(e).__name__+'; stopping')
+              raise SystemExit(1)
+          PY
