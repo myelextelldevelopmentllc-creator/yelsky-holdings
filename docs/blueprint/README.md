@@ -18,3 +18,5 @@ Start with [Master Blueprint](MASTER_BLUEPRINT.md), [feature registry](FEATURE_R
 [Additional NASA plan](NASA_CAPABILITY_EXTENSIONS.md) · [Eight-proposal mapping](NASA_ADDITIONAL_PROPOSAL_MAP.csv). Owner-approved requirements; implementation pending.
 
 [NASA verified access evidence](NASA_VERIFIED_ACCESS.csv) — sample tests completed; broader entitlements pending.
+
+[EIA approved capabilities and bulk ingestion](EIA_APPROVED_CAPABILITIES.md) · [EIA proposal mapping](EIA_APPROVED_PROPOSAL_MAP.csv).

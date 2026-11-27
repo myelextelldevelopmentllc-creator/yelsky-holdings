@@ -53,3 +53,7 @@ See [Global monitoring plan](../GLOBAL_MONITORING_PLAN.md).
 
 - YEL-EXPOSURE-030 — Climate-related corporate exposure analysis (expanded scope): Link dated aggregate hazards to disclosed regional footprint; compare scenarios and uncertainty; distinguish presence from financial loss and do not fabricate sites.
 See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).
+
+## EIA approved scope
+- EXPOSURE-030: publisher-defined energy scenario comparison laboratory, separate forecasts, scenarios and actuals.
+See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent IDs, acceptance criteria, licensing and bulk ingestion gates.

@@ -66,3 +66,7 @@ See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).
 - YEL-INTEL-037: linked space industry dashboard, evidence-backed issuer associations, project milestones, patents and contracts.
 
 See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acceptance criteria and licensing gates.
+
+## EIA approved scope
+- INTEL-028: aggregate coal and biomass industry research; historical aggregate nuclear generation and outage trends.
+See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent IDs, acceptance criteria, licensing and bulk ingestion gates.

@@ -48,3 +48,6 @@ Owner approved 23 proposals; 13 new permanent IDs and 10 extension mappings, 418
 
 ## Additional NASA approvals
 Eight approved capabilities mapped to three new IDs and five existing-ID extensions; 421 permanent IDs, 178 source entries and 54 credential/contact references. See [NASA capability extensions](NASA_CAPABILITY_EXTENSIONS.md) and [proposal map](NASA_ADDITIONAL_PROPOSAL_MAP.csv). All prior requirements and statuses preserved; endpoint rights and implementation pending.
+
+## EIA approved capabilities
+All 12 owner-approved proposals mapped to three new IDs and nine existing-ID extension mappings; 424 permanent features, 184 source entries, 54 credential/contact references. See [EIA approved capabilities](EIA_APPROVED_CAPABILITIES.md) and [proposal map](EIA_APPROVED_PROPOSAL_MAP.csv). Bulk/API ingestion and rights/acceptance gates documented; no implementation claims.

@@ -92,3 +92,7 @@ See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).
 - YEL-ATLAS-044: regional FRP (MW) and sensor-specific confidence analytics, no inferred burned area or damage.
 
 See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acceptance criteria and licensing gates.
+
+## EIA approved scope
+- ATLAS-047: renewable capacity, deployment, generation and compatible capacity factors.
+See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent IDs, acceptance criteria, licensing and bulk ingestion gates.

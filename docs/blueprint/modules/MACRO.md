@@ -77,3 +77,14 @@ See [Global monitoring plan](../GLOBAL_MONITORING_PLAN.md).
 - YEL-MACRO-050 — Satellite-derived regional economic activity index (new ID): Aggregate QA-filtered monthly radiance over stable regions, normalize seasonal and coverage effects, compare out-of-sample with GDP or independent activity data; do not call radiance GDP.
 - YEL-MACRO-045 — Regional industrial activity proxy (expanded scope): Validate against independent industrial output and demand series; account for seasonality and lighting/pollution changes; no plant-specific output inference.
 See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).
+
+## EIA approved scope
+- MACRO-033: matched-unit energy spreads and illustrative refining margins.
+- MACRO-034: seasonal inventory deviations with historical vintages.
+- MACRO-051: household energy affordability, matched aggregate survey and income definitions.
+- MACRO-052: forecast revisions and accuracy, horizon/edition and actual vintage.
+- MACRO-053: energy intensity and efficiency comparisons with consistent denominators.
+- MACRO-043: petroleum import composition and concentration.
+- MACRO-035: EIA release/revision calendar.
+- MACRO-045: out-of-sample energy demand nowcast validation.
+See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent IDs, acceptance criteria, licensing and bulk ingestion gates.
