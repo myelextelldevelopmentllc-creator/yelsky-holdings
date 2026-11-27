@@ -1,0 +1,101 @@
+name: EDINET capability discovery
+on:
+  push:
+    branches: [docs/edinet-capability-audit]
+    paths: ['.github/workflows/edinet-capability-discovery.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: edinet-capability-discovery
+  cancel-in-progress: false
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/edinet-capability-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe bounded EDINET V2 operations
+        env:
+          EDINET_API_KEY: ${{ secrets.EDINET_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, time, re, io, zipfile
+          import urllib.request as u
+          from urllib.parse import urlencode
+          from urllib.error import HTTPError
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener=u.build_opener(NoRedirect())
+          key=os.getenv('EDINET_API_KEY','').strip()
+          if not key:
+              print('EDINET: unconfigured')
+              raise SystemExit(1)
+          date='2026-11-25'
+          calls=0
+          def fetch(label,path,params,cap):
+              global calls
+              if calls>=7: raise ValueError('call budget')
+              if calls: time.sleep(3)
+              calls+=1
+              query=urlencode(dict(params, **{'Subscription-Key':key}))
+              req=u.Request('https://api.edinet-fsa.go.jp/api/v2/'+path+'?'+query,
+                            headers={'User-Agent':'YelskyResearch/1.0','Accept':'*/*'})
+              try:
+                  with opener.open(req,timeout=25) as res:
+                      raw=res.read(cap+1)
+                      if len(raw)>cap:
+                          print(label+': HTTP 200; response exceeds cap; sample content unverified')
+                          return None
+                  print(label+': HTTP 200')
+                  return raw
+              except HTTPError as e:
+                  print(label+': HTTP '+str(e.code)+'; stopping')
+                  raise SystemExit(1)
+          def listing(mode):
+              raw=fetch('list type '+str(mode),'documents.json',{'date':date,'type':mode},4194304)
+              if raw is None: raise ValueError('listing cap')
+              obj=json.loads(raw)
+              meta=obj.get('metadata')
+              if not isinstance(meta,dict) or str(meta.get('status'))!='200':
+                  raise ValueError('application status')
+              if meta.get('parameter',{}).get('date')!=date: raise ValueError('date mismatch')
+              count=meta.get('resultset',{}).get('count')
+              if type(count) is not int or count<0: raise ValueError('count')
+              if mode==2 and (not isinstance(obj.get('results'),list) or len(obj['results'])!=count):
+                  raise ValueError('results mismatch')
+              print('list type '+str(mode)+': sample validated; count='+str(count))
+              return obj
+          try:
+              listing(1)
+              obj=listing(2)
+              # Only public corporate annual/semiannual/legacy quarterly reports,
+              # not personal large-holder records or nonpublic/withdrawn documents.
+              candidates=[x for x in obj['results'] if isinstance(x,dict)
+                  and str(x.get('docTypeCode')) in ('120','140','160')
+                  and str(x.get('legalStatus')) in ('1','2')
+                  and str(x.get('withdrawalStatus'))=='0'
+                  and str(x.get('disclosureStatus'))=='0'
+                  and isinstance(x.get('docID'),str)
+                  and re.fullmatch(r'S[A-Z0-9]{7}',x['docID'])]
+              for mode,flag in [(1,'xbrlFlag'),(2,'pdfFlag'),(3,'attachDocFlag'),(4,'englishDocFlag'),(5,'csvFlag')]:
+                  row=next((x for x in candidates if str(x.get(flag))=='1'),None)
+                  label='document type '+str(mode)
+                  if row is None:
+                      print(label+': no eligible flagged fixture; untested')
+                      continue
+                  raw=fetch(label,'documents/'+row['docID'],{'type':mode},16777216)
+                  if raw is None: continue
+                  if mode==2:
+                      if not raw.startswith(b'%PDF-'): raise ValueError('PDF signature')
+                  else:
+                      with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                          if not z.infolist(): raise ValueError('empty ZIP')
+                      # No decompression, extraction, persistence or content logging.
+                  print(label+': container validated; contents not parsed')
+              print('EDINET bounded audit completed; calls='+str(calls)+'; inspect individual outcomes')
+          except SystemExit: raise
+          except Exception as e:
+              print('EDINET: '+type(e).__name__+'; stopping without retry')
+              raise SystemExit(1)
+          PY
