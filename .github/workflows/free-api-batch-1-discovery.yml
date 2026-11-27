@@ -1,0 +1,44 @@
+name: Free API batch 1 credential discovery
+on:
+  push:
+    branches: [docs/free-api-batch-1-audit]
+    paths: ['.github/workflows/free-api-batch-1-discovery.yml', 'scripts/audits/free_api_batch_1.py']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: free-api-batch-1-discovery
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/free-api-batch-1-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        include:
+          - provider: USITC
+            secret: USITC_API_KEY
+          - provider: BLS
+            secret: BLS_API_KEY
+          - provider: Census
+            secret: CENSUS_API_KEY
+          - provider: WTO
+            secret: WTO_API_KEY
+          - provider: USDA
+            secret: USDA_NASS_API_KEY
+          - provider: NOAA
+            secret: NOAA_CDO_TOKEN
+          - provider: OpenAlex
+            secret: OPENALEX_API_KEY
+    name: Verify ${{ matrix.provider }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Bounded read-only free access
+        env:
+          PROVIDER: ${{ matrix.provider }}
+          API_CREDENTIAL: ${{ secrets[matrix.secret] }}
+        run: python3 scripts/audits/free_api_batch_1.py
