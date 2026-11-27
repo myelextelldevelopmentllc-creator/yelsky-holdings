@@ -137,3 +137,40 @@ See [approved map](../FINRA_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. 
 - YEL-MACRO-047 — Monthly Bulletin of Statistics Integration (Extend).
 - YEL-MACRO-012 — Detailed Tariff-Line Explorer (Extend).
 See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Five HTTP 200; four nonempty samples, annual services empty. Country-level evidence only; free access with attribution, no raw external redistribution, no paid fallback or upgrade; runtime quota enforcement and remaining data/rights pending.
+
+## Free API batch 1 owner-approved scope
+- YEL-MACRO-024 — US Tariff Intelligence Dashboard (USITC DataWeb, Extend).
+- YEL-MACRO-024 — Free Trade Agreement Utilization Analysis (USITC DataWeb, Extend).
+- YEL-MACRO-024 — Effective Duty Rate Analysis (USITC DataWeb, Extend).
+- YEL-MACRO-012 — Imports for Consumption versus General Imports (USITC DataWeb, Extend).
+- YEL-MACRO-012 — Domestic Exports and Reexports Analysis (USITC DataWeb, Extend).
+- YEL-MACRO-024 — Special Import Program Monitor (USITC DataWeb, Extend).
+- YEL-MACRO-005 — Detailed Inflation Components Dashboard (BLS, Extend).
+- YEL-MACRO-005 — Producer Price and Industry Cost Intelligence (BLS, Extend).
+- YEL-MACRO-066 — Job Openings and Labor Turnover Monitor (BLS, New).
+- YEL-MACRO-046 — Employment Cost Index Analysis (BLS, Extend).
+- YEL-MACRO-046 — Occupational Wage Intelligence (BLS, Extend).
+- YEL-MACRO-016 — Labor Productivity and Unit Labor Cost Monitor (BLS, Extend).
+- YEL-MACRO-005 — Import and Export Price Index Analysis (BLS, Extend).
+- YEL-MACRO-055 — Consumer Expenditure Intelligence (BLS, Extend).
+- YEL-MACRO-061 — Business Employment Dynamics (BLS, Extend).
+- YEL-MACRO-067 — Regional Economic Intelligence Dashboard (Census, New).
+- YEL-MACRO-015 — Population and Migration Intelligence (Census, Extend).
+- YEL-MACRO-055 — Regional Household Income Analysis (Census, Extend).
+- YEL-MACRO-029 — Housing and Construction Market Intelligence (Census, Extend).
+- YEL-MACRO-067 — County and ZIP Code Business Activity (Census, Extend).
+- YEL-MACRO-061 — Business Formation and Survival Analysis (Census, Extend).
+- YEL-MACRO-058 — Economic Census Industry Benchmarks (Census, Extend).
+- YEL-MACRO-006 — Quarterly Workforce Indicators (Census, Extend).
+- YEL-MACRO-068 — Postsecondary Employment Outcomes (Census, New).
+- YEL-MACRO-047 — Retail and Wholesale Economic Indicators (Census, Extend).
+- YEL-MACRO-045 — Manufacturing Activity Intelligence (Census, Extend).
+- YEL-MACRO-067 — Demographic Market Opportunity Screener (Census, Extend).
+- YEL-MACRO-024 — Global Tariff and Market Access Monitor (WTO, Extend).
+- YEL-MACRO-069 — Trade Facilitation Intelligence (WTO, New).
+- YEL-MACRO-069 — Customs Single Window Monitor (WTO, Extend).
+- YEL-MACRO-024 — Preferential and Bound Tariff Comparison (WTO, Extend).
+- YEL-MACRO-063 — International Services Trade Indicators (WTO, Extend).
+- YEL-MACRO-070 — Agricultural Land Value Intelligence (USDA, New).
+- YEL-MACRO-046 — Agricultural Labor and Wage Analysis (USDA, Extend).
+See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_1_CAPABILITY_AUDIT.md) for source-specific rights and test limits. Six providers passed bounded verification; USDA missing, deferred until last. No paid access, production activation or quota enforcement claim.
