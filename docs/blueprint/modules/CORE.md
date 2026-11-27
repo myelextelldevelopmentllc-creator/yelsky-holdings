@@ -73,3 +73,10 @@ See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and 
 - YEL-CORE-002 — Bulk company database (Extend).
 - YEL-CORE-007 — Bulk XBRL accounts (Extend).
 See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.
+
+## EDINET owner-approved scope
+- YEL-CORE-007 — International Accounting Taxonomy Monitor (Extend).
+- YEL-CORE-002 — Japanese issuer and fund discovery (Extend).
+- YEL-CORE-005 — EDINET identifier reconciliation (Extend).
+- YEL-CORE-007 — Japanese GAAP and IFRS normalization (Extend).
+See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Six requests verified, document containers only; English format, detailed form-code coverage, rights and runtime remain gated.

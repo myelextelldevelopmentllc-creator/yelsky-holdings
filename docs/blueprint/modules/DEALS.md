@@ -46,3 +46,9 @@ See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and 
 - YEL-DEALS-022 — Private company credit risk (Extend).
 - YEL-DEALS-030 — Real-time charge alerts (Extend).
 See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.
+
+## EDINET owner-approved scope
+- YEL-DEALS-031 — Tender Offer Intelligence (New).
+- YEL-DEALS-010 — Securities offerings and capital raising (Extend).
+- YEL-DEALS-011 — Share repurchase disclosures (Extend).
+See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Six requests verified, document containers only; English format, detailed form-code coverage, rights and runtime remain gated.
