@@ -252,3 +252,6 @@ See [NASA plan](NASA_CAPABILITY_PLAN.md) for product-specific limitations.
 | BEA research and innovation | https://www.bea.gov/data/special-topics | Research and development; innovation and experimental accounts; distinguish IP investment; Public candidate; exact editions verify; exact files, rights and runtime verification pending |
 | BEA releases and discontinuation notices | https://www.bea.gov/data/discontinued-or-delayed-statistics | Release changes, delayed/discontinued series; annual revisions; calendar https://www.bea.gov/news/schedule; Public lifecycle notices; calendar https://www.bea.gov/news/schedule; annual update https://www.bea.gov/AnnualUpdate; exact files, rights and runtime verification pending |
 | Federal Reserve Z.1 integrated macroeconomic accounts | https://www.federalreserve.gov/releases/z1/ | Joint BEA/Federal Reserve integrated sector accounts, current tables and archive; Public current tables; numbering changed June 11 2026; exact files, rights and runtime verification pending |
+
+## OpenFIGI owner-approved scope
+Existing OpenFIGI row reused for V3 mapping/search/filter, eight catalogs and schema. Free documented; FIGI public domain, MIT open metadata; third-party input and field-specific rights gate remains. [Inventory](OPENFIGI_CAPABILITY_INVENTORY.csv).

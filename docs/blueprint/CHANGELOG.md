@@ -52,3 +52,6 @@
 - Added existing Nasdaq Trader and FMP sources.
 - Static reconciliation, migration plan and proposed ADR; no application code changed.
 - Original screenshots and binary PDF/XLSX excluded from Git; retained in original package.
+
+## OpenFIGI owner-approved scope
+22 owner-approved capabilities: 4 new permanent IDs, 18 extensions; 436 features, 205 source records, 54 credential/contact references. [Approved specification](OPENFIGI_APPROVED_CAPABILITIES.md) and [approved map](OPENFIGI_APPROVED_PROPOSAL_MAP.csv). Existing source/key reused; no paid access or production activation. PR #43 merged; older PR #42 overlaps and should not be merged separately. Live audit result unavailable.

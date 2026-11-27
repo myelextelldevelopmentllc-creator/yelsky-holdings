@@ -64,3 +64,7 @@ See [expansion specification](../V02_EXPANSION.md).
 | ID | Expanded scope | Disposition |
 |---|---|---|
 | YEL-TERMINAL-050 | Funding market stress alerts | Existing ID — expanded scope, status unchanged |
+
+## OpenFIGI owner-approved scope
+- YEL-TERMINAL-053 — Derivatives Contract Explorer (New): Discover supported options/futures with validated strike, expiry and other filters; cursor and caps; no quotes, Greeks or open interest.
+See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.

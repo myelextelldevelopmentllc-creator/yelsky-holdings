@@ -53,3 +53,15 @@ See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent I
 ## BEA approved specifications
 - YEL-MACRO-036 — Economic release revisions and vintage comparison (Extend existing): Record first release/revisions and real availability time; archive snapshots; no reconstructed point-in-time claim from current API. No lookahead; actual release time separate from retrieval.
 See [BEA approved capabilities](../BEA_APPROVED_CAPABILITIES.md); no runtime or entitlement claims.
+
+## OpenFIGI owner-approved scope
+- YEL-CORE-020 — Bulk Security Reconciliation (New): CSV/XLSX preview; explicit consent for external identifier submission; preserve row order and all candidates; report outcomes and cap results; no forced merges.
+- YEL-CORE-013 — Ticker change continuity (Extend): Compare dated snapshots by FIGI; independently corroborate effective dates; new corporate actions may create new FIGIs.
+- YEL-CORE-004 — Historical instrument discovery (Extend): Explicit includeUnlistedEquities; distinguish unlisted from independently verified delisted; retrieval date is not historical effective date.
+- YEL-CORE-002 — International security classification (Extend): Version eight enums; supported venue/type/currency filters; retain unknowns; no fabricated MIC/exchange crosswalk.
+- YEL-CORE-002 — Preferred stocks and warrants (Extend): Validate taxonomy and samples of each type; distinct classes; issuer links only with independent evidence.
+- YEL-CORE-005 — Currency and cryptocurrency identifiers (Extend): Measure coverage; distinguish pairs and tokens; no contract-address crosswalk or prices inferred.
+- YEL-CORE-005 — OTC derivative identification (Extend): Probe supported types; do not assume UPI coverage or OTC terms; unsupported state explicit.
+- YEL-CORE-010 — Global coverage monitor (Extend): Report dated sample counts, caps and gaps by venue/type; no complete-world-universe claim.
+- YEL-CORE-012 — Metadata change detection (Extend): Compare versioned observations and enum/schema hashes; no retroactive dates; retain raw only where rights allow.
+See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.

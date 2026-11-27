@@ -43,3 +43,7 @@ See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).
 - YEL-BRAIN-030: new scientific multimedia library; metadata/link-first; asset-specific rights and permission gates before storage and AI indexing.
 
 See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acceptance criteria and licensing gates.
+
+## OpenFIGI owner-approved scope
+- YEL-BRAIN-021 — AI instrument identity resolution (Extend): Deterministic evidence and human approval; AI read-only; no restricted identifiers to external models; reversible decisions.
+See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.
