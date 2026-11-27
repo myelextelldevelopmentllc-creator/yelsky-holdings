@@ -88,3 +88,17 @@ See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance 
 - YEL-TERMINAL-005 — Business segment profitability analysis (Extend).
 - YEL-TERMINAL-008 — Corporate risk factor extraction (Extend).
 See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Six requests verified, document containers only; English format, detailed form-code coverage, rights and runtime remain gated.
+
+## Open DART owner-approved scope
+- YEL-TERMINAL-026 — Debt Maturity Intelligence (Extend).
+- YEL-TERMINAL-027 — Equity Dilution Simulator (Extend).
+- YEL-TERMINAL-009 — Executive Compensation Governance (Extend).
+- YEL-TERMINAL-014 — Batch financial statements (Extend).
+- YEL-TERMINAL-022 — Financial ratio comparison (Extend).
+- YEL-TERMINAL-014 — Consolidated and standalone financials (Extend).
+- YEL-TERMINAL-048 — Dividend history (Extend).
+- YEL-TERMINAL-009 — Executive compensation schema history (Extend).
+- YEL-TERMINAL-009 — Unregistered executive compensation (Extend).
+- YEL-TERMINAL-026 — Commercial paper and short-term bonds (Extend).
+- YEL-TERMINAL-054 — Fund and securitization disclosures (Extend).
+See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Eight sample requests passed; full endpoint, bulk, data rights and runtime remain gated.
