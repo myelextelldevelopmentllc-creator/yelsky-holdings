@@ -148,3 +148,35 @@ See [source access gates](V02_SOURCE_GATES.md). Entries include datasets from al
 |---|---|---|
 | USGS Landsat / M2M | https://www.usgs.gov/landsat-missions/landsat-data-access | Landsat surface reflectance, temperature and change observations |
 | PatentsView / USPTO ODP | https://www.uspto.gov/subscription-center/2026/patentsview-migrating-uspto-open-data-portal-march-20 | Disambiguated US patent, assignee, inventor and citation datasets |
+
+## Global monitoring expansion — proposed
+
+| Source | URL | Coverage |
+|---|---|---|
+| NOAA NWS API | https://www.weather.gov/documentation/services-web-api | US forecasts, observations and severe weather alerts |
+| ECMWF Open Data | https://www.ecmwf.int/en/forecasts/datasets/open-data | Global numerical weather forecast subset, wind, precipitation, temperature |
+| Copernicus Climate Data Store (ERA5) | https://cds.climate.copernicus.eu/en/how-to-api | Historical weather reanalysis, temperature, precipitation, winds, anomalies |
+| NASA POWER | https://power.larc.nasa.gov/docs/services/api/ | Solar irradiation and meteorological histories for energy/agriculture |
+| NASA GPM IMERG | https://gpm.nasa.gov/data/imerg | Satellite precipitation estimates |
+| Copernicus GloFAS | https://global-flood.emergency.copernicus.eu/general-information/about-glofas/ | Global flood forecasting and monitoring |
+| US Drought Monitor / NIDIS | https://www.drought.gov/data-download | US drought severity, crop and regional water stress |
+| NOAA CPC ENSO | https://www.cpc.ncep.noaa.gov/products/analysis_monitoring/enso_advisory/ensodisc.shtml | El Nino/La Nina indicators and climate outlook |
+| Ember electricity data | https://ember-energy.org/data/api/ | Global monthly/yearly power demand, fuel mix and emissions intensity |
+| IEA Monthly Electricity Statistics | https://www.iea.org/data-and-statistics/data-product/monthly-electricity-statistics | Monthly generation, demand, trade and electricity statistics |
+| Global Energy Monitor | https://globalenergymonitor.org/download-data | Power plant, oil/gas, coal and energy infrastructure inventories |
+| Elexon Insights | https://developer.data.elexon.co.uk/ | Great Britain power demand, prices and generation |
+| IESO Ontario | https://www.ieso.ca/power-data/data-directory | Ontario power demand, supply and market reports |
+| AEMO NEMWeb | https://www.aemo.com.au/energy-systems/electricity/national-electricity-market-nem/data-nem | Australian NEM prices, demand and generation |
+| PJM Data Miner | https://www.pjm.com/markets-and-operations/etools/data-miner-2/ | US regional grid load, prices, generation and reserves |
+| Grid Status hosted API | https://www.gridstatus.io/products/api | Normalized electricity market and grid data |
+| Electricity Maps | https://app.electricitymaps.com/api | Electricity carbon intensity, power mix and flows |
+| NY Fed Global Supply Chain Pressure Index | https://www.newyorkfed.org/research/policy/gscpi | Monthly aggregate global supply chain pressure |
+| Kiel Trade Indicator | https://www.kielinstitut.de/research/topics/international-trade/kiel-trade-indicator/ | Trade nowcasts based on shipping observations |
+| OECD Composite Leading Indicators | https://www.oecd.org/en/data/datasets/oecd-composite-leading-indicators-clis.html | Business-cycle turning point signals |
+| Dallas Fed Weekly Economic Index | https://www.dallasfed.org/research/wei | US weekly activity composite |
+| Chicago Fed NFCI / ANFCI | https://www.chicagofed.org/research/data/nfci/current-data | US weekly financial conditions |
+| Global EPU / WUI | https://www.policyuncertainty.com/global_monthly.html | Economic policy and world uncertainty indices |
+| Geopolitical Risk Index | https://policyuncertainty.com/gpr.html | Global geopolitical risk news-based index |
+| World Bank Pink Sheet | https://www.worldbank.org/en/research/commodity-markets | Monthly global commodity reference prices |
+| FAO Food Price Index | https://www.fao.org/worldfoodsituation/foodpricesindex/en/ | Global food price basket and subindices |
+| Cboe VIX historical data | https://www.cboe.com/tradable-products/vix/vix-historical-data | US equity implied-volatility index historical values |

@@ -1,5 +1,9 @@
 # Changelog
 
+## Global monitoring expansion (proposed)
+- Added 7 permanent IDs, 9 scope extensions and 27 source/dataset entries. Preserved all prior feature, source and credential rows byte-for-byte.
+- Expanded acquisition priorities, source rights, weather/energy/index plan and feature-source coverage. No actual secret values, subscriptions, endpoint calls or runtime changes.
+
 ## Terminal 2.0 foundation — PR A (proposed)
 - Added legacy static contract and browser navigation/history/persistence regression checks. Existing application files, feature IDs and storage formats unchanged.
 - Added USGS Landsat/M2M and PatentsView/USPTO ODP candidate source and credential mappings (127 entries, 49 distinct references; includes contact and username identifiers).

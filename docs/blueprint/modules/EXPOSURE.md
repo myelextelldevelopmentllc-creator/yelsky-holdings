@@ -43,3 +43,8 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 | YEL-EXPOSURE-011 | Indirect commodity exposure | Existing ID — expanded scope, status unchanged |
 | YEL-EXPOSURE-029 | Critical mineral dependency | New — planned / unverified |
 | YEL-EXPOSURE-009 | Corporate regional exposure analysis | Existing ID — expanded scope, status unchanged |
+
+## Global monitoring expansion — proposed
+
+- YEL-EXPOSURE-030 — Weather and energy sensitivity scenarios: Join dated regional aggregates with disclosed company footprint and input dependencies; scenario assumptions editable; no inferred asset losses or unsupported causal claims.
+See [Global monitoring plan](../GLOBAL_MONITORING_PLAN.md).

@@ -1,6 +1,6 @@
 # API and source access registry — v0.3
 
-All 127 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 53 source rows have named credential/contact references (49 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
+All 154 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 62 source rows have named credential/contact references (54 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
 
 | Source | Credential reference | Access | Priority | Setup / documentation |
 |---|---|---|---|---|
@@ -143,3 +143,36 @@ Existing workflow references CLOUDFLARE_API_TOKEN and GH_TOKEN. Keep deployment 
 | USGS Landsat / M2M | `USGS_M2M_USERNAME`, `USGS_M2M_APPLICATION_TOKEN` | Registered account and application token; username is identifier not key | P2 | [Official portal](https://ers.cr.usgs.gov/register) |
 | PatentsView / USPTO ODP | `USPTO_ODP_API_KEY` | Existing proposed ODP credential; endpoint-dependent | P2 | [Official portal](https://data.uspto.gov/) |
 Landsat M2M username is an account identifier, not an additional API key. PatentsView uses the existing proposed ODP reference; live endpoint verification pending. No credentials obtained.
+
+## Global monitoring credential additions
+
+| Source | Credential reference | Access | Priority | Documentation |
+|---|---|---|---|---|
+| NOAA NWS API | — | Keyless contact User-Agent currently; future key may be required | P1 | [Provider](https://www.weather.gov/documentation/services-web-api) |
+| ECMWF Open Data | — | Open download; no key for public subset | P1 | [Provider](https://www.ecmwf.int/en/forecasts/datasets/open-data) |
+| Copernicus Climate Data Store (ERA5) | `CDS_API_TOKEN` | Personal access token; separate from Sentinel Hub OAuth | P1 | [Provider](https://cds.climate.copernicus.eu/en/how-to-api) |
+| NASA POWER | — | Public REST API candidate | P1 | [Provider](https://power.larc.nasa.gov/docs/services/api/) |
+| NASA GPM IMERG | `EARTHDATA_TOKEN` | Reuse Earthdata account/token where required | P2 | [Provider](https://gpm.nasa.gov/data/imerg) |
+| Copernicus GloFAS | `CDS_API_TOKEN` | CDS/CEMS data access; endpoint dependent | P2 | [Provider](https://global-flood.emergency.copernicus.eu/general-information/about-glofas/) |
+| US Drought Monitor / NIDIS | — | Public GIS and statistical downloads | P1 | [Provider](https://www.drought.gov/data-download) |
+| NOAA CPC ENSO | — | Public reports/data | P1 | [Provider](https://www.cpc.ncep.noaa.gov/products/analysis_monitoring/enso_advisory/ensodisc.shtml) |
+| Ember electricity data | `EMBER_API_KEY` | Registered API key | P1 | [Provider](https://ember-energy.org/data/api/) |
+| IEA Monthly Electricity Statistics | — | Free dataset download | P1 | [Provider](https://www.iea.org/data-and-statistics/data-product/monthly-electricity-statistics) |
+| Global Energy Monitor | — | Public download; dataset/form dependent | P1 | [Provider](https://globalenergymonitor.org/download-data) |
+| Elexon Insights | — | Public API, no key | P1 | [Provider](https://developer.data.elexon.co.uk/) |
+| IESO Ontario | — | Public reports/downloads | P2 | [Provider](https://www.ieso.ca/power-data/data-directory) |
+| AEMO NEMWeb | — | Public market data files; authentication dataset-dependent | P2 | [Provider](https://www.aemo.com.au/energy-systems/electricity/national-electricity-market-nem/data-nem) |
+| PJM Data Miner | `PJM_API_KEY` | Registered API key; approval required | P3 | [Provider](https://www.pjm.com/markets-and-operations/etools/data-miner-2/) |
+| Grid Status hosted API | `GRIDSTATUS_API_KEY` | Free account/limited tier candidate | P3 | [Provider](https://www.gridstatus.io/products/api) |
+| Electricity Maps | `ELECTRICITY_MAPS_API_TOKEN` | Conditional research access; commercial paid | Deferred | [Provider](https://app.electricitymaps.com/api) |
+| NY Fed Global Supply Chain Pressure Index | — | Public index download | P1 | [Provider](https://www.newyorkfed.org/research/policy/gscpi) |
+| Kiel Trade Indicator | — | Public CSV download | P1 | [Provider](https://www.kielinstitut.de/research/topics/international-trade/kiel-trade-indicator/) |
+| OECD Composite Leading Indicators | — | Existing OECD SDMX access | P1 | [Provider](https://www.oecd.org/en/data/datasets/oecd-composite-leading-indicators-clis.html) |
+| Dallas Fed Weekly Economic Index | `FRED_API_KEY` | Public download or existing FRED key | P1 | [Provider](https://www.dallasfed.org/research/wei) |
+| Chicago Fed NFCI / ANFCI | `FRED_API_KEY` | Public download or existing FRED key | P1 | [Provider](https://www.chicagofed.org/research/data/nfci/current-data) |
+| Global EPU / WUI | — | Public research downloads; WUI https://www.policyuncertainty.com/wui_quarterly.html | P1 | [Provider](https://www.policyuncertainty.com/global_monthly.html) |
+| Geopolitical Risk Index | — | Public research download | P1 | [Provider](https://policyuncertainty.com/gpr.html) |
+| World Bank Pink Sheet | — | Public dataset; existing World Bank source | P1 | [Provider](https://www.worldbank.org/en/research/commodity-markets) |
+| FAO Food Price Index | — | Public download | P1 | [Provider](https://www.fao.org/worldfoodsituation/foodpricesindex/en/) |
+| Cboe VIX historical data | — | Public historical download; real-time licensed separately | P3 | [Provider](https://www.cboe.com/tradable-products/vix/vix-historical-data) |
+Acquire CDS_API_TOKEN and EMBER_API_KEY first if eligible. PJM_API_KEY and GRIDSTATUS_API_KEY are optional/restricted; ELECTRICITY_MAPS_API_TOKEN deferred. Reuse Earthdata and FRED references. All new names are proposed, not actual values or proof of configured secrets.

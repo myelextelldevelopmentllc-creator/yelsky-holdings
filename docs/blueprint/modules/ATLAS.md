@@ -56,3 +56,14 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 |---|---|---|
 | YEL-ATLAS-044 | Satellite fire detection | New — planned / unverified |
 | YEL-ATLAS-045 | Weather-adjusted economic activity | New — planned / unverified |
+
+## Global monitoring expansion — proposed
+
+- YEL-ATLAS-046 — Renewable energy resource and weather potential: Estimate wind/solar potential at declared resolution with weather model and capacity assumptions; separate from observed generation.
+- YEL-ATLAS-047 — Electricity generation mix and emissions intensity: Show MW vs MWh and gCO2e/kWh methodology, imports, missing fuel categories, timezones and zone coverage.
+- YEL-ATLAS-048 — Drought, flood and water stress monitoring: Track dated observed and forecast hazards separately; show regional coverage and probability/uncertainty; never infer facility loss.
+- YEL-ATLAS-039 — extended scope: Global weather forecast and historical weather panels; precipitation, wind, temperature, storm alerts and model issue/valid time.
+- YEL-ATLAS-040 — extended scope: Global energy infrastructure inventory by fuel, status and dated capacity; not live plant operations.
+- YEL-ATLAS-045 — extended scope: Weather-adjusted economic activity with degree days, seasonality, validation and error metrics.
+- YEL-ATLAS-018 — extended scope: Port congestion, trade lane disruption and high-frequency trade proxies; no exact cargo assertion.
+See [Global monitoring plan](../GLOBAL_MONITORING_PLAN.md).

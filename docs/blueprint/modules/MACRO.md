@@ -60,3 +60,14 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 | YEL-MACRO-044 | Export concentration scoring | New — planned / unverified |
 | YEL-MACRO-045 | Industrial production proxy | New — planned / unverified |
 | YEL-MACRO-046 | Regional wage pressure | New — planned / unverified |
+
+## Global monitoring expansion — proposed
+
+- YEL-MACRO-047 — Global economic activity and leading indicator monitor: Show source index, region, frequency, baseline, release date and vintage; distinguish US from global and trend from growth.
+- YEL-MACRO-048 — Global supply chain pressure and trade nowcast monitor: Compare separately sourced pressure indices, shipping proxies and official trade; distinguish nowcast from confirmed data.
+- YEL-MACRO-049 — Policy uncertainty and geopolitical risk index monitor: Show text-based indices with methodology, geography, cadence and vintage; not direct probability of conflict.
+- YEL-MACRO-025 — extended scope: Country energy self-sufficiency, electricity mix, import reliance and fuel dependence.
+- YEL-MACRO-034 — extended scope: Expand oil inventories to dated petroleum balances and natural gas storage with source-defined units and geography.
+- YEL-MACRO-033 — extended scope: Global food, energy, industrial metals and agricultural reference price baskets, not licensed real-time futures.
+- YEL-MACRO-020 — extended scope: Financial conditions and market stress monitor; optional licensed historical implied volatility.
+See [Global monitoring plan](../GLOBAL_MONITORING_PLAN.md).
