@@ -68,3 +68,10 @@ See [expansion specification](../V02_EXPANSION.md).
 ## OpenFIGI owner-approved scope
 - YEL-TERMINAL-053 — Derivatives Contract Explorer (New): Discover supported options/futures with validated strike, expiry and other filters; cursor and caps; no quotes, Greeks or open interest.
 See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.
+
+## Companies House owner-approved scope
+- YEL-TERMINAL-012 — Director Disqualification Monitor (Extend).
+- YEL-TERMINAL-014 — Private company financial statements (Extend).
+- YEL-TERMINAL-050 — Real-time company alerts (Extend).
+- YEL-TERMINAL-012 — Real-time disqualification alerts (Extend).
+See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.
