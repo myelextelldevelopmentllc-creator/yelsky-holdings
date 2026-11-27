@@ -49,3 +49,9 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 | YEL-EQUITY-036 | Manufacturer and brand intelligence | New — planned / unverified |
 | YEL-EQUITY-017 | Regional workforce monitor | Existing ID — expanded scope, status unchanged |
 | YEL-EQUITY-028 | Corporate litigation monitor | Existing ID — expanded scope, status unchanged |
+
+## OpenFIGI owner-approved scope
+- YEL-EQUITY-037 — Instrument Intelligence (New): Represent instrument, composite and share-class FIGI separately; allow null parents and equal role IDs; distinguish ADR and issuer evidence.
+- YEL-EQUITY-002 — Institutional holdings reconciliation (Extend): Join authorized disclosed identifiers with as-of evidence; retain unknowns and manager discretion; no holdings from FIGI.
+- YEL-EQUITY-005 — ETF constituent reconciliation (Extend): Map dated permitted holdings; preserve classes and unresolved weights; no holdings supplied by OpenFIGI.
+See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.
