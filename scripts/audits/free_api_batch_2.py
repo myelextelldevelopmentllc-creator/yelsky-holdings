@@ -75,7 +75,7 @@ try:
         root="https://sh.dataspace.copernicus.eu/catalog/v1/"
         obj=fetch("Sentinel-2 L1C collection",root+"collections/sentinel-2-l1c",headers=h)
         check(obj.get("id")=="sentinel-2-l1c","collection metadata")
-        obj=fetch("Sentinel-1 search",root+"search",{"bbox":"13,45,14,46","datetime":"2019-12-10T00:00:00Z/2019-12-11T00:00:00Z","collections":"sentinel-1-grd","limit":"5"},h)
+        obj=fetch("Sentinel-1 search",root+"search",headers={**h,"Accept":"application/geo+json"},body={"bbox":[13,45,14,46],"datetime":"2019-12-10T00:00:00Z/2019-12-11T00:00:00Z","collections":["sentinel-1-grd"],"limit":5})
         features=obj.get("features",[])
         check(isinstance(features,list) and 0<len(features)<=5 and all(x.get("id") and x.get("properties") for x in features),"bounded radar scene metadata")
     elif provider == "CDS":
