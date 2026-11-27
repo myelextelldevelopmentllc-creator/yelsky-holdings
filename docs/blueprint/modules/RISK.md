@@ -33,3 +33,8 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 | ID | Requirement or expanded scope | Disposition |
 |---|---|---|
 | YEL-RISK-022 | Banking stress-test comparison | New — planned / unverified |
+
+## OpenFIGI owner-approved scope
+- YEL-RISK-021 — Duplicate exposure detection (Extend): Group proven share classes without collapsing distinct listings, ADRs or currencies; retain original gross/net positions.
+- YEL-RISK-001 — Portfolio import and resolution (Extend): Only send authorized public identifiers; quantities/account details local; retain original import; human review ambiguity.
+See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.
