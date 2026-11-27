@@ -272,3 +272,6 @@ See [initial audit](BEA_INITIAL_AUDIT_EIA_FALLBACK.md). EIA catalog/WTI/manifest
 | BEA research and innovation | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/special-topics |
 | BEA releases and discontinuation notices | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/discontinued-or-delayed-statistics |
 | Federal Reserve Z.1 integrated macroeconomic accounts | — | Public published data / archive candidate | P2 | https://www.federalreserve.gov/releases/z1/ |
+
+## OpenFIGI audit
+Owner reports OPENFIGI_API_KEY configured. See [audit](OPENFIGI_CAPABILITY_AUDIT.md). Free v3 checks pending; no new keys or IDs.

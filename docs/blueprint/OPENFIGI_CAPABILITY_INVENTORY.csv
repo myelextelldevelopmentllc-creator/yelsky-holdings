@@ -1,0 +1,8 @@
+"Operation","Scope","Related IDs (YEL- prefix implicit)","Verification scope","Disposition"
+"POST /v3/mapping","Batch identifier translation","CORE-005; CORE-001; CORE-003","One IBM FIGI lookup; all other identifier types untested","Mapped"
+"GET /v3/mapping/values/{key}","Eight enum catalogs: idType, exchCode, micCode, currency, marketSecDes, securityType, securityType2, stateCode","CORE-005; CORE-010; CORE-003","Eight enum probes","Extension"
+"POST /v3/search","Keyword discovery and typed filters; cursor","CORE-014; CORE-002","IBM common stock sample; pagination untested","Extension"
+"POST /v3/filter","Structured universe discovery, FIGI order; cursor","CORE-002; CORE-003; DEALS-018","IBM common stock sample; pagination untested","Extension"
+"GET /schema","OpenAPI contract; schema drift","CORE-010; CORE-012","Keyless schema sample","Extension"
+"Mapping/search/filter options","Include unlisted equities; currency; MIC or exchCode; type; optionType; strike; contractSize; coupon; expiration; maturity; stateCode","CORE-004; CORE-005; DEALS-018; EQUITY-024","Only limited IBM sample; further asset-class fixtures required","Extension"
+"Manual new FIGI assignment request","Provider discretionary submission, not API","CORE-005","Not tested; no submission authorized","Deferred"
