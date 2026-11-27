@@ -227,3 +227,6 @@ GitHub Actions [run 45925022494](https://github.com/myelextelldevelopmentllc-cre
 | EIA outlook edition archives | Public archives; API subsets reuse EIA_API_KEY |
 | EIA release schedule | Public schedule and report pages; machine-readable availability unverified |
 Initial root sample passed (14 routes); WTI query failed and old manifest redirected. See [EIA approved capabilities](EIA_APPROVED_CAPABILITIES.md). No new secret names.
+
+## Follow-up verification — November 26, 2026 EST
+[Run 45926277599](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/45926277599) on the corrected PR #35 branch: root route catalog passed (14 routes); WTI sample timed out (TimeoutError); canonical keyless bulk manifest passed (29 archive records). Overall workflow failed because WTI did not return. Root catalog access and manifest availability verified; actual price-series entitlement and archive downloads remain unverified. Do not rotate the key solely because a data request timed out. Next: test a bounded alternate documented v2 series endpoint and one additional leaf independently with backoff. No archive download, secret values or runtime changes in approval PR.

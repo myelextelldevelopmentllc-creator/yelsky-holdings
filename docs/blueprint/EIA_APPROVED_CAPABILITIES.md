@@ -41,3 +41,6 @@ Run [45925999183](https://github.com/myelextelldevelopmentllc-creator/yelsky-hol
 
 ## Implementation order
 First provider controls, root/leaf discovery and bounded fixtures; then bulk manifest and durable storage, WTI/Brent and inventory pilot; then SEDS, retail affordability, capacity/mix and survey aggregates; then outlook vintages, scenario and accuracy tracking, trade concentration, aggregate coal/biomass/nuclear and nowcast validation. Preserve all earlier NASA and terminal gates. No live publication or paid calls authorized.
+
+## Follow-up verification — November 26, 2026 EST
+[Run 45926277599](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/45926277599) on the corrected PR #35 branch: root route catalog passed (14 routes); WTI sample timed out (TimeoutError); canonical keyless bulk manifest passed (29 archive records). Overall workflow failed because WTI did not return. Root catalog access and manifest availability verified; actual price-series entitlement and archive downloads remain unverified. Do not rotate the key solely because a data request timed out. Next: test a bounded alternate documented v2 series endpoint and one additional leaf independently with backoff. No archive download, secret values or runtime changes in approval PR.
