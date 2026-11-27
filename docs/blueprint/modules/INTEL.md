@@ -70,3 +70,7 @@ See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acce
 ## EIA approved scope
 - INTEL-028: aggregate coal and biomass industry research; historical aggregate nuclear generation and outage trends.
 See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent IDs, acceptance criteria, licensing and bulk ingestion gates.
+
+## BEA approved specifications
+- YEL-MACRO-059 — Special-sector satellite accounts library (New permanent ID): Comparable sector value added/jobs/output; historical digital/tourism/arts/marine/space/small business labels; outdoor recreation and health coverage; no double counting with GDP. No summing overlapping sector GDP; label experimental or discontinued accounts.
+See [BEA approved capabilities](../BEA_APPROVED_CAPABILITIES.md); no runtime or entitlement claims.

@@ -54,3 +54,6 @@ All three sample/status checks passed in run 45925022494. Next NASA pilot: bound
 
 ## EIA implementation overlay
 Apply [EIA approved capabilities](EIA_APPROVED_CAPABILITIES.md): bounded provider checks, canonical bulk manifest and durable historical archive storage, source-linked energy analytics, outlook vintage and accuracy models, then aggregate sector and validated demand nowcasts. PR #35 workflow separate; no paid calls or production changes. Preserve prior roadmap and test gates.
+
+## BEA approved scope
+22 approved capabilities: 8 new permanent IDs, 14 existing-ID extensions; 432 total features, 205 source records and 54 credential/contact references. [Implementation specifications](BEA_APPROVED_CAPABILITIES.md) and [approved map](BEA_APPROVED_PROPOSAL_MAP.csv). 13 catalog names and one NIPA sample passed; metadata discovery stopped on HTTP 503; leaf verification and runtime pending. No new keys, paid access or deployment.

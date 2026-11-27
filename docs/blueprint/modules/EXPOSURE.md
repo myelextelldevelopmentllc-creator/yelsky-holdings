@@ -57,3 +57,13 @@ See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).
 ## EIA approved scope
 - EXPOSURE-030: publisher-defined energy scenario comparison laboratory, separate forecasts, scenarios and actuals.
 See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent IDs, acceptance criteria, licensing and bulk ingestion gates.
+
+## BEA approved specifications
+- YEL-EXPOSURE-027 — Industry input-cost and value-added structure (Extend existing): Input share by energy/materials/services, labor compensation and gross operating surplus; compatible current-dollar denominator; not corporate margin. Gross operating surplus is not EBIT.
+- YEL-EXPOSURE-026 — US supply-use and domestic/import requirements explorer (Extend existing): Preserve commodity/industry axis, producer/purchaser basis, before/after redefinitions, matrix vintage, domestic vs total requirements; reconcile totals. Validate axes and published totals within stated rounding tolerance.
+- YEL-EXPOSURE-016 — Supply-chain demand shock and upstream propagation (Extend existing): Use compatible square coefficient matrix, solve (I-A)x=d with conditioning checks; direct/indirect separately; fixed-coefficient scenario not forecast; no firm linkage inferred. Synthetic fixture A=[[0.2,0.1],[0.3,0.2]], d=[100,0]; verify residual, direct/indirect split; reject ill-conditioned matrix.
+- YEL-MACRO-043 — Industry import reliance and supply concentration (Extend existing): Use appropriate import-use denominators and residual; no claim national I-O identifies a foreign supplier or bilateral origin; supplement UN Comtrade as appropriate. Unknown share explicit; national I-O cannot establish partner origin.
+- YEL-MACRO-014 — US inbound/outbound investment and affiliate footprint (Extend existing): Separate position, flow and income from affiliate activities; inward/outward and immediate/ultimate owner as published; no company-level inference. FDI positions/flows/income distinct from operating activity.
+- YEL-EXPOSURE-031 — Multinational activity and overseas operating exposure (New permanent ID): Aggregate affiliate sales, jobs, capex, value added, R&D and trade by geography/industry; ownership and residence definitions; confidentiality suppression honored. Flag discontinued AMNE fields, ownership threshold and publication lag; no suppression reconstruction.
+- YEL-MACRO-012 — Cross-border services and affiliate delivery specialization (Extend existing): Cross-border exports/imports separately from affiliate sales; partner and service classification, affiliated/unaffiliated; no double counting. No overlap double counting across modes of supply.
+See [BEA approved capabilities](../BEA_APPROVED_CAPABILITIES.md); no runtime or entitlement claims.
