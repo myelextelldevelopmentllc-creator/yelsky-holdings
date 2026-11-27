@@ -61,3 +61,8 @@ See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).
 - YEL-UI-027: credential health dashboard with redacted statuses, dated quota observations, expiry and rotation metadata. Never expose secret values.
 
 See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acceptance criteria and licensing gates.
+
+## OpenFIGI owner-approved scope
+- YEL-UI-028 — Universal Identifier Converter (New): Typed authorized identifier to FIGI candidates; show no-match, error, ambiguity and provenance; no reverse proprietary-ID promise.
+- YEL-UI-027 — Security Master Data Quality Dashboard (Extend): Dedicated instrument quality and conflict queue; human review, reversible decision and evidence; missing/ambiguous counts; no silent merges.
+See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.
