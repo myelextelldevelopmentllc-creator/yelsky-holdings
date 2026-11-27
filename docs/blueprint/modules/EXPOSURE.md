@@ -79,3 +79,7 @@ See [BEA approved capabilities](../BEA_APPROVED_CAPABILITIES.md); no runtime or 
 - YEL-EXPOSURE-028 — Tariff Exposure Estimation (Extend).
 - YEL-EXPOSURE-013 — Transport Mode Analysis (Extend).
 See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Five HTTP 200; four nonempty samples, annual services empty. Country-level evidence only; free access with attribution, no raw external redistribution, no paid fallback or upgrade; runtime quota enforcement and remaining data/rights pending.
+
+## Free API batch 1 owner-approved scope
+- YEL-EXPOSURE-030 — Heating and Cooling Degree Day Analysis (NOAA, Extend).
+See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_1_CAPABILITY_AUDIT.md) for source-specific rights and test limits. Six providers passed bounded verification; USDA missing, deferred until last. No paid access, production activation or quota enforcement claim.

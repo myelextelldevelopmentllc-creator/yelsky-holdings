@@ -96,3 +96,26 @@ See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria.
 - YEL-INTEL-006 — Korean filing library and alerts (Extend).
 - YEL-INTEL-013 — Fair Trade Commission disclosures (Extend).
 See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Eight sample requests passed; full endpoint, bulk, data rights and runtime remain gated.
+
+## Free API batch 1 owner-approved scope
+- YEL-INTEL-021 — Workplace Safety and Industry Risk Indicators (BLS, Extend).
+- YEL-INTEL-040 — SPS and TBT Regulatory Notification Alerts (WTO, New).
+- YEL-INTEL-041 — International Quantitative Trade Restrictions Monitor (WTO, New).
+- YEL-INTEL-027 — Agricultural Commodity Intelligence Dashboard (USDA, Extend).
+- YEL-INTEL-035 — Crop Yield and Production Monitor (USDA, Extend).
+- YEL-INTEL-027 — Livestock and Dairy Production Monitor (USDA, Extend).
+- YEL-INTEL-027 — Grain Inventory Intelligence (USDA, Extend).
+- YEL-INTEL-035 — Crop Planting and Harvest Progress (USDA, Extend).
+- YEL-INTEL-027 — Farm Economics Intelligence (USDA, Extend).
+- YEL-INTEL-029 — Snowfall and Extreme Weather Observation Analysis (NOAA, Extend).
+- YEL-INTEL-033 — Global Scientific Research Intelligence (OpenAlex, Extend).
+- YEL-INTEL-033 — Research Institution Intelligence (OpenAlex, Extend).
+- YEL-INTEL-033 — Scientific Citation Network (OpenAlex, Extend).
+- YEL-INTEL-033 — Emerging Technology Research Monitor (OpenAlex, Extend).
+- YEL-INTEL-042 — Research Funding and Grant Intelligence (OpenAlex, New).
+- YEL-INTEL-034 — Research Collaboration Graph (OpenAlex, Extend).
+- YEL-INTEL-033 — Open Access Research Discovery (OpenAlex, Extend).
+- YEL-INTEL-033 — Journal and Publisher Intelligence (OpenAlex, Extend).
+- YEL-INTEL-033 — Technology Topic Growth Analysis (OpenAlex, Extend).
+- YEL-INTEL-033 — Academic Research Impact Indicators (OpenAlex, Extend).
+See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_1_CAPABILITY_AUDIT.md) for source-specific rights and test limits. Six providers passed bounded verification; USDA missing, deferred until last. No paid access, production activation or quota enforcement claim.

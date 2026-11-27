@@ -103,3 +103,7 @@ See [approved map](../FINRA_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. 
 - YEL-CORE-010 — Trade Data Quality and Outlier Detection (Extend).
 - YEL-CORE-009 — UN Comtrade Metadata and Provenance Engine (Extend).
 See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Five HTTP 200; four nonempty samples, annual services empty. Country-level evidence only; free access with attribution, no raw external redistribution, no paid fallback or upgrade; runtime quota enforcement and remaining data/rights pending.
+
+## Free API batch 1 owner-approved scope
+- YEL-CORE-021 — HTS and Schedule B Classification Intelligence (USITC DataWeb, Extend).
+See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_1_CAPABILITY_AUDIT.md) for source-specific rights and test limits. Six providers passed bounded verification; USDA missing, deferred until last. No paid access, production activation or quota enforcement claim.

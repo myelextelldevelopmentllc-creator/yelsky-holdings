@@ -104,3 +104,13 @@ See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent I
 - YEL-ATLAS-028 — Historical Seaborne Trade Estimates (Extend).
 - YEL-ATLAS-028 — Commodity Quantity and Weight Analysis (Extend).
 See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Five HTTP 200; four nonempty samples, annual services empty. Country-level evidence only; free access with attribution, no raw external redistribution, no paid fallback or upgrade; runtime quota enforcement and remaining data/rights pending.
+
+## Free API batch 1 owner-approved scope
+- YEL-ATLAS-059 — US Customs District Trade Monitor (USITC DataWeb, New).
+- YEL-ATLAS-060 — Historical Climate Intelligence Dashboard (NOAA, New).
+- YEL-ATLAS-060 — Weather Station Discovery and History (NOAA, Extend).
+- YEL-ATLAS-048 — Regional Precipitation Anomalies (NOAA, Extend).
+- YEL-ATLAS-060 — Historical Temperature Anomalies (NOAA, Extend).
+- YEL-ATLAS-060 — Climate Normals Comparison (NOAA, Extend).
+- YEL-ATLAS-045 — Weather-Adjusted Commodity Research (NOAA, Extend).
+See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_1_CAPABILITY_AUDIT.md) for source-specific rights and test limits. Six providers passed bounded verification; USDA missing, deferred until last. No paid access, production activation or quota enforcement claim.
