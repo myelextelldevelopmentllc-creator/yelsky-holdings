@@ -1,0 +1,79 @@
+name: FINRA public credential discovery
+on:
+  push:
+    branches: [docs/finra-capability-audit]
+    paths: ['.github/workflows/finra-capability-discovery.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: finra-public-credential-discovery
+  cancel-in-progress: false
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/finra-capability-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify bounded public research access
+        env:
+          FINRA_CLIENT_ID: ${{ secrets.FINRA_CLIENT_ID }}
+          FINRA_CLIENT_SECRET: ${{ secrets.FINRA_CLIENT_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import os, json, time, base64
+          import urllib.request as u
+          from urllib.error import HTTPError
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener=u.build_opener(NoRedirect())
+          cid=os.getenv('FINRA_CLIENT_ID','').strip()
+          secret=os.getenv('FINRA_CLIENT_SECRET','')
+          if not cid or not secret:
+              print('FINRA: missing one or both credentials')
+              raise SystemExit(1)
+          basic=base64.b64encode((cid+':'+secret).encode()).decode()
+          print('::add-mask::'+basic)
+          calls=0
+          def fetch(label,url,headers,body=None):
+              global calls
+              if calls>=7: raise ValueError('call budget')
+              if calls: time.sleep(2)
+              calls+=1
+              request=u.Request(url,headers=headers,data=body)
+              try:
+                  with opener.open(request,timeout=25) as res:
+                      raw=res.read(1048577)
+                      if len(raw)>1048576: raise ValueError('response cap')
+                      if res.status!=200: raise ValueError('unexpected status')
+                  print(label+': HTTP 200')
+                  return json.loads(raw)
+              except HTTPError as e:
+                  print(label+': HTTP '+str(e.code)+'; stopping')
+                  raise SystemExit(1)
+          try:
+              auth=fetch('OAuth','https://ews.fip.finra.org/fip/rest/ews/oauth2/access_token?grant_type=client_credentials',{'Authorization':'Basic '+basic,'Accept':'application/json'},b'')
+              token=auth.get('access_token')
+              if not isinstance(token,str) or not token or '\n' in token or '\r' in token: raise ValueError('token shape')
+              print('::add-mask::'+token)
+              if str(auth.get('token_type','')).lower()!='bearer': raise ValueError('token type')
+              if int(auth.get('expires_in',0))<=0: raise ValueError('expiry')
+              print('OAuth: bearer issuance validated')
+              headers={'Authorization':'Bearer '+token,'Accept':'application/json'}
+              root='https://api.finra.org/'
+              meta=fetch('short interest metadata',root+'metadata/group/otcMarket/name/consolidatedShortInterest',headers)
+              if not isinstance(meta,dict) or not meta: raise ValueError('metadata shape')
+              print('short interest metadata: object validated')
+              for group,name in [('otcMarket','consolidatedShortInterest'),('otcMarket','regShoDaily'),('fixedIncomeMarket','treasuryDailyAggregates'),('fixedIncomeMarket','corporateMarketBreadth')]:
+                  rows=fetch(name,root+'data/group/'+group+'/name/'+name+'?limit=3',headers)
+                  if not isinstance(rows,list) or len(rows)>3 or not all(isinstance(x,dict) for x in rows): raise ValueError('data shape')
+                  print(name+': '+('bounded nonempty sample validated' if rows else 'empty response; content unverified'))
+              rows=fetch('agencyMbsTradingActivity',root+'data/group/fixedIncomeMarket/name/agencyMbsTradingActivity',dict(headers,**{'Content-Type':'application/json'}),json.dumps({'limit':3}).encode())
+              if not isinstance(rows,list) or len(rows)>3 or not all(isinstance(x,dict) for x in rows): raise ValueError('data shape')
+              print('agencyMbsTradingActivity: '+('bounded nonempty sample validated' if rows else 'empty response; content unverified'))
+              print('FINRA bounded audit completed; calls='+str(calls)+'; no records or tokens persisted')
+          except SystemExit: raise
+          except Exception as e:
+              print('FINRA: '+type(e).__name__+'; stopping without retry')
+              raise SystemExit(1)
+          PY
