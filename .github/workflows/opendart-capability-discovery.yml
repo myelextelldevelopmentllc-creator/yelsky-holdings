@@ -1,0 +1,105 @@
+name: Open DART capability discovery
+on:
+  push:
+    branches: [docs/opendart-capability-audit]
+    paths: ['.github/workflows/opendart-capability-discovery.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: opendart-capability-discovery
+  cancel-in-progress: false
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/opendart-capability-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check bounded English Open DART samples
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, time, io, zipfile, re
+          import urllib.request as u
+          from urllib.parse import urlencode
+          from urllib.error import HTTPError
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener=u.build_opener(NoRedirect())
+          key=os.getenv('DART_API_KEY','').strip()
+          if not key:
+              print('Open DART: unconfigured')
+              raise SystemExit(1)
+          calls=0
+          corp='00126380'
+          annual={'corp_code':corp,'bsns_year':'2025','reprt_code':'11011'}
+          def fetch(path,params,cap=4194304):
+              global calls
+              if calls>=9: raise ValueError('budget')
+              if calls: time.sleep(2)
+              calls+=1
+              query=urlencode(dict(params,crtfc_key=key))
+              request=u.Request('https://engopendart.fss.or.kr/engapi/'+path+'?'+query,
+                                headers={'User-Agent':'YelskyResearch/1.0','Accept':'*/*'})
+              try:
+                  with opener.open(request,timeout=25) as res:
+                      raw=res.read(cap+1)
+                  if len(raw)>cap: raise ValueError('byte cap')
+                  print(path+': HTTP 200')
+                  return raw
+              except HTTPError as e:
+                  print(path+': HTTP '+str(e.code)+'; stopping')
+                  raise SystemExit(1)
+          def check(path,params,kind):
+              raw=fetch(path,params,16777216 if kind=='zip' else 4194304)
+              if kind=='zip' and raw.startswith(b'PK'):
+                  with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                      if not z.infolist(): raise ValueError('empty ZIP')
+                  print(path+': ZIP container validated; contents not parsed')
+                  return
+              if kind=='zip':
+                  # XML error envelope, never print provider messages or body.
+                  import xml.etree.ElementTree as ET
+                  if len(raw)>16384 or b'<!' in raw: raise ValueError('unexpected ZIP response')
+                  status=ET.fromstring(raw).findtext('status')
+                  if status and re.fullmatch('[0-9]{3}',status):
+                      print(path+': application status '+status)
+                  raise ValueError('ZIP unavailable')
+              obj=json.loads(raw)
+              if not isinstance(obj,dict): raise ValueError('shape')
+              status=obj.get('status')
+              if not isinstance(status,str) or not re.fullmatch('[0-9]{3}',status):
+                  raise ValueError('status')
+              print(path+': application status '+status)
+              if status!='000':
+                  if status=='013' and kind=='optional_list':
+                      print(path+': no data for fixture; unverified')
+                      return
+                  raise SystemExit(1)
+              if kind=='profile':
+                  if obj.get('stock_code')!='005930': raise ValueError('fixture identity')
+              else:
+                  rows=obj.get('list')
+                  if not isinstance(rows,list) or not rows: raise ValueError('list shape')
+                  if kind=='filings':
+                      if type(obj.get('total_count')) is not int: raise ValueError('count shape')
+                  if kind=='multi':
+                      found={r.get('corp_code') for r in rows if isinstance(r,dict)}
+                      if not {corp,'00164742'}.issubset(found): raise ValueError('batch coverage')
+              print(path+': sample validated')
+          try:
+              check('company.json',{'corp_code':corp},'profile')
+              check('corpCode.xml',{},'zip')
+              check('list.json',{'corp_code':corp,'bgn_de':'20260301','end_de':'20260331','page_count':10,'last_reprt_at':'N'},'filings')
+              check('fnlttSinglAcntAll.json',dict(annual,fs_div='CFS'),'list')
+              check('fnlttMultiAcnt.json',dict(annual,corp_code=corp+',00164742'),'multi')
+              check('alotMatter.json',annual,'list')
+              check('fnlttSinglIndx.json',dict(annual,idx_cl_code='M210000'),'list')
+              check('majorstock.json',{'corp_code':corp},'optional_list')
+              print('Open DART bounded audit completed; calls='+str(calls)+'; inspect individual outcomes')
+          except SystemExit: raise
+          except Exception as e:
+              print('Open DART: '+type(e).__name__+'; stopping without retry')
+              raise SystemExit(1)
+          PY
