@@ -45,3 +45,6 @@ Add 7 distinct IDs and 9 existing-ID extensions, plus 27 source/dataset access e
 
 ## NASA expansion and permanent capability audit
 Owner approved 23 proposals; 13 new permanent IDs and 10 extension mappings, 418 total IDs. 20 additional NASA source/dataset entries, 174 total, reusing existing credential references (54 total). See [NASA capability plan](NASA_CAPABILITY_PLAN.md), [proposal map](NASA_PROPOSAL_MAP.csv), [capability inventory](NASA_CAPABILITY_INVENTORY.csv), and [mandatory provider audit policy](PROVIDER_CAPABILITY_AUDIT.md). All prior requirements and statuses preserved; implementation, rights and access verification pending.
+
+## Additional NASA approvals
+Eight approved capabilities mapped to three new IDs and five existing-ID extensions; 421 permanent IDs, 178 source entries and 54 credential/contact references. See [NASA capability extensions](NASA_CAPABILITY_EXTENSIONS.md) and [proposal map](NASA_ADDITIONAL_PROPOSAL_MAP.csv). All prior requirements and statuses preserved; endpoint rights and implementation pending.

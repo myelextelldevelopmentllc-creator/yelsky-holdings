@@ -60,3 +60,9 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 - YEL-INTEL-019 — NASA patent and commercialization tracker (expanded scope): Separate patents, software and documented spinoffs; dedup patent families; licensing status and actual adoption only when sourced; no assumed rights to practice patent.
 - YEL-INTEL-037 — Emerging aerospace technology screener (new ID): Rank disclosed technology themes and evidenced issuer associations by configurable research criteria, not forecast returns; exclude unsupported linkages and missing evidence.
 See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).
+
+## Additional NASA approvals
+- YEL-INTEL-038: new public space biotechnology study intelligence; exclude controlled human data and identifiable participants.
+- YEL-INTEL-037: linked space industry dashboard, evidence-backed issuer associations, project milestones, patents and contracts.
+
+See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acceptance criteria and licensing gates.

@@ -14,3 +14,8 @@ Use one record per documented capability/endpoint or catalog family with: provid
 
 ## Release gate
 No paid subscriptions, credential disclosure, automatic production deployment or rights bypass. New relevant feature proposals go to owner before implementation; existing approved scope can proceed through review and tests. Every enabled endpoint needs a validated fixture, license/entitlement decision, budget, failure behavior, source-linked acceptance criteria and explicit review evidence. Re-audit disabled endpoints before enabling them.
+
+## Additional NASA approvals
+Approved cross-provider extension: UI-027 tracks redacted status, dated quota observations, expiry and rotation metadata and endpoint-level test outcomes. ATLAS-058 tracks sensor/product retirement and continuity. Verify successor availability and analytical comparability before fallback; no automatic subscription or token renewal.
+
+See [NASA capability extensions](NASA_CAPABILITY_EXTENSIONS.md) for full acceptance criteria and licensing gates.

@@ -56,3 +56,8 @@ The inspector shows the published research cutoff, observation period or price d
 
 - YEL-UI-022 — Satellite observation coverage inspector (expanded scope): Show collection/version, spatial footprint, effective resolution, observation/release time, valid pixel fraction, gaps, QA, rights and provenance; never imply global live coverage.
 See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).
+
+## Additional NASA approvals
+- YEL-UI-027: credential health dashboard with redacted statuses, dated quota observations, expiry and rotation metadata. Never expose secret values.
+
+See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acceptance criteria and licensing gates.

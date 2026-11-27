@@ -1,5 +1,9 @@
 # Changelog
 
+## Additional NASA capability approvals (proposed)
+- Eight approvals: three new IDs and five existing-ID extensions (421 total); four source entries (178 total), no additional credential names (54 total).
+- Added acceptance criteria, source rights and inventory updates; EPIC approved for Earth viewer scope. Documentation only; no activation, secrets, purchases or production changes.
+
 ## NASA expansion and provider audit policy (proposed)
 - Mapped all 23 approved proposals; 13 new IDs, 10 extension mappings; 418 unique feature IDs. Preserved all 405 prior rows and statuses.
 - Added 20 NASA sources/dataset/service entries (174 total); reused existing credentials (54 distinct references). Added acceptance criteria, source gates and permanent capability audit policy.

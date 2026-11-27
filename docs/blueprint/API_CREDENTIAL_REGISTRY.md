@@ -1,6 +1,6 @@
 # API and source access registry — v0.3
 
-All 174 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 78 source rows have named credential/contact references (54 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
+All 178 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 78 source rows have named credential/contact references (54 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
 
 | Source | Credential reference | Access | Priority | Setup / documentation |
 |---|---|---|---|---|
@@ -202,3 +202,13 @@ Acquire CDS_API_TOKEN and EMBER_API_KEY first if eligible. PJM_API_KEY and GRIDS
 | NASA GIBS | — | Public tile service candidate | P1 |
 | NASA Open APIs | `DATA_GOV_API_KEY` | Existing api.data.gov credential; endpoint-specific | P1 |
 Reuse EARTHDATA_TOKEN, DATA_GOV_API_KEY and existing FIRMS_MAP_KEY; no additional permanent secret names assumed. Earthdata tokens expire after 60 days: https://urs.earthdata.nasa.gov/documentation/for_users/user_token. TechPort direct session token is distinct; verify gateway/direct access before implementing. No account access tested.
+
+## Additional NASA services
+
+| Source | Credential | Access |
+|---|---|---|
+| NASA OSDR | No new permanent key | Public API candidate; controlled access excluded |
+| NASA EPIC | No new permanent key | Direct public API candidate; optional gateway reuses DATA_GOV_API_KEY |
+| NASA Image and Video Library | No new permanent key | Direct public API candidate |
+| NASA Earthdata mission and product notices | No new permanent key | Public notices; manual review fallback; machine-readable access not assumed |
+Credential health extends UI-027. Dated quotas and expiry are observations, not guarantees. No new secret names. FIRMS replacement must be confirmed before testing.
