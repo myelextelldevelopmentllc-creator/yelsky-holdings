@@ -272,3 +272,6 @@ See [initial audit](BEA_INITIAL_AUDIT_EIA_FALLBACK.md). EIA catalog/WTI/manifest
 | BEA research and innovation | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/special-topics |
 | BEA releases and discontinuation notices | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/discontinued-or-delayed-statistics |
 | Federal Reserve Z.1 integrated macroeconomic accounts | — | Public published data / archive candidate | P2 | https://www.federalreserve.gov/releases/z1/ |
+
+## OpenFIGI owner-approved scope
+Existing `OPENFIGI_API_KEY` (P0) reported configured by owner; no new credential. Documented keyed limits 250 mapping requests/min, 100 jobs/request, 20 search/filter requests/min. Live authentication pending. [Approved scope](OPENFIGI_APPROVED_CAPABILITIES.md).
