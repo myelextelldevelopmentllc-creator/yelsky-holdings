@@ -7,3 +7,6 @@ Start with [Master Blueprint](MASTER_BLUEPRINT.md), [feature registry](FEATURE_R
 
 ## v0.3
 [Approved scope](V03_APPROVED_SCOPE.md) · [API credential registry](API_CREDENTIAL_REGISTRY.md) · [Feature-to-source coverage](FEATURE_SOURCE_COVERAGE.csv) · [Implementation plan](IMPLEMENTATION_PLAN_V03.md). Source registry remains canonical for candidate datasets; CSV contains credential names only. This revision is pending PR review; implementation status unchanged.
+
+## Terminal 2.0 implementation
+[Legacy feature preservation audit](LEGACY_PARITY_AUDIT.md) · [Machine-readable contract](legacy_parity_contract.json). PR A adds tests and registry updates only. Legacy default remains unchanged.

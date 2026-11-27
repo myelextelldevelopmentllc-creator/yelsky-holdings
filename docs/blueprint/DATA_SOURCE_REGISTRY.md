@@ -141,3 +141,10 @@ See [source access gates](V02_SOURCE_GATES.md). Entries include datasets from al
 | OpenAI API | https://platform.openai.com/docs/overview | Optional hosted Brain model |
 | Daloopa | https://www.daloopa.com/ | Commercial standardized financial statements |
 | OpenStreetMap | https://www.openstreetmap.org/copyright | Atlas basemap geographic data |
+
+## Implementation preparation additions
+
+| Source | URL | Coverage |
+|---|---|---|
+| USGS Landsat / M2M | https://www.usgs.gov/landsat-missions/landsat-data-access | Landsat surface reflectance, temperature and change observations |
+| PatentsView / USPTO ODP | https://www.uspto.gov/subscription-center/2026/patentsview-migrating-uspto-open-data-portal-march-20 | Disambiguated US patent, assignee, inventor and citation datasets |

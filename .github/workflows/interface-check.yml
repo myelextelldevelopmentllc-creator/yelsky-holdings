@@ -19,6 +19,8 @@ on:
       - 'tests/browser_dashboard.py'
       - 'tests/browser_market_views.py'
       - 'tests/browser_terminal.py'
+      - 'tests/test_legacy_parity.py'
+      - 'docs/blueprint/legacy_parity_contract.json'
       - 'tests/test_terminal_math.cjs'
       - 'tests/test_scan_js.cjs'
       - 'tests/test_news.py'
@@ -49,6 +51,8 @@ on:
       - 'tests/browser_dashboard.py'
       - 'tests/browser_market_views.py'
       - 'tests/browser_terminal.py'
+      - 'tests/test_legacy_parity.py'
+      - 'docs/blueprint/legacy_parity_contract.json'
       - 'tests/test_terminal_math.cjs'
       - 'tests/test_scan_js.cjs'
       - 'tests/test_news.py'
@@ -75,6 +79,8 @@ jobs:
         run: python3 -m pip install '.[modeling,ui]'
       - name: Install test browser
         run: python3 -m playwright install --with-deps chromium
+      - name: Check legacy preservation contract and Python baseline
+        run: python3 -m unittest discover -s tests -v
       - name: Check conservative market-cap estimates
         run: |
           python3 -m unittest discover -s tests -p test_sec_market_caps.py -v
@@ -94,7 +100,7 @@ jobs:
         run: |
           python3 tests/browser_dashboard.py --screenshots data/interface-preview
           python3 tests/browser_market_views.py --screenshots data/interface-preview
-          python3 tests/browser_terminal.py
+          python3 tests/browser_terminal.py --screenshots data/interface-preview
       - name: Save interface previews
         if: always()
         uses: actions/upload-artifact@v4

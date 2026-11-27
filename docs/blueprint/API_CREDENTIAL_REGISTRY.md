@@ -1,6 +1,6 @@
 # API and source access registry — v0.3
 
-All 125 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 51 source rows have named credential/contact references (47 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
+All 127 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 53 source rows have named credential/contact references (49 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
 
 | Source | Credential reference | Access | Priority | Setup / documentation |
 |---|---|---|---|---|
@@ -135,3 +135,11 @@ P0: verify existing SEC contact, FRED/Massive/Finnhub/FMP only via redacted low-
 
 ## Infrastructure credentials (not data sources)
 Existing workflow references CLOUDFLARE_API_TOKEN and GH_TOKEN. Keep deployment tokens scoped to deployment only; use built-in GitHub Actions token where feasible. OpenAI API usage is separate from ChatGPT; disable hosted calls unless a budget and explicit authorization exist. Local Ollama does not require API key; model license, hardware and local access controls still apply. Local data, UI, calculators and user-uploaded files need no external key. Use secret manager/GitHub Actions secrets for ingestion, Cloudflare Worker secrets for authorized server-side requests, and no secret-bearing artifacts. Use account eligibility and provider-specific terms. No secrets were read or created in this release.
+
+## Newly recorded access paths
+
+| Source | Credential reference | Access | Priority | Setup |
+|---|---|---|---|---|
+| USGS Landsat / M2M | `USGS_M2M_USERNAME`, `USGS_M2M_APPLICATION_TOKEN` | Registered account and application token; username is identifier not key | P2 | [Official portal](https://ers.cr.usgs.gov/register) |
+| PatentsView / USPTO ODP | `USPTO_ODP_API_KEY` | Existing proposed ODP credential; endpoint-dependent | P2 | [Official portal](https://data.uspto.gov/) |
+Landsat M2M username is an account identifier, not an additional API key. PatentsView uses the existing proposed ODP reference; live endpoint verification pending. No credentials obtained.
