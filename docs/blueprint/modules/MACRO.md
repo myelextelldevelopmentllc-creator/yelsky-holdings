@@ -181,3 +181,15 @@ See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance
 - YEL-MACRO-025 — Electricity Transition and Renewable Penetration Indicators (Ember electricity data, Extend, P2).
 
 See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_2_CAPABILITY_AUDIT.md) for source rights and bounded evidence. Free-only; no paid fallback or production activation; all dataset rights and runtime gates retained.
+
+## Free API batch 3 owner-approved scope
+- Related: YEL-MACRO-052 ↔ YEL-ATLAS-047 — Regional Power Demand and Forecast Dashboard.
+- Related: YEL-MACRO-025 ↔ YEL-ATLAS-073 — Interregional Electricity Interchange Monitor.
+- Related: YEL-MACRO-052 ↔ YEL-ATLAS-047 — European Electricity Load and Forecasts. Access deferred.
+- Related: YEL-MACRO-025 ↔ YEL-ATLAS-073 — Cross-Border Power Flow and Scheduled Exchange Monitor. Access deferred.
+- Related: YEL-MACRO-025 ↔ YEL-ATLAS-073 — Interconnector Market Capacity and Allocation Research. Access deferred.
+- YEL-MACRO-025 — European Energy Import Dependence and Price Divergence (ENTSO-E, Extend, P2). Access deferred.
+- Related: YEL-MACRO-052 ↔ YEL-ATLAS-047 — PJM Aggregate Load and Load Forecast Research. Access deferred.
+- Related: YEL-MACRO-025 ↔ YEL-ATLAS-047 — PJM Generation Mix and Interchange Research. Access deferred.
+
+See [approved map](../FREE_API_BATCH_3_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_3_CAPABILITY_AUDIT.md) for provider-specific evidence and rights. No paid access or production activation; PJM raw and derived data internal-only; ENTSO-E and PJM deferred; exact dataset rights and runtime enforcement gated.

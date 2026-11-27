@@ -134,3 +134,33 @@ See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance
 - YEL-INTEL-033 — Disambiguated Patent Citation and Innovation Networks (PatentsView / USPTO ODP, Extend, P2). Access deferred.
 
 See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_2_CAPABILITY_AUDIT.md) for source rights and bounded evidence. Free-only; no paid fallback or production activation; all dataset rights and runtime gates retained.
+
+## Free API batch 3 owner-approved scope
+- YEL-INTEL-019 — Worldwide Patent Bibliographic Search (EPO OPS, Extend, P2).
+- Related: YEL-INTEL-019 ↔ YEL-CORE-005 — Patent Application and Priority Number Normalization.
+- YEL-INTEL-019 — International Patent Family Explorer (EPO OPS, Extend, P2).
+- YEL-INTEL-043 — Patent Legal Event Timeline (EPO OPS, Extend, P2).
+- YEL-INTEL-043 — Patent Application Status Comparison (EPO OPS, Extend, P2).
+- YEL-INTEL-033 — Patent Citation Graph (EPO OPS, Extend, P2).
+- YEL-INTEL-032 — CPC and IPC Technology Classification Explorer (EPO OPS, Extend, P2).
+- YEL-INTEL-032 — Patent Filing Trend and Technology Momentum Monitor (EPO OPS, Extend, P2).
+- YEL-INTEL-044 — Patent Jurisdiction and Geographic Protection Map (EPO OPS, New, P2).
+- YEL-INTEL-019 — Patent Abstract and Claims Research (EPO OPS, Extend, P2).
+- Related: YEL-INTEL-019 ↔ YEL-CORE-009 — Patent Document Availability and Provenance Monitor.
+- Related: YEL-INTEL-019 ↔ YEL-CORE-008 — Patent Publication and Priority Lag Analysis.
+- YEL-INTEL-014 — Corporate Litigation Docket Explorer (CourtListener, Extend, P2).
+- YEL-INTEL-014 — Court and Jurisdiction Directory (CourtListener, Extend, P2).
+- YEL-INTEL-014 — Public Docket Entry Timeline (CourtListener, Extend, P2).
+- YEL-INTEL-014 — Case Law Opinion Search and Research (CourtListener, Extend, P2).
+- YEL-INTEL-045 — Legal Citation Graph and Precedent Explorer (CourtListener, New, P2).
+- Related: YEL-INTEL-014 ↔ YEL-CORE-010 — Legal Citation Verification Guardrail.
+- YEL-INTEL-012 — Corporate Bankruptcy Proceedings Monitor (CourtListener, Extend, P2).
+- YEL-INTEL-014 — Antitrust and Competition Litigation Monitor (CourtListener, Extend, P2).
+- Related: YEL-INTEL-019 ↔ YEL-EQUITY-028 — Patent and Intellectual Property Litigation Monitor.
+- YEL-INTEL-013 — Securities Litigation and Regulatory Enforcement Cases (CourtListener, Extend, P2).
+- YEL-INTEL-014 — Litigation Procedural Stage and Outcome Monitor (CourtListener, Extend, P2).
+- YEL-INTEL-014 — Public RECAP Document Availability Index (CourtListener, Extend, P2).
+- YEL-INTEL-008 — Oral Argument and Decision Calendar (CourtListener, Extend, P2).
+- Related: YEL-INTEL-008 ↔ YEL-EXPOSURE-015 — Corporate Legal Catalyst and Risk Signals.
+
+See [approved map](../FREE_API_BATCH_3_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_3_CAPABILITY_AUDIT.md) for provider-specific evidence and rights. No paid access or production activation; PJM raw and derived data internal-only; ENTSO-E and PJM deferred; exact dataset rights and runtime enforcement gated.
