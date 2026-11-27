@@ -1,0 +1,78 @@
+name: EIA electricity retail price check
+on:
+  push:
+    branches: [feature/eia-electricity-check]
+    paths: ['.github/workflows/eia-electricity-check.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/eia-electricity-check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify Colorado residential monthly retail price
+        env:
+          EIA_API_KEY: ${{ secrets.EIA_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, math, re, time
+          import urllib.request as u
+          import urllib.parse as p
+          from urllib.error import HTTPError
+
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          opener = u.build_opener(NoRedirect())
+          key = os.getenv('EIA_API_KEY', '').strip()
+          if not key:
+              print('EIA electricity: unconfigured')
+              raise SystemExit(1)
+
+          def probe(label, route, params):
+              started = time.monotonic()
+              try:
+                  url = 'https://api.eia.gov/v2/' + route + '?' + p.urlencode(params)
+                  req = u.Request(url, headers={'User-Agent': 'YelskyResearch/1.0', 'Accept': 'application/json'})
+                  with opener.open(req, timeout=45) as res:
+                      raw = res.read(262145)
+                      status = res.status
+                  if len(raw) > 262144:
+                      raise ValueError('oversized')
+                  response = json.loads(raw)['response']
+                  rows = response['data']
+                  if len(rows) != 1 or response.get('frequency') != 'monthly':
+                      raise ValueError('wrong frequency or length')
+                  row = rows[0]
+                  v = row.get('price', row.get('value'))
+                  units = str(row.get('price-units', row.get('units', ''))).lower()
+                  units = re.sub(r'[^a-z]', '', units)
+                  if (row.get('stateid') != 'CO' or row.get('sectorid') != 'RES'
+                      or not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', str(row.get('period', '')))
+                      or units not in ('centsperkilowatthour', 'centskwh', 'centsper kwh'.replace(' ', ''))
+                      or v is None or isinstance(v, bool) or not math.isfinite(float(v))
+                      or float(v) < 0):
+                      raise ValueError('unexpected observation')
+                  print(f'{label}: sample_ok; HTTP {status}; period={row["period"]}; price={float(v):.6g} cents/kWh')
+                  return True
+              except HTTPError as exc:
+                  print(f'{label}: HTTP {exc.code}')
+              except Exception as exc:
+                  print(f'{label}: {type(exc).__name__}')
+              finally:
+                  print(f'{label}: elapsed_seconds={time.monotonic()-started:.2f}')
+              return False
+
+          direct = probe('EIA electricity direct', 'electricity/retail-sales/data', [
+              ('frequency', 'monthly'), ('data[]', 'price'), ('facets[sectorid][]', 'RES'),
+              ('facets[stateid][]', 'CO'), ('sort[0][column]', 'period'),
+              ('sort[0][direction]', 'desc'), ('length', '1'), ('api_key', key)])
+          time.sleep(1)
+          series = probe('EIA electricity seriesid', 'seriesid/ELEC.PRICE.CO-RES.M',
+                         [('length', '1'), ('api_key', key)])
+          print('EIA direct retail endpoint: ' + ('passed' if direct else 'unverified'))
+          print('EIA electricity seriesid endpoint: ' + ('passed' if series else 'unverified'))
+          raise SystemExit(0 if direct else 1)
+          PY
