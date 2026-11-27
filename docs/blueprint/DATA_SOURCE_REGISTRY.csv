@@ -1,7 +1,7 @@
 "Source","URL","Coverage","Verification"
 "SEC EDGAR","https://www.sec.gov/search-filings/edgar-application-programming-interfaces","US filings and financial facts","Access, limits and redistribution unverified"
 "SEC bulk","https://www.sec.gov/data-research/sec-data-resources","Financial and ownership datasets","Access, limits and redistribution unverified"
-"FINRA","https://developer.finra.org/","Short interest and short volume","Access, limits and redistribution unverified"
+"FINRA","https://developer.finra.org/","31 candidate public datasets: equity/OTC, fixed-income/securitized aggregates and industry snapshot","Run 46003156214 attempt 2: seven HTTP 200; OAuth and five data samples plus metadata verified; remaining dataset access, full schemas and rights pending; noncommercial authorized research only"
 "CFTC","https://publicreporting.cftc.gov/","Futures positioning","Access, limits and redistribution unverified"
 "FDIC","https://banks.data.fdic.gov/docs/","Bank health","Access, limits and redistribution unverified"
 "FFIEC","https://cdr.ffiec.gov/public/","Bank reports","Access, limits and redistribution unverified"

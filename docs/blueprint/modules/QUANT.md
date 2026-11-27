@@ -33,3 +33,8 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 ## Companies House owner-approved scope
 - YEL-QUANT-026 — Private Company Screener (New).
 See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.
+
+## FINRA owner-approved scope
+- YEL-QUANT-027 — Short Squeeze Risk Analyzer (New).
+- YEL-QUANT-027 — Days-to-cover analysis (Extend).
+See [approved map](../FINRA_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Seven requests passed, five sampled datasets only. Authorized noncommercial research only; no paid fallback or upgrade, proposed 1 GB/month local cap, rights and runtime metering pending.

@@ -64,3 +64,27 @@ See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria.
 - YEL-DEALS-010 — Depositary receipt issuance (Extend).
 - YEL-DEALS-017 — Put-back options and asset transactions (Extend).
 See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Eight sample requests passed; full endpoint, bulk, data rights and runtime remain gated.
+
+## FINRA owner-approved scope
+- YEL-DEALS-035 — Fixed Income Market Monitor (New).
+- YEL-DEALS-036 — Securitized Products Intelligence (New).
+- YEL-DEALS-036 — Mortgage-Backed Securities Dashboard (Extend).
+- YEL-DEALS-036 — Structured Credit Intelligence (Extend).
+- YEL-DEALS-035 — Rule 144A Market Intelligence (Extend).
+- YEL-DEALS-035 — Corporate debt market breadth (Extend).
+- YEL-DEALS-035 — Corporate debt market sentiment (Extend).
+- YEL-DEALS-035 — Agency debt market breadth and sentiment (Extend).
+- YEL-DEALS-027 — Treasury daily and monthly trading aggregates (Extend).
+- YEL-DEALS-027 — Treasury dealer-to-customer trading analysis (Extend).
+- YEL-DEALS-035 — Corporate and agency capped trading volume (Extend).
+- YEL-DEALS-036 — Agency TBA pricing (Extend).
+- YEL-DEALS-036 — Agency mortgage pool pricing (Extend).
+- YEL-DEALS-036 — Adjustable-rate and hybrid MBS pricing (Extend).
+- YEL-DEALS-036 — Agency and non-agency CMO pricing by vintage (Extend).
+- YEL-DEALS-036 — Commercial mortgage-backed securities pricing (Extend).
+- YEL-DEALS-036 — Asset-backed securities pricing (Extend).
+- YEL-DEALS-036 — CBO, CDO and CLO pricing (Extend).
+- YEL-DEALS-036 — Securitized product trading activity (Extend).
+- YEL-DEALS-036 — Securitized product credit-quality segmentation (Extend).
+- YEL-DEALS-036 — Securitized product volume and data corrections (Extend).
+See [approved map](../FINRA_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Seven requests passed, five sampled datasets only. Authorized noncommercial research only; no paid fallback or upgrade, proposed 1 GB/month local cap, rights and runtime metering pending.

@@ -95,3 +95,14 @@ See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria.
 - YEL-EQUITY-038 — Corporate equity and equity-linked bond transactions (Extend).
 - YEL-EQUITY-028 — Litigation alerts (Extend).
 See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Eight sample requests passed; full endpoint, bulk, data rights and runtime remain gated.
+
+## FINRA owner-approved scope
+- YEL-EQUITY-040 — Dark Pool Activity Intelligence (New).
+- YEL-EQUITY-041 — OTC Market Intelligence (New).
+- YEL-EQUITY-042 — Block Trading Intelligence (New).
+- YEL-EQUITY-008 — Consolidated short-interest history (Extend).
+- YEL-EQUITY-009 — Daily short-sale volume (Extend).
+- YEL-EQUITY-008 — Short-interest change alerts (Extend).
+- YEL-EQUITY-010 — Regulation SHO threshold monitoring (Extend).
+- YEL-EQUITY-040 — ATS and non-ATS trading concentration (Extend).
+See [approved map](../FINRA_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Seven requests passed, five sampled datasets only. Authorized noncommercial research only; no paid fallback or upgrade, proposed 1 GB/month local cap, rights and runtime metering pending.
