@@ -116,3 +116,7 @@ See [BEA approved capabilities](../BEA_APPROVED_CAPABILITIES.md); no runtime or 
 - YEL-MACRO-061 — Business Formation Monitor (New).
 - YEL-MACRO-058 — Regional business concentration (Extend).
 See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.
+
+## FINRA owner-approved scope
+- YEL-MACRO-062 — Broker-Dealer Industry Monitor (New).
+See [approved map](../FINRA_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Seven requests passed, five sampled datasets only. Authorized noncommercial research only; no paid fallback or upgrade, proposed 1 GB/month local cap, rights and runtime metering pending.
