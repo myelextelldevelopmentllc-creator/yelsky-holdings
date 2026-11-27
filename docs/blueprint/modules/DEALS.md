@@ -52,3 +52,15 @@ See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance 
 - YEL-DEALS-010 — Securities offerings and capital raising (Extend).
 - YEL-DEALS-011 — Share repurchase disclosures (Extend).
 See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Six requests verified, document containers only; English format, detailed form-code coverage, rights and runtime remain gated.
+
+## Open DART owner-approved scope
+- YEL-DEALS-032 — Capital Proceeds Tracker (New).
+- YEL-DEALS-033 — Corporate Restructuring Intelligence (New).
+- YEL-DEALS-034 — Contingent Capital Intelligence (New).
+- YEL-DEALS-011 — Treasury Stock Intelligence (Extend).
+- YEL-DEALS-008 — Business acquisitions and disposals (Extend).
+- YEL-DEALS-029 — Default and rehabilitation alerts (Extend).
+- YEL-DEALS-010 — Equity and debt registration statements (Extend).
+- YEL-DEALS-010 — Depositary receipt issuance (Extend).
+- YEL-DEALS-017 — Put-back options and asset transactions (Extend).
+See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Eight sample requests passed; full endpoint, bulk, data rights and runtime remain gated.
