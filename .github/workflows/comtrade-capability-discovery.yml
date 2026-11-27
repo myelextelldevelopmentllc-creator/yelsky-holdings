@@ -1,0 +1,70 @@
+name: UN Comtrade free credential discovery
+on:
+  push:
+    branches: [docs/comtrade-capability-audit]
+    paths: ['.github/workflows/comtrade-capability-discovery.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: comtrade-free-credential-discovery
+  cancel-in-progress: false
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/comtrade-capability-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Bounded free-tier verification
+        env:
+          COMTRADE_API_KEY: ${{ secrets.COMTRADE_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, time
+          import urllib.request as u
+          from urllib.parse import urlencode
+          from urllib.error import HTTPError
+          key=os.getenv('COMTRADE_API_KEY','').strip()
+          if not key:
+              print('Comtrade: missing credential')
+              raise SystemExit(1)
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs):
+                  return None
+          opener=u.build_opener(NoRedirect())
+          root='https://comtradeapi.un.org/data/v1/'
+          fixtures=[
+              ('annual merchandise','get/C/A/HS',{'period':'1998','reporterCode':'124','partnerCode':'0','flowCode':'X','cmdCode':'93','maxrecords':'3'},True),
+              ('monthly merchandise','get/C/M/HS',{'period':'202205','reporterCode':'36','partnerCode':'0','flowCode':'M','cmdCode':'90','maxrecords':'3'},True),
+              ('annual services','get/S/A/EB10',{'period':'2022','reporterCode':'842','partnerCode':'0','flowCode':'X','cmdCode':'TOTAL','maxrecords':'3'},True),
+              ('final availability','getDa/C/A/HS',{'period':'2022','reporterCode':'36'},False),
+              ('release updates','getLiveUpdate',{},False)]
+          try:
+              for i,(label,path,params,trade) in enumerate(fixtures):
+                  if i: time.sleep(2)
+                  req=u.Request(root+path+'?'+urlencode(params),headers={'Ocp-Apim-Subscription-Key':key,'Accept':'application/json'})
+                  try:
+                      with opener.open(req,timeout=25) as res:
+                          if res.status!=200: raise ValueError('status')
+                          raw=res.read(1048577)
+                          if len(raw)>1048576: raise ValueError('response cap')
+                      print(label+': HTTP 200')
+                      obj=json.loads(raw.decode('utf-8-sig'))
+                      if isinstance(obj,dict) and (obj.get('error') or obj.get('errorMessage')): raise ValueError('API error')
+                      rows=obj.get('data') if isinstance(obj,dict) else obj
+                      if not isinstance(rows,list) or not all(isinstance(x,dict) for x in rows): raise ValueError('data shape')
+                      if trade and len(rows)>3: raise ValueError('record cap')
+                      if not rows:
+                          print(label+': empty sample; content unverified')
+                      else:
+                          if trade and not all('primaryValue' in x for x in rows): raise ValueError('trade value field')
+                          print(label+': nonempty sample validated')
+                      if i==0 and not rows: raise ValueError('authentication fixture empty')
+                  except HTTPError as e:
+                      print(label+': HTTP '+str(e.code)+'; stopping')
+                      raise SystemExit(1)
+              print('Comtrade: bounded audit completed; five requests; no data persisted')
+          except SystemExit: raise
+          except Exception as e:
+              print('Comtrade: '+type(e).__name__+'; stopping without retry')
+              raise SystemExit(1)
+          PY
