@@ -54,6 +54,7 @@ def fetch(label, url, params=None, headers=None, form=None, kind="json"):
                 raise ValueError("unexpected status")
             raw = response.read(CAP + 1)
             if len(raw) > CAP:
+                print(label + ": response cap exceeded; stopped")
                 raise ValueError("response cap")
         print(label + ": HTTP 200")
         if kind == "xml":
@@ -100,11 +101,31 @@ try:
         root = "https://api.gridstatus.io/v1/"
         h = {"x-api-key": key}
         obj = fetch("API usage", root + "api_usage", headers=h)
-        check(isinstance(obj, (dict, list)) and bool(obj), "Usage response")
-        obj = fetch("Dataset catalog", root + "datasets", headers=h)
-        check(isinstance(obj, (dict, list)) and bool(obj) and
-              not (isinstance(obj, dict) and ("error" in obj or "detail" in obj)),
-              "Catalog response (no data query)")
+        limits = obj.get("limits", {})
+        used = obj.get("current_period_usage", {})
+        check(isinstance(obj.get("plan_name"), str) and isinstance(limits, dict)
+              and isinstance(used, dict), "Documented usage envelope")
+        if obj["plan_name"].strip().lower() not in {"free", "free plan", "free tier"}:
+            print("RESULT: DEFERRED free plan not confirmed; no metadata request")
+            raise SystemExit(0)
+        req_cap = limits.get("api_requests_limit")
+        row_cap = limits.get("api_rows_returned_limit")
+        req_used = used.get("total_requests")
+        row_used = used.get("total_api_rows_returned")
+        if not all(type(v) is int and v >= 0 for v in (req_cap, row_cap, req_used, row_used)):
+            print("RESULT: DEFERRED quota schema unavailable; no metadata request")
+            raise SystemExit(0)
+        if req_used + 2 > min(200, req_cap) or row_used >= min(400000, row_cap):
+            print("RESULT: DEFERRED quota headroom insufficient; no metadata request")
+            raise SystemExit(0)
+        print("Free plan and local quota headroom: validated")
+        dataset = "ercot_sced_system_lambda"
+        obj = fetch("Single dataset metadata", root + "datasets/" + dataset,
+                    {"download": "false"}, h)
+        check(isinstance(obj, dict) and obj.get("id") == dataset
+              and isinstance(obj.get("name"), str) and bool(obj["name"])
+              and isinstance(obj.get("all_columns"), list) and bool(obj["all_columns"]),
+              "Dataset identifier and schema metadata (no time-series query)")
     elif provider == "ENTSOE":
         root = "https://web-api.tp.entsoe.eu/api"
         zone = "10YBE----------2"

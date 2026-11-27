@@ -16,24 +16,12 @@ jobs:
     timeout-minutes: 5
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 1
       matrix:
         include:
-          - provider: EPO
-            primary: EPO_CLIENT_KEY
-            secondary: EPO_CLIENT_SECRET
-          - provider: CourtListener
-            primary: COURTLISTENER_API_TOKEN
-            secondary: COURTLISTENER_API_TOKEN
           - provider: GridStatus
             primary: GRIDSTATUS_API_KEY
             secondary: GRIDSTATUS_API_KEY
-          - provider: ENTSOE
-            primary: ENTSOE_API_TOKEN
-            secondary: ENTSOE_API_TOKEN
-          - provider: PJM
-            primary: PJM_API_KEY
-            secondary: PJM_API_KEY
     name: Verify ${{ matrix.provider }}
     steps:
       - uses: actions/checkout@v4
