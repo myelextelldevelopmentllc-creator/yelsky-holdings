@@ -1,6 +1,6 @@
 # API and source access registry — v0.3
 
-All 205 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 78 source rows have named credential/contact references (54 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
+All 214 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 80 source rows have named credential or contact references, covering 55 distinct identifiers including shared credentials, alternatives, credential pairs and SEC contact headers. Credential names are registry references. Configuration and live verification evidence are recorded separately. Keep actual credential values in the configured secret store. Check each source's access record for public or bulk access, endpoint entitlement and publication status.
 
 | Source | Credential reference | Access | Priority | Setup / documentation |
 |---|---|---|---|---|
