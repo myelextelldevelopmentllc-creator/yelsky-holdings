@@ -70,3 +70,7 @@ See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and 
 ## Companies House owner-approved scope
 - YEL-UI-029 — Private Markets Intelligence (New).
 See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.
+
+## EDINET owner-approved scope
+- YEL-UI-030 — Bilingual Disclosure Workbench (New).
+See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Six requests verified, document containers only; English format, detailed form-code coverage, rights and runtime remain gated.
