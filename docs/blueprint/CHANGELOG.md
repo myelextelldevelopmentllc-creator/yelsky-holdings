@@ -1,5 +1,9 @@
 # Changelog
 
+## NASA verified access (proposed)
+- Recorded three passing sample/status tests on main, dated quota evidence and owner-reported token expiry; no credential values. Five access records updated without altering source or feature IDs.
+- Protected Earthdata downloads, FIRMS data endpoints, other NASA capabilities and publication rights still require separate verification. No runtime or deployment changes.
+
 ## Additional NASA capability approvals (proposed)
 - Eight approvals: three new IDs and five existing-ID extensions (421 total); four source entries (178 total), no additional credential names (54 total).
 - Added acceptance criteria, source rights and inventory updates; EPIC approved for Earth viewer scope. Documentation only; no activation, secrets, purchases or production changes.

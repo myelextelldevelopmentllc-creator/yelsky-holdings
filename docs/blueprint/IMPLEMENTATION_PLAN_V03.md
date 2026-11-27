@@ -48,3 +48,6 @@ Apply [mandatory audit policy](PROVIDER_CAPABILITY_AUDIT.md) to every provider. 
 
 ## Additional NASA capability overlay
 Prioritize credential health and source lifecycle in core controls; then permitted Earth browse, historical disaster/FRP, public space biotechnology and multimedia, and space industry dashboard. See [acceptance and gates](NASA_CAPABILITY_EXTENSIONS.md). No production changes.
+
+## NASA credential verification checkpoint
+All three sample/status checks passed in run 45925022494. Next NASA pilot: bounded CMR/GIBS/EONET metadata/browse, separately test protected Earthdata download and FIRMS availability/data endpoints with approved small samples; retain mission retirement/rights gates. Continue acquisition with EIA; audit full documented capability inventory before proposing new IDs. No paid calls or deployment authorized.
