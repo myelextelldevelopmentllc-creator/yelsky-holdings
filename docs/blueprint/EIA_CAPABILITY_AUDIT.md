@@ -1,0 +1,40 @@
+# EIA provider capability audit — initial family inventory
+Owner reported EIA_API_KEY saved in GitHub. Verification workflow is separate and initially pending. Baseline 421 features, 178 sources, 54 credential/contact references; EIA and EIA Hourly Electric Grid Monitor already exist. No new permanent feature IDs or credentials assigned by this PR.
+
+## Official documentation reviewed 2026-11-26
+- API documentation: https://www.eia.gov/opendata/documentation.php
+- Route browser: https://www.eia.gov/opendata/browser/
+- Bulk catalog: https://www.eia.gov/opendata/bulk-downloads.php
+- Legacy bulk format documentation: https://www.eia.gov/opendata/v1/bulkfiles.php
+- Keyless manifest: https://api.eia.gov/bulk/manifest.txt
+- Terms: https://www.eia.gov/opendata/terms-of-service.php
+- Copyright/reuse: https://www.eia.gov/about/copyrights_reuse.php
+- Throttling: https://www.eia.gov/opendata/faqs.php
+
+EIA-produced government information is generally public domain; attribute EIA and publication date; third-party materials and trademarks have separate restrictions. Distinguish original data from Yelsky calculations. Do not imply endorsement. API terms and dataset rights apply. No paid subscriptions. JSON data responses limited to 5,000 rows; deterministic sorting and pagination required. FAQ guidance is approximately under 9,000/hour sustained and below 5/second burst under ideal conditions, not guaranteed. Proposed initial cap 1 request/second and 120/hour; stop/back off on denial or throttling. Exact endpoint-specific constraints remain unverified.
+
+## Audit coverage
+[EIA family inventory](EIA_CAPABILITY_INVENTORY.csv) covers 15 documented API/data families, including outlook editions, densified biomass and legacy CO2. Root catalog sample is not a complete endpoint audit; recursively enumerate route metadata, facets, fields, frequencies, source survey and version under explicit request budget. Record each leaf, owner approval, mapping, coverage, rights and fixture before activation. Do not infer all dataset entitlements from a single price sample.
+
+## Bulk ingestion plan
+Check manifest at bounded cadence; record source last_updated/modified, license, archive URL and hash; only download changed allowlisted HTTPS ZIPs with size/time limits. Treat line-delimited JSON and series/category records separately. Validate archive paths and expansion ratio, stream, stage then atomically publish validated normalized data. Keep original revisions and forecast edition/vintage metadata, missing values, units and release timestamps. Store large archives outside Git, no cloud charges without approval. Keyless bulk access does not imply every API route has a bulk equivalent. Preserve older archive editions and deprecated series without claiming freshness. Use API v2 for targeted updates; no v1 API dependency. Do not download archives in credential check.
+
+## Proposed extensions and gaps — owner approval pending
+No feature ID assignments or registry scope changes until owner approval. Candidate related IDs only.
+| Proposal | Related existing IDs (YEL- prefix) | Acceptance idea |
+|---|---|---|
+| Energy price spreads and refining margin proxies | MACRO-033; INTEL-028 | WTI/Brent spreads, retail fuel margins and illustrative crack spreads; matched units and dates; no executable futures quotes. |
+| Energy inventory and seasonal deviation dashboard | MACRO-034 | Oil and gas storage against historical seasonal bands, days of supply only with consistent denominators. |
+| Regional household energy affordability | MACRO-005; INTEL-028 | Retail electricity/gas/fuel prices, household expenditures and income-linked burden when independent income sources support it. |
+| Energy forecast revision and accuracy tracker | MACRO-022; CORE-008; CORE-012 | Preserve STEO/AEO/IEO release editions; compare matching target periods, cases and eventual actuals with error metrics. |
+| Energy scenario comparison laboratory | EXPOSURE-030; MACRO-022 | Compare publisher-defined baseline and alternatives, link disclosed company sensitivities; scenario not certainty. |
+| Renewable deployment and capacity trends | ATLAS-046; ATLAS-047 | Installed capacity, generation, capacity factor where comparable, technology and geographic breakdowns. |
+| Coal and biomass industry intelligence | INTEL-028 | Production, sales, prices, aggregate labor productivity and fuel substitution trends. |
+| Petroleum import composition and energy trade concentration | MACRO-043; MACRO-044; ATLAS-020 | Country and grade shares, concentration measures, documented denominator and unknowns. |
+| Nuclear generation and historical aggregate outage trends | INTEL-028; ATLAS-047 | Aggregate US/region capacity and historical outage trends, no facility vulnerability or live operational targeting. |
+| Energy efficiency and intensity dashboard | MACRO-016; MACRO-025 | Energy per GDP, per capita and by sector; harmonize units, price basis and dates. |
+| Energy data release and revision calendar | MACRO-035; CORE-012 | Publisher release schedule and version history; actual vs forecast separate; never invent consensus. |
+| Energy demand nowcast validation | MACRO-045; ATLAS-045 | Weather-adjusted aggregate load and fuel trends tested out of sample versus official activity; no causal or trading claims. |
+
+## Release gates
+Read-only smoke test uses one route catalog query, one historical WTI row and one public manifest request, no secrets logged, no redirects, no archive download, no deployment. Key configured and sample access are not all-route entitlement. Run separate leaf-level tests and bulk fixture checks before production. Data and outputs require provenance, rights, unit checks, revisions, coverage and legacy parity. No actual integration in this PR.
