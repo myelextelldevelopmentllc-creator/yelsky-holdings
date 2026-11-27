@@ -1,0 +1,93 @@
+name: Companies House capability discovery
+on:
+  push:
+    branches: [docs/companies-house-capability-audit]
+    paths: ['.github/workflows/companies-house-capability-discovery.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/companies-house-capability-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe bounded public corporate metadata
+        env:
+          COMPANIES_HOUSE_API_KEY: ${{ secrets.COMPANIES_HOUSE_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, time
+          import urllib.request as u
+          from urllib.error import HTTPError
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener=u.build_opener(NoRedirect())
+          key=os.getenv('COMPANIES_HOUSE_API_KEY','').strip()
+          if not key:
+              print('Companies House: unconfigured')
+              raise SystemExit(1)
+          auth='Basic '+base64.b64encode((key+':').encode()).decode()
+          print('::add-mask::'+auth)
+          root='/company/00445790'
+          paths={
+              'profile':root,
+              'search':'/search/companies?q=TESCO&items_per_page=2',
+              'advanced':'/advanced-search/companies?company_name_includes=TESCO&size=2',
+              'filings':root+'/filing-history?items_per_page=2',
+              'filings page 2':root+'/filing-history?items_per_page=2&start_index=2',
+              'officers':root+'/officers?items_per_page=2',
+              'charges':root+'/charges?items_per_page=2',
+              'control':root+'/persons-with-significant-control?items_per_page=2',
+              'control statements':root+'/persons-with-significant-control-statements?items_per_page=2',
+          }
+          calls=0
+          def get(label,host,path,optional=False):
+              global calls
+              if calls>=10:
+                  raise ValueError('budget')
+              if calls: time.sleep(1.1)
+              calls+=1
+              req=u.Request('https://'+host+path,headers={'Authorization':auth,'Accept':'application/json','User-Agent':'YelskyResearch/1.0'})
+              try:
+                  with opener.open(req,timeout=15) as res:
+                      raw=res.read(524289)
+                  if len(raw)>524288: raise ValueError('byte cap')
+                  obj=json.loads(raw)
+                  if not isinstance(obj,dict): raise ValueError('shape')
+                  print(label+': HTTP 200')
+                  return obj
+              except HTTPError as e:
+                  print(label+': HTTP '+str(e.code))
+                  if optional and e.code==404: return None
+                  raise SystemExit(1)
+          try:
+              for label,path in paths.items():
+                  obj=get(label,'api.company-information.service.gov.uk',path,label in ('charges','control','control statements'))
+                  if obj is None: continue
+                  if label=='profile':
+                      if obj.get('company_number')!='00445790': raise ValueError('fixture identity')
+                  else:
+                      if not isinstance(obj.get('items'),list): raise ValueError('list shape')
+                  if label=='filings': filings=obj
+                  print(label+': sample shape passed')
+              doc_id=None
+              for item in filings.get('items',[]):
+                  if not isinstance(item,dict): continue
+                  link=item.get('links',{}).get('document_metadata','')
+                  if isinstance(link,str):
+                      m=re.fullmatch(r'https://document-api\.company-information\.service\.gov\.uk/document/([A-Za-z0-9_-]{1,128})',link)
+                      if m:
+                          doc_id=m.group(1)
+                          break
+              if doc_id:
+                  obj=get('document metadata','document-api.company-information.service.gov.uk','/document/'+doc_id)
+                  if not isinstance(obj.get('resources'),dict): raise ValueError('metadata shape')
+                  print('document metadata: sample shape passed')
+              else: print('document metadata: no eligible fixture; not tested')
+              print('Companies House bounded audit completed: calls='+str(calls)+'; inspect individual outcomes; no full entitlement claim')
+          except SystemExit: raise
+          except Exception as e:
+              print('Companies House: '+type(e).__name__+'; stopping')
+              raise SystemExit(1)
+          PY
