@@ -55,3 +55,6 @@
 
 ## OpenFIGI owner-approved scope
 22 owner-approved capabilities: 4 new permanent IDs, 18 extensions; 436 features, 205 source records, 54 credential/contact references. [Approved specification](OPENFIGI_APPROVED_CAPABILITIES.md) and [approved map](OPENFIGI_APPROVED_PROPOSAL_MAP.csv). Existing source/key reused; no paid access or production activation. PR #43 merged; older PR #42 overlaps and should not be merged separately. Live audit result unavailable.
+
+## Live sample verification — 2026-11-26 ET
+[Run #2](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/45937742158), job 140304749120, main commit f6166e89b716851c30689224f4de40c3a28e0c4a: independently inspected successful job logs. All 14 bounded calls returned HTTP 200. Schema shape, two ordered mapping jobs (known FIGI and IBM ticker with unlisted opt-in), authenticated mapping quota header 250, all eight enum catalogs, search/filter first and second pages, cursor validation, filter total and search/filter quota headers 20 passed. This supersedes prior pending live-sample status only. It does not establish every identifier type, asset class, filter combination, historical coverage, rights, production integration or application regression success. No new credentials or paid access.
