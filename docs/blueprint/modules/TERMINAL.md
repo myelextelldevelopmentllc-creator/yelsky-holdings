@@ -75,3 +75,16 @@ See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and 
 - YEL-TERMINAL-050 — Real-time company alerts (Extend).
 - YEL-TERMINAL-012 — Real-time disqualification alerts (Extend).
 See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.
+
+## EDINET owner-approved scope
+- YEL-TERMINAL-054 — Investment Fund Disclosure Explorer (New).
+- YEL-TERMINAL-014 — Japanese annual financial reports (Extend).
+- YEL-TERMINAL-014 — Semiannual and historical quarterly reports (Extend).
+- YEL-TERMINAL-014 — Consolidated versus standalone financial analysis (Extend).
+- YEL-TERMINAL-029 — Historical financial restatement tracking (Extend).
+- YEL-TERMINAL-012 — Related-party transaction analysis (Extend).
+- YEL-TERMINAL-009 — Executive compensation analysis (Extend).
+- YEL-TERMINAL-012 — Corporate governance intelligence (Extend).
+- YEL-TERMINAL-005 — Business segment profitability analysis (Extend).
+- YEL-TERMINAL-008 — Corporate risk factor extraction (Extend).
+See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Six requests verified, document containers only; English format, detailed form-code coverage, rights and runtime remain gated.
