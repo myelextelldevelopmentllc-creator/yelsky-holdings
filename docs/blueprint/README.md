@@ -10,3 +10,5 @@ Start with [Master Blueprint](MASTER_BLUEPRINT.md), [feature registry](FEATURE_R
 
 ## Terminal 2.0 implementation
 [Legacy feature preservation audit](LEGACY_PARITY_AUDIT.md) · [Machine-readable contract](legacy_parity_contract.json). PR A adds tests and registry updates only. Legacy default remains unchanged.
+
+[Global monitoring plan and expanded source/credential list](GLOBAL_MONITORING_PLAN.md) — proposed weather, energy and index expansion; no production changes.

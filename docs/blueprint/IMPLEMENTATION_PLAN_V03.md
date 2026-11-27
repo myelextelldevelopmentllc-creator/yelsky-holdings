@@ -39,3 +39,6 @@ Implement registry manifest validator, endpoint allowlist, redacted diagnostics,
 
 ## Review and change management
 Every new idea mapped to stable ID or explicit extension, dependencies, access/license, acceptance test, status and changelog. Feature statuses only changed with implementation evidence; a merged doc PR does not count as implemented. Each code PR reviewable and reversible, no auto merge or production deployment. P0 gate precedes redesigned default interface.
+
+## Global monitoring execution overlay (proposed)
+See [GLOBAL_MONITORING_PLAN.md](GLOBAL_MONITORING_PLAN.md). During coding-limit downtime acquire eligible P1 credentials and document endpoint rights, sample response formats and quota budgets; do not activate all providers. Prioritize production health and shared provider framework, then keyless weather/economic index pilots, EIA/Ember and selected regional electricity sources, then linked hazard/exposure/Brain. Existing PR A/B/C/D/E sequencing and release gates remain applicable; no app rewrites or deployment. Dates are stretch planning targets, not commitments.

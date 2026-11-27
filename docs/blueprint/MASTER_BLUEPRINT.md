@@ -39,3 +39,6 @@ Owner approved recent proposals. Preserve all 393 previous feature records; add 
 
 ## Implementation preparation — PR A
 The 398 feature IDs remain unchanged. Candidate source registry grows to 127 with Landsat and PatentsView; exact endpoint validation still required. [Legacy preservation contract and audit](LEGACY_PARITY_AUDIT.md) record static baseline and test gates. No production application or deployment changes; implementation status remains unchanged until verified.
+
+## Global monitoring expansion — proposed
+Add 7 distinct IDs and 9 existing-ID extensions, plus 27 source/dataset access entries. Total 405 feature IDs, 154 sources, 54 named credential/contact references. See [global monitoring plan](GLOBAL_MONITORING_PLAN.md) for weather, electricity, commodity, trade and risk index scope, source gates and implementation schedule. Keep all prior requirements and statuses unchanged; no source or feature declared implemented by this update.

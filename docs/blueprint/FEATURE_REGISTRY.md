@@ -472,3 +472,16 @@ Existing IDs and status unchanged. See [proposal mapping and acceptance criteria
 | YEL-UI-025 | Shared historical date context | Planned / unverified |
 | YEL-UI-026 | Cross-panel filter propagation | Planned / unverified |
 | YEL-UI-027 | API Control Center | Planned / unverified |
+
+## Global monitoring expansion (proposed)
+
+| ID | Requirement | Status |
+|---|---|---|
+| YEL-ATLAS-046 | Renewable energy resource and weather potential | Planned / unverified |
+| YEL-ATLAS-047 | Electricity generation mix and emissions intensity | Planned / unverified |
+| YEL-ATLAS-048 | Drought, flood and water stress monitoring | Planned / unverified |
+| YEL-MACRO-047 | Global economic activity and leading indicator monitor | Planned / unverified |
+| YEL-MACRO-048 | Global supply chain pressure and trade nowcast monitor | Planned / unverified |
+| YEL-MACRO-049 | Policy uncertainty and geopolitical risk index monitor | Planned / unverified |
+| YEL-EXPOSURE-030 | Weather and energy sensitivity scenarios | Planned / unverified |
+See [Global monitoring plan](GLOBAL_MONITORING_PLAN.md) for existing-ID extensions.

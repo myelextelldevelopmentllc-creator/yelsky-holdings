@@ -1,5 +1,9 @@
 # Changelog
 
+## Global monitoring expansion (proposed)
+- Added 7 permanent IDs, 9 scope extensions and 27 source/dataset entries. Preserved all prior feature, source and credential rows byte-for-byte.
+- Expanded acquisition priorities, source rights, weather/energy/index plan and feature-source coverage. No actual secret values, subscriptions, endpoint calls or runtime changes.
+
 ## Terminal 2.0 shell — PR B
 - Added an optional navigation shell over the published dashboard, with a function directory, company commands, pins, recent locations, saved workspace templates and a Brain shortcut.
 - Added two opt-in security link groups for the research terminal and data inspector. The inspector reads observations and source details from the published snapshot.

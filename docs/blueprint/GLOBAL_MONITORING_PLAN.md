@@ -1,0 +1,69 @@
+# Global monitoring — weather, energy, trade and indices
+Proposed expansion requested by owner. Preserve all 398 previous feature records and current implementation statuses. New requirements remain unimplemented. No production or account actions authorized. Data registry source rows include distinct datasets under existing providers, not unique vendors.
+
+## Products and interface
+Atlas weather workspace (WEA): global forecast map/layers, selected-region historical weather, forecast issue/valid times, alerts, observed versus modeled data, degree days, precipitation, wind and temperature. Energy workspace (NRG): regional load (MW), energy (MWh), fuel mix, generation, price and carbon intensity, petroleum inventories, natural gas storage, infrastructure map. Macro index workspace (GIX): source-published indicators, supply chain pressure, business-cycle signals, trade nowcasts, uncertainty, commodity and food reference prices, and financial conditions. No real-time claim without source latency and licensing. No individual tracking or operational instructions for critical infrastructure; aggregate research data only.
+
+## Feature mapping
+| Permanent ID | New or extension | Scope | Source candidates |
+|---|---|---|---|
+| YEL-ATLAS-046 | New | Renewable energy resource and weather potential | NASA POWER; ECMWF Open Data; Copernicus Climate Data Store (ERA5) |
+| YEL-ATLAS-047 | New | Electricity generation mix and emissions intensity | Ember electricity data; IEA Monthly Electricity Statistics; Elexon Insights; EIA Hourly Electric Grid Monitor; ENTSO-E |
+| YEL-ATLAS-048 | New | Drought, flood and water stress monitoring | US Drought Monitor / NIDIS; Copernicus GloFAS; NASA GPM IMERG; NOAA CPC ENSO |
+| YEL-MACRO-047 | New | Global economic activity and leading indicator monitor | OECD Composite Leading Indicators; Dallas Fed Weekly Economic Index; FRED; World Bank |
+| YEL-MACRO-048 | New | Global supply chain pressure and trade nowcast monitor | NY Fed Global Supply Chain Pressure Index; Kiel Trade Indicator; PortWatch |
+| YEL-MACRO-049 | New | Policy uncertainty and geopolitical risk index monitor | Global EPU / WUI; Geopolitical Risk Index; GDELT |
+| YEL-EXPOSURE-030 | New | Weather and energy sensitivity scenarios | ECMWF Open Data; NASA POWER; EIA; Ember electricity data; Global Energy Monitor |
+| YEL-ATLAS-039 | Extension | Global weather forecast and historical weather panels; precipitation, wind, temperature, storm alerts and model issue/valid time. | NOAA NWS API; ECMWF Open Data; Copernicus Climate Data Store (ERA5); NASA POWER; NASA GPM IMERG; NOAA CPC ENSO |
+| YEL-ATLAS-040 | Extension | Global energy infrastructure inventory by fuel, status and dated capacity; not live plant operations. | Global Energy Monitor |
+| YEL-INTEL-028 | Extension | Regional aggregate electricity demand, generation, wholesale prices, flows, fuel mix, reserves and gas/petroleum inventories when sourced; no operational grid targeting. | EIA Hourly Electric Grid Monitor; EIA; ENTSO-E; Ember electricity data; IEA Monthly Electricity Statistics; Elexon Insights; IESO Ontario; AEMO NEMWeb; PJM Data Miner; Grid Status hosted API; Electricity Maps |
+| YEL-MACRO-025 | Extension | Country energy self-sufficiency, electricity mix, import reliance and fuel dependence. | IEA Monthly Electricity Statistics; Ember electricity data; EIA |
+| YEL-MACRO-034 | Extension | Expand oil inventories to dated petroleum balances and natural gas storage with source-defined units and geography. | EIA |
+| YEL-MACRO-033 | Extension | Global food, energy, industrial metals and agricultural reference price baskets, not licensed real-time futures. | World Bank Pink Sheet; FAO Food Price Index |
+| YEL-MACRO-020 | Extension | Financial conditions and market stress monitor; optional licensed historical implied volatility. | Chicago Fed NFCI / ANFCI; Cboe VIX historical data; OFR Financial Stress Index |
+| YEL-ATLAS-045 | Extension | Weather-adjusted economic activity with degree days, seasonality, validation and error metrics. | NASA POWER; Copernicus Climate Data Store (ERA5); EIA Hourly Electric Grid Monitor |
+| YEL-ATLAS-018 | Extension | Port congestion, trade lane disruption and high-frequency trade proxies; no exact cargo assertion. | PortWatch; Kiel Trade Indicator |
+
+## Index catalog and calculations
+Publisher indicators remain separate from Yelsky-created composites. Store source, exact series identifier, observation period, released/ingested times, vintage, coverage, unit, base period, methodology and license. Never merge series with incompatible frequencies without documented transformations. No fabricated nowcasts.
+- GSCPI (NY Fed): monthly global supply chain pressure; Kiel trade estimates and PortWatch maritime proxies separately; customs trade from UN Comtrade separately.
+- OECD CLI: monthly turning-point signal relative to trend; Dallas Fed WEI and Chicago Fed NFCI/ANFCI are US indicators, not world aggregates. GPR, EPU, WUI as published with attribution and method; World Bank Pink Sheet and FAO food price baskets. Cboe VIX historical only if rights permit; licensed PMI, Baltic freight and real-time exchange indices remain deferred unless permitted.
+- Potential Yelsky composites: Global Activity, Energy Demand, Supply Chain Stress, Climate Disruption. First use equal-weight z-scores across predeclared available components on consistent direction, rolling training window (e.g. 5 years), minimum coverage threshold (e.g. 70% planned weight), no future vintages, document weighting by country and missing data, compare against observed benchmarks. Parameters are proposed, not calibrated; suppress insufficient coverage, publish uncertainty and backtests before deployment.
+- Weather adjustment: estimate regional demand versus heating/cooling degree days, calendar and seasonal effects with out-of-sample validation. Do not confuse correlation and causation. Separate MW and MWh, fuel type, timezone, physical grid zone vs country, imports, gross/net generation, and emissions intensity conventions. EIA/ENTSO-E and publicly licensed regional data first. Forecast ensemble uncertainty and historical reanalysis explicitly labeled.
+
+## Source access gates
+- NOAA NWS API — Keyless contact User-Agent currently; future key may be required; US coverage; observe cache and request guidance; review product-specific rights. Official reference: https://www.weather.gov/documentation/services-web-api
+- ECMWF Open Data — Open download; no key for public subset; CC BY 4.0 and ECMWF terms; attribution; rolling archive, limited products; storage/compute costs. Official reference: https://www.ecmwf.int/en/forecasts/datasets/open-data
+- Copernicus Climate Data Store (ERA5) — Personal access token; separate from Sentinel Hub OAuth; Accept dataset-specific terms; queues and quotas; reanalysis is not live measurement. Official reference: https://cds.climate.copernicus.eu/en/how-to-api
+- NASA POWER — Public REST API candidate; Review dataset attribution, latency and resolution; irradiance not observed electricity generation. Official reference: https://power.larc.nasa.gov/docs/services/api/
+- NASA GPM IMERG — Reuse Earthdata account/token where required; Different latency/quality by product; review resolution, attribution and download terms. Official reference: https://gpm.nasa.gov/data/imerg
+- Copernicus GloFAS — CDS/CEMS data access; endpoint dependent; Verify exact CEMS dataset and access; forecast probabilities not observed damage. Official reference: https://global-flood.emergency.copernicus.eu/general-information/about-glofas/
+- US Drought Monitor / NIDIS — Public GIS and statistical downloads; US scope; review data-specific terms and update dates. Official reference: https://www.drought.gov/data-download
+- NOAA CPC ENSO — Public reports/data; Cite exact index and baseline; seasonal outlook uncertainty. Official reference: https://www.cpc.ncep.noaa.gov/products/analysis_monitoring/enso_advisory/ensodisc.shtml
+- Ember electricity data — Registered API key; Open electricity datasets; check exact dataset attribution, API limits and third-party exceptions. Official reference: https://ember-energy.org/data/api/
+- IEA Monthly Electricity Statistics — Free dataset download; This named dataset CC BY 4.0 per product page; other IEA products can be paid or restricted. Official reference: https://www.iea.org/data-and-statistics/data-product/monthly-electricity-statistics
+- Global Energy Monitor — Public download; dataset/form dependent; Verify individual tracker license and redistribution before use; dated facility inventory not live status. Official reference: https://globalenergymonitor.org/download-data
+- Elexon Insights — Public API, no key; BMRS Data Licence Terms and attribution apply; country/zone scope. Official reference: https://developer.data.elexon.co.uk/
+- IESO Ontario — Public reports/downloads; Ontario only; review report terms and revision policy. Official reference: https://www.ieso.ca/power-data/data-directory
+- AEMO NEMWeb — Public market data files; authentication dataset-dependent; NEM not whole Australia; review terms, timezone and reporting intervals. Official reference: https://www.aemo.com.au/energy-systems/electricity/national-electricity-market-nem/data-nem
+- PJM Data Miner — Registered API key; approval required; Internal-use restriction; redistribution requires PJM licence; no public display/export until cleared. Official reference: https://www.pjm.com/markets-and-operations/etools/data-miner-2/
+- Grid Status hosted API — Free account/limited tier candidate; Check API quota and public/commercial rights; no paid upgrade; open-source library distinct from hosted API. Official reference: https://www.gridstatus.io/products/api
+- Electricity Maps — Conditional research access; commercial paid; Commercial API is paid; no default acquisition or calls; prefer Ember/EIA/Elexon. Official reference: https://app.electricitymaps.com/api
+- NY Fed Global Supply Chain Pressure Index — Public index download; Cite methodology and release/revision date; check underlying data and display terms. Official reference: https://www.newyorkfed.org/research/policy/gscpi
+- Kiel Trade Indicator — Public CSV download; Model estimate, not actual customs totals; verify terms and coverage. Official reference: https://www.kielinstitut.de/research/topics/international-trade/kiel-trade-indicator/
+- OECD Composite Leading Indicators — Existing OECD SDMX access; Relative to trend, not GDP growth; revisions and dataset terms. Official reference: https://www.oecd.org/en/data/datasets/oecd-composite-leading-indicators-clis.html
+- Dallas Fed Weekly Economic Index — Public download or existing FRED key; US only; component and series rights; revision date. Official reference: https://www.dallasfed.org/research/wei
+- Chicago Fed NFCI / ANFCI — Public download or existing FRED key; US only; do not treat as global index; verify series rights. Official reference: https://www.chicagofed.org/research/data/nfci/current-data
+- Global EPU / WUI — Public research downloads; WUI https://www.policyuncertainty.com/wui_quarterly.html; Check research data reuse rights and attribution; news/text proxies not probabilities. Official reference: https://www.policyuncertainty.com/global_monthly.html
+- Geopolitical Risk Index — Public research download; Verify reuse terms; cite Caldara/Iacoviello; not event probability. Official reference: https://policyuncertainty.com/gpr.html
+- World Bank Pink Sheet — Public dataset; existing World Bank source; Reference prices not tradable quotes; dataset terms and revisions. Official reference: https://www.worldbank.org/en/research/commodity-markets
+- FAO Food Price Index — Public download; Check FAO reuse and attribution; monthly, some estimated components. Official reference: https://www.fao.org/worldfoodsituation/foodpricesindex/en/
+- Cboe VIX historical data — Public historical download; real-time licensed separately; Public quote scraping prohibited; verify redistribution/derived-data permissions and trademarks; no automatic live feed. Official reference: https://www.cboe.com/tradable-products/vix/vix-historical-data
+No new subscriptions. All sources require endpoint-specific terms, quota, and display/redistribution validation before activation; free does not mean commercial rights. API secret names only. Never expose tokens in browser, logs or generated assets.
+
+## Fast implementation sequence (relative to next development session)
+Day 0–2: owner registers eligible P1 keys; check provider terms, configure secrets server-side. Investigate production monitor HTTP 403 independently; do not relax access controls. PR #29 is merged on main; retain its successful CI baseline and verify the deployed shell independently. Preserve legacy shell.
+Days 3–7: reversible entity IDs and provider manifest framework; versioned country/region, grid zone and time-series schema; keyless prototypes with NOAA NWS, NASA POWER, OECD CLI, GSCPI, EIA bulk if permitted. Synthetic tests first.
+Days 8–14: source-specific connectors for ECMWF subset, CDS ERA5, EIA, Ember, IEA monthly; baseline fixtures, quotas, cached samples; no huge full-globe grids by default. First regional dashboard and country-level index catalog. 
+Days 15–30: extend to Elexon, ENTSO-E, approved IESO/AEMO, food/commodity, uncertainty, PortWatch/Kiel trade data; add geographic and energy exposure scenarios and linked Brain read-only tools. Verify dated source evidence, cross-module identity, permissions and UI parity.
+Days 31–90: remaining region and dataset pilots, hazard models and composites, Atlas and other pre-existing roadmap modules in parallel as capacity allows; conditional provider keys only after need and rights established. Full global coverage, all 398 prior requirements and new features remain long-term goals; no guarantee of completion in 90 days.
