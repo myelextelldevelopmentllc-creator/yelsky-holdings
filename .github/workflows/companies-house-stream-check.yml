@@ -1,0 +1,49 @@
+name: Companies House streaming credential check
+on:
+  push:
+    branches: [docs/companies-house-approved-specifications]
+    paths: ['.github/workflows/companies-house-stream-check.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: companies-house-stream-credential-check
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/companies-house-approved-specifications'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check one bounded stream connection
+        env:
+          COMPANIES_HOUSE_STREAM_KEY: ${{ secrets.COMPANIES_HOUSE_STREAM_KEY }}
+        run: |
+          python3 - <<'PY'
+          import base64, os
+          import urllib.request as u
+          from urllib.error import HTTPError
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          key=os.getenv('COMPANIES_HOUSE_STREAM_KEY','').strip()
+          if not key:
+              print('Companies House stream: unconfigured')
+              raise SystemExit(1)
+          encoded=base64.b64encode((key+':').encode()).decode()
+          print('::add-mask::'+encoded)
+          request=u.Request('https://stream.companieshouse.gov.uk/companies',
+              headers={'Authorization':'Basic '+encoded,'Accept':'application/json','User-Agent':'YelskyResearch/1.0'})
+          try:
+              with u.build_opener(NoRedirect()).open(request,timeout=45) as response:
+                  if response.status!=200:
+                      print('Companies House stream: unexpected status')
+                      raise SystemExit(1)
+                  print('Companies House companies stream: HTTP 200; authenticated connection accepted')
+                  print('One connection only; no event payload read, stored or logged; event schema and remaining feeds unverified')
+          except HTTPError as e:
+              print('Companies House stream: HTTP '+str(e.code)+'; stopping without reconnect')
+              raise SystemExit(1)
+          except Exception as e:
+              print('Companies House stream: '+type(e).__name__+'; stopping without reconnect')
+              raise SystemExit(1)
+          PY
