@@ -239,3 +239,6 @@ Owner supplied a successful JSON response for `GET /v2/seriesid/PET.RWTC.D?lengt
 
 ## BEA and EIA public fallback checkpoint
 See [initial audit](BEA_INITIAL_AUDIT_EIA_FALLBACK.md). EIA catalog/WTI/manifest passed in run 45933848699; direct electricity and seriesid timed out in 45934167699. BEA key owner-reported; live checks pending. No new secrets.
+
+## Observed runner results — November 26, 2026 EST
+[Run 45934513790](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/45934513790): keyless EIA published-table job passed, validating Colorado residential September 2026 price 17.88 cents/kWh, release November 24, 2026. Direct electricity API remains unverified. BEA catalog and NIPA requests both returned HTTP 503; credential validity remains unverified. This is not proof of invalid key or provider-wide outage. Avoid immediate repeated retries. Overall workflow failed; no gate bypass or production ingestion.
