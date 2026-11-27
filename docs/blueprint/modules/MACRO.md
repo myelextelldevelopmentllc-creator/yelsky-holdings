@@ -174,3 +174,10 @@ See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteri
 - YEL-MACRO-070 — Agricultural Land Value Intelligence (USDA, New).
 - YEL-MACRO-046 — Agricultural Labor and Wage Analysis (USDA, Extend).
 See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_1_CAPABILITY_AUDIT.md) for source-specific rights and test limits. Six providers passed bounded verification; USDA missing, deferred until last. No paid access, production activation or quota enforcement claim.
+
+## Free API batch 2 owner-approved scope
+- Related: YEL-MACRO-038 ↔ YEL-EXPOSURE-030 — Climate-Adjusted Sector and Regional Exposure.
+- Related: YEL-MACRO-025 ↔ YEL-ATLAS-047 — Global Electricity Demand and Per-Capita Consumption.
+- YEL-MACRO-025 — Electricity Transition and Renewable Penetration Indicators (Ember electricity data, Extend, P2).
+
+See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_2_CAPABILITY_AUDIT.md) for source rights and bounded evidence. Free-only; no paid fallback or production activation; all dataset rights and runtime gates retained.

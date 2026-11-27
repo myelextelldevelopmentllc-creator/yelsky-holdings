@@ -106,3 +106,8 @@ See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criter
 - YEL-EQUITY-010 — Regulation SHO threshold monitoring (Extend).
 - YEL-EQUITY-040 — ATS and non-ATS trading concentration (Extend).
 See [approved map](../FINRA_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Seven requests passed, five sampled datasets only. Authorized noncommercial research only; no paid fallback or upgrade, proposed 1 GB/month local cap, rights and runtime metering pending.
+
+## Free API batch 2 owner-approved scope
+- YEL-EQUITY-027 — Patent Assignment and Ownership History (USPTO, Extend, P2). Access deferred.
+
+See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_2_CAPABILITY_AUDIT.md) for source rights and bounded evidence. Free-only; no paid fallback or production activation; all dataset rights and runtime gates retained.

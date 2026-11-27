@@ -1,0 +1,47 @@
+name: Free API batch 2 credential discovery
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: free-api-batch-2-discovery
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/free-api-batch-2-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - provider: CDSE
+            primary: COPERNICUS_CLIENT_ID
+            secondary: COPERNICUS_CLIENT_SECRET
+          - provider: CDS
+            primary: CDS_API_TOKEN
+            secondary: CDS_API_TOKEN
+          - provider: USGS
+            primary: USGS_M2M_USERNAME
+            secondary: USGS_M2M_APPLICATION_TOKEN
+          - provider: Ember
+            primary: EMBER_API_KEY
+            secondary: EMBER_API_KEY
+    name: Verify ${{ matrix.provider }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Bounded read-only acquisition probes
+        env:
+          PROVIDER: ${{ matrix.provider }}
+          API_CREDENTIAL: ${{ secrets[matrix.primary] }}
+          API_SECONDARY: ${{ secrets[matrix.secondary] }}
+        run: python3 scripts/audits/free_api_batch_2.py
+  deferred-uspto:
+    name: USPTO deferred (no verification or request)
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo 'DEFERRED by owner; no credential read, no network request, not verified.'
