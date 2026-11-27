@@ -93,3 +93,13 @@ See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criter
 ## FINRA owner-approved scope
 - YEL-CORE-013 — OTC corporate actions and ticker changes (Extend).
 See [approved map](../FINRA_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Seven requests passed, five sampled datasets only. Authorized noncommercial research only; no paid fallback or upgrade, proposed 1 GB/month local cap, rights and runtime metering pending.
+
+## UN Comtrade owner-approved scope
+- YEL-CORE-012 — Trade Data Revision Monitor (Extend).
+- YEL-CORE-021 — Commodity Classification Converter (New).
+- YEL-CORE-021 — Historical HS Classification Tracking (Extend).
+- YEL-CORE-010 — Trade Data Availability Monitor (Extend).
+- YEL-CORE-010 — Reported versus Estimated Trade Data (Extend).
+- YEL-CORE-010 — Trade Data Quality and Outlier Detection (Extend).
+- YEL-CORE-009 — UN Comtrade Metadata and Provenance Engine (Extend).
+See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Five HTTP 200; four nonempty samples, annual services empty. Country-level evidence only; free access with attribution, no raw external redistribution, no paid fallback or upgrade; runtime quota enforcement and remaining data/rights pending.
