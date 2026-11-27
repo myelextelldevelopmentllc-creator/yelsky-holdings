@@ -513,3 +513,12 @@ All 23 approved proposals mapped in [NASA expansion](NASA_CAPABILITY_PLAN.md); e
 | YEL-BRAIN-030 | Scientific multimedia library | Planned / unverified |
 | YEL-ATLAS-058 | Satellite sensor lifecycle monitor | Planned / unverified |
 All eight proposals are specified in [NASA capability extensions](NASA_CAPABILITY_EXTENSIONS.md).
+
+## EIA approved capabilities
+
+| ID | Requirement | Status |
+|---|---|---|
+| YEL-MACRO-051 | Regional household energy affordability | Planned / unverified |
+| YEL-MACRO-052 | Energy forecast revision and accuracy tracker | Planned / unverified |
+| YEL-MACRO-053 | Energy efficiency and intensity dashboard | Planned / unverified |
+All 12 proposals, including nine existing-ID extension mappings, are specified in [EIA approved capabilities](EIA_APPROVED_CAPABILITIES.md).

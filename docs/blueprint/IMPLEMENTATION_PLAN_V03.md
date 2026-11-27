@@ -51,3 +51,6 @@ Prioritize credential health and source lifecycle in core controls; then permitt
 
 ## NASA credential verification checkpoint
 All three sample/status checks passed in run 45925022494. Next NASA pilot: bounded CMR/GIBS/EONET metadata/browse, separately test protected Earthdata download and FIRMS availability/data endpoints with approved small samples; retain mission retirement/rights gates. Continue acquisition with EIA; audit full documented capability inventory before proposing new IDs. No paid calls or deployment authorized.
+
+## EIA implementation overlay
+Apply [EIA approved capabilities](EIA_APPROVED_CAPABILITIES.md): bounded provider checks, canonical bulk manifest and durable historical archive storage, source-linked energy analytics, outlook vintage and accuracy models, then aggregate sector and validated demand nowcasts. PR #35 workflow separate; no paid calls or production changes. Preserve prior roadmap and test gates.

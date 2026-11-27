@@ -1,5 +1,9 @@
 # Changelog
 
+## EIA approved scope (proposed)
+- All 12 proposals mapped: three new permanent IDs, nine existing-ID extensions (424 total); six dataset/access entries (184 total); 54 existing credential/contact references.
+- Initial root catalog sample passed; WTI and old manifest tests failed, follow-up workflow in PR #35. Bulk ingestion, source rights and acceptance requirements documented; no production code or feature implementation changes.
+
 ## NASA verified access (proposed)
 - Recorded three passing sample/status tests on main, dated quota evidence and owner-reported token expiry; no credential values. Five access records updated without altering source or feature IDs.
 - Protected Earthdata downloads, FIRMS data endpoints, other NASA capabilities and publication rights still require separate verification. No runtime or deployment changes.

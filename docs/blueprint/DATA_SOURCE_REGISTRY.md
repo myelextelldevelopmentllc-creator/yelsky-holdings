@@ -215,3 +215,14 @@ See [NASA plan](NASA_CAPABILITY_PLAN.md) for product-specific limitations.
 | NASA EPIC | https://epic.gsfc.nasa.gov/about/api | DSCOVR natural/enhanced color whole sunlit Earth imagery and dated metadata |
 | NASA Image and Video Library | https://images.nasa.gov/ | Public scientific image, audio and video metadata and asset links |
 | NASA Earthdata mission and product notices | https://www.earthdata.nasa.gov/data/alerts-outages | Mission retirement, sensor outages, processing changes and continuity notices |
+
+## EIA approved source families
+
+| Source | URL | Coverage |
+|---|---|---|
+| EIA bulk download facility | https://www.eia.gov/opendata/bulk-downloads.php | Keyless historical and forecast archives with versioned manifest |
+| EIA Residential Energy Consumption Survey (RECS) | https://www.eia.gov/consumption/residential/ | Published household energy consumption, expenditures, housing and survey aggregates |
+| EIA Commercial Buildings Energy Consumption Survey (CBECS) | https://www.eia.gov/consumption/commercial/ | Published commercial building energy use and intensity |
+| EIA Manufacturing Energy Consumption Survey (MECS) | https://www.eia.gov/consumption/manufacturing/ | Published manufacturing sector energy use and intensity |
+| EIA outlook edition archives | https://www.eia.gov/outlooks/ | STEO, AEO and IEO published forecasts, cases, vintage archives |
+| EIA release schedule | https://www.eia.gov/pressroom/releases.php | Published release schedules and report updates |
