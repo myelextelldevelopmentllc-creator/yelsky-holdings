@@ -255,3 +255,6 @@ See [NASA plan](NASA_CAPABILITY_PLAN.md) for product-specific limitations.
 
 ## OpenFIGI owner-approved scope
 Existing OpenFIGI row reused for V3 mapping/search/filter, eight catalogs and schema. Free documented; FIGI public domain, MIT open metadata; third-party input and field-specific rights gate remains. [Inventory](OPENFIGI_CAPABILITY_INVENTORY.csv).
+
+## Companies House owner-approved scope
+Owner approved all 36 Companies House capabilities on 2026-11-26 ET: five new permanent IDs, 31 existing/new-ID scope extensions; 441 features, 210 source/access rows, 55 distinct credential/contact references. [Approved specifications](COMPANIES_HOUSE_APPROVED_CAPABILITIES.md) and [proposal map](COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv). REST run 45939207721: nine HTTP 200 responses incl document metadata; one PSC statements sample HTTP 404. Owner reports both keys configured; streaming connection check pending. No substantial application coding, deployment or paid access. Separate source rows for document API, streaming and three keyless bulk product families.
