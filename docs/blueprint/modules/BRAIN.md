@@ -47,3 +47,8 @@ See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acce
 ## OpenFIGI owner-approved scope
 - YEL-BRAIN-021 — AI instrument identity resolution (Extend): Deterministic evidence and human approval; AI read-only; no restricted identifiers to external models; reversible decisions.
 See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.
+
+## Companies House owner-approved scope
+- YEL-BRAIN-003 — Filing document library (Extend).
+- YEL-BRAIN-005 — AI accounts extraction (Extend).
+See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.

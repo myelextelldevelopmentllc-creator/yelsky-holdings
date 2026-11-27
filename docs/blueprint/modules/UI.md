@@ -66,3 +66,7 @@ See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acce
 - YEL-UI-028 — Universal Identifier Converter (New): Typed authorized identifier to FIGI candidates; show no-match, error, ambiguity and provenance; no reverse proprietary-ID promise.
 - YEL-UI-027 — Security Master Data Quality Dashboard (Extend): Dedicated instrument quality and conflict queue; human review, reversible decision and evidence; missing/ambiguous counts; no silent merges.
 See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.
+
+## Companies House owner-approved scope
+- YEL-UI-029 — Private Markets Intelligence (New).
+See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.

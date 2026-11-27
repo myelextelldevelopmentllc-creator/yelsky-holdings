@@ -40,3 +40,9 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 - YEL-DEALS-018 — Fixed-income discovery (Extend): Use supported coupon/maturity filters; inputs not guaranteed outputs; independent terms and price sources.
 - YEL-DEALS-017 — Syndicated loan identification (Extend): Probe permitted loan taxonomy/IDs where available; distinguish tranches/refinancings; terms independently sourced.
 See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.
+
+## Companies House owner-approved scope
+- YEL-DEALS-030 — Corporate Charges Explorer (New).
+- YEL-DEALS-022 — Private company credit risk (Extend).
+- YEL-DEALS-030 — Real-time charge alerts (Extend).
+See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.

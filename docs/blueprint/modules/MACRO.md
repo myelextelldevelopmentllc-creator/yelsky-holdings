@@ -111,3 +111,8 @@ See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent I
 - YEL-MACRO-060 — Income distribution and experimental economic accounts (New permanent ID): Aggregate quintiles and experimental estimates; definitions, methodology and uncertainty; no individual inference. Equivalized household population and weights; unpaid household production outside core GDP.
 - YEL-MACRO-041 — Integrated sector balance sheets and financial positions (Extend existing): Sector net worth, assets/liabilities and transactions; consolidate consistently; align BEA/Fed vintages; avoid adding incompatible totals. BEA publication retired; use Fed Z.1 current joint accounts with June 11 2026 table renumbering; reconcile sector flows/revaluation and balance sheets.
 See [BEA approved capabilities](../BEA_APPROVED_CAPABILITIES.md); no runtime or entitlement claims.
+
+## Companies House owner-approved scope
+- YEL-MACRO-061 — Business Formation Monitor (New).
+- YEL-MACRO-058 — Regional business concentration (Extend).
+See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.

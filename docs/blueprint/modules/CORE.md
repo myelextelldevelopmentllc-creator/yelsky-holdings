@@ -65,3 +65,11 @@ See [BEA approved capabilities](../BEA_APPROVED_CAPABILITIES.md); no runtime or 
 - YEL-CORE-010 — Global coverage monitor (Extend): Report dated sample counts, caps and gaps by venue/type; no complete-world-universe claim.
 - YEL-CORE-012 — Metadata change detection (Extend): Compare versioned observations and enum/schema hashes; no retroactive dates; retain raw only where rights allow.
 See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.
+
+## Companies House owner-approved scope
+- YEL-CORE-001 — Historical company names (Extend).
+- YEL-CORE-016 — Dissolved company research (Extend).
+- YEL-CORE-001 — Legal entity classification (Extend).
+- YEL-CORE-002 — Bulk company database (Extend).
+- YEL-CORE-007 — Bulk XBRL accounts (Extend).
+See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.
