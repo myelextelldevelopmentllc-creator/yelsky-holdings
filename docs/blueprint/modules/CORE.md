@@ -49,3 +49,7 @@ See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acce
 ## EIA approved scope
 - Bulk ingestion: keyless canonical manifest, archive-level change detection, bounded storage, stream validation, versioned source observations, atomic promotion and rollback. EIA root catalog passed, WTI timed out, manifest passed; do not infer leaf entitlement.
 See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent IDs, acceptance criteria, licensing and bulk ingestion gates.
+
+## BEA approved specifications
+- YEL-MACRO-036 — Economic release revisions and vintage comparison (Extend existing): Record first release/revisions and real availability time; archive snapshots; no reconstructed point-in-time claim from current API. No lookahead; actual release time separate from retrieval.
+See [BEA approved capabilities](../BEA_APPROVED_CAPABILITIES.md); no runtime or entitlement claims.

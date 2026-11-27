@@ -1,6 +1,6 @@
 # API and source access registry — v0.3
 
-All 184 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 78 source rows have named credential/contact references (54 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
+All 205 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 78 source rows have named credential/contact references (54 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
 
 | Source | Credential reference | Access | Priority | Setup / documentation |
 |---|---|---|---|---|
@@ -245,3 +245,30 @@ See [initial audit](BEA_INITIAL_AUDIT_EIA_FALLBACK.md). EIA catalog/WTI/manifest
 
 ## Successful main-branch verification — November 26, 2026 EST
 [Run 45934899614](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/45934899614) completed successfully on commit fca5833664cefdec557257057bb31845b45167a7 at 2026-11-27T03:34:03Z. BEA catalog returned 13 dataset names: APIDatasetMetaData, FixedAssets, GDPbyIndustry, IIP, ITA, InputOutput, IntlServSTA, IntlServTrade, MNE, NIPA, NIUnderlyingDetail, Regional, UnderlyingGDPbyIndustry. NIPA T10101 annual 2024 real GDP growth observation passed series, period, numeric and unit validation. Previous HTTP 503 remains historical evidence; current sample access passed. EIA published Table 5.6.A also passed (Colorado residential September 2026, 17.88 cents/kWh, release November 24, 2026); direct electricity API remains unverified. No key values, raw responses, actual GDP numerical value (not logged), or production deployment. Catalog success does not establish access to every dataset or table. Detailed BEA capability audit and owner approval of any extensions remain pending.
+
+## BEA approved scope
+22 approved capabilities: 8 new permanent IDs, 14 existing-ID extensions; 432 total features, 205 source records and 54 credential/contact references. [Implementation specifications](BEA_APPROVED_CAPABILITIES.md) and [approved map](BEA_APPROVED_PROPOSAL_MAP.csv). 13 catalog names and one NIPA sample passed; metadata discovery stopped on HTTP 503; leaf verification and runtime pending. No new keys, paid access or deployment.
+
+| Source | Credential reference | Access | Priority | Documentation |
+|---|---|---|---|---|
+| BEA national accounts and archives | — | Public published data / archive candidate | P2 | https://www.bea.gov/itable/national-gdp-and-personal-income |
+| BEA industry accounts | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/economic-accounts/industry |
+| BEA KLEMS | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/special-topics/integrated-industry-level-production-account-klems |
+| BEA fixed assets | — | Public published data / archive candidate | P2 | https://www.bea.gov/itable/fixed-assets |
+| BEA regional accounts | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/economic-accounts/regional/ |
+| BEA direct investment and MNE | — | Public published data / archive candidate | P2 | https://bea.gov/itable/direct-investment-multinational-enterprises |
+| BEA international accounts | — | Public published data / archive candidate | P2 | https://bea.gov/data/economic-accounts/international |
+| BEA integrated macroeconomic accounts | — | Public published data / archive candidate | P2 | https://bea.gov/data/special-topics/integrated-macroeconomic-accounts |
+| BEA distribution of personal income | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/special-topics/distribution-of-personal-income |
+| BEA arts and culture | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/special-topics/arts-and-culture/ |
+| BEA outdoor recreation | — | Public published data / archive candidate | P2 | https://bea.gov/data/special-topics/outdoor-recreation |
+| BEA travel and tourism | — | Public published data / archive candidate | P2 | https://bea.gov/data/special-topics/travel-and-tourism |
+| BEA health care | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/special-topics |
+| BEA digital economy | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/special-topics/digital-economy |
+| BEA marine and coastal economy | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/special-topics/marine-economy |
+| BEA space economy | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/special-topics |
+| BEA small business | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/special-topics |
+| BEA household production | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/special-topics/household-production |
+| BEA research and innovation | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/special-topics |
+| BEA releases and discontinuation notices | — | Public published data / archive candidate | P2 | https://www.bea.gov/data/discontinued-or-delayed-statistics |
+| Federal Reserve Z.1 integrated macroeconomic accounts | — | Public published data / archive candidate | P2 | https://www.federalreserve.gov/releases/z1/ |

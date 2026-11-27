@@ -1,5 +1,10 @@
 # Changelog
 
+## BEA owner-approved specification (proposed)
+- 22 approvals mapped to eight new IDs and 14 extensions; 432 features, 205 sources, 54 references. Old feature/source rows retained; coverage enriched.
+- 13-family catalog and NIPA sample passed; later metadata run HTTP 503; no other entitlement claims. Corrected integrated accounts publication source to Federal Reserve Z.1.
+- No production changes; individual endpoint, file, rights and acceptance gates remain.
+
 ## EIA approved scope (proposed)
 - All 12 proposals mapped: three new permanent IDs, nine existing-ID extensions (424 total); six dataset/access entries (184 total); 54 existing credential/contact references.
 - Initial root catalog sample passed; WTI and old manifest tests failed, follow-up workflow in PR #35 confirmed root catalog and canonical manifest (29 archive records), but WTI timed out. Bulk ingestion, source rights and acceptance requirements documented; no production code or feature implementation changes.
