@@ -48,3 +48,8 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 
 - YEL-EXPOSURE-030 — Weather and energy sensitivity scenarios: Join dated regional aggregates with disclosed company footprint and input dependencies; scenario assumptions editable; no inferred asset losses or unsupported causal claims.
 See [Global monitoring plan](../GLOBAL_MONITORING_PLAN.md).
+
+## NASA expansion — approved scope; implementation pending
+
+- YEL-EXPOSURE-030 — Climate-related corporate exposure analysis (expanded scope): Link dated aggregate hazards to disclosed regional footprint; compare scenarios and uncertainty; distinguish presence from financial loss and do not fabricate sites.
+See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).

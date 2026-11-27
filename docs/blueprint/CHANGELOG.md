@@ -1,5 +1,10 @@
 # Changelog
 
+## NASA expansion and provider audit policy (proposed)
+- Mapped all 23 approved proposals; 13 new IDs, 10 extension mappings; 418 unique feature IDs. Preserved all 405 prior rows and statuses.
+- Added 20 NASA sources/dataset/service entries (174 total); reused existing credentials (54 distinct references). Added acceptance criteria, source gates and permanent capability audit policy.
+- No implementation, secret values, live requests, subscriptions or deployment. Documentation and catalog coverage are not proof of entitlement.
+
 ## Global monitoring expansion (proposed)
 - Added 7 permanent IDs, 9 scope extensions and 27 source/dataset entries. Preserved all prior feature, source and credential rows byte-for-byte.
 - Expanded acquisition priorities, source rights, weather/energy/index plan and feature-source coverage. No actual secret values, subscriptions, endpoint calls or runtime changes.

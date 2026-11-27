@@ -180,3 +180,29 @@ See [source access gates](V02_SOURCE_GATES.md). Entries include datasets from al
 | World Bank Pink Sheet | https://www.worldbank.org/en/research/commodity-markets | Monthly global commodity reference prices |
 | FAO Food Price Index | https://www.fao.org/worldfoodsituation/foodpricesindex/en/ | Global food price basket and subindices |
 | Cboe VIX historical data | https://www.cboe.com/tradable-products/vix/vix-historical-data | US equity implied-volatility index historical values |
+
+## NASA capability expansion
+
+| Source | URL | Coverage |
+|---|---|---|
+| NASA Black Marble | https://ladsweb.modaps.eosdis.nasa.gov/missions-and-measurements/products/VNP46A3 | VIIRS corrected nighttime radiance; VNP46A2 daily and VNP46A3 monthly candidates |
+| NASA HLS | https://hls.gsfc.nasa.gov/data-products/ | HLSL30, HLSS30 and HLS-VI surface reflectance and vegetation indices |
+| NASA MODIS vegetation indices | https://ladsweb.modaps.eosdis.nasa.gov/missions-and-measurements/science-domain/vegetation-indices/ | MOD13Q1 16-day 250 m NDVI/EVI and related products |
+| NASA SMAP | https://nsidc.org/data/smap/data | Surface and model-derived root-zone soil moisture; SPL4SMGP candidate |
+| NASA GRACE / GRACE-FO | https://podaac.jpl.nasa.gov/dataset/TELLUS_GRAC-GRFO_MASCON_GRID_RL06.3_V4 | Monthly terrestrial water storage anomalies; CRI-filtered mascon candidate |
+| NASA TEMPO | https://www.nasa.gov/missions/tempo/nasa-mission-monitoring-air-quality-from-space-extended/ | Daytime North American atmospheric pollutant columns |
+| NASA OCO-2 | https://ocov2.jpl.nasa.gov/science/ | Column averaged atmospheric CO2 (XCO2) observations |
+| NASA OPERA | https://www.jpl.nasa.gov/go/opera/products/ | DSWx surface water and DIST land disturbance suites |
+| NASA MERRA-2 | https://gmao.gsfc.nasa.gov/gmao-products/merra-2/ | Atmospheric reanalysis, aerosol and meteorological context |
+| NASA GHRSST MUR | https://podaac.jpl.nasa.gov/dataset/MUR-JPL-L4-GLOB-v4.1 | Daily gridded foundation sea surface temperature analysis |
+| NASA MODIS snow cover | https://nsidc.org/data/mod10a1/versions/7 | MOD10A1 daily 500 m snow-covered area candidate |
+| NASA DONKI | https://api.nasa.gov/ | Space weather event and notification metadata |
+| NASA TechPort | https://techport.nasa.gov/help/api | Public NASA technology project records and taxonomy |
+| NASA TechTransfer | https://api.nasa.gov/ | NASA patent, software and spinoff descriptions |
+| NASA NTRS | https://ntrs.nasa.gov/api/openapi/ | Public technical report metadata and available full text |
+| NASA EONET | https://eonet.gsfc.nasa.gov/docs/v3 | Curated natural event metadata and imagery references |
+| NASA CMR | https://cmr.earthdata.nasa.gov/search/site/docs/search/api.html | Collection and granule metadata search, temporal/spatial filters |
+| NASA Harmony | https://harmony.earthdata.nasa.gov/docs | Supported collection subset, reprojection and format conversion |
+| NASA GIBS | https://nasa-gibs.github.io/gibs-api-docs/ | Public browse imagery WMS/WMTS layer catalog |
+| NASA Open APIs | https://api.nasa.gov/ | Gateway catalog and shared key for applicable NASA endpoints |
+See [NASA plan](NASA_CAPABILITY_PLAN.md) for product-specific limitations.

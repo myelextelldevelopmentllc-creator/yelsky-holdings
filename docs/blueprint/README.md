@@ -12,3 +12,5 @@ Start with [Master Blueprint](MASTER_BLUEPRINT.md), [feature registry](FEATURE_R
 [Legacy feature preservation audit](LEGACY_PARITY_AUDIT.md) · [Machine-readable contract](legacy_parity_contract.json). PR A adds tests and registry updates only. Legacy default remains unchanged.
 
 [Global monitoring plan and expanded source/credential list](GLOBAL_MONITORING_PLAN.md) — proposed weather, energy and index expansion; no production changes.
+
+[NASA capability plan](NASA_CAPABILITY_PLAN.md) · [NASA proposal mapping](NASA_PROPOSAL_MAP.csv) · [NASA capability inventory](NASA_CAPABILITY_INVENTORY.csv) · [Permanent provider capability audit policy](PROVIDER_CAPABILITY_AUDIT.md). Owner-approved scope; implementation pending.

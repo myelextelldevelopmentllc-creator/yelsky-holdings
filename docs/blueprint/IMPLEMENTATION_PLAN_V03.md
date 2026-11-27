@@ -42,3 +42,6 @@ Every new idea mapped to stable ID or explicit extension, dependencies, access/l
 
 ## Global monitoring execution overlay (proposed)
 See [GLOBAL_MONITORING_PLAN.md](GLOBAL_MONITORING_PLAN.md). During coding-limit downtime acquire eligible P1 credentials and document endpoint rights, sample response formats and quota budgets; do not activate all providers. Prioritize production health and shared provider framework, then keyless weather/economic index pilots, EIA/Ember and selected regional electricity sources, then linked hazard/exposure/Brain. Existing PR A/B/C/D/E sequencing and release gates remain applicable; no app rewrites or deployment. Dates are stretch planning targets, not commitments.
+
+## NASA and provider capability audit overlay
+Apply [mandatory audit policy](PROVIDER_CAPABILITY_AUDIT.md) to every provider. After shared identity and provider infrastructure, prioritize CMR/GIBS/EONET keyless metadata/browse pilots and small Earthdata regional fixtures; expand physical/economic models, space weather and technology research only through validated source and analytical gates. [NASA plan](NASA_CAPABILITY_PLAN.md) defines acceptance. Preserve existing sequencing and parity; no paid use or production deployment in this PR.

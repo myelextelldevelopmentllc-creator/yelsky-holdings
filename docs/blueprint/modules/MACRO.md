@@ -71,3 +71,9 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 - YEL-MACRO-033 — extended scope: Global food, energy, industrial metals and agricultural reference price baskets, not licensed real-time futures.
 - YEL-MACRO-020 — extended scope: Financial conditions and market stress monitor; optional licensed historical implied volatility.
 See [Global monitoring plan](../GLOBAL_MONITORING_PLAN.md).
+
+## NASA expansion — approved scope; implementation pending
+
+- YEL-MACRO-050 — Satellite-derived regional economic activity index (new ID): Aggregate QA-filtered monthly radiance over stable regions, normalize seasonal and coverage effects, compare out-of-sample with GDP or independent activity data; do not call radiance GDP.
+- YEL-MACRO-045 — Regional industrial activity proxy (expanded scope): Validate against independent industrial output and demand series; account for seasonality and lighting/pollution changes; no plant-specific output inference.
+See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).

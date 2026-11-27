@@ -51,3 +51,8 @@ Open **Functions / Ctrl K** (also Command K on Mac). Enter a function such as `E
 The research terminal and the data inspector each start independent. Assign both to Group A or Group B to follow the same security. With independent selections, one company can stay in the inspector while another is open for research. A workspace template saves the function, research company, group assignments and inspector settings. Browser Back and Forward restore company and tab context within the current page session.
 
 The inspector shows the published research cutoff, observation period or price date, units, snapshot ID and available source details. Annual SEC observations include the tag, filing date and accession when supplied. This release supports the published cutoff only. Historical date selection, general filter linking, dockable panels and the provider control center remain later work. **Open Brain** opens the existing Brain workspace with the research selection.
+
+## NASA expansion — approved scope; implementation pending
+
+- YEL-UI-022 — Satellite observation coverage inspector (expanded scope): Show collection/version, spatial footprint, effective resolution, observation/release time, valid pixel fraction, gaps, QA, rights and provenance; never imply global live coverage.
+See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).

@@ -485,3 +485,22 @@ Existing IDs and status unchanged. See [proposal mapping and acceptance criteria
 | YEL-MACRO-049 | Policy uncertainty and geopolitical risk index monitor | Planned / unverified |
 | YEL-EXPOSURE-030 | Weather and energy sensitivity scenarios | Planned / unverified |
 See [Global monitoring plan](GLOBAL_MONITORING_PLAN.md) for existing-ID extensions.
+
+## NASA capability expansion — proposed documentation
+
+| ID | Requirement | Status |
+|---|---|---|
+| YEL-MACRO-050 | Satellite-derived regional economic activity index | Planned / unverified |
+| YEL-ATLAS-049 | Urban expansion and land-use change monitor | Planned / unverified |
+| YEL-ATLAS-050 | Soil moisture intelligence | Planned / unverified |
+| YEL-INTEL-035 | Agricultural yield estimation models | Planned / unverified |
+| YEL-ATLAS-051 | Vegetation health index | Planned / unverified |
+| YEL-ATLAS-052 | Atmospheric pollution dashboard | Planned / unverified |
+| YEL-ATLAS-053 | Regional emissions trends | Planned / unverified |
+| YEL-ATLAS-054 | Ocean temperature anomaly monitor | Planned / unverified |
+| YEL-ATLAS-055 | Space-weather risk dashboard | Planned / unverified |
+| YEL-INTEL-036 | NASA technology project database | Planned / unverified |
+| YEL-INTEL-037 | Emerging aerospace technology screener | Planned / unverified |
+| YEL-ATLAS-056 | Satellite dataset search engine | Planned / unverified |
+| YEL-ATLAS-057 | Automated geospatial data processing | Planned / unverified |
+All 23 approved proposals mapped in [NASA expansion](NASA_CAPABILITY_PLAN.md); existing IDs retained.
