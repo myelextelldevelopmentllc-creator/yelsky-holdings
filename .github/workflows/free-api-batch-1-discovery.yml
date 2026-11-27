@@ -4,7 +4,8 @@ on:
     branches: [docs/free-api-batch-1-audit]
     paths: ['.github/workflows/free-api-batch-1-discovery.yml', 'scripts/audits/free_api_batch_1.py']
   workflow_dispatch:
-permissions: {}
+permissions:
+  contents: read
 concurrency:
   group: free-api-batch-1-discovery
   cancel-in-progress: false
