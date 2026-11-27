@@ -120,6 +120,7 @@ function navigateWorkspace(view, changeHistory = true) {
   if (view === "investments") terminalTab("investments");
   if (changeHistory && location.hash !== "#" + view)
     history.pushState(null, "", location.href.split("#")[0] + "#" + view);
+  terminalShell?.changed();
   window.scrollTo({ top: 0, behavior: "auto" });
   if (view === "storage") requestAnimationFrame(() =>
     $("private-storage").scrollIntoView({ behavior: "auto", block: "start" }));
@@ -540,12 +541,12 @@ for (const link of document.querySelectorAll('a[href^="#"]')) {
     navigateWorkspace(hash);
   });
 }
-window.addEventListener("popstate", () =>
-  navigateWorkspace(location.hash, false),
-);
-window.addEventListener("hashchange", () =>
-  navigateWorkspace(location.hash, false),
-);
+function followWorkspaceHistory() {
+  if (terminalShell) terminalShell.restore();
+  else navigateWorkspace(location.hash, false);
+}
+window.addEventListener("popstate", followWorkspaceHistory);
+window.addEventListener("hashchange", followWorkspaceHistory);
 const priceCount = report.rows.filter((r) =>
   Number.isFinite(r.market_price?.close),
 ).length;
@@ -560,6 +561,7 @@ initDesk();
 initPrivateSync();
 initTerminal();
 navigateWorkspace(location.hash, false);
+initTerminalShell();
 
 function formatScreenScore(score) {
   return Number.isFinite(score) ? score.toFixed(1) : "—";

@@ -41,3 +41,13 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 - YEL-UI-026 — Cross-panel filter propagation: Opt-in linked group filters for country, industry, entity and time; independent panels stay unchanged.
 - YEL-UI-027 — API Control Center: Display redacted credential status, entitlement, quota, last success, latency, freshness, coverage and rights; no keys in browser or logs.
 Existing UI IDs retain functionality; see ../IMPLEMENTATION_PLAN_V03.md for parity, routes and acceptance gates.
+
+## Terminal 2.0 shell (PR B)
+
+Choose **Use Terminal 2.0** in the sidebar. **Use classic view** returns to the same open workspace. Both modes use the same research panels. The preference, pins, recent locations and named workspace templates are local to the browser.
+
+Open **Functions / Ctrl K** (also Command K on Mac). Enter a function such as `EQS` for the scan builder or `FA` for filing facts. To open a particular published listing, enter a company and function, such as `AAPL US EQUITY FA`, then choose the matching exchange. Arrow keys change the selection, Enter opens it and Escape closes the directory.
+
+The research terminal and the data inspector each start independent. Assign both to Group A or Group B to follow the same security. With independent selections, one company can stay in the inspector while another is open for research. A workspace template saves the function, research company, group assignments and inspector settings. Browser Back and Forward restore company and tab context within the current page session.
+
+The inspector shows the published research cutoff, observation period or price date, units, snapshot ID and available source details. Annual SEC observations include the tag, filing date and accession when supplied. This release supports the published cutoff only. Historical date selection, general filter linking, dockable panels and the provider control center remain later work. **Open Brain** opens the existing Brain workspace with the research selection.

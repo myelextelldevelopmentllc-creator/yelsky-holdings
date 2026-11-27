@@ -4,6 +4,11 @@
 - Added 7 permanent IDs, 9 scope extensions and 27 source/dataset entries. Preserved all prior feature, source and credential rows byte-for-byte.
 - Expanded acquisition priorities, source rights, weather/energy/index plan and feature-source coverage. No actual secret values, subscriptions, endpoint calls or runtime changes.
 
+## Terminal 2.0 shell — PR B
+- Added an optional navigation shell over the published dashboard, with a function directory, company commands, pins, recent locations, saved workspace templates and a Brain shortcut.
+- Added two opt-in security link groups for the research terminal and data inspector. The inspector reads observations and source details from the published snapshot.
+- Added browser checks for legacy routes and tabs in both modes, exact CSV parity, model edits, history, missing evidence, themes and mobile layout. The PR A baseline passed on merged main at `e3fe1d9`.
+
 ## Terminal 2.0 foundation — PR A (proposed)
 - Added legacy static contract and browser navigation/history/persistence regression checks. Existing application files, feature IDs and storage formats unchanged.
 - Added USGS Landsat/M2M and PatentsView/USPTO ODP candidate source and credential mappings (127 entries, 49 distinct references; includes contact and username identifiers).

@@ -1,0 +1,382 @@
+// Optional navigation around the existing workspaces. Research records stay with their original owners.
+let terminalShell = null;
+
+function initTerminalShell() {
+  const prefix = "yelsky.shell.v1.";
+  const toggle = $("shell-switch");
+  const mobileNav = $("shell-mobile-nav");
+  const dialog = $("terminal-command");
+  const query = $("terminal-command-query");
+  const results = $("terminal-command-results");
+  const launcher = $("terminal-command-open");
+  const launcherText = launcher.textContent;
+  const heading = dialog.querySelector("h2");
+  const classicHeading = heading.textContent;
+  const defaultTab = new Map([["terminal", "snapshot"], ["brain", "brain"], ["investments", "investments"]]);
+  const tabs = new Map(Array.from(document.querySelectorAll("[data-terminal-tab]"), button =>
+    [button.dataset.terminalTab, button.textContent.trim()]));
+  const routeCodes = {
+    desk: "HOME", universe: "EQS", watchlist: "WATCH", terminal: "DES", brain: "BRAIN",
+    investments: "JOURNAL", news: "NEWS", models: "MODEL", calendar: "CAL",
+    methodology: "METHOD", guide: "HELP", data: "DATA", storage: "STORE",
+  };
+  const tabCodes = {
+    filing: "FA", check: "CHECK", charts: "CHART", compare: "COMP", ideas: "IDEAS",
+    portfolio: "PORT", alerts: "ALERT", settings: "SET",
+  };
+  const functions = Object.keys(viewNames).map(route => ({
+    code: routeCodes[route], label: viewNames[route], route, tab: defaultTab.get(route) || null,
+  }));
+  for (const [tab, code] of Object.entries(tabCodes))
+    functions.push({code, label: tabs.get(tab), route: "terminal", tab});
+
+  // The terminal and inspector can keep their own security or join either named group.
+  const blankLayout = () => ({research: "", inspector: "", entities: {}, open: false, metric: "revenue"});
+  let layout = blankLayout();
+  let byKey;
+  let paused = false;
+  let pending = false;
+  let commandIndex = 0;
+  let commandActions = [];
+  const lists = {pins: [], recent: [], templates: []};
+  const limits = {pins: 40, recent: 12, templates: 20};
+
+  function status(message) { $("shell-status").textContent = message; }
+  function write(name, value) {
+    try { localStorage.setItem(prefix + name, JSON.stringify(value)); }
+    catch { status("Browser storage is unavailable. These changes apply to this tab only."); }
+  }
+  function validTarget(target) {
+    return target && Object.hasOwn(viewNames, target.route) &&
+      (defaultTab.has(target.route) ? tabs.has(target.tab) : target.tab === null) &&
+      (target.key == null || typeof target.key === "string");
+  }
+  function readList(name) {
+    let items;
+    try { items = JSON.parse(readPreference(prefix + name, "[]")); } catch {}
+    if (!Array.isArray(items)) return [];
+    return items.filter(item => name === "templates"
+      ? typeof item?.name === "string" && item.name.length > 0 && validTarget(item.target)
+      : validTarget(item)).slice(0, limits[name]);
+  }
+  function saveList(name, items) {
+    lists[name] = items;
+    write(name, items);
+  }
+  function loadLayout(saved) {
+    const next = blankLayout();
+    if (!saved || typeof saved !== "object") return next;
+    for (const panel of ["research", "inspector"]) {
+      if (["A", "B"].includes(saved[panel])) next[panel] = saved[panel];
+    }
+    for (const slot of ["research", "inspector", "A", "B"]) {
+      if (saved.entities && Object.hasOwn(saved.entities, slot))
+        next.entities[slot] = byKey.has(saved.entities[slot]) ? saved.entities[slot] : null;
+    }
+    next.open = saved.open === true;
+    if (Array.from($("shell-metric").options).some(option => option.value === saved.metric))
+      next.metric = saved.metric;
+    return next;
+  }
+  function selection() { return terminalState.selected ? securityKey(terminalState.selected) : null; }
+  function current() {
+    const route = normalizeView(location.hash);
+    return {route, tab: defaultTab.has(route) ? terminalState.tab : null, key: selection()};
+  }
+  function same(a, b) {
+    return a && b && a.route === b.route && a.tab === b.tab && a.key === b.key;
+  }
+  function nameOf(target) {
+    const label = target.tab && target.tab !== defaultTab.get(target.route) ? tabs.get(target.tab) : viewNames[target.route];
+    if (!target.key || !defaultTab.has(target.route)) return label;
+    const row = byKey.get(target.key);
+    return label + " · " + (row ? row.ticker + " / " + row.exchange : target.key);
+  }
+  function slot(panel) { return layout[panel] || panel; }
+  function selectKey(key) {
+    const row = byKey.get(key) || null;
+    if (terminalState.selected !== row) terminalSelect(row);
+  }
+  function visit(target, savedLayout) {
+    if (target.key && !byKey.has(target.key)) {
+      status("This company is unavailable in the current snapshot.");
+      return;
+    }
+    if (savedLayout) layout = loadLayout(savedLayout);
+    navigateWorkspace(target.route);
+    if (Object.hasOwn(target, "key")) selectKey(target.key);
+    if (target.tab && terminalState.tab !== target.tab) terminalTab(target.tab);
+    $("main-content").focus({preventScroll: true});
+  }
+  function addEntries(host, items, describe, open, remove) {
+    host.replaceChildren();
+    for (const [i, item] of items.entries()) {
+      const li = tn("li"), label = describe(item);
+      li.append(tb(label, () => open(item)));
+      if (remove) {
+        const button = tb("Remove", () => remove(i));
+        button.setAttribute("aria-label", "Remove " + label);
+        li.append(button);
+      }
+      host.append(li);
+    }
+    if (!items.length) host.append(tn("li", "None saved", "shell-empty"));
+  }
+  function renderShelf() {
+    addEntries($("shell-pins"), lists.pins, nameOf, target => visit(target),
+      index => removeItem("pins", index));
+    addEntries($("shell-recent"), lists.recent, nameOf, target => visit(target));
+    addEntries($("shell-templates"), lists.templates, item => item.name,
+      item => visit(item.target, item.layout), index => removeItem("templates", index));
+  }
+  function removeItem(name, index) {
+    saveList(name, lists[name].filter((_, i) => i !== index));
+    renderShelf();
+    $(name === "templates" ? "shell-template-name" : "shell-pin-function").focus();
+  }
+  function pin(target) {
+    if (lists.pins.some(item => same(item, target))) return status("Already pinned.");
+    if (lists.pins.length >= limits.pins) return status("Remove a pin before adding another.");
+    status("Pinned " + nameOf(target) + ".");
+    saveList("pins", [target, ...lists.pins]);
+    renderShelf();
+  }
+  function inspect() {
+    const host = $("shell-evidence");
+    const row = byKey.get(layout.entities[slot("inspector")]);
+    host.replaceChildren();
+    if (!row) {
+      host.append(tn("p", "Select a company, then inspect it or join its research link group."));
+      return;
+    }
+    const metric = layout.metric, price = metric === "close";
+    const proof = row.evidence?.[metric], quote = row.market_price;
+    const value = terminalMetric(row, metric);
+    host.append(tn("h3", row.ticker + " / " + row.exchange), tn("p", row.name),
+      tn("strong", Number.isFinite(value) ? new Intl.NumberFormat("en-US",
+        {style: "currency", currency: "USD", maximumFractionDigits: 2}).format(value) : "Unavailable", "shell-observation"));
+    const fields = [
+      ["Source", price ? quote?.source : proof ? "SEC companyfacts" : null],
+      [price ? "Price date" : "Financial period end", price ? quote?.as_of : row.period_end],
+      ["Decision cutoff", report.as_of],
+      ["Units", "USD"],
+    ];
+    if (price) fields.push(["Price basis", priceAdjustmentLabels[quote?.adjustment_policy]]);
+    else fields.push(["SEC tag", proof?.tag], ["Filed", proof?.filed], ["Accession", proof?.accession]);
+    fields.push(["Snapshot", report.snapshot_id]);
+    const details = tn("dl");
+    for (const [field, fact] of fields)
+      details.append(tn("dt", field), tn("dd", fact || "Unavailable"));
+    host.append(details);
+  }
+  function render() {
+    const row = terminalState.selected;
+    $("shell-company").textContent = row ? "Research company · " + row.ticker + " / " + row.exchange : "No research company selected";
+    $("shell-inspect").setAttribute("aria-expanded", String(layout.open));
+    $("shell-inspector").hidden = !layout.open;
+    $("shell-layout").classList.toggle("with-inspector", layout.open);
+    $("shell-research-group").value = layout.research;
+    $("shell-inspector-group").value = layout.inspector;
+    $("shell-metric").value = layout.metric;
+    $("shell-inspect-selection").disabled = !selection();
+    $("shell-pin-company").disabled = !selection();
+    if (layout.open) inspect();
+    if ($("shell-navigation").open) renderShelf();
+  }
+  function sync(push) {
+    const target = current();
+    layout.entities[slot("research")] = target.key;
+    const previous = history.state?.yelskyShell?.target;
+    const state = {...history.state, yelskyShell: {target, layout}};
+    // The legacy router already pushes when the hash changes. Same-hash company/tab changes need an entry here.
+    if (push && validTarget(previous) && !same(previous, target)) history.pushState(state, "");
+    else history.replaceState(state, "");
+    const recent = target.tab ? target : {route: target.route, tab: null};
+    if (!same(lists.recent[0], recent))
+      saveList("recent", [recent, ...lists.recent.filter(item => !same(item, recent))].slice(0, limits.recent));
+    render();
+  }
+  function changed() {
+    if (paused || pending) return;
+    pending = true;
+    queueMicrotask(() => {
+      pending = false;
+      if (terminalShell && !paused) sync(true);
+    });
+  }
+  function restore() {
+    const route = normalizeView(location.hash);
+    const saved = history.state?.yelskyShell;
+    const hasTarget = validTarget(saved?.target) && saved.target.route === route;
+    paused = true;
+    try {
+      navigateWorkspace(location.hash, false);
+      if (hasTarget) {
+        layout = loadLayout(saved.layout);
+        selectKey(saved.target.key);
+        if (saved.target.tab && terminalState.tab !== saved.target.tab) terminalTab(saved.target.tab);
+      }
+      sync(false);
+    } finally { paused = false; }
+  }
+  function changeGroup(panel, group) {
+    const prior = layout.entities[slot(panel)] || null;
+    layout[panel] = group;
+    const destination = slot(panel);
+    if (!Object.hasOwn(layout.entities, destination) || (group && !layout.entities[destination] && prior))
+      layout.entities[destination] = prior;
+    if (panel === "research") selectKey(layout.entities[destination]);
+    sync(true);
+  }
+  function markOption(index) {
+    commandIndex = index;
+    for (const [i, button] of Array.from(results.children).entries())
+      button.setAttribute("aria-selected", String(i === index));
+    const active = results.children[index];
+    if (active) {
+      query.setAttribute("aria-activedescendant", active.id);
+      active.scrollIntoView({block: "nearest"});
+    } else query.removeAttribute("aria-activedescendant");
+  }
+  function commands() {
+    const term = query.value.trim().toLowerCase();
+    results.replaceChildren();
+    commandActions = [];
+    function option(label, target) {
+      const run = () => { dialog.close(); visit(target); };
+      const button = tb(label, run);
+      button.id = "shell-command-" + commandActions.length;
+      button.setAttribute("role", "option");
+      button.tabIndex = -1;
+      results.append(button);
+      commandActions.push(run);
+    }
+    const matches = functions.filter(fn =>
+      [fn.code, fn.label, fn.route, fn.tab].some(word => word?.toLowerCase().includes(term)));
+    matches.sort((a, b) => Number(b.code.toLowerCase() === term) - Number(a.code.toLowerCase() === term));
+    for (const fn of matches)
+      option(fn.code + " · " + fn.label, {route: fn.route, tab: fn.tab});
+    if (term) {
+      const words = term.split(/\s+/);
+      const fn = words.length > 1 && functions.find(f =>
+        ["DES", "FA", "CHECK", "BRAIN"].includes(f.code) && f.code.toLowerCase() === words.at(-1));
+      if (fn) words.pop();
+      const entity = words.join(" ").replace(/\s+(?:us\s+)?equity$/, "");
+      const exact = [], partial = [];
+      for (const row of report.rows) {
+        if (row.ticker.toLowerCase() === entity) exact.push(row);
+        else if (partial.length < 12 && (row.ticker + " " + row.name + " " + row.exchange).toLowerCase().includes(entity))
+          partial.push(row);
+      }
+      for (const row of [...exact, ...partial].slice(0, 12)) {
+        const label = row.ticker + " · " + row.name + " / " + row.exchange + (fn ? " · " + fn.label : "");
+        option(label, {route: fn ? fn.route : "terminal", tab: fn ? fn.tab : "snapshot", key: securityKey(row)});
+      }
+    }
+    query.setAttribute("aria-expanded", "true");
+    markOption(0);
+    if (!commandActions.length) results.append(tn("p", "No matching function or published company."));
+  }
+  function enable(on, fromLoad = false) {
+    if (on && !byKey) byKey = new Map(report.rows.map(row => [securityKey(row), row]));
+    terminalShell = on ? {changed, restore, commands} : null;
+    document.documentElement.dataset.shell = on ? "v2" : "classic";
+    $("shell-tools").hidden = !on;
+    mobileNav.hidden = !on;
+    mobileNav.setAttribute("aria-expanded", "false");
+    toggle.textContent = on ? "Use classic view" : "Use Terminal 2.0";
+    toggle.setAttribute("aria-pressed", String(on));
+    launcher.textContent = on ? "Functions / Ctrl K" : launcherText;
+    launcher.setAttribute("aria-label", on ? "Open function directory" : "Open command search");
+    heading.textContent = on ? "Function directory" : classicHeading;
+    if (on) {
+      for (const name of Object.keys(lists)) lists[name] = readList(name);
+      query.setAttribute("role", "combobox");
+      query.setAttribute("aria-autocomplete", "list");
+      query.setAttribute("aria-controls", results.id);
+      query.setAttribute("aria-expanded", "false");
+      results.setAttribute("role", "listbox");
+      if (fromLoad) restore();
+      else sync(false);
+    } else {
+      $("shell-inspector").hidden = true;
+      $("shell-layout").classList.remove("with-inspector");
+      for (const attribute of ["role", "aria-autocomplete", "aria-controls", "aria-activedescendant", "aria-expanded"])
+        query.removeAttribute(attribute);
+      results.removeAttribute("role");
+    }
+    if (!fromLoad) write("enabled", on);
+  }
+  toggle.onclick = () => enable(!terminalShell);
+  toggle.hidden = false;
+  mobileNav.onclick = () => mobileNav.setAttribute("aria-expanded",
+    String(mobileNav.getAttribute("aria-expanded") !== "true"));
+  $("shell-sidebar-nav").addEventListener("click", event => {
+    if (mobileNav.offsetWidth && event.target.closest('a[href^="#"]')) {
+      mobileNav.setAttribute("aria-expanded", "false");
+      $("main-content").focus({preventScroll: true});
+    }
+  });
+  mobileNav.closest(".sidebar").addEventListener("keydown", event => {
+    if (event.key === "Escape" && mobileNav.offsetWidth && mobileNav.getAttribute("aria-expanded") === "true") {
+      mobileNav.setAttribute("aria-expanded", "false");
+      mobileNav.focus();
+    }
+  });
+  $("shell-cutoff").textContent = report.as_of ? "Cutoff " + report.as_of : "Cutoff unavailable";
+  for (const panel of ["research", "inspector"]) {
+    const select = $("shell-" + panel + "-group");
+    for (const [value, label] of [["", "Independent"], ["A", "Group A"], ["B", "Group B"]])
+      select.add(new Option(label, value));
+    select.onchange = () => changeGroup(panel, select.value);
+  }
+  $("shell-inspect").onclick = () => {
+    layout.open = !layout.open;
+    if (layout.open && !layout.entities[slot("inspector")])
+      layout.entities[slot("inspector")] = selection();
+    sync(false);
+  };
+  $("shell-inspect-selection").onclick = () => {
+    layout.entities[slot("inspector")] = selection();
+    sync(false);
+  };
+  $("shell-metric").onchange = event => { layout.metric = event.target.value; sync(false); };
+  $("shell-brain").onclick = () => visit({route: "brain", tab: "brain"});
+  $("shell-navigation").ontoggle = () => { if (terminalShell && $("shell-navigation").open) renderShelf(); };
+  $("shell-pin-function").onclick = () => {
+    const {route, tab} = current();
+    pin({route, tab});
+  };
+  $("shell-pin-company").onclick = () => {
+    if (selection()) pin({route: "terminal", tab: "snapshot", key: selection()});
+  };
+  $("shell-save-workspace").onsubmit = event => {
+    event.preventDefault();
+    const input = $("shell-template-name"), name = input.value.trim();
+    if (!name) return status("Enter a workspace name.");
+    if (lists.templates.some(item => item.name === name)) return status("A workspace with that name already exists.");
+    if (lists.templates.length >= limits.templates) return status("Remove a workspace before adding another.");
+    status("Saved workspace " + name + ".");
+    saveList("templates", [{name, target: current(), layout: structuredClone(layout)}, ...lists.templates]);
+    input.value = "";
+    renderShelf();
+  };
+  query.addEventListener("keydown", event => {
+    if (!terminalShell || !commandActions.length || event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      commandActions[commandIndex]();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      markOption((commandIndex + (event.key === "ArrowDown" ? 1 : -1) + commandActions.length) % commandActions.length);
+    }
+  });
+  dialog.addEventListener("close", () => { if (terminalShell) query.setAttribute("aria-expanded", "false"); });
+  window.addEventListener("storage", event => {
+    if (!terminalShell) return;
+    for (const name of Object.keys(lists))
+      if (event.key === null || event.key === prefix + name) lists[name] = readList(name);
+    if ($("shell-navigation").open) renderShelf();
+  });
+  if (readPreference(prefix + "enabled", "false") === "true") enable(true, true);
+}

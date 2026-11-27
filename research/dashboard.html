@@ -11,6 +11,9 @@
 <div class="app">
 <aside class="sidebar">
   <a class="identity" href="#desk" aria-label="Yelsky Holdings home"><span class="mark">Y<span>.</span></span><span><strong>YELSKY</strong><small>HOLDINGS / RESEARCH</small></span></a>
+  <button type="button" id="shell-switch" class="shell-switch" aria-pressed="false" hidden>Use Terminal 2.0</button>
+  <button type="button" id="shell-mobile-nav" class="shell-switch" aria-expanded="false" aria-controls="shell-sidebar-nav" hidden>Navigation</button>
+  <div id="shell-sidebar-nav">
   <div class="side-section"><p class="side-label">WORKSPACE</p><nav class="side-nav" aria-label="Main navigation">
     <a href="#desk" data-route="desk"><span class="nav-icon" aria-hidden="true">◫</span>Desk overview</a>
     <a href="#universe" data-route="universe"><span class="nav-icon" aria-hidden="true">▦</span>Scan builder<span class="nav-count" id="universe-nav-count"></span></a>
@@ -32,10 +35,35 @@
   </nav></details>
   <div class="side-bottom"><span class="source-label"><i class="dot"></i> SEC FILING SNAPSHOT</span><strong id="side-date">Loading…</strong><small id="side-hash">Verifying source data</small><a href="#data">Inspect data coverage <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a></div>
   <div class="side-foot">Independent research. Clear evidence.</div>
+  </div>
 </aside>
 <main class="main" id="main-content" tabindex="-1">
 <header class="topline"><div class="breadcrumb">Workspace <span>/</span> <strong id="view-name">Stock screener</strong></div><div class="global-search-wrap"><label class="global-search"><span aria-hidden="true">⌕</span><input type="search" id="global-search" aria-label="Search the research universe" aria-controls="global-suggestions" aria-expanded="false" autocomplete="off" placeholder="Company or ticker"><kbd>/</kbd></label><div id="global-suggestions" class="global-suggestions" role="listbox" hidden></div></div><button type="button" class="btn secondary" id="terminal-command-open" aria-label="Open command search">Search / Ctrl K</button><button class="icon-button" id="theme-toggle" aria-label="Switch to dark appearance" title="Switch appearance">◐</button></header>
 <div id="report-load-status" role="status" hidden></div>
+<section id="shell-tools" aria-label="Terminal 2.0 tools" hidden>
+  <div class="shell-bar">
+    <div class="shell-edition"><strong>Terminal 2.0</strong><span id="shell-cutoff"></span><span id="shell-company"></span></div>
+    <label>Research link <select id="shell-research-group" aria-label="Research link group"></select></label>
+    <button type="button" id="shell-brain">Open Brain</button>
+    <button type="button" id="shell-inspect" aria-expanded="false" aria-controls="shell-inspector">Inspector</button>
+  </div>
+  <details id="shell-navigation"><summary>Pins, history &amp; workspaces</summary>
+    <div class="shell-shelf">
+      <section><h2>Pinned</h2><button type="button" id="shell-pin-function">Pin function</button> <button type="button" id="shell-pin-company">Pin company</button><ul id="shell-pins"></ul></section>
+      <section><h2>Recent</h2><ul id="shell-recent"></ul></section>
+      <section><h2>Workspace templates</h2><form id="shell-save-workspace"><label>Name <input id="shell-template-name" required maxlength="48" autocomplete="off"></label><button type="submit">Save workspace</button></form><ul id="shell-templates"></ul></section>
+    </div>
+  </details>
+  <div id="shell-status" role="status"></div>
+</section>
+<div id="shell-layout">
+<aside id="shell-inspector" aria-labelledby="shell-inspector-title" hidden>
+  <h2 id="shell-inspector-title">Data inspector</h2>
+  <label>Inspector link <select id="shell-inspector-group" aria-label="Inspector link group"></select></label>
+  <button type="button" id="shell-inspect-selection">Inspect selected company</button>
+  <label>Observation <select id="shell-metric"><option value="revenue">Annual revenue</option><option value="operating_income">Annual operating income</option><option value="assets">Total assets</option><option value="close">Daily close</option></select></label>
+  <div id="shell-evidence"></div>
+</aside>
 <section class="workspace-view" id="view-desk" data-workspace="desk">
 <div class="page-heading"><div class="eyebrow">RESEARCH DESK <time id="desk-clock"></time></div><h1>Your market briefing.</h1><p>Published fundamentals, dated prices, and filing catalysts. Configure a scan when you’re ready.</p><a href="#universe" class="btn primary">Configure a scan →</a></div>
 <p class="val-note"><a href="PROJECT_OVERVIEW.md">About the research project</a> · <a href="SAMPLE_RESEARCH_CASE.md">Try the fictional sample case</a> · <a href="PASSION_PROJECT_PLAYBOOK.md">Publication playbook</a></p>
@@ -114,6 +142,7 @@
     <article class="metric-card"><span class="label">Value coverage</span><strong class="number" id="value">—</strong><span class="sub" id="value-pct">—</span><div class="track"><i id="value-track"></i></div></article>
   </section>
 <a id="download" class="btn primary" aria-label="Download CSV" title="Export the complete research universe" download><span aria-hidden="true">↓</span> Export universe CSV</a><details class="provenance-card"><summary>Snapshot provenance</summary><p id="provenance"></p></details></section>
+</div>
 <footer class="workspace-footer"><span>YELSKY HOLDINGS <span class="footer-divider">/</span> Research workspace</span><span>SEC fundamentals · Dated market data · Independent analysis · <a href="AI_USER_GUIDE.md">AI and user guide</a></span></footer>
 </main></div>
 <div id="overlay" class="overlay" role="dialog" aria-modal="true" aria-label="Company research details" aria-hidden="true"><section class="drawer"><div class="drawer-top"><span>COMPANY BRIEF</span><button type="button" id="close" aria-label="Close company details">Close ✕</button></div><div id="drawer-content"></div></section></div>
@@ -199,6 +228,7 @@ $('previous').onclick=()=>{if(page>0){page--;render()}};$('next').onclick=()=>{p
 function close(){const overlay=$('overlay');if(!overlay.classList.contains('open'))return;overlay.classList.remove('open');overlay.setAttribute('aria-hidden','true');document.body.style.overflow='';if(lastFocusedCompany)lastFocusedCompany.focus()}
 $('overlay').addEventListener('keydown',event=>{if(event.key!=='Tab')return;const focusable=[...$('overlay').querySelectorAll('button,a[href],input,textarea,select,summary')].filter(el=>!el.disabled&&el.getClientRects().length);if(!focusable.length)return;const first=focusable[0],last=focusable.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}});
 $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))close()};document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]'))close()});
+/*TERMINAL_SHELL_CODE*/
 /*WORKBENCH_CODE*/
 /*FMP_RESEARCH_CODE*/
 /*MODEL_SUITE_CODE*/

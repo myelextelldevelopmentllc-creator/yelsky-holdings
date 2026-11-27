@@ -62,7 +62,7 @@ Publisher indicators remain separate from Yelsky-created composites. Store sourc
 No new subscriptions. All sources require endpoint-specific terms, quota, and display/redistribution validation before activation; free does not mean commercial rights. API secret names only. Never expose tokens in browser, logs or generated assets.
 
 ## Fast implementation sequence (relative to next development session)
-Day 0–2: owner registers eligible P1 keys; check provider terms, configure secrets server-side. Investigate production monitor HTTP 403 independently; do not relax access controls. Review PR #29 and rerun checks against latest main before merge. Preserve legacy shell.
+Day 0–2: owner registers eligible P1 keys; check provider terms, configure secrets server-side. Investigate production monitor HTTP 403 independently; do not relax access controls. PR #29 is merged on main; retain its successful CI baseline and verify the deployed shell independently. Preserve legacy shell.
 Days 3–7: reversible entity IDs and provider manifest framework; versioned country/region, grid zone and time-series schema; keyless prototypes with NOAA NWS, NASA POWER, OECD CLI, GSCPI, EIA bulk if permitted. Synthetic tests first.
 Days 8–14: source-specific connectors for ECMWF subset, CDS ERA5, EIA, Ember, IEA monthly; baseline fixtures, quotas, cached samples; no huge full-globe grids by default. First regional dashboard and country-level index catalog. 
 Days 15–30: extend to Elexon, ENTSO-E, approved IESO/AEMO, food/commodity, uncertainty, PortWatch/Kiel trade data; add geographic and energy exposure scenarios and linked Brain read-only tools. Verify dated source evidence, cross-module identity, permissions and UI parity.
