@@ -120,3 +120,20 @@ See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance 
 ## FINRA owner-approved scope
 - YEL-MACRO-062 — Broker-Dealer Industry Monitor (New).
 See [approved map](../FINRA_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Seven requests passed, five sampled datasets only. Authorized noncommercial research only; no paid fallback or upgrade, proposed 1 GB/month local cap, rights and runtime metering pending.
+
+## UN Comtrade owner-approved scope
+- YEL-MACRO-012 — Global Commodity Trade Explorer (Extend).
+- YEL-MACRO-012 — Bilateral Trade Balance Monitor (Extend).
+- YEL-MACRO-063 — International Services Trade Dashboard (New).
+- YEL-MACRO-064 — Economic Complexity Indicators (New).
+- YEL-MACRO-064 — Revealed Comparative Advantage Analysis (Extend).
+- YEL-MACRO-043 — Import Dependency Analysis (Extend).
+- YEL-MACRO-044 — Export Concentration Analysis (Extend).
+- YEL-MACRO-048 — Trade Growth and Seasonality (Extend).
+- YEL-MACRO-012 — Global Market Share Analysis (Extend).
+- YEL-MACRO-025 — Energy Import and Export Dependencies (Extend).
+- YEL-MACRO-065 — Bilateral Trade Discrepancy Monitor (New).
+- YEL-MACRO-033 — Standard Unit Value Analysis (Extend).
+- YEL-MACRO-047 — Monthly Bulletin of Statistics Integration (Extend).
+- YEL-MACRO-012 — Detailed Tariff-Line Explorer (Extend).
+See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Five HTTP 200; four nonempty samples, annual services empty. Country-level evidence only; free access with attribution, no raw external redistribution, no paid fallback or upgrade; runtime quota enforcement and remaining data/rights pending.
