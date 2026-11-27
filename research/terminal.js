@@ -132,11 +132,12 @@ function terminalSelect(row) {
   terminalState.selected = row;
   terminalState.request++;
   $("terminal-selected").textContent =
-    row.ticker + " / " + row.name + " · " + row.exchange;
+    row ? row.ticker + " / " + row.name + " · " + row.exchange : "Select a company to begin";
   renderTerminalSnapshot();
   renderTerminalFiling();
   renderTerminalCheck();
   renderBrainCompany();
+  terminalShell?.changed();
 }
 function terminalTab(name) {
   terminalState.tab = name;
@@ -157,6 +158,7 @@ function terminalTab(name) {
   if (name === "portfolio") renderTerminalPortfolio();
   if (name === "investments") renderInvestmentJournal();
   if (name === "alerts") renderTerminalAlerts();
+  terminalShell?.changed();
 }
 async function showFilingDocument(reader, status, path, title) {
   status.textContent = "Loading original filing…";
@@ -1311,6 +1313,7 @@ function initTerminal() {
   };
   $("terminal-command-open").onclick = () => {
     const d = $("terminal-command");
+    if (terminalShell) $("terminal-command-query").value = "";
     d.showModal();
     $("terminal-command-query").focus();
     renderTerminalCommands();
@@ -1327,6 +1330,7 @@ function initTerminal() {
   terminalTab("snapshot");
 }
 function renderTerminalCommands() {
+  if (terminalShell) return terminalShell.commands();
   const q = $("terminal-command-query").value.toLowerCase(),
     host = $("terminal-command-results");
   host.replaceChildren();
