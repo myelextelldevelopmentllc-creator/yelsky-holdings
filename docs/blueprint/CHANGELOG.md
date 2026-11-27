@@ -1,5 +1,10 @@
 # Changelog
 
+## Terminal 2.0 foundation — PR A (proposed)
+- Added legacy static contract and browser navigation/history/persistence regression checks. Existing application files, feature IDs and storage formats unchanged.
+- Added USGS Landsat/M2M and PatentsView/USPTO ODP candidate source and credential mappings (127 entries, 49 distinct references; includes contact and username identifiers).
+- Added full Python baseline to interface CI; execution pending CI. No deployment or live provider access.
+
 ## v0.3 — 2026-11-26 (proposed)
 - Recorded owner approval of prior proposals; retained 393 previous feature rows unchanged; appended five UI IDs (398 total).
 - Added eight source/access entries (125 total); credential/access mapping for all 125 and candidate source pools for all 398 feature IDs.

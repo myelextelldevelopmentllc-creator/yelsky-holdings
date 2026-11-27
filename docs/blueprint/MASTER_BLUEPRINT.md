@@ -36,3 +36,6 @@ The owner requested documentation of 53 proposals. See [expansion specifications
 
 ## v0.3 implementation readiness
 Owner approved recent proposals. Preserve all 393 previous feature records; add five distinct UI requirements (398 total). Add eight source/access candidates (125 total), map all source rows to credential/access records and all IDs to candidate source pools. See [approved scope](V03_APPROVED_SCOPE.md), [credentials](API_CREDENTIAL_REGISTRY.md), [coverage matrix](FEATURE_SOURCE_COVERAGE.csv), [implementation plan](IMPLEMENTATION_PLAN_V03.md). Exact feature-to-endpoint validation remains a release gate; no real credentials in Git, no paid or production actions. First implementation PR is feature parity and navigation foundation; keep legacy until tested. Existing v0.2 specs remain binding.
+
+## Implementation preparation — PR A
+The 398 feature IDs remain unchanged. Candidate source registry grows to 127 with Landsat and PatentsView; exact endpoint validation still required. [Legacy preservation contract and audit](LEGACY_PARITY_AUDIT.md) record static baseline and test gates. No production application or deployment changes; implementation status remains unchanged until verified.
