@@ -58,3 +58,7 @@ See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance 
 - YEL-BRAIN-004 — Multilingual AI filing analysis (Extend).
 - YEL-BRAIN-003 — Historical filing library (Extend).
 See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Six requests verified, document containers only; English format, detailed form-code coverage, rights and runtime remain gated.
+
+## Open DART owner-approved scope
+- YEL-BRAIN-005 — Financial statement notes (Extend).
+See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Eight sample requests passed; full endpoint, bulk, data rights and runtime remain gated.
