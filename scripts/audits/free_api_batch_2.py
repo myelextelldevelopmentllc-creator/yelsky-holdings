@@ -9,6 +9,9 @@ from urllib.error import HTTPError
 provider = os.environ.get("PROVIDER", "")
 key = os.environ.get("API_CREDENTIAL", "").strip()
 second = os.environ.get("API_SECONDARY", "").strip()
+if provider == "USPTO":
+    print("RESULT: DEFERRED by owner; no network requests; not verified")
+    raise SystemExit(0)
 if not key or (provider in ("CDSE", "USGS") and not second):
     print("RESULT: missing credential; no network requests")
     raise SystemExit(1)
@@ -108,9 +111,6 @@ try:
             params.update(extra)
             obj=fetch(route,root+route,params)
             rows(obj,route,field,12)
-    elif provider == "USPTO":
-        obj=fetch("published patent application","https://api.uspto.gov/api/v1/patent/applications/14412875",headers={"X-API-KEY":key})
-        check(isinstance(obj,dict) and isinstance(obj.get("patentFileWrapperDataBag"),list) and bool(obj["patentFileWrapperDataBag"]),"public application metadata")
     else:
         raise ValueError("unknown provider")
     print("RESULT: bounded sample passed; calls="+str(calls)+"; no data persisted")

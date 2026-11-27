@@ -1,4 +1,4 @@
-# Batch 2 capability proposals — pending owner approval
+# Batch 2 capability proposals — historical proposal record (approved)
 
 46 candidate capabilities; tentative deduplication targets only, no new permanent IDs. Existing features remain intact. USPTO access deferred at owner's direction; these six roadmap candidates rely on free alternatives where available and remain incomplete until lawful access. No entitlement inferred. For acceptance criteria and rights refer to FREE_API_BATCH_2_CAPABILITY_AUDIT.md; formal per-proposal acceptance mapping after approval. No paid access or production activation.
 
@@ -57,3 +57,6 @@
 - Patent Term Adjustment and Expiration Research — tentative existing scope: INTEL-019
 - Patent Office Action and Administrative Proceeding Monitor — tentative existing scope: INTEL-014; INTEL-019
 - Disambiguated Patent Citation and Innovation Networks — tentative existing scope: INTEL-033; INTEL-019
+
+## Disposition — approved 2026-11-27 ET
+All 46 proposals approved; the original list is retained as historical evidence. See [approved specifications](FREE_API_BATCH_2_APPROVED_CAPABILITIES.md) and [permanent ID mapping](FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv). USPTO remains deferred.

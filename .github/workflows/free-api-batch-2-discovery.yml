@@ -1,8 +1,5 @@
 name: Free API batch 2 credential discovery
 on:
-  push:
-    branches: [docs/free-api-batch-2-audit]
-    paths: ['.github/workflows/free-api-batch-2-discovery.yml', 'scripts/audits/free_api_batch_2.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +13,7 @@ jobs:
     timeout-minutes: 5
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 4
       matrix:
         include:
           - provider: CDSE
@@ -31,9 +28,6 @@ jobs:
           - provider: Ember
             primary: EMBER_API_KEY
             secondary: EMBER_API_KEY
-          - provider: USPTO
-            primary: USPTO_ODP_API_KEY
-            secondary: USPTO_ODP_API_KEY
     name: Verify ${{ matrix.provider }}
     steps:
       - uses: actions/checkout@v4
@@ -45,3 +39,9 @@ jobs:
           API_CREDENTIAL: ${{ secrets[matrix.primary] }}
           API_SECONDARY: ${{ secrets[matrix.secondary] }}
         run: python3 scripts/audits/free_api_batch_2.py
+  deferred-uspto:
+    name: USPTO deferred (no verification or request)
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo 'DEFERRED by owner; no credential read, no network request, not verified.'
