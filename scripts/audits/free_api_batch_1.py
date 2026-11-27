@@ -2,6 +2,8 @@
 import os
 import json
 import time
+import gzip
+import io
 import urllib.request as u
 from urllib.parse import urlencode
 from urllib.error import HTTPError
@@ -25,7 +27,7 @@ def fetch(label, url, params=None, headers=None, body=None):
     calls += 1
     if params:
         url += "?" + urlencode(params)
-    h = {"Accept": "application/json"}
+    h = {"Accept": "application/json", "Accept-Encoding": "identity"}
     h.update(headers or {})
     if body is not None:
         h["Content-Type"] = "application/json"
@@ -35,11 +37,20 @@ def fetch(label, url, params=None, headers=None, body=None):
         with opener.open(req, timeout=25) as response:
             if response.status != 200:
                 raise ValueError("status")
+            encoding = response.headers.get("Content-Encoding", "").lower().strip()
             raw = response.read(1048577)
             if len(raw) > 1048576:
                 raise ValueError("response cap")
         print(label + ": HTTP 200")
-        return json.loads(raw.decode("utf-8-sig"))
+        if encoding == "gzip" or raw.startswith(b"\x1f\x8b"):
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+                raw = stream.read(1048577)
+            if len(raw)>1048576:
+                raise ValueError("decompressed response cap")
+        elif encoding not in ("", "identity"):
+            raise ValueError("unsupported encoding")
+        # json.loads(bytes) safely recognizes UTF-8/16/32 and BOMs.
+        return json.loads(raw)
     except HTTPError as e:
         print(label + ": HTTP " + str(e.code) + "; stopping")
         raise SystemExit(1)
@@ -66,7 +77,7 @@ try:
         check(isinstance(obj,list) and len(obj)==2 and "B01003_001E" in obj[0] and obj[1][-1]=="12","Florida aggregate population and household income")
     elif provider == "WTO":
         root="https://api.wto.org/timeseries/v1/"
-        obj=fetch("merchandise exports",root+"data",{"i":"ITS_MTV_AX","r":"000","ps":"2023","fmt":"json","max":"5"},{"Ocp-Apim-Subscription-Key":key})
+        obj=fetch("merchandise exports",root+"data",{"i":"ITS_MTV_AX","r":"000","ps":"2023","fmt":"JSON","max":"5"},{"Ocp-Apim-Subscription-Key":key})
         rows=obj.get("Dataset") if isinstance(obj,dict) else obj
         listcheck(rows,"world annual trade sample",5)
     elif provider == "USDA":
