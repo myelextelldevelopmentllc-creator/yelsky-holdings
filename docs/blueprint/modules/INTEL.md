@@ -74,3 +74,13 @@ See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent I
 ## BEA approved specifications
 - YEL-MACRO-059 — Special-sector satellite accounts library (New permanent ID): Comparable sector value added/jobs/output; historical digital/tourism/arts/marine/space/small business labels; outdoor recreation and health coverage; no double counting with GDP. No summing overlapping sector GDP; label experimental or discontinued accounts.
 See [BEA approved capabilities](../BEA_APPROVED_CAPABILITIES.md); no runtime or entitlement claims.
+
+## Companies House owner-approved scope
+- YEL-INTEL-039 — Corporate Compliance Monitor (New).
+- YEL-INTEL-012 — Corporate Insolvency Explorer (Extend).
+- YEL-INTEL-009 — Corporate Registration Risk Indicators (Extend).
+- YEL-INTEL-010 — Director appointments and resignations (Extend).
+- YEL-INTEL-006 — Real-time filing alerts (Extend).
+- YEL-INTEL-012 — Real-time insolvency alerts (Extend).
+- YEL-INTEL-010 — Real-time director alerts (Extend).
+See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. REST bounded sample and one stream connection authenticated; wider entitlement, privacy rights and runtime remain gated.
