@@ -20,3 +20,5 @@ Start with [Master Blueprint](MASTER_BLUEPRINT.md), [feature registry](FEATURE_R
 [NASA verified access evidence](NASA_VERIFIED_ACCESS.csv) — sample tests completed; broader entitlements pending.
 
 [EIA approved capabilities and bulk ingestion](EIA_APPROVED_CAPABILITIES.md) · [EIA proposal mapping](EIA_APPROVED_PROPOSAL_MAP.csv).
+
+[BEA capability audit](BEA_CAPABILITY_AUDIT.md) · [pending proposal map](BEA_PROPOSAL_MAP.csv).

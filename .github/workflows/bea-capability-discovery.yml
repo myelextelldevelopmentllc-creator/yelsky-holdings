@@ -1,0 +1,81 @@
+name: BEA capability metadata discovery
+on:
+  push:
+    branches: [docs/bea-capability-audit]
+    paths: ['.github/workflows/bea-capability-discovery.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/bea-capability-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Discover bounded BEA metadata
+        env:
+          BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, time
+          import urllib.request as u, urllib.parse as p
+          from urllib.error import HTTPError
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = u.build_opener(NoRedirect())
+          key = os.environ.get('BEA_API_KEY', '').strip()
+          if not key:
+              print('BEA discovery: unconfigured')
+              raise SystemExit(1)
+          families = ["NIPA","NIUnderlyingDetail","FixedAssets","GDPbyIndustry","UnderlyingGDPbyIndustry","InputOutput","Regional","ITA","IIP","MNE","IntlServTrade","IntlServSTA","APIDatasetMetaData"]
+          selected = {'NIPA':'TableName','NIUnderlyingDetail':'TableName','FixedAssets':'TableName','GDPbyIndustry':'TableID','UnderlyingGDPbyIndustry':'TableID','InputOutput':'TableID','Regional':'TableName','ITA':'Indicator','IIP':'TypeOfInvestment','MNE':'SeriesID','IntlServTrade':'TypeOfService'}
+          calls = 0
+          def get(params):
+              global calls
+              if calls >= 26:
+                  raise ValueError('request budget')
+              if calls:
+                  time.sleep(3.1)
+              calls += 1
+              try:
+                  query = p.urlencode({'UserID':key,'ResultFormat':'JSON',**params})
+                  req = u.Request('https://apps.bea.gov/api/data/?'+query,headers={'User-Agent':'YelskyResearch/1.0','Accept':'application/json'})
+                  with opener.open(req,timeout=20) as res:
+                      raw=res.read(524289)
+                  if len(raw)>524288:
+                      raise ValueError('response too large')
+                  r=json.loads(raw)['BEAAPI']['Results']
+                  if not isinstance(r,dict) or 'Error' in r:
+                      print('BEA discovery: provider error; stopping')
+                      raise SystemExit(1)
+                  return r
+              except HTTPError as e:
+                  print('BEA discovery: HTTP '+str(e.code)+'; stopping')
+                  raise SystemExit(1)
+              except Exception as e:
+                  print('BEA discovery: '+type(e).__name__+'; stopping')
+                  raise SystemExit(1)
+          r=get({'method':'GetDatasetList'})
+          names={x['DatasetName'] for x in r.get('Dataset',[]) if isinstance(x,dict) and isinstance(x.get('DatasetName'),str)}
+          if names != set(families):
+              print('BEA discovery: catalog changed; review required')
+              raise SystemExit(1)
+          print('BEA discovery: 13 dataset names matched')
+          for name in families:
+              r=get({'method':'GetParameterList','DatasetName':name})
+              params=r.get('Parameter',[])
+              found=sorted({x['ParameterName'] for x in params if isinstance(x,dict) and isinstance(x.get('ParameterName'),str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*',x['ParameterName'])})
+              if not found:
+                  print('BEA metadata '+name+': no parameters validated')
+                  raise SystemExit(1)
+              print('BEA metadata '+name+': '+','.join(found))
+              param=selected.get(name)
+              if param and param.lower() in {x.lower() for x in found}:
+                  v=get({'method':'GetParameterValues','DatasetName':name,'ParameterName':param})
+                  vals=v.get('ParamValue',[])
+                  if not isinstance(vals,list) or not vals:
+                      print('BEA values '+name+': empty')
+                      raise SystemExit(1)
+                  print('BEA values '+name+' '+param+': '+str(len(vals))+' records')
+          print('BEA discovery: first-level metadata completed; data entitlement not tested; calls='+str(calls))
+          PY
