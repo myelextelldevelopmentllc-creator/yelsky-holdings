@@ -84,3 +84,11 @@ See [Global monitoring plan](../GLOBAL_MONITORING_PLAN.md).
 - YEL-ATLAS-037 — Historical satellite image comparison (expanded scope): Compare same projection, extent, season and quality flags; display acquisition dates and scale; browse imagery labeled separately from calibrated rasters.
 - YEL-ATLAS-057 — Automated geospatial data processing (new ID): Run bounded reproducible subsetting/reprojection/aggregation jobs on supported collections, version parameters and checksums, enforce byte/time quotas and cancellation; no paid cloud execution by default.
 See [NASA capability plan](../NASA_CAPABILITY_PLAN.md).
+
+## Additional NASA approvals
+- YEL-ATLAS-042: dated EPIC Earth viewer and GIBS layers.
+- YEL-ATLAS-058: new sensor lifecycle monitor with retirement, continuity and calibration gates.
+- YEL-ATLAS-041: historical disaster playback; 31-day FIRMS WMS-Time query limit and permitted archives.
+- YEL-ATLAS-044: regional FRP (MW) and sensor-specific confidence analytics, no inferred burned area or damage.
+
+See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acceptance criteria and licensing gates.

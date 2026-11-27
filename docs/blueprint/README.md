@@ -14,3 +14,5 @@ Start with [Master Blueprint](MASTER_BLUEPRINT.md), [feature registry](FEATURE_R
 [Global monitoring plan and expanded source/credential list](GLOBAL_MONITORING_PLAN.md) — proposed weather, energy and index expansion; no production changes.
 
 [NASA capability plan](NASA_CAPABILITY_PLAN.md) · [NASA proposal mapping](NASA_PROPOSAL_MAP.csv) · [NASA capability inventory](NASA_CAPABILITY_INVENTORY.csv) · [Permanent provider capability audit policy](PROVIDER_CAPABILITY_AUDIT.md). Owner-approved scope; implementation pending.
+
+[Additional NASA plan](NASA_CAPABILITY_EXTENSIONS.md) · [Eight-proposal mapping](NASA_ADDITIONAL_PROPOSAL_MAP.csv). Owner-approved requirements; implementation pending.

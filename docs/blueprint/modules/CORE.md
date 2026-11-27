@@ -40,3 +40,8 @@ See [credential registry](../API_CREDENTIAL_REGISTRY.md) and [feature source cov
 
 ## Permanent provider capability audit
 YEL-CORE-009/010/017/018/019 and YEL-UI-027 governed by [Provider capability audit policy](../PROVIDER_CAPABILITY_AUDIT.md). Record all relevant permitted endpoints, gaps, proposed IDs, exclusions, quota and rights; approval before feature expansion or activation. No actual secrets in Git.
+
+## Additional NASA approvals
+- YEL-CORE-017/018/019 and YEL-UI-027: bounded server-side credential health checks and sensor lifecycle-aware fallback; do not assume entitlement or analytical comparability.
+
+See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acceptance criteria and licensing gates.

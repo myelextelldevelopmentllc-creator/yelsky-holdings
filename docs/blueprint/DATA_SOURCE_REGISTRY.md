@@ -206,3 +206,12 @@ See [source access gates](V02_SOURCE_GATES.md). Entries include datasets from al
 | NASA GIBS | https://nasa-gibs.github.io/gibs-api-docs/ | Public browse imagery WMS/WMTS layer catalog |
 | NASA Open APIs | https://api.nasa.gov/ | Gateway catalog and shared key for applicable NASA endpoints |
 See [NASA plan](NASA_CAPABILITY_PLAN.md) for product-specific limitations.
+
+## Additional NASA source families
+
+| Source | URL | Coverage |
+|---|---|---|
+| NASA OSDR | https://www.nasa.gov/osdr-api/ | Public GeneLab and ALSDA space biology study, assay and dataset metadata |
+| NASA EPIC | https://epic.gsfc.nasa.gov/about/api | DSCOVR natural/enhanced color whole sunlit Earth imagery and dated metadata |
+| NASA Image and Video Library | https://images.nasa.gov/ | Public scientific image, audio and video metadata and asset links |
+| NASA Earthdata mission and product notices | https://www.earthdata.nasa.gov/data/alerts-outages | Mission retirement, sensor outages, processing changes and continuity notices |

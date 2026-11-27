@@ -45,3 +45,6 @@ See [GLOBAL_MONITORING_PLAN.md](GLOBAL_MONITORING_PLAN.md). During coding-limit 
 
 ## NASA and provider capability audit overlay
 Apply [mandatory audit policy](PROVIDER_CAPABILITY_AUDIT.md) to every provider. After shared identity and provider infrastructure, prioritize CMR/GIBS/EONET keyless metadata/browse pilots and small Earthdata regional fixtures; expand physical/economic models, space weather and technology research only through validated source and analytical gates. [NASA plan](NASA_CAPABILITY_PLAN.md) defines acceptance. Preserve existing sequencing and parity; no paid use or production deployment in this PR.
+
+## Additional NASA capability overlay
+Prioritize credential health and source lifecycle in core controls; then permitted Earth browse, historical disaster/FRP, public space biotechnology and multimedia, and space industry dashboard. See [acceptance and gates](NASA_CAPABILITY_EXTENSIONS.md). No production changes.

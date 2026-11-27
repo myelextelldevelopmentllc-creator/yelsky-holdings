@@ -67,3 +67,6 @@ NASA science data commonly follows CC0 where unrestricted (https://science.data.
 
 ## Capability audit initial backlog
 Audit each Earthdata collection family, NASA Open APIs catalog, FIRMS (area/country data, historical archive and documented limits), POWER (point/regional/temporal modes), CMR search, Harmony supported operations, GIBS layers, EONET categories, DONKI event families, TechPort public project metadata, TechTransfer patents/software/spinoffs and NTRS public metadata/full-text availability. Record documented endpoint/operation, entitlement and license status, related feature IDs and test fixture. Additional catalog entries such as EPIC, NeoWs, APOD, planetary imagery and astronomy media are not approved implementations by this PR; evaluate financial relevance and rights, propose only useful gaps to owner. Catalog audit is not exhaustive endpoint validation yet.
+
+## Subsequent approvals
+[Additional NASA plan](NASA_CAPABILITY_EXTENSIONS.md) adds three IDs and extends five. EPIC approved for dated Earth viewer; OSDR public metadata and media catalog approved subject to rights; other deferred catalog entries remain deferred. Preserve earlier constraints.

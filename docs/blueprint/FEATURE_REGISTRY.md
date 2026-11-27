@@ -504,3 +504,12 @@ See [Global monitoring plan](GLOBAL_MONITORING_PLAN.md) for existing-ID extensio
 | YEL-ATLAS-056 | Satellite dataset search engine | Planned / unverified |
 | YEL-ATLAS-057 | Automated geospatial data processing | Planned / unverified |
 All 23 approved proposals mapped in [NASA expansion](NASA_CAPABILITY_PLAN.md); existing IDs retained.
+
+## Additional NASA capabilities
+
+| ID | Requirement | Status |
+|---|---|---|
+| YEL-INTEL-038 | Space biotechnology intelligence | Planned / unverified |
+| YEL-BRAIN-030 | Scientific multimedia library | Planned / unverified |
+| YEL-ATLAS-058 | Satellite sensor lifecycle monitor | Planned / unverified |
+All eight proposals are specified in [NASA capability extensions](NASA_CAPABILITY_EXTENSIONS.md).
