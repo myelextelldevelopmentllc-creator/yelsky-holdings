@@ -50,7 +50,15 @@ def fetch(label, url, params=None, headers=None, body=None):
         elif encoding not in ("", "identity"):
             raise ValueError("unsupported encoding")
         # json.loads(bytes) safely recognizes UTF-8/16/32 and BOMs.
-        return json.loads(raw)
+        try:
+            return json.loads(raw)
+        except UnicodeDecodeError:
+            if provider != "WTO":
+                raise
+            # WTO legacy response encoding: only accept structurally valid JSON.
+            result = json.loads(raw.decode("latin-1"))
+            print("WTO: legacy text decoding used; textual fidelity requires further review")
+            return result
     except HTTPError as e:
         print(label + ": HTTP " + str(e.code) + "; stopping")
         raise SystemExit(1)
@@ -77,7 +85,7 @@ try:
         check(isinstance(obj,list) and len(obj)==2 and "B01003_001E" in obj[0] and obj[1][-1]=="12","Florida aggregate population and household income")
     elif provider == "WTO":
         root="https://api.wto.org/timeseries/v1/"
-        obj=fetch("merchandise exports",root+"data",{"i":"ITS_MTV_AX","r":"000","ps":"2023","fmt":"JSON","max":"5"},{"Ocp-Apim-Subscription-Key":key})
+        obj=fetch("merchandise exports",root+"data",{"i":"ITS_MTV_AX","r":"000","ps":"2023","fmt":"json","mode":"full","lang":"1","meta":"false","pc":"TO","max":"5"},{"Ocp-Apim-Subscription-Key":key})
         rows=obj.get("Dataset") if isinstance(obj,dict) else obj
         listcheck(rows,"world annual trade sample",5)
     elif provider == "USDA":
