@@ -1,6 +1,6 @@
 # API and source access registry — v0.3
 
-All 178 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 78 source rows have named credential/contact references (54 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
+All 184 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 78 source rows have named credential/contact references (54 distinct identifiers, including alternatives, pairs and SEC contact; not 47 keys to buy). Names are proposed unless already present in code. Never store actual values in Git, chat, browser or exports. Existing connector references are not proof that a key is configured. Public/bulk and uncertain sources explicitly marked; not every jurisdiction offers a supported API. No paid subscriptions or account registrations authorized.
 
 | Source | Credential reference | Access | Priority | Setup / documentation |
 |---|---|---|---|---|
@@ -215,3 +215,18 @@ Credential health extends UI-027. Dated quotas and expiry are observations, not 
 
 ## Verified credential smoke check — November 26, 2026 EST
 GitHub Actions [run 45925022494](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/45925022494) passed on main at `1c2c7a94dc8399a6889f326b1c542b57c73f4297`. Earthdata CMR GraphQL metadata sample passed (bearer header supplied; public metadata may not require authentication, so no proof of protected collection download); NASA DONKI CME sample passed (rate headers 2500/hour, 2499 remaining); replacement FIRMS status passed (5000 transactions/10 minutes, 0 current transactions). Owner confirmed key replacement and supplied Earthdata expiration January 25, 2027 20:36 EST (January 26 01:36 UTC); recommend rotation January 18. No secret values or response payloads stored. See [structured evidence](NASA_VERIFIED_ACCESS.csv). All broader endpoints, dataset downloads, licensing and feature implementation remain unverified. Quotas are dated observations, not guarantees.
+
+## EIA approved source access
+
+| Source | Access |
+|---|---|
+| EIA bulk download facility | Keyless public HTTPS manifest and archives |
+| EIA Residential Energy Consumption Survey (RECS) | Public published tables; public-use data separately review |
+| EIA Commercial Buildings Energy Consumption Survey (CBECS) | Public published tables |
+| EIA Manufacturing Energy Consumption Survey (MECS) | Public published tables |
+| EIA outlook edition archives | Public archives; API subsets reuse EIA_API_KEY |
+| EIA release schedule | Public schedule and report pages; machine-readable availability unverified |
+Initial root sample passed (14 routes); WTI query failed and old manifest redirected. See [EIA approved capabilities](EIA_APPROVED_CAPABILITIES.md). No new secret names.
+
+## Follow-up verification — November 26, 2026 EST
+[Run 45926277599](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/45926277599) on the corrected PR #35 branch: root route catalog passed (14 routes); WTI sample timed out (TimeoutError); canonical keyless bulk manifest passed (29 archive records). Overall workflow failed because WTI did not return. Root catalog access and manifest availability verified; actual price-series entitlement and archive downloads remain unverified. Do not rotate the key solely because a data request timed out. Next: test a bounded alternate documented v2 series endpoint and one additional leaf independently with backoff. No archive download, secret values or runtime changes in approval PR.

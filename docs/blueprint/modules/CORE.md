@@ -45,3 +45,7 @@ YEL-CORE-009/010/017/018/019 and YEL-UI-027 governed by [Provider capability aud
 - YEL-CORE-017/018/019 and YEL-UI-027: bounded server-side credential health checks and sensor lifecycle-aware fallback; do not assume entitlement or analytical comparability.
 
 See [NASA capability extensions](../NASA_CAPABILITY_EXTENSIONS.md) for full acceptance criteria and licensing gates.
+
+## EIA approved scope
+- Bulk ingestion: keyless canonical manifest, archive-level change detection, bounded storage, stream validation, versioned source observations, atomic promotion and rollback. EIA root catalog passed, WTI timed out, manifest passed; do not infer leaf entitlement.
+See [EIA approved capabilities](../EIA_APPROVED_CAPABILITIES.md) for permanent IDs, acceptance criteria, licensing and bulk ingestion gates.

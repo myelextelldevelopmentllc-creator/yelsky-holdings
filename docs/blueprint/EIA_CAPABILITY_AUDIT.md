@@ -6,7 +6,7 @@ Owner reported EIA_API_KEY saved in GitHub. Verification workflow is separate an
 - Route browser: https://www.eia.gov/opendata/browser/
 - Bulk catalog: https://www.eia.gov/opendata/bulk-downloads.php
 - Legacy bulk format documentation: https://www.eia.gov/opendata/v1/bulkfiles.php
-- Keyless manifest: https://api.eia.gov/bulk/manifest.txt
+- Keyless manifest: https://www.eia.gov/opendata/bulk/manifest.txt
 - Terms: https://www.eia.gov/opendata/terms-of-service.php
 - Copyright/reuse: https://www.eia.gov/about/copyrights_reuse.php
 - Throttling: https://www.eia.gov/opendata/faqs.php
@@ -19,8 +19,8 @@ EIA-produced government information is generally public domain; attribute EIA an
 ## Bulk ingestion plan
 Check manifest at bounded cadence; record source last_updated/modified, license, archive URL and hash; only download changed allowlisted HTTPS ZIPs with size/time limits. Treat line-delimited JSON and series/category records separately. Validate archive paths and expansion ratio, stream, stage then atomically publish validated normalized data. Keep original revisions and forecast edition/vintage metadata, missing values, units and release timestamps. Store large archives outside Git, no cloud charges without approval. Keyless bulk access does not imply every API route has a bulk equivalent. Preserve older archive editions and deprecated series without claiming freshness. Use API v2 for targeted updates; no v1 API dependency. Do not download archives in credential check.
 
-## Proposed extensions and gaps — owner approval pending
-No feature ID assignments or registry scope changes until owner approval. Candidate related IDs only.
+## Proposed extensions and gaps — subsequently approved
+All 12 proposals were subsequently approved and merged in PR #36; see [approved capabilities](EIA_APPROVED_CAPABILITIES.md) for permanent IDs. Candidate related IDs only.
 | Proposal | Related existing IDs (YEL- prefix) | Acceptance idea |
 |---|---|---|
 | Energy price spreads and refining margin proxies | MACRO-033; INTEL-028 | WTI/Brent spreads, retail fuel margins and illustrative crack spreads; matched units and dates; no executable futures quotes. |
@@ -38,3 +38,6 @@ No feature ID assignments or registry scope changes until owner approval. Candid
 
 ## Release gates
 Read-only smoke test uses one route catalog query, one historical WTI row and one public manifest request, no secrets logged, no redirects, no archive download, no deployment. Key configured and sample access are not all-route entitlement. Run separate leaf-level tests and bulk fixture checks before production. Data and outputs require provenance, rights, unit checks, revisions, coverage and legacy parity. No actual integration in this PR.
+
+## Revised verification gate
+Root catalog and canonical keyless manifest must pass, plus at least one bounded actual data-series sample: WTI via documented v2/seriesid/PET.RWTC.D or Colorado residential retail electricity price via v2/electricity/retail-sales/data. Each endpoint reports independently; a successful alternative does not validate a failed endpoint. 40-second request timeout, no redirects, one-second spacing, no unbounded retries. Previous WTI timeout remains recorded in PR #36. This is not a full endpoint audit or production integration.
