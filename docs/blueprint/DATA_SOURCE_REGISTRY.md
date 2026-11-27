@@ -255,3 +255,6 @@ See [NASA plan](NASA_CAPABILITY_PLAN.md) for product-specific limitations.
 
 ## OpenFIGI owner-approved scope
 Existing OpenFIGI row reused for V3 mapping/search/filter, eight catalogs and schema. Free documented; FIGI public domain, MIT open metadata; third-party input and field-specific rights gate remains. [Inventory](OPENFIGI_CAPABILITY_INVENTORY.csv).
+
+## Live sample verification — 2026-11-26 ET
+[Run #2](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/45937742158), job 140304749120, main commit f6166e89b716851c30689224f4de40c3a28e0c4a: independently inspected successful job logs. All 14 bounded calls returned HTTP 200. Schema shape, two ordered mapping jobs (known FIGI and IBM ticker with unlisted opt-in), authenticated mapping quota header 250, all eight enum catalogs, search/filter first and second pages, cursor validation, filter total and search/filter quota headers 20 passed. This supersedes prior pending live-sample status only. It does not establish every identifier type, asset class, filter combination, historical coverage, rights, production integration or application regression success. No new credentials or paid access.
