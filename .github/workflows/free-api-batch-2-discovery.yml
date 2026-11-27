@@ -1,0 +1,47 @@
+name: Free API batch 2 credential discovery
+on:
+  push:
+    branches: [docs/free-api-batch-2-audit]
+    paths: ['.github/workflows/free-api-batch-2-discovery.yml', 'scripts/audits/free_api_batch_2.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: free-api-batch-2-discovery
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/free-api-batch-2-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - provider: CDSE
+            primary: COPERNICUS_CLIENT_ID
+            secondary: COPERNICUS_CLIENT_SECRET
+          - provider: CDS
+            primary: CDS_API_TOKEN
+            secondary: CDS_API_TOKEN
+          - provider: USGS
+            primary: USGS_M2M_USERNAME
+            secondary: USGS_M2M_APPLICATION_TOKEN
+          - provider: Ember
+            primary: EMBER_API_KEY
+            secondary: EMBER_API_KEY
+          - provider: USPTO
+            primary: USPTO_ODP_API_KEY
+            secondary: USPTO_ODP_API_KEY
+    name: Verify ${{ matrix.provider }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Bounded read-only acquisition probes
+        env:
+          PROVIDER: ${{ matrix.provider }}
+          API_CREDENTIAL: ${{ secrets[matrix.primary] }}
+          API_SECONDARY: ${{ secrets[matrix.secondary] }}
+        run: python3 scripts/audits/free_api_batch_2.py
