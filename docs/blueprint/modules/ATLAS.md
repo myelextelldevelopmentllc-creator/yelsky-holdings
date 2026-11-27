@@ -114,3 +114,43 @@ See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteri
 - YEL-ATLAS-060 — Climate Normals Comparison (NOAA, Extend).
 - YEL-ATLAS-045 — Weather-Adjusted Commodity Research (NOAA, Extend).
 See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_1_CAPABILITY_AUDIT.md) for source-specific rights and test limits. Six providers passed bounded verification; USDA missing, deferred until last. No paid access, production activation or quota enforcement claim.
+
+## Free API batch 2 owner-approved scope
+- YEL-ATLAS-041 — SAR Change Detection (Copernicus, Extend, P2).
+- YEL-ATLAS-037 — Cloud-Masked Optical Imagery and Mosaic Explorer (Copernicus, Extend, P2).
+- YEL-ATLAS-057 — Multispectral Index and Data Fusion Lab (Copernicus, Extend, P2).
+- YEL-ATLAS-061 — Ocean Color and Coastal Water Intelligence (Copernicus, New, P2).
+- YEL-ATLAS-045 — Land Surface Temperature and Heat Stress (Copernicus, Extend, P2).
+- YEL-ATLAS-052 — Atmospheric Trace Gas and Aerosol Intelligence (Copernicus, Extend, P2).
+- YEL-ATLAS-044 — Burned Area and Fire Recovery Monitor (Copernicus, Extend, P2).
+- YEL-ATLAS-062 — Vegetation Productivity and Carbon Uptake Monitor (Copernicus, New, P2).
+- YEL-ATLAS-063 — Forest Cover and Forest Change Intelligence (Copernicus, New, P2).
+- YEL-ATLAS-049 — Grassland and Land Management Monitor (Copernicus, Extend, P2).
+- YEL-ATLAS-049 — Urban Land Cover and Building Density Intelligence (Copernicus, Extend, P2).
+- YEL-ATLAS-048 — Evapotranspiration and Surface Heat Flux (Copernicus, Extend, P2).
+- YEL-ATLAS-064 — Lake Water Quality and Surface Water Temperature (Copernicus, New, P2).
+- YEL-ATLAS-065 — Snow Cover and Ice Phenology (Copernicus, New, P2).
+- YEL-ATLAS-056 — Satellite Product Traceability and Quality Explorer (Copernicus, Extend, P2).
+- YEL-ATLAS-060 — ERA5 Gridded Climate Reanalysis (Copernicus Climate Data Store (ERA5), Extend, P1).
+- YEL-ATLAS-046 — Wind and Solar Resource Climatology (Copernicus Climate Data Store (ERA5), Extend, P2).
+- YEL-ATLAS-060 — Weather Extremes and Return-Period Research (Copernicus Climate Data Store (ERA5), Extend, P2).
+- YEL-ATLAS-066 — Seasonal Climate Forecast and Hindcast Monitor (Copernicus Climate Data Store (ERA5), New, P2).
+- YEL-ATLAS-048 — Hydrological Reanalysis and River Discharge (Copernicus Climate Data Store (ERA5), Extend, P2).
+- YEL-ATLAS-048 — GloFAS Flood Probability Monitor (Copernicus GloFAS, Extend, P2).
+- YEL-ATLAS-048 — Groundwater Storage and Drought Intelligence (Copernicus Climate Data Store (ERA5), Extend, P2).
+- YEL-ATLAS-067 — Ocean, Sea Ice and Glacier Climate Indicators (Copernicus Climate Data Store (ERA5), New, P2).
+- YEL-ATLAS-056 — Historical Landsat Archive Explorer (USGS Landsat / M2M, Extend, P2).
+- YEL-ATLAS-037 — Landsat Surface Reflectance and Temperature (USGS Landsat / M2M, Extend, P2).
+- YEL-ATLAS-049 — Long-Term Land Use Change Analysis (USGS Landsat / M2M, Extend, P2).
+- YEL-ATLAS-068 — Historical Aerial Photography Archive (USGS Landsat / M2M, New, P2).
+- YEL-ATLAS-069 — Elevation and Terrain Intelligence (USGS Landsat / M2M, New, P2).
+- YEL-ATLAS-049 — National Land Cover and Urban Expansion (USGS Landsat / M2M, Extend, P2).
+- Related: YEL-ATLAS-058 ↔ YEL-CORE-012 — Imagery Quality, Processing Version and Reprocessing Monitor.
+- YEL-ATLAS-047 — Global Electricity Demand and Per-Capita Consumption (Ember electricity data, Extend, P1).
+- YEL-ATLAS-047 — Electricity Generation by Fuel and Source (Ember electricity data, Extend, P1).
+- YEL-ATLAS-047 — Grid Carbon Intensity and Electricity Mix (Ember electricity data, Extend, P1).
+- YEL-ATLAS-053 — Power Sector Emissions by Fuel (Ember electricity data, Extend, P1).
+- YEL-ATLAS-070 — Wind and Solar Installed Capacity Tracker (Ember electricity data, New, P2).
+- Related: YEL-ATLAS-047 ↔ YEL-MACRO-025 — Electricity Transition and Renewable Penetration Indicators.
+
+See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_2_CAPABILITY_AUDIT.md) for source rights and bounded evidence. Free-only; no paid fallback or production activation; all dataset rights and runtime gates retained.

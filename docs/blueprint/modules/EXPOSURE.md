@@ -83,3 +83,9 @@ See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteri
 ## Free API batch 1 owner-approved scope
 - YEL-EXPOSURE-030 — Heating and Cooling Degree Day Analysis (NOAA, Extend).
 See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_1_CAPABILITY_AUDIT.md) for source-specific rights and test limits. Six providers passed bounded verification; USDA missing, deferred until last. No paid access, production activation or quota enforcement claim.
+
+## Free API batch 2 owner-approved scope
+- YEL-EXPOSURE-033 — Climate Scenario and Ensemble Risk Explorer (Copernicus Climate Data Store (ERA5), New, P2).
+- YEL-EXPOSURE-030 — Climate-Adjusted Sector and Regional Exposure (Copernicus Climate Data Store (ERA5), Extend, P2).
+
+See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_2_CAPABILITY_AUDIT.md) for source rights and bounded evidence. Free-only; no paid fallback or production activation; all dataset rights and runtime gates retained.

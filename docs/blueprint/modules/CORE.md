@@ -107,3 +107,9 @@ See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteri
 ## Free API batch 1 owner-approved scope
 - YEL-CORE-021 — HTS and Schedule B Classification Intelligence (USITC DataWeb, Extend).
 See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_1_CAPABILITY_AUDIT.md) for source-specific rights and test limits. Six providers passed bounded verification; USDA missing, deferred until last. No paid access, production activation or quota enforcement claim.
+
+## Free API batch 2 owner-approved scope
+- YEL-CORE-012 — Imagery Quality, Processing Version and Reprocessing Monitor (USGS Landsat / M2M, Extend, P2).
+- YEL-CORE-012 — Electricity Data Revision and Geographic Coverage Monitor (Ember electricity data, Extend, P1).
+
+See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_2_CAPABILITY_AUDIT.md) for source rights and bounded evidence. Free-only; no paid fallback or production activation; all dataset rights and runtime gates retained.

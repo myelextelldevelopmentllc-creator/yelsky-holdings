@@ -119,3 +119,18 @@ See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criter
 - YEL-INTEL-033 — Technology Topic Growth Analysis (OpenAlex, Extend).
 - YEL-INTEL-033 — Academic Research Impact Indicators (OpenAlex, Extend).
 See [approved map](../FREE_API_BATCH_1_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_1_CAPABILITY_AUDIT.md) for source-specific rights and test limits. Six providers passed bounded verification; USDA missing, deferred until last. No paid access, production activation or quota enforcement claim.
+
+## Free API batch 2 owner-approved scope
+- Related: YEL-INTEL-029 ↔ YEL-ATLAS-044 — Burned Area and Fire Recovery Monitor.
+- YEL-INTEL-035 — Crop Type and Crop Phenology Intelligence (Copernicus, Extend, P2).
+- Related: YEL-INTEL-027 ↔ YEL-ATLAS-049 — Grassland and Land Management Monitor.
+- Related: YEL-INTEL-029 ↔ YEL-ATLAS-060 — Weather Extremes and Return-Period Research.
+- Related: YEL-INTEL-029 ↔ YEL-ATLAS-048 — GloFAS Flood Probability Monitor.
+- YEL-INTEL-043 — Patent Prosecution and Application Status Monitor (USPTO, New, P2). Access deferred.
+- Related: YEL-INTEL-019, YEL-INTEL-019 ↔ YEL-EQUITY-027 — Patent Assignment and Ownership History. Access deferred.
+- YEL-INTEL-019 — Patent Family and Continuity Intelligence (USPTO, Extend, P2). Access deferred.
+- YEL-INTEL-019 — Patent Term Adjustment and Expiration Research (USPTO, Extend, P2). Access deferred.
+- YEL-INTEL-014 — Patent Office Action and Administrative Proceeding Monitor (USPTO, Extend, P2). Access deferred.
+- YEL-INTEL-033 — Disambiguated Patent Citation and Innovation Networks (PatentsView / USPTO ODP, Extend, P2). Access deferred.
+
+See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_2_CAPABILITY_AUDIT.md) for source rights and bounded evidence. Free-only; no paid fallback or production activation; all dataset rights and runtime gates retained.
