@@ -78,3 +78,20 @@ See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance 
 - YEL-EQUITY-030 — Sustainability disclosures (Extend).
 - YEL-EQUITY-017 — Workforce and employee compensation statistics (Extend).
 See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Six requests verified, document containers only; English format, detailed form-code coverage, rights and runtime remain gated.
+
+## Open DART owner-approved scope
+- YEL-EQUITY-039 — Audit Independence Monitor (New).
+- YEL-EQUITY-006 — Minority Shareholder Intelligence (Extend).
+- YEL-EQUITY-003 — Insider Trading Plan Monitor (Extend).
+- YEL-EQUITY-006 — Largest shareholder changes (Extend).
+- YEL-EQUITY-006 — Significant holdings reports (Extend).
+- YEL-EQUITY-003 — Executive securities ownership (Extend).
+- YEL-EQUITY-038 — Corporate cross-shareholding (Extend).
+- YEL-EQUITY-015 — Independent director changes (Extend).
+- YEL-EQUITY-017 — Workforce statistics (Extend).
+- YEL-EQUITY-020 — Auditor opinions and contracts (Extend).
+- YEL-EQUITY-024 — Debt issuance history (Extend).
+- YEL-EQUITY-029 — Tangible asset transactions (Extend).
+- YEL-EQUITY-038 — Corporate equity and equity-linked bond transactions (Extend).
+- YEL-EQUITY-028 — Litigation alerts (Extend).
+See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Eight sample requests passed; full endpoint, bulk, data rights and runtime remain gated.
