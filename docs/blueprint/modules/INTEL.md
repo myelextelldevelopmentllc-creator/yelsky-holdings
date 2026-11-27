@@ -89,3 +89,10 @@ See [approved map](../COMPANIES_HOUSE_APPROVED_PROPOSAL_MAP.csv) for acceptance 
 - YEL-INTEL-006 — Disclosure Withdrawal and Lifecycle Monitor (Extend).
 - YEL-INTEL-006 — Japanese corporate filing alerts (Extend).
 See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Six requests verified, document containers only; English format, detailed form-code coverage, rights and runtime remain gated.
+
+## Open DART owner-approved scope
+- YEL-INTEL-012 — Creditor-bank administration (Extend).
+- YEL-INTEL-009 — Suspension and dissolution alerts (Extend).
+- YEL-INTEL-006 — Korean filing library and alerts (Extend).
+- YEL-INTEL-013 — Fair Trade Commission disclosures (Extend).
+See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Eight sample requests passed; full endpoint, bulk, data rights and runtime remain gated.
