@@ -42,6 +42,29 @@ class RegistryTests(unittest.TestCase):
             self.assertEqual(result['status'], 'invalid')
             self.assertEqual(len(result['errors']), len(TABLES))
 
+    def test_post_policy_is_valid_only_without_query_parameters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in TABLES:
+                shutil.copyfile(ROOT/name, root/name)
+            path = root/'PROVIDER_ENDPOINT_REGISTRY.csv'
+            with path.open(encoding='utf-8-sig', newline='') as stream:
+                reader = csv.DictReader(stream)
+                fields, rows = reader.fieldnames, list(reader)
+            rows[0]['Method'] = 'POST'
+            rows[0]['Allowed query parameters'] = ''
+            with path.open('w', encoding='utf-8', newline='') as stream:
+                writer = csv.DictWriter(stream, fieldnames=fields)
+                writer.writeheader(); writer.writerows(rows)
+            self.assertEqual(validate_registry(root)['status'], 'valid')
+            rows[0]['Allowed query parameters'] = 'token'
+            with path.open('w', encoding='utf-8', newline='') as stream:
+                writer = csv.DictWriter(stream, fieldnames=fields)
+                writer.writeheader(); writer.writerows(rows)
+            result = validate_registry(root)
+            self.assertTrue(any('POST policy cannot allow query parameters' in error
+                                for error in result['errors']))
+
     def test_endpoint_policy_must_bind_to_registered_source_and_review(self):
         for change, expected in [('source', 'source/access registration missing'),
                                  ('url', 'unsafe endpoint URL'),

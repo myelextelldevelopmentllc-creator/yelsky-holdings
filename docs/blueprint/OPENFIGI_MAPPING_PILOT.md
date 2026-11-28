@@ -71,8 +71,25 @@ No row is written to the existing issuer or listing identity tables. This
 workflow is not a global universe and does not provide historical FIGI
 assignments or effective listing dates.
 
-Before a live YELSKY API connector is enabled, add reviewed POST support to the
-provider controls, account-wide free quota enforcement, secret handling and
-redaction, retry/413/429 policies, current enum validation, and dataset/field
-retention decisions. The existing approved scope and single authenticated
-sample do not establish provider coverage or production readiness.
+## Provider transport foundation
+
+The shared provider control and transport modules now support explicitly
+reviewed JSON POST requests. POST payloads are restricted to small batches of
+identifier jobs with allowlisted fields and identifier types, use canonical
+JSON serialization, and are audited by a SHA-256 request digest. No request
+body or credential is persisted. HTTP 413 and 429 responses fail without an
+automatic retry. As with GET, each attempt must reserve its budget before
+dispatch, and redirects remain disabled.
+
+The `openfigi-v3-mapping-pilot` endpoint registry entry is deliberately
+`pending`, disabled and marked as not verified for free access. The policy
+loader refuses to load it, so the new transport cannot call OpenFIGI. The
+optional API key is not read, and no live request was made as part of this
+change. Its one-request daily figure is only a conservative registry ceiling;
+the existing SQLite counter is local to one database and is not account-wide
+quota enforcement.
+
+Before activation, resolve account-wide free quota enforcement, secret storage
+and redaction, current enum validation, and field-level input/retention rights.
+The existing approved scope and single authenticated sample do not establish
+provider coverage or production readiness.

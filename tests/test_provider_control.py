@@ -47,6 +47,10 @@ class ProviderControlTests(unittest.TestCase):
         self.assertEqual(policy.timeout_seconds, 8)
         self.assertEqual(policy.max_cache_age_hours, 168)
 
+    def test_openfigi_post_policy_stays_pending_and_unloadable(self):
+        with self.assertRaisesRegex(ProviderBlocked, 'review_not_approved'):
+            load_endpoint_policy('openfigi-v3-mapping-pilot')
+
     def test_unregistered_policy_fails_closed(self):
         with self.assertRaisesRegex(ProviderBlocked, 'policy_not_registered'):
             load_endpoint_policy('missing-policy')
@@ -64,6 +68,23 @@ class ProviderControlTests(unittest.TestCase):
                     POLICY.url+'#fragment', POLICY.url+'?key=secret']:
             with self.assertRaisesRegex(ProviderBlocked, 'endpoint_not_allowed'):
                 self.reserve(replace(POLICY, url=url), url=url)
+
+    def test_post_reservation_requires_a_digest_and_stores_no_payload(self):
+        post_policy = replace(POLICY, method='POST')
+        with self.assertRaisesRegex(ProviderBlocked, 'request_hash_required'):
+            reserve_request(self.db, post_policy, url=post_policy.url,
+                            purpose=post_policy.purpose, method='POST', now=NOW)
+        digest = 'a' * 64
+        result = reserve_request(self.db, post_policy, url=post_policy.url,
+                                 purpose=post_policy.purpose, method='POST',
+                                 request_hash=digest, now=NOW)
+        self.assertEqual(result['used'], 1)
+        self.assertEqual(self.db.execute(
+            'SELECT method, request_hash FROM provider_request_audit').fetchone(),
+            ('POST', digest))
+        self.assertEqual(self.db.execute(
+            'SELECT sql FROM sqlite_master WHERE name="provider_request_audit"').fetchone()[0]
+            .count('payload'), 0)
 
     def test_budget_counts_failures_and_resets_on_utc_day(self):
         self.assertEqual(self.reserve()['remaining'], 1)

@@ -1,5 +1,12 @@
 # Changelog
 
+## Reviewed JSON POST provider controls — 2026-11-28 ET
+- Extended exact endpoint reservations and bounded transport to reviewed JSON POST requests; request bodies are recorded only by SHA-256 digest.
+- Added allowlisted mapping job fields, bounded batches, disabled redirects, and no-retry handling for HTTP 413/429.
+- Registered OpenFIGI mapping as pending, disabled, and free-access unverified. No API key read, provider call, or paid access.
+- Focused local validation: 21 provider/registry tests pass; registry reports 528 feature rows, 224 source/access rows, and three endpoint policies.
+
+
 ## Enforced OpenFIGI review attestation — 2026-11-28 ET
 - Require an explicit attestation in review ledgers as well as reviewer, note and HTTPS evidence URL; retain the evidence link in SQLite and lookup results.
 - Add a Playwright smoke test for candidate/listing imports, safe text rendering, gated decisions and ledger export, and run it in interface CI.
