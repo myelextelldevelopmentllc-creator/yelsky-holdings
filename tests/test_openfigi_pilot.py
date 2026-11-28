@@ -62,14 +62,17 @@ class OpenFigiPilotTests(unittest.TestCase):
             "reviewed_at": "2026-11-28T13:00:00-05:00",
             "decisions": [
                 {"candidate_id": candidates[0]["candidate_id"], "decision": "confirmed",
-                 "reviewer": "analyst", "note": "Confirmed against the retained venue listing."},
+                 "reviewer": "analyst", "note": "Confirmed against the retained venue listing.",
+                 "evidence_url": "https://www.nasdaq.com/market-activity/stocks/abc"},
                 {"candidate_id": candidates[1]["candidate_id"], "decision": "confirmed",
-                 "reviewer": "analyst", "note": "Second venue candidate retained for review."},
+                 "reviewer": "analyst", "note": "Second venue candidate retained for review.",
+                 "evidence_url": "https://www.nyse.com/quote/XNYS:ABC"},
             ],
         })
         self.assertEqual(result, {"confirmed": 2, "rejected": 0})
         matches = resolve_confirmed(self.db, "ticker", "ABC", scope="US")
         self.assertEqual([row["figi"] for row in matches], ["BBG000000001", "BBG000000004"])
+        self.assertEqual(matches[0]["evidence_url"], "https://www.nasdaq.com/market-activity/stocks/abc")
         self.assertIsNone(self.db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='entity_issuer_links'"
         ).fetchone())
@@ -82,9 +85,25 @@ class OpenFigiPilotTests(unittest.TestCase):
             "snapshot_id": self.snapshot["snapshot_id"],
             "reviewed_at": "2026-11-28T13:00:00Z",
             "decisions": [{"candidate_id": rejected, "decision": "rejected",
-                           "reviewer": "analyst", "note": "Venue evidence contradicts this candidate."}],
+                           "reviewer": "analyst", "note": "Venue evidence contradicts this candidate.",
+                           "evidence_url": "https://www.sec.gov/edgar/search/"}],
         })
         self.assertEqual(resolve_confirmed(self.db, "TICKER", "ABC"), [])
+
+    def test_review_requires_https_evidence_and_rejects_bad_url_atomically(self):
+        persist_snapshot(self.db, self.snapshot)
+        candidate_id = self.snapshot["jobs"][0]["candidates"][0]["candidate_id"]
+        ledger = {
+            "format": "yelsky-openfigi-review-v1",
+            "snapshot_id": self.snapshot["snapshot_id"],
+            "reviewed_at": "2026-11-28T13:00:00Z",
+            "decisions": [{"candidate_id": candidate_id, "decision": "confirmed",
+                           "reviewer": "analyst", "note": "Confirmed with primary venue evidence.",
+                           "evidence_url": "http://example.com/security/abc"}],
+        }
+        with self.assertRaisesRegex(ValueError, "evidence_url_invalid"):
+            apply_review_ledger(self.db, ledger)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM openfigi_mapping_reviews").fetchone()[0], 0)
 
     def test_snapshot_id_is_integrity_checked_before_persistence(self):
         invalid = dict(self.snapshot)

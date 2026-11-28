@@ -1,5 +1,11 @@
 # Changelog
 
+## OpenFIGI browser review workspace — 2026-11-28 ET
+- Added a linked static review page for candidate snapshots and optional point-in-time YELSKY listing snapshots. It shows exact ticker-string matches as context only and does not equate OpenFIGI exchange codes to YELSKY exchange names.
+- Added explicit confirm/reject decisions with reviewer, note, HTTPS evidence URL and attestation; decisions remain in memory until ledger export.
+- Added evidence URL persistence to the private review ledger importer, with an additive SQLite upgrade for prior pilot tables. No provider calls, automatic links or paid access.
+
+
 ## OpenFIGI reviewed mapping pilot — 2026-11-28 ET
 - Added offline normalization of paired mapping requests/responses, retaining FIGI, composite FIGI and share-class FIGI values while discarding provider descriptions and raw payloads.
 - Added private SQLite candidate/review records and ambiguity-preserving lookup. Only an explicit reviewer decision can add an identifier-to-FIGI mapping; issuer, listing and hierarchy links are not inferred.

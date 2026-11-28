@@ -29,10 +29,13 @@ any third-party identifier or to other provider descriptions. See the
    The output records request/response hashes, retrieval time, candidate FIGIs,
    warning/error outcomes and source links. It does not preserve the raw
    response.
-3. Import the sanitized snapshot into private SQLite. Review a candidate using
-   independently retained venue or issuer evidence. If two FIGIs remain
-   plausible, confirm neither until the ambiguity is resolved.
-4. Apply a reviewer ledger. Confirmed rows create a typed input-to-FIGI lookup;
+3. Open `research/openfigi-review.html` from the dashboard's Entity Identity
+   Review page. Import the candidate snapshot and, optionally, a point-in-time
+   listing snapshot. Exact ticker matches are context only; exchange-code
+   crosswalks are not assumed. Every decision requires an HTTPS evidence link,
+   reviewer note and attestation. Draft decisions stay in memory until export.
+4. Import the sanitized candidate snapshot and exported reviewer ledger into
+   private SQLite. Confirmed rows create a typed input-to-FIGI lookup;
    rejected and unreviewed candidates never resolve. Re-importing the same
    decision is idempotent. Changing a past decision requires a later explicit
    review workflow.
@@ -54,9 +57,10 @@ python -m research.openfigi_pilot resolve \
 
 The review ledger format is `yelsky-openfigi-review-v1`, with the imported
 `snapshot_id`, a timezone-aware `reviewed_at`, and one decision per candidate:
-`candidate_id`, `decision` (`confirmed` or `rejected`), `reviewer`, and a review
-note of at least 20 characters. A confirmed result records only the submitted
-identifier, returned FIGI, evidence hash, review timestamp and reviewer note.
+`candidate_id`, `decision` (`confirmed` or `rejected`), `reviewer`, HTTPS
+`evidence_url`, and a review note of at least 20 characters. A confirmed result
+records only the submitted identifier, returned FIGI, evidence URL and hash,
+review timestamp, and reviewer note.
 
 ## Identity boundaries and next gate
 
