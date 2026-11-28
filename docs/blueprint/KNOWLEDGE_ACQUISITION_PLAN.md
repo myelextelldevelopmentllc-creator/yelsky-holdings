@@ -43,3 +43,19 @@ No paper content is bundled. The feature queue covers all current permanent IDs,
 6. For each analytical feature: original source and exact equation, variable/tag mapping, as-of conventions, independent fixture, code and CI. Keep status evidence-based. No public export, autonomous trading or deployment.
 
 Rollback: stop using the new CLI and retain the existing Brain builder. New database is separate; no migration of existing research or UI state. Keep all 528 feature requirements and 224 sources. No new paid services.
+
+## Increment 2 — local extraction and bibliographic normalization
+
+Added research.knowledge_extract and research.knowledge_discovery on the same draft branch. Both remain offline; no acquisition by network, source policy change, or new provider entitlement.
+
+```sh
+python -m pip install '.[brain]'
+python -m research.knowledge_extract --manifest /private/kae/originals.jsonl --root /private/kae/originals --output /private/kae/extraction-001 --registry docs/blueprint/FEATURE_REGISTRY.csv
+python -m research.knowledge_discovery --provider openalex --input /private/kae/work-metadata.json --registry docs/blueprint/FEATURE_REGISTRY.csv --feature YEL-DEALS-005 --out /private/kae/candidates.jsonl
+```
+
+Original manifest uses the intake manifest fields except sha256 is replaced by original_sha256. All originals must be acquired separately, explicitly rights-reviewed and hash verified. Supported formats: UTF-8 text/Markdown, CSV, XLSX, PDF text via optional pypdf. Limits: 100 originals, 25 MB each, 50 MB aggregate original and extracted bytes; PDF 300 pages; spreadsheet 20,000 rows and 200,000 cells. Output is a new owner-only staged directory with reviewed.jsonl (processing permission, NOT methodology approval), per-original extraction audit and hashed text files. Run parsers in isolated, OS-resource-limited environments: size limits do not make malicious compressed files safe. PDF OCR/layout, equation/table fidelity, spreadsheet computed values, and source page validation require human/visual review. No automatic scientific or calculation approval.
+
+Metadata adapters normalize supplied OpenAlex or Crossref JSON responses (max 100 items, 5 MB), reconcile feature IDs, deduplicate DOI within a response, and default every item to candidate and local_processing=false. No abstract, full text, or download URL ingestion. OpenAlex is in the source registry with prior bounded sample evidence; remaining rights and current account budget must be verified before live activation. Crossref is not a registered runtime provider; offline parsing does not register or enable it. Notion live API, cross-batch metadata identity merge, private corpus migration and extraction sandbox remain future gates. The existing 528 feature IDs and 224 sources are untouched.
+
+Seven fixture test methods added (PDF test skips unless the brain dependency is installed). No paid access or automatic publishing.
