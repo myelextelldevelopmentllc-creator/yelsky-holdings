@@ -1,8 +1,6 @@
 name: Final acquisition follow-up diagnostics
 on:
-  push:
-    branches: [docs/final-acquisition-approved]
-    paths: ['.github/workflows/final-acquisition-diagnostics.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

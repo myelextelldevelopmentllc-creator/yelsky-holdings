@@ -324,3 +324,6 @@ Both new SEC dataset entries reuse `SEC_CONTACT` (contact header, not a key). Op
 
 ## Batch 6/7 and PDF reconciliation (owner approved; proposed merge)
 See [final acquisition audit](FINAL_ACQUISITION_BATCHES_6_7.md): 520 unchanged feature rows, 223 source/access rows, 57 distinct data references; 44 present on run 46101096414, 13 absent; source-specific samples and gaps recorded. No production activation, all free-only. New feature ideas remain temporary pending explicit approval.
+
+
+Final approved acquisition: 528 requirements, 223 source/access rows, 57 credential references. See [approved scope and follow-up diagnostics](FINAL_ACQUISITION_APPROVED.md). Tiingo auth-only and FEC bounded corrected sample passed; CoinGecko and USDA unresolved, all existing gates retained.
