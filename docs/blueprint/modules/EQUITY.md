@@ -141,3 +141,8 @@ See [approved specifications](../FREE_API_BATCH_5_APPROVED_CAPABILITIES.md) and 
 
 ## Batch 6/7 and PDF reconciliation (owner approved; proposed merge)
 Explicit SEC 13F and insider forms 3/4/5 and N-PORT; source publication lag, issuer/security mapping and no claims of real-time holdings; government contracts via SAM and USAspending.
+
+
+## Final Batch 6/7 owner-approved reconciliation
+- YEL-EQUITY-025 (B6-010): Government award/recipient and modification timeline — Join official award IDs and recipient identifiers; distinguish obligations, outlays, ceiling and reported revenue; preserve amendments. Sources: USAspending; SAM.gov; SEC EDGAR; GLEIF.
+- YEL-EQUITY-034 (B6-024): Sanctions-list deltas and entity matching — Track list authority, date, aliases and identifiers with human review; no name-only sanctions decision. Sources: OFAC; GLEIF.

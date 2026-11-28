@@ -98,3 +98,7 @@ Owner approved 67 Batch 5 capabilities and 16 alternative-source entries on 2026
 
 ## Batch 6/7 and PDF reconciliation (owner approved; proposed merge)
 520 permanent requirements preserved; 223 source/access rows and 57 distinct data credential references proposed. See [audit and capability backlog](FINAL_ACQUISITION_BATCHES_6_7.md). Local model candidates: Qwen and Llama (specific checkpoint license, local hardware, benchmark and model-card review required; no blanket open-source claim). FAISS is an optional local vector-index backend alongside pgvector; benchmark recall, latency, persistence and deletion; no data sent externally. MLflow self-hosted candidate for experiment, model and evaluation lineage; no hosted paid service, telemetry, secret/payload logging or training on restricted data. Ollama, FinBERT, sentence-transformers, LangGraph/PydanticAI remain candidates. Map to YEL-BRAIN-003, 021, 024–029 and existing evaluation requirements; no new runtime claim.
+
+
+## Final Batch 6/7 owner-approved reconciliation
+All 33 proposals approved. Eight new permanent requirements, 25 extensions; 528 total feature and coverage rows, 223 source/access rows, 57 distinct data references. Four originally proposed standalone items consolidated into existing risk, quality and exposure requirements (B6-009, B6-012, B6-023, B7-008). No original feature rows changed. See [approved scope and evidence](FINAL_ACQUISITION_APPROVED.md) and [mapping](FINAL_ACQUISITION_APPROVED_MAP.csv). No production activation or paid access.
