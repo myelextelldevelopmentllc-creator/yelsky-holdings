@@ -152,6 +152,13 @@ function renderDataHealth() {
   host.append(interfaceNode("p", "Application build: " +
     (report.build_commit ? report.build_commit.slice(0, 7) : "local or unavailable") +
     " · financial cutoff: " + report.as_of + ". Compare this build with the latest merged commit before assuming a feature is deployed.", "val-note"));
+  const pilotSection = interfaceNode("section", undefined, "health-section");
+  pilotSection.append(interfaceNode("h2", "API Control Center · pilot status"));
+  for (const pilot of report.provider_pilots || []) {
+    pilotSection.append(interfaceNode("p", pilot.source + " · " + pilot.indicator +
+      " · " + pilot.status + " · " + pilot.reason, "val-note"));
+  }
+  host.append(pilotSection);
   host.append(interfaceNode('p','Extended FMP research: '+(report.extended_research?.status||'unconfigured')+' · loaded symbols: '+(report.extended_research?.symbols?.join(', ')||'none')+'. Full-universe screening coverage is independent of this selected-company research sample.','val-note'));
   const priceRefresh = report.price_refresh || {};
   if (priceRefresh.status && priceRefresh.status !== 'not_recorded')
@@ -872,3 +879,4 @@ $("calendar-today").onclick = () => { $("calendar-month").value = calendarToday(
 
 for (const id of ["calendar-month", "calendar-query", "calendar-kind", "calendar-from", "calendar-through", "calendar-watchlist"])
   $(id).addEventListener("input", renderFinancialCalendar);
+
