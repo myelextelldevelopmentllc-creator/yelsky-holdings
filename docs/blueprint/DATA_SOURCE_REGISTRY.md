@@ -304,3 +304,7 @@ Owner approved 67 Batch 5 capabilities and 16 alternative-source entries on 2026
 | SEC Form N-MFP | https://www.sec.gov/data-research/sec-markets-data | Money market fund holdings and maturity statistics |
 | SEC Form N-CEN | https://www.sec.gov/data-research/sec-markets-data | Fund census and operating structure |
 Exact dataset landing pages and permissions pending.
+
+
+## Batch 6/7 and PDF reconciliation (owner approved; proposed merge)
+See [final acquisition audit](FINAL_ACQUISITION_BATCHES_6_7.md): 520 unchanged feature rows, 223 source/access rows, 57 distinct data references; 44 present on run 46101096414, 13 absent; source-specific samples and gaps recorded. No production activation, all free-only. New feature ideas remain temporary pending explicit approval.

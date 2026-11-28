@@ -226,3 +226,7 @@ See [approved specifications](../FREE_API_BATCH_5_APPROVED_CAPABILITIES.md) and 
 - B5-054 — YEL-MACRO-036 — Macro series rights-aware vintage extraction (Extend); Track series source, copyrighted status, release/vintage and API/archive restrictions; use original government source when necessary. Candidate sources: FRED; ALFRED; ECB. Candidate functionality; no full feature/endpoint verification or production activation.
 - B5-061 — YEL-MACRO-038 — Fundamentals-to-macro exposure decomposition (Extend); Link disclosed revenue/sector exposures and official macro variables; quantify uncertainty, no causal assertion. Candidate sources: SEC EDGAR; Treasury; ECB; BEA. Candidate functionality; no full feature/endpoint verification or production activation.
 - B5-063 — YEL-EQUITY-011 — CFTC positioning and commodity macro triangulation (Extend); Combine aggregate positioning with official energy/commodity indicators and reporting dates; no exact timing or predictive guarantee. Candidate sources: CFTC; EIA; World Bank Pink Sheet. Candidate functionality; no full feature/endpoint verification or production activation. OpenFIGI/CFTC bounded sample evidence only where applicable, run 46094182971.
+
+
+## Batch 6/7 and PDF reconciliation (owner approved; proposed merge)
+Restore explicit source mappings for GSCPI, Kiel, OECD CLI, Dallas WEI, Chicago NFCI, GPR, EPU/WUI, FAO and World Bank baskets, VIX and PortWatch. USDA aggregate trade, farm economics, inventories and reference prices; distinguish survey vs forecast, vintages and units.

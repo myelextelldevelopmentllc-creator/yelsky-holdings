@@ -137,3 +137,7 @@ See [approved specifications](../FREE_API_BATCH_5_APPROVED_CAPABILITIES.md) and 
 - B5-045 — YEL-EQUITY-010 — SEC fails-to-deliver outstanding balance analytics (Extend); Use published aggregate outstanding FTD balances, not daily new failures or short positions; preserve revisions and missing dates. Candidate sources: SEC bulk; FINRA. Candidate functionality; no full feature/endpoint verification or production activation.
 - B5-048 — YEL-TERMINAL-065 — Fund census and operating structure intelligence (New); Use public Form N-CEN reporting of fund structure and service providers, with dates and scope; distinct from periodic portfolio positions. Candidate sources: SEC bulk; SEC Form N-CEN. Candidate functionality; no full feature/endpoint verification or production activation.
 - B5-063 — YEL-EQUITY-011 — CFTC positioning and commodity macro triangulation (Extend); Combine aggregate positioning with official energy/commodity indicators and reporting dates; no exact timing or predictive guarantee. Candidate sources: CFTC; EIA; World Bank Pink Sheet. Candidate functionality; no full feature/endpoint verification or production activation. OpenFIGI/CFTC bounded sample evidence only where applicable, run 46094182971.
+
+
+## Batch 6/7 and PDF reconciliation (owner approved; proposed merge)
+Explicit SEC 13F and insider forms 3/4/5 and N-PORT; source publication lag, issuer/security mapping and no claims of real-time holdings; government contracts via SAM and USAspending.
