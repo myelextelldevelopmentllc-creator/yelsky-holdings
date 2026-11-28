@@ -100,3 +100,8 @@ See [final acquisition audit](FINAL_ACQUISITION_BATCHES_6_7.md): 520 unchanged f
 
 ## Final Batch 6/7 owner-approved reconciliation
 All 33 proposals approved. Eight new permanent requirements, 25 extensions; 528 total feature and coverage rows, 223 source/access rows, 57 distinct data references. Four originally proposed standalone items consolidated into existing risk, quality and exposure requirements (B6-009, B6-012, B6-023, B7-008). No original feature rows changed. See [approved scope and evidence](FINAL_ACQUISITION_APPROVED.md) and [mapping](FINAL_ACQUISITION_APPROVED_MAP.csv). No production activation or paid access.
+
+
+## Universal identity pilot — YEL-CORE-001
+- Add reversible SQLite issuer/listing bridges, deterministic IDs, source-backed identifier observations and observation-cutoff lookup through explicit CLI commands.
+- Verify idempotency, exchange ticker collisions, caller rollback, migration failure atomicity and legacy row preservation. Global instrument and cross-provider matching remain pending.

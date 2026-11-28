@@ -5,6 +5,7 @@ import argparse
 import csv
 import json
 import os
+import sqlite3
 import sys
 from contextlib import closing
 from datetime import date
@@ -49,6 +50,13 @@ def parser() -> argparse.ArgumentParser:
     bulk.add_argument("--as-of", default=date.today().isoformat())
     bulk.add_argument("--limit", type=int, help="Optional 1-1000 company pilot; default all candidates")
     bulk.add_argument("--offset", type=int, default=0)
+    sub.add_parser("entity-migrate", help="Reconcile additive issuer and listing identities")
+    sub.add_parser("entity-rollback", help="Remove only the additive identity pilot tables")
+    identity = sub.add_parser("entity-resolve", help="Resolve all observed identifier candidates")
+    identity.add_argument("scheme", choices=["CIK", "TICKER"])
+    identity.add_argument("value")
+    identity.add_argument("--scope", help="SEC for CIK, exact exchange for ticker")
+    identity.add_argument("--as-of", help="ISO observation cutoff with explicit timezone")
     sub.add_parser("status", help="Show database counts")
     export = sub.add_parser("export", help="Export ticker observations as CSV")
     export.add_argument("--out", type=Path, required=True)
@@ -115,7 +123,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "ingest":
             args.cik = cik10(args.cik)
         with closing(connect(args.db)) as db, db:
-            if args.command == "status":
+            if args.command == "entity-migrate":
+                from .entities import migrate
+                result = migrate(db)
+            elif args.command == "entity-rollback":
+                from .entities import rollback
+                rollback(db)
+                result = {"entity_pilot": "removed"}
+            elif args.command == "entity-resolve":
+                from .entities import resolve
+                value = cik10(args.value) if args.scheme == "CIK" else args.value.strip().upper()
+                result = {"entity_ids": resolve(db, args.scheme, value,
+                                               scope=args.scope, as_of=args.as_of)}
+            elif args.command == "status":
                 result = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                           for table in ("issuers", "securities", "security_observations", "filings",
                                         "financial_facts", "prices", "factor_values", "screen_runs",
@@ -196,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
                         result.update(import_companyfacts(db, facts, fact_metadata))
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
-    except (OSError, ValueError, KeyError, RuntimeError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, KeyError, RuntimeError, json.JSONDecodeError, sqlite3.Error) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
