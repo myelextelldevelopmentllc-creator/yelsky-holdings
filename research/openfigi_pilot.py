@@ -15,6 +15,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .database import connect
 
@@ -51,11 +52,11 @@ DDL = (
     "CREATE TABLE IF NOT EXISTS openfigi_mapping_reviews ("
     "candidate_id TEXT PRIMARY KEY REFERENCES openfigi_mapping_candidates(candidate_id),"
     "snapshot_id TEXT NOT NULL,decision TEXT NOT NULL CHECK(decision IN ('confirmed','rejected')),"
-    "reviewer TEXT NOT NULL,note TEXT NOT NULL,reviewed_at TEXT NOT NULL)",
+    "reviewer TEXT NOT NULL,note TEXT NOT NULL,evidence_url TEXT NOT NULL,reviewed_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS openfigi_confirmed_identifiers ("
     "candidate_id TEXT PRIMARY KEY REFERENCES openfigi_mapping_reviews(candidate_id),"
     "figi TEXT NOT NULL,id_type TEXT NOT NULL,id_value TEXT NOT NULL,scope_type TEXT NOT NULL,scope TEXT NOT NULL,"
-    "observed_at TEXT NOT NULL,response_sha256 TEXT NOT NULL,reviewer TEXT NOT NULL,note TEXT NOT NULL)",
+    "observed_at TEXT NOT NULL,response_sha256 TEXT NOT NULL,reviewer TEXT NOT NULL,note TEXT NOT NULL,evidence_url TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS idx_openfigi_confirmed_lookup "
     "ON openfigi_confirmed_identifiers(id_type,id_value,scope,observed_at)",
 )
@@ -97,6 +98,29 @@ def _figi(value, *, optional: bool = False) -> str | None:
     if not isinstance(value, str) or not FIGI_RE.fullmatch(value):
         raise ValueError("invalid_figi")
     return value
+
+
+def _evidence_url(value: object) -> str:
+    url = _safe_text(value, "evidence_url", max_length=2048)
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                or parsed.password is not None):
+            raise ValueError("evidence_url_invalid")
+        parsed.port  # Force malformed port values through URL validation.
+    except ValueError as exc:
+        raise ValueError("evidence_url_invalid") from exc
+    return url
+
+
+def _ensure_schema(db: sqlite3.Connection) -> None:
+    """Create pilot tables and add evidence fields to databases from v1."""
+    for statement in DDL:
+        db.execute(statement)
+    for table in ("openfigi_mapping_reviews", "openfigi_confirmed_identifiers"):
+        columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+        if "evidence_url" not in columns:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN evidence_url TEXT NOT NULL DEFAULT ''")
 
 
 def normalize(requests: object, response: object, *, retrieved_at: str,
@@ -257,8 +281,7 @@ def persist_snapshot(db: sqlite3.Connection, snapshot: dict) -> int:
         raise ValueError("invalid_candidate_snapshot")
     db.execute("SAVEPOINT openfigi_snapshot_import")
     try:
-        for statement in DDL:
-            db.execute(statement)
+        _ensure_schema(db)
         db.execute("INSERT OR IGNORE INTO openfigi_mapping_snapshots VALUES (?,?,?,?,?,?)", (
             snapshot["snapshot_id"], snapshot["response_sha256"], snapshot["request_sha256"],
             retrieved_at, SOURCE_URL, TERMS_URL))
@@ -292,8 +315,7 @@ def apply_review_ledger(db: sqlite3.Connection, ledger: dict) -> dict:
         raise ValueError("review_decisions_required")
     db.execute("SAVEPOINT openfigi_review_import")
     try:
-        for statement in DDL:
-            db.execute(statement)
+        _ensure_schema(db)
         if not db.execute("SELECT 1 FROM openfigi_mapping_snapshots WHERE snapshot_id=?", (snapshot_id,)).fetchone():
             raise ValueError("snapshot_not_imported")
         confirmed = rejected = 0
@@ -304,6 +326,7 @@ def apply_review_ledger(db: sqlite3.Connection, ledger: dict) -> dict:
             decision = item.get("decision")
             reviewer = _safe_text(item.get("reviewer"), "reviewer", max_length=128)
             note = _safe_text(item.get("note"), "note", max_length=2000)
+            evidence_url = _evidence_url(item.get("evidence_url"))
             if len(note) < 20 or decision not in ("confirmed", "rejected"):
                 raise ValueError("review_metadata_required")
             candidate = db.execute(
@@ -315,18 +338,22 @@ def apply_review_ledger(db: sqlite3.Connection, ledger: dict) -> dict:
             ).fetchone()
             if not candidate:
                 raise ValueError("candidate_not_found_in_snapshot")
-            existing = db.execute("SELECT decision,reviewer,note FROM openfigi_mapping_reviews WHERE candidate_id=?", (candidate_id,)).fetchone()
+            existing = db.execute("SELECT decision,reviewer,note,evidence_url FROM openfigi_mapping_reviews WHERE candidate_id=?", (candidate_id,)).fetchone()
             if existing:
-                if tuple(existing) != (decision, reviewer, note):
+                if tuple(existing) != (decision, reviewer, note, evidence_url):
                     raise ValueError("candidate_already_reviewed")
                 continue
-            db.execute("INSERT INTO openfigi_mapping_reviews VALUES (?,?,?,?,?,?)", (
-                candidate_id, snapshot_id, decision, reviewer, note, reviewed_at))
+            db.execute("INSERT INTO openfigi_mapping_reviews "
+                       "(candidate_id,snapshot_id,decision,reviewer,note,evidence_url,reviewed_at) "
+                       "VALUES (?,?,?,?,?,?,?)", (
+                candidate_id, snapshot_id, decision, reviewer, note, evidence_url, reviewed_at))
             if decision == "confirmed":
-                db.execute("INSERT INTO openfigi_confirmed_identifiers VALUES (?,?,?,?,?,?,?,?,?,?)", (
+                db.execute("INSERT INTO openfigi_confirmed_identifiers "
+                    "(candidate_id,figi,id_type,id_value,scope_type,scope,observed_at,response_sha256,reviewer,note,evidence_url) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)", (
                     candidate_id, candidate["figi"], candidate["id_type"], candidate["id_value"],
                     candidate["scope_type"], candidate["scope"], reviewed_at,
-                    candidate["response_sha256"], reviewer, note))
+                    candidate["response_sha256"], reviewer, note, evidence_url))
                 confirmed += 1
             else:
                 rejected += 1
@@ -341,7 +368,8 @@ def apply_review_ledger(db: sqlite3.Connection, ledger: dict) -> dict:
 def resolve_confirmed(db: sqlite3.Connection, id_type: str, id_value: str, *,
                       scope: str | None = None, scope_type: str | None = None) -> list[dict]:
     """Return all reviewed FIGI candidates; ambiguity remains explicit."""
-    query = ("SELECT figi,id_type,id_value,scope_type,scope,observed_at,response_sha256,reviewer,note "
+    _ensure_schema(db)
+    query = ("SELECT figi,id_type,id_value,scope_type,scope,observed_at,response_sha256,reviewer,note,evidence_url "
              "FROM openfigi_confirmed_identifiers WHERE id_type=? AND id_value=?")
     params = [id_type.strip().upper(), id_value.strip()]
     if scope is not None:

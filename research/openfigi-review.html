@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>YELSKY — OpenFIGI Candidate Review</title>
+<link rel="stylesheet" href="design.css">
+<style>
+:root { color-scheme: light dark; }
+body { margin: 0; background: #101820; color: #edf2f5; font: 15px/1.5 Inter, ui-sans-serif, system-ui, sans-serif; }
+.of-page { width: min(1120px, calc(100% - 32px)); margin: 28px auto 64px; }
+.of-header { display:flex; justify-content:space-between; align-items:center; gap:18px; margin-bottom:28px; }
+.of-brand { color:#fff; font-weight:750; letter-spacing:.12em; text-decoration:none; }
+.of-panel { background:#17232d; border:1px solid #30424e; border-radius:14px; padding:20px; margin:16px 0; }
+.of-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+.of-grid label,.of-candidate label { display:grid; gap:6px; font-weight:650; }
+.of-page input:not([type=file]), .of-page textarea, .of-page select { width:100%; box-sizing:border-box; border:1px solid #526673; border-radius:8px; padding:10px 12px; background:#0f1921; color:#fff; font:inherit; }
+.of-page textarea { min-height:88px; resize:vertical; }
+.of-toolbar { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+.of-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:14px; }
+.of-file-label { position:relative; overflow:hidden; }
+.of-file-label input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.of-status { min-height:1.5em; color:#c1d2dc; }
+.of-notice { border-left:3px solid #d0aa65; padding:10px 14px; background:#242720; color:#e4dcc9; }
+.of-candidate { border:1px solid #344956; background:#111d25; border-radius:12px; padding:18px; margin:12px 0; }
+.of-candidate h3 { margin:0 0 10px; }
+.of-figi-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:12px 0; }
+.of-figi { background:#1b2933; border-radius:8px; padding:10px; overflow-wrap:anywhere; }
+.of-figi small { display:block; color:#a8bbc6; margin-bottom:4px; }
+.of-evidence { margin:14px 0; padding:12px; border-radius:8px; background:#17232d; }
+.of-evidence-row { display:grid; grid-template-columns:minmax(160px,.8fr) minmax(240px,1.6fr); gap:12px; margin:7px 0; }
+.of-match { border-top:1px solid #30424e; margin-top:16px; padding-top:12px; }
+.of-match-item { border:1px solid #40535e; border-radius:8px; padding:10px; margin:8px 0; overflow-wrap:anywhere; }
+.of-match-item small { display:block; color:#b3c3cc; }
+.of-empty { color:#b8c8d1; font-style:italic; }
+.of-attest { display:flex!important; grid-template-columns:none!important; align-items:flex-start; gap:9px!important; font-weight:500!important; margin:12px 0; }
+.of-attest input { width:auto!important; margin-top:5px; }
+.of-sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+@media (max-width:650px) { .of-page { width:calc(100% - 20px); margin-top:16px; } .of-figi-grid { grid-template-columns:1fr; } .of-evidence-row { grid-template-columns:1fr; gap:4px; } .of-panel { padding:15px; } }
+</style>
+</head>
+<body>
+<main class="of-page">
+  <header class="of-header"><a class="of-brand" href="dashboard.html#identity">YELSKY / IDENTITY</a><a href="dashboard.html#identity">Back to research workspace</a></header>
+  <div class="page-heading"><div class="eyebrow">INSTRUMENT IDENTITY / HUMAN REVIEW</div><h1>Review OpenFIGI candidates.</h1><p>Compare returned FIGI values with retained YELSKY listing observations and independent source evidence. A ticker match alone does not establish an instrument link.</p></div>
+  <section class="of-panel" aria-labelledby="imports-title">
+    <div class="of-toolbar"><div><h2 id="imports-title">Load review evidence</h2><p>Files are processed in this browser tab. This page does not call OpenFIGI or save your draft decisions.</p></div><div class="of-actions">
+      <label class="btn secondary of-file-label">Import sanitized OpenFIGI snapshot<input id="of-candidate-file" type="file" accept=".json,application/json"></label>
+      <label class="btn secondary of-file-label">Import listing snapshot<input id="of-listing-file" type="file" accept=".json,application/json"></label>
+    </div></div>
+    <p id="of-status" class="of-status" role="status" aria-live="polite">Import a candidate snapshot to begin. A listing snapshot is optional.</p>
+    <p class="of-notice">The listing comparison below only finds identical ticker strings. OpenFIGI exchange codes and YELSKY exchange names are not treated as equivalent. Use an independent venue, regulator or issuer source before deciding.</p>
+    <div class="of-grid">
+      <label for="of-job">Mapping job<select id="of-job" disabled><option>Import candidates first</option></select></label>
+      <label for="of-reviewer">Reviewer name<input id="of-reviewer" maxlength="128" autocomplete="name"></label>
+    </div>
+  </section>
+  <section class="of-panel" aria-labelledby="of-context-title"><h2 id="of-context-title">Independent listing context</h2><div id="of-context" class="of-empty">No listing snapshot loaded.</div></section>
+  <section class="of-panel" aria-labelledby="of-candidate-title"><h2 id="of-candidate-title">FIGI candidates</h2><div id="of-candidates" class="of-empty">Import a sanitized OpenFIGI snapshot to display candidate IDs.</div></section>
+  <section class="of-panel"><div class="of-toolbar"><div><h2>Export decisions</h2><p>Only explicit decisions with an HTTPS evidence link, reviewer note and attestation are included.</p></div><button class="btn primary" id="of-export" type="button" disabled>Export review ledger</button></div><p class="of-notice">Exported ledgers are imported into private SQLite with <code>python -m research.openfigi_pilot import-review --db data/research.sqlite3 ledger.json</code>. Confirmations record an identifier-to-FIGI mapping only.</p></section>
+</main>
+<script src="openfigi-review.js" defer></script>
+</body>
+</html>

@@ -19,7 +19,7 @@ identity pilot exist on main. Their existence does not complete the wider phases
 | Blueprint phase | Evidence and remaining scope |
 | --- | --- |
 | 0: audit and source governance | Blueprint and approvals recorded; 528 feature/coverage rows and 224 source/access rows reconcile. Endpoint rights and release verification remain incomplete. |
-| 1: identity, ingestion and provenance | SEC ingestion, additive issuer/listing identity pilot, GLEIF candidate search and analyst-reviewed issuer identity flow implemented; snapshot-based point-in-time listing history reader and offline OpenFIGI candidate/review pilot added; global instrument resolution, historical listing validity and cross-listings remain incomplete. |
+| 1: identity, ingestion and provenance | SEC ingestion, additive issuer/listing identity pilot, GLEIF candidate search and analyst-reviewed issuer identity flow implemented; snapshot-based point-in-time listing history reader and offline OpenFIGI candidate/review pilot with browser workspace added; global instrument resolution, historical listing validity and cross-listings remain incomplete. |
 | 2: analytics, screening and graph foundation | Screens, valuation, legacy issuer graph and a separate reviewed legal-party graph implemented. Filing-backed Lucid/Panasonic and Solésence/BASF candidates are available; neither is confirmed or imported until analyst review. Broad counterparty coverage and graph analytics remain incomplete. |
 | 3: global macro and international sources | FRED integration and a bounded NY Fed GSCPI vintage pilot exist; other audited credentials are not production connectors. |
 | 4: exposure/equity graphs and terminal | Optional Terminal 2.0 shell exists; linked exposure/equity graph engines remain pending. |
@@ -82,16 +82,18 @@ unconfirmed Solésence/BASF filing candidate are included as blueprint records.
 - `research.openfigi_pilot` normalizes paired request/response files offline, limits
   requests to ten venue-scoped ticker or ISIN jobs, and retains only FIGI,
   composite FIGI and share-class FIGI values plus private request provenance.
-- Candidate decisions require an explicit reviewer and evidence note. Only confirmed
-  identifier-to-FIGI associations resolve; all ambiguities remain visible. No issuer,
-  legacy security, ADR or hierarchy links are created.
+- The browser review workspace compares exact ticker strings with a separately imported
+  listing snapshot but does not equate venue labels. Every decision requires an HTTPS
+  evidence link, reviewer, note and attestation; drafts stay in memory until export.
+  Only confirmed identifier-to-FIGI associations resolve; no issuer, security, ADR or
+  FIGI hierarchy links are created.
 - The live API path remains absent. Existing authenticated sample evidence does not
   establish production rights, coverage, account-wide quota enforcement or historical
   effective dates. No paid calls or automated provider access were added.
 
 ## Validation
 
-The OpenFIGI pilot's five focused offline tests passed locally. No OpenFIGI API calls were made; this increment's full PR CI is the merge gate.
+The OpenFIGI pilot's six focused offline tests passed locally. No OpenFIGI API calls were made; this increment's full PR CI is the merge gate.
 
 The prior local suite passed 149 Python tests. This OpenFIGI pilot's five focused tests passed locally. This increment adds tests for
 candidate IDs and audited review-ledger import. Registry check: 528 features,
