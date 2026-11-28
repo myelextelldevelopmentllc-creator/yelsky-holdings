@@ -1,8 +1,5 @@
 name: Free API batch 5 public metadata discovery
 on:
-  push:
-    branches: [docs/free-api-batch-5-audit]
-    paths: ['.github/workflows/free-api-batch-5-discovery.yml', 'scripts/audits/free_api_batch_5.py']
   workflow_dispatch:
 permissions:
   contents: read
