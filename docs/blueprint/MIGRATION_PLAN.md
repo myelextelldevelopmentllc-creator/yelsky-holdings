@@ -15,3 +15,8 @@ P0: baseline parity inventory and regression fixtures before any terminal redesi
 
 ## v0.3 execution overlay
 Follow [implementation plan](IMPLEMENTATION_PLAN_V03.md): parity baseline → optional Terminal shell → identity pilot and provider control → evidence graph → global analytics and Brain. Keyless pilots can proceed after baseline in parallel; no default redesign without parity tests. Existing migration constraints retained.
+
+
+## OCI Brain/KAE sequencing overlay
+
+The OCI work follows the local KAE pilot; it does not replace the current Cloudflare app or create an immediate cloud corpus copy. Stage 0 is documentation/architecture groundwork. Before provisioning, complete the owner-environment, cost, rights, and security gates in [OCI Brain deployment stages](OCI_BRAIN_DEPLOYMENT.md). Before connecting the app, decide the private API transport and identity model. Keep the local library authoritative until a separate synchronization/migration design is approved. No OCI resource, paid service, public API, or deployment is included in the current increment. See [ADR-002](decisions/ADR-002.md).

@@ -101,3 +101,10 @@ In the Research terminal, use **Import private index** and select that file. The
 
 Exports fail closed above 1,000 documents, 15,000 passages or the browser's 20 MB file limit. Use a feature filter to make a smaller reviewable snapshot. This does not replace the user's on-device corpus and permission review; no real corpus was used in tests.
 
+
+
+## Increment 5 — OCI Brain runtime groundwork
+
+The current local KAE library and manual browser snapshot bridge are the validated implementation boundary. OCI is a proposed later private runtime for Brain/KAE, not an existing deployment. Cloudflare remains the current application/edge layer. The local library remains the source of truth until a separate copy/synchronization design is approved. No OCI resources, cloud corpus, public API, or cloud-hosted AI calls are enabled by this planning increment.
+
+See [ADR-002](decisions/ADR-002.md) and [OCI Brain deployment stages](OCI_BRAIN_DEPLOYMENT.md). The next implementation gates are: verify and smoke-test the owner-controlled local corpus; establish source rights and expiry/revocation handling; inspect actual OCI inventory and regional pricing; set a cost ceiling; define private API transport and identity; then build an isolated, read-only pilot with restore and rollback tests. Do not provision resources or copy corpus data until those gates are met.
