@@ -2,7 +2,7 @@
 
 ## Scope and preservation
 
-Additive implementation for existing Brain, Core and analytical research requirements. Main checkpoint 19ab6a85095dd8ec45a5b6bb302438e622be2802; PR #75 remains independent. No permanent feature IDs added or promoted. Existing brain.py, build_private_brain.py, browser JSON import, SEC refresh, data registries and UI are unchanged. The fixed legacy builder is not replaced; this is a parallel incremental intake path.
+Additive implementation for existing Brain, Core and analytical research requirements. Main checkpoint 19ab6a85095dd8ec45a5b6bb302438e622be2802; PR #75 remains independent. No permanent feature IDs added or promoted. Existing brain.py and build_private_brain.py remain unchanged; the fixed legacy builder is not replaced. The private KAE bridge reuses the browser's existing JSON import format and adds KAE review-expiry filtering on import and restore. SEC refresh, data registries and existing Brain workflows remain intact. KAE is a parallel local intake path.
 
 ## Local intake
 
@@ -85,4 +85,19 @@ python -m research.knowledge_library --root "$YELSKY_LIBRARY" search --query "co
 
 SQLite FTS5 now provides tokenized, ranked BM25 search. An external-content index references existing passages and triggers index new inserts atomically with intake. It backfills prior passages on first FTS initialization. Results include source/page/version/feature provenance, exclude expired/revoked/superseded versions, and explicitly identify source text as untrusted. Search is lexical, not semantic; FTS terms do not guarantee relevance or correctness. FTS5 is required for this bootstrap; the original CLI remains available without it. No retention purge, automatic backups, local model, HTTP endpoint, Notion sync or live research acquisition is enabled. Never expose the private DB via Cloudflare or commit it. Back up originals, manifests and the SQLite DB using a consistent SQLite backup or a stopped process to encrypted local storage; the backup directory alone is not a backup mechanism.
 
-Next gates: local setup smoke test on the owner's hardware; actual corpus inventory and rights review; controlled source-specific acquisition with zero-cost quotas; parser sandbox and table/formula verification; reviewed semantic embedding model/license and FAISS benchmarks; optional owner-only Brain retrieval UI; independent calculation validation. Notion remains optional and must not be required by ingestion or retrieval. Preserve its existing catalog without paid upgrades.
+Next gates: owner-side smoke test of library initialization, export, browser import and review-expiry behavior; actual corpus inventory and rights review; controlled source-specific acquisition with zero-cost quotas; parser sandbox and table/formula verification; reviewed semantic embedding model/license and FAISS benchmarks; evaluate an optional owner-only semantic retrieval path; independent calculation validation. The current Brain bridge is a manual, lexical snapshot workflow and does not replace the owner's private SQLite library. Notion remains optional and must not be required by ingestion or retrieval. Preserve its existing catalog without paid upgrades.
+
+## Increment 4 — reviewed private snapshot bridge to Brain
+
+Export a bounded JSON snapshot from the owner-only library for the existing browser Brain. The export contains only current, non-revoked passages whose local-processing review is still valid. It preserves source URL, feature IDs, page, version and an untrusted-source label; reviewer notes and rights evidence are not included.
+
+```sh
+python -m research.knowledge_library --root "$YELSKY_LIBRARY" export-brain --output "$YELSKY_LIBRARY/exports/brain-index-2026-11-28.json" --feature YEL-DEALS-005
+```
+
+Choose a new output filename for each export; existing export files are never overwritten.
+
+In the Research terminal, use **Import private index** and select that file. The browser accepts the existing Brain index format, stores the snapshot only in local browser storage, and removes KAE sources after their review date when the saved index is restored. Re-export and re-import after renewing reviews or adding/revoking documents. Keep the export inside the private library's `exports` directory; it is not encrypted by this tool, so use encrypted device storage and remove exports when no longer needed. Brain's existing AI draft actions may send selected passages to the configured provider only after the user clicks them. No network acquisition, automatic AI call, shared/cloud database, or deployment is enabled by this bridge.
+
+Exports fail closed above 1,000 documents, 15,000 passages or the browser's 20 MB file limit. Use a feature filter to make a smaller reviewable snapshot. This does not replace the user's on-device corpus and permission review; no real corpus was used in tests.
+

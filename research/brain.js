@@ -30,7 +30,10 @@ function brainLibraryStatus(index, name, suffix) {
     ? "all indexed text received; original PDFs pending"
     : coverage.status === "source_files_pending" ? "PDFs verified; table files pending"
     : coverage.status === "complete" ? "manifest PDF hashes verified" : coverage.status || "unverified";
-  return index.passages.length + " passages loaded from " + name + " · corpus coverage: " + coverageLabel +
+  const privateNote = coverage.source === "private-kae"
+    ? " · private KAE snapshot · expired sources excluded: " + (coverage.expired_documents || 0)
+    : "";
+  return index.passages.length + " passages loaded from " + name + privateNote + " · corpus coverage: " + coverageLabel +
     " · extracted PDFs " + (coverage.extracted_pdfs ?? "unknown") + " / " +
     (coverage.expected_pdfs ?? "unknown") + " · original PDFs " +
     (coverage.original_pdfs ?? (Array.isArray(index.original_pdfs) ? index.original_pdfs.length : 0)) +
@@ -41,12 +44,38 @@ function brainLibraryStatus(index, name, suffix) {
     (coverage.expected_data_files ?? "unknown") + ". " + suffix +
     " Verify tables and formulas against original PDFs.";
 }
+function validBrainReviewDate(value) {
+  if (typeof value !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+  const parsed = new Date(value + "T00:00:00Z");
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+function brainReviewToday() {
+  return new Intl.DateTimeFormat("sv-SE", {timeZone:"America/New_York"}).format(new Date());
+}
+function currentBrainIndex(index) {
+  if (index?.coverage?.source !== "private-kae") return index;
+  const today = brainReviewToday();
+  const documents = index.documents.filter(d => d.review_until >= today);
+  const currentIds = new Set(documents.map(d => d.document_id));
+  const passages = index.passages.filter(p => currentIds.has(p.document_id));
+  const expired = (Number.isInteger(index.coverage.expired_documents) ?
+    index.coverage.expired_documents : 0) + index.documents.length - documents.length;
+  return {...index, documents, passages, coverage:{...index.coverage,
+    expired_documents:expired,
+    status:expired ? "private KAE snapshot; expired reviews excluded" : "private KAE snapshot"}};
+}
 function validBrainIndex(index) {
+  const privateKae = index?.coverage?.source === "private-kae";
+  const documentsValid = privateKae
+    ? Array.isArray(index.documents) && index.documents.length <= 1000 &&
+      index.documents.every(d => typeof d.document_id === "string" &&
+        typeof d.title === "string" && typeof d.source_path === "string" &&
+        validBrainReviewDate(d.review_until))
+    : !index.documents || (Array.isArray(index.documents) && index.documents.length <= 1000 &&
+      index.documents.every(d => typeof d.document_id === "string" &&
+        typeof d.title === "string" && typeof d.source_path === "string"));
   return index?.format === "yelsky-brain-pilot-v1" && Array.isArray(index.passages) &&
-    index.passages.length <= 15000 && (!index.documents ||
-      (Array.isArray(index.documents) && index.documents.length <= 1000 &&
-        index.documents.every(d => typeof d.document_id === "string" &&
-          typeof d.title === "string" && typeof d.source_path === "string"))) &&
+    index.passages.length <= 15000 && documentsValid &&
     index.passages.every(p =>
       typeof p.text === "string" && p.text.length <= 3000 &&
       typeof p.title === "string" && typeof p.source_path === "string" &&
@@ -406,9 +435,10 @@ $("brain-import").onchange = async event => {
   renderBrainFileReader();
   try {
     if (file.size > 20_000_000) throw Error("Research index exceeds 20 MB.");
-    const index = JSON.parse(await file.text());
-    if (!validBrainIndex(index))
+    const imported = JSON.parse(await file.text());
+    if (!validBrainIndex(imported))
       throw Error("Unsupported research index.");
+    const index = currentBrainIndex(imported);
     brainPassages = index.passages;
     $("brain-status").textContent = brainLibraryStatus(index, file.name, "Saving privately on this browser.");
     loadBrainDocuments(index);
@@ -444,12 +474,20 @@ researchPlaybook.href = "PASSION_PROJECT_PLAYBOOK.md";
 researchPlaybook.textContent = "Research and publication playbook";
 $("brain-import").closest(".brain-heading").append(researchPlaybook);
 const restoreGeneration = brainImportGeneration;
-brainLibraryStore("readonly", store => store.get("current")).then(saved => {
+brainLibraryStore("readonly", store => store.get("current")).then(async saved => {
   if (brainImportGeneration !== restoreGeneration || !saved?.index || !validBrainIndex(saved.index)) return;
-  brainPassages = saved.index.passages;
-  $("brain-status").textContent = brainLibraryStatus(saved.index, saved.name || "saved index", "Saved on this browser; use Remove saved library to clear it.");
-  loadBrainDocuments(saved.index);
+  const index = currentBrainIndex(saved.index);
+  brainPassages = index.passages;
+  $("brain-status").textContent = brainLibraryStatus(index, saved.name || "saved index",
+    index.coverage?.expired_documents ? "Expired sources excluded; re-export after review." :
+      "Saved on this browser; use Remove saved library to clear it.");
+  loadBrainDocuments(index);
   renderBrainSearch();
+  if (index.coverage?.source === "private-kae" &&
+      index.passages.length < saved.index.passages.length) {
+    await brainLibraryStore("readwrite", store =>
+      store.put({index, name:saved.name || "saved index"}, "current"));
+  }
 }).catch(() => {});
 $("brain-files-filter").oninput = renderBrainSources;
 renderBrainFileReader();
