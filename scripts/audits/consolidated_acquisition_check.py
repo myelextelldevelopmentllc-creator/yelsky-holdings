@@ -18,15 +18,25 @@ elif provider=="openFDA":
     url="https://api.fda.gov/drug/label.json?"+urlencode({"api_key":key,"limit":1})
     def valid(o):
         return isinstance(o.get("meta"),dict) and isinstance(o.get("results"),list) and len(o["results"])==1
+elif provider=="TwelveData":
+    url="https://api.twelvedata.com/api_usage?"+urlencode({"apikey":key})
+    def valid(o):
+        return isinstance(o,dict) and type(o.get("plan_limit")) is int and type(o.get("current_usage")) is int
+elif provider=="Tiingo":
+    url="https://api.tiingo.com/api/test/"
+    def valid(o):
+        return isinstance(o,dict) and isinstance(o.get("message"),str) and "success" in o["message"].lower()
 else:
     raise SystemExit(2)
 try:
-    with u.build_opener(NoRedirect()).open(u.Request(url,headers={"Accept":"application/json","Accept-Encoding":"identity","User-Agent":"Yelsky-bounded-public-audit/1.0"}),timeout=25) as r:
+    with u.build_opener(NoRedirect()).open(u.Request(url,headers={"Accept":"application/json","Accept-Encoding":"identity","User-Agent":"Yelsky-bounded-public-audit/1.0", **({"Authorization":"Token "+key} if provider=="Tiingo" else {})}),timeout=25) as r:
         body=r.read(262145)
         if r.status!=200 or len(body)>262144: raise ValueError("status or cap")
         obj=json.loads(body)
         if not valid(obj): raise ValueError("schema")
-        print("RESULT: HTTP 200; bounded public schema passed; no payload retained")
+        print("RESULT: HTTP 200; bounded schema passed; no payload retained")
+        if provider=="TwelveData":
+            print("PLAN: Basic quota shape confirmed" if obj.get("plan_limit")==8 and obj.get("plan_daily_limit")==800 else "PLAN: Basic quota shape not confirmed; no data calls")
 except HTTPError as e:
     print("RESULT: HTTP "+str(e.code)+"; stopped without retry")
     raise SystemExit(1)
