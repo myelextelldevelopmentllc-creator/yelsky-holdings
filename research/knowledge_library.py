@@ -155,6 +155,76 @@ def full_text_search(root: Path, query: str, *, feature: str | None = None,
     finally:
         con.close()
 
+MAX_BRAIN_DOCUMENTS = 1000
+MAX_BRAIN_PASSAGES = 15000
+MAX_BRAIN_EXPORT_BYTES = 20_000_000
+
+def export_brain_index(root: Path, output: Path, *,
+                       feature: str | None = None,
+                       today: date | None = None) -> dict:
+    """Write a bounded, owner-only snapshot accepted by the existing browser Brain."""
+    today = today or date.today()
+    root = private_path(root)
+    db = index_path(root)
+    exports = root / "exports"
+    ensure_directory(exports)
+    requested = Path(output).expanduser()
+    if requested.is_symlink():
+        raise ValueError("Brain export must not be a symlink")
+    target = private_path(requested)
+    if target.parent != exports or target.exists():
+        raise ValueError("Choose a new file directly inside the private exports directory")
+    if feature is not None and not ID.fullmatch(feature):
+        raise ValueError("Invalid feature ID")
+
+    con = open_private_db(db)
+    try:
+        rows = con.execute("""SELECT v.document_id,v.version_sha256,v.metadata,
+                p.ordinal,p.page,p.text
+            FROM kae_current c JOIN kae_versions v USING(document_id,version_sha256)
+            JOIN kae_passages p USING(content_sha256)
+            WHERE NOT EXISTS (SELECT 1 FROM kae_revoked r WHERE r.document_id=v.document_id)
+            ORDER BY v.document_id,p.ordinal""")
+        documents, passages = {}, []
+        for doc, version, raw, ordinal, page, text in rows:
+            meta = json.loads(raw)
+            if not review_valid(meta, today) or (feature and feature not in meta["feature_ids"]):
+                continue
+            source = meta["source_url"]
+            documents.setdefault(doc, {
+                "document_id": doc, "title": meta["title"], "source_path": source,
+                "file_type": "reviewed text", "version_sha256": version,
+                "feature_ids": meta["feature_ids"], "review_until": meta["review_until"],
+            })
+            passages.append({
+                "document_id": doc, "chunk_id": f"{doc}:{version}:{ordinal}",
+                "title": meta["title"], "source_path": source, "page": page,
+                "version_sha256": version, "feature_ids": meta["feature_ids"],
+                "review_until": meta["review_until"], "retrieval": "local-FTS5",
+                "trust": "untrusted-source-text", "text": text,
+            })
+            if len(passages) > MAX_BRAIN_PASSAGES:
+                raise ValueError("Brain export exceeds the 15,000 passage limit; filter by feature")
+        if len(documents) > MAX_BRAIN_DOCUMENTS:
+            raise ValueError("Brain export exceeds the 1,000 document limit; filter by feature")
+        index = {
+            "format": "yelsky-brain-pilot-v1",
+            "coverage": {
+                "source": "private-kae", "status": "private reviewed snapshot",
+                "generated_on": today.isoformat(), "expired_documents": 0,
+                "documents": len(documents), "passages": len(passages),
+            },
+            "documents": list(documents.values()), "passages": passages,
+        }
+        data = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if len(data) > MAX_BRAIN_EXPORT_BYTES:
+            raise ValueError("Brain export exceeds the browser's 20 MB import limit")
+        write_private(target, data)
+        return {"output": str(target), "documents": len(documents),
+                "passages": len(passages), "bytes": len(data)}
+    finally:
+        con.close()
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root",type=Path,required=True)
@@ -167,11 +237,16 @@ def main():
     b.add_argument("--query",required=True)
     b.add_argument("--feature")
     b.add_argument("--limit",type=int,default=20)
+    c=sub.add_parser("export-brain")
+    c.add_argument("--output",type=Path,required=True)
+    c.add_argument("--feature")
     args=p.parse_args()
     if args.command=="init":
         result=initialize(args.root,args.registry,args.coverage)
     elif args.command=="status":
         result=status(args.root)
+    elif args.command=="export-brain":
+        result=export_brain_index(args.root,args.output,feature=args.feature)
     else:
         result=full_text_search(args.root,args.query,feature=args.feature,limit=args.limit)
     print(json.dumps(result,ensure_ascii=False))

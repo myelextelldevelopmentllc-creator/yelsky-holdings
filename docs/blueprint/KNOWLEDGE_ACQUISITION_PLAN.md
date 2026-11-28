@@ -61,6 +61,18 @@ Metadata adapters normalize supplied OpenAlex or Crossref JSON responses (max 10
 Seven fixture test methods added (PDF test skips unless the brain dependency is installed). No paid access or automatic publishing.
 
 
+## Increment 4 — reviewed private snapshot bridge to Brain
+
+Export a bounded JSON snapshot from the owner-only library for the existing browser Brain. The export contains only current, non-revoked passages whose local-processing review is still valid. It preserves source URL, feature IDs, page, version and an untrusted-source label; reviewer notes and rights evidence are not included.
+
+```sh
+python -m research.knowledge_library --root "$YELSKY_LIBRARY" export-brain --output "$YELSKY_LIBRARY/exports/brain-index-2026-11-28.json" --feature YEL-DEALS-005
+```
+
+In the Research terminal, use **Import private index** and select that file. The browser accepts the existing Brain index format, stores the snapshot only in local browser storage, and removes KAE sources after their review date when the saved index is restored. Re-export and re-import after renewing reviews or adding/revoking documents. Keep the export inside the private library's `exports` directory; it is not encrypted by this tool, so use encrypted device storage and remove exports when no longer needed. Brain's existing AI draft actions may send selected passages to the configured provider only after the user clicks them. No network acquisition, automatic AI call, shared/cloud database, or deployment is enabled by this bridge.
+
+Exports fail closed above 1,000 documents, 15,000 passages or the browser's 20 MB file limit. Use a feature filter to make a smaller reviewable snapshot. This does not replace the user's on-device corpus and permission review; no real corpus was used in tests.
+
 ## Increment 3 — owner-operated independent Knowledge Library
 
 The private library does not depend on Notion, and does not replace the current browser Brain. The following setup commands are for a local Mac or Linux terminal with Python 3.11+ and an authenticated clone of the approved branch. A local filesystem is recommended; do not put SQLite on a shared/network drive.

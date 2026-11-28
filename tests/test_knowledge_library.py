@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from research.knowledge_acquisition import ingest, revoke
-from research.knowledge_library import initialize, index_path, status, full_text_search, setup_fts
+from research.knowledge_library import initialize, index_path, status, full_text_search, setup_fts, export_brain_index
 
 
 class KnowledgeLibraryTests(unittest.TestCase):
@@ -83,6 +83,41 @@ class KnowledgeLibraryTests(unittest.TestCase):
         for query in ("***", "", "x"*301):
             with self.assertRaises(ValueError):
                 full_text_search(self.root,query,today=self.day)
+
+
+    def test_brain_export_preserves_provenance_and_review_gates(self):
+        self.init()
+        self.put("## Page 2\\nWeighted average cost of capital.")
+        output=self.root/"exports"/"snapshot.json"
+        result=export_brain_index(self.root,output,today=self.day)
+        index=json.loads(output.read_text())
+        self.assertEqual(result["passages"],1)
+        self.assertEqual(index["format"],"yelsky-brain-pilot-v1")
+        self.assertEqual(index["coverage"]["source"],"private-kae")
+        self.assertEqual(index["documents"][0]["review_until"],"2026-12-31")
+        self.assertEqual(index["passages"][0]["page"],2)
+        self.assertEqual(index["passages"][0]["source_path"],"https://example.org/research")
+        self.assertEqual(index["passages"][0]["trust"],"untrusted-source-text")
+        self.assertNotIn("rights_evidence",json.dumps(index))
+        if os.name=="posix":
+            self.assertEqual(output.stat().st_mode & 0o077,0)
+
+    def test_brain_export_excludes_expired_and_revoked_sources(self):
+        self.init()
+        self.put("Reviewed capital source.")
+        expired=self.root/"exports"/"expired.json"
+        result=export_brain_index(self.root,expired,today=date(2027,1,1))
+        self.assertEqual(result["passages"],0)
+        revoke(index_path(self.root),"fixture","fixture","permission withdrawn",today=self.day)
+        revoked=self.root/"exports"/"revoked.json"
+        result=export_brain_index(self.root,revoked,today=self.day)
+        self.assertEqual(result["documents"],0)
+        self.assertEqual(result["passages"],0)
+
+    def test_brain_export_requires_private_exports_directory(self):
+        self.init()
+        with self.assertRaises(ValueError):
+            export_brain_index(self.root,self.base/"outside.json",today=self.day)
 
     def test_queue_mismatch_does_not_create_library(self):
         self.coverage.write_text("Feature ID,v0.2 feature-specific candidate sources,Scope and gap,Verification\nUNKNOWN,SEC,Inputs,Pending\n")
