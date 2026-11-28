@@ -7,7 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from research.knowledge_acquisition import ingest, search
+from research.knowledge_acquisition import ingest, search, revoke
 from research.knowledge_candidates import notion_candidates, acquisition_queue
 
 class KnowledgeAcquisitionTests(unittest.TestCase):
@@ -102,3 +102,25 @@ class KnowledgeAcquisitionTests(unittest.TestCase):
         p.write_text(p.read_text()+"UNKNOWN,SEC,gap,pending\n")
         with self.assertRaises(ValueError):
             acquisition_queue(self.registry,p)
+
+    def test_revocation_blocks_retrieval_and_reingest(self):
+        a=self.entry()
+        self.run_batch(a)
+        self.assertTrue(revoke(self.db,"wacc","reviewer","permission withdrawn",today=self.day)["revoked"])
+        self.assertEqual(search(self.db,"capital",today=self.day),[])
+        with self.assertRaises(ValueError):
+            self.run_batch(a)
+
+    def test_source_reference_with_query_rejected(self):
+        with self.assertRaises(ValueError):
+            self.run_batch(self.entry(source_url="https://example.org/?token=example"))
+
+    def test_private_file_permissions(self):
+        import os
+        if os.name != "posix":
+            self.skipTest("POSIX permission check")
+        self.run_batch(self.entry())
+        self.assertEqual(self.db.stat().st_mode & 0o077,0)
+        self.db.chmod(0o644)
+        with self.assertRaises(ValueError):
+            search(self.db,"capital",today=self.day)
