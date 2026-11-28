@@ -59,3 +59,30 @@ Original manifest uses the intake manifest fields except sha256 is replaced by o
 Metadata adapters normalize supplied OpenAlex or Crossref JSON responses (max 100 items, 5 MB), reconcile feature IDs, deduplicate DOI within a response, and default every item to candidate and local_processing=false. No abstract, full text, or download URL ingestion. OpenAlex is in the source registry with prior bounded sample evidence; remaining rights and current account budget must be verified before live activation. Crossref is not a registered runtime provider; offline parsing does not register or enable it. Notion live API, cross-batch metadata identity merge, private corpus migration and extraction sandbox remain future gates. The existing 528 feature IDs and 224 sources are untouched.
 
 Seven fixture test methods added (PDF test skips unless the brain dependency is installed). No paid access or automatic publishing.
+
+
+## Increment 3 — owner-operated independent Knowledge Library
+
+The private library does not depend on Notion, and does not replace the current browser Brain. The following setup commands are for a local Mac or Linux terminal with Python 3.11+ and an authenticated clone of the approved branch. A local filesystem is recommended; do not put SQLite on a shared/network drive.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[brain]'
+export YELSKY_LIBRARY="$HOME/YELSKY_KNOWLEDGE"
+python -m research.knowledge_library --root "$YELSKY_LIBRARY" init --registry docs/blueprint/FEATURE_REGISTRY.csv --coverage docs/blueprint/FEATURE_SOURCE_COVERAGE.csv
+python -m research.knowledge_library --root "$YELSKY_LIBRARY" status
+```
+
+Bootstrap creates owner-only inbox, originals, extracts, manifests, index, datasets, exports, backups and quarantine folders, a separate SQLite index, and a feature-queue JSONL snapshot derived from the authoritative registries. Re-running it preserves any existing queue. If an existing directory is not private, initialization refuses it; choose a new directory or inspect and correct permissions yourself. Empty library status is expected on first setup. A queue record is not an acquired document.
+
+Place authorized originals under originals (not in Git). Keep acquisition/rights evidence and original hash in an original manifest. After rights review, use the extraction CLI documented above; output to a fresh directory such as "$YELSKY_LIBRARY/extracts/batch-001". Run document parsers with isolation/resource limits, then inspect the extraction audit and original pages. Only then ingest the reviewed JSONL using:
+
+```sh
+python -m research.knowledge_acquisition ingest --manifest "$YELSKY_LIBRARY/extracts/batch-001/reviewed.jsonl" --root "$YELSKY_LIBRARY/extracts/batch-001" --db "$YELSKY_LIBRARY/index/knowledge.sqlite" --registry docs/blueprint/FEATURE_REGISTRY.csv
+python -m research.knowledge_library --root "$YELSKY_LIBRARY" search --query "cost of capital" --feature YEL-DEALS-005
+```
+
+SQLite FTS5 now provides tokenized, ranked BM25 search. An external-content index references existing passages and triggers index new inserts atomically with intake. It backfills prior passages on first FTS initialization. Results include source/page/version/feature provenance, exclude expired/revoked/superseded versions, and explicitly identify source text as untrusted. Search is lexical, not semantic; FTS terms do not guarantee relevance or correctness. FTS5 is required for this bootstrap; the original CLI remains available without it. No retention purge, automatic backups, local model, HTTP endpoint, Notion sync or live research acquisition is enabled. Never expose the private DB via Cloudflare or commit it. Back up originals, manifests and the SQLite DB using a consistent SQLite backup or a stopped process to encrypted local storage; the backup directory alone is not a backup mechanism.
+
+Next gates: local setup smoke test on the owner's hardware; actual corpus inventory and rights review; controlled source-specific acquisition with zero-cost quotas; parser sandbox and table/formula verification; reviewed semantic embedding model/license and FAISS benchmarks; optional owner-only Brain retrieval UI; independent calculation validation. Notion remains optional and must not be required by ingestion or retrieval. Preserve its existing catalog without paid upgrades.
