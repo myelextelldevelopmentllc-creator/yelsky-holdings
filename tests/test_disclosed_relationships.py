@@ -79,6 +79,18 @@ class DisclosedRelationshipTests(unittest.TestCase):
         supplier_decision = next(item for item in exported['decisions'] if item['kind'] == 'supplies')
         self.assertEqual(supplier_decision['reviewer'], 'Analyst')
         self.assertEqual(supplier_decision['source']['legal_name'], 'Synthetic Battery Supplier, Inc.')
+        self.assertTrue(supplier_decision['candidate_id'])
+        reimport = import_review_ledger(self.db, exported)
+        self.assertEqual(reimport['confirmed'], 2)
+
+    def test_import_is_atomic_when_a_later_confirmation_is_invalid(self):
+        invalid = ledger()
+        invalid['decisions'][1]['valid_from'] = '2027-01-01T00:00:00Z'
+        invalid['decisions'][1]['valid_until'] = '2026-12-31T00:00:00Z'
+        with self.assertRaisesRegex(ValueError, 'invalid_interval'):
+            import_review_ledger(self.db, invalid)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM disclosed_relationship_edges').fetchone()[0], 0)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM disclosed_legal_parties').fetchone()[0], 0)
 
 
 if __name__ == '__main__':

@@ -176,14 +176,18 @@ def export_ledger(db, output: Path):
         if item['source_kind'] == 'issuer':
             source['cik'] = db.execute('SELECT cik FROM entity_issuer_links WHERE entity_id=?', (item['source_entity'],)).fetchone()[0]
         else:
+            identity_url = db.execute('SELECT identity_evidence_url FROM disclosed_legal_parties WHERE party_id=?',
+                                      (item['source_party'],)).fetchone()[0]
             source.update({'legal_name': item['source_name'], 'jurisdiction': item['source_jurisdiction'],
-                           'identity_evidence_url': item['evidence_url']})
+                           'identity_evidence_url': identity_url})
         if item['target_kind'] == 'issuer':
             target['cik'] = db.execute('SELECT cik FROM entity_issuer_links WHERE entity_id=?', (item['target_entity'],)).fetchone()[0]
         else:
+            identity_url = db.execute('SELECT identity_evidence_url FROM disclosed_legal_parties WHERE party_id=?',
+                                      (item['target_party'],)).fetchone()[0]
             target.update({'legal_name': item['target_name'], 'jurisdiction': item['target_jurisdiction'],
-                           'identity_evidence_url': item['evidence_url']})
-        decisions.append({'source': source, 'target': target, 'kind': item['kind'],
+                           'identity_evidence_url': identity_url})
+        decisions.append({'candidate_id': item['edge_id'], 'source': source, 'target': target, 'kind': item['kind'],
             'evidence_url': item['evidence_url'], 'evidence_label': item['evidence_label'],
             'observed_at': item['observed_at'], 'valid_from': item['valid_from'],
             'valid_until': item['valid_until'], 'weight': item['weight'],
