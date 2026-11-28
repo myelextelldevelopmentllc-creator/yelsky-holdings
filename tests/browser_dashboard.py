@@ -164,12 +164,12 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_label('Daily USD CSV',exact=True).set_input_files({'name':'closes.csv','mimeType':'text/csv','buffer':b'date,value\n2026-11-12,40\n2026-11-13,41'})
  page.get_by_label('I have permission to display these prices').check()
  page.get_by_role('button',name='Save price history',exact=True).click()
+ page.get_by_text('Price history saved in this browser.',exact=True).wait_for()
  chart=page.locator('#drawer-content .company-price-plot')
  chart.get_by_role('img').wait_for()
  assert 'Split-adjusted close' in chart.inner_text()
  slider=chart.get_by_role('slider');slider.focus();slider.press('Home')
- slider_readout=slider.get_attribute('aria-valuetext') or ''
- assert slider.input_value()=='0' and slider_readout.startswith('2026-11-12') and '$40.00' in slider_readout, slider_readout
+ assert slider.get_attribute('aria-valuetext')=='2026-11-12 · $40.00'
  page.keyboard.press('Escape')
  assert page.locator('#rows .company-price-plot svg').count()==1
  page.reload();page.wait_for_function('window.yelskyReportReady===true')
