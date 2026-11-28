@@ -95,6 +95,10 @@ unconfirmed Solésence/BASF filing candidate are included as blueprint records.
 
 The offline candidate normalization and browser review work are complete through PR #83. This increment adds reviewed POST support with allowlisted mapping fields, canonical body hashing, and explicit 413/429 stop behavior. The openfigi-v3-mapping-pilot registry policy remains pending, disabled, and not verified for free access; the loader fails closed. No API key was read and no provider request was made. The SQLite quota counter is local to one database, so account-wide quota enforcement, secret storage/redaction, enum validation, and field-level rights remain prerequisites to activation.
 
+### Shared D1 budget groundwork
+
+Added a server-side D1 reservation helper and migration 0003. The single SQL upsert keeps a daily YELSKY request ceiling shared across Worker instances that use the same D1 database, and records only the last method and POST body digest. The helper fails closed unless the caller supplies an approved, enabled, free-access-verified policy with verified YELSKY quota scope. No provider route consumes this helper yet. The committed public Wrangler configuration has no D1 binding, and the private example contains a placeholder database ID, so shared enforcement is not active or deployed. It cannot meter manual use of the provider account outside YELSKY.
+
 ## Validation
 
 The OpenFIGI pilot's six focused offline tests pass locally; CI now includes a Playwright review-workspace smoke test. Local browser run could not start because Chromium is unavailable in this workspace. No OpenFIGI API calls were made.
@@ -123,11 +127,11 @@ request was made for the schema check; no credentials, paid access, or deploymen
 2. Extend this graph to document-backed customer relationships only when the
    named counterparty and direction are explicit in filing evidence. Keep legal
    parties separate until a reviewed identity mapping is available.
-3. Extend the offline OpenFIGI pilot only after reviewing each candidate against
-   independent venue evidence. Enable live mapping only after POST transport,
-   account-wide free quotas, secret redaction, current enum validation and retention
-   gates are reviewed. The pilot does not establish historical FIGI assignments or
-   legal listing validity.
+3. Configure the private D1 binding through the reviewed Cloudflare setup before
+   connecting the shared budget helper to a provider route. Then review the YELSKY
+   quota scope, secret handling/redaction, current OpenFIGI enums and field-level
+   input/retention rights. Keep the mapping policy disabled until those gates pass;
+   the offline pilot does not establish historical FIGI assignments or legal listing validity.
 
 Budget limitations: limits apply per stable policy ID per UTC day in one local
 SQLite database. They do not meter other machines, manual account use, monthly
