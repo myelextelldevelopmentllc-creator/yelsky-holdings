@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import sqlite3
 from uuid import NAMESPACE_URL, uuid5
 
-KINDS = ('supplies', 'owns', 'board_member_of', 'competes_with')
+KINDS = ('supplies', 'owns', 'competes_with')
 
 
 def _time(value):
@@ -23,7 +23,7 @@ def migrate(db: sqlite3.Connection):
         db.execute('CREATE TABLE IF NOT EXISTS relationship_edges ('
                    'edge_id TEXT PRIMARY KEY, source_entity TEXT NOT NULL REFERENCES entity_registry(entity_id), '
                    'target_entity TEXT NOT NULL REFERENCES entity_registry(entity_id), '
-                   'kind TEXT NOT NULL CHECK(kind IN (\'supplies\',\'owns\',\'board_member_of\',\'competes_with\')), '
+                   'kind TEXT NOT NULL CHECK(kind IN (\'supplies\',\'owns\',\'competes_with\')), '
                    'evidence_url TEXT NOT NULL, evidence_label TEXT NOT NULL, '
                    'observed_at TEXT NOT NULL, valid_from TEXT, valid_until TEXT, '
                    'weight REAL CHECK(weight IS NULL OR (weight>=0 AND weight<=1)), '
