@@ -6,7 +6,7 @@ Sources: [V3 documentation](https://www.openfigi.com/api/documentation), [OpenAP
 ## Documented inventory
 | Operation | Scope and response | Proposed existing IDs | Test state |
 |---|---|---|---|
-| POST /v3/mapping | Ordered batch; candidate FIGIs and nullable metadata, no-match warning or per-job error; 100 authenticated jobs/request, 250 requests/minute; 15,000 results/job | CORE-005/002/003/010 | Pending bounded sample |
+| POST /v3/mapping | Ordered batch; candidate FIGIs and nullable metadata, no-match warning or per-job error; 100 authenticated jobs/request, 250 requests/minute; 15,000 results/job | CORE-005/002/003/010 | One bounded authenticated sample passed; see Batch 5 evidence |
 | POST /v3/search | Keyword plus filters; cursor pagination; 100/page, 150 pages, 15,000 results, 12 query terms; search/filter each documented 20 requests/minute, conservatively share one budget | CORE-014/002/010 | Pending sample and cursor |
 | POST /v3/filter | Structured query, FIGI order, total count and cursor; same search/filter limits | CORE-002/003/004/010 | Pending sample and cursor |
 | GET /v3/mapping/values/:key | Eight catalogs: idType, exchCode, micCode, currency, marketSecDes, securityType, securityType2, stateCode; string values; mapping rate budget | CORE-003/005/010/017 | Pending eight samples |
@@ -27,3 +27,6 @@ No new permanent IDs proposed at this initial pass; exact mapping to non-core mo
 
 ## Acceptance
 Separate authenticated sample success from catalog completeness and production readiness. Probe schema, all eight enum catalogs, mapping (known FIGI, ticker, unlisted opt-in), search, filter and cursor; verify authenticated rate-limit header where available. Record only counts/status, not response data or secret. No existing code or registry row changed by this audit; final provider and feature registry updates require review after evidence. Workflow restricted to main/manual dispatch or dedicated audit branch push. Existing tests and application behavior unchanged but full regression suite has not yet been run.
+
+## Batch 5 verification update — 2026-11-27 ET
+Batch 5 run 46094182971, job 140821668910: one authenticated v3/mapping request, HTTP 200; public ISIN mapping response, schema and authenticated quota header validated. No payload persisted. Search/filter, all eight enum catalogs, other identifier classes and input/output field rights remain unverified; no production activation. [Run](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/46094182971).
