@@ -64,9 +64,10 @@ def normalize(payload, *, query, retrieved_at, page_size=10):
         if lei in seen:
             raise ValueError('duplicate_lei')
         seen.add(lei)
+        candidate_id = hashlib.sha256('\0'.join((query, lei, retrieved_at)).encode()).hexdigest()
         registration = attrs.get('registration') or {}
         candidates.append({
-            'lei': lei, 'legal_name': legal_name.strip(),
+            'candidate_id': candidate_id, 'lei': lei, 'legal_name': legal_name.strip(),
             'jurisdiction': entity.get('jurisdiction'),
             'entity_status': entity.get('status'),
             'registration_status': registration.get('status'),
@@ -120,7 +121,7 @@ def persist_candidates(db, result):
         'source_url TEXT NOT NULL,UNIQUE(query,lei,retrieved_at))')
     with db:
         for row in result['candidates']:
-            candidate_id = hashlib.sha256('\0'.join((row['query'], row['lei'], row['retrieved_at'])).encode()).hexdigest()
+            candidate_id = row.get('candidate_id') or hashlib.sha256('\0'.join((row['query'], row['lei'], row['retrieved_at'])).encode()).hexdigest()
             db.execute('INSERT OR IGNORE INTO gleif_entity_candidates VALUES (?,?,?,?,?,?,?,?,?)',
                        (candidate_id, row['query'], row['lei'], row['legal_name'],
                         row['jurisdiction'], row['entity_status'], row['registration_status'],
@@ -200,3 +201,24 @@ def confirm_candidate(db, *, candidate_id, cik, reviewer, note, observed_at=None
         raise
     return {'entity_id': issuer['entity_id'], 'cik': cik, 'lei': candidate['lei'],
             'status': 'human_confirmed'}
+
+
+def import_review_ledger(db, ledger):
+    """Apply only explicitly confirmed, audited links exported from the review UI."""
+    if not isinstance(ledger, dict) or ledger.get('format') != 'yelsky-gleif-review-v1':
+        raise ValueError('invalid_review_ledger')
+    decisions = ledger.get('decisions')
+    if not isinstance(decisions, list) or not decisions or len(decisions) > 1000:
+        raise ValueError('invalid_review_decisions')
+    confirmed = [item for item in decisions if isinstance(item, dict) and item.get('decision') == 'confirmed']
+    if len(confirmed) != len(decisions):
+        raise ValueError('ledger_must_contain_only_confirmations')
+    ids = [item.get('candidate_id') for item in confirmed]
+    if any(not isinstance(value, str) for value in ids) or len(set(ids)) != len(ids):
+        raise ValueError('invalid_or_duplicate_candidate_id')
+    results = []
+    for item in confirmed:
+        results.append(confirm_candidate(db, candidate_id=item.get('candidate_id'),
+            cik=item.get('cik'), reviewer=item.get('reviewer'), note=item.get('note'),
+            observed_at=item.get('reviewed_at')))
+    return {'confirmed': len(results), 'results': results}
