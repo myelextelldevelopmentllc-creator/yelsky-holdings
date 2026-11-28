@@ -1,5 +1,4 @@
 """World Bank pilot stays offline in tests and by default."""
-from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -44,8 +43,8 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(run_pilot(self.db, opener=lambda *a, **k: self.fail('network'))['status'], 'blocked')
 
     def test_synthetic_sample_and_missing_value(self):
-        policy = replace(POLICY, enabled=True, free_access_verified=True,
-                         rights_evidence='test decision only', expires_at=NOW+timedelta(days=1))
+        from research.world_bank_pilot import sample_policy
+        policy = sample_policy()
         result = run_pilot(self.db, policy=policy,
                            opener=lambda *a, **k: Response(json.dumps(SAMPLE).encode()),
                            clock=lambda: NOW)
@@ -54,12 +53,32 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(result['rows'][0]['unit'], 'persons')
         self.assertEqual(result['rows'][0]['source_last_updated'], '2026-11-20')
 
+    def test_pilot_cache_and_status(self):
+        from research.world_bank_pilot import refresh_pilot, pilot_status
+        from pathlib import Path
+        import tempfile
+        from research.world_bank_pilot import sample_policy
+        policy = sample_policy()
+        payload = [{'page': 1, 'pages': 1, 'lastupdated': '2026-11-20'}, SAMPLE[1]]
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / 'wb.json'
+            result = refresh_pilot(self.db, cache, policy=policy,
+                                   opener=lambda *a, **k: Response(json.dumps(payload).encode()),
+                                   clock=lambda: NOW)
+            self.assertEqual(result['status'], 'available')
+            health = pilot_status(self.db, cache, now=NOW)
+            self.assertEqual(health['cached_rows'], 2)
+            self.assertEqual(health['latest_period'], '2026')
+            self.assertEqual(health['status'], 'available')
+
     def test_mismatch_fails_without_impacting_other_data(self):
         bad = json.loads(json.dumps(SAMPLE))
         bad[1][0]['indicator']['id'] = 'OTHER'
         with self.assertRaisesRegex(ValueError, 'schema_mismatch'):
             normalize({'data': bad}, retrieved_at=NOW.isoformat())
-        self.assertEqual(run_pilot(self.db, policy=replace(POLICY, url='https://evil.invalid'))['status'], 'blocked')
+        from dataclasses import replace
+        from research.world_bank_pilot import sample_policy
+        self.assertEqual(run_pilot(self.db, policy=replace(sample_policy(), url='https://evil.invalid'))['status'], 'blocked')
 
 
 if __name__ == '__main__':
