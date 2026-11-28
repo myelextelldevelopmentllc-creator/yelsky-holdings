@@ -115,6 +115,17 @@ with local_server(root) as base_url, sync_playwright() as p:
  with page.expect_download() as relationship_download:page.locator('#exposure-export').click()
  exported_relationship=json.loads(relationship_download.value.path().read_text())
  assert len(exported_relationship['decisions'])==1 and exported_relationship['decisions'][0]['decision']=='confirmed'
+ # Rejection must survive reload and remain excluded from graph/export.
+ page.locator('#exposure-attest').check()
+ page.locator('#exposure-reject').click()
+ assert page.locator('#exposure-edges .exposure-edge').count()==0
+ page.reload()
+ page.wait_for_function('window.yelskyReportReady===true')
+ click_route(page,'exposure')
+ page.locator('#exposure-import').set_input_files(str(relationship_file))
+ assert 'rejected' in page.locator('#exposure-candidate option:checked').inner_text()
+ assert page.locator('#exposure-edges .exposure-edge').count()==0
+ assert page.locator('#exposure-export').is_disabled()
  click_route(page,'desk')
  page.set_viewport_size({'width':1512,'height':520})
  sidebar=page.locator('.sidebar')

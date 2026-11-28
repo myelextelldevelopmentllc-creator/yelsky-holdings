@@ -81,8 +81,31 @@ class DisclosedRelationshipTests(unittest.TestCase):
         self.assertEqual(supplier_decision['reviewer'], 'Analyst')
         self.assertEqual(supplier_decision['source']['legal_name'], 'Synthetic Battery Supplier, Inc.')
         self.assertTrue(supplier_decision['candidate_id'])
+        self.assertEqual(supplier_decision['reviewed_at'], NOW)
+        self.assertNotEqual(supplier_decision['reviewed_at'], supplier_decision['observed_at'])
         reimport = import_review_ledger(self.db, exported)
         self.assertEqual(reimport['confirmed'], 2)
+
+    def test_migration_keeps_legacy_review_time_unknown(self):
+        from research.disclosed_relationships import migrate
+        import json
+        import_review_ledger(self.db, ledger())
+        before = self.db.execute('SELECT COUNT(*) FROM disclosed_relationship_edges').fetchone()[0]
+        self.db.execute('ALTER TABLE disclosed_relationship_edges DROP COLUMN reviewed_at')
+        migrate(self.db)
+        migrate(self.db)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM disclosed_relationship_edges').fetchone()[0], before)
+        self.assertTrue(all(row[0] is None for row in self.db.execute('SELECT reviewed_at FROM disclosed_relationship_edges')))
+        output = Path(self.temp.name) / 'legacy.json'
+        export_ledger(self.db, output)
+        self.assertTrue(all(row['reviewed_at'] is None for row in json.loads(output.read_text())['decisions']))
+
+    def test_invalid_review_timestamp_is_rejected_atomically(self):
+        bad = ledger()
+        bad['decisions'][1]['reviewed_at'] = 'not-a-date'
+        with self.assertRaises(ValueError):
+            import_review_ledger(self.db, bad)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM disclosed_relationship_edges').fetchone()[0], 0)
 
     def test_import_is_atomic_when_a_later_confirmation_is_invalid(self):
         invalid = ledger()
