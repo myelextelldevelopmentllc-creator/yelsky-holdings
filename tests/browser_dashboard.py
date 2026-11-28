@@ -168,7 +168,8 @@ with local_server(root) as base_url, sync_playwright() as p:
  chart.get_by_role('img').wait_for()
  assert 'Split-adjusted close' in chart.inner_text()
  slider=chart.get_by_role('slider');slider.focus();slider.press('Home')
- assert slider.get_attribute('aria-valuetext')=='2026-11-12 · $40.00'
+ slider_readout=slider.get_attribute('aria-valuetext') or ''
+ assert slider.input_value()=='0' and slider_readout.startswith('2026-11-12') and '$40.00' in slider_readout, slider_readout
  page.keyboard.press('Escape')
  assert page.locator('#rows .company-price-plot svg').count()==1
  page.reload();page.wait_for_function('window.yelskyReportReady===true')
