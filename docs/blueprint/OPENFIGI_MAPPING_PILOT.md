@@ -1,0 +1,74 @@
+# OpenFIGI mapping and review pilot
+
+## Scope
+
+This is an offline candidate workflow. It does not send requests to OpenFIGI,
+read `OPENFIGI_API_KEY`, submit private holdings, or use paid access. The first
+pilot accepts at most ten mapping jobs per response snapshot and supports only
+venue-scoped `TICKER` and `ID_ISIN` inputs. Ticker mapping requires either an
+exchange code or a MIC. Other identifier types, search, filters, catalog
+downloads and automated provider calls remain out of scope until their access,
+quota and field-use controls are reviewed.
+
+The official API returns mapping results in the same order as the requests and
+may return multiple FIGIs for a job. The normalizer preserves that order and
+keeps every result up to a fixed per-job cap. It retains only `figi`,
+`compositeFIGI` and `shareClassFIGI`; it discards names, tickers, descriptions,
+security types, raw responses and response headers. OpenFIGI states that FIGI
+identifiers are dedicated to the public domain. This does not grant rights to
+any third-party identifier or to other provider descriptions. See the
+[API documentation](https://www.openfigi.com/api/documentation) and
+[terms of service](https://www.openfigi.com/docs/terms-of-service).
+
+## Workflow
+
+1. A user obtains an OpenFIGI v3 mapping response separately, using public
+   identifiers only. Do not submit portfolio quantities, account information,
+   private client identifiers or other confidential data.
+2. Pair the ordered request JSON and response JSON and normalize them locally.
+   The output records request/response hashes, retrieval time, candidate FIGIs,
+   warning/error outcomes and source links. It does not preserve the raw
+   response.
+3. Import the sanitized snapshot into private SQLite. Review a candidate using
+   independently retained venue or issuer evidence. If two FIGIs remain
+   plausible, confirm neither until the ambiguity is resolved.
+4. Apply a reviewer ledger. Confirmed rows create a typed input-to-FIGI lookup;
+   rejected and unreviewed candidates never resolve. Re-importing the same
+   decision is idempotent. Changing a past decision requires a later explicit
+   review workflow.
+
+```sh
+python -m research.openfigi_pilot normalize \
+  --requests mapping-request.json --response mapping-response.json \
+  --retrieved-at 2026-11-28T12:00:00Z --out data/raw/identity/openfigi-candidates.json
+
+python -m research.openfigi_pilot import-snapshot \
+  --db data/research.sqlite3 data/raw/identity/openfigi-candidates.json
+
+python -m research.openfigi_pilot import-review \
+  --db data/research.sqlite3 openfigi-review-ledger.json
+
+python -m research.openfigi_pilot resolve \
+  --db data/research.sqlite3 TICKER ABC --scope US --scope-type exchCode
+```
+
+The review ledger format is `yelsky-openfigi-review-v1`, with the imported
+`snapshot_id`, a timezone-aware `reviewed_at`, and one decision per candidate:
+`candidate_id`, `decision` (`confirmed` or `rejected`), `reviewer`, and a review
+note of at least 20 characters. A confirmed result records only the submitted
+identifier, returned FIGI, evidence hash, review timestamp and reviewer note.
+
+## Identity boundaries and next gate
+
+Venue FIGI, composite FIGI and share-class FIGI remain separate values. Returned
+parent values are stored as candidate attributes only; they do not create
+parent-child links, prove issuer identity, link an ADR, or merge cross-listings.
+No row is written to the existing issuer or listing identity tables. This
+workflow is not a global universe and does not provide historical FIGI
+assignments or effective listing dates.
+
+Before a live YELSKY API connector is enabled, add reviewed POST support to the
+provider controls, account-wide free quota enforcement, secret handling and
+redaction, retry/413/429 policies, current enum validation, and dataset/field
+retention decisions. The existing approved scope and single authenticated
+sample do not establish provider coverage or production readiness.
