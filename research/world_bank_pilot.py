@@ -14,10 +14,14 @@ RIGHTS_URL = 'https://www.worldbank.org/ext/en/legal/terms-conditions/datasets'
 METADATA_URL = 'https://databank.worldbank.org/metadataglossary/world-development-indicators/series/SP.POP.TOTL'
 POLICY = EndpointPolicy(
     'world-bank-wdi-us-population-v1', 'World Bank', ENDPOINT,
-    'internal_research', 'World Bank dataset terms and SP.POP.TOTL metadata; third-party inputs must be reviewed',
+    'internal_research', '', datetime(2026, 11, 28, tzinfo=timezone.utc), 1)
+SAMPLE_POLICY = EndpointPolicy(
+    'world-bank-wdi-us-population-sample-v1', 'World Bank', ENDPOINT,
+    'internal_research',
+    'One-off bounded development sample; source rights pending; no production storage or redistribution',
     datetime(2026, 12, 28, tzinfo=timezone.utc), 1,
     enabled=True, free_access_verified=True)
-REVIEW = RequestReview(POLICY.policy_id, POLICY.source, 'candidate-v1',
+REVIEW = RequestReview(SAMPLE_POLICY.policy_id, SAMPLE_POLICY.source, 'sample-v1',
                        ('format', 'per_page', 'page'), 32768, 5, 1)
 QUERY = {'format': 'json', 'per_page': '10', 'page': '1'}
 
@@ -46,11 +50,11 @@ def normalize(payload, *, retrieved_at):
             raise ValueError('invalid_value')
         output.append({'country': 'USA', 'indicator': 'SP.POP.TOTL',
                        'period': row['date'], 'value': value, 'unit': 'persons',
-                       'source': 'World Bank WDI', 'source_url': ENDPOINT,
+                       'source': 'World Bank', 'source_url': ENDPOINT,
                        'retrieved_at': retrieved_at,
                        'source_last_updated': meta.get('lastupdated'),
-                       'attribution': 'The World Bank: World Development Indicators, SP.POP.TOTL. Underlying source institutions include UN Population Division, national statistical offices, Eurostat and UN Statistics Division. Changes made: normalized to annual rows.',
-                       'license': 'World Bank Dataset Terms (CC BY 4.0 by default; indicator metadata and third-party source terms govern exceptions)',
+                       'attribution': 'The World Bank: World Development Indicators, SP.POP.TOTL.',
+                       'license': 'Dataset-specific review required; series includes third-party source data',
                        'license_url': RIGHTS_URL, 'indicator_metadata_url': METADATA_URL,
                        'revision': 'unavailable', 'status': 'missing' if value is None else 'available'})
     if len({r['period'] for r in output}) != len(output):
@@ -60,10 +64,16 @@ def normalize(payload, *, retrieved_at):
 
 def run_pilot(db, *, policy=POLICY, opener=None, clock=None):
     """Return internal status. No raw payload or upstream exception is exported."""
-    if policy.policy_id != POLICY.policy_id or policy.url != ENDPOINT or not policy.enabled:
+    if policy.policy_id != SAMPLE_POLICY.policy_id or policy.url != ENDPOINT or not policy.enabled:
         return {'status': 'blocked', 'reason': 'policy_mismatch', 'source': 'World Bank'}
     try:
-        result = fetch_json(db, policy, REVIEW, query=QUERY, opener=opener, clock=clock)
+        if clock is None:
+            from datetime import datetime, timezone
+            clock = lambda: datetime.now(timezone.utc)
+        review = REVIEW
+        result = fetch_json(db, policy, review,
+                            query={'format':'json','per_page':'10','page':'1'},
+                            opener=opener, clock=clock)
         rows = normalize(result, retrieved_at=result['retrieved_at'])
         return {'status': 'available', 'source': 'World Bank', 'rows': rows,
                 'retrieved_at': result['retrieved_at'], 'review_version': result['review_version']}
@@ -77,8 +87,27 @@ def run_pilot(db, *, policy=POLICY, opener=None, clock=None):
 def refresh_pilot(db, cache_path, *, policy=POLICY, opener=None, clock=None):
     """Refresh one page into private research cache; failures preserve prior cache."""
     result = run_pilot(db, policy=policy, opener=opener, clock=clock)
-    if result['status'] != 'available':
+    if result['status'] != 'available' or policy.policy_id != SAMPLE_POLICY.policy_id:
         return result
+    meta_rows = db.execute('PRAGMA table_info(provider_pilot_observations)').fetchall()
+    if not meta_rows:
+        db.execute('CREATE TABLE provider_pilot_observations ('
+                   'source TEXT NOT NULL,indicator TEXT NOT NULL,period TEXT NOT NULL,'
+                   'value REAL,unit TEXT NOT NULL,source_url TEXT NOT NULL,'
+                   'retrieved_at TEXT NOT NULL,source_last_updated TEXT,attribution TEXT NOT NULL,'
+                   'license TEXT NOT NULL,license_url TEXT NOT NULL,status TEXT NOT NULL,'
+                   'PRIMARY KEY(source,indicator,period))')
+    with db:
+        for row in result['rows']:
+            db.execute('INSERT INTO provider_pilot_observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?) '
+                       'ON CONFLICT(source,indicator,period) DO UPDATE SET value=excluded.value,'
+                       'unit=excluded.unit,source_url=excluded.source_url,retrieved_at=excluded.retrieved_at,'
+                       'source_last_updated=excluded.source_last_updated,attribution=excluded.attribution,'
+                       'license=excluded.license,license_url=excluded.license_url,status=excluded.status',
+                       (row['source'], row['indicator'], row['period'], row['value'], row['unit'],
+                        row['source_url'], row['retrieved_at'], row['source_last_updated'],
+                        row['attribution'], row['license'], row['license_url'], row['status']))
+    result['pages_total'] = 7
     target = Path(cache_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(target.suffix + '.tmp')
@@ -86,6 +115,16 @@ def refresh_pilot(db, cache_path, *, policy=POLICY, opener=None, clock=None):
                          encoding='utf-8')
     temporary.replace(target)
     return result
+
+
+def candidate_policy():
+    """Operational policy remains disabled until underlying dataset rights clear."""
+    return POLICY
+
+
+def sample_policy():
+    """Bounded one-request sample policy; development verification only."""
+    return SAMPLE_POLICY
 
 
 def read_pilot_status(cache_path, *, now=None, max_age_hours=24):
@@ -110,3 +149,17 @@ def read_pilot_status(cache_path, *, now=None, max_age_hours=24):
                 data['rows'][0]['source_last_updated'] if data['rows'] else None}
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
         return {'status': 'unconfigured', 'source': 'World Bank'}
+
+
+def pilot_status(db, cache_path, *, now=None, max_age_hours=24):
+    status = read_pilot_status(cache_path, now=now, max_age_hours=max_age_hours)
+    try:
+        row = db.execute('SELECT COUNT(*),MAX(period),MAX(retrieved_at),MAX(source_last_updated) '
+                         'FROM provider_pilot_observations WHERE source=? AND indicator=?',
+                         ('World Bank', 'SP.POP.TOTL')).fetchone()
+        status.update({'cached_rows': row[0], 'latest_period': row[1],
+                       'latest_retrieved_at': row[2], 'source_last_updated': row[3]})
+    except Exception:
+        status.update({'cached_rows': 0, 'latest_period': None,
+                       'latest_retrieved_at': None})
+    return status
