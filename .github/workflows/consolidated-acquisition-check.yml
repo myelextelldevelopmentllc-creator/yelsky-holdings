@@ -1,8 +1,5 @@
 name: Consolidated acquisition presence and public checks
 on:
-  push:
-    branches: [docs/consolidated-acquisition-check]
-    paths: ['.github/workflows/consolidated-acquisition-check.yml']
   workflow_dispatch:
 permissions:
   contents: read
