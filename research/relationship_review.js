@@ -39,7 +39,7 @@
   function persist() {
     try {
       const rows = [...decisions.values()].slice(-MAX_ROWS);
-      const payload = {format:"yelsky-disclosed-relationships-v1", decisions:rows.filter(item => item.decision === "confirmed")};
+      const payload = {format:"yelsky-disclosed-relationships-v1", decisions:rows};
       localStorage.setItem(KEY, JSON.stringify(payload));
     }
     catch { $("exposure-status").textContent = "Browser storage is unavailable. Decisions apply only to this tab."; }

@@ -1,6 +1,13 @@
 # Implementation plan — v0.3
 
-Current code checkpoint: [development status and next increments](DEVELOPMENT_STATUS.md). PR A/B/C foundations exist; PR D includes a shared provider endpoint registry and NY Fed GSCPI pilot. The current increment adds GLEIF identity candidates, with runtime held disabled pending live schema verification and human review before entity linking.
+Current code checkpoint: [development status](DEVELOPMENT_STATUS.md).
+The [reconciled 48-hour execution overlay](SPRINT_48H.md) compresses scheduling
+while preserving every approved requirement and the review/release gates below.
+PR #75 is merged; current main includes enabled bounded GLEIF search after the
+recorded schema check and an analyst-reviewed disclosed relationship graph.
+Next: review/export/import integrity, document-backed customer evidence, then
+point-in-time global listing history. Do not redo completed acquisition batches.
+
 ## PR A: feature-preservation audit and baseline (P0; first code change)
 Branch feature/terminal-v2-foundation from latest approved main. Read dashboard.html, interface.js, terminal.js, workbench.js, valuation.js, all other client modules and existing tests; inventory every route/tab/control/storage key/API/export. Record expected behavior, fixture, test ID and new location; do not move or delete features yet. Run python3 -m unittest discover -s tests -v, existing JS and browser CI as documented in workflow; verify anonymous and owner-isolated behavior with safe fixtures. Capture screenshots and build snapshot, record failures rather than silently relax tests. Add tests for route aliases, back/forward, saved scan/watchlist, private sync isolation, model edits, filings, chart data, notes, paper ledger, price rules, export/download and missing data. Gate: every legacy route and control has a mapped destination and regression coverage; existing tests pass or explicit blocker recorded. No live credentials needed for synthetic baseline.
 
