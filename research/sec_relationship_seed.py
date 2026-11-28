@@ -1,0 +1,39 @@
+"""Reviewed, filing-cited corporate relationship seed for the graph pilot."""
+from research.relationship_graph import add_edge
+
+# SEC filing by Inseego Corp, CIK 0001022652, filed 2026-02-20 for FY ended 2025-12-31.
+# Filing identifies Hon Hai Precision (Foxconn) and Inventec Appliance as
+# primary contract manufacturers, but does not disclose their CIKs.
+FILING_URL = 'https://www.sec.gov/Archives/edgar/data/1022652/000102265226000005/insg-20251231.htm'
+ISSUER_CIK = '0001022652'
+DISCLOSED_PARTIES = (
+    {'name': 'Hon Hai Precision Industry Co., Ltd. (Foxconn)', 'kind': 'manufactures_for'},
+    {'name': 'Inventec Appliance Corporation (IAC)', 'kind': 'manufactures_for'},
+)
+
+
+def seed_inseego_manufacturers(db, *, issuer_entity_id, counterparty_entities):
+    """Create edges only when exact issuer entities are independently resolved.
+
+    counterparty_entities maps the exact disclosed legal name to an existing
+    canonical issuer entity ID. Missing or ambiguous names are reported pending;
+    no name-only entities or fabricated CIK mapping is created.
+    """
+    rows = []
+    for party in DISCLOSED_PARTIES:
+        entity_id = counterparty_entities.get(party['name'])
+        if not entity_id:
+            rows.append({'name': party['name'], 'status': 'pending_identity'})
+            continue
+        try:
+            edge_id = add_edge(
+                db, source_entity=entity_id, target_entity=issuer_entity_id,
+                kind=party['kind'], evidence_url=FILING_URL,
+                evidence_label='Inseego FY2025 Form 10-K identifies this entity as a primary contract manufacturer',
+                observed_at='2026-02-20T00:00:00Z',
+                valid_from='2025-01-01T00:00:00Z', weight=1.0)
+            rows.append({'name': party['name'], 'status': 'recorded',
+                         'edge_id': edge_id, 'relationship': 'manufactures_for'})
+        except Exception:
+            rows.append({'name': party['name'], 'status': 'pending_identity_or_schema'})
+    return rows
