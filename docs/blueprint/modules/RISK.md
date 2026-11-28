@@ -38,3 +38,10 @@ See [expansion specification](../V02_EXPANSION.md) for dependencies, evidence an
 - YEL-RISK-021 — Duplicate exposure detection (Extend): Group proven share classes without collapsing distinct listings, ADRs or currencies; retain original gross/net positions.
 - YEL-RISK-001 — Portfolio import and resolution (Extend): Only send authorized public identifiers; quantities/account details local; retain original import; human review ambiguity.
 See [approved map](../OPENFIGI_APPROVED_PROPOSAL_MAP.csv); live entitlement and runtime pending.
+
+## Batch 4 owner-approved scope
+See [approved specifications](../FREE_API_BATCH_4_APPROVED_CAPABILITIES.md) and [permanent ID map](../FREE_API_BATCH_4_APPROVED_PROPOSAL_MAP.csv). Related-module mappings are cross-references, not additional permanent feature IDs. All Batch 4 integrations remain planned and rights-gated; zero paid access or live operational tracking.
+
+- B4-049 — YEL-EXPOSURE-035 — Multimodal freight substitution and capacity scenarios (New); Model hypothetical changes between maritime, rail, road and air from published aggregate mode shares and costs, not real-time rerouting. Candidate sources: BTS; USACE; UN Comtrade; BEA Input-Output Accounts. No authenticated/data requests in Batch 4; source-specific dataset access and rights unverified.
+- B4-056 — YEL-QUANT-024 — Transportation activity as point-in-time economic factors (Extend); Archive source vintages, publication dates, lags and out-of-sample tests; no look-ahead bias or performance guarantees. Candidate sources: BTS; USACE; UN Comtrade; FRED. No authenticated/data requests in Batch 4; source-specific dataset access and rights unverified.
+- B4-058 — YEL-EXPOSURE-016 — Historical aggregate transport disruption exposure scenarios (Extend); Evaluate broad historical disruption scenarios and macro exposure from disclosed dependencies; no tactical targeting or live asset vulnerability maps. Candidate sources: BTS; USACE; UN Comtrade; SEC EDGAR. No authenticated/data requests in Batch 4; source-specific dataset access and rights unverified.

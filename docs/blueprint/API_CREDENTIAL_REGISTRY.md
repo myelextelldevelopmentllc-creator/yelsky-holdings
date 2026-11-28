@@ -1,6 +1,6 @@
 # API and source access registry — v0.3
 
-All 214 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 80 source rows have named credential or contact references, covering 55 distinct identifiers including shared credentials, alternatives, credential pairs and SEC contact headers. Credential names are registry references. Configuration and live verification evidence are recorded separately. Keep actual credential values in the configured secret store. Check each source's access record for public or bulk access, endpoint entitlement and publication status.
+All 217 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 80 source rows have named credential or contact references, covering 55 distinct identifiers including shared credentials, alternatives, credential pairs and SEC contact headers. Credential names are registry references. Configuration and live verification evidence are recorded separately. Keep actual credential values in the configured secret store. Check each source's access record for public or bulk access, endpoint entitlement and publication status.
 
 | Source | Credential reference | Access | Priority | Setup / documentation |
 |---|---|---|---|---|
@@ -306,3 +306,12 @@ Owner approved all 46 Batch 2 capabilities on 2026-11-27 ET: 12 new permanent ID
 
 ## Batch 3 owner-approved scope and verification
 Owner approved all 63 Batch 3 capabilities on 2026-11-27 ET: seven new permanent IDs and 56 extensions, including extensions of shared new IDs; proposed registry 490 features, 214 source/access records, 55 existing named credential/contact references. [Approved specifications](FREE_API_BATCH_3_APPROVED_CAPABILITIES.md) and [proposal map](FREE_API_BATCH_3_APPROVED_PROPOSAL_MAP.csv). Run 46066377708: EPO and CourtListener bounded probes passed; Grid Status authenticated usage passed but full catalog failed. Corrected run 46066615949: Grid Status free-plan usage, quota headroom and single-dataset metadata passed; full catalog and time-series entitlement remain unverified. ENTSO-E and PJM missing runner secrets, zero requests, deferred; PJM internal-only raw and derived data. No paid access, PACER purchases, premium endpoints, paid fallback, bulk downloads, production ingestion or deployment. Dataset rights, exact account quotas, full endpoint entitlement and runtime enforcement remain gated. Future Grid Status probe manual-only; USPTO deferred; USDA last.
+
+## Batch 4 owner-approved scope
+Owner approved all 63 Batch 4 capabilities and 13 alternative-source entries on 2026-11-27 ET. Fourteen new permanent feature IDs and 49 extensions; 504 feature and coverage rows, 217 source/access rows and 55 unchanged named credential references. Three distinct statistical dataset sources added; ten approved alternative entries consolidated under existing providers. [Approved specifications](FREE_API_BATCH_4_APPROVED_CAPABILITIES.md), [permanent ID map](FREE_API_BATCH_4_APPROVED_PROPOSAL_MAP.csv), [source reconciliation](FREE_API_BATCH_4_APPROVED_SOURCE_MAP.csv), [audit](FREE_API_BATCH_4_CAPABILITY_AUDIT.md). AISStream and Global Fishing Watch credentials owner-reported obtained, not read or tested; rights gated. OpenSky deferred, no anonymous workaround. No provider requests, bulk downloads, paid access or production activation. Public aggregate alternatives remain unverified candidates; historical research only with dataset-specific permission, free entitlement, quota enforcement and retention/redistribution controls. No live operational tracking or sensitive targeting. Earlier provider deferrals preserved; USDA last.
+
+| New dataset source | Credential reference | Access |
+|---|---|---|
+| FAA Operations and Performance Data | — | Public statistical candidate; rights and live access unverified |
+| NOAA Fisheries Commercial Landings | — | Public statistical candidate; rights and live access unverified |
+| FAO Fishery and Aquaculture Statistics | — | Public statistical candidate; rights and live access unverified |

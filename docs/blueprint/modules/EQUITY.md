@@ -120,3 +120,8 @@ See [approved map](../FREE_API_BATCH_2_APPROVED_PROPOSAL_MAP.csv) for acceptance
 - YEL-EQUITY-028 — Corporate Party and Public Counsel Relationship Evidence (CourtListener, Extend, P2).
 
 See [approved map](../FREE_API_BATCH_3_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria and [audit](../FREE_API_BATCH_3_CAPABILITY_AUDIT.md) for provider-specific evidence and rights. No paid access or production activation; PJM raw and derived data internal-only; ENTSO-E and PJM deferred; exact dataset rights and runtime enforcement gated.
+
+## Batch 4 owner-approved scope
+See [approved specifications](../FREE_API_BATCH_4_APPROVED_CAPABILITIES.md) and [permanent ID map](../FREE_API_BATCH_4_APPROVED_PROPOSAL_MAP.csv). Related-module mappings are cross-references, not additional permanent feature IDs. All Batch 4 integrations remain planned and rights-gated; zero paid access or live operational tracking.
+
+- B4-057 — YEL-ATLAS-043 — Corporate carrier and infrastructure relationship graph (Extend); Use disclosed corporate operators, public facilities and contracts; evidence dates and confidence; no personal tracking. Candidate sources: SEC EDGAR; BTS; USACE; GLEIF. No authenticated/data requests in Batch 4; source-specific dataset access and rights unverified.

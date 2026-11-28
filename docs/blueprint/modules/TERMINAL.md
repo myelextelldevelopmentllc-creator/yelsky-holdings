@@ -106,3 +106,8 @@ See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criter
 ## UN Comtrade owner-approved scope
 - YEL-TERMINAL-050 — Trade Publication Alerts (Extend).
 See [approved map](../COMTRADE_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Five HTTP 200; four nonempty samples, annual services empty. Country-level evidence only; free access with attribution, no raw external redistribution, no paid fallback or upgrade; runtime quota enforcement and remaining data/rights pending.
+
+## Batch 4 owner-approved scope
+See [approved specifications](../FREE_API_BATCH_4_APPROVED_CAPABILITIES.md) and [permanent ID map](../FREE_API_BATCH_4_APPROVED_PROPOSAL_MAP.csv). Related-module mappings are cross-references, not additional permanent feature IDs. All Batch 4 integrations remain planned and rights-gated; zero paid access or live operational tracking.
+
+- B4-029 — YEL-TERMINAL-055 — Airline operating economics and unit-cost monitor (New); Calculate reported airline yield, RASM/CASM and operating cost breakdown using consistent reporting scope and units. Candidate sources: BTS; SEC EDGAR. No authenticated/data requests in Batch 4; source-specific dataset access and rights unverified.

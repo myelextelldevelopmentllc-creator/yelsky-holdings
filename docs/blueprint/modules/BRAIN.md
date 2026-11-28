@@ -62,3 +62,8 @@ See [approved map](../EDINET_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria.
 ## Open DART owner-approved scope
 - YEL-BRAIN-005 — Financial statement notes (Extend).
 See [approved map](../OPEN_DART_APPROVED_PROPOSAL_MAP.csv) for acceptance criteria. Eight sample requests passed; full endpoint, bulk, data rights and runtime remain gated.
+
+## Batch 4 owner-approved scope
+See [approved specifications](../FREE_API_BATCH_4_APPROVED_CAPABILITIES.md) and [permanent ID map](../FREE_API_BATCH_4_APPROVED_PROPOSAL_MAP.csv). Related-module mappings are cross-references, not additional permanent feature IDs. All Batch 4 integrations remain planned and rights-gated; zero paid access or live operational tracking.
+
+- B4-062 — YEL-BRAIN-021 — Transportation research evidence and uncertainty panels (Extend); Show observed versus inferred versus reported values, coverage, release vintage and source lineage; local inference only. Candidate sources: BTS; USACE; UN Comtrade; FAO Fishery and Aquaculture Statistics. No authenticated/data requests in Batch 4; source-specific dataset access and rights unverified.
