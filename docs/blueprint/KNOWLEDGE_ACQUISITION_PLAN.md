@@ -108,3 +108,8 @@ Exports fail closed above 1,000 documents, 15,000 passages or the browser's 20 M
 The current local KAE library and manual browser snapshot bridge are the validated implementation boundary. OCI is a proposed later private runtime for Brain/KAE, not an existing deployment. Cloudflare remains the current application/edge layer. The local library remains the source of truth until a separate copy/synchronization design is approved. No OCI resources, cloud corpus, public API, or cloud-hosted AI calls are enabled by this planning increment.
 
 See [ADR-002](decisions/ADR-002.md) and [OCI Brain deployment stages](OCI_BRAIN_DEPLOYMENT.md). The next implementation gates are: verify and smoke-test the owner-controlled local corpus; establish source rights and expiry/revocation handling; inspect actual OCI inventory and regional pricing; set a cost ceiling; define private API transport and identity; then build an isolated, read-only pilot with restore and rollback tests. Do not provision resources or copy corpus data until those gates are met.
+
+
+## Increment 6 — read-only local readiness diagnostics
+
+The `research.knowledge_library doctor` command checks library placement, owner-only permissions, SQLite integrity, required KAE tables, FTS5 availability, and aggregate index status. It is read-only and prints no document text or filesystem path. A nonzero exit means the library is not ready for a cloud-copy or service-pilot step. See [Local KAE readiness and smoke-test record](LOCAL_KAE_READINESS.md). This check does not verify source rights or extracted content accuracy; those remain owner-reviewed gates.

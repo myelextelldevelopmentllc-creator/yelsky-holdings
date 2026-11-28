@@ -18,6 +18,7 @@ Run from the repository root in the existing Python environment:
 export YELSKY_LIBRARY="$HOME/YELSKY_KNOWLEDGE"
 python -m research.knowledge_library --root "$YELSKY_LIBRARY" init --registry docs/blueprint/FEATURE_REGISTRY.csv --coverage docs/blueprint/FEATURE_SOURCE_COVERAGE.csv
 python -m research.knowledge_library --root "$YELSKY_LIBRARY" status
+python -m research.knowledge_library --root "$YELSKY_LIBRARY" doctor
 ```
 
 Expected first-run behavior: private owner-only directories are created; the queue is created or preserved; status reports a usable FTS5 index. A new empty library reporting zero current and eligible documents is normal. It does not prove any source has been acquired or approved.
