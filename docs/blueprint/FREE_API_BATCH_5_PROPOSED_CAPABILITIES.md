@@ -1,4 +1,4 @@
-# Batch 5 capability and missing-feature proposals — pending owner approval
+# Batch 5 capability and missing-feature proposals — historical record (approved)
 
 67 candidates: 16 provisional new permanent features, 51 extensions. All 504 baseline requirements preserved; no permanent IDs assigned. Candidate sources do not imply access or license. Prior OpenFIGI 22 and FINRA 33 approvals retained, not recounted; all digital asset-specific acquisition deferred to Batch 6. Zero paid access; USDA last.
 
@@ -78,3 +78,7 @@
 - B5-065 — **Market-data rights inheritance and deletion workflow** (Extension); related: YEL-CORE-009, YEL-CORE-019. Candidate sources: Tiingo, Massive, Financial Modeling Prep, Twelve Data, Finnhub, FINRA. Track persistence, purpose, retention/expiry, derived/export/AI rights and deletion obligations; no cache or raw storage for prohibited plans.
 - B5-066 — **Free-only provider selection and synthetic test fixtures** (Extension); related: YEL-CORE-019, YEL-CORE-017, YEL-BRAIN-021. Candidate sources: OpenFIGI, CFTC, SEC EDGAR, Treasury, GLEIF. Prefer exact equivalent authorized source; reject paid endpoint, trials, upgrade, order routes and unlicensed fallback; synthetic test restricted schemas.
 - B5-067 — **Legacy connector and endpoint deprecation migration** (Extension); related: YEL-CORE-011, YEL-CORE-012. Candidate sources: Financial Modeling Prep, Massive, OpenFIGI. Pin stable documented versions, identify legacy endpoints, gate entitlement before switching; no paid replacement or loss of existing functions.
+
+## Owner disposition — 2026-11-27 ET
+Owner approved 67 Batch 5 capabilities and 16 alternative-source entries on 2026-11-27 ET. Sixteen new permanent feature IDs and 51 extensions; 520 feature and matching coverage rows. Two distinct SEC disclosure dataset families added (Form N-MFP and Form N-CEN); 14 alternative entries consolidated with existing providers (FRED/ALFRED group maps to two); 219 source/access records and 55 unchanged credential/contact identifiers. Both bounded OpenFIGI and CFTC samples passed in run 46094182971; prior FINRA verification retained. Five new keys owner-reported configured, not read or tested; seven commercial-market vendors rights-gated. No paid access, brokerage operations, bulk downloads or production activation. Exact SEC dataset URLs, rights, entitlement and runtime enforcement remain pending; digital assets Batch 6, USDA last.
+See [approved specifications](FREE_API_BATCH_5_APPROVED_CAPABILITIES.md), [permanent ID map](FREE_API_BATCH_5_APPROVED_PROPOSAL_MAP.csv), [source reconciliation](FREE_API_BATCH_5_APPROVED_SOURCE_MAP.csv).
