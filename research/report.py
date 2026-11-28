@@ -261,6 +261,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     template = template.replace("/*MODEL_SUITE_CODE*/", (Path(__file__).parent / "model_suite.js").read_text(encoding="utf-8"))
     template = template.replace("/*FUNNEL_CODE*/", (Path(__file__).parent / "funnel.js").read_text(encoding="utf-8"))
     template = template.replace("/*IDENTITY_REVIEW_CODE*/", (Path(__file__).parent / "identity_review.js").read_text(encoding="utf-8"))
+    template = template.replace("/*RELATIONSHIP_REVIEW_CODE*/", (Path(__file__).parent / "relationship_review.js").read_text(encoding="utf-8"))
     template = template.replace("/*PRIVATE_SYNC_CODE*/", (Path(__file__).parent / "private_sync.js").read_text(encoding="utf-8"))
     template = template.replace("/*FMP_RESEARCH_CODE*/", (Path(__file__).parent / "fmp_research.js").read_text(encoding="utf-8"))
     template = template.replace("/*MARKET_VIEWS_CODE*/", (Path(__file__).parent / "market_views.js").read_text(encoding="utf-8"))

@@ -100,6 +100,10 @@ def parser() -> argparse.ArgumentParser:
                               help="Private JSON snapshot output path")
     gleif_review = sub.add_parser("gleif-import-review", help="Import analyst-confirmed LEI links exported from the dashboard")
     gleif_review.add_argument("ledger", type=Path, help="JSON review ledger exported by the dashboard")
+    relationship_review = sub.add_parser("relationship-import-review", help="Import analyst-confirmed disclosed relationships into the private graph")
+    relationship_review.add_argument("ledger", type=Path, help="JSON review ledger exported by the Exposure graph workspace")
+    relationship_export = sub.add_parser("relationship-export", help="Export the private disclosed relationship graph for browser review")
+    relationship_export.add_argument("--out", type=Path, required=True)
     return p
 
 
@@ -155,6 +159,13 @@ def main(argv: list[str] | None = None) -> int:
                 from .gleif_pilot import import_review_ledger
                 ledger = json.loads(args.ledger.read_text(encoding="utf-8"))
                 result = import_review_ledger(db, ledger)
+            elif args.command == "relationship-import-review":
+                from .disclosed_relationships import import_review_ledger
+                ledger = json.loads(args.ledger.read_text(encoding="utf-8"))
+                result = import_review_ledger(db, ledger)
+            elif args.command == "relationship-export":
+                from .disclosed_relationships import export_ledger
+                result = export_ledger(db, args.out)
             elif args.command == "status":
                 result = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                           for table in ("issuers", "securities", "security_observations", "filings",

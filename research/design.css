@@ -3366,3 +3366,19 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 .identity-attest input { margin-top: .3em; }
 @media (max-width: 700px) { #identity-evidence { grid-template-columns: 1fr; } }
 
+.exposure-controls { margin: 18px 0; }
+.exposure-controls select { max-width: 100%; }
+#exposure-evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
+.exposure-card { min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.exposure-card h3 { margin-top: 0; }
+.exposure-card p { overflow-wrap: anywhere; }
+#exposure-decision { display: grid; gap: 12px; }
+#exposure-decision[hidden], #exposure-graph[hidden] { display: none; }
+#exposure-decision > label { display: grid; gap: 6px; }
+#exposure-decision textarea, #exposure-decision input:not([type=checkbox]) { width: 100%; }
+.exposure-edges { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 12px; }
+.exposure-edge { padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.exposure-edge .edge-arrow { color: var(--accent); font-weight: 700; margin: 0 .35rem; }
+.exposure-edge a { overflow-wrap: anywhere; }
+@media (max-width: 700px) { #exposure-evidence { grid-template-columns: 1fr; } }
+

@@ -8,8 +8,10 @@ Audited main `4d1714136057b7e013fd9763e43db571a2e3d0a0` against
 YELSKY is an existing US equity research workbench being expanded into the global
 blueprint. PR D now has the registry validator, bounded transport, private status
 integration, a reviewed keyless indicator pilot, and the shared provider endpoint
-registry. This increment adds a GLEIF legal-entity identity candidate adapter
-and analyst review flow. One bounded live API response passed schema validation
+registry. This increment adds a GLEIF legal-entity identity candidate adapter,
+analyst review flow, and a separate private disclosed-relationship graph with
+effective dates, evidence provenance, browser review/export, and SQLite import.
+No relationship is linked automatically. One bounded live API response passed schema validation
 on 28 November; the endpoint is enabled under its reviewed ten-request/day cap.
 PR A preservation fixtures, PR B optional terminal shell and PR C additive
 identity pilot exist on main. Their existence does not complete the wider phases.
@@ -17,8 +19,8 @@ identity pilot exist on main. Their existence does not complete the wider phases
 | Blueprint phase | Evidence and remaining scope |
 | --- | --- |
 | 0: audit and source governance | Blueprint and approvals recorded; 528 feature/coverage rows and 224 source/access rows reconcile. Endpoint rights and release verification remain incomplete. |
-| 1: identity, ingestion and provenance | SEC ingestion and additive issuer/listing identity pilot implemented; global instrument resolution, historical validity and cross-listings remain incomplete. |
-| 2: analytics, screening and graph foundation | Screens, valuation and additive relationship graph foundation exist; supplier edges remain pending verified issuer identity. |
+| 1: identity, ingestion and provenance | SEC ingestion, additive issuer/listing identity pilot, GLEIF candidate search and analyst-reviewed issuer identity flow implemented; global instrument resolution, historical validity and cross-listings remain incomplete. |
+| 2: analytics, screening and graph foundation | Screens, valuation, legacy issuer graph and a separate reviewed legal-party graph implemented. A filing-backed Lucid/Panasonic candidate example is available; it is not confirmed or imported until analyst review. Broad counterparty coverage and graph analytics remain incomplete. |
 | 3: global macro and international sources | FRED integration and a bounded NY Fed GSCPI vintage pilot exist; other audited credentials are not production connectors. |
 | 4: exposure/equity graphs and terminal | Optional Terminal 2.0 shell exists; linked exposure/equity graph engines remain pending. |
 | 5: Brain orchestration | Existing retrieval, deterministic research and optional hosted AI routes; Qwen/Llama, FAISS and MLflow remain candidates, not installed runtime capabilities. |
@@ -85,13 +87,15 @@ request was made for the schema check; no credentials, paid access, or deploymen
 
 ## Next implementation increments
 
-1. Run the end-to-end analyst review flow with a private search snapshot and a
-   disposable issuer database; verify a human confirmation is audited and that
-   no candidate is auto-linked.
-2. Review the next keyless source only after GLEIF's endpoint test, then add it
-   through the same policy, cache, freshness, and status contract.
-3. Resume the supplier/customer graph pilot when canonical counterparty issuer
-   identities are supported by filing evidence.
+1. Run the end-to-end analyst relationship review in a browser and import the
+   confirmed Lucid/Panasonic ledger into a disposable private database. Verify
+   that candidate edges stay out until human confirmation and that rejection,
+   re-import, and effective-date cutoffs behave as designed.
+2. Extend this graph to document-backed customer relationships only when the
+   named counterparty and direction are explicit in filing evidence. Keep legal
+   parties separate until a reviewed identity mapping is available.
+3. Continue global instrument resolution and point-in-time listing history,
+   which remain prerequisites for reliable international coverage and backtests.
 
 Budget limitations: limits apply per stable policy ID per UTC day in one local
 SQLite database. They do not meter other machines, manual account use, monthly

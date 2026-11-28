@@ -66,6 +66,7 @@ const viewNames = {
   methodology: "Methodology",
   data: "Data & coverage",
   identity: "Entity identity review",
+  exposure: "Exposure graph",
   storage: "Private research storage",
 };
 function normalizeView(hash) {

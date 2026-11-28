@@ -68,6 +68,8 @@ html=html.replace('const report='+old,'const report='+json.dumps(data).replace('
 (root/'index.html').write_text(html)
 gleif_file=root/'gleif-candidates.json'
 gleif_file.write_text(json.dumps({'source':'GLEIF','query':'Aster Technologies','retrieved_at':'2026-11-28T12:00:00+00:00','candidates':[{'candidate_id':'a'*64,'lei':'5493001KJTIIGC8Y1R12','legal_name':'Aster Technologies, Inc.','jurisdiction':'US-DE','entity_status':'ACTIVE','registration_status':'ISSUED','query':'Aster Technologies','retrieved_at':'2026-11-28T12:00:00+00:00'}]}))
+relationship_file=root/'relationship-candidates.json'
+relationship_file.write_text(json.dumps({'format':'yelsky-disclosed-relationships-v1','candidates':[{'candidate_id':'synthetic-supply-link','source':{'kind':'issuer','cik':data['rows'][0]['cik'],'name':data['rows'][0]['name']},'target':{'kind':'legal_entity','legal_name':'Synthetic Components LLC','jurisdiction':'US-DE'},'kind':'supplies','evidence_url':'https://example.org/synthetic-agreement','evidence_label':'Synthetic agreement fixture','observed_at':'2026-11-28T12:00:00Z','reviewer':'','note':''}]}))
 with local_server(root) as base_url, sync_playwright() as p:
  executable=shutil.which('chromium') or shutil.which('google-chrome')
  options={'headless':True,'args':['--no-sandbox']}
@@ -98,6 +100,21 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_role('button',name='Confirm identity link',exact=True).click()
  assert 'export the ledger' in page.locator('#identity-status').inner_text().lower()
  assert page.locator('#identity-export').is_enabled()
+ click_route(page,'exposure')
+ page.locator('#exposure-import').set_input_files(str(relationship_file))
+ assert 'None were added' in page.locator('#exposure-status').inner_text()
+ assert page.locator('#exposure-confirm').is_disabled()
+ page.locator('#exposure-reviewer').fill('Synthetic reviewer')
+ page.locator('#exposure-note').fill('The synthetic agreement fixture names both parties and states the supply relationship.')
+ page.locator('#exposure-attest').check()
+ assert page.locator('#exposure-confirm').is_enabled()
+ page.locator('#exposure-confirm').click()
+ assert 'confirmed locally' in page.locator('#exposure-status').inner_text()
+ assert page.locator('#exposure-edges .exposure-edge').count()==1
+ assert page.locator('#exposure-edges a').inner_text()=='Synthetic agreement fixture'
+ with page.expect_download() as relationship_download:page.locator('#exposure-export').click()
+ exported_relationship=json.loads(relationship_download.value.path().read_text())
+ assert len(exported_relationship['decisions'])==1 and exported_relationship['decisions'][0]['decision']=='confirmed'
  click_route(page,'desk')
  page.set_viewport_size({'width':1512,'height':520})
  sidebar=page.locator('.sidebar')
@@ -147,6 +164,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_label('Daily USD CSV',exact=True).set_input_files({'name':'closes.csv','mimeType':'text/csv','buffer':b'date,value\n2026-11-12,40\n2026-11-13,41'})
  page.get_by_label('I have permission to display these prices').check()
  page.get_by_role('button',name='Save price history',exact=True).click()
+ page.get_by_text('Price history saved in this browser.',exact=True).wait_for()
  chart=page.locator('#drawer-content .company-price-plot')
  chart.get_by_role('img').wait_for()
  assert 'Split-adjusted close' in chart.inner_text()

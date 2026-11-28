@@ -32,6 +32,7 @@
     <a href="#guide" data-route="guide">AI & user guide</a>
     <a href="#data" data-route="data"><span class="nav-icon" aria-hidden="true">◉</span>Data & coverage</a>
     <a href="#identity" data-route="identity">Entity identity review</a>
+    <a href="#exposure" data-route="exposure">Exposure graph</a>
     <a href="#storage" data-route="storage"><span class="nav-icon" aria-hidden="true">▣</span>Private storage</a>
   </nav></details>
   <div class="side-bottom"><span class="source-label"><i class="dot"></i> SEC FILING SNAPSHOT</span><strong id="side-date">Loading…</strong><small id="side-hash">Verifying source data</small><a href="#data">Inspect data coverage <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a></div>
@@ -146,6 +147,19 @@
     <p class="val-note">This dashboard is a static research report. Confirmations are saved in this browser until exported; apply the exported ledger to the private SQLite issuer master with <code>erl --db data/research.sqlite3 gleif-import-review review-ledger.json</code>. No public profile or issuer record changes when you click Confirm here.</p>
   </section>
 </section>
+<section class="workspace-view" id="view-exposure" data-workspace="exposure" hidden>
+  <div class="page-heading"><div class="eyebrow">EXPOSURE / DISCLOSED RELATIONSHIPS</div><h1>Follow the cited relationships.</h1><p>Review source-backed supplier, customer, subsidiary, and competitor links. Each edge keeps its direction, evidence date, and source.</p></div>
+  <section class="health-section exposure-workspace">
+    <div class="panel-toolbar"><div><h2>Private evidence ledger</h2><p class="val-note">Import a candidate relationship file. It stays in this browser until you export or clear it. <a href="../docs/blueprint/examples/lucid-relationship-candidates.json" download>Download the filing-backed Lucid example</a>; it is a review queue, not a confirmed graph.</p></div><label class="btn secondary identity-import-label">Import relationship JSON<input id="exposure-import" type="file" accept=".json,application/json"></label></div>
+    <p id="exposure-status" role="status">Import a candidate file to begin.</p>
+    <div class="scan-grid exposure-controls"><label>Focal issuer<select id="exposure-focal" disabled><option value="">Import relationship candidates first</option></select></label><label>Relationship candidate<select id="exposure-candidate" disabled><option value="">Select a cited edge</option></select></label></div>
+    <div id="exposure-evidence"></div>
+    <section id="exposure-decision" hidden><h2>Analyst decision</h2><label>Reviewer name<input id="exposure-reviewer" maxlength="120" autocomplete="name"></label><label>Why this filing supports or rejects this exact relationship<textarea id="exposure-note" rows="4" maxlength="2000" placeholder="Record what the filing identifies, the direction of the relationship, and any limits."></textarea></label><label class="identity-attest"><input id="exposure-attest" type="checkbox"> I opened the cited source and verified the named parties and relationship direction.</label><div class="terminal-actions"><button type="button" class="btn primary" id="exposure-confirm" disabled>Confirm relationship</button><button type="button" class="btn secondary" id="exposure-reject" disabled>Reject relationship</button></div></section>
+    <section id="exposure-graph" hidden><h2>Directed relationship view</h2><p class="val-note">Arrows show the relationship as disclosed. An absent edge means unknown coverage, not that no relationship exists.</p><div id="exposure-edges" class="exposure-edges"></div></section>
+    <div class="terminal-actions"><button type="button" class="btn secondary" id="exposure-export" disabled>Export confirmed review ledger</button><button type="button" class="btn secondary" id="exposure-clear">Clear imported relationships</button></div>
+    <p class="val-note">The static dashboard saves analyst decisions in this browser only. Import the exported file into the private SQLite database with <code>erl --db data/research.sqlite3 relationship-import-review relationships.json</code>. Export the private database graph for another browser with <code>erl --db data/research.sqlite3 relationship-export --out data/raw/identity/relationships.json</code>. No background provider calls or automatic edges.</p>
+  </section>
+</section>
 <section class="workspace-view" id="view-models" data-workspace="models" hidden><div class="page-heading"><div class="eyebrow">MODELING WORKSPACE</div><h1>Financial models</h1><p>From reported facts to transparent assumptions. Build, compare, and inspect your scenarios.</p></div><section id="valuation-studio" class="valuation-studio" aria-label="Financial model workspace"></section></section>
 <section class="workspace-view" id="view-methodology" data-workspace="methodology" hidden><div class="page-heading"><div class="eyebrow">PROCESS & PARAMETERS</div><h1>Methods you can inspect.</h1><p>Know what goes into each score. Adjust the assumptions, keep the source evidence.</p></div><section class="method" id="methodology"><h2>How the research works</h2><p id="method-summary"></p><div class="method-grid"><article><span>01</span><h3>Discover</h3><p>Exchange directories matched to SEC identifiers create a provisional universe of common-share candidates.</p></article><article><span>02</span><h3>Normalize</h3><p>Annual observations are compared by fiscal period and filing availability. Unavailable data stays missing.</p></article><article><span>03</span><h3>Compare</h3><p>Peer percentiles rank eligible companies. Specialized businesses use separate valuation models.</p></article></div></section><section id="workbench" class="workbench" aria-label="Customize screening"></section><div class="note"><strong>Research starts here, not ends here.</strong><p>Verify the original filings and accounting comparability. The current listing snapshot is not a historical security master.</p></div></section>
 <section class="workspace-view" id="view-data" data-workspace="data" hidden><div class="page-heading"><div class="eyebrow">DATA INTEGRITY</div><h1>Coverage, without the guesswork.</h1><p>See what is available, what is missing, and where the evidence comes from.</p></div><div id="data-health"></div>  <section class="summary" aria-label="Research coverage">
@@ -250,6 +264,7 @@ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))clo
 /*DESK_CODE*/
 /*FUNNEL_CODE*/
 /*IDENTITY_REVIEW_CODE*/
+/*RELATIONSHIP_REVIEW_CODE*/
 /*PRIVATE_SYNC_CODE*/
 /*MARKET_VIEWS_CODE*/
 /*TERMINAL_MATH_CODE*/
