@@ -95,6 +95,8 @@ Export a bounded JSON snapshot from the owner-only library for the existing brow
 python -m research.knowledge_library --root "$YELSKY_LIBRARY" export-brain --output "$YELSKY_LIBRARY/exports/brain-index-2026-11-28.json" --feature YEL-DEALS-005
 ```
 
+Choose a new output filename for each export; existing export files are never overwritten.
+
 In the Research terminal, use **Import private index** and select that file. The browser accepts the existing Brain index format, stores the snapshot only in local browser storage, and removes KAE sources after their review date when the saved index is restored. Re-export and re-import after renewing reviews or adding/revoking documents. Keep the export inside the private library's `exports` directory; it is not encrypted by this tool, so use encrypted device storage and remove exports when no longer needed. Brain's existing AI draft actions may send selected passages to the configured provider only after the user clicks them. No network acquisition, automatic AI call, shared/cloud database, or deployment is enabled by this bridge.
 
 Exports fail closed above 1,000 documents, 15,000 passages or the browser's 20 MB file limit. Use a feature filter to make a smaller reviewable snapshot. This does not replace the user's on-device corpus and permission review; no real corpus was used in tests.
