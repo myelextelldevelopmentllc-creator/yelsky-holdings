@@ -58,7 +58,7 @@ python -m research.openfigi_pilot resolve \
 The review ledger format is `yelsky-openfigi-review-v1`, with the imported
 `snapshot_id`, a timezone-aware `reviewed_at`, and one decision per candidate:
 `candidate_id`, `decision` (`confirmed` or `rejected`), `reviewer`, HTTPS
-`evidence_url`, and a review note of at least 20 characters. A confirmed result
+`evidence_url`, `attested: true`, and a review note of at least 20 characters. A confirmed result
 records only the submitted identifier, returned FIGI, evidence URL and hash,
 review timestamp, and reviewer note.
 

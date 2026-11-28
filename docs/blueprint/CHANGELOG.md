@@ -1,5 +1,11 @@
 # Changelog
 
+## Enforced OpenFIGI review attestation — 2026-11-28 ET
+- Require an explicit attestation in review ledgers as well as reviewer, note and HTTPS evidence URL; retain the evidence link in SQLite and lookup results.
+- Add a Playwright smoke test for candidate/listing imports, safe text rendering, gated decisions and ledger export, and run it in interface CI.
+- Offline only: no OpenFIGI requests or paid access.
+
+
 ## OpenFIGI browser review workspace — 2026-11-28 ET
 - Added a linked static review page for candidate snapshots and optional point-in-time YELSKY listing snapshots. It shows exact ticker-string matches as context only and does not equate OpenFIGI exchange codes to YELSKY exchange names.
 - Added explicit confirm/reject decisions with reviewer, note, HTTPS evidence URL and attestation; decisions remain in memory until ledger export.

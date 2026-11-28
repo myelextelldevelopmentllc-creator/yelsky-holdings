@@ -84,16 +84,16 @@ unconfirmed Solésence/BASF filing candidate are included as blueprint records.
   composite FIGI and share-class FIGI values plus private request provenance.
 - The browser review workspace compares exact ticker strings with a separately imported
   listing snapshot but does not equate venue labels. Every decision requires an HTTPS
-  evidence link, reviewer, note and attestation; drafts stay in memory until export.
-  Only confirmed identifier-to-FIGI associations resolve; no issuer, security, ADR or
-  FIGI hierarchy links are created.
+  evidence link, reviewer, note and attestation; the import CLI enforces the attestation.
+  Drafts stay in memory until export. Only confirmed identifier-to-FIGI associations
+  resolve; no issuer, security, ADR or FIGI hierarchy links are created.
 - The live API path remains absent. Existing authenticated sample evidence does not
   establish production rights, coverage, account-wide quota enforcement or historical
   effective dates. No paid calls or automated provider access were added.
 
 ## Validation
 
-The OpenFIGI pilot's six focused offline tests passed locally. No OpenFIGI API calls were made; this increment's full PR CI is the merge gate.
+The OpenFIGI pilot's six focused offline tests pass locally; CI now includes a Playwright review-workspace smoke test. Local browser run could not start because Chromium is unavailable in this workspace. No OpenFIGI API calls were made.
 
 The prior local suite passed 149 Python tests. This OpenFIGI pilot's five focused tests passed locally. This increment adds tests for
 candidate IDs and audited review-ledger import. Registry check: 528 features,

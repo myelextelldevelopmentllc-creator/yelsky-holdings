@@ -327,6 +327,8 @@ def apply_review_ledger(db: sqlite3.Connection, ledger: dict) -> dict:
             reviewer = _safe_text(item.get("reviewer"), "reviewer", max_length=128)
             note = _safe_text(item.get("note"), "note", max_length=2000)
             evidence_url = _evidence_url(item.get("evidence_url"))
+            if item.get("attested") is not True:
+                raise ValueError("review_attestation_required")
             if len(note) < 20 or decision not in ("confirmed", "rejected"):
                 raise ValueError("review_metadata_required")
             candidate = db.execute(
