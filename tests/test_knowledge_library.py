@@ -88,7 +88,7 @@ class KnowledgeLibraryTests(unittest.TestCase):
 
     def test_brain_export_preserves_provenance_and_review_gates(self):
         self.init()
-        self.put("## Page 2\\nWeighted average cost of capital.")
+        self.put("## Page 2\nWeighted average cost of capital.")
         output=self.root/"exports"/"snapshot.json"
         result=export_brain_index(self.root,output,today=self.day)
         index=json.loads(output.read_text())
