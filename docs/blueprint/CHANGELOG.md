@@ -1,5 +1,10 @@
 # Changelog
 
+## Global LEI identity candidate adapter — 2026-11-28 ET
+- Added GLEIF API terms and endpoint metadata to the shared provider policy registry. Its name-search policy is free/CC0-reviewed, capped at 10 requests/day and 10 results, but stays disabled until the live response schema is validated.
+- Added an allowlisted query builder, bounded JSON parser, private candidate cache, and a human-confirmed LEI-to-issuer link with audit note. Search results never create issuer identifiers automatically.
+- Connected GLEIF policy status to Data & Coverage and added offline tests. Local suite passes 149 Python tests; registry includes two policies and retains 528 feature IDs.
+
 ## Shared provider endpoint registry — 2026-11-28 ET
 - Added `PROVIDER_ENDPOINT_REGISTRY.csv` for exact endpoint, source/access binding, rights decision, review expiry, request/response budgets, cache freshness, visibility, revision policy, and public status fields.
 - Bound GSCPI runtime access to its approved policy row; the daily request reservation, byte cap and timeout now load from the registry.

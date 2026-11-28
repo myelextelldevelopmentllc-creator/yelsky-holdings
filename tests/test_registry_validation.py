@@ -46,7 +46,8 @@ class RegistryTests(unittest.TestCase):
         for change, expected in [('source', 'source/access registration missing'),
                                  ('url', 'unsafe endpoint URL'),
                                  ('review', 'enabled policy lacks approved free rights evidence'),
-                                 ('limits', 'invalid expiry or request limits')]:
+                                 ('limits', 'invalid expiry or request limits'),
+                                 ('query', 'invalid query parameter allowlist')]:
             with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 for name in TABLES:
@@ -58,7 +59,8 @@ class RegistryTests(unittest.TestCase):
                 if change == 'source': rows[0]['Source'] = 'Unknown Provider'
                 elif change == 'url': rows[0]['Endpoint URL'] = 'https://user:secret@example.com/data?token=x'
                 elif change == 'review': rows[0]['Review status'] = 'pending'
-                else: rows[0]['Daily requests'] = '1000'
+                elif change == 'limits': rows[0]['Daily requests'] = '1000'
+                else: rows[0]['Allowed query parameters'] = 'filter[bad] &token'
                 with path.open('w', encoding='utf-8', newline='') as stream:
                     writer = csv.DictWriter(stream, fieldnames=fields)
                     writer.writeheader(); writer.writerows(rows)
