@@ -230,3 +230,15 @@ See [approved specifications](../FREE_API_BATCH_5_APPROVED_CAPABILITIES.md) and 
 
 ## Batch 6/7 and PDF reconciliation (owner approved; proposed merge)
 Restore explicit source mappings for GSCPI, Kiel, OECD CLI, Dallas WEI, Chicago NFCI, GPR, EPU/WUI, FAO and World Bank baskets, VIX and PortWatch. USDA aggregate trade, farm economics, inventories and reference prices; distinguish survey vs forecast, vintages and units.
+
+
+## Final Batch 6/7 owner-approved reconciliation
+- YEL-MACRO-072 (B6-014): Federal spending accounts and agency allocation dashboard — Distinguish budget authority, obligations and outlays; reconcile fiscal years, accounts and agency definitions. Sources: USAspending; Treasury.
+- YEL-MACRO-023 (B6-024): Sanctions-list deltas and entity matching — Track list authority, date, aliases and identifiers with human review; no name-only sanctions decision. Sources: OFAC; GLEIF.
+- YEL-MACRO-033 (B7-003): Agricultural commodity reference prices — Label geography, grade, currency, units and release dates; reference vs traded prices distinct. Sources: USDA NASS bulk; World Bank Pink Sheet; FAO Food Price Index.
+- YEL-MACRO-073 (B7-004): Global agricultural supply and demand balance sheets — Compute stocks-to-use from consistent PSD definitions, marketing year and forecast vintage; distinguish revised vs original and missing cells. Sources: USDA FAS Open Data.
+- YEL-MACRO-074 (B7-005): Weekly agricultural export sales and shipment divergence — Compare reported sales, outstanding commitments and shipments on matched commodity, destination and marketing year; no inferred cargo. Sources: USDA FAS Open Data.
+- YEL-MACRO-012 (B7-006): Agricultural trade and import dependency — Align GATS commodity codes, partner geography, value/volume and mirror data; avoid inconsistent denominators. Sources: USDA FAS Open Data; UN Comtrade.
+- YEL-MACRO-043 (B7-006): Agricultural trade and import dependency — Align GATS commodity codes, partner geography, value/volume and mirror data; avoid inconsistent denominators. Sources: USDA FAS Open Data; UN Comtrade.
+- YEL-MACRO-070 (B7-007): Farm income, costs, leverage and land values — Use aggregate survey weights, farm type, region, year and uncertainty; distinguish land value from business balance sheet. Sources: USDA ERS ARMS; USDA NASS bulk.
+- YEL-MACRO-035 (B7-009): Agricultural release calendar and revision tracking — Record release timestamp, vintage, revisions, source and suppression flags; no imputation as actual. Sources: USDA NASS bulk; USDA FAS Open Data; USDA ERS ARMS.

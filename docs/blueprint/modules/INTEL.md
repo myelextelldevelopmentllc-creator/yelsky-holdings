@@ -190,3 +190,21 @@ See [approved specifications](../FREE_API_BATCH_5_APPROVED_CAPABILITIES.md) and 
 
 ## Batch 6/7 and PDF reconciliation (owner approved; proposed merge)
 Explicit SAM.gov separate public key, USAspending reference metadata, ClinicalTrials bounded study, FEMA declaration, FDA sample, FEC 422, EPA documentation-only, OSHA and OFAC keyless catalog candidates. USDA NASS bulk, FAS ESR/GATS/PSD and ERS ARMS separate alternatives; no farm-level personal data or investment/clinical claims from raw events.
+
+
+## Final Batch 6/7 owner-approved reconciliation
+- YEL-INTEL-016 (B6-010): Government award/recipient and modification timeline — Join official award IDs and recipient identifiers; distinguish obligations, outlays, ceiling and reported revenue; preserve amendments. Sources: USAspending; SAM.gov; SEC EDGAR; GLEIF.
+- YEL-INTEL-049 (B6-011): Public procurement opportunity and amendment monitor — Track public notices, NAICS, agency, deadlines, status and amendments; no bidding, private entity data or write endpoints. Sources: SAM.gov.
+- YEL-INTEL-042 (B6-013): Federal grant and research funding across agencies — Aggregate awards and amendments by agency, recipient, program and period; separate grants/contracts. Sources: USAspending.
+- YEL-INTEL-018 (B6-015): Committee-level political finance and filing revisions — Aggregate committee filings, cycle, amendments and independent expenditures; no individual donor targeting or solicitation. Sources: FEC.
+- YEL-INTEL-022 (B6-016): FDA recall classification and company links — Map event/product/firm identifiers, recall class, dates and coverage; no unsupported attribution. Sources: FDA; SEC EDGAR.
+- YEL-INTEL-024 (B6-017): Drug approval, labels and trial evidence — Link official application, product and trial identifiers where documented; no assumption that a trial implies approval. Sources: FDA; ClinicalTrials.
+- YEL-INTEL-023 (B6-018): Clinical trial sponsor pipeline and milestones — Track public phase, recruitment status, sponsor, endpoints and reported outcomes; no personal data or medical advice. Sources: ClinicalTrials.
+- YEL-INTEL-050 (B6-019): Aggregate drug and device adverse-event signal explorer — Separate duplicate/revised reports and event types; counts not incidence or causality; no patient identifiers. Sources: FDA.
+- YEL-INTEL-020 (B6-020): Facility compliance and enforcement history — Match public facility/company identifiers and program dates; inspections, violations and enforcement distinct; no liability conclusion. Sources: EPA; SEC EDGAR.
+- YEL-INTEL-021 (B6-021): Inspection and citation industry trends — Use inspection/citation dates, industry codes and appropriate denominators; no personal injury details. Sources: OSHA; BLS.
+- YEL-INTEL-029 (B6-022): Disaster declaration and assistance timeline — Use aggregate geography, program, date and assistance type; no survivor data or inference of damages. Sources: FEMA; USAspending.
+- YEL-INTEL-027 (B7-001): Crop acreage, yield and satellite validation — Compare official observed yields and dated satellite proxies with held-out regions and uncertainty; preserve units and suppressed values. Sources: USDA NASS bulk; USDA FAS Open Data; USDA ERS ARMS; NASA MODIS vegetation indices.
+- YEL-INTEL-035 (B7-001): Crop acreage, yield and satellite validation — Compare official observed yields and dated satellite proxies with held-out regions and uncertainty; preserve units and suppressed values. Sources: USDA NASS bulk; USDA FAS Open Data; USDA ERS ARMS; NASA MODIS vegetation indices.
+- YEL-INTEL-027 (B7-002): Livestock, dairy and inventories — Separate stocks, flows, counts and units, geography and reporting lag. Sources: USDA NASS bulk; USDA FAS Open Data; USDA ERS ARMS.
+- YEL-INTEL-027 (B7-007): Farm income, costs, leverage and land values — Use aggregate survey weights, farm type, region, year and uncertainty; distinguish land value from business balance sheet. Sources: USDA ERS ARMS; USDA NASS bulk.
