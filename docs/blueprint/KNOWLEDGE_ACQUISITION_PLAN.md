@@ -1,0 +1,43 @@
+# Knowledge Acquisition Engine — first private pilot
+
+## Scope and preservation
+
+Additive implementation for existing Brain, Core and analytical research requirements. Main checkpoint 19ab6a85095dd8ec45a5b6bb302438e622be2802; PR #75 remains independent. No permanent feature IDs added or promoted. Existing brain.py, build_private_brain.py, browser JSON import, SEC refresh, data registries and UI are unchanged. The fixed legacy builder is not replaced; this is a parallel incremental intake path.
+
+## Local intake
+
+Run from the repository, with paths outside the checkout:
+
+```sh
+python -m research.knowledge_candidates --registry docs/blueprint/FEATURE_REGISTRY.csv --coverage docs/blueprint/FEATURE_SOURCE_COVERAGE.csv --out /private/kae/feature-queue.jsonl
+python -m research.knowledge_candidates --registry docs/blueprint/FEATURE_REGISTRY.csv --notion-csv /private/kae/notion-research.csv --out /private/kae/notion-candidates.jsonl
+python -m research.knowledge_acquisition ingest --manifest /private/kae/reviewed.jsonl --root /private/kae/extracts --db /private/kae/index.sqlite --registry docs/blueprint/FEATURE_REGISTRY.csv
+python -m research.knowledge_acquisition search --db /private/kae/index.sqlite --query "cost of capital" --feature YEL-DEALS-005
+```
+
+The Notion bridge reads an offline Research Library CSV with Name, Reference, Rights, Status and Features columns (linked feature titles must include their IDs). It produces candidates, never approval. This has not been exercised with a real Notion export; live API authorization, pagination, endpoint policy and revision sync remain separate gated work.
+
+Each reviewed manifest line must contain exactly: document_id, path (relative .txt/.md path under private root), title, source_url (credential-free HTTPS reference), feature_ids (nonempty approved registry IDs), sha256 (of extracted bytes), reviewer, reviewed_on, review_until (ISO dates), rights_evidence, local_processing (true only after actual review), origin (local or notion-export), source_revision. Preserve original files and their hashes independently. The metadata is a human assertion, not cryptographic proof of a license or reviewer identity. Do not ingest restricted text, credentials, or sensitive personal information. Use a private filesystem directory with owner-only permissions and encrypted backups; never commit corpus, manifest or index.
+
+Atomic bounded batches: <=1000 entries, <=5 MB per document, <=50 MB aggregate text, <=10 MB manifest. Repeated current versions are idempotent; identical bytes share passage storage; document provenance remains distinct. New versions are additive and old versions retained, not returned by search. Expired reviews are excluded from retrieval. Local literal search returns source URL, feature IDs, version, passage ID and optional page marker. No AI execution or network calls. This is a bounded pilot, not a high-throughput vector search benchmark. No automatic revocation/purge workflow yet; discontinue access to the database if rights are withdrawn and reconcile retained versions before reuse.
+
+## Acquisition priorities
+
+First wave: the existing 89 Quant/Risk/Deals acquisition tasks in Notion. Examples of metadata-only candidate references (access does not establish processing rights):
+
+- YEL-QUANT-016: Piotroski, Value Investing (2000), https://www.ivey.uwo.ca/media/3775523/value_investing_the_use_of_historical_financial_statement_information.pdf
+- YEL-RISK-004: Rockafellar and Uryasev, Optimization of Conditional Value-at-Risk (2000), https://sites.math.washington.edu/~rtr/papers/rtr179-CVaR1.pdf
+- YEL-DEALS-005: Damodaran, Cost of Equity and Capital (US), https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/wacc.html
+
+No paper content is bundled. The feature queue covers all current permanent IDs, but its candidate source list is not exact endpoint or rights verification.
+
+## Release gates and next increments
+
+1. Run Python suite and registry validator; preserve all legacy functionality.
+2. Audit the actual private corpus (not supplied to this PR); reconcile manifest and original/extracted hashes, source rights and duplicate revisions. Implement bounded PDF/table extractors, explicit revocation and retention controls before routine use.
+3. Review actual Notion export; implement read-only Notion API policy, credential isolation, explicit free entitlement and pagination/quotas; test with fixtures and a separately approved small real sample.
+4. Add provider-controlled research discovery (OpenAlex/Crossref and eligible open copies) only after endpoint rights and quota checks; no paid fallback.
+5. Add full-text/semantic indexing with measured throughput, private isolation, cited deterministic Brain retrieval and prompt-injection tests. Benchmark before changing the legacy default.
+6. For each analytical feature: original source and exact equation, variable/tag mapping, as-of conventions, independent fixture, code and CI. Keep status evidence-based. No public export, autonomous trading or deployment.
+
+Rollback: stop using the new CLI and retain the existing Brain builder. New database is separate; no migration of existing research or UI state. Keep all 528 feature requirements and 224 sources. No new paid services.
