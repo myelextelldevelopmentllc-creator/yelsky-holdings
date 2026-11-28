@@ -150,10 +150,9 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
         def issuer_entity(cik):
             row = db.execute("SELECT entity_id FROM entity_issuer_links WHERE cik=?", (cik,)).fetchone()
             return row[0] if row else None
-        counterparty_ids = {
-            "Hon Hai Precision Industry Co., Ltd. (Foxconn)": issuer_entity("0001033767"),
-            "Inventec Appliance Corporation (IAC)": issuer_entity("0001107461"),
-        }
+        # SEC CIK lookups must not be inferred from names or ticker coincidences.
+        # No verified canonical issuer IDs for these counterparties are recorded yet.
+        counterparty_ids = {}
         graph_seed = seed_inseego_manufacturers(
             db, issuer_entity_id=issuer_entity("0001022652"),
             counterparty_entities=counterparty_ids)
