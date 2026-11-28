@@ -47,6 +47,9 @@ def migrate(db):
             'evidence_url TEXT NOT NULL,evidence_label TEXT NOT NULL,observed_at TEXT NOT NULL,valid_from TEXT,'
             'valid_until TEXT,weight REAL CHECK(weight IS NULL OR (weight>=0 AND weight<=1)),'
             'reviewer TEXT NOT NULL,review_note TEXT NOT NULL,CHECK(source_node<>target_node))')
+        columns = {row[1] for row in db.execute('PRAGMA table_info(disclosed_relationship_edges)')}
+        if 'reviewed_at' not in columns:
+            db.execute('ALTER TABLE disclosed_relationship_edges ADD COLUMN reviewed_at TEXT')
         db.execute('CREATE INDEX IF NOT EXISTS idx_disclosed_graph_source ON '
                    'disclosed_relationship_edges(source_node,kind,observed_at)')
         db.execute('CREATE INDEX IF NOT EXISTS idx_disclosed_graph_target ON '
@@ -92,6 +95,7 @@ def import_review_ledger(db, ledger):
         reviewed = item.get('reviewed_at')
         if not all(isinstance(value, str) and value.strip() for value in (reviewer, note, observed, reviewed)):
             raise ValueError('review_metadata_required')
+        reviewed_at = _time(reviewed)
         evidence_url, evidence_label = item.get('evidence_url'), item.get('evidence_label')
         if not _https(evidence_url) or not isinstance(evidence_label, str) or not evidence_label.strip():
             raise ValueError('edge_evidence_required')
@@ -131,9 +135,11 @@ def import_review_ledger(db, ledger):
         identity = '\x1f'.join(str(value or '') for value in
             (nodes[0], nodes[1], item['kind'], evidence_url, observed_at, valid_from, valid_until))
         edge_id = str(uuid5(NAMESPACE_URL, 'https://yelsky.local/disclosed-relationship/' + identity))
-        db.execute('INSERT OR IGNORE INTO disclosed_relationship_edges VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        db.execute('INSERT OR IGNORE INTO disclosed_relationship_edges '
+            '(edge_id,source_node,target_node,kind,evidence_url,evidence_label,observed_at,valid_from,valid_until,weight,reviewer,review_note,reviewed_at) '
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
             (edge_id, nodes[0], nodes[1], item['kind'], evidence_url, evidence_label.strip(),
-             observed_at, valid_from, valid_until, weight, reviewer.strip(), note.strip()))
+             observed_at, valid_from, valid_until, weight, reviewer.strip(), note.strip(), reviewed_at))
         results.append({'edge_id': edge_id, 'status': 'human_confirmed'})
       db.execute('RELEASE disclosed_relationship_import')
     except BaseException:
@@ -149,7 +155,7 @@ def neighbors(db, node_id, *, as_of, direction='out', kind=None):
     cutoff = _time(as_of)
     col = 'source_node' if direction == 'out' else 'target_node'
     query = ('SELECT e.edge_id,e.source_node,e.target_node,e.kind,e.evidence_url,e.evidence_label,'
-        'e.observed_at,e.valid_from,e.valid_until,e.weight,e.reviewer,e.review_note,'
+        'e.observed_at,e.valid_from,e.valid_until,e.weight,e.reviewer,e.review_note,e.reviewed_at,'
         's.kind AS source_kind,s.name AS source_name,s.jurisdiction AS source_jurisdiction,'
         't.kind AS target_kind,t.name AS target_name,t.jurisdiction AS target_jurisdiction '
         'FROM disclosed_relationship_edges e JOIN disclosed_graph_nodes s ON s.node_id=e.source_node '
@@ -192,7 +198,7 @@ def export_ledger(db, output: Path):
             'observed_at': item['observed_at'], 'valid_from': item['valid_from'],
             'valid_until': item['valid_until'], 'weight': item['weight'],
             'reviewer': item['reviewer'], 'note': item['review_note'],
-            'reviewed_at': item['observed_at'], 'decision': 'confirmed'})
+            'reviewed_at': item['reviewed_at'], 'decision': 'confirmed'})
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({'format':'yelsky-disclosed-relationships-v1','decisions':decisions},
