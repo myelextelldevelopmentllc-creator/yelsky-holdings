@@ -1,6 +1,7 @@
 import { draftResearch } from "./ai-research.mjs";
 import { draftMarketAnswer } from "./market-questions.mjs";
 import { privateTranscript } from "./fmp-transcript.mjs";
+import { mapOpenFigi } from "./openfigi-mapping.mjs";
 // Public research assets; authenticated, owner-scoped private record API.
 const keyCache = new Map();
 const reply = (body, status = 200) =>
@@ -153,6 +154,8 @@ export async function handle(request, env) {
     return draftResearch(request, env);
   if (url.pathname === "/api/ai/market" && request.method === "POST")
     return draftMarketAnswer(request, env);
+  if (url.pathname === "/api/providers/openfigi/mapping")
+    return mapOpenFigi(request, env);
   if (!env.RESEARCH_DB)
     return reply({ error: "Private storage is not configured" }, 503);
   if (url.pathname === "/api/fmp/transcript" && request.method === "GET")

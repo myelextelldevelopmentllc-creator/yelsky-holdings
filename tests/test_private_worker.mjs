@@ -39,6 +39,12 @@ env.RESEARCH_DB={prepare(query){return {sql:query,args:[],bind(...args){this.arg
 assert.equal((await handle(new Request('https://research.example.org/api/ai/research', {method:'POST',body:'{}'}),env)).status,401);
 assert.equal((await handle(req('ai/research',{method:'POST',body:'{}',headers:{Origin:'https://outside.example'}}),env)).status,403);
 assert.equal((await handle(req('ai/research',{method:'POST',body:'{}'}),env)).status,503);
+let openfigiSecretReads=0;
+const openfigiDisabledEnv={...env,get OPENFIGI_API_KEY(){openfigiSecretReads++;return 'synthetic-only';}};
+const disabledMapping=await handle(req('providers/openfigi/mapping',{method:'POST',body:'[]'}),openfigiDisabledEnv);
+assert.equal(disabledMapping.status,503);
+assert.equal((await disabledMapping.json()).error,'OpenFIGI mapping is disabled pending review');
+assert.equal(openfigiSecretReads,0);
 const key='records/yelsky.note.test';
 let response=await handle(req(key,{method:'PUT',body:JSON.stringify({revision:0,value:'private note'})}),env);assert.equal(response.status,200);
 assert.equal((await (await handle(req(key),env)).json()).value,'private note');

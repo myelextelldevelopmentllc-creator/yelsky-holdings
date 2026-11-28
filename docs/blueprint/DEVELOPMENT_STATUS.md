@@ -127,11 +127,11 @@ request was made for the schema check; no credentials, paid access, or deploymen
 2. Extend this graph to document-backed customer relationships only when the
    named counterparty and direction are explicit in filing evidence. Keep legal
    parties separate until a reviewed identity mapping is available.
-3. Configure the private D1 binding through the reviewed Cloudflare setup before
-   connecting the shared budget helper to a provider route. Then review the YELSKY
-   quota scope, secret handling/redaction, current OpenFIGI enums and field-level
-   input/retention rights. Keep the mapping policy disabled until those gates pass;
-   the offline pilot does not establish historical FIGI assignments or legal listing validity.
+3. Configure the private D1 binding through the reviewed Cloudflare setup
+   before enabling the gated Worker route. Then review the YELSKY quota scope,
+   secret handling/redaction, current OpenFIGI enums and field-level input/retention
+   rights. Keep the mapping policy disabled until those gates pass; the offline
+   pilot does not establish historical FIGI assignments or legal listing validity.
 
 Budget limitations: limits apply per stable policy ID per UTC day in one local
 SQLite database. They do not meter other machines, manual account use, monthly

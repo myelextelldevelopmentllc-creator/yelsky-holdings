@@ -12,6 +12,7 @@ on:
       - 'cloudflare/**'
       - 'tests/test_private_worker.mjs'
       - 'tests/test_provider_budget.mjs'
+      - 'tests/test_openfigi_worker.mjs'
       - 'tests/test_private_sync.cjs'
       - 'tests/test_ai_research.mjs'
       - 'tests/test_brain_decision.cjs'
@@ -53,6 +54,7 @@ on:
       - 'cloudflare/**'
       - 'tests/test_private_worker.mjs'
       - 'tests/test_provider_budget.mjs'
+      - 'tests/test_openfigi_worker.mjs'
       - 'tests/test_private_sync.cjs'
       - 'tests/test_ai_research.mjs'
       - 'tests/test_brain_decision.cjs'
@@ -111,6 +113,7 @@ jobs:
           node tests/test_model_suite_js.cjs
           node tests/test_private_worker.mjs
           node tests/test_provider_budget.mjs
+          node tests/test_openfigi_worker.mjs
           node tests/test_private_sync.cjs
           node tests/test_ai_research.mjs
           node tests/test_brain_decision.cjs
