@@ -25,7 +25,7 @@ def ledger():
         {'source':supplier,'target':sub,'kind':'supplies',
          'evidence_url':'https://www.sec.gov/Archives/example/supply-agreement.htm',
          'evidence_label':'Synthetic signed supply agreement','observed_at':'2024-11-07T00:00:00Z',
-         'valid_from':'2024-10-01T00:00:00+00:00','valid_until':'2026-12-31T00:00:00+00:00',
+         'valid_from':'2024-10-01T00:00:00+00:00','valid_until':'2027-01-01T00:00:00+00:00',
          'reviewer':'Analyst','note':'Agreement names seller, buyer, and battery-cell goods.',
          'reviewed_at':NOW,'decision':'confirmed'}]}
 
@@ -52,6 +52,7 @@ class DisclosedRelationshipTests(unittest.TestCase):
         sub = own[0]['target_node']
         suppliers = neighbors(self.db, sub, as_of='2026-11-28T12:00:00Z', direction='in', kind='supplies')
         self.assertEqual(suppliers[0]['source_name'], 'Synthetic Battery Supplier, Inc.')
+        self.assertEqual(len(neighbors(self.db, sub, as_of='2026-12-31T12:00:00Z', direction='in', kind='supplies')), 1)
         self.assertEqual(neighbors(self.db, sub, as_of='2027-01-01T00:00:00Z', direction='in', kind='supplies'), [])
         self.assertEqual(import_review_ledger(self.db, ledger())['confirmed'], 2)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM disclosed_relationship_edges').fetchone()[0], 2)

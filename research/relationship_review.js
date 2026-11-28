@@ -45,6 +45,11 @@
     catch { $("exposure-status").textContent = "Browser storage is unavailable. Decisions apply only to this tab."; }
   }
   function label(node) { return node.kind === "issuer" ? node.name + " · CIK " + node.cik : node.legal_name; }
+  function throughDate(value) {
+    const date = new Date(value);
+    if (/T00:00(?::00(?:\.000)?)?(?:Z|\+00:00)$/.test(value)) date.setUTCDate(date.getUTCDate() - 1);
+    return date.toISOString().slice(0, 10);
+  }
   function focalCiks(edge) {
     return [edge.source, edge.target].filter(node => node.kind === "issuer").map(node => node.cik);
   }
@@ -117,7 +122,8 @@
       const target = document.createElement("strong"); target.textContent = label(edge.target);
       p.append(source, arrow, target); box.append(p);
       const date = document.createElement("p"); date.className = "val-note";
-      date.textContent = "Valid " + (edge.valid_from || "from unknown") + " to " + (edge.valid_until || "open-ended") +
+      date.textContent = "Effective " + (edge.valid_from ? edge.valid_from.slice(0, 10) : "from unknown") + " through " +
+        (edge.valid_until ? throughDate(edge.valid_until) : "open-ended") +
         " · observed " + edge.observed_at + " · reviewed by " + (decisions.get(edge.candidate_id)?.reviewer || edge.reviewer);
       box.append(date);
       const a = document.createElement("a"); a.href = edge.evidence_url; a.target = "_blank";
