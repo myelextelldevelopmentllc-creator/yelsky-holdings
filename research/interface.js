@@ -65,6 +65,7 @@ const viewNames = {
   terminal: "Research terminal",
   methodology: "Methodology",
   data: "Data & coverage",
+  identity: "Entity identity review",
   storage: "Private research storage",
 };
 function normalizeView(hash) {
@@ -110,6 +111,7 @@ function navigateWorkspace(view, changeHistory = true) {
   if (view === "desk") renderDesk();
   if (view === "news") renderNews();
   if (view === "calendar") renderFinancialCalendar();
+  if (view === "identity") renderIdentityReview();
   if (section === "universe") {
     page = 0;
     render();
