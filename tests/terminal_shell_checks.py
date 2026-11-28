@@ -83,8 +83,12 @@ def check_terminal_shell(page, contract, screenshots):
     expect(page.locator("#terminal-command-results")).to_contain_text("No matching")
     query.fill("")
     options = page.locator("#terminal-command-results [role=option]")
-    expect(options).not_to_have_count(0)
-    assert options.count() > 1, f"Expected multiple function options, got {options.count()}"
+    shell_state = page.locator("html").get_attribute("data-shell")
+    query_role = query.get_attribute("role")
+    assert shell_state == "v2", f"Terminal 2.0 unexpectedly disabled: state={shell_state}, role={query_role}"
+    assert query_role == "combobox", f"Command query lost its combobox role: state={shell_state}, role={query_role}"
+    count = options.count()
+    assert count > 1, f"Expected multiple function options, got {count}; shell={shell_state}, role={query_role}, results={page.locator('#terminal-command-results').inner_text()}"
     first = query.get_attribute("aria-activedescendant")
     assert first == options.nth(0).get_attribute("id"), f"First option was not active: {first}"
     query.press("ArrowDown")
