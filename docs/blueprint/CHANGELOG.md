@@ -1,5 +1,11 @@
 # Changelog
 
+## PR D provider-control foundation — 2026-11-27 ET
+- Added offline registry validation and default-disabled endpoint/purpose/free-access policy gates with persistent daily request reservations.
+- Added corruption, denial, transaction and concurrent-budget regression tests; existing connectors are not activated or migrated.
+- Recorded phase-by-phase implementation evidence and remaining gates in [development status](DEVELOPMENT_STATUS.md).
+- Preserved all 528 feature rows and 223 source/access rows; no new IDs, credentials or paid access.
+
 ## BEA owner-approved specification (proposed)
 - 22 approvals mapped to eight new IDs and 14 extensions; 432 features, 205 sources, 54 references. Old feature/source rows retained; coverage enriched.
 - 13-family catalog and NIPA sample passed; later metadata run HTTP 503; no other entitlement claims. Corrected integrated accounts publication source to Federal Reserve Z.1.
@@ -105,3 +111,4 @@ All 33 proposals approved. Eight new permanent requirements, 25 extensions; 528 
 ## Universal identity pilot — YEL-CORE-001
 - Add reversible SQLite issuer/listing bridges, deterministic IDs, source-backed identifier observations and observation-cutoff lookup through explicit CLI commands.
 - Verify idempotency, exchange ticker collisions, caller rollback, migration failure atomicity and legacy row preservation. Global instrument and cross-provider matching remain pending.
+

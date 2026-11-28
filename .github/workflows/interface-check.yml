@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'research/**'
+      - 'tests/test_provider_control.py'
+      - 'tests/test_registry_validation.py'
+      - 'docs/blueprint/*.csv'
       - 'cloudflare/**'
       - 'tests/test_private_worker.mjs'
       - 'tests/test_private_sync.cjs'
@@ -36,6 +39,9 @@ on:
     branches: [main]
     paths:
       - 'research/**'
+      - 'tests/test_provider_control.py'
+      - 'tests/test_registry_validation.py'
+      - 'docs/blueprint/*.csv'
       - 'cloudflare/**'
       - 'tests/test_private_worker.mjs'
       - 'tests/test_private_sync.cjs'
@@ -81,6 +87,8 @@ jobs:
         run: python3 -m pip install '.[modeling,ui]'
       - name: Install test browser
         run: python3 -m playwright install --with-deps chromium
+      - name: Validate blueprint registry consistency
+        run: python3 -m research.registry_validation
       - name: Check legacy preservation contract and Python baseline
         run: python3 -m unittest discover -s tests -v
       - name: Check conservative market-cap estimates
@@ -111,3 +119,4 @@ jobs:
           path: data/interface-preview/
           if-no-files-found: ignore
           retention-days: 7
+
