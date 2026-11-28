@@ -1,4 +1,4 @@
-# Batch 4 missing-feature proposals — pending owner approval
+# Batch 4 missing-feature proposals — historical record (approved)
 
 63 candidates: 14 provisional new and 49 extensions. Temporary proposal references only. Exact disposition after approval. All 490 existing features preserved. All listed restricted provider capabilities remain roadmap-only until appropriate no-cost permission; public alternatives are unverified candidates.
 
@@ -74,3 +74,7 @@
 - B4-061 — **Transport coverage-aware source fallback** (Extension); related: YEL-CORE-019, YEL-CORE-010. Select only permissioned no-cost sources with matching period/geography/metric; show unavailable when no lawful equivalent.
 - B4-062 — **Transportation research evidence and uncertainty panels** (Extension); related: YEL-BRAIN-021, YEL-UI-022. Show observed versus inferred versus reported values, coverage, release vintage and source lineage; local inference only.
 - B4-063 — **Cross-provider historical transport data refresh calendar** (Extension); related: YEL-CORE-011, YEL-CORE-012. Track data publication cadence and changes for cleared sources; no automatic calls until budget, license and entitlement gates pass.
+
+## Owner disposition — 2026-11-27 ET
+Owner approved all 63 Batch 4 capabilities and 13 alternative source entries on 2026-11-27 ET. 14 new permanent feature IDs, 49 extensions; 504 features and matching coverage rows. Three distinct dataset-level sources added (FAA Operations and Performance Data, NOAA Fisheries Commercial Landings, FAO Fishery and Aquaculture Statistics), ten alternative entries consolidated into existing sources (one group maps to three existing providers); 217 source/access rows, 55 unchanged credential references. AISStream and GFW credentials owner-reported obtained, rights gated; OpenSky credentials deferred; zero API/data requests; all sources unverified for runtime. No paid access, deployment or live operational tracking. Dataset-specific rights and quota enforcement remain activation gates. USDA last.
+See [approved specifications](FREE_API_BATCH_4_APPROVED_CAPABILITIES.md), [permanent ID map](FREE_API_BATCH_4_APPROVED_PROPOSAL_MAP.csv) and [alternative source reconciliation](FREE_API_BATCH_4_APPROVED_SOURCE_MAP.csv).
