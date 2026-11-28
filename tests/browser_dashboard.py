@@ -96,7 +96,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#identity-attest').check()
  assert page.get_by_role('button',name='Confirm identity link',exact=True).is_enabled()
  page.get_by_role('button',name='Confirm identity link',exact=True).click()
- assert 'export the ledger' in page.locator('#identity-status').inner_text()
+ assert 'export the ledger' in page.locator('#identity-status').inner_text().lower()
  assert page.locator('#identity-export').is_enabled()
  click_route(page,'desk')
  page.set_viewport_size({'width':1512,'height':520})
