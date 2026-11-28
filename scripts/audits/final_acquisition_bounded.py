@@ -45,21 +45,24 @@ def main():
         check=lambda d: isinstance(d,(dict,list)) and bool(d) and "error" not in d and "errors" not in d
     else: raise ValueError("unknown")
     if name in {"cmc","cg","tiingo","sam","fec","ers"} and not key:
-        print("RESULT "+name+" MISSING_KEY"); return
+        print("RESULT "+name+" MISSING_KEY"); return 1
     if params: url+="?"+urllib.parse.urlencode(params)
     try:
         with opener.open(urllib.request.Request(url,headers=headers),timeout=18) as response:
             raw=response.read(524289)
-            if len(raw)>524288: print("RESULT "+name+" SIZE_LIMIT"); return
+            if len(raw)>524288: print("RESULT "+name+" SIZE_LIMIT"); return 1
             data=json.loads(raw) if mode=="json" else raw
-            if not check(data): print("RESULT "+name+" SCHEMA_MISMATCH"); return
+            if not check(data): print("RESULT "+name+" SCHEMA_MISMATCH"); return 1
             print("RESULT "+name+" HTTP_200_SCHEMA_PASS")
             if name=="cmc":
                 plan=data["data"].get("plan",{})
                 limit=plan.get("credit_limit_monthly")
                 print("PLAN cmc "+("BASIC_LIMIT_SHAPE" if limit==15000 else "UNCONFIRMED"))
+            return 0
     except urllib.error.HTTPError as e:
         print("RESULT "+name+" HTTP_"+str(e.code))
+        return 1
     except Exception as e:
         print("RESULT "+name+" "+type(e).__name__)
-if __name__=="__main__": main()
+        return 1
+if __name__=="__main__": raise SystemExit(main())
