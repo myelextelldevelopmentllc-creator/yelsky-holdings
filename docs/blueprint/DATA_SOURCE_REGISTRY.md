@@ -295,3 +295,12 @@ Owner approved all 63 Batch 4 capabilities and 13 alternative-source entries on 
 | FAA Operations and Performance Data | https://www.aspm.faa.gov/ | Finalized aggregate aviation operations and delays |
 | NOAA Fisheries Commercial Landings | https://www.fisheries.noaa.gov/inport/item/3475 | Nonconfidential aggregate landings and values |
 | FAO Fishery and Aquaculture Statistics | https://www.fao.org/statistics/data-collection/fishery-and-aquaculture/en | Annual capture and aquaculture statistics |
+
+## Batch 5 owner-approved scope
+Owner approved 67 Batch 5 capabilities and 16 alternative-source entries on 2026-11-27 ET. Sixteen new permanent IDs and 51 extensions; 520 features and matching coverage records, 219 source/access rows and 55 unchanged named credential references. SEC Form N-MFP and N-CEN added as distinct dataset families reusing SEC_CONTACT; fourteen alternative entries consolidated under existing providers. [Approved specifications](FREE_API_BATCH_5_APPROVED_CAPABILITIES.md), [permanent ID map](FREE_API_BATCH_5_APPROVED_PROPOSAL_MAP.csv), [source reconciliation](FREE_API_BATCH_5_APPROVED_SOURCE_MAP.csv), [audit](FREE_API_BATCH_5_CAPABILITY_AUDIT.md). Run 46094182971: one authenticated OpenFIGI mapping and one keyless CFTC aggregate COT row passed; prior FINRA verification retained. Five newly configured keys owner-reported, not read or tested; seven commercial-market vendors rights-gated. No paid access, brokerage operations, bulk downloads or production activation. Exact dataset rights, endpoint entitlement, account quota and runtime enforcement remain gated. Digital assets Batch 6; USDA last.
+
+| New source | Reference | Coverage |
+|---|---|---|
+| SEC Form N-MFP | https://www.sec.gov/data-research/sec-markets-data | Money market fund holdings and maturity statistics |
+| SEC Form N-CEN | https://www.sec.gov/data-research/sec-markets-data | Fund census and operating structure |
+Exact dataset landing pages and permissions pending.
