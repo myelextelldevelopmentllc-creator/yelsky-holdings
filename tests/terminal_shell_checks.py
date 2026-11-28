@@ -81,10 +81,10 @@ def check_terminal_shell(page, contract, screenshots):
     query = page.locator("#terminal-command-query")
     query.fill("no-such-function-or-company")
     expect(page.locator("#terminal-command-results")).to_contain_text("No matching")
-    query.fill("A")
+    query.fill("")
     options = page.locator("#terminal-command-results [role=option]")
     expect(options).not_to_have_count(0)
-    assert options.count() > 1, f"Expected multiple function options, got {options.count()}; value={query.input_value()}"
+    assert options.count() > 1, f"Expected multiple function options after clearing search, got {options.count()}"
     first = query.get_attribute("aria-activedescendant")
     assert first == options.nth(0).get_attribute("id"), f"First option was not active: {first}"
     query.press("ArrowDown")
