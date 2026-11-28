@@ -10,6 +10,7 @@ import csv
 from datetime import date
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -34,6 +35,9 @@ CREATE TABLE IF NOT EXISTS kae_current(
  document_id TEXT PRIMARY KEY, version_sha256 TEXT NOT NULL,
  FOREIGN KEY(document_id,version_sha256)
  REFERENCES kae_versions(document_id,version_sha256));
+CREATE TABLE IF NOT EXISTS kae_revoked(
+ document_id TEXT PRIMARY KEY, reviewer TEXT NOT NULL,
+ revoked_on TEXT NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kae_passages(
  content_sha256 TEXT NOT NULL, ordinal INTEGER NOT NULL,
  page INTEGER, text TEXT NOT NULL, PRIMARY KEY(content_sha256,ordinal));
@@ -61,8 +65,8 @@ def registry_ids(path: Path) -> set[str]:
 
 def check_url(value: str) -> None:
     u = urlsplit(value)
-    if u.scheme != "https" or not u.hostname or u.username or u.password:
-        raise ValueError("Use a credential-free HTTPS source reference")
+    if u.scheme != "https" or not u.hostname or u.username or u.password or u.query or u.fragment:
+        raise ValueError("Use a credential-free HTTPS source reference without query or fragment")
 
 def review_valid(row: dict, today: date) -> bool:
     return (row["local_processing"] is True and
@@ -86,7 +90,7 @@ def prepare(row: dict, root: Path, known: set[str], today: date):
             len(features) != len(set(features))):
         raise ValueError("Unknown or duplicate feature ID")
     rel = Path(row["path"])
-    path = (root / rel).resolve()
+    path = private_path(root / rel)
     if rel.is_absolute() or not path.is_relative_to(root) or path.suffix.lower() not in {".txt", ".md"}:
         raise ValueError("Only contained UTF-8 text or Markdown inputs are supported")
     if not path.is_file():
@@ -115,6 +119,21 @@ def passages(body: str):
                 yield ordinal, page, chunk
                 ordinal += 1
 
+def open_private_db(db: Path, *, create: bool = False) -> sqlite3.Connection:
+    db = private_path(db)
+    if create:
+        db.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(db, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+        except FileExistsError:
+            pass
+    if not db.is_file():
+        raise ValueError("Private index does not exist")
+    if os.name == "posix" and db.stat().st_mode & 0o077:
+        raise ValueError("Private index permissions must be owner-only")
+    return sqlite3.connect(db if create else db.as_uri() + "?mode=ro", uri=not create)
+
 def ingest(manifest: Path, root: Path, db: Path, registry: Path,
            *, today: date | None = None) -> dict:
     today = today or date.today()
@@ -135,8 +154,9 @@ def ingest(manifest: Path, root: Path, db: Path, registry: Path,
         if total > MAX_BATCH:
             raise ValueError("Batch text limit exceeded")
         prepared.append(item)
-    db.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(db)
+    if db == manifest or db == registry.resolve():
+        raise ValueError("Index must be separate from inputs")
+    con = open_private_db(db, create=True)
     try:
         con.execute("PRAGMA foreign_keys=ON")
         con.executescript(SCHEMA)
@@ -145,6 +165,8 @@ def ingest(manifest: Path, root: Path, db: Path, registry: Path,
             con.execute("BEGIN IMMEDIATE")
             for metadata, serialized, version, digest, body, _ in prepared:
                 doc = metadata["document_id"]
+                if con.execute("SELECT 1 FROM kae_revoked WHERE document_id=?", (doc,)).fetchone():
+                    raise ValueError("Document is revoked; separate reauthorization required")
                 current = con.execute("SELECT version_sha256 FROM kae_current WHERE document_id=?", (doc,)).fetchone()
                 if current and current[0] == version:
                     unchanged += 1
@@ -172,12 +194,13 @@ def search(db: Path, query: str, *, feature: str | None = None,
     today = today or date.today()
     if not query.strip() or len(query) > 300 or not 1 <= limit <= 100:
         raise ValueError("Invalid search parameters")
-    con = sqlite3.connect(private_path(db).as_uri() + "?mode=ro", uri=True)
+    con = open_private_db(db)
     try:
         rows = con.execute("""SELECT v.document_id,v.version_sha256,v.metadata,p.ordinal,p.page,p.text
             FROM kae_current c JOIN kae_versions v USING(document_id,version_sha256)
             JOIN kae_passages p USING(content_sha256)
-            WHERE instr(lower(p.text),lower(?))>0 ORDER BY v.document_id,p.ordinal""",(query,))
+            WHERE NOT EXISTS (SELECT 1 FROM kae_revoked r WHERE r.document_id=v.document_id)
+              AND instr(lower(p.text),lower(?))>0 ORDER BY v.document_id,p.ordinal""",(query,))
         out = []
         for doc, version, raw, ordinal, page, text in rows:
             meta = json.loads(raw)
@@ -192,6 +215,26 @@ def search(db: Path, query: str, *, feature: str | None = None,
     finally:
         con.close()
 
+def revoke(db: Path, document_id: str, reviewer: str, reason: str,
+           *, today: date | None = None) -> dict:
+    """Block all versions from retrieval; retain audit history (not a purge)."""
+    if not ID.fullmatch(document_id) or not reviewer.strip() or not reason.strip():
+        raise ValueError("Document ID, reviewer and reason required")
+    db = private_path(db)
+    if not db.is_file():
+        raise ValueError("Private index does not exist")
+    con = open_private_db(db, create=True)
+    try:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if not con.execute("SELECT 1 FROM kae_current WHERE document_id=?", (document_id,)).fetchone():
+                raise ValueError("Unknown document")
+            con.execute("INSERT OR IGNORE INTO kae_revoked VALUES (?,?,?,?)",
+                        (document_id,reviewer,(today or date.today()).isoformat(),reason))
+        return {"document_id":document_id,"revoked":True}
+    finally:
+        con.close()
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command",required=True)
@@ -202,11 +245,18 @@ def main():
     b.add_argument("--db",type=Path,required=True)
     b.add_argument("--query",required=True)
     b.add_argument("--feature")
+    c = sub.add_parser("revoke")
+    c.add_argument("--db",type=Path,required=True)
+    c.add_argument("--document-id",required=True)
+    c.add_argument("--reviewer",required=True)
+    c.add_argument("--reason",required=True)
     args = parser.parse_args()
     if args.command == "ingest":
         result = ingest(args.manifest,args.root,args.db,args.registry)
-    else:
+    elif args.command == "search":
         result = search(args.db,args.query,feature=args.feature)
+    else:
+        result = revoke(args.db,args.document_id,args.reviewer,args.reason)
     print(json.dumps(result,ensure_ascii=False))
 
 if __name__ == "__main__":
