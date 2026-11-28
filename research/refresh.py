@@ -127,6 +127,23 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
                             "source": "World Bank"}
         finally:
             pilot_db.close()
+        from .gscpi_pilot import POLICY as gscpi_policy
+        from .gscpi_pilot import refresh_pilot as refresh_gscpi, status as gscpi_status
+        gscpi_path = data_root / "raw" / "macro" / "gscpi.json"
+        gscpi_db = connect(data_root / "cache" / "provider-budget.sqlite")
+        gscpi_refresh = {"status": "not_attempted"}
+        try:
+            if not offline and gscpi_policy.expires_at > datetime.now(timezone.utc):
+                refresh_gscpi(gscpi_db, gscpi_path)
+                gscpi_refresh = {"status": "available"}
+            elif gscpi_policy.expires_at <= datetime.now(timezone.utc):
+                gscpi_refresh = {"status": "blocked", "reason": "review_expired"}
+            gscpi_health = gscpi_status(gscpi_db, gscpi_path)
+        except Exception:
+            gscpi_refresh = {"status": "unavailable", "reason": "provider_or_schema_failure"}
+            gscpi_health = gscpi_status(gscpi_db, gscpi_path)
+        finally:
+            gscpi_db.close()
         report = build_report(db, staging / "index.html", as_of, price_csv=market_caps, external_data=True)
         report["provider_pilots"] = [{
             "source": "World Bank", "indicator": "US annual population",
@@ -141,6 +158,20 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
             "license_url": "https://www.worldbank.org/ext/en/legal/terms-conditions/datasets",
             "refresh_status": pilot_result.get("status", "not_attempted"),
             "refresh_reason": pilot_result.get("reason"),
+        }, {
+            "source": "Federal Reserve Bank of New York",
+            "indicator": "Global Supply Chain Pressure Index (GSCPI)",
+            "status": gscpi_health.get("status", "unconfigured"),
+            "latest_vintage": gscpi_health.get("latest_vintage"),
+            "latest_period": gscpi_health.get("latest_observation"),
+            "latest_value": gscpi_health.get("latest_value"),
+            "retrieved_at": gscpi_health.get("retrieved_at"),
+            "rows_cached": gscpi_health.get("vintage_observations", 0),
+            "attribution": gscpi_health.get("attribution"),
+            "rights": "NY Fed Terms of Use permit business use and distribution with attribution; changes must be labeled.",
+            "license_url": gscpi_health.get("terms_url"),
+            "refresh_status": gscpi_refresh.get("status"),
+            "refresh_reason": gscpi_refresh.get("reason"),
         }]
         from .entities import migrate as migrate_entities
         from .relationship_graph import migrate as migrate_graph

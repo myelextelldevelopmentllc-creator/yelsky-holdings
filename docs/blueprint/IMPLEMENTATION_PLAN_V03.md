@@ -1,6 +1,6 @@
 # Implementation plan — v0.3
 
-Current code checkpoint: [development status and next increments](DEVELOPMENT_STATUS.md). PR A/B/C foundations exist; PR D provider controls are the next incomplete implementation stage.
+Current code checkpoint: [development status and next increments](DEVELOPMENT_STATUS.md). PR A/B/C foundations exist; PR D now includes provider controls and the first keyless indicator pilot (NY Fed GSCPI), pending this increment's merge.
 ## PR A: feature-preservation audit and baseline (P0; first code change)
 Branch feature/terminal-v2-foundation from latest approved main. Read dashboard.html, interface.js, terminal.js, workbench.js, valuation.js, all other client modules and existing tests; inventory every route/tab/control/storage key/API/export. Record expected behavior, fixture, test ID and new location; do not move or delete features yet. Run python3 -m unittest discover -s tests -v, existing JS and browser CI as documented in workflow; verify anonymous and owner-isolated behavior with safe fixtures. Capture screenshots and build snapshot, record failures rather than silently relax tests. Add tests for route aliases, back/forward, saved scan/watchlist, private sync isolation, model edits, filings, chart data, notes, paper ledger, price rules, export/download and missing data. Gate: every legacy route and control has a mapped destination and regression coverage; existing tests pass or explicit blocker recorded. No live credentials needed for synthetic baseline.
 
