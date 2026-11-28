@@ -19,8 +19,8 @@ identity pilot exist on main. Their existence does not complete the wider phases
 | Blueprint phase | Evidence and remaining scope |
 | --- | --- |
 | 0: audit and source governance | Blueprint and approvals recorded; 528 feature/coverage rows and 224 source/access rows reconcile. Endpoint rights and release verification remain incomplete. |
-| 1: identity, ingestion and provenance | SEC ingestion, additive issuer/listing identity pilot, GLEIF candidate search and analyst-reviewed issuer identity flow implemented; global instrument resolution, historical validity and cross-listings remain incomplete. |
-| 2: analytics, screening and graph foundation | Screens, valuation, legacy issuer graph and a separate reviewed legal-party graph implemented. A filing-backed Lucid/Panasonic candidate example is available; it is not confirmed or imported until analyst review. Broad counterparty coverage and graph analytics remain incomplete. |
+| 1: identity, ingestion and provenance | SEC ingestion, additive issuer/listing identity pilot, GLEIF candidate search and analyst-reviewed issuer identity flow implemented; snapshot-based point-in-time listing history reader added; global instrument resolution, historical listing validity and cross-listings remain incomplete. |
+| 2: analytics, screening and graph foundation | Screens, valuation, legacy issuer graph and a separate reviewed legal-party graph implemented. Filing-backed Lucid/Panasonic and Solésence/BASF candidates are available; neither is confirmed or imported until analyst review. Broad counterparty coverage and graph analytics remain incomplete. |
 | 3: global macro and international sources | FRED integration and a bounded NY Fed GSCPI vintage pilot exist; other audited credentials are not production connectors. |
 | 4: exposure/equity graphs and terminal | Optional Terminal 2.0 shell exists; linked exposure/equity graph engines remain pending. |
 | 5: Brain orchestration | Existing retrieval, deterministic research and optional hosted AI routes; Qwen/Llama, FAISS and MLflow remain candidates, not installed runtime capabilities. |
@@ -68,7 +68,18 @@ CoinGecko and USDA diagnostics remain unresolved.
   cover this work. None of these full requirements is declared complete. No IDs,
   credential references, subscriptions or framework migrations are added.
 
+## This increment
+
+Added `research.listing_history` to read the latest retained exchange-directory
+snapshot at or before a timezone-aware cutoff, or return filtered snapshot history.
+The output identifies source hashes and timestamps and states its interpretation.
+No provider calls, database migrations, global instrument joins, or delisting
+inferences were introduced. The supplied 35-chapter coverage audit and an
+unconfirmed Solésence/BASF filing candidate are included as blueprint records.
+
 ## Validation
+
+This increment's tests have not yet been run; the PR CI is the review gate.
 
 The prior local suite passed 149 Python tests. This increment adds tests for
 candidate IDs and audited review-ledger import. Registry check: 528 features,
@@ -94,8 +105,10 @@ request was made for the schema check; no credentials, paid access, or deploymen
 2. Extend this graph to document-backed customer relationships only when the
    named counterparty and direction are explicit in filing evidence. Keep legal
    parties separate until a reviewed identity mapping is available.
-3. Continue global instrument resolution and point-in-time listing history,
-   which remain prerequisites for reliable international coverage and backtests.
+3. Add global instrument resolution only after selecting a permitted source with
+   documented identifier scope, historical coverage, effective dates and conflict
+   handling. The new snapshot reader reports point-in-time US directory observations;
+   it does not infer instrument identity or legal listing validity.
 
 Budget limitations: limits apply per stable policy ID per UTC day in one local
 SQLite database. They do not meter other machines, manual account use, monthly

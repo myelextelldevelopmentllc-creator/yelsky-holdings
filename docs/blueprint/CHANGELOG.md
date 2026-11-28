@@ -1,5 +1,11 @@
 # Changelog
 
+## Point-in-time listing history and blueprint coverage audit — 2026-11-28 ET
+- Added a read-only cutoff query over retained exchange-directory snapshots. Results preserve observation timestamps and source hashes and explicitly avoid claims about legal validity, delisting, ticker reuse, or cross-market instrument identity.
+- Added the 35-chapter blueprint coverage audit and a filing-backed but unconfirmed Solésence/BASF customer candidate example.
+- No external provider call, schema migration, feature ID, entitlement, or production activation was added.
+
+
 ## Global LEI identity candidate adapter — 2026-11-28 ET
 - Added GLEIF API terms and endpoint metadata to the shared provider policy registry. Its name-search policy is free/CC0-reviewed, capped at 10 requests/day and 10 results, but stays disabled until the live response schema is validated.
 - Added an allowlisted query builder, bounded JSON parser, private candidate cache, and a human-confirmed LEI-to-issuer link with audit note. Search results never create issuer identifiers automatically.
