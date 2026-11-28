@@ -4,7 +4,9 @@ Reservations must use a dedicated SQLite connection, commit before dispatch and
 remain charged after failures. Existing legacy connectors do not use this yet.
 """
 from dataclasses import dataclass
+import csv
 from datetime import datetime, timezone
+from pathlib import Path
 import sqlite3
 from urllib.parse import urlsplit
 
@@ -25,6 +27,9 @@ class EndpointPolicy:
     enabled: bool = False
     free_access_verified: bool = False
     method: str = 'GET'
+    max_bytes: int = 2_000_000
+    timeout_seconds: int = 8
+    max_cache_age_hours: int = 168
 
 
 def _utc(value):
@@ -42,6 +47,60 @@ def _url_allowed(url):
                 and not any(c.isspace() or ord(c) < 32 for c in url))
     except (ValueError, TypeError):
         return False
+
+
+def load_endpoint_policy(policy_id, *, root=None):
+    """Load an explicitly reviewed endpoint policy tied to YELSKY source/access registries."""
+    root = Path(root) if root else Path(__file__).resolve().parent.parent / 'docs' / 'blueprint'
+    try:
+        with (root / 'PROVIDER_ENDPOINT_REGISTRY.csv').open(encoding='utf-8-sig', newline='') as stream:
+            rows = [row for row in csv.DictReader(stream) if row.get('Policy ID') == policy_id]
+        if len(rows) != 1:
+            raise ProviderBlocked('policy_not_registered')
+        row = rows[0]
+        required = ('Source', 'Endpoint URL', 'Purpose', 'Rights evidence',
+                    'Review expires UTC', 'Daily requests', 'Enabled',
+                    'Free access verified', 'Method', 'Max response bytes',
+                    'Timeout seconds', 'Max cache age hours', 'Review status')
+        if any(not isinstance(row.get(name), str) for name in required):
+            raise ProviderBlocked('invalid_policy_registry')
+        source = row['Source']
+        with (root / 'DATA_SOURCE_REGISTRY.csv').open(encoding='utf-8-sig', newline='') as stream:
+            sources = [r for r in csv.DictReader(stream) if r.get('Source') == source]
+        with (root / 'API_CREDENTIAL_REGISTRY.csv').open(encoding='utf-8-sig', newline='') as stream:
+            access = [r for r in csv.DictReader(stream) if r.get('Source') == source]
+        if len(sources) != 1 or len(access) != 1:
+            raise ProviderBlocked('source_not_registered')
+        if row.get('Review status') != 'approved':
+            raise ProviderBlocked('review_not_approved')
+        expires = datetime.fromisoformat(row['Review expires UTC'].replace('Z', '+00:00'))
+        if expires.tzinfo is None or expires.utcoffset() is None:
+            raise ProviderBlocked('invalid_policy_expiry')
+        enabled = row['Enabled'].lower() == 'true'
+        free_verified = row['Free access verified'].lower() == 'true'
+        daily_requests = int(row['Daily requests'])
+        max_bytes = int(row['Max response bytes'])
+        timeout_seconds = int(row['Timeout seconds'])
+        max_cache_age_hours = int(row['Max cache age hours'])
+        method = row['Method'].upper()
+        url = row['Endpoint URL']
+        rights = row['Rights evidence'].strip()
+        purpose = row['Purpose'].strip()
+        if not _url_allowed(url) or not rights or not purpose:
+            raise ProviderBlocked('incomplete_policy')
+        if not 1 <= daily_requests <= 100 or not 1024 <= max_bytes <= 10_000_000:
+            raise ProviderBlocked('invalid_policy_limits')
+        if not 1 <= timeout_seconds <= 30 or method != 'GET':
+            raise ProviderBlocked('invalid_policy_limits')
+        if not 1 <= max_cache_age_hours <= 8760:
+            raise ProviderBlocked('invalid_policy_limits')
+        return EndpointPolicy(policy_id, source, url, purpose, rights, expires,
+                              daily_requests, enabled, free_verified, method,
+                              max_bytes, timeout_seconds, max_cache_age_hours)
+    except ProviderBlocked:
+        raise
+    except (OSError, csv.Error, KeyError, TypeError, ValueError):
+        raise ProviderBlocked('invalid_policy_registry') from None
 
 
 def reserve_request(db, policy, *, url, purpose, method='GET', now=None):

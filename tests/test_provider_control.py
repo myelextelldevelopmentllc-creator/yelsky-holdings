@@ -7,7 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from research.provider_control import EndpointPolicy, ProviderBlocked, reserve_request
+from research.provider_control import EndpointPolicy, ProviderBlocked, load_endpoint_policy, reserve_request
 
 NOW = datetime(2026, 11, 28, tzinfo=timezone.utc)
 POLICY = EndpointPolicy('fixture-v1', 'Synthetic', 'https://example.invalid/data',
@@ -35,6 +35,21 @@ class ProviderControlTests(unittest.TestCase):
             with self.subTest(reason=reason), self.assertRaisesRegex(ProviderBlocked, reason):
                 self.reserve(policy)
         self.assertEqual(self.db.execute('SELECT name FROM sqlite_master').fetchall(), [])
+
+    def test_keyless_pilot_policy_is_loaded_from_authoritative_registries(self):
+        policy = load_endpoint_policy('nyfed-gscpi-v1')
+        self.assertEqual(policy.source, 'New York Fed GSCPI')
+        self.assertEqual(policy.url, 'https://www.newyorkfed.org/medialibrary/research/interactives/data/gscpi/gscpi_interactive_data.csv')
+        self.assertTrue(policy.enabled)
+        self.assertTrue(policy.free_access_verified)
+        self.assertEqual(policy.daily_requests, 1)
+        self.assertEqual(policy.max_bytes, 2_000_000)
+        self.assertEqual(policy.timeout_seconds, 8)
+        self.assertEqual(policy.max_cache_age_hours, 168)
+
+    def test_unregistered_policy_fails_closed(self):
+        with self.assertRaisesRegex(ProviderBlocked, 'policy_not_registered'):
+            load_endpoint_policy('missing-policy')
 
     def test_exact_endpoint_purpose_method_and_safe_diagnostics(self):
         for kwargs in [
