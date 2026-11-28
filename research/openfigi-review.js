@@ -207,7 +207,7 @@
     if (!reviewer || draft.note.length < 20 || !validEvidenceUrl(draft.evidence_url) || !draft.attested) return;
     state.decisions.set(candidate.candidate_id, {
       candidate_id: candidate.candidate_id, decision, reviewer,
-      note: draft.note, evidence_url: draft.evidence_url,
+      note: draft.note, evidence_url: draft.evidence_url, attested: true,
     });
     state.exported = false;
     render();
@@ -245,7 +245,14 @@
       state.activeJob = 0; state.decisions.clear(); state.drafts.clear(); state.exported = false;
       renderJobPicker(); render();
       setStatus(`${state.snapshot.candidate_count} candidate(s) loaded from ${state.snapshot.job_count} bounded mapping job(s).`);
-    } catch (error) { state.snapshot = null; $("of-job").disabled = true; setStatus(error.message || "Could not read candidate file.", true); }
+    } catch (error) {
+      state.snapshot = null; state.decisions.clear(); state.drafts.clear();
+      $("of-job").replaceChildren(new Option("Import candidates first", "")); $("of-job").disabled = true;
+      $("of-context").replaceChildren(node("p", "No listing snapshot loaded.", "of-empty"));
+      $("of-candidates").replaceChildren(node("p", "Import a sanitized OpenFIGI snapshot to display candidate IDs.", "of-empty"));
+      $("of-export").disabled = true;
+      setStatus(error.message || "Could not read candidate file.", true);
+    }
   });
   $("of-listing-file").addEventListener("change", async (event) => {
     const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;

@@ -22,6 +22,7 @@ on:
       - 'tests/test_massive_history.py'
       - 'tests/test_brain_index.py'
       - 'tests/browser_dashboard.py'
+      - 'tests/browser_openfigi_review.py'
       - 'tests/browser_market_views.py'
       - 'tests/browser_terminal.py'
       - 'tests/terminal_shell_checks.py'
@@ -60,6 +61,7 @@ on:
       - 'tests/test_massive_history.py'
       - 'tests/test_brain_index.py'
       - 'tests/browser_dashboard.py'
+      - 'tests/browser_openfigi_review.py'
       - 'tests/browser_market_views.py'
       - 'tests/browser_terminal.py'
       - 'tests/terminal_shell_checks.py'
@@ -113,6 +115,7 @@ jobs:
       - name: Check desktop and mobile research flows
         run: |
           python3 tests/browser_dashboard.py --screenshots data/interface-preview
+          python3 tests/browser_openfigi_review.py
           python3 tests/browser_market_views.py --screenshots data/interface-preview
           python3 tests/browser_terminal.py --screenshots data/interface-preview
       - name: Save interface previews

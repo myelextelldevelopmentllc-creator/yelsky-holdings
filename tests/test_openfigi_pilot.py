@@ -63,10 +63,10 @@ class OpenFigiPilotTests(unittest.TestCase):
             "decisions": [
                 {"candidate_id": candidates[0]["candidate_id"], "decision": "confirmed",
                  "reviewer": "analyst", "note": "Confirmed against the retained venue listing.",
-                 "evidence_url": "https://www.nasdaq.com/market-activity/stocks/abc"},
+                 "evidence_url": "https://www.nasdaq.com/market-activity/stocks/abc", "attested": True},
                 {"candidate_id": candidates[1]["candidate_id"], "decision": "confirmed",
                  "reviewer": "analyst", "note": "Second venue candidate retained for review.",
-                 "evidence_url": "https://www.nyse.com/quote/XNYS:ABC"},
+                 "evidence_url": "https://www.nyse.com/quote/XNYS:ABC", "attested": True},
             ],
         })
         self.assertEqual(result, {"confirmed": 2, "rejected": 0})
@@ -86,7 +86,7 @@ class OpenFigiPilotTests(unittest.TestCase):
             "reviewed_at": "2026-11-28T13:00:00Z",
             "decisions": [{"candidate_id": rejected, "decision": "rejected",
                            "reviewer": "analyst", "note": "Venue evidence contradicts this candidate.",
-                           "evidence_url": "https://www.sec.gov/edgar/search/"}],
+                           "evidence_url": "https://www.sec.gov/edgar/search/", "attested": True}],
         })
         self.assertEqual(resolve_confirmed(self.db, "TICKER", "ABC"), [])
 
@@ -99,9 +99,14 @@ class OpenFigiPilotTests(unittest.TestCase):
             "reviewed_at": "2026-11-28T13:00:00Z",
             "decisions": [{"candidate_id": candidate_id, "decision": "confirmed",
                            "reviewer": "analyst", "note": "Confirmed with primary venue evidence.",
-                           "evidence_url": "http://example.com/security/abc"}],
+                           "evidence_url": "http://example.com/security/abc", "attested": True}],
         }
         with self.assertRaisesRegex(ValueError, "evidence_url_invalid"):
+            apply_review_ledger(self.db, ledger)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM openfigi_mapping_reviews").fetchone()[0], 0)
+        ledger["decisions"][0]["evidence_url"] = "https://example.com/security/abc"
+        ledger["decisions"][0]["attested"] = False
+        with self.assertRaisesRegex(ValueError, "review_attestation_required"):
             apply_review_ledger(self.db, ledger)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM openfigi_mapping_reviews").fetchone()[0], 0)
 
