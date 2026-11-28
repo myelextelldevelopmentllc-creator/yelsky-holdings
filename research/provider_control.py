@@ -58,16 +58,24 @@ def load_endpoint_policy(policy_id, *, root=None):
         if len(rows) != 1:
             raise ProviderBlocked('policy_not_registered')
         row = rows[0]
+        required = ('Source', 'Endpoint URL', 'Purpose', 'Rights evidence',
+                    'Review expires UTC', 'Daily requests', 'Enabled',
+                    'Free access verified', 'Method', 'Max response bytes',
+                    'Timeout seconds', 'Max cache age hours', 'Review status')
+        if any(not isinstance(row.get(name), str) for name in required):
+            raise ProviderBlocked('invalid_policy_registry')
         source = row['Source']
         with (root / 'DATA_SOURCE_REGISTRY.csv').open(encoding='utf-8-sig', newline='') as stream:
-            sources = {r['Source']: r for r in csv.DictReader(stream)}
+            sources = [r for r in csv.DictReader(stream) if r.get('Source') == source]
         with (root / 'API_CREDENTIAL_REGISTRY.csv').open(encoding='utf-8-sig', newline='') as stream:
-            access = {r['Source']: r for r in csv.DictReader(stream)}
-        if source not in sources or source not in access:
+            access = [r for r in csv.DictReader(stream) if r.get('Source') == source]
+        if len(sources) != 1 or len(access) != 1:
             raise ProviderBlocked('source_not_registered')
         if row.get('Review status') != 'approved':
             raise ProviderBlocked('review_not_approved')
         expires = datetime.fromisoformat(row['Review expires UTC'].replace('Z', '+00:00'))
+        if expires.tzinfo is None or expires.utcoffset() is None:
+            raise ProviderBlocked('invalid_policy_expiry')
         enabled = row['Enabled'].lower() == 'true'
         free_verified = row['Free access verified'].lower() == 'true'
         daily_requests = int(row['Daily requests'])
