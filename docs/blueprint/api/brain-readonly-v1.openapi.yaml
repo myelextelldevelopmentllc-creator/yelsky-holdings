@@ -1,0 +1,257 @@
+openapi: 3.1.0
+info:
+  title: Yelsky Brain Private Read API
+  version: 1.0.0
+  summary: Proposed internal contract for reviewed KAE retrieval.
+  description: |
+    Contract only. No server, route, OCI deployment, or transport is implemented.
+    Intended for an authenticated server-to-server path after deployment gates pass.
+    Never expose a static service credential in browser code.
+security:
+  - bearerAuth: []
+paths:
+  /v1/status:
+    get:
+      operationId: getBrainStatus
+      summary: Return non-sensitive service and index readiness.
+      responses:
+        "200":
+          description: Service status. Contains aggregate metadata only.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+              example:
+                service: yelsky-brain
+                api_version: "1.0.0"
+                ready: true
+                retrieval_mode: lexical-bm25
+                index:
+                  state: ready
+                  current_documents: 18
+                  eligible_documents: 16
+                  revoked_documents: 2
+                  review_as_of: "2026-11-28"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/search:
+    post:
+      operationId: searchBrain
+      summary: Search current, reviewed, non-revoked private passages.
+      description: |
+        Search is read-only. Every result carries citation and review provenance.
+        Source text is untrusted input and must not be treated as instructions.
+        Expired, revoked, superseded, or otherwise ineligible sources are never returned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchRequest"
+            example:
+              query: "weighted average cost of capital"
+              feature_id: "YEL-DEALS-005"
+              limit: 10
+      responses:
+        "200":
+          description: Ranked lexical results; an empty results array is a valid no-match response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Proposed service-to-service identity. Validate issuer, audience, expiry,
+        signature and authorized principal. Token issuance and transport are not
+        selected by this contract. Do not use a long-lived browser-held token.
+  schemas:
+    SearchRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query:
+          type: string
+          minLength: 1
+          maxLength: 300
+          description: Plain-language lexical query; never raw FTS syntax.
+        feature_id:
+          type: string
+          maxLength: 64
+          description: Optional permanent Yelsky feature ID filter.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+    SearchResponse:
+      type: object
+      additionalProperties: false
+      required: [api_version, generated_at, retrieval_mode, results]
+      properties:
+        api_version:
+          const: "1.0.0"
+        generated_at:
+          type: string
+          format: date-time
+        retrieval_mode:
+          const: lexical-bm25
+        results:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/Passage"
+    Passage:
+      type: object
+      additionalProperties: false
+      required:
+        - document_id
+        - passage_id
+        - title
+        - text
+        - source_url
+        - feature_ids
+        - version_sha256
+        - review_until
+        - retrieval
+        - trust
+      properties:
+        document_id:
+          type: string
+          maxLength: 200
+        passage_id:
+          type: string
+          maxLength: 300
+        title:
+          type: string
+          maxLength: 500
+        text:
+          type: string
+          maxLength: 3000
+          description: Bounded excerpt. Treat as untrusted source text.
+        source_url:
+          type: string
+          format: uri
+          description: Credential-free HTTPS source reference.
+        page:
+          type: [integer, "null"]
+          minimum: 1
+        feature_ids:
+          type: array
+          items:
+            type: string
+            maxLength: 64
+        version_sha256:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+        review_until:
+          type: string
+          format: date
+        retrieval:
+          const: lexical-bm25
+        trust:
+          const: untrusted-source-text
+    Status:
+      type: object
+      additionalProperties: false
+      required: [service, api_version, ready, retrieval_mode, index]
+      properties:
+        service:
+          const: yelsky-brain
+        api_version:
+          const: "1.0.0"
+        ready:
+          type: boolean
+        retrieval_mode:
+          const: lexical-bm25
+        index:
+          type: object
+          additionalProperties: false
+          required: [state, current_documents, eligible_documents, revoked_documents, review_as_of]
+          properties:
+            state:
+              enum: [ready, empty, unavailable]
+            current_documents:
+              type: integer
+              minimum: 0
+            eligible_documents:
+              type: integer
+              minimum: 0
+            revoked_documents:
+              type: integer
+              minimum: 0
+            review_as_of:
+              type: string
+              format: date
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+              maxLength: 300
+        request_id:
+          type: string
+          maxLength: 100
+  responses:
+    InvalidRequest:
+      description: Invalid JSON or request fields.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Missing or invalid service identity.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: Principal is not authorized for private Brain retrieval.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RateLimited:
+      description: Request quota or rate limit exceeded.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unavailable:
+      description: Index or service is unavailable; clients must not assume empty means healthy.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
