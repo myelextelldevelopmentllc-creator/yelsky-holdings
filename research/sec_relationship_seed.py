@@ -7,8 +7,10 @@ from research.relationship_graph import add_edge
 FILING_URL = 'https://www.sec.gov/Archives/edgar/data/1022652/000102265226000005/insg-20251231.htm'
 ISSUER_CIK = '0001022652'
 DISCLOSED_PARTIES = (
-    {'name': 'Hon Hai Precision Industry Co., Ltd. (Foxconn)', 'kind': 'manufactures_for'},
-    {'name': 'Inventec Appliance Corporation (IAC)', 'kind': 'manufactures_for'},
+    {'name': 'Hon Hai Precision Industry Co., Ltd. (Foxconn)', 'kind': 'manufactures_for',
+     'issuer_name_prefix': 'HON HAI PRECISION INDUSTRY'},
+    {'name': 'Inventec Appliance Corporation (IAC)', 'kind': 'manufactures_for',
+     'issuer_name_prefix': 'INVENTEC APPLIANCE'},
 )
 
 
@@ -25,6 +27,12 @@ def seed_inseego_manufacturers(db, *, issuer_entity_id, counterparty_entities):
         if not entity_id:
             rows.append({'name': party['name'], 'status': 'pending_identity'})
             continue
+        identity = db.execute(
+            'SELECT i.name FROM entity_issuer_links l JOIN issuers i USING(cik) WHERE l.entity_id=?',
+            (entity_id,)).fetchone()
+        if not identity or not identity[0].upper().startswith(party['issuer_name_prefix']):
+            rows.append({'name': party['name'], 'status': 'pending_identity_mismatch'})
+            continue
         try:
             edge_id = add_edge(
                 db, source_entity=entity_id, target_entity=issuer_entity_id,
@@ -34,6 +42,6 @@ def seed_inseego_manufacturers(db, *, issuer_entity_id, counterparty_entities):
                 valid_from='2025-01-01T00:00:00Z', weight=1.0)
             rows.append({'name': party['name'], 'status': 'recorded',
                          'edge_id': edge_id, 'relationship': 'manufactures_for'})
-        except Exception:
+        except (ValueError, KeyError):
             rows.append({'name': party['name'], 'status': 'pending_identity_or_schema'})
     return rows
