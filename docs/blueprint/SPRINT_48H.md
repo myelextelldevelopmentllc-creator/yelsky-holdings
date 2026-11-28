@@ -141,3 +141,13 @@ source observation and relationship validity, not a claim that the analyst had
 reviewed the evidence at that historical date.
 
 See SPRINT_VALIDATION.md for this increment's measured results and open gates.
+
+## Concurrent main update observed before handoff
+
+Main advanced to 26ee755bb8bdeb023889cccc3d549e2336c80377 while this PR was
+prepared. It adds a US directory snapshot history reader, a 35-chapter scope
+audit and an unconfirmed Solésence/BASF candidate. Those files do not overlap this
+increment; GitHub reports this PR mergeable. Do not rebuild that snapshot reader.
+The next identity step is permitted global instrument resolution with historical
+scope and conflict handling. The 156-test result above applies to this PR's
+recorded baseline, not independent validation of the concurrent increment.
