@@ -1,8 +1,6 @@
 name: Final acquisition bounded checks
 on:
-  push:
-    branches: [docs/final-acquisition-batches-6-7]
-    paths: ['.github/workflows/final-acquisition-bounded.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
