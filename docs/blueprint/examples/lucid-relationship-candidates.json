@@ -1,0 +1,45 @@
+{
+  "format": "yelsky-disclosed-relationships-v1",
+  "candidates": [
+    {
+      "candidate_id": "lucid-group-lucid-usa-subsidiary-ex21-2025",
+      "source": {
+        "kind": "issuer",
+        "cik": "0001811210",
+        "name": "Lucid Group, Inc."
+      },
+      "target": {
+        "kind": "legal_entity",
+        "legal_name": "Lucid USA, Inc.",
+        "jurisdiction": "US-DE",
+        "identity_evidence_url": "https://www.sec.gov/Archives/edgar/data/1811210/000162828026011053/fy25form10-kxex211.htm"
+      },
+      "kind": "owns",
+      "evidence_url": "https://www.sec.gov/Archives/edgar/data/1811210/000162828026011053/fy25form10-kxex211.htm",
+      "evidence_label": "Exhibit 21.1 — significant subsidiaries as of 2025-12-31",
+      "observed_at": "2026-02-25T00:00:00Z",
+      "valid_from": "2025-12-31T00:00:00Z"
+    },
+    {
+      "candidate_id": "panasonic-pidsa-supplies-lucid-usa-battery-cells-2024",
+      "source": {
+        "kind": "legal_entity",
+        "legal_name": "Panasonic Corporation of North America d/b/a Panasonic Industrial Devices Sales Company of America",
+        "jurisdiction": "US-NJ",
+        "identity_evidence_url": "https://www.sec.gov/Archives/edgar/data/1811210/000162828024046263/q3fy2410q-ex101.htm"
+      },
+      "target": {
+        "kind": "legal_entity",
+        "legal_name": "Lucid USA, Inc.",
+        "jurisdiction": "US-DE",
+        "identity_evidence_url": "https://www.sec.gov/Archives/edgar/data/1811210/000162828026011053/fy25form10-kxex211.htm"
+      },
+      "kind": "supplies",
+      "evidence_url": "https://www.sec.gov/Archives/edgar/data/1811210/000162828024046263/q3fy2410q-ex101.htm",
+      "evidence_label": "Exhibit 10.1 — Production Pricing Agreement identifying seller, goods and delivery location",
+      "observed_at": "2024-11-07T00:00:00Z",
+      "valid_from": "2024-10-01T00:00:00Z",
+      "valid_until": "2026-12-31T00:00:00Z"
+    }
+  ]
+}

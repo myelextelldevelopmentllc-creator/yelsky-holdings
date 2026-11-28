@@ -18,7 +18,8 @@ function initTerminalShell() {
   const routeCodes = {
     desk: "HOME", universe: "EQS", watchlist: "WATCH", terminal: "DES", brain: "BRAIN",
     investments: "JOURNAL", news: "NEWS", models: "MODEL", calendar: "CAL",
-    methodology: "METHOD", guide: "HELP", data: "DATA", identity: "IDENTITY", storage: "STORE",
+    methodology: "METHOD", guide: "HELP", data: "DATA", identity: "IDENTITY",
+    exposure: "EXPOSURE", storage: "STORE",
   };
   const tabCodes = {
     filing: "FA", check: "CHECK", charts: "CHART", compare: "COMP", ideas: "IDEAS",
@@ -380,3 +381,4 @@ function initTerminalShell() {
   });
   if (readPreference(prefix + "enabled", "false") === "true") enable(true, true);
 }
+
