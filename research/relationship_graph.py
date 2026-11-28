@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import sqlite3
 from uuid import NAMESPACE_URL, uuid5
 
-KINDS = ('supplies', 'owns', 'competes_with')
+KINDS = ('supplies', 'manufactures_for', 'owns', 'competes_with')
 
 
 def _time(value):
@@ -23,7 +23,7 @@ def migrate(db: sqlite3.Connection):
         db.execute('CREATE TABLE IF NOT EXISTS relationship_edges ('
                    'edge_id TEXT PRIMARY KEY, source_entity TEXT NOT NULL REFERENCES entity_registry(entity_id), '
                    'target_entity TEXT NOT NULL REFERENCES entity_registry(entity_id), '
-                   'kind TEXT NOT NULL CHECK(kind IN (\'supplies\',\'owns\',\'competes_with\')), '
+                   'kind TEXT NOT NULL CHECK(kind IN (\'supplies\',\'manufactures_for\',\'owns\',\'competes_with\')), '
                    'evidence_url TEXT NOT NULL, evidence_label TEXT NOT NULL, '
                    'observed_at TEXT NOT NULL, valid_from TEXT, valid_until TEXT, '
                    'weight REAL CHECK(weight IS NULL OR (weight>=0 AND weight<=1)), '
@@ -83,6 +83,14 @@ def neighbors(db, entity_id, *, as_of, direction='out', kind=None):
     return [dict(zip(('edge_id','source_entity','target_entity','kind','evidence_url',
                       'evidence_label','observed_at','valid_from','valid_until','weight'), row))
             for row in db.execute(query + ' ORDER BY edge_id', params)]
+
+
+def has_edges(db):
+    """Whether the reversible relationship table has any recorded rows."""
+    try:
+        return db.execute('SELECT EXISTS(SELECT 1 FROM relationship_edges)').fetchone()[0] == 1
+    except sqlite3.OperationalError:
+        return False
 
 
 def rollback(db):

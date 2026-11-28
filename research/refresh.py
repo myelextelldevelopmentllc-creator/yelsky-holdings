@@ -114,7 +114,57 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
         merged_caps = merge_caps(db, universe['snapshot_id'], cap_data, daily_prices['prices'] if daily_prices else {}, split_data, as_of)
         market_caps = caps_csv(merged_caps, data_root / 'exports' / 'market-caps.csv', as_of)
         screens = run_screens(db, config, as_of, data_root / "exports" / "screens.csv", market_caps=market_caps)
+        from .world_bank_pilot import pilot_status
+        pilot_path = data_root / "raw" / "macro" / "world-bank-us-population.json"
+        pilot_cache_db = connect(data_root / "cache" / "provider-budget.sqlite")
+        pilot_result = {"status": "disabled", "reason": "dataset rights review pending"}
+        pilot_cache_db.close()
+        pilot_db = connect(data_root / "cache" / "provider-budget.sqlite")
+        try:
+            pilot_health = pilot_status(pilot_db, pilot_path)
+        except Exception:
+            pilot_health = {"status": pilot_result.get("status", "unconfigured"),
+                            "source": "World Bank"}
+        finally:
+            pilot_db.close()
         report = build_report(db, staging / "index.html", as_of, price_csv=market_caps, external_data=True)
+        report["provider_pilots"] = [{
+            "source": "World Bank", "indicator": "US annual population",
+            "status": pilot_health.get("status", "unconfigured"),
+            "latest_period": pilot_health.get("latest_period"),
+            "source_last_updated": pilot_health.get("source_last_updated"),
+            "retrieved_at": pilot_health.get("retrieved_at"),
+            "rows_cached": pilot_health.get("cached_rows", 0),
+            "page": pilot_health.get("page"), "pages_total": pilot_health.get("pages_total"),
+            "attribution": "The World Bank: World Development Indicators, SP.POP.TOTL.",
+            "rights": "Dataset-specific source terms; underlying third party data noted.",
+            "license_url": "https://www.worldbank.org/ext/en/legal/terms-conditions/datasets",
+            "refresh_status": pilot_result.get("status", "not_attempted"),
+            "refresh_reason": pilot_result.get("reason"),
+        }]
+        from .entities import migrate as migrate_entities
+        from .relationship_graph import migrate as migrate_graph
+        from .sec_relationship_seed import seed_inseego_manufacturers
+        migrate_entities(db)
+        migrate_graph(db)
+        def issuer_entity(cik):
+            row = db.execute("SELECT entity_id FROM entity_issuer_links WHERE cik=?", (cik,)).fetchone()
+            return row[0] if row else None
+        counterparty_ids = {
+            "Hon Hai Precision Industry Co., Ltd. (Foxconn)": issuer_entity("0001033767"),
+            "Inventec Appliance Corporation (IAC)": issuer_entity("0001107461"),
+        }
+        graph_seed = seed_inseego_manufacturers(
+            db, issuer_entity_id=issuer_entity("0001022652"),
+            counterparty_entities=counterparty_ids)
+        from .relationship_graph import has_edges
+        graph_visible = has_edges(db)
+        report["relationship_pilot"] = {
+            "status": "available" if graph_visible else "pending_identity",
+            "focal_company": "Inseego Corp.", "fiscal_period": "2025",
+            "source_url": "https://www.sec.gov/Archives/edgar/data/1022652/000102265226000005/insg-20251231.htm",
+            "relationships": graph_seed, "recorded_edges": sum(x.get("status") == "recorded" for x in graph_seed),
+        }
         shutil.copyfile(Path(__file__).resolve().parent.parent / "docs" / "AI_USER_GUIDE.md",
                         staging / "AI_USER_GUIDE.md")
         shutil.copyfile(Path(__file__).resolve().parent.parent / "docs" / "PASSION_PROJECT_PLAYBOOK.md",
@@ -143,6 +193,9 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
                     "companyfacts_zip_sha256": bulk["companyfacts_zip_sha256"],
                     "market_caps": {"status":"available" if len(merged_caps["prices"])==len(symbols) else "partial" if merged_caps["prices"] else "unavailable", "fmp_status":cap_data.get("status"), "fmp_available":merged_caps["fmp_available"], "sec_estimated":merged_caps["sec_estimated"], "fallback_rejections":merged_caps["rejections"], "split_status":merged_caps["split_status"],"provider_status":cap_data.get("provider_status"),"diagnostics":cap_data.get("diagnostics",[])[:5],"requests":cap_data.get("requests",0),"rejected_rows":cap_data.get("rejected_rows",0),"available":len(merged_caps["prices"]),"requested":len(symbols)},
                     "screen_runs": report["run_ids"], "market_prices": price_summary, "price_refresh": read_price_status(data_root / "raw" / "market" / "massive-status.json", as_of), "news_status": report["news_status"]}
+        manifest["provider_pilots"] = report["provider_pilots"]
+        manifest["relationship_pilot"] = report["relationship_pilot"]
+        manifest["relationship_pilot"] = report["relationship_pilot"]
         (staging / "refresh.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     validate_site_assets(staging)
     _promote(staging, site_dir)
@@ -180,3 +233,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
