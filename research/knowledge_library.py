@@ -225,6 +225,101 @@ def export_brain_index(root: Path, output: Path, *,
     finally:
         con.close()
 
+
+def diagnose(root: Path, *, today: date | None = None) -> dict:
+    """Read-only readiness checks; emit aggregate results and no filesystem paths."""
+    today = today or date.today()
+    checks: list[dict] = []
+
+    def record(name: str, passed: bool, detail: str) -> None:
+        checks.append({"name": name, "status": "pass" if passed else "fail",
+                       "detail": detail})
+
+    requested = Path(root).expanduser()
+    if requested.is_symlink():
+        record("library_root", False, "Root must not be a symlink")
+        return {"ready": False, "checks": checks, "index": None}
+    try:
+        resolved = private_path(requested)
+    except (OSError, ValueError):
+        record("library_root", False, "Root is unavailable or inside the repository")
+        return {"ready": False, "checks": checks, "index": None}
+    if not resolved.is_dir():
+        record("library_root", False, "Initialize the library first")
+        return {"ready": False, "checks": checks, "index": None}
+    record("library_root", True, "Library root exists outside the repository")
+
+    if os.name != "posix":
+        record("owner_only_permissions", False,
+               "This platform's owner-only ACLs cannot be verified by this check")
+    else:
+        private_dirs = [resolved, *(resolved / name for name in DIRECTORIES)]
+        dirs_ok = all(
+            path.is_dir() and not path.is_symlink()
+            and not (path.stat().st_mode & 0o077)
+            and path.stat().st_uid == os.getuid()
+            for path in private_dirs
+        )
+        record("owner_only_permissions", dirs_ok,
+               "All library directories are owner-only" if dirs_ok
+               else "A required library directory is missing or not owner-only")
+
+    fts5_ok = False
+    try:
+        with sqlite3.connect(":memory:") as probe:
+            probe.execute("CREATE VIRTUAL TABLE temp.kae_fts_probe USING fts5(text)")
+            probe.execute("DROP TABLE temp.kae_fts_probe")
+        fts5_ok = True
+    except sqlite3.Error:
+        pass
+    record("sqlite_fts5", fts5_ok,
+           "SQLite FTS5 is available" if fts5_ok else "SQLite FTS5 is unavailable")
+
+    db = resolved / "index" / "knowledge.sqlite"
+    db_private = (
+        db.is_file() and not db.is_symlink()
+        and os.name == "posix"
+        and not (db.stat().st_mode & 0o077)
+        and db.stat().st_uid == os.getuid()
+    )
+    record("private_index", db_private,
+           "Private index exists and is owner-only" if db_private
+           else "Private index is missing or its permissions cannot be verified")
+    if not db_private:
+        return {"ready": False, "checks": checks, "index": None}
+
+    index_summary = None
+    try:
+        con = open_private_db(db)
+        try:
+            integrity = con.execute("PRAGMA integrity_check").fetchone()
+            integrity_ok = bool(integrity and integrity[0] == "ok")
+            record("sqlite_integrity", integrity_ok,
+                   "SQLite integrity check passed" if integrity_ok
+                   else "SQLite integrity check failed")
+
+            tables = {row[0] for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table','view')"
+            )}
+            required = {"kae_current", "kae_versions", "kae_revoked",
+                        "kae_passages", "kae_fts"}
+            schema_ok = required.issubset(tables)
+            record("library_schema", schema_ok,
+                   "Required KAE tables and FTS index are present" if schema_ok
+                   else "Required KAE tables or FTS index are missing")
+
+            if schema_ok:
+                con.execute("SELECT count(*) FROM kae_fts").fetchone()
+                index_summary = status(resolved, today=today)
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+        record("index_read", False,
+               "Index could not be safely opened or inspected")
+
+    ready = bool(checks) and all(item["status"] == "pass" for item in checks)
+    return {"ready": ready, "checks": checks, "index": index_summary}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root",type=Path,required=True)
@@ -233,6 +328,7 @@ def main():
     a.add_argument("--registry",type=Path,required=True)
     a.add_argument("--coverage",type=Path,required=True)
     sub.add_parser("status")
+    sub.add_parser("doctor", help="Read-only local library readiness checks")
     b=sub.add_parser("search")
     b.add_argument("--query",required=True)
     b.add_argument("--feature")
@@ -245,11 +341,15 @@ def main():
         result=initialize(args.root,args.registry,args.coverage)
     elif args.command=="status":
         result=status(args.root)
+    elif args.command=="doctor":
+        result=diagnose(args.root)
     elif args.command=="export-brain":
         result=export_brain_index(args.root,args.output,feature=args.feature)
     else:
         result=full_text_search(args.root,args.query,feature=args.feature,limit=args.limit)
     print(json.dumps(result,ensure_ascii=False))
+    if args.command=="doctor" and not result["ready"]:
+        raise SystemExit(1)
 
 if __name__=="__main__":
     main()
