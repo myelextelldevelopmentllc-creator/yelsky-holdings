@@ -3347,3 +3347,22 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 @media print {
   #shell-tools, #shell-inspector, .shell-switch { display: none !important; }
 }
+
+.identity-import-label { position: relative; overflow: hidden; }
+.identity-import-label input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.identity-controls { margin: 18px 0; }
+.identity-controls select { max-width: 100%; }
+.identity-comparison { min-width: 0; padding: 18px; }
+.identity-comparison .identity-name { font-size: 1.1rem; font-weight: 650; overflow-wrap: anywhere; }
+#identity-evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
+.identity-filing, #identity-decision { grid-column: 1 / -1; }
+.identity-filing { padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.identity-saved { grid-column: 1 / -1; }
+#identity-decision { display: grid; gap: 12px; }
+#identity-decision[hidden] { display: none; }
+#identity-decision > label { display: grid; gap: 6px; }
+#identity-decision textarea, #identity-decision input:not([type=checkbox]) { width: 100%; }
+.identity-attest { grid-template-columns: auto 1fr !important; align-items: start; }
+.identity-attest input { margin-top: .3em; }
+@media (max-width: 700px) { #identity-evidence { grid-template-columns: 1fr; } }
+

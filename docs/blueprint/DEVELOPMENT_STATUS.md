@@ -1,6 +1,6 @@
 # Development checkpoint — 28 November 2026 ET
 
-Audited main `19ab6a85095dd8ec45a5b6bb302438e622be2802` against
+Audited main `4d1714136057b7e013fd9763e43db571a2e3d0a0` against
 `IMPLEMENTATION_PLAN_V03.md` and `MIGRATION_PLAN.md`.
 
 ## Current stage
@@ -8,8 +8,9 @@ Audited main `19ab6a85095dd8ec45a5b6bb302438e622be2802` against
 YELSKY is an existing US equity research workbench being expanded into the global
 blueprint. PR D now has the registry validator, bounded transport, private status
 integration, a reviewed keyless indicator pilot, and the shared provider endpoint
-registry. This increment adds a GLEIF legal-entity identity candidate adapter;
-its runtime remains disabled until its response schema is validated.
+registry. This increment adds a GLEIF legal-entity identity candidate adapter
+and analyst review flow. One bounded live API response passed schema validation
+on 28 November; the endpoint is enabled under its reviewed ten-request/day cap.
 PR A preservation fixtures, PR B optional terminal shell and PR C additive
 identity pilot exist on main. Their existence does not complete the wider phases.
 
@@ -46,10 +47,15 @@ CoinGecko and USDA diagnostics remain unresolved.
   without reviewed free-access evidence. GSCPI loads its endpoint and limits from
   this record instead of hardcoding runtime permissions.
 - GLEIF search uses that same policy model with a legal-name query allowlist, a
-  ten-result page cap, and a ten-request/day YELSKY cap. Its free CC0 access is
-  recorded; runtime stays disabled pending validation of the live API response
-  schema. Candidate LEIs are stored separately, and `entity_identifiers` is only
-  changed after an explicit human-confirmation function records reviewer and note.
+  ten-result page cap, and a ten-request/day YELSKY cap. One bounded live response
+  returned HTTP 200, JSON:API content type, a `data`/`meta` envelope, and a record
+  normalized into the expected legal name, LEI, jurisdiction and status fields.
+  The response was 3,597 bytes; raw response content was not retained. Runtime is
+  enabled. The Entity Identity Review workspace compares private candidates with
+  a selected YELSKY issuer and available SEC filing. Confirmation is exported
+  from the static browser and imported into the private SQLite issuer master only
+  through `gleif-import-review`, which requires a prior search, known CIK, reviewer
+  and evidence note.
 - NY Fed GSCPI is the first enabled keyless pilot. Its exact CSV endpoint uses
   one durable request reservation per UTC day, disables redirects, caps transfer
   size and timeout, and retains each release vintage in a private SQLite cache.
@@ -62,7 +68,8 @@ CoinGecko and USDA diagnostics remain unresolved.
 
 ## Validation
 
-The current local suite passes 149 Python tests. Registry check: 528 features,
+The prior local suite passed 149 Python tests. This increment adds tests for
+candidate IDs and audited review-ledger import. Registry check: 528 features,
 528 coverage rows, 224 sources, 224 access rows, two valid endpoint policies, zero errors. Focused provider
 tests cover vintage preservation, malformed data, private cache round-trip,
 daily request exhaustion, transport failure accounting and refresh isolation.
@@ -72,19 +79,18 @@ concurrent connections, caller transaction preservation and corrupt registries.
 
 Local browser suite could not launch because `/usr/bin/chromium` points to a
 missing executable. No browser parity or deployed-device result is claimed.
-The existing full Python/JS/browser CI remains the review gate and now also runs
-registry validation when blueprint CSVs change. No production deployment, secret
-read, provider request or paid access occurred.
+The existing full Python/JS/browser CI remains the review gate and also runs
+registry validation when blueprint CSVs change. One representative public GLEIF
+request was made for the schema check; no credentials, paid access, or deployment.
 
 ## Next implementation increments
 
-1. Validate the GLEIF API JSON schema with a bounded response and representative
-   search; keep it disabled until that check passes.
-2. Build the review UI that lets an analyst compare a candidate LEI with its
-   issuer filing/registration evidence before confirming the identifier link.
-3. Review the next keyless source only after GLEIF's endpoint test, then add it
+1. Run the end-to-end analyst review flow with a private search snapshot and a
+   disposable issuer database; verify a human confirmation is audited and that
+   no candidate is auto-linked.
+2. Review the next keyless source only after GLEIF's endpoint test, then add it
    through the same policy, cache, freshness, and status contract.
-4. Resume the supplier/customer graph pilot when canonical counterparty issuer
+3. Resume the supplier/customer graph pilot when canonical counterparty issuer
    identities are supported by filing evidence.
 
 Budget limitations: limits apply per stable policy ID per UTC day in one local

@@ -9,7 +9,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from research.database import connect
 from research.gleif_pilot import (POLICY, build_search_url, confirm_candidate,
-    fetch_candidates, normalize, persist_candidates, read_status, save_snapshot)
+    fetch_candidates, import_review_ledger, normalize, persist_candidates,
+    read_status, save_snapshot)
 from research.provider_control import ProviderBlocked
 
 NOW = datetime(2026, 11, 28, tzinfo=timezone.utc)
@@ -31,15 +32,14 @@ class FakeResponse:
 
 
 class GleifPilotTests(unittest.TestCase):
-    def test_policy_is_bound_but_disabled_until_endpoint_schema_check(self):
+    def test_policy_uses_reviewed_bounded_live_schema_gate(self):
         self.assertEqual(POLICY.source, 'GLEIF')
         self.assertEqual(POLICY.allowed_query_parameters,
                          ('filter[entity.legalName]', 'page[number]', 'page[size]'))
-        self.assertFalse(POLICY.enabled)
+        self.assertTrue(POLICY.enabled)
         db = sqlite3.connect(':memory:')
         with self.assertRaisesRegex(ProviderBlocked, 'disabled'):
-            fetch_candidates(db, 'Example Holdings')
-        self.assertEqual(db.execute('SELECT name FROM sqlite_master').fetchall(), [])
+            fetch_candidates(db, 'Example Holdings', policy=replace(POLICY, enabled=False))
         db.close()
 
     def test_query_url_uses_only_allowlisted_filters_and_bounded_page(self):
@@ -60,6 +60,7 @@ class GleifPilotTests(unittest.TestCase):
         self.assertEqual(candidate['lei'], LEI)
         self.assertEqual(candidate['legal_name'], 'Example Holdings, Inc.')
         self.assertEqual(candidate['registration_status'], 'ISSUED')
+        self.assertRegex(candidate['candidate_id'], r'^[a-f0-9]{64}$')
         self.assertNotIn('cik', candidate)
         with self.assertRaisesRegex(ValueError, 'duplicate_lei'):
             normalize({'data': PAYLOAD['data'] * 2}, query='Example', retrieved_at=NOW.isoformat())
@@ -102,12 +103,31 @@ class GleifPilotTests(unittest.TestCase):
                 reviewer='Analyst', note='Already reviewed')['status'], 'already_confirmed')
             db.close()
 
-    def test_disabled_status_is_explicit_and_cache_is_private(self):
+    def test_review_ledger_import_applies_only_audited_confirmations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = connect(Path(directory) / 'research.sqlite3')
+            db.execute("INSERT INTO issuers VALUES (?,?,?,?,?)",
+                       ('0000000001', 'Example Holdings, Inc.', None, None, NOW.isoformat()))
+            candidate = normalize(PAYLOAD, query='Example Holdings', retrieved_at=NOW.isoformat())['candidates'][0]
+            persist_candidates(db, {'candidates':[candidate]})
+            ledger = {'format':'yelsky-gleif-review-v1','decisions':[{
+                'candidate_id':candidate['candidate_id'],'cik':'0000000001',
+                'reviewer':'Analyst','note':'Compared the issuer filing and official legal registration record.',
+                'reviewed_at':NOW.isoformat(),'decision':'confirmed'}]}
+            self.assertEqual(import_review_ledger(db, ledger)['confirmed'], 1)
+            self.assertEqual(db.execute('SELECT value FROM entity_identifiers WHERE scheme="LEI"').fetchone()[0], LEI)
+            self.assertEqual(import_review_ledger(db, ledger)['results'][0]['status'], 'already_confirmed')
+            ledger['decisions'][0]['decision'] = 'rejected'
+            with self.assertRaisesRegex(ValueError, 'only_confirmations'):
+                import_review_ledger(db, ledger)
+            db.close()
+
+    def test_enabled_status_is_explicit_and_cache_is_private(self):
         result = normalize(PAYLOAD, query='Private test query', retrieved_at=NOW.isoformat())
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'gleif.json'
             save_snapshot(result, path)
-            self.assertEqual(read_status(path)['status'], 'disabled')
+            self.assertEqual(read_status(path)['status'], 'available')
             self.assertNotIn('query', read_status(path))
 
 

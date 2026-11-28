@@ -94,6 +94,12 @@ def parser() -> argparse.ArgumentParser:
     model.add_argument("--exchange", help="Disambiguate listings")
     model.add_argument("--assumptions", type=Path, help="JSON with editable model assumptions")
     model.add_argument("--out", type=Path, required=True, help="Output .xlsx path")
+    gleif_search = sub.add_parser("gleif-search", help="Run one bounded GLEIF legal-name search and save a private candidate snapshot")
+    gleif_search.add_argument("query", help="Legal entity name to search")
+    gleif_search.add_argument("--out", type=Path, default=Path("data/raw/identity/gleif-search.json"),
+                              help="Private JSON snapshot output path")
+    gleif_review = sub.add_parser("gleif-import-review", help="Import analyst-confirmed LEI links exported from the dashboard")
+    gleif_review.add_argument("ledger", type=Path, help="JSON review ledger exported by the dashboard")
     return p
 
 
@@ -135,6 +141,20 @@ def main(argv: list[str] | None = None) -> int:
                 value = cik10(args.value) if args.scheme == "CIK" else args.value.strip().upper()
                 result = {"entity_ids": resolve(db, args.scheme, value,
                                                scope=args.scope, as_of=args.as_of)}
+            elif args.command == "gleif-search":
+                from .gleif_pilot import fetch_candidates, persist_candidates, save_snapshot
+                candidates = fetch_candidates(db, args.query)
+                persist_candidates(db, candidates)
+                save_snapshot(candidates, args.out)
+                result = {"query": candidates["query"],
+                          "candidate_count": len(candidates["candidates"]),
+                          "retrieved_at": candidates["retrieved_at"],
+                          "output": str(args.out), "policy": "gleif-lei-name-search-v1",
+                          "identity_links_created": 0}
+            elif args.command == "gleif-import-review":
+                from .gleif_pilot import import_review_ledger
+                ledger = json.loads(args.ledger.read_text(encoding="utf-8"))
+                result = import_review_ledger(db, ledger)
             elif args.command == "status":
                 result = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                           for table in ("issuers", "securities", "security_observations", "filings",
@@ -223,3 +243,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

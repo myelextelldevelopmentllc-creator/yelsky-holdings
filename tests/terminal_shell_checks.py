@@ -82,11 +82,15 @@ def check_terminal_shell(page, contract, screenshots):
     query.fill("no-such-function-or-company")
     expect(page.locator("#terminal-command-results")).to_contain_text("No matching")
     query.fill("")
+    options = page.locator("#terminal-command-results [role=option]")
+    expect(options).not_to_have_count(0)
+    assert options.count() > 1, f"Expected multiple function options after clearing search, got {options.count()}"
     first = query.get_attribute("aria-activedescendant")
+    assert first == options.nth(0).get_attribute("id"), f"First option was not active: {first}"
     query.press("ArrowDown")
-    assert first != query.get_attribute("aria-activedescendant")
+    expect(query).to_have_attribute("aria-activedescendant", options.nth(1).get_attribute("id"))
     query.press("ArrowUp")
-    assert first == query.get_attribute("aria-activedescendant")
+    expect(query).to_have_attribute("aria-activedescendant", first)
     query.press("Escape")
 
     command("AAPL US EQUITY FA")
@@ -204,3 +208,4 @@ def check_terminal_shell(page, contract, screenshots):
     expect(page.locator("#shell-tools")).to_be_hidden()
     expect(page.locator("#view-terminal")).to_be_visible()
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+

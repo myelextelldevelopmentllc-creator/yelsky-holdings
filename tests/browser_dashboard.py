@@ -66,6 +66,8 @@ rows[1]['event_evidence']=[{'form':'8-K','filing_date':'2026-11-20','accession':
 data['rows']=rows;data['score_method']={k:'percentile' for k in config['strategies']};data['screen_configs']=config['strategies'];data['run_ids']={k:'demonstration-only' for k in config['strategies']};data['strategy_catalog']={k:('Illustrative '+k.replace('_',' ')+' research lens') for k in config['strategies']}
 html=html.replace('const report='+old,'const report='+json.dumps(data).replace('<','\\u003c')).replace('EQUITY RESEARCH</div>','INTERFACE PREVIEW · FICTIONAL DATA</div>').replace('RESEARCH DESK <time','FICTIONAL UI PREVIEW <time')
 (root/'index.html').write_text(html)
+gleif_file=root/'gleif-candidates.json'
+gleif_file.write_text(json.dumps({'source':'GLEIF','query':'Aster Technologies','retrieved_at':'2026-11-28T12:00:00+00:00','candidates':[{'candidate_id':'a'*64,'lei':'5493001KJTIIGC8Y1R12','legal_name':'Aster Technologies, Inc.','jurisdiction':'US-DE','entity_status':'ACTIVE','registration_status':'ISSUED','query':'Aster Technologies','retrieved_at':'2026-11-28T12:00:00+00:00'}]}))
 with local_server(root) as base_url, sync_playwright() as p:
  executable=shutil.which('chromium') or shutil.which('google-chrome')
  options={'headless':True,'args':['--no-sandbox']}
@@ -81,6 +83,22 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.goto(base_url+'/index.html')
  page.wait_for_function('window.yelskyReportReady===true')
  assert page.locator('#view-desk').is_visible()
+ click_route(page,'identity')
+ page.locator('#identity-import').set_input_files(str(gleif_file))
+ page.locator('#identity-candidate').select_option('a'*64)
+ row=data['rows'][0]
+ page.locator('#identity-issuer').select_option(row['cik']+':'+row['exchange']+':'+row['ticker'])
+ assert 'Aster Technologies, Inc.' in page.locator('#identity-evidence').inner_text()
+ assert 'Open 10-Q filed 2026-11-01' in page.locator('#identity-evidence').inner_text()
+ assert page.get_by_role('button',name='Confirm identity link',exact=True).is_disabled()
+ page.locator('#identity-reviewer').fill('Synthetic reviewer')
+ page.locator('#identity-note').fill('Compared filing identity and official registration evidence for this entity.')
+ page.locator('#identity-attest').check()
+ assert page.get_by_role('button',name='Confirm identity link',exact=True).is_enabled()
+ page.get_by_role('button',name='Confirm identity link',exact=True).click()
+ assert 'export the ledger' in page.locator('#identity-status').inner_text().lower()
+ assert page.locator('#identity-export').is_enabled()
+ click_route(page,'desk')
  page.set_viewport_size({'width':1512,'height':520})
  sidebar=page.locator('.sidebar')
  assert sidebar.evaluate('(el)=>el.scrollHeight>el.clientHeight')
@@ -366,3 +384,4 @@ with local_server(root) as base_url, sync_playwright() as p:
  print('Desk overview, explicit scans, caps, presets, invalidation, notes, news states, navigation, models and mobile layout passed.');b.close()
 
 temporary.cleanup()
+
