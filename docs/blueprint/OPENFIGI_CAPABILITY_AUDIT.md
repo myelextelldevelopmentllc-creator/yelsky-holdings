@@ -1,5 +1,5 @@
 # OpenFIGI capability audit — initial documentation review
-Checked 2026-11-26 (ET). Owner reports adding GitHub Actions secret `OPENFIGI_API_KEY`; authentication unverified. Existing provider/credential entries retained; no feature IDs assigned, production activation or paid access authorized. This is a proposal and bounded probe, not a coverage or implementation claim.
+Initial documentation review on 2026-11-26 (ET) found owner-reported `OPENFIGI_API_KEY` setup but unverified authentication. Batch 5 later verified one authenticated mapping job (see 2026-11-27 update). This proves only that bounded sample; it does not establish coverage, field retention rights, production readiness or permission for paid access. The owner-approved scope is documented separately.
 
 Sources: [V3 documentation](https://www.openfigi.com/api/documentation), [OpenAPI schema](https://api.openfigi.com/schema), [overview](https://www.openfigi.com/api/overview), [FAQ](https://www.openfigi.com/about/faq), [terms](https://www.openfigi.com/docs/terms-of-service). Terms dated 2018-11-27. V1/V2 excluded; V3 only. Public API; optional X-OPENFIGI-APIKEY header increases capacity. No paid subscription or overage; key expiry/rotation and account-specific limits remain unverified.
 

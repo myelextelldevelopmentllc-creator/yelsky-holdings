@@ -1,5 +1,11 @@
 # Changelog
 
+## OpenFIGI reviewed mapping pilot — 2026-11-28 ET
+- Added offline normalization of paired mapping requests/responses, retaining FIGI, composite FIGI and share-class FIGI values while discarding provider descriptions and raw payloads.
+- Added private SQLite candidate/review records and ambiguity-preserving lookup. Only an explicit reviewer decision can add an identifier-to-FIGI mapping; issuer, listing and hierarchy links are not inferred.
+- Supports only venue-scoped ticker and ISIN candidates, up to ten jobs per snapshot. No API request, secret read, production activation or paid access was added. Five focused tests pass.
+
+
 ## Point-in-time listing history and blueprint coverage audit — 2026-11-28 ET
 - Added a read-only cutoff query over retained exchange-directory snapshots. Results preserve observation timestamps and source hashes and explicitly avoid claims about legal validity, delisting, ticker reuse, or cross-market instrument identity.
 - Added the 35-chapter blueprint coverage audit and a filing-backed but unconfirmed Solésence/BASF customer candidate example.
