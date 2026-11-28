@@ -129,3 +129,4 @@ All 33 proposals approved. Eight new permanent requirements, 25 extensions; 528 
 - Add reversible SQLite issuer/listing bridges, deterministic IDs, source-backed identifier observations and observation-cutoff lookup through explicit CLI commands.
 - Verify idempotency, exchange ticker collisions, caller rollback, migration failure atomicity and legacy row preservation. Global instrument and cross-provider matching remain pending.
 
+- Validated GLEIF's live legal-name search response with one bounded JSON:API query and enabled the reviewed, ten-request/day runtime policy. Added the Entity Identity Review page, private candidate snapshot import, issuer/SEC filing comparison, browser-stored reviewer decisions, and a fail-closed CLI ledger importer that applies only explicit confirmations.
