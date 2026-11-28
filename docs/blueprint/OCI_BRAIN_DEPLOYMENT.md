@@ -17,7 +17,7 @@ Cloudflare remains the current application and edge layer. OCI is a candidate pr
 
 The Brain service should begin with read-only search/status operations and citation-preserving results. The deployment must not expose SQLite, corpus files, administrative endpoints, or model credentials on public routes. Cloudflare-to-OCI connectivity is intentionally undecided: evaluate an outbound private tunnel and an authenticated gateway before implementation. Do not assume a private OCI address is directly reachable by a Cloudflare Worker.
 
-## Stages and exit criteria
+## Stage 1 local smoke-test reference\n\nUse [Local KAE readiness and smoke-test record](LOCAL_KAE_READINESS.md) to verify the owner-operated library, rights/review behavior, private export, and backup restore before any OCI corpus copy.\n\n## Service API contract\n\nThe proposed read-only contract is recorded in [brain-readonly-v1.openapi.yaml](api/brain-readonly-v1.openapi.yaml). It describes the future status and lexical search operations only; it does not implement a server, select the network path, or authorize a deployment.\n\n## Stages and exit criteria
 
 ### Stage 0 — architecture groundwork (this increment)
 
