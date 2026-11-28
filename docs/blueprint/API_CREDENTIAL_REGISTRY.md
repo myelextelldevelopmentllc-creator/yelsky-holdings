@@ -1,6 +1,6 @@
 # API and source access registry — v0.3
 
-All 217 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 80 source rows have named credential or contact references, covering 55 distinct identifiers including shared credentials, alternatives, credential pairs and SEC contact headers. Credential names are registry references. Configuration and live verification evidence are recorded separately. Keep actual credential values in the configured secret store. Check each source's access record for public or bulk access, endpoint entitlement and publication status.
+All 219 source entries have a corresponding access record in [CSV](API_CREDENTIAL_REGISTRY.csv). 82 source rows have named credential or contact references, covering 55 distinct identifiers including shared credentials, alternatives, credential pairs and SEC contact headers. Credential names are registry references. Configuration and live verification evidence are recorded separately. Keep actual credential values in the configured secret store. Check each source's access record for public or bulk access, endpoint entitlement and publication status.
 
 | Source | Credential reference | Access | Priority | Setup / documentation |
 |---|---|---|---|---|
@@ -315,3 +315,8 @@ Owner approved all 63 Batch 4 capabilities and 13 alternative-source entries on 
 | FAA Operations and Performance Data | — | Public statistical candidate; rights and live access unverified |
 | NOAA Fisheries Commercial Landings | — | Public statistical candidate; rights and live access unverified |
 | FAO Fishery and Aquaculture Statistics | — | Public statistical candidate; rights and live access unverified |
+
+## Batch 5 owner-approved scope
+Owner approved 67 Batch 5 capabilities and 16 alternative-source entries on 2026-11-27 ET. Sixteen new permanent IDs and 51 extensions; 520 features and matching coverage records, 219 source/access rows and 55 unchanged named credential references. SEC Form N-MFP and N-CEN added as distinct dataset families reusing SEC_CONTACT; fourteen alternative entries consolidated under existing providers. [Approved specifications](FREE_API_BATCH_5_APPROVED_CAPABILITIES.md), [permanent ID map](FREE_API_BATCH_5_APPROVED_PROPOSAL_MAP.csv), [source reconciliation](FREE_API_BATCH_5_APPROVED_SOURCE_MAP.csv), [audit](FREE_API_BATCH_5_CAPABILITY_AUDIT.md). Run 46094182971: one authenticated OpenFIGI mapping and one keyless CFTC aggregate COT row passed; prior FINRA verification retained. Five newly configured keys owner-reported, not read or tested; seven commercial-market vendors rights-gated. No paid access, brokerage operations, bulk downloads or production activation. Exact dataset rights, endpoint entitlement, account quota and runtime enforcement remain gated. Digital assets Batch 6; USDA last.
+
+Both new SEC dataset entries reuse `SEC_CONTACT` (contact header, not a key). OpenFIGI bounded authenticated mapping verified; CFTC bounded keyless COT verified. Other endpoint families and publication rights unverified.

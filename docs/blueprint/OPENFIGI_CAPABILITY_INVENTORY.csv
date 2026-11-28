@@ -1,5 +1,5 @@
 "Operation","Auth","Scope","Related IDs","Live verification","Disposition"
-"POST /v3/mapping","Optional key","Ordered mapping batch, warnings/errors; 100 jobs/request with key","CORE-005; CORE-020; UI-028; EQUITY-037","Pending","Approved"
+"POST /v3/mapping","Optional key","Ordered mapping batch, warnings/errors; 100 jobs/request with key","CORE-005; CORE-020; UI-028; EQUITY-037","One bounded authenticated sample passed; run 46094182971 job 140821668910; other mappings unverified","Approved"
 "POST /v3/search","Optional key","Keyword filters, opaque cursor, capped results","CORE-014; CORE-002; TERMINAL-053","Pending","Approved"
 "POST /v3/filter","Optional key","Typed universe filters, cursor, total where returned","CORE-002; CORE-003; DEALS-018; TERMINAL-053","Pending","Approved"
 "GET /v3/mapping/values/idType","Optional key","Reference catalog idType","CORE-005; CORE-010; CORE-012","Pending","Approved"

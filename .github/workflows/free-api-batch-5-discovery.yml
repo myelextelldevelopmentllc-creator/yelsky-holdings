@@ -1,0 +1,34 @@
+name: Free API batch 5 public metadata discovery
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: free-api-batch-5-discovery
+  cancel-in-progress: false
+jobs:
+  openfigi:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/free-api-batch-5-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile scripts/audits/free_api_batch_5.py
+      - run: python3 scripts/audits/free_api_batch_5.py
+        env:
+          PROVIDER: OpenFIGI
+          OPENFIGI_API_KEY: ${{ secrets.OPENFIGI_API_KEY }}
+  cftc:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/free-api-batch-5-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile scripts/audits/free_api_batch_5.py
+      - run: python3 scripts/audits/free_api_batch_5.py
+        env:
+          PROVIDER: CFTC

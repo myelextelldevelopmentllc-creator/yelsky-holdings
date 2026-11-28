@@ -1,6 +1,6 @@
 # OpenFIGI owner-approved implementation specification
 
-Owner approved all 22 named capabilities on 2026-11-26 ET. 22 owner-approved capabilities: 4 new permanent IDs, 18 extensions; 436 features, 205 source records, 54 credential/contact references. [Approved specification](OPENFIGI_APPROVED_CAPABILITIES.md) and [approved map](OPENFIGI_APPROVED_PROPOSAL_MAP.csv). Existing source/key reused; no paid access or production activation. PR #43 merged; older PR #42 overlaps and should not be merged separately. Live audit result unavailable.
+Owner approved all 22 named capabilities on 2026-11-26 ET. 22 owner-approved capabilities: 4 new permanent IDs, 18 extensions; 436 features, 205 source records, 54 credential/contact references. [Approved specification](OPENFIGI_APPROVED_CAPABILITIES.md) and [approved map](OPENFIGI_APPROVED_PROPOSAL_MAP.csv). Existing source/key reused; no paid access or production activation. PR #43 merged; older PR #42 overlaps and should not be merged separately. Initial live audit result unavailable at approval; see Batch 5 verification update below.
 
 ## Deduplication
 Four new IDs: instrument graph distinct from issuer graph; dedicated converter UI; bulk reconciliation workflow; derivatives explorer. Security master dashboard and earlier conflict queue consolidate under UI-027; earlier cross-listing explorer consolidates under EQUITY-037. Preserve all existing requirements and feature statuses. The approved map records acceptance criteria and dependencies.
@@ -33,3 +33,6 @@ Four new IDs: instrument graph distinct from issuer graph; dedicated converter U
 
 ## Execution order
 1. Bounded credential probe; record actual results and gaps. 2. Pure response validation, checksum, ordered mapping outcomes and pagination fixtures. 3. Reversible entity/identifier schema after audit, with no destructive re-key. 4. Server-side adapter with quota and rights gates; asset-class sample tests. 5. Feature-flagged converter, reconciliation, instrument graph, derivatives and quality controls. 6. Portfolio/holdings/AI connections after evidence and regression tests. No runtime or live entitlement claim.
+
+## Batch 5 verification update — 2026-11-27 ET
+Batch 5 run 46094182971, job 140821668910: one authenticated v3/mapping request, HTTP 200; public ISIN mapping response, schema and authenticated quota header validated. No payload persisted. Search/filter, all eight enum catalogs, other identifier classes and input/output field rights remain unverified; no production activation. [Run](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/46094182971).
