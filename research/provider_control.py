@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import csv
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 import sqlite3
 from urllib.parse import urlsplit
 
@@ -30,6 +31,8 @@ class EndpointPolicy:
     max_bytes: int = 2_000_000
     timeout_seconds: int = 8
     max_cache_age_hours: int = 168
+    allowed_query_parameters: tuple[str, ...] = ()
+    max_page_size: int = 1
 
 
 def _utc(value):
@@ -61,7 +64,8 @@ def load_endpoint_policy(policy_id, *, root=None):
         required = ('Source', 'Endpoint URL', 'Purpose', 'Rights evidence',
                     'Review expires UTC', 'Daily requests', 'Enabled',
                     'Free access verified', 'Method', 'Max response bytes',
-                    'Timeout seconds', 'Max cache age hours', 'Review status')
+                    'Timeout seconds', 'Max cache age hours', 'Allowed query parameters',
+                    'Max page size', 'Review status')
         if any(not isinstance(row.get(name), str) for name in required):
             raise ProviderBlocked('invalid_policy_registry')
         source = row['Source']
@@ -82,6 +86,8 @@ def load_endpoint_policy(policy_id, *, root=None):
         max_bytes = int(row['Max response bytes'])
         timeout_seconds = int(row['Timeout seconds'])
         max_cache_age_hours = int(row['Max cache age hours'])
+        query_parameters = tuple(x.strip() for x in row['Allowed query parameters'].split(';') if x.strip())
+        max_page_size = int(row['Max page size'])
         method = row['Method'].upper()
         url = row['Endpoint URL']
         rights = row['Rights evidence'].strip()
@@ -94,9 +100,15 @@ def load_endpoint_policy(policy_id, *, root=None):
             raise ProviderBlocked('invalid_policy_limits')
         if not 1 <= max_cache_age_hours <= 8760:
             raise ProviderBlocked('invalid_policy_limits')
+        if (len(set(query_parameters)) != len(query_parameters)
+                or any(not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.\[\]-]*', x)
+                       for x in query_parameters)
+                or not 1 <= max_page_size <= 100):
+            raise ProviderBlocked('invalid_policy_limits')
         return EndpointPolicy(policy_id, source, url, purpose, rights, expires,
                               daily_requests, enabled, free_verified, method,
-                              max_bytes, timeout_seconds, max_cache_age_hours)
+                              max_bytes, timeout_seconds, max_cache_age_hours,
+                              query_parameters, max_page_size)
     except ProviderBlocked:
         raise
     except (OSError, csv.Error, KeyError, TypeError, ValueError):

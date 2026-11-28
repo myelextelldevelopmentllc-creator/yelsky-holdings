@@ -1,14 +1,15 @@
 # Development checkpoint — 28 November 2026 ET
 
-Audited main `4b92e6a17f8532bf2b5a426ebdf4e1d94f34560b` against
+Audited main `19ab6a85095dd8ec45a5b6bb302438e622be2802` against
 `IMPLEMENTATION_PLAN_V03.md` and `MIGRATION_PLAN.md`.
 
 ## Current stage
 
 YELSKY is an existing US equity research workbench being expanded into the global
 blueprint. PR D now has the registry validator, bounded transport, private status
-integration, and a reviewed keyless indicator pilot. The next increment adds the
-shared provider endpoint registry and binds GSCPI to its policy row.
+integration, a reviewed keyless indicator pilot, and the shared provider endpoint
+registry. This increment adds a GLEIF legal-entity identity candidate adapter;
+its runtime remains disabled until its response schema is validated.
 PR A preservation fixtures, PR B optional terminal shell and PR C additive
 identity pilot exist on main. Their existence does not complete the wider phases.
 
@@ -44,6 +45,11 @@ CoinGecko and USDA diagnostics remain unresolved.
   fields. The registry validator rejects unsafe endpoints and enabled policies
   without reviewed free-access evidence. GSCPI loads its endpoint and limits from
   this record instead of hardcoding runtime permissions.
+- GLEIF search uses that same policy model with a legal-name query allowlist, a
+  ten-result page cap, and a ten-request/day YELSKY cap. Its free CC0 access is
+  recorded; runtime stays disabled pending validation of the live API response
+  schema. Candidate LEIs are stored separately, and `entity_identifiers` is only
+  changed after an explicit human-confirmation function records reviewer and note.
 - NY Fed GSCPI is the first enabled keyless pilot. Its exact CSV endpoint uses
   one durable request reservation per UTC day, disables redirects, caps transfer
   size and timeout, and retains each release vintage in a private SQLite cache.
@@ -56,8 +62,8 @@ CoinGecko and USDA diagnostics remain unresolved.
 
 ## Validation
 
-The current local suite passes 143 Python tests. Registry check: 528 features,
-528 coverage rows, 224 sources, 224 access rows, one valid endpoint policy, zero errors. Focused provider
+The current local suite passes 149 Python tests. Registry check: 528 features,
+528 coverage rows, 224 sources, 224 access rows, two valid endpoint policies, zero errors. Focused provider
 tests cover vintage preservation, malformed data, private cache round-trip,
 daily request exhaustion, transport failure accounting and refresh isolation.
 Synthetic regressions cover endpoint/purpose/method denial, expired reviews,
@@ -72,12 +78,12 @@ read, provider request or paid access occurred.
 
 ## Next implementation increments
 
-1. Merge the provider endpoint registry and GSCPI policy binding after CI, then
-   confirm a YELSKY refresh reads the approved policy row and surfaces its status.
-2. Review the next dataset (OFR, World Bank or GLEIF) at its exact endpoint and
-   register its rights, release vintage, retention and display rules before coding.
-3. Add source-specific transport, cache, freshness and quota tests before enabling
-   that pilot; preserve its prior snapshot on failed refresh.
+1. Validate the GLEIF API JSON schema with a bounded response and representative
+   search; keep it disabled until that check passes.
+2. Build the review UI that lets an analyst compare a candidate LEI with its
+   issuer filing/registration evidence before confirming the identifier link.
+3. Review the next keyless source only after GLEIF's endpoint test, then add it
+   through the same policy, cache, freshness, and status contract.
 4. Resume the supplier/customer graph pilot when canonical counterparty issuer
    identities are supported by filing evidence.
 

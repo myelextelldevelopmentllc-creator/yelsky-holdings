@@ -16,7 +16,8 @@ TABLES = {
     'PROVIDER_ENDPOINT_REGISTRY.csv': ('Policy ID', 'Source', 'Endpoint URL', 'Purpose',
         'Rights evidence', 'Review expires UTC', 'Daily requests', 'Enabled',
         'Free access verified', 'Method', 'Max response bytes', 'Timeout seconds',
-        'Max cache age hours', 'Cache visibility', 'Revision handling',
+        'Max cache age hours', 'Allowed query parameters', 'Max page size',
+        'Cache visibility', 'Revision handling',
         'Public status fields', 'Review status'),
 }
 
@@ -91,14 +92,20 @@ def validate_registry(root):
             expires = datetime.fromisoformat(row['Review expires UTC'].replace('Z', '+00:00'))
             if expires.tzinfo is None or expires.utcoffset() is None:
                 raise ValueError()
-            daily, byte_limit, timeout, cache_age = (int(row['Daily requests']),
+            daily, byte_limit, timeout, cache_age, max_page = (int(row['Daily requests']),
                 int(row['Max response bytes']), int(row['Timeout seconds']),
-                int(row['Max cache age hours']))
+                int(row['Max cache age hours']), int(row['Max page size']))
             if (not 1 <= daily <= 100 or not 1024 <= byte_limit <= 10_000_000
-                    or not 1 <= timeout <= 30 or not 1 <= cache_age <= 8760):
+                    or not 1 <= timeout <= 30 or not 1 <= cache_age <= 8760
+                    or not 1 <= max_page <= 100):
                 raise ValueError()
         except ValueError:
             errors.append(f'{policy_id}: invalid expiry or request limits')
+        query_parameters = [x.strip() for x in row['Allowed query parameters'].split(';') if x.strip()]
+        if (len(set(query_parameters)) != len(query_parameters)
+                or any(not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.\[\]-]*', x)
+                       for x in query_parameters)):
+            errors.append(f'{policy_id}: invalid query parameter allowlist')
         if row['Cache visibility'] not in ('private', 'public_with_attribution'):
             errors.append(f'{policy_id}: invalid cache visibility')
         if not row['Purpose'].strip() or not row['Revision handling'].strip() or not row['Public status fields'].strip():

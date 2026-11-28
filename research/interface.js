@@ -163,6 +163,7 @@ function renderDataHealth() {
       (pilot.source_last_updated ? " · source updated " + pilot.source_last_updated : "") +
       (pilot.retrieved_at ? " · retrieved " + pilot.retrieved_at : "") +
       " · " + (pilot.rights || "Rights review required") +
+      (pilot.refresh_reason ? " · " + pilot.refresh_reason : "") +
       (pilot.attribution ? " · " + pilot.attribution : ""), "val-note"));
   }
   host.append(pilotSection);

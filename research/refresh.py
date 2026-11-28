@@ -144,6 +144,9 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
             gscpi_health = gscpi_status(gscpi_db, gscpi_path)
         finally:
             gscpi_db.close()
+        from .gleif_pilot import read_status as gleif_status
+        gleif_path = data_root / "raw" / "identity" / "gleif-search.json"
+        gleif_health = gleif_status(gleif_path)
         report = build_report(db, staging / "index.html", as_of, price_csv=market_caps, external_data=True)
         report["provider_pilots"] = [{
             "source": "World Bank", "indicator": "US annual population",
@@ -172,6 +175,18 @@ def refresh(data_root: Path, contact: str, submissions_zip: Path, facts_zip: Pat
             "license_url": gscpi_health.get("terms_url"),
             "refresh_status": gscpi_refresh.get("status"),
             "refresh_reason": gscpi_refresh.get("reason"),
+        }, {
+            "source": "GLEIF",
+            "indicator": "Global LEI entity identity candidates",
+            "status": gleif_health.get("status", "unconfigured"),
+            "rows_cached": gleif_health.get("candidate_count", 0),
+            "retrieved_at": gleif_health.get("retrieved_at"),
+            "source_last_updated": gleif_health.get("source_updated"),
+            "attribution": gleif_health.get("attribution", "GLEIF Global LEI Index; CC0 1.0."),
+            "rights": "CC0 1.0. Search results remain candidates; a human review is required before linking a LEI to an issuer.",
+            "license_url": gleif_health.get("terms_url", "https://www.gleif.org/en/meta/lei-data-terms-of-use"),
+            "refresh_status": gleif_health.get("status", "disabled"),
+            "refresh_reason": gleif_health.get("reason"),
         }]
         from .entities import migrate as migrate_entities
         from .relationship_graph import migrate as migrate_graph
