@@ -247,7 +247,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     build_commit = os.getenv("GITHUB_SHA", "")
     if len(build_commit) != 40 or any(c not in "0123456789abcdef" for c in build_commit.lower()):
         build_commit = None
-    data = {"build_commit": build_commit, "history_status": {"status": history_snapshot.get("status"), "available": len(history_series), "requested": len(history_snapshot.get("symbols", [])), "retrieved_at_utc": history_snapshot.get("retrieved_at_utc")}, "price_refresh": read_price_status(news_dir / "massive-status.json", as_of), "extended_research": {"status":fmp_research.get("status"),"symbols":fmp_research.get("symbols",[]),"calendar":fmp_research.get("calendar",{}),"additional_calendars":fmp_research.get("additional_calendars",{}),"retrieved_at_utc":fmp_research.get("retrieved_at_utc")}, "macro": macro, "news": news, "benchmark_prices": benchmark_prices, "market_evidence": market_packet, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
+    data = {"provider_pilots": [{"source": "World Bank", "indicator": "US annual population", "status": "disabled", "reason": "Endpoint rights and shared budget pending review"}], "build_commit": build_commit, "history_status": {"status": history_snapshot.get("status"), "available": len(history_series), "requested": len(history_snapshot.get("symbols", [])), "retrieved_at_utc": history_snapshot.get("retrieved_at_utc")}, "price_refresh": read_price_status(news_dir / "massive-status.json", as_of), "extended_research": {"status":fmp_research.get("status"),"symbols":fmp_research.get("symbols",[]),"calendar":fmp_research.get("calendar",{}),"additional_calendars":fmp_research.get("additional_calendars",{}),"retrieved_at_utc":fmp_research.get("retrieved_at_utc")}, "macro": macro, "news": news, "benchmark_prices": benchmark_prices, "market_evidence": market_packet, "as_of": as_of, "snapshot_id": snapshot["snapshot_id"],
             "nasdaq_file_time": snapshot["nasdaq_file_time"],
             "other_file_time": snapshot["other_file_time"], "price_source": str(price_csv) if price_csv else None,
             "score_method": score_method, "run_ids": run_ids, "screen_configs": screen_configs,
@@ -314,3 +314,4 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             "candidates": len(results), "quality_screened": sum(r["screens"]["quality"]["score"] is not None for r in results),
             "growth_screened": sum(r["screens"]["growth"]["score"] is not None for r in results),
             "value_screened": sum(r["screens"]["value"]["score"] is not None for r in results)}
+
