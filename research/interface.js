@@ -156,9 +156,25 @@ function renderDataHealth() {
   pilotSection.append(interfaceNode("h2", "API Control Center · pilot status"));
   for (const pilot of report.provider_pilots || []) {
     pilotSection.append(interfaceNode("p", pilot.source + " · " + pilot.indicator +
-      " · " + pilot.status + " · " + pilot.reason, "val-note"));
+      " · " + pilot.status + (pilot.latest_period ? " · latest year " + pilot.latest_period : "") +
+      (pilot.rows_cached ? " · cached rows " + pilot.rows_cached : "") +
+      (pilot.source_last_updated ? " · source updated " + pilot.source_last_updated : "") +
+      (pilot.retrieved_at ? " · retrieved " + pilot.retrieved_at : "") +
+      " · " + (pilot.rights || "Rights review required"), "val-note"));
   }
   host.append(pilotSection);
+  const relationships = report.relationship_pilot || {};
+  const graphSection = interfaceNode("section", undefined, "health-section");
+  graphSection.append(interfaceNode("h2", "Evidence graph pilot"));
+  graphSection.append(interfaceNode("p", (relationships.focal_company || "Company pilot") +
+    " · " + (relationships.status || "unavailable") +
+    " · disclosed relationships: " + ((relationships.relationships || [])
+      .length) +
+    " · CIK matches: " + ((relationships.relationships || [])
+      .filter((item) => item.status === "recorded").length) +
+    " · evidence: " + (relationships.source_url || "not available"),
+    "val-note"));
+  host.append(graphSection);
   host.append(interfaceNode('p','Extended FMP research: '+(report.extended_research?.status||'unconfigured')+' · loaded symbols: '+(report.extended_research?.symbols?.join(', ')||'none')+'. Full-universe screening coverage is independent of this selected-company research sample.','val-note'));
   const priceRefresh = report.price_refresh || {};
   if (priceRefresh.status && priceRefresh.status !== 'not_recorded')
