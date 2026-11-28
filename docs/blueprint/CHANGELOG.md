@@ -1,5 +1,10 @@
 # Changelog
 
+## Disabled OpenFIGI Worker mapping route — 2026-11-28 ET
+- Wired a private Access-protected POST route to the shared D1 budget helper, with strict field/type and response allowlists, byte/time limits, no redirects/retries, and sanitized diagnostics.
+- The committed policy has all approval gates disabled; requests fail before reading the body, D1, or API key. Synthetic tests use a stub provider only; no real key, live request, paid access, or deployment.
+
+
 ## Shared D1 provider-budget groundwork — 2026-11-28 ET
 - Added an atomic D1 daily reservation helper and migration with verified-policy, expiry, method, request-digest and quota-scope gates.
 - Added synthetic SQLite-backed tests to the interface CI workflow.

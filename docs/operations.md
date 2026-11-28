@@ -395,7 +395,7 @@ worker routing. Apply migrations:
 npx wrangler d1 migrations apply yelsky-private-research --remote
 ```
 
-Migration 0003 creates the shared provider-budget table as groundwork. No provider route uses it yet; the table is not an active quota control until a reviewed Worker deployment binds this same D1 database and calls the reservation helper. It does not meter manual provider-account requests outside YELSKY.
+Migration 0003 creates the shared provider-budget table as groundwork. The OpenFIGI Worker route is wired to the helper only after all approval gates pass; its committed policy remains disabled. The table is not an active quota control until a reviewed Worker deployment binds this same D1 database and all policy gates are approved. It does not meter manual provider-account requests outside YELSKY.
 
 Review the exact configuration before deploying. No remote database or Access
 application has been created by this code change. Prefer adding identity vars
