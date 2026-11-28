@@ -96,7 +96,9 @@ def load_endpoint_policy(policy_id, *, root=None):
             raise ProviderBlocked('incomplete_policy')
         if not 1 <= daily_requests <= 100 or not 1024 <= max_bytes <= 10_000_000:
             raise ProviderBlocked('invalid_policy_limits')
-        if not 1 <= timeout_seconds <= 30 or method != 'GET':
+        if not 1 <= timeout_seconds <= 30 or method not in ('GET', 'POST'):
+            raise ProviderBlocked('invalid_policy_limits')
+        if method == 'POST' and query_parameters:
             raise ProviderBlocked('invalid_policy_limits')
         if not 1 <= max_cache_age_hours <= 8760:
             raise ProviderBlocked('invalid_policy_limits')
@@ -115,8 +117,8 @@ def load_endpoint_policy(policy_id, *, root=None):
         raise ProviderBlocked('invalid_policy_registry') from None
 
 
-def reserve_request(db, policy, *, url, purpose, method='GET', now=None):
-    """Reserve one exact GET request or raise before any provider call.
+def reserve_request(db, policy, *, url, purpose, method='GET', request_hash=None, now=None):
+    """Reserve one exact GET or reviewed POST request before any provider call.
 
     Endpoint URL includes no query or credentials. A future transport must build
     only reviewed query parameters, disable redirects, bound bytes/time, and
@@ -135,8 +137,13 @@ def reserve_request(db, policy, *, url, purpose, method='GET', now=None):
         raise ProviderBlocked('review_expired')
     if not _url_allowed(policy.url) or url != policy.url:
         raise ProviderBlocked('endpoint_not_allowed')
-    if method != 'GET' or policy.method != 'GET':
+    if method not in ('GET', 'POST') or method != policy.method:
         raise ProviderBlocked('method_not_allowed')
+    if method == 'POST':
+        if not isinstance(request_hash, str) or not re.fullmatch(r'[0-9a-f]{64}', request_hash):
+            raise ProviderBlocked('request_hash_required')
+    elif request_hash is not None:
+        raise ProviderBlocked('request_hash_not_allowed')
     if purpose != policy.purpose:
         raise ProviderBlocked('purpose_not_allowed')
     if type(policy.daily_requests) is not int or policy.daily_requests <= 0:
@@ -149,6 +156,9 @@ def reserve_request(db, policy, *, url, purpose, method='GET', now=None):
         db.execute('CREATE TABLE IF NOT EXISTS provider_request_budget ('
                    'policy_id TEXT NOT NULL, day TEXT NOT NULL, used INTEGER NOT NULL, '
                    'PRIMARY KEY(policy_id, day))')
+        db.execute('CREATE TABLE IF NOT EXISTS provider_request_audit ('
+                   'id INTEGER PRIMARY KEY, policy_id TEXT NOT NULL, day TEXT NOT NULL, '
+                   'method TEXT NOT NULL, request_hash TEXT, reserved_at_utc TEXT NOT NULL)')
         day = now.date().isoformat()
         db.execute('INSERT OR IGNORE INTO provider_request_budget VALUES (?,?,0)',
                    (policy.policy_id, day))
@@ -159,6 +169,9 @@ def reserve_request(db, policy, *, url, purpose, method='GET', now=None):
             raise ProviderBlocked('daily_budget_exhausted')
         used = db.execute('SELECT used FROM provider_request_budget WHERE policy_id=? AND day=?',
                           (policy.policy_id, day)).fetchone()[0]
+        db.execute('INSERT INTO provider_request_audit '
+                   '(policy_id, day, method, request_hash, reserved_at_utc) VALUES (?,?,?,?,?)',
+                   (policy.policy_id, day, method, request_hash, now.isoformat()))
         db.commit()
         return {'status': 'reserved', 'used': used, 'remaining': policy.daily_requests-used}
     except BaseException:

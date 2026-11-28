@@ -38,7 +38,7 @@ CoinGecko and USDA diagnostics remain unresolved.
 - `python3 -m research.registry_validation` checks CSV structure, nonempty tables,
   permanent ID uniqueness/format, matching feature names and identity sets,
   source/access equality, and candidate-source references. Invalid input exits 1.
-- `research.provider_control` provides a default-disabled exact-GET endpoint,
+- `research.provider_control` provides a default-disabled exact-GET or reviewed JSON POST endpoint,
   purpose, dated rights evidence and verified-free-access gate plus durable daily
   request reservations. SQLite serializes concurrent reservations. Failed requests
   retain their reservation; caller transactions cannot be accidentally committed.
@@ -91,13 +91,17 @@ unconfirmed Solésence/BASF filing candidate are included as blueprint records.
   establish production rights, coverage, account-wide quota enforcement or historical
   effective dates. No paid calls or automated provider access were added.
 
+### OpenFIGI provider-control gate
+
+The offline candidate normalization and browser review work are complete through PR #83. This increment adds reviewed POST support with allowlisted mapping fields, canonical body hashing, and explicit 413/429 stop behavior. The openfigi-v3-mapping-pilot registry policy remains pending, disabled, and not verified for free access; the loader fails closed. No API key was read and no provider request was made. The SQLite quota counter is local to one database, so account-wide quota enforcement, secret storage/redaction, enum validation, and field-level rights remain prerequisites to activation.
+
 ## Validation
 
 The OpenFIGI pilot's six focused offline tests pass locally; CI now includes a Playwright review-workspace smoke test. Local browser run could not start because Chromium is unavailable in this workspace. No OpenFIGI API calls were made.
 
 The prior local suite passed 149 Python tests. This OpenFIGI pilot's five focused tests passed locally. This increment adds tests for
 candidate IDs and audited review-ledger import. Registry check: 528 features,
-528 coverage rows, 224 sources, 224 access rows, two valid endpoint policies, zero errors. Focused provider
+528 coverage rows, 224 sources, 224 access rows, three endpoint policies (two approved, one pending), zero errors. Focused provider
 tests cover vintage preservation, malformed data, private cache round-trip,
 daily request exhaustion, transport failure accounting and refresh isolation.
 Synthetic regressions cover endpoint/purpose/method denial, expired reviews,

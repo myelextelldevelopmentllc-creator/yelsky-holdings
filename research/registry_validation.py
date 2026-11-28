@@ -78,8 +78,8 @@ def validate_registry(root):
             errors.append(f'{policy_id}: source/access registration missing')
         if not _url_allowed(row['Endpoint URL']):
             errors.append(f'{policy_id}: unsafe endpoint URL')
-        if row['Method'] != 'GET':
-            errors.append(f'{policy_id}: method must be GET')
+        if row['Method'] not in ('GET', 'POST'):
+            errors.append(f'{policy_id}: method must be GET or POST')
         if row['Review status'] not in ('approved', 'pending', 'blocked'):
             errors.append(f'{policy_id}: invalid review status')
         if row['Enabled'].lower() not in ('true', 'false') or row['Free access verified'].lower() not in ('true', 'false'):
@@ -106,6 +106,8 @@ def validate_registry(root):
                 or any(not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.\[\]-]*', x)
                        for x in query_parameters)):
             errors.append(f'{policy_id}: invalid query parameter allowlist')
+        if row['Method'] == 'POST' and query_parameters:
+            errors.append(f'{policy_id}: POST policy cannot allow query parameters')
         if row['Cache visibility'] not in ('private', 'public_with_attribution'):
             errors.append(f'{policy_id}: invalid cache visibility')
         if not row['Purpose'].strip() or not row['Revision handling'].strip() or not row['Public status fields'].strip():
