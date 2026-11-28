@@ -120,7 +120,10 @@ def passages(body: str):
                 ordinal += 1
 
 def open_private_db(db: Path, *, create: bool = False) -> sqlite3.Connection:
-    db = private_path(db)
+    requested = Path(db).expanduser()
+    if requested.is_symlink():
+        raise ValueError("Private index must not be a symlink")
+    db = private_path(requested)
     if create:
         db.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -130,7 +133,8 @@ def open_private_db(db: Path, *, create: bool = False) -> sqlite3.Connection:
             pass
     if not db.is_file():
         raise ValueError("Private index does not exist")
-    if os.name == "posix" and db.stat().st_mode & 0o077:
+    if os.name == "posix" and (
+            db.stat().st_mode & 0o077 or db.stat().st_uid != os.getuid()):
         raise ValueError("Private index permissions must be owner-only")
     return sqlite3.connect(db if create else db.as_uri() + "?mode=ro", uri=not create)
 

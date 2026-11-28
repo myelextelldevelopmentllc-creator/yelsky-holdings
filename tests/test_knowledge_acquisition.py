@@ -124,3 +124,7 @@ class KnowledgeAcquisitionTests(unittest.TestCase):
         self.db.chmod(0o644)
         with self.assertRaises(ValueError):
             search(self.db,"capital",today=self.day)
+        with self.assertRaises(ValueError):
+            self.run_batch(self.entry(source_revision="2"))
+        with self.assertRaises(ValueError):
+            revoke(self.db,"wacc","reviewer","permission withdrawn",today=self.day)
