@@ -8,18 +8,13 @@ import sqlite3
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from research.provider_control import EndpointPolicy, ProviderBlocked, reserve_request
+from research.provider_control import ProviderBlocked, load_endpoint_policy, reserve_request
 
-MAX_AGE_HOURS = 24 * 7
-
-URL = 'https://www.newyorkfed.org/medialibrary/research/interactives/data/gscpi/gscpi_interactive_data.csv'
+POLICY_ID = 'nyfed-gscpi-v1'
+POLICY = load_endpoint_policy(POLICY_ID)
+URL = POLICY.url
 TERMS = 'https://www.newyorkfed.org/privacy/termsofuse'
 SOURCE_PAGE = 'https://www.newyorkfed.org/research/policy/gscpi'
-POLICY = EndpointPolicy(
-    'nyfed-gscpi-v1', 'New York Fed GSCPI', URL, 'internal_research',
-    'New York Fed Terms of Use: business use/distribution permitted with retained source identifiers and attribution; modifications labeled',
-    datetime(2026, 12, 28, tzinfo=timezone.utc), 1,
-    enabled=True, free_access_verified=True)
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -88,13 +83,13 @@ def fetch_pilot(db, *, opener=None, clock=None):
     opener = opener or build_opener(_NoRedirect()).open
     try:
         request = Request(URL, headers={'Accept':'text/csv', 'User-Agent':'Yelsky research contact data@yelskyholdings.org'})
-        with opener(request, timeout=8) as response:
+        with opener(request, timeout=POLICY.timeout_seconds) as response:
             if response.getcode() != 200:
                 raise ProviderBlocked('http_status')
             if response.headers.get('Content-Type','').split(';')[0].lower() != 'text/csv':
                 raise ProviderBlocked('content_type')
-            raw=response.read(2_000_001)
-        if len(raw)>2_000_000:
+            raw=response.read(POLICY.max_bytes + 1)
+        if len(raw)>POLICY.max_bytes:
             raise ProviderBlocked('response_too_large')
         return parse_csv(raw, retrieved_at=now.astimezone(timezone.utc).isoformat())
     except ProviderBlocked:
@@ -134,7 +129,7 @@ def status(db, cache_path):
         if retrieved.tzinfo is None:
             raise ValueError('timezone_required')
         age = (now - retrieved.astimezone(timezone.utc)).total_seconds()/3600
-        return {'status':'available' if 0 <= age <= MAX_AGE_HOURS else 'stale',
+        return {'status':'available' if 0 <= age <= POLICY.max_cache_age_hours else 'stale',
                 'latest_vintage':cached['latest_vintage'],
                 'retrieved_at':cached['retrieved_at'],'vintage_observations':count,
                 'latest_count':len(cached['latest_rows']),

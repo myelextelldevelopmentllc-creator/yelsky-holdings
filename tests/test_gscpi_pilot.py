@@ -58,6 +58,17 @@ class GscpiPilotTests(unittest.TestCase):
             self.assertEqual(health['vintage_observations'], 3)
             db.close()
 
+    def test_cache_status_turns_stale_at_registry_age_limit(self):
+        from datetime import timedelta
+        retrieved = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+        snapshot = parse_csv(FIXTURE, retrieved_at=retrieved)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'cache.json'
+            db = sqlite3.connect(':memory:')
+            store_snapshot(db, snapshot, path)
+            self.assertEqual(status(db, path)['status'], 'stale')
+            db.close()
+
 
 if __name__ == '__main__':
     unittest.main()

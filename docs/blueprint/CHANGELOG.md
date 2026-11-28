@@ -1,5 +1,11 @@
 # Changelog
 
+## Shared provider endpoint registry — 2026-11-28 ET
+- Added `PROVIDER_ENDPOINT_REGISTRY.csv` for exact endpoint, source/access binding, rights decision, review expiry, request/response budgets, cache freshness, visibility, revision policy, and public status fields.
+- Bound GSCPI runtime access to its approved policy row; the daily request reservation, byte cap and timeout now load from the registry.
+- Expanded offline registry validation and fail-closed policy loading tests; local suite passes 143 Python tests, with 528 features and 224 source/access entries unchanged.
+- Corrected the checkpoint to reflect merged PR #65 and main after PR #73.
+
 ## NY Fed GSCPI keyless pilot — 2026-11-28 ET
 - Added one bounded monthly CSV request with a durable daily budget, disabled redirects, byte/time caps, release-vintage retention and attributed private cache.
 - Connected the latest indicator status to API Control Center and isolated provider failures from the SEC refresh.
