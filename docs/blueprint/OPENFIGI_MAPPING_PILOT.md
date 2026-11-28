@@ -86,8 +86,11 @@ The `openfigi-v3-mapping-pilot` endpoint registry entry is deliberately
 loader refuses to load it, so the new transport cannot call OpenFIGI. The
 optional API key is not read, and no live request was made as part of this
 change. Its one-request daily figure is only a conservative registry ceiling;
-the existing SQLite counter is local to one database and is not account-wide
-quota enforcement.
+A Cloudflare D1 reservation helper and migration now provide a YELSKY-wide
+atomic budget primitive, but no provider route consumes it. The public Wrangler
+config has no D1 binding and the private example still has a placeholder ID, so
+the shared counter is not active or deployed. Neither the local SQLite counter
+nor this helper meters manual requests made outside YELSKY.
 
 Before activation, resolve account-wide free quota enforcement, secret storage
 and redaction, current enum validation, and field-level input/retention rights.

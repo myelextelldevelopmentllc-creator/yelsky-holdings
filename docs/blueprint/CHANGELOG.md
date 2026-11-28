@@ -1,5 +1,11 @@
 # Changelog
 
+## Shared D1 provider-budget groundwork — 2026-11-28 ET
+- Added an atomic D1 daily reservation helper and migration with verified-policy, expiry, method, request-digest and quota-scope gates.
+- Added synthetic SQLite-backed tests to the interface CI workflow.
+- No provider route consumes the helper; D1 is not bound in the public config, no API key was read, and no provider request or deployment occurred.
+
+
 ## Reviewed JSON POST provider controls — 2026-11-28 ET
 - Extended exact endpoint reservations and bounded transport to reviewed JSON POST requests; request bodies are recorded only by SHA-256 digest.
 - Added allowlisted mapping job fields, bounded batches, disabled redirects, and no-retry handling for HTTP 413/429.
