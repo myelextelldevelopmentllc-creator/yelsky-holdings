@@ -1,0 +1,46 @@
+name: Final acquisition follow-up diagnostics
+on:
+  push:
+    branches: [docs/final-acquisition-approved]
+    paths: ['.github/workflows/final-acquisition-diagnostics.yml']
+permissions:
+  contents: read
+jobs:
+  batch6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - probe: cg
+            key: 'COINGECKO_DEMO_API_KEY'
+          - probe: tiingo
+            key: 'TIINGO_API_TOKEN'
+          - probe: fec
+            key: 'DATA_GOV_API_KEY'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bounded schema diagnostic
+        env:
+          PROBE_KEY: ${{ secrets[matrix.key] }}
+        run: python3 scripts/audits/final_acquisition_diagnostics.py "${{ matrix.probe }}"
+  batch7:
+    needs: batch6
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - probe: nass
+            key: ''
+          - probe: ers
+            key: 'DATA_GOV_API_KEY'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bounded schema diagnostic
+        env:
+          PROBE_KEY: ${{ secrets[matrix.key] }}
+        run: python3 scripts/audits/final_acquisition_diagnostics.py "${{ matrix.probe }}"
