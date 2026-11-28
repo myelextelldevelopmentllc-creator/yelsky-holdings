@@ -157,10 +157,13 @@ function renderDataHealth() {
   for (const pilot of report.provider_pilots || []) {
     pilotSection.append(interfaceNode("p", pilot.source + " · " + pilot.indicator +
       " · " + pilot.status + (pilot.latest_period ? " · latest year " + pilot.latest_period : "") +
+      (Number.isFinite(pilot.latest_value) ? " · latest index " + pilot.latest_value.toFixed(3) : "") +
+      (pilot.latest_vintage ? " · vintage " + pilot.latest_vintage : "") +
       (pilot.rows_cached ? " · cached rows " + pilot.rows_cached : "") +
       (pilot.source_last_updated ? " · source updated " + pilot.source_last_updated : "") +
       (pilot.retrieved_at ? " · retrieved " + pilot.retrieved_at : "") +
-      " · " + (pilot.rights || "Rights review required"), "val-note"));
+      " · " + (pilot.rights || "Rights review required") +
+      (pilot.attribution ? " · " + pilot.attribution : ""), "val-note"));
   }
   host.append(pilotSection);
   const relationships = report.relationship_pilot || {};

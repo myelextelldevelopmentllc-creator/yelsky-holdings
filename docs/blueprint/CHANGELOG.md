@@ -1,5 +1,11 @@
 # Changelog
 
+## NY Fed GSCPI keyless pilot — 2026-11-28 ET
+- Added one bounded monthly CSV request with a durable daily budget, disabled redirects, byte/time caps, release-vintage retention and attributed private cache.
+- Connected the latest indicator status to API Control Center and isolated provider failures from the SEC refresh.
+- Added four deterministic pilot tests; full Python suite passes (139 tests). Registry remains at 528 features and now has 224 matched source/access rows.
+- Updated [development status](DEVELOPMENT_STATUS.md); no paid access, credentials or deployment.
+
 ## PR D provider-control foundation — 2026-11-27 ET
 - Added offline registry validation and default-disabled endpoint/purpose/free-access policy gates with persistent daily request reservations.
 - Added corruption, denial, transaction and concurrent-budget regression tests; existing connectors are not activated or migrated.

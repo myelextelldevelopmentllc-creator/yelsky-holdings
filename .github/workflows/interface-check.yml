@@ -4,6 +4,7 @@ on:
     paths:
       - 'research/**'
       - 'tests/test_provider_control.py'
+      - 'tests/test_gscpi_pilot.py'
       - 'tests/test_registry_validation.py'
       - 'docs/blueprint/*.csv'
       - 'cloudflare/**'
@@ -40,6 +41,7 @@ on:
     paths:
       - 'research/**'
       - 'tests/test_provider_control.py'
+      - 'tests/test_gscpi_pilot.py'
       - 'tests/test_registry_validation.py'
       - 'docs/blueprint/*.csv'
       - 'cloudflare/**'
