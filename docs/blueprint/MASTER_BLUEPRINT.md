@@ -1,4 +1,6 @@
 # YELSKY | Master Development Blueprint v0.3
+
+Current execution overlay (29 November 2026): [Foundation-first 90-day plan](FOUNDATION_FIRST_90_DAY_PLAN.md). Audited registry: 528 unique feature IDs, 224 unique sources. Historical batch totals below are preserved as dated proposals/checkpoints, not current counts.
 26 November 2026 • Owner-approved direction • v0.3 documentation review • prior baselines retained
 
 ## Vision
