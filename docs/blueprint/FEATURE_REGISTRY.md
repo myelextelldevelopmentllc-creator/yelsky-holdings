@@ -1,6 +1,6 @@
 # Feature registry — v0.3 — prior requirements retained
 
-Partial means repository evidence of a related capability, not verified full implementation. Planned/unverified does not establish absence. No runtime checks performed.
+Partial means repository evidence of a related capability, not verified full implementation. Planned/unverified does not establish absence. Feature-specific checks appear in the implementation evidence; they do not certify product-wide readiness or provider access.
 
 ## Core platform
 
@@ -11,7 +11,7 @@ Partial means repository evidence of a related capability, not verified full imp
 | YEL-CORE-003 | Exchange and listing registry | Partial / repo evidence; untested |
 | YEL-CORE-004 | Historical and delisted securities | Planned / unverified |
 | YEL-CORE-005 | Identifier mapping CIK LEI ISIN FIGI | Partial / repo evidence; untested |
-| YEL-CORE-006 | Currency and FX normalization | Planned / unverified |
+| YEL-CORE-006 | Currency and FX normalization | Partial / offline ledger pilot; provider integration disabled |
 | YEL-CORE-007 | IFRS GAAP mapping | Planned / unverified |
 | YEL-CORE-008 | Point-in-time data | Partial / repo evidence; untested |
 | YEL-CORE-009 | Source provenance and licensing | Partial / repo evidence; untested |
