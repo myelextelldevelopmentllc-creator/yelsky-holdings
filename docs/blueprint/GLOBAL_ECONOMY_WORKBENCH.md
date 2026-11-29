@@ -30,3 +30,26 @@ No new provider calls, external data publication, paid use or credentials.
 Browser test uses fictional WDI-shaped data with missing and negative values,
 aggregate exclusion, year and search filtering, sort, conflicting duplicate
 rejection, and clearing. Full CI is the gate.
+
+## Country research extension
+
+Choose a primary and optional comparison economy, profile year and historical
+indicator. The same-year profile displays all eight supported indicators with
+explicit Not imported / Not reported states and WDI source update dates.
+Coverage counts refer only to imported observations. Historical charts use a
+shared linear scale for the selected indicator, distinguish the two economies,
+and break at missing calendar years. Exact values remain available in a table.
+No cross-indicator or cross-unit arithmetic is performed.
+
+The economic threshold screen uses the calendar year in the main comparison
+controls. Choose up to two indicator thresholds (inclusive at least / at most).
+All criteria must pass and all required observations must be numeric. Missing
+data and failed thresholds are counted separately. Changing inputs invalidates
+prior results. The universe consists of imported economies, not all countries.
+This is an economic research screen, not a sovereign rating, composite risk
+score or investment recommendation. Country comparisons do not infer corporate
+exposure. Data remains in the existing local, in-memory workbench; the same
+rights, provider and source revision restrictions apply.
+
+The browser regression exercises same-year values, missing states, annual
+history, threshold filtering, result invalidation and data clearing.
