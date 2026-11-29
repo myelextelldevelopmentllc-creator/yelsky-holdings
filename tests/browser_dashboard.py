@@ -31,7 +31,7 @@ def local_server(root):
  finally:server.shutdown();server.server_close()
 from test_research import ResearchTests
 from research.report import build_report
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 temporary=tempfile.TemporaryDirectory()
 root=Path(temporary.name)
 case=ResearchTests();case.setUp()
@@ -81,14 +81,17 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert calendar_page.evaluate('window.yelskyReportReady===true'), calendar_page.locator('#report-load-status').inner_text()
  assert calendar_page.locator('#calendar-events .calendar-day').count()>=28
  calendar_page.close()
- page=b.new_page(viewport={'width':1512,'height':1200});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
- page.goto(base_url+'/index.html')
- page.wait_for_function('window.yelskyReportReady===true')
- assert page.locator('#view-desk').is_visible()
+ # Run the economy workbench in a separate browser context so focus, scroll,
+ # form history and local state cannot influence the legacy research workflow.
+ economy_context=b.new_context(viewport={'width':1512,'height':1200})
+ economy_page=economy_context.new_page();economy_errors=[]
+ economy_page.on('pageerror',lambda e:economy_errors.append(str(e)))
+ economy_page.goto(base_url+'/index.html')
+ economy_page.wait_for_function('window.yelskyReportReady===true')
  # Private global economy comparison: fictional WDI-shaped response.
- page.locator('#global-economy summary').click()
- assert page.locator('#economy-import').is_disabled()
- page.locator('#economy-rights').check()
+ economy_page.locator('#global-economy summary').click()
+ assert economy_page.locator('#economy-import').is_disabled()
+ economy_page.locator('#economy-rights').check()
  def economy_row(code,name,period,value):
   return {'countryiso3code':code,'country':{'value':name},'indicator':{'id':'NY.GDP.MKTP.KD.ZG'},'date':period,'value':value}
  economy_meta={'sourceid':'2','lastupdated':'2026-11-01','page':1,'pages':1,'total':5}
@@ -99,28 +102,34 @@ with local_server(root) as base_url, sync_playwright() as p:
                economy_row('WLD','World aggregate','2024',99)]
  economy_file=root/'synthetic-economy.json'
  economy_file.write_text(json.dumps([economy_meta,economy_rows]))
- page.locator('#economy-import').set_input_files(str(economy_file))
- page.wait_for_function("document.querySelector('#economy-status').textContent.includes('Imported 4')")
- assert page.locator('#economy-results tbody tr').count()==3
- assert 'United States' in page.locator('#economy-results tbody tr').first.inner_text()
- assert 'Not reported' in page.locator('#economy-results tbody tr').last.inner_text()
- assert '2 reported values / 3 imported economies' in page.locator('#economy-coverage').inner_text()
- page.locator('#economy-sort').select_option('asc')
- assert 'Canada' in page.locator('#economy-results tbody tr').first.inner_text()
- page.locator('#economy-year').select_option('2023')
- assert page.locator('#economy-results tbody tr').count()==1
- page.locator('#economy-year').select_option('2024')
- page.locator('#economy-search').fill('CAN')
- assert page.locator('#economy-results tbody tr').count()==1
- page.locator('#economy-search').fill('')
+ economy_page.locator('#economy-import').set_input_files(str(economy_file))
+ economy_page.wait_for_function("document.querySelector('#economy-status').textContent.includes('Imported 4')")
+ assert economy_page.locator('#economy-results tbody tr').count()==3
+ assert 'United States' in economy_page.locator('#economy-results tbody tr').first.inner_text()
+ assert 'Not reported' in economy_page.locator('#economy-results tbody tr').last.inner_text()
+ assert '2 reported values / 3 imported economies' in economy_page.locator('#economy-coverage').inner_text()
+ economy_page.locator('#economy-sort').select_option('asc')
+ assert 'Canada' in economy_page.locator('#economy-results tbody tr').first.inner_text()
+ economy_page.locator('#economy-year').select_option('2023')
+ assert economy_page.locator('#economy-results tbody tr').count()==1
+ economy_page.locator('#economy-year').select_option('2024')
+ economy_page.locator('#economy-search').fill('CAN')
+ assert economy_page.locator('#economy-results tbody tr').count()==1
+ economy_page.locator('#economy-search').fill('')
  conflict_file=root/'conflicting-economy.json'
  conflict_file.write_text(json.dumps([dict(economy_meta,total=2),[economy_rows[0],dict(economy_rows[0],value=5)]]))
- page.locator('#economy-import').set_input_files(str(conflict_file))
- page.wait_for_function("document.querySelector('#economy-status').textContent.includes('Conflicting duplicate')")
- assert page.locator('#economy-results tbody tr').count()==3
- page.locator('#economy-clear').click()
- assert page.locator('#economy-results tbody tr').count()==0
- assert page.locator('#economy-import').is_disabled()
+ economy_page.locator('#economy-import').set_input_files(str(conflict_file))
+ economy_page.wait_for_function("document.querySelector('#economy-status').textContent.includes('Conflicting duplicate')")
+ assert economy_page.locator('#economy-results tbody tr').count()==3
+ economy_page.locator('#economy-clear').click()
+ assert economy_page.locator('#economy-results tbody tr').count()==0
+ assert economy_page.locator('#economy-import').is_disabled()
+ assert not economy_errors,economy_errors
+ economy_context.close()
+ page=b.new_page(viewport={'width':1512,'height':1200});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+ page.goto(base_url+'/index.html')
+ page.wait_for_function('window.yelskyReportReady===true')
+ assert page.locator('#view-desk').is_visible()
  click_route(page,'identity')
  page.locator('#identity-import').set_input_files(str(gleif_file))
  page.locator('#identity-candidate').select_option('a'*64)
@@ -178,7 +187,20 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#scan-form details').filter(has=page.get_by_text('Institutional selection indicators',exact=True)).locator('summary').click()
  page.locator('[data-indicator=roic]').fill('10')
  page.get_by_role('button',name='Run scan',exact=True).click()
- assert page.locator('#rows tr').count()==7
+ # Wait for the expected scan result, not an arbitrary sleep. Preserve exact count.
+ try:
+  expect(page.locator('#rows tr')).to_have_count(7,timeout=5000)
+ except AssertionError as error:
+  diagnostics={'status':page.locator('#scan-status').inner_text(),
+               'metadata':page.locator('#scan-metadata').text_content(),
+               'rows':page.locator('#rows tr').count(),
+               'limit':page.locator('#scan-limit').input_value(),
+               'strategy':page.locator('#scan-strategy').input_value(),
+               'roic':page.locator('[data-indicator=roic]').input_value(),
+               'invalid_fields':page.locator('#scan-form :invalid').evaluate_all(
+                   '(elements)=>elements.map(e=>({id:e.id,message:e.validationMessage}))'),
+               'page_errors':errors}
+  raise AssertionError(f'Initial scan did not return exactly seven rows: {diagnostics}') from error
  with page.expect_download() as download_info:page.locator('#export-scan').click()
  exported=download_info.value.path().read_text(encoding='utf-8-sig');import csv,io
  assert len(list(csv.DictReader(io.StringIO(exported))))==7
