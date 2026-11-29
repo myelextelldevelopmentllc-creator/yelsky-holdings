@@ -1,5 +1,6 @@
 /* Local review and display only. No relationship is inferred or uploaded automatically. */
-{
+;(() => {
+  "use strict";
   const $ = id => document.getElementById(id);
   const KEY = "yelsky.disclosed-relationship-review.v1";
   const MAX_BYTES = 1_000_000, MAX_ROWS = 1000;
@@ -28,12 +29,41 @@
     if (typeof candidateId !== "string" || !candidateId.trim()) throw new Error("candidate_id_required");
     return {...row, candidate_id:candidateId, evidence_url:safeUrl(row.evidence_url)};
   }
+  // Candidate IDs alone are not evidence identities. Bind a decision to every
+  // field that determines the reviewed relationship; changed evidence needs review.
+  function nodeKey(node, evidenceUrl) {
+    return node.kind === "issuer" ? ["issuer", node.cik, node.name] :
+      ["legal_entity", node.legal_name, node.jurisdiction || "", node.identity_evidence_url || evidenceUrl];
+  }
+  function evidenceKey(edge) {
+    return JSON.stringify([nodeKey(edge.source, edge.evidence_url),
+      nodeKey(edge.target, edge.evidence_url), edge.kind, edge.evidence_url,
+      edge.evidence_label, edge.observed_at, edge.valid_from || null,
+      edge.valid_until || null, edge.weight ?? null]);
+  }
+  function reviewedDecision(row) {
+    return ["confirmed", "rejected"].includes(row.decision) &&
+      typeof row.reviewer === "string" && row.reviewer.trim() &&
+      typeof row.note === "string" && row.note.trim() &&
+      typeof row.reviewed_at === "string" &&
+      /(?:Z|[+-]\d\d:\d\d)$/i.test(row.reviewed_at) &&
+      Number.isFinite(Date.parse(row.reviewed_at));
+  }
+  function decisionFor(edge) {
+    const saved = decisions.get(edge.candidate_id);
+    return saved && reviewedDecision(saved) && evidenceKey(saved) === evidenceKey(edge) ? saved : null;
+  }
+  function currentConfirmations() {
+    return imported.edges.map(decisionFor).filter(item => item?.decision === "confirmed");
+  }
   function savedDecisions() {
     try {
       const data = JSON.parse(localStorage.getItem(KEY) || "{}");
       if (data?.format === "yelsky-disclosed-relationships-v1" && Array.isArray(data.decisions)) for (const item of data.decisions)
-        if (item && typeof item.candidate_id === "string" && ["confirmed", "rejected"].includes(item.decision))
-          decisions.set(item.candidate_id, item);
+        try {
+          const edge = parseEdge(item);
+          if (reviewedDecision(edge)) decisions.set(edge.candidate_id, edge);
+        } catch { /* Ignore malformed saved reviews without dropping valid entries. */ }
     } catch {}
   }
   function persist() {
@@ -69,7 +99,7 @@
     const select = $("exposure-candidate"), prior = select.value;
     select.replaceChildren(new Option("Select a cited edge", ""));
     for (const edge of imported.edges) {
-      const decision = decisions.get(edge.candidate_id)?.decision || edge.decision || "pending";
+      const decision = decisionFor(edge)?.decision || "pending";
       select.add(new Option(label(edge.source) + " → " + label(edge.target) + " · " + edge.kind + " · " + decision,
         edge.candidate_id));
     }
@@ -90,11 +120,11 @@
     host.replaceChildren();
     const edge = imported.edges.find(item => item.candidate_id === id);
     $("exposure-decision").hidden = !edge;
-    if (!edge) return;
+    if (!edge) { updateButtons(); return; }
     host.append(card("Source", edge.evidence_label + " · observed " + edge.observed_at,
       edge.evidence_url));
     host.append(card(edge.kind.replaceAll("_", " "), label(edge.source) + " → " + label(edge.target), null));
-    const saved = decisions.get(id) || edge;
+    const saved = decisionFor(edge) || {};
     $("exposure-reviewer").value = saved.reviewer || "";
     $("exposure-note").value = saved.note || "";
     $("exposure-attest").checked = false;
@@ -104,14 +134,17 @@
     const host = $("exposure-edges"), section = $("exposure-graph");
     host.replaceChildren();
     const confirmed = imported.edges.filter(edge =>
-      (decisions.get(edge.candidate_id)?.decision || edge.decision) === "confirmed");
+      decisionFor(edge)?.decision === "confirmed");
     const focal = imported.focal;
     const direct = confirmed.filter(edge => focalCiks(edge).includes(focal));
-    const nodeId = node => node.kind === "issuer" ? "issuer:" + node.cik :
-      "legal:" + node.legal_name.trim().toLocaleLowerCase() + "|" + (node.jurisdiction || "").toUpperCase();
-    const connectedNodes = new Set(direct.flatMap(edge => [nodeId(edge.source), nodeId(edge.target)]));
+    // Match the private graph's evidence-scoped legal-party identity; equal
+    // names alone are not a reviewed identity association.
+    const nodeId = (node, edge) => JSON.stringify(node.kind === "issuer" ?
+      ["issuer", node.cik] : ["legal_entity", node.legal_name.trim().replace(/\s+/g, " ").toLowerCase(),
+      (node.jurisdiction || "").trim().toUpperCase(), node.identity_evidence_url || edge.evidence_url]);
+    const connectedNodes = new Set(direct.flatMap(edge => [nodeId(edge.source, edge), nodeId(edge.target, edge)]));
     const shown = confirmed.filter(edge => direct.includes(edge) ||
-      connectedNodes.has(nodeId(edge.source)) || connectedNodes.has(nodeId(edge.target)));
+      connectedNodes.has(nodeId(edge.source, edge)) || connectedNodes.has(nodeId(edge.target, edge)));
     section.hidden = !focal || !shown.length;
     for (const edge of shown) {
       const box = document.createElement("article"); box.className = "exposure-edge";
@@ -124,7 +157,7 @@
       const date = document.createElement("p"); date.className = "val-note";
       date.textContent = "Effective " + (edge.valid_from ? edge.valid_from.slice(0, 10) : "from unknown") + " through " +
         (edge.valid_until ? throughDate(edge.valid_until) : "open-ended") +
-        " · observed " + edge.observed_at + " · reviewed by " + (decisions.get(edge.candidate_id)?.reviewer || edge.reviewer);
+        " · observed " + edge.observed_at + " · reviewed by " + decisionFor(edge).reviewer;
       box.append(date);
       const a = document.createElement("a"); a.href = edge.evidence_url; a.target = "_blank";
       a.rel = "noopener noreferrer"; a.textContent = edge.evidence_label; box.append(a);
@@ -134,14 +167,15 @@
   function updateButtons() {
     const ready = $("exposure-reviewer").value.trim() && $("exposure-note").value.trim() && $("exposure-attest").checked;
     const edge = imported.edges.find(item => item.candidate_id === $("exposure-candidate").value);
-    const status = edge && (decisions.get(edge.candidate_id)?.decision || edge.decision);
+    const status = edge && decisionFor(edge)?.decision;
     $("exposure-confirm").disabled = !ready || !edge || status === "confirmed";
     $("exposure-reject").disabled = !ready || !edge || status === "rejected";
-    $("exposure-export").disabled = ![...decisions.values()].some(item => item.decision === "confirmed");
+    $("exposure-export").disabled = !currentConfirmations().length;
   }
   function decide(decision) {
     const edge = imported.edges.find(item => item.candidate_id === $("exposure-candidate").value);
-    if (!edge) return;
+    if (!edge || !$("exposure-attest").checked ||
+        !$("exposure-reviewer").value.trim() || !$("exposure-note").value.trim()) return;
     decisions.set(edge.candidate_id, {...edge, decision, reviewer:$("exposure-reviewer").value.trim(),
       note:$("exposure-note").value.trim(), reviewed_at:new Date().toISOString()});
     persist(); renderCandidate();
@@ -157,15 +191,21 @@
       if (!data || data.format !== "yelsky-disclosed-relationships-v1") throw new Error("invalid_relationship_file");
       const rows = data.candidates || data.decisions;
       if (!Array.isArray(rows) || !rows.length || rows.length > MAX_ROWS) throw new Error("invalid_relationship_rows");
-      imported.edges = rows.map(parseEdge);
-      if (new Set(imported.edges.map(edge => edge.candidate_id)).size !== imported.edges.length) throw new Error("duplicate_candidate_id");
-      if (Array.isArray(data.decisions)) for (const row of data.decisions)
-        if (["confirmed", "rejected"].includes(row.decision) && row.reviewer && row.note && row.reviewed_at)
-          decisions.set(row.candidate_id, row);
+      const edges = rows.map(parseEdge);
+      if (new Set(edges.map(edge => edge.candidate_id)).size !== edges.length) throw new Error("duplicate_candidate_id");
+      // Only a decision ledger (not a candidate file) can restore prior reviews.
+      // A local decision, including rejection, takes precedence over a reimport.
+      if (!Array.isArray(data.candidates) && Array.isArray(data.decisions)) {
+        for (const edge of edges)
+          if (reviewedDecision(edge) && !decisions.has(edge.candidate_id))
+            decisions.set(edge.candidate_id, edge);
+        persist();
+      }
+      imported.edges = edges;
       renderFocals(); renderCandidate();
       $("exposure-status").textContent = "Loaded " + imported.edges.length + " cited relationship candidates. None were added to the graph until confirmed.";
       updateButtons();
-    } catch (error) { imported.edges = []; renderFocals(); renderCandidate();
+    } catch (error) { imported.edges = []; renderFocals(); renderCandidate(); updateButtons();
       $("exposure-status").textContent = "Could not import relationship file: " + error.message; }
     event.target.value = "";
   });
@@ -183,11 +223,12 @@
     $("exposure-reviewer").value = ""; $("exposure-note").value = ""; $("exposure-attest").checked = false;
   });
   $("exposure-export").addEventListener("click", () => {
-    const confirmed = [...decisions.values()].filter(item => item.decision === "confirmed");
+    const confirmed = currentConfirmations();
+    if (!confirmed.length) return;
     const payload = {format:"yelsky-disclosed-relationships-v1", decisions:confirmed};
     const blob = new Blob([JSON.stringify(payload, null, 2)], {type:"application/json"});
     const url = URL.createObjectURL(blob), link = document.createElement("a");
     link.href = url; link.download = "yelsky-disclosed-relationships.json"; link.click(); URL.revokeObjectURL(url);
   });
   savedDecisions();
-}
+})();
