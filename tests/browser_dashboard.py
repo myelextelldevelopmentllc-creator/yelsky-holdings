@@ -116,14 +116,61 @@ with local_server(root) as base_url, sync_playwright() as p:
  economy_page.locator('#economy-search').fill('CAN')
  assert economy_page.locator('#economy-results tbody tr').count()==1
  economy_page.locator('#economy-search').fill('')
+ # Research profile, year alignment, missing-data semantics and historical trend.
+ economy_page.locator('#economy-country-a').select_option('USA')
+ economy_page.locator('#economy-country-b').select_option('CAN')
+ economy_page.locator('#economy-profile-year').select_option('2024')
+ profile_growth=economy_page.locator('#economy-profile-table tbody tr').filter(has_text='Real GDP growth')
+ assert '2.1' in profile_growth.inner_text() and '-1.5' in profile_growth.inner_text()
+ assert economy_page.locator('#economy-trend svg circle[data-country=USA]').count()==2
+ assert economy_page.locator('#economy-trend svg circle[data-country=CAN]').count()==1
+ economy_page.locator('#economy-profile-year').select_option('2023')
+ assert '8.4' in profile_growth.inner_text() and 'Not imported' in profile_growth.inner_text()
+ economy_page.locator('#economy-profile-year').select_option('2024')
+ economy_page.locator('#economy-country-b').select_option('GBR')
+ assert 'Not reported' in profile_growth.inner_text()
+ assert economy_page.locator('#economy-trend svg circle[data-country=GBR]').count()==0
+ # Threshold screen never replaces missing values with zero.
+ economy_page.locator('#economy-screen-series-0').select_option('NY.GDP.MKTP.KD.ZG')
+ economy_page.locator('#economy-screen-value-0').fill('0')
+ economy_page.locator('#economy-screen-run').click()
+ assert '1 matches / 3 imported economies' in economy_page.locator('#economy-screen-status').inner_text()
+ assert '1 missing required observations' in economy_page.locator('#economy-screen-status').inner_text()
+ assert 'United States' in economy_page.locator('#economy-screen-results tbody tr').inner_text()
+ economy_page.locator('#economy-screen-series-1').select_option('NY.GDP.MKTP.KD.ZG')
+ economy_page.locator('#economy-screen-direction-1').select_option('max')
+ economy_page.locator('#economy-screen-value-1').fill('1')
+ economy_page.locator('#economy-screen-run').click()
+ assert '0 matches' in economy_page.locator('#economy-screen-status').inner_text()
+ assert economy_page.locator('#economy-screen-results tbody tr').count()==0
+ economy_page.locator('#economy-year').select_option('2023')
+ assert 'Year changed' in economy_page.locator('#economy-screen-status').inner_text()
+ economy_page.locator('#economy-year').select_option('2024')
  conflict_file=root/'conflicting-economy.json'
  conflict_file.write_text(json.dumps([dict(economy_meta,total=2),[economy_rows[0],dict(economy_rows[0],value=5)]]))
  economy_page.locator('#economy-import').set_input_files(str(conflict_file))
  economy_page.wait_for_function("document.querySelector('#economy-status').textContent.includes('Conflicting duplicate')")
  assert economy_page.locator('#economy-results tbody tr').count()==3
+ # Exercise narrow viewports with actual imported tables, chart and screen results,
+ # not merely the empty Desk layout. Keep the legacy no-overflow checks as well.
+ economy_page.locator('#economy-screen-series-1').select_option('')
+ economy_page.locator('#economy-screen-value-1').fill('')
+ economy_page.locator('#economy-screen-run').click()
+ assert economy_page.locator('#economy-screen-results tbody tr').count()==1
+ economy_page.locator('#economy-trend details summary').click()
+ for economy_width in (390,320):
+  economy_page.set_viewport_size({'width':economy_width,'height':844})
+  assert not economy_page.evaluate('document.documentElement.scrollWidth>innerWidth'), ('populated global economy',economy_width)
+  assert economy_page.locator('#economy-screen-run').is_enabled()
+  for economy_control in ('#economy-screen-direction-0','#economy-screen-direction-1','#economy-screen-run'):
+   assert economy_page.locator(economy_control).evaluate('(e)=>e.getBoundingClientRect().right<=innerWidth'), (economy_control,economy_width)
  economy_page.locator('#economy-clear').click()
  assert economy_page.locator('#economy-results tbody tr').count()==0
  assert economy_page.locator('#economy-import').is_disabled()
+ assert economy_page.locator('#economy-profile-table tbody tr').count()==0
+ assert economy_page.locator('#economy-trend svg').count()==0
+ assert economy_page.locator('#economy-screen-results tbody tr').count()==0
+ assert economy_page.locator('#economy-screen-run').is_disabled()
  assert not economy_errors,economy_errors
  economy_context.close()
  page=b.new_page(viewport={'width':1512,'height':1200});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
@@ -132,6 +179,8 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert page.locator('#view-desk').is_visible()
  click_route(page,'identity')
  page.locator('#identity-import').set_input_files(str(gleif_file))
+ # File.text() resolves asynchronously; wait for the imported candidate option.
+ expect(page.locator('#identity-candidate option[value="'+('a'*64)+'"]')).to_have_count(1,timeout=10000)
  page.locator('#identity-candidate').select_option('a'*64)
  row=data['rows'][0]
  page.locator('#identity-issuer').select_option(row['cik']+':'+row['exchange']+':'+row['ticker'])
@@ -147,8 +196,12 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert page.locator('#identity-export').is_enabled()
  click_route(page,'exposure')
  page.locator('#exposure-import').set_input_files(str(relationship_file))
- assert 'None were added' in page.locator('#exposure-status').inner_text()
- assert page.locator('#exposure-confirm').is_disabled()
+ # set_input_files dispatches change but does not await the async import handler.
+ # Keep the original safety assertion, and verify that no edge can be exported.
+ expect(page.locator('#exposure-status')).to_have_text('Loaded 1 cited relationship candidates. None were added to the graph until confirmed.',timeout=10000)
+ expect(page.locator('#exposure-edges .exposure-edge')).to_have_count(0)
+ expect(page.locator('#exposure-export')).to_be_disabled()
+ expect(page.locator('#exposure-confirm')).to_be_disabled()
  page.locator('#exposure-reviewer').fill('Synthetic reviewer')
  page.locator('#exposure-note').fill('The synthetic agreement fixture names both parties and states the supply relationship.')
  page.locator('#exposure-attest').check()
