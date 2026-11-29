@@ -38,3 +38,26 @@ permitted instrument-identifier source, source-specific historical coverage,
 identifier effective dates, and review rules for conflicting or reused
 identifiers. Until those gates are met, cross-market joins must remain
 unresolved rather than being guessed from names or ticker strings.
+
+## Historical symbol identity audit
+
+```sh
+python -m research.listing_history --db data/research.sqlite3 \
+  --as-of 2026-11-28T12:00:00Z --audit-symbol --ticker AAA --exchange NASDAQ
+```
+
+This read-only diagnostic retains separate source-labelled venue/ticker slots,
+observed issuer CIKs, source hashes, and each eligible snapshot's presence or
+non-observation. Flags highlight changes in names, conflicting observed CIKs,
+missing CIKs, reappearance after snapshot gaps, and non-observation in the latest
+snapshot. A flag is a review cue, not proof of ticker reuse, cessation, identity
+equivalence or legal validity. Even two slots with the same CIK are not assumed
+to be the same instrument or a verified cross-listing. No later snapshots enter
+the cutoff result.
+
+The CLI opens an existing database in SQLite read-only mode rather than calling
+the schema-initializing connection helper. Missing databases fail without being
+created. No provider is activated, no registry ID is added, and no legacy
+security or price record is changed. This is a diagnostic extension of the
+existing identity pilot; international source ingestion and authoritative
+instrument mapping remain gated.
