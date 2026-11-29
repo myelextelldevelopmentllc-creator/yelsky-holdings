@@ -5,6 +5,7 @@ from research.database import SCHEMA
 from research.entities import (assign_instrument_identifier, assign_listing_identifier,
                                create_instrument, link_instrument_issuer, link_listing_instrument,
                                migrate, resolve, resolve_instrument_identifier,
+                               resolve_instrument_issuers, resolve_listing_instruments,
                                resolve_listing_identifier, rollback)
 
 
@@ -180,6 +181,15 @@ class CanonicalInstrumentTests(unittest.TestCase):
             self.security_id)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM instrument_listing_assignments').fetchone()[0],1)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM instrument_issuer_assignments').fetchone()[0],1)
+        self.assertEqual(resolve_listing_instruments(self.db,self.security_id,
+            as_of_public='2024-12-31T23:59:59Z',as_of_known='2026-01-02T00:00:00Z'),[])
+        self.assertEqual(resolve_listing_instruments(self.db,self.security_id,
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2025-12-31T23:59:59Z'),[])
+        self.assertEqual(resolve_listing_instruments(self.db,self.security_id,
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z')[0]['instrument_id'],instrument)
+        issuers=resolve_instrument_issuers(self.db,instrument,
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z')
+        self.assertEqual([(row['cik'],row['issuer_name']) for row in issuers],[('0000000001','Issuer')])
 
     def test_validation_and_rollback_preserve_legacy_data(self):
         instrument=self.make_instrument()
