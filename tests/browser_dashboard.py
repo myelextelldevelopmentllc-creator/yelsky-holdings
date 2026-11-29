@@ -116,6 +116,36 @@ with local_server(root) as base_url, sync_playwright() as p:
  economy_page.locator('#economy-search').fill('CAN')
  assert economy_page.locator('#economy-results tbody tr').count()==1
  economy_page.locator('#economy-search').fill('')
+ # Research profile, year alignment, missing-data semantics and historical trend.
+ economy_page.locator('#economy-country-a').select_option('USA')
+ economy_page.locator('#economy-country-b').select_option('CAN')
+ economy_page.locator('#economy-profile-year').select_option('2024')
+ profile_growth=economy_page.locator('#economy-profile-table tbody tr').filter(has_text='Real GDP growth')
+ assert '2.1' in profile_growth.inner_text() and '-1.5' in profile_growth.inner_text()
+ assert economy_page.locator('#economy-trend svg circle[data-country=USA]').count()==2
+ assert economy_page.locator('#economy-trend svg circle[data-country=CAN]').count()==1
+ economy_page.locator('#economy-profile-year').select_option('2023')
+ assert '8.4' in profile_growth.inner_text() and 'Not imported' in profile_growth.inner_text()
+ economy_page.locator('#economy-profile-year').select_option('2024')
+ economy_page.locator('#economy-country-b').select_option('GBR')
+ assert 'Not reported' in profile_growth.inner_text()
+ assert economy_page.locator('#economy-trend svg circle[data-country=GBR]').count()==0
+ # Threshold screen never replaces missing values with zero.
+ economy_page.locator('#economy-screen-series-0').select_option('NY.GDP.MKTP.KD.ZG')
+ economy_page.locator('#economy-screen-value-0').fill('0')
+ economy_page.locator('#economy-screen-run').click()
+ assert '1 matches / 3 imported economies' in economy_page.locator('#economy-screen-status').inner_text()
+ assert '1 missing required observations' in economy_page.locator('#economy-screen-status').inner_text()
+ assert 'United States' in economy_page.locator('#economy-screen-results tbody tr').inner_text()
+ economy_page.locator('#economy-screen-series-1').select_option('NY.GDP.MKTP.KD.ZG')
+ economy_page.locator('#economy-screen-direction-1').select_option('max')
+ economy_page.locator('#economy-screen-value-1').fill('1')
+ economy_page.locator('#economy-screen-run').click()
+ assert '0 matches' in economy_page.locator('#economy-screen-status').inner_text()
+ assert economy_page.locator('#economy-screen-results tbody tr').count()==0
+ economy_page.locator('#economy-year').select_option('2023')
+ assert 'Year changed' in economy_page.locator('#economy-screen-status').inner_text()
+ economy_page.locator('#economy-year').select_option('2024')
  conflict_file=root/'conflicting-economy.json'
  conflict_file.write_text(json.dumps([dict(economy_meta,total=2),[economy_rows[0],dict(economy_rows[0],value=5)]]))
  economy_page.locator('#economy-import').set_input_files(str(conflict_file))
@@ -124,6 +154,10 @@ with local_server(root) as base_url, sync_playwright() as p:
  economy_page.locator('#economy-clear').click()
  assert economy_page.locator('#economy-results tbody tr').count()==0
  assert economy_page.locator('#economy-import').is_disabled()
+ assert economy_page.locator('#economy-profile-table tbody tr').count()==0
+ assert economy_page.locator('#economy-trend svg').count()==0
+ assert economy_page.locator('#economy-screen-results tbody tr').count()==0
+ assert economy_page.locator('#economy-screen-run').is_disabled()
  assert not economy_errors,economy_errors
  economy_context.close()
  page=b.new_page(viewport={'width':1512,'height':1200});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
