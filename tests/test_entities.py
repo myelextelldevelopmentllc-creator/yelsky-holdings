@@ -275,12 +275,25 @@ class CanonicalInstrumentTests(unittest.TestCase):
             'legacy-assignment','00000000-0000-0000-0000-000000000021','FIGI','BBG000000021',
             'instrument','US',None,None,'2025-01-01T00:00:00+00:00','2026-01-01T00:00:00+00:00',
             'source','https://example.org/id','analyst','2026-01-01T00:00:00+00:00','reviewed'))
+        old.execute("INSERT INTO instrument_identifier_assignments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+            'dated-legacy-assignment','00000000-0000-0000-0000-000000000021','ISIN','US0000000021',
+            'instrument','US','2025-01-01T00:00:00+00:00','2027-01-01T00:00:00+00:00',
+            '2025-01-01T00:00:00+00:00','2026-01-01T00:00:00+00:00',
+            'source','https://example.org/id','analyst','2026-01-01T00:00:00+00:00','reviewed'))
         migrate(old)
-        row=old.execute('SELECT valid_from_status,valid_until_status FROM instrument_identifier_assignments').fetchone()
-        self.assertEqual(tuple(row),('unknown','unknown'))
+        rows=old.execute('SELECT value,valid_from_status,valid_until_status FROM instrument_identifier_assignments ORDER BY value').fetchall()
+        self.assertEqual([tuple(row) for row in rows],[('BBG000000021','unknown','unknown'),
+                                                       ('US0000000021','known','known')])
         self.assertEqual(resolve_instrument_identifier(old,'FIGI','BBG000000021',
             as_of_public='2026-02-01T00:00:00Z',as_of_known='2026-02-01T00:00:00Z',
             as_of_valid='2026-02-01T00:00:00Z'),[])
+        self.assertEqual(len(resolve_instrument_identifier(old,'ISIN','US0000000021',
+            as_of_public='2026-02-01T00:00:00Z',as_of_known='2026-02-01T00:00:00Z',
+            as_of_valid='2026-02-01T00:00:00Z')),1)
+        for table in ('instrument_identifier_assignments','listing_identifier_assignments',
+                      'instrument_listing_assignments','instrument_issuer_assignments'):
+            columns={row['name'] for row in old.execute(f'PRAGMA table_info({table})')}
+            self.assertTrue({'valid_from_status','valid_until_status'} <= columns)
         self.assertEqual(old.execute('PRAGMA foreign_key_check').fetchall(),[])
         old.close()
 
