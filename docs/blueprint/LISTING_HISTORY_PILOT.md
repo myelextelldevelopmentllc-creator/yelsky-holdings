@@ -38,3 +38,28 @@ permitted instrument-identifier source, source-specific historical coverage,
 identifier effective dates, and review rules for conflicting or reused
 identifiers. Until those gates are met, cross-market joins must remain
 unresolved rather than being guessed from names or ticker strings.
+
+
+## Reviewed listing lifecycle event pilot
+
+`research.listing_lifecycle.migrate` creates an additive event ledger.
+`record_event` requires a distinct lifecycle ID, existing listing key, effective
+timestamp, source record, HTTPS evidence, reviewer, and review note. A reused
+ticker/exchange slot must use separately reviewed lifecycle IDs for distinct
+listing episodes.
+
+`events_as_of` requires three independent cutoffs: when the source record was
+public, when YELSKY first knew it, and when the event was effective. It returns
+the qualifying event history and revisions; it does not pick a single status
+when sources conflict. Missing snapshots do not create delisting events.
+
+Canonical identifier and listing-to-instrument assignments now distinguish
+validity boundaries that are known, explicitly open, or unknown. As-of resolvers
+exclude unknown intervals instead of treating them as open-ended. The
+corporate-action query links an observation to an instrument only through an
+explicit reviewed listing-to-instrument assignment. It preserves each listing
+and source revision and does not infer cross-listing equivalence or adjust
+returns.
+
+This remains a pilot: no provider ingestion, listing UI, global coverage, or
+production migration is included.
