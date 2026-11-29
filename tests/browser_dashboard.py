@@ -166,6 +166,8 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert page.locator('#view-desk').is_visible()
  click_route(page,'identity')
  page.locator('#identity-import').set_input_files(str(gleif_file))
+ # File.text() resolves asynchronously; wait for the imported candidate option.
+ expect(page.locator('#identity-candidate option[value="'+('a'*64)+'"]')).to_have_count(1,timeout=10000)
  page.locator('#identity-candidate').select_option('a'*64)
  row=data['rows'][0]
  page.locator('#identity-issuer').select_option(row['cik']+':'+row['exchange']+':'+row['ticker'])
@@ -181,8 +183,12 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert page.locator('#identity-export').is_enabled()
  click_route(page,'exposure')
  page.locator('#exposure-import').set_input_files(str(relationship_file))
- assert 'None were added' in page.locator('#exposure-status').inner_text()
- assert page.locator('#exposure-confirm').is_disabled()
+ # set_input_files dispatches change but does not await the async import handler.
+ # Keep the original safety assertion, and verify that no edge can be exported.
+ expect(page.locator('#exposure-status')).to_have_text('Loaded 1 cited relationship candidates. None were added to the graph until confirmed.',timeout=10000)
+ expect(page.locator('#exposure-edges .exposure-edge')).to_have_count(0)
+ expect(page.locator('#exposure-export')).to_be_disabled()
+ expect(page.locator('#exposure-confirm')).to_be_disabled()
  page.locator('#exposure-reviewer').fill('Synthetic reviewer')
  page.locator('#exposure-note').fill('The synthetic agreement fixture names both parties and states the supply relationship.')
  page.locator('#exposure-attest').check()
