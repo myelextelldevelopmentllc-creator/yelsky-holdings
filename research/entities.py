@@ -399,3 +399,28 @@ def resolve_listing_identifier(db: sqlite3.Connection, scheme: str, value: str, 
         query += ' AND a.scope=?'; params.append(scope)
     return [dict(row) for row in db.execute(query + ' ORDER BY a.assignment_id', params)]
 
+
+def resolve_listing_instruments(db: sqlite3.Connection, security_id: int, *,
+                                as_of_public: str, as_of_known: str) -> list[dict]:
+    """Return reviewed instrument matches without collapsing ambiguous listings."""
+    public, known = _timestamp(as_of_public, required=True), _timestamp(as_of_known, required=True)
+    query = ('SELECT a.*,i.instrument_type FROM instrument_listing_assignments a '
+        'JOIN instrument_registry i USING(instrument_id) WHERE a.security_id=? '
+        'AND a.public_available_at<=? AND a.first_known_at<=? '
+        'AND (a.valid_from IS NULL OR a.valid_from<=?) AND (a.valid_until IS NULL OR a.valid_until>?)')
+    return [dict(row) for row in db.execute(query + ' ORDER BY a.assignment_id',
+        (security_id,public,known,public,public))]
+
+
+def resolve_instrument_issuers(db: sqlite3.Connection, instrument_id: str, *,
+                               as_of_public: str, as_of_known: str) -> list[dict]:
+    """Return reviewed issuer links with public-time and local-known-time cutoffs."""
+    public, known = _timestamp(as_of_public, required=True), _timestamp(as_of_known, required=True)
+    query = ('SELECT a.*,l.cik,i.name AS issuer_name FROM instrument_issuer_assignments a '
+        'JOIN entity_issuer_links l ON l.entity_id=a.issuer_entity_id '
+        'JOIN issuers i ON i.cik=l.cik WHERE a.instrument_id=? '
+        'AND a.public_available_at<=? AND a.first_known_at<=? '
+        'AND (a.valid_from IS NULL OR a.valid_from<=?) AND (a.valid_until IS NULL OR a.valid_until>?)')
+    return [dict(row) for row in db.execute(query + ' ORDER BY a.assignment_id',
+        (instrument_id,public,known,public,public))]
+
