@@ -85,6 +85,42 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.goto(base_url+'/index.html')
  page.wait_for_function('window.yelskyReportReady===true')
  assert page.locator('#view-desk').is_visible()
+ # Private global economy comparison: fictional WDI-shaped response.
+ page.locator('#global-economy summary').click()
+ assert page.locator('#economy-import').is_disabled()
+ page.locator('#economy-rights').check()
+ def economy_row(code,name,period,value):
+  return {'countryiso3code':code,'country':{'value':name},'indicator':{'id':'NY.GDP.MKTP.KD.ZG'},'date':period,'value':value}
+ economy_meta={'sourceid':'2','lastupdated':'2026-11-01','page':1,'pages':1,'total':5}
+ economy_rows=[economy_row('USA','United States (fictional fixture)','2024',2.1),
+               economy_row('CAN','Canada (fictional fixture)','2024',-1.5),
+               economy_row('GBR','United Kingdom (fictional fixture)','2024',None),
+               economy_row('USA','United States (fictional fixture)','2023',8.4),
+               economy_row('WLD','World aggregate','2024',99)]
+ economy_file=root/'synthetic-economy.json'
+ economy_file.write_text(json.dumps([economy_meta,economy_rows]))
+ page.locator('#economy-import').set_input_files(str(economy_file))
+ page.wait_for_function("document.querySelector('#economy-status').textContent.includes('Imported 4')")
+ assert page.locator('#economy-results tbody tr').count()==3
+ assert 'United States' in page.locator('#economy-results tbody tr').first.inner_text()
+ assert 'Not reported' in page.locator('#economy-results tbody tr').last.inner_text()
+ assert '2 reported values / 3 imported economies' in page.locator('#economy-coverage').inner_text()
+ page.locator('#economy-sort').select_option('asc')
+ assert 'Canada' in page.locator('#economy-results tbody tr').first.inner_text()
+ page.locator('#economy-year').select_option('2023')
+ assert page.locator('#economy-results tbody tr').count()==1
+ page.locator('#economy-year').select_option('2024')
+ page.locator('#economy-search').fill('CAN')
+ assert page.locator('#economy-results tbody tr').count()==1
+ page.locator('#economy-search').fill('')
+ conflict_file=root/'conflicting-economy.json'
+ conflict_file.write_text(json.dumps([dict(economy_meta,total=2),[economy_rows[0],dict(economy_rows[0],value=5)]]))
+ page.locator('#economy-import').set_input_files(str(conflict_file))
+ page.wait_for_function("document.querySelector('#economy-status').textContent.includes('Conflicting duplicate')")
+ assert page.locator('#economy-results tbody tr').count()==3
+ page.locator('#economy-clear').click()
+ assert page.locator('#economy-results tbody tr').count()==0
+ assert page.locator('#economy-import').is_disabled()
  click_route(page,'identity')
  page.locator('#identity-import').set_input_files(str(gleif_file))
  page.locator('#identity-candidate').select_option('a'*64)
