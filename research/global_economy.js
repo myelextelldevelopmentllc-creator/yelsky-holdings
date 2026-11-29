@@ -1,5 +1,8 @@
 /* Private, in-memory annual WDI comparison. No network or persistent storage. */
-{
+// The report builder inlines this module into a shared non-strict script.
+// A bare block can leak function declarations (Annex B) into the dashboard scope.
+;(() => {
+  "use strict";
   const byId = id => document.getElementById(id);
   const indicators = {
     "NY.GDP.MKTP.CD": ["Nominal GDP", "current US$"],
@@ -81,7 +84,7 @@
     const periods = [...new Set(records.filter(r => r.id === indicator.value).map(r => r.period))].sort().reverse();
     setOptions(year, periods.map(p => [p,p]), year.value);
   }
-  function render() {
+  function renderEconomyComparison() {
     const selected = records.filter(r => r.id === indicator.value && r.period === year.value);
     const query = search.value.trim().toLowerCase();
     const visible = selected.filter(r => (r.code + " " + r.name).toLowerCase().includes(query));
@@ -121,14 +124,14 @@
     for (const control of [indicator,year,search,sort]) control.disabled = true;
     indicator.replaceChildren(); year.replaceChildren(); search.value = ""; sort.value = "desc";
     status.textContent = "No data imported. The existing US macro dashboard is unchanged.";
-    render();
+    renderEconomyComparison();
   }
   rights.addEventListener("change",() => { if (!rights.checked) clear(); else input.disabled = loading; });
   byId("economy-clear").addEventListener("click",clear);
-  indicator.addEventListener("change",() => { updateYears(); render(); });
-  year.addEventListener("change",render);
-  search.addEventListener("input",render);
-  sort.addEventListener("change",render);
+  indicator.addEventListener("change",() => { updateYears(); renderEconomyComparison(); });
+  year.addEventListener("change",renderEconomyComparison);
+  search.addEventListener("input",renderEconomyComparison);
+  sort.addEventListener("change",renderEconomyComparison);
   input.addEventListener("change",async () => {
     const files = [...input.files], token = ++revision;
     if (!files.length || !rights.checked) return;
@@ -146,7 +149,7 @@
       status.textContent = "Imported " + records.length + " unique annual observations across " +
         new Set(records.map(r => r.code)).size + " economies and " + ids.length +
         " indicators. Excluded " + parsed.skipped + " aggregate or non-country rows. Local only.";
-      render();
+      renderEconomyComparison();
     } catch (error) {
       if (token === revision) status.textContent = "Import rejected: " + error.message +
         (records.length ? ". Previous valid batch retained." : ".");
@@ -154,4 +157,4 @@
       if (token === revision) { loading = false; input.disabled = !rights.checked; input.value = ""; }
     }
   });
-}
+})();
