@@ -1,5 +1,7 @@
 # Implementation plan — v0.3
 
+**Current execution order:** [Foundation-first 90-day reconciliation](FOUNDATION_FIRST_90_DAY_PLAN.md) supersedes prior next-step sequencing, retaining all approved scope and release gates. PR #96 is merged; integrate outstanding reviewed work before P0 canonical data changes.
+
 Current code checkpoint: [development status](DEVELOPMENT_STATUS.md).
 The [reconciled 48-hour execution overlay](SPRINT_48H.md) compresses scheduling
 while preserving every approved requirement and the review/release gates below.

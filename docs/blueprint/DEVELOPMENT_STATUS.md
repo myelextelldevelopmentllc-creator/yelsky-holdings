@@ -1,5 +1,7 @@
 # Development checkpoint — 28 November 2026 ET
 
+**29 November update:** audited main `770ae27556487bc2cf8310bb649eb3322e7913d4`; PR #96 merged with successful CI run 46229260503, adding local-only country comparison, profiles, historical charts and threshold screening. PRs #92–94 remain open. The [foundation-first execution overlay](FOUNDATION_FIRST_90_DAY_PLAN.md) is the current sequencing authority; older checkpoint below is retained as historical context. Current registry counts: 528 unique feature IDs and 224 unique sources, not implementation counts.
+
 Current GitHub `main`: `52def8cd08b960c66714f54722952a3615027ed5` (read-only KAE readiness doctor).
 The detailed technical notes below were first audited against an older main checkpoint. This project-wide matrix and next-step order supersede any conflicting checkpoint or next-step wording in those notes. It does not imply that planned features are complete.
 
