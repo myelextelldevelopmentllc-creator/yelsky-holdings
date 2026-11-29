@@ -231,6 +231,10 @@ field in the registry automation PR after checking all readers. Keep other
 | YEL-BRAIN-021 | Data validation |
 | YEL-BRAIN-024 | Tool execution and audit logs |
 
+## Terminal credibility and workflow extension
+
+See [Terminal credibility, workflow and analytics extension](TERMINAL_CREDIBILITY_AND_WORKFLOW_PLAN.md) for owner-requested feature scope, verified registry mappings, acceptance tests and sequencing. Prioritize lineage/field catalog, reference datasets, quality quarantine, source health and reproducible queries; defer live Excel formulas, broader market analytics and collaboration behind the appropriate gates. The existing 30-ID shortlist and new-ID freeze remain unchanged.
+
 ## Explicit deferrals
 
 No new Atlas runtime, new IDs, blanket API activation, forced framework rewrite,
