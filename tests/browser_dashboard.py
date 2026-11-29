@@ -151,6 +151,19 @@ with local_server(root) as base_url, sync_playwright() as p:
  economy_page.locator('#economy-import').set_input_files(str(conflict_file))
  economy_page.wait_for_function("document.querySelector('#economy-status').textContent.includes('Conflicting duplicate')")
  assert economy_page.locator('#economy-results tbody tr').count()==3
+ # Exercise narrow viewports with actual imported tables, chart and screen results,
+ # not merely the empty Desk layout. Keep the legacy no-overflow checks as well.
+ economy_page.locator('#economy-screen-series-1').select_option('')
+ economy_page.locator('#economy-screen-value-1').fill('')
+ economy_page.locator('#economy-screen-run').click()
+ assert economy_page.locator('#economy-screen-results tbody tr').count()==1
+ economy_page.locator('#economy-trend details summary').click()
+ for economy_width in (390,320):
+  economy_page.set_viewport_size({'width':economy_width,'height':844})
+  assert not economy_page.evaluate('document.documentElement.scrollWidth>innerWidth'), ('populated global economy',economy_width)
+  assert economy_page.locator('#economy-screen-run').is_enabled()
+  for economy_control in ('#economy-screen-direction-0','#economy-screen-direction-1','#economy-screen-run'):
+   assert economy_page.locator(economy_control).evaluate('(e)=>e.getBoundingClientRect().right<=innerWidth'), (economy_control,economy_width)
  economy_page.locator('#economy-clear').click()
  assert economy_page.locator('#economy-results tbody tr').count()==0
  assert economy_page.locator('#economy-import').is_disabled()
