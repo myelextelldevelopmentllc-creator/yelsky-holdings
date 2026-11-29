@@ -13,7 +13,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .database import connect
+
 
 
 def _utc(value: str, *, field: str) -> datetime:
@@ -114,6 +114,92 @@ def listing_history(db: sqlite3.Connection, *, as_of: str, ticker: str | None = 
     }
 
 
+def audit_symbol(db: sqlite3.Connection, *, as_of: str, ticker: str,
+                 exchange: str | None = None) -> dict:
+    """Identify observed identity conflicts and gaps, without resolving instruments."""
+    if not isinstance(ticker, str) or not ticker.strip():
+        raise ValueError("ticker_required")
+    if exchange is not None and (not isinstance(exchange, str) or not exchange.strip()):
+        raise ValueError("exchange_required")
+    ticker = ticker.strip().upper()
+    exchange = exchange.strip().upper() if exchange is not None else None
+    cutoff = _utc(as_of, field="as_of")
+    snapshots = []
+    for row in db.execute("SELECT snapshot_id,created_at,nasdaq_sha256,other_sha256,"
+                          "sec_snapshot_id FROM listing_snapshots"):
+        observed = _snapshot_datetime(row["created_at"])
+        if observed <= cutoff:
+            snapshots.append((observed, row))
+    snapshots.sort(key=lambda pair: (pair[0], pair[1]["snapshot_id"]))
+    if not snapshots:
+        raise LookupError("no_listing_snapshot_at_or_before_cutoff")
+    eligible = {row["snapshot_id"] for _, row in snapshots}
+    sql = ("SELECT snapshot_id,ticker,exchange,security_name,cik,classification,"
+           "etf,test_issue,reason,source_file FROM listing_observations WHERE upper(ticker)=?")
+    params = [ticker]
+    if exchange is not None:
+        sql += " AND upper(exchange)=?"
+        params.append(exchange)
+    rows = [row for row in db.execute(sql, params) if row["snapshot_id"] in eligible]
+    # Retain exact raw venue and ticker labels, even if case-folded search
+    # matches more than one slot. No exchange aliases are inferred.
+    slots = {}
+    for row in rows:
+        slots.setdefault((row["exchange"], row["ticker"]), {})[row["snapshot_id"]] = row
+    result = []
+    for (venue, symbol), observations in sorted(slots.items()):
+        timeline = []
+        ciks = set()
+        names = set()
+        unknown_cik = False
+        seen = False
+        missing_after_seen = False
+        reappeared = False
+        for observed, snapshot in snapshots:
+            row = observations.get(snapshot["snapshot_id"])
+            item = {"snapshot_id": snapshot["snapshot_id"],
+                    "observed_at": observed.isoformat().replace("+00:00", "Z"),
+                    "source_hashes": {"nasdaq": snapshot["nasdaq_sha256"],
+                                      "other": snapshot["other_sha256"]},
+                    "sec_snapshot_id": snapshot["sec_snapshot_id"],
+                    "status": "present" if row is not None else "not_observed",
+                    "observation": _row_dict(row) if row is not None else None}
+            timeline.append(item)
+            if row is None:
+                missing_after_seen = missing_after_seen or seen
+                continue
+            reappeared = reappeared or missing_after_seen
+            seen = True
+            if row["cik"]:
+                ciks.add(row["cik"])
+            else:
+                unknown_cik = True
+            names.add(row["security_name"])
+        flags = []
+        if len(ciks) > 1:
+            flags.append("conflicting_observed_ciks")
+        if len(names) > 1:
+            flags.append("security_name_changed")
+        if unknown_cik:
+            flags.append("missing_cik")
+        if reappeared:
+            flags.append("reappeared_after_snapshot_gap")
+        if timeline[-1]["status"] == "not_observed":
+            flags.append("not_observed_in_latest_snapshot")
+        result.append({"ticker": symbol, "exchange": venue,
+                       "observed_ciks": sorted(ciks),
+                       "observed_names": sorted(names),
+                       "review_flags": flags, "timeline": timeline})
+    return {"as_of": cutoff.isoformat().replace("+00:00", "Z"),
+            "filters": {"ticker": ticker, "exchange": exchange},
+            "snapshot_count": len(snapshots), "slot_count": len(result),
+            "multiple_observed_slots": len(result) > 1,
+            "instrument_resolution": "unresolved",
+            "slots": result,
+            "interpretation": "Source observations only. Conflicts and gaps require review; "
+                              "no instrument equivalence, legal validity, delisting or cross-listing is inferred."}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="yelsky-listing-history",
@@ -123,13 +209,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--as-of", required=True, help="ISO timestamp with timezone, e.g. 2026-11-28T12:00:00Z")
     parser.add_argument("--ticker", help="Optional ticker filter for snapshot history")
     parser.add_argument("--exchange", help="Optional exact exchange filter")
-    parser.add_argument("--history", action="store_true", help="Return all retained observations through the cutoff")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--history", action="store_true", help="Return all retained observations through the cutoff")
+    modes.add_argument("--audit-symbol", action="store_true", help="Audit a ticker's observed venue slots and conflicts")
     args = parser.parse_args(argv)
+    if args.audit_symbol and not args.ticker:
+        parser.error("--audit-symbol requires --ticker")
+    if not (args.history or args.audit_symbol) and (args.ticker or args.exchange):
+        parser.error("--ticker and --exchange require --history or --audit-symbol")
     try:
-        with closing(connect(args.db)) as db, db:
-            result = (listing_history(db, as_of=args.as_of, ticker=args.ticker,
-                                      exchange=args.exchange)
-                      if args.history else snapshot_as_of(db, args.as_of))
+        # Do not create a database or run schema migrations in a read-only tool.
+        with closing(sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            if args.audit_symbol:
+                result = audit_symbol(db, as_of=args.as_of, ticker=args.ticker, exchange=args.exchange)
+            elif args.history:
+                result = listing_history(db, as_of=args.as_of, ticker=args.ticker, exchange=args.exchange)
+            else:
+                result = snapshot_as_of(db, args.as_of)
         print(json.dumps(result, ensure_ascii=True, indent=2))
         return 0
     except (LookupError, ValueError, sqlite3.Error) as exc:
