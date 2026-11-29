@@ -29,6 +29,180 @@
     if (text !== undefined) el.textContent = text;
     return el;
   };
+  // Keep the extended research tools in the same private, strict module.
+  const profile = node("section");
+  profile.id = "economy-profile";
+  profile.append(node("h3","Country research & comparison"));
+  const profileNote = node("p","Choose two economies for a same-year profile and an annual trend. Missing observations are never interpolated.");
+  profileNote.className = "val-note";
+  profile.append(profileNote);
+  const controls = node("div"); controls.className = "filters";
+  function profileControl(id, label, kind = "select") {
+    const field = node("label",label); field.className = "field";
+    const control = node(kind); control.id = id; control.disabled = true;
+    field.append(control); controls.append(field); return control;
+  }
+  const countryA = profileControl("economy-country-a","Primary economy");
+  const countryB = profileControl("economy-country-b","Comparison economy");
+  const trendIndicator = profileControl("economy-trend-indicator","Historical indicator");
+  const profileYear = profileControl("economy-profile-year","Profile year");
+  profile.append(controls);
+  const profileSummary = node("p"); profileSummary.id = "economy-profile-coverage";
+  profileSummary.className = "val-note"; profileSummary.setAttribute("role","status");
+  const profileTable = node("div"); profileTable.id = "economy-profile-table"; profileTable.style.overflowX = "auto";
+  const trendHost = node("div"); trendHost.id = "economy-trend";
+  profile.append(profileSummary,profileTable,trendHost);
+  results.after(profile);
+  const screen = node("section"); screen.id = "economy-screen";
+  screen.append(node("h3","Economic threshold screen"),node("p","Filter the selected calendar year across imported economies. Every selected criterion must have a reported value. Results are research matches, not sovereign credit ratings."));
+  const screenControls = node("div"); screenControls.className = "filters";
+  const screenFields = [];
+  for (let i=0;i<2;i++) {
+    const field = node("label","Criterion "+(i+1)); field.className = "field";
+    const series = node("select"); series.id = "economy-screen-series-"+i;
+    const direction = node("select"); direction.id = "economy-screen-direction-"+i;
+    direction.append(new Option("At least","min"),new Option("At most","max"));
+    direction.setAttribute("aria-label","Criterion "+(i+1)+" comparison");
+    const threshold = node("input"); threshold.id = "economy-screen-value-"+i;
+    threshold.type = "number"; threshold.step = "any";
+    threshold.setAttribute("aria-label","Criterion "+(i+1)+" threshold");
+    field.append(series); screenControls.append(field,direction,threshold);
+    screenFields.push({series,direction,threshold});
+  }
+  const screenRun = node("button","Run economic screen"); screenRun.type = "button"; screenRun.id = "economy-screen-run"; screenRun.className = "btn secondary";
+  screenControls.append(screenRun); screen.append(screenControls);
+  const screenStatus = node("p"); screenStatus.id = "economy-screen-status"; screenStatus.setAttribute("role","status");
+  const screenResults = node("div"); screenResults.id = "economy-screen-results"; screenResults.style.overflowX = "auto";
+  screen.append(screenStatus,screenResults); profile.after(screen);
+  const formatter = new Intl.NumberFormat("en-US",{maximumFractionDigits:4});
+  const valueText = row => row == null ? "Not imported" : row.value === null ? "Not reported" : formatter.format(row.value);
+  const indicatorLabel = id => indicators[id][0] + " (" + indicators[id][1] + ")";
+  const observedIndex = () => new Map(records.map(r=>[JSON.stringify([r.code,r.id,r.period]),r]));
+  const lookup = (index,code,id,period) => index.get(JSON.stringify([code,id,period]));
+  function appendTable(host, title, headers, rows) {
+    const table = node("table"), head = node("thead"), hr = node("tr"), body = node("tbody");
+    table.setAttribute("aria-label",title);
+    for (const title of headers) { const th=node("th",title); th.scope="col"; hr.append(th); }
+    head.append(hr); table.append(head,body);
+    for (const values of rows) { const tr=node("tr"); for (const value of values) tr.append(node("td",String(value))); body.append(tr); }
+    host.append(table);
+  }
+  function importedCountries() {
+    const map = new Map();
+    // Use latest available annual label, not an inferred legal name.
+    for (const row of records) {
+      const previous=map.get(row.code);
+      if (!previous || row.period>previous.period ||
+          (row.period===previous.period && row.name.localeCompare(previous.name)<0)) map.set(row.code,row);
+    }
+    return [...map.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.code.localeCompare(b.code));
+  }
+  function clearScreen(message="Choose criteria and run the screen.") {
+    screenStatus.textContent=message; screenResults.replaceChildren();
+  }
+  function syncResearchControls(reset=false) {
+    const list=importedCountries(), ids=[...new Set(records.map(r=>r.id))].sort();
+    const years=[...new Set(records.map(r=>r.period))].sort().reverse();
+    const options=list.map(r=>[r.code,r.name+" ("+r.code+")"]);
+    const a=countryA.value,b=countryB.value;
+    setOptions(countryA,options,a);
+    setOptions(countryB,[["","No comparison"],...options],b);
+    if (!b && reset && list.length>1) countryB.value=list.find(r=>r.code!==countryA.value)?.code||"";
+    setOptions(trendIndicator,ids.map(id=>[id,indicatorLabel(id)]),trendIndicator.value||indicator.value);
+    setOptions(profileYear,years.map(y=>[y,y]),profileYear.value||year.value);
+    for (const c of [countryA,countryB,trendIndicator,profileYear,screenRun]) c.disabled=!records.length;
+    for (const [i,f] of screenFields.entries()) {
+      setOptions(f.series,[["","No criterion"],...ids.map(id=>[id,indicatorLabel(id)])],reset?"":f.series.value);
+      if (reset) { f.threshold.value=""; f.direction.value="min"; }
+      for (const c of Object.values(f)) c.disabled=!records.length;
+    }
+    renderCountryProfile(); clearScreen(records.length?"Choose criteria and run the screen.":"Import economic observations to begin.");
+  }
+  function svgNode(tag, attrs, text) {
+    const el=document.createElementNS("http://www.w3.org/2000/svg",tag);
+    for (const [key,val] of Object.entries(attrs)) el.setAttribute(key,String(val));
+    if (text!==undefined) el.textContent=text;
+    return el;
+  }
+  function renderCountryProfile() {
+    profileTable.replaceChildren(); trendHost.replaceChildren();
+    if (!records.length || !countryA.value) { profileSummary.textContent="Import economic observations to begin."; return; }
+    const codes=[countryA.value,...(countryB.value && countryB.value!==countryA.value?[countryB.value]:[])];
+    const names=new Map(importedCountries().map(r=>[r.code,r.name]));
+    const index=observedIndex(), ids=Object.keys(indicators);
+    const rows=ids.map(id=>{
+      const values=codes.map(code=>lookup(index,code,id,profileYear.value));
+      const update=values.find(Boolean)?.updated||"Not imported";
+      return [indicatorLabel(id),...values.map(valueText),update];
+    });
+    const available=codes.map(code=>ids.filter(id=>lookup(index,code,id,profileYear.value)?.value!=null).length);
+    profileSummary.textContent=profileYear.value+" · "+codes.map((c,i)=>c+": "+available[i]+"/"+ids.length+" reported indicators").join(" · ")+" · Imported coverage only.";
+    appendTable(profileTable,"Same-year economy profiles",["Indicator",...codes.map(c=>names.get(c)),"Source update"],rows);
+    const id=trendIndicator.value;
+    if (!id) return;
+    const observed=records.filter(r=>codes.includes(r.code)&&r.id===id);
+    if (!observed.length) { trendHost.append(node("p","No imported history for this selection.")); return; }
+    const periods=observed.map(r=>Number(r.period));
+    const first=Math.min(...periods),last=Math.max(...periods);
+    const years=Array.from({length:last-first+1},(_,i)=>String(first+i));
+    trendHost.append(node("h4",indicatorLabel(id)+" · annual history"));
+    const points=observed.filter(r=>r.value!==null);
+    if (points.length) {
+      const vals=points.map(r=>r.value), min=Math.min(...vals), max=Math.max(...vals);
+      // Scale before subtraction to keep extreme finite inputs from overflowing.
+      const scale=Math.max(Math.abs(min),Math.abs(max),1);
+      const lo=min/scale,hi=max/scale;
+      const x=y=>85+(Number(y)-first)/Math.max(1,last-first)*520;
+      const y=v=>40+(hi===lo?.5:(hi-v/scale)/(hi-lo))*175;
+      const svg=svgNode("svg",{viewBox:"0 0 640 260",width:"100%",role:"img","aria-label":"Annual comparison of "+indicatorLabel(id)+" for "+codes.join(" and ")});
+      svg.append(svgNode("title",{},"Annual historical comparison; gaps are not interpolated"));
+      svg.append(svgNode("line",{x1:85,y1:215,x2:605,y2:215,stroke:"currentColor","stroke-opacity":.35}));
+      for (const v of [...new Set([min,max])]) svg.append(svgNode("text",{x:80,y:y(v)+4,"text-anchor":"end",fill:"currentColor","font-size":10},new Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(v)));
+      for(const p of [...new Set([first,last])]) svg.append(svgNode("text",{x:x(p),y:238,"text-anchor":"middle",fill:"currentColor","font-size":11},p));
+      for (const [i,code] of codes.entries()) {
+        const color=i===0?"#3b82c4":"#d19a39";
+        let path="", pen=false;
+        for (const p of years) {
+          const v=lookup(index,code,id,p)?.value;
+          if (v==null) { pen=false; continue; }
+          path+=(pen?" L ":" M ")+x(p)+" "+y(v); pen=true;
+          svg.append(svgNode("circle",{cx:x(p),cy:y(v),r:3,fill:color,"data-country":code}));
+        }
+        svg.append(svgNode("path",{d:path.trim(),fill:"none",stroke:color,"stroke-width":2,"data-country":code,"stroke-dasharray":i===0?"none":"6 4"}));
+      }
+      trendHost.append(svg,node("p",codes.map((c,i)=>c+(i===0?" — solid blue":" — dashed gold")).join(" · ")+" · Shared units; gaps break lines."));
+    } else trendHost.append(node("p","No reported numeric observations for this history."));
+    const detail=node("details"); detail.append(node("summary","View annual observations and source update"));
+    appendTable(detail,"Annual history",["Year",...codes,"Source update"],years.map(p=>[p,...codes.map(c=>valueText(lookup(index,c,id,p))),observed[0].updated]));
+    trendHost.append(detail);
+  }
+  function runEconomicScreen() {
+    clearScreen();
+    const filters=[];
+    for (const f of screenFields) {
+      if (!f.series.value) {
+        if (f.threshold.value!=="" || f.threshold.validity.badInput) { clearScreen("Select an indicator for each entered threshold."); return; }
+        continue;
+      }
+      if (f.threshold.value.trim()==="" || !Number.isFinite(f.threshold.valueAsNumber)) { clearScreen("Enter a finite threshold for each selected indicator."); return; }
+      filters.push({id:f.series.value,dir:f.direction.value,value:f.threshold.valueAsNumber});
+    }
+    if (!filters.length) { clearScreen("Select at least one indicator and threshold."); return; }
+    const index=observedIndex(), list=importedCountries();
+    const matches=[]; let missing=0,failed=0;
+    for (const c of list) {
+      const rows=filters.map(f=>lookup(index,c.code,f.id,year.value));
+      if (rows.some(r=>r?.value==null)) { missing++; continue; }
+      if (!filters.every((f,i)=>f.dir==="min"?rows[i].value>=f.value:rows[i].value<=f.value)) { failed++; continue; }
+      matches.push([c.name,c.code,...rows.map(valueText)]);
+    }
+    screenStatus.textContent=year.value+" · "+matches.length+" matches / "+list.length+" imported economies · "+missing+" missing required observations · "+failed+" below/above criteria.";
+    appendTable(screenResults,"Economic screen results",["Economy","Code",...filters.map(f=>indicatorLabel(f.id)+(f.dir==="min"?" ≥ ":" ≤ ")+f.value)],matches);
+  }
+  for (const c of [countryA,countryB,trendIndicator,profileYear]) c.addEventListener("change",renderCountryProfile);
+  for (const f of screenFields) for (const c of Object.values(f)) c.addEventListener("input",()=>clearScreen("Criteria changed. Run the screen."));
+  screenRun.addEventListener("click",runEconomicScreen);
+  syncResearchControls(true);
   function validDate(value) {
     return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
       Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
@@ -125,11 +299,12 @@
     indicator.replaceChildren(); year.replaceChildren(); search.value = ""; sort.value = "desc";
     status.textContent = "No data imported. The existing US macro dashboard is unchanged.";
     renderEconomyComparison();
+    syncResearchControls(true);
   }
   rights.addEventListener("change",() => { if (!rights.checked) clear(); else input.disabled = loading; });
   byId("economy-clear").addEventListener("click",clear);
-  indicator.addEventListener("change",() => { updateYears(); renderEconomyComparison(); });
-  year.addEventListener("change",renderEconomyComparison);
+  indicator.addEventListener("change",() => { updateYears(); renderEconomyComparison(); clearScreen("Comparison changed. Run the screen."); });
+  year.addEventListener("change",()=>{ renderEconomyComparison(); clearScreen("Year changed. Run the screen."); });
   search.addEventListener("input",renderEconomyComparison);
   sort.addEventListener("change",renderEconomyComparison);
   input.addEventListener("change",async () => {
@@ -150,6 +325,7 @@
         new Set(records.map(r => r.code)).size + " economies and " + ids.length +
         " indicators. Excluded " + parsed.skipped + " aggregate or non-country rows. Local only.";
       renderEconomyComparison();
+      syncResearchControls(true);
     } catch (error) {
       if (token === revision) status.textContent = "Import rejected: " + error.message +
         (records.length ? ". Previous valid batch retained." : ".");
