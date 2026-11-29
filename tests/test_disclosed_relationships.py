@@ -57,6 +57,50 @@ class DisclosedRelationshipTests(unittest.TestCase):
         self.assertEqual(import_review_ledger(self.db, ledger())['confirmed'], 2)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM disclosed_relationship_edges').fetchone()[0], 2)
 
+    def test_customer_candidate_file_requires_review_before_import(self):
+        import json
+        from research.disclosed_relationships import migrate
+        fixture_path = (Path(__file__).resolve().parents[1] / 'docs' / 'blueprint' /
+                        'examples' / 'cummins-customer-candidates.json')
+        pending = json.loads(fixture_path.read_text(encoding='utf-8'))
+        self.assertNotIn('decisions', pending)
+        candidate = pending['candidates'][0]
+        self.assertEqual(candidate['kind'], 'supplies')
+        self.assertEqual(candidate['source']['kind'], 'issuer')
+        self.assertEqual(candidate['target']['kind'], 'issuer')
+        self.assertNotIn('decision', candidate)
+        self.assertIsNone(candidate['weight'])
+        migrate(self.db)
+        with self.assertRaisesRegex(ValueError, 'invalid_relationship_decisions'):
+            import_review_ledger(self.db, pending)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM disclosed_relationship_edges').fetchone()[0], 0)
+
+    def test_customer_direction_and_unknown_weight_for_two_reviewed_issuers(self):
+        customer_cik = '0000000002'
+        self.db.execute('INSERT INTO issuers VALUES (?,?,?,?,?)',
+                        (customer_cik, 'Synthetic Customer Inc.', None, None, NOW))
+        edge = dict(ledger()['decisions'][0], kind='supplies',
+                    target={'kind':'issuer','cik':customer_cik,'name':'Synthetic Customer Inc.'},
+                    evidence_url='https://example.invalid/synthetic-customer-filing',
+                    evidence_label='Synthetic filing names customer and direction',
+                    valid_from=None, valid_until=None, weight=None)
+        payload = {'format':'yelsky-disclosed-relationships-v1','decisions':[edge]}
+        import_review_ledger(self.db, payload)
+        supplier, customer = [self.db.execute(
+            'SELECT entity_id FROM entity_issuer_links WHERE cik=?', (cik,)).fetchone()[0]
+            for cik in ('0001811210', customer_cik)]
+        outgoing = neighbors(self.db, supplier, as_of=NOW, direction='out', kind='supplies')
+        incoming = neighbors(self.db, customer, as_of=NOW, direction='in', kind='supplies')
+        self.assertEqual(len(outgoing), 1)
+        self.assertEqual(outgoing, incoming)
+        self.assertEqual(outgoing[0]['target_node'], customer)
+        self.assertIsNone(outgoing[0]['weight'])
+        self.assertEqual(neighbors(self.db, supplier, as_of=NOW, direction='in', kind='supplies'), [])
+        self.assertEqual(neighbors(self.db, customer, as_of=NOW, direction='out', kind='supplies'), [])
+        self.assertEqual(neighbors(self.db, supplier, as_of='2026-01-01T00:00:00Z'), [])
+        import_review_ledger(self.db, payload)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM disclosed_relationship_edges').fetchone()[0], 1)
+
     def test_only_confirmed_edges_with_review_metadata_are_imported(self):
         bad = ledger(); bad['decisions'][0]['decision'] = 'rejected'
         with self.assertRaisesRegex(ValueError, 'only_confirmations'):
