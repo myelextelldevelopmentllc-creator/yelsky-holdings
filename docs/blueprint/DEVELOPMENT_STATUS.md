@@ -6,7 +6,7 @@
 
 The registry contains 528 feature/coverage rows and 224 source/access rows. These counts are not completion measures.
 
-The original stale checkout at `a48ba1a` remains preserved with a named safety stash and backup branch. All six stashed source/test files match current GitHub main byte-for-byte; no restore or cherry-pick is needed. A separate local mirror is being refreshed from current main `4f33d95`.
+The original stale checkout at `a48ba1a` remains preserved with a named safety stash and backup branch. All six stashed source/test files match current GitHub main byte-for-byte; no restore or cherry-pick is needed. The clean local `yelsky-holdings-main` mirror remains at prior main `57a445f1ea8ced04b6b7b9703e1d863aad14a8ed`; PR #108 is based directly on current GitHub main `4f33d95bb4bcbe0f8e7fd582a88e1572937394a3`. The two PR-revalidation worktrees still show one local modified file each, and both file blobs match the files already merged on GitHub main; they were left intact.
 
 ## Current project stage
 
