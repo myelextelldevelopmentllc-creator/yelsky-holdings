@@ -2,7 +2,11 @@
 import sqlite3
 import unittest
 from research.database import SCHEMA
-from research.entities import migrate, resolve, rollback
+from research.entities import (assign_instrument_identifier, assign_listing_identifier,
+                               create_instrument, link_instrument_issuer, link_listing_instrument,
+                               migrate, resolve, resolve_instrument_identifier,
+                               resolve_instrument_issuers, resolve_listing_instruments,
+                               resolve_listing_identifier, rollback)
 
 
 class EntityTests(unittest.TestCase):
@@ -89,3 +93,121 @@ class EntityCommandTests(unittest.TestCase):
                     code = main(['--db', database, *command])
                 self.assertEqual(code, 0)
                 self.assertIsInstance(json.loads(output.getvalue()), dict)
+
+
+class CanonicalInstrumentTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(':memory:')
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+        self.addCleanup(self.db.close)
+        self.db.execute("INSERT INTO issuers VALUES ('0000000001','Issuer',NULL,NULL,'2026-01-01')")
+        self.db.execute("INSERT INTO listing_snapshots VALUES "
+                        "('one','2026-01-02T00:00:00Z','n','o','sec','','')")
+        self.db.execute("INSERT INTO securities(ticker,exchange,cik,security_type,classification,last_seen_snapshot_id) "
+                        "VALUES ('AAA','NASDAQ','0000000001','unverified','review','one')")
+        self.security_id = self.db.execute('SELECT security_id FROM securities').fetchone()[0]
+        self.db.commit()
+        migrate(self.db)
+        self.issuer_id = self.db.execute('SELECT entity_id FROM entity_issuer_links WHERE cik=?',
+                                         ('0000000001',)).fetchone()[0]
+        self.id_evidence = 'https://example.org/official-security-record'
+        self.review_time = '2026-02-01T12:00:00Z'
+
+    def make_instrument(self, suffix='1'):
+        return create_instrument(self.db, instrument_type='equity_share',
+            instrument_id=f'00000000-0000-0000-0000-00000000000{suffix}',
+            evidence_url=self.id_evidence, reviewer='Analyst', note='Reviewed official security record.',
+            created_at='2026-01-03T00:00:00Z')
+
+    def test_instruments_are_separate_and_legacy_rows_are_not_auto_linked(self):
+        instrument = self.make_instrument()
+        self.assertEqual(self.make_instrument(), instrument)
+        with self.assertRaisesRegex(ValueError,'instrument_id_conflict'):
+            create_instrument(self.db,instrument_type='bond',instrument_id=instrument,
+                evidence_url='https://example.org/other-security',reviewer='Analyst',
+                note='Conflicting identity.',created_at='2026-01-03T00:00:00Z')
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM instrument_listing_assignments').fetchone()[0], 0)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM instrument_issuer_assignments').fetchone()[0], 0)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM instrument_identifier_assignments').fetchone()[0], 0)
+        self.assertEqual(self.db.execute('SELECT instrument_type FROM instrument_registry WHERE instrument_id=?',
+                                         (instrument,)).fetchone()[0], 'equity_share')
+
+    def test_dual_time_identifier_resolution_preserves_ambiguity(self):
+        first, second = self.make_instrument('1'), self.make_instrument('2')
+        kwargs = dict(scheme='FIGI', value='BBG000000001', level='share_class', scope='US',
+            public_available_at='2025-01-01T00:00:00Z', first_known_at='2026-01-01T00:00:00Z',
+            source='Official reference', evidence_url=self.id_evidence, reviewer='Analyst',
+            reviewed_at=self.review_time, note='Matched share class with cited record.')
+        assign_instrument_identifier(self.db, instrument_id=first, **kwargs)
+        original_assignment=assign_instrument_identifier(self.db, instrument_id=first, **kwargs)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM instrument_identifier_assignments').fetchone()[0],1)
+        self.assertEqual(original_assignment,assign_instrument_identifier(self.db, instrument_id=first, **kwargs))
+        assign_instrument_identifier(self.db, instrument_id=second, **kwargs)
+        self.assertEqual(resolve_instrument_identifier(self.db,'FIGI','BBG000000001',
+            as_of_public='2025-12-31T23:59:59Z',as_of_known='2025-12-31T23:59:59Z'), [])
+        resolved=resolve_instrument_identifier(self.db,'FIGI','BBG000000001',
+            as_of_public='2025-12-31T23:59:59Z',as_of_known='2026-01-01T00:00:00Z',level='share_class')
+        self.assertEqual({row['instrument_id'] for row in resolved},{first,second})
+        self.assertEqual(len(resolved),2)
+        assign_instrument_identifier(self.db,instrument_id=first,scheme='ISIN',value='US0000000001',
+            level='instrument',scope='US',public_available_at='2025-02-01T00:00:00Z',
+            first_known_at='2026-01-01T00:00:00Z',valid_from='2025-02-01T00:00:00Z',
+            valid_until='2026-02-01T00:00:00Z',source='Official security record',
+            evidence_url=self.id_evidence,reviewer='Analyst',reviewed_at=self.review_time,
+            note='Confirmed ISIN with dated source evidence.')
+        self.assertEqual(len(resolve_instrument_identifier(self.db,'ISIN','US0000000001',
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z')),1)
+        self.assertEqual(resolve_instrument_identifier(self.db,'ISIN','US0000000001',
+            as_of_public='2026-02-01T00:00:00Z',as_of_known='2026-02-01T00:00:00Z'),[])
+
+    def test_listing_identifier_and_relationships_require_reviewed_evidence(self):
+        instrument=self.make_instrument()
+        link_listing_instrument(self.db,security_id=self.security_id,instrument_id=instrument,
+            public_available_at='2025-01-01T00:00:00Z',first_known_at='2026-01-01T00:00:00Z',
+            source='Official listing record',evidence_url=self.id_evidence,reviewer='Analyst',
+            reviewed_at=self.review_time,note='Filing explicitly connects this listing to the instrument.',
+            valid_from='2025-01-01T00:00:00Z')
+        link_instrument_issuer(self.db,instrument_id=instrument,issuer_entity_id=self.issuer_id,
+            public_available_at='2025-01-01T00:00:00Z',first_known_at='2026-01-01T00:00:00Z',
+            source='Official issuer filing',evidence_url=self.id_evidence,reviewer='Analyst',
+            reviewed_at=self.review_time,note='Filing explicitly identifies the issuer.')
+        assign_listing_identifier(self.db,security_id=self.security_id,scheme='FIGI',value='BBG000000002',
+            scope='NASDAQ',public_available_at='2025-01-01T00:00:00Z',first_known_at='2026-01-01T00:00:00Z',
+            source='Official listing record',evidence_url=self.id_evidence,reviewer='Analyst',
+            reviewed_at=self.review_time,note='Confirmed listing-level FIGI.')
+        self.assertEqual(resolve_listing_identifier(self.db,'FIGI','BBG000000002',
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z',scope='NASDAQ')[0]['security_id'],
+            self.security_id)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM instrument_listing_assignments').fetchone()[0],1)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM instrument_issuer_assignments').fetchone()[0],1)
+        self.assertEqual(resolve_listing_instruments(self.db,self.security_id,
+            as_of_public='2024-12-31T23:59:59Z',as_of_known='2026-01-02T00:00:00Z'),[])
+        self.assertEqual(resolve_listing_instruments(self.db,self.security_id,
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2025-12-31T23:59:59Z'),[])
+        self.assertEqual(resolve_listing_instruments(self.db,self.security_id,
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z')[0]['instrument_id'],instrument)
+        issuers=resolve_instrument_issuers(self.db,instrument,
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z')
+        self.assertEqual([(row['cik'],row['issuer_name']) for row in issuers],[('0000000001','Issuer')])
+
+    def test_validation_and_rollback_preserve_legacy_data(self):
+        instrument=self.make_instrument()
+        with self.assertRaisesRegex(ValueError,'isin_must_identify_instrument'):
+            assign_instrument_identifier(self.db,instrument_id=instrument,scheme='ISIN',value='US0000000001',
+                level='composite',scope='US',public_available_at='2025-01-01T00:00:00Z',
+                first_known_at='2025-01-02T00:00:00Z',source='src',evidence_url=self.id_evidence,
+                reviewer='Analyst',reviewed_at=self.review_time,note='Bad level.')
+        with self.assertRaisesRegex(ValueError,'https_evidence_required'):
+            assign_listing_identifier(self.db,security_id=self.security_id,scheme='FIGI',value='BBG000000003',
+                scope='NASDAQ',public_available_at='2025-01-01T00:00:00Z',first_known_at='2025-01-02T00:00:00Z',
+                source='src',evidence_url='http://example.org/not-https',reviewer='Analyst',
+                reviewed_at=self.review_time,note='Invalid evidence URL.')
+        with self.assertRaisesRegex(ValueError,'timezone_required'):
+            resolve_instrument_identifier(self.db,'ISIN','US0000000001',as_of_public='2026-01-01',
+                                           as_of_known='2026-01-01T00:00:00Z')
+        before=tuple(self.db.execute("SELECT ticker,exchange,cik FROM securities").fetchone())
+        rollback(self.db)
+        self.assertEqual(tuple(self.db.execute("SELECT ticker,exchange,cik FROM securities").fetchone()),before)
+        self.assertIsNone(self.db.execute("SELECT name FROM sqlite_master WHERE name='instrument_registry'").fetchone())
+
