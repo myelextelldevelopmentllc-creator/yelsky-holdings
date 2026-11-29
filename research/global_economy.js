@@ -36,7 +36,7 @@
   const profileNote = node("p","Choose two economies for a same-year profile and an annual trend. Missing observations are never interpolated.");
   profileNote.className = "val-note";
   profile.append(profileNote);
-  const controls = node("div"); controls.className = "filters";
+  const controls = node("div"); controls.className = "economy-profile-controls";
   function profileControl(id, label, kind = "select") {
     const field = node("label",label); field.className = "field";
     const control = node(kind); control.id = id; control.disabled = true;
@@ -55,7 +55,7 @@
   results.after(profile);
   const screen = node("section"); screen.id = "economy-screen";
   screen.append(node("h3","Economic threshold screen"),node("p","Filter the selected calendar year across imported economies. Every selected criterion must have a reported value. Results are research matches, not sovereign credit ratings."));
-  const screenControls = node("div"); screenControls.className = "filters";
+  const screenControls = node("div"); screenControls.className = "economy-screen-controls";
   const screenFields = [];
   for (let i=0;i<2;i++) {
     const field = node("label","Criterion "+(i+1)); field.className = "field";
@@ -66,7 +66,10 @@
     const threshold = node("input"); threshold.id = "economy-screen-value-"+i;
     threshold.type = "number"; threshold.step = "any";
     threshold.setAttribute("aria-label","Criterion "+(i+1)+" threshold");
-    field.append(series); screenControls.append(field,direction,threshold);
+    const criterion = node("div"); criterion.className = "economy-screen-criterion";
+    const comparisonLabel = node("label","Comparison"); comparisonLabel.className = "field"; comparisonLabel.append(direction);
+    const thresholdLabel = node("label","Threshold"); thresholdLabel.className = "field"; thresholdLabel.append(threshold);
+    field.append(series); criterion.append(field,comparisonLabel,thresholdLabel); screenControls.append(criterion);
     screenFields.push({series,direction,threshold});
   }
   const screenRun = node("button","Run economic screen"); screenRun.type = "button"; screenRun.id = "economy-screen-run"; screenRun.className = "btn secondary";
