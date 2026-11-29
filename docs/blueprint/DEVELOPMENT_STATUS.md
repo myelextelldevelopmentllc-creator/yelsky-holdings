@@ -1,9 +1,11 @@
-# Development checkpoint — 28 November 2026 ET
+# Development checkpoint — 29 November 2026 ET
 
-**29 November update:** audited main `770ae27556487bc2cf8310bb649eb3322e7913d4`; PR #96 merged with successful CI run 46229260503, adding local-only country comparison, profiles, historical charts and threshold screening. PRs #92–94 remain open. The [foundation-first execution overlay](FOUNDATION_FIRST_90_DAY_PLAN.md) is the current sequencing authority; older checkpoint below is retained as historical context. Current registry counts: 528 unique feature IDs and 224 unique sources, not implementation counts.
+**Current GitHub main:** `c5a65e3ed4dbf9d2c076a8916b28b1aba20782f8`, which merges PR #97. PRs #95 and #96 are also merged; their Global Economy workbench uses rights-cleared local imports and does not provide automatic worldwide ingestion.
 
-Current GitHub `main`: `52def8cd08b960c66714f54722952a3615027ed5` (read-only KAE readiness doctor).
-The detailed technical notes below were first audited against an older main checkpoint. This project-wide matrix and next-step order supersede any conflicting checkpoint or next-step wording in those notes. It does not imply that planned features are complete.
+**Open integration queue:** PR #92 is superseded by PR #98. PR #98 is open and its CI run [46231995909](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/46231995909) passed, but it was prepared against `770ae27556487bc2cf8310bb649eb3322e7913d4`; validate it against current main before merge. PRs #93 and #94 remain open and also require current-base review.
+
+The registry contains 528 feature IDs and 224 source records; those counts are not completion measures. The local checkout has a clean `master` at `a48ba1a`; GitHub has no matching backup branch or commit at this checkpoint. Protect it from the authenticated checkout before any integration.
+
 
 ## Current project stage
 
@@ -60,12 +62,13 @@ The local workspace also has a clean, unpushed branch `master` at `a48ba1a`. It 
 
 ## Next steps in dependency order
 
-1. Reconcile local `master` at `a48ba1a` against current GitHub `main`. Git fetch from this workspace cannot authenticate; use the connected GitHub source or the owner's authenticated checkout. Preserve the local commit and compare before cherry-picking or pushing.
-2. Run the KAE doctor from the current main checkout with the owner's private library path set. The earlier workspace did not contain the required Knowledge Library module or library, so private-corpus readiness is still unverified.
-3. Complete the disclosed-relationship workflow check with fictional or explicitly reviewed evidence: review/export/import, rejection, repeat import, and effective-date cutoffs. Do not convert the Lucid/Panasonic or Solésence/BASF candidates into confirmed supplier claims without explicit supporting evidence.
-4. Keep OpenFIGI live access disabled until provider rights, account-wide quota enforcement, secret handling, and field-level retention rules are resolved. Configure D1 only through the reviewed private Cloudflare setup.
-5. After those gates, continue the product roadmap with reliable global issuer/listing identity and provenance, then evidence-backed exposure/equity graph coverage. Add physical-world Atlas feeds only after their rights and limits are verified.
-6. Treat OCI as a later private deployment stage: establish account/region and a hard cost boundary first, then deploy a narrow read-only Brain pilot with backup, authentication, access, and rollback controls.
+1. From the authenticated owner checkout, create and push a backup ref for local commit `a48ba1a`; GitHub currently has no matching backup branch or commit. Then compare it with current main without resetting or force-pushing.
+2. Revalidate PR #98 on current main `c5a65e3`, rerun CI, and integrate it before closing superseded PR #92. Do not merge both relationship implementations.
+3. Review and validate PR #93, then PR #94, each against the then-current main with full CI. Keep customer/supplier edges pending analyst review and preserve listing ambiguity.
+4. Run the KAE doctor from the current main checkout with the owner's private library path set. Private-corpus readiness is still unverified.
+5. Start Stage 1 P0 canonical data work in separate, reversible migrations: entity/instrument identities and temporal provenance, then listing lifecycle, corporate actions, FX, and accounting mappings. Preserve legacy behavior and fixtures.
+6. Keep OpenFIGI live access disabled until rights, account-wide quota enforcement, secrets, and field-level retention are resolved. Do not activate shared D1 controls until configured and reviewed.
+7. Treat OCI as a later private deployment stage: establish region, identity, backup, rollback, and a hard cost boundary before any narrow Brain pilot.
 
 No paid access or production deployment is implied by these steps.
 
