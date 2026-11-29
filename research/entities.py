@@ -49,7 +49,10 @@ DDL = (
     "assignment_id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL REFERENCES instrument_registry(instrument_id), "
     "scheme TEXT NOT NULL CHECK(scheme IN ('ISIN','FIGI')), value TEXT NOT NULL, "
     "identifier_level TEXT NOT NULL CHECK(identifier_level IN ('instrument','share_class','composite')), "
-    "scope TEXT NOT NULL, valid_from TEXT, valid_until TEXT, public_available_at TEXT NOT NULL, "
+    "scope TEXT NOT NULL, valid_from TEXT, valid_until TEXT, "
+    "valid_from_status TEXT NOT NULL CHECK(valid_from_status IN ('known','open','unknown')), "
+    "valid_until_status TEXT NOT NULL CHECK(valid_until_status IN ('known','open','unknown')), "
+    "public_available_at TEXT NOT NULL, "
     "first_known_at TEXT NOT NULL, source TEXT NOT NULL, evidence_url TEXT NOT NULL, "
     "reviewer TEXT NOT NULL, reviewed_at TEXT NOT NULL, review_note TEXT NOT NULL, "
     "CHECK(scheme <> 'ISIN' OR identifier_level='instrument'), "
@@ -61,6 +64,8 @@ DDL = (
     "assignment_id TEXT PRIMARY KEY, security_id INTEGER NOT NULL REFERENCES securities(security_id), "
     "scheme TEXT NOT NULL CHECK(scheme='FIGI'), value TEXT NOT NULL, identifier_level TEXT NOT NULL DEFAULT 'listing' "
     "CHECK(identifier_level='listing'), scope TEXT NOT NULL, valid_from TEXT, valid_until TEXT, "
+    "valid_from_status TEXT NOT NULL CHECK(valid_from_status IN ('known','open','unknown')), "
+    "valid_until_status TEXT NOT NULL CHECK(valid_until_status IN ('known','open','unknown')), "
     "public_available_at TEXT NOT NULL, first_known_at TEXT NOT NULL, source TEXT NOT NULL, "
     "evidence_url TEXT NOT NULL, reviewer TEXT NOT NULL, reviewed_at TEXT NOT NULL, review_note TEXT NOT NULL, "
     "CHECK(valid_from IS NULL OR valid_until IS NULL OR valid_from < valid_until), "
@@ -70,6 +75,8 @@ DDL = (
     "CREATE TABLE IF NOT EXISTS instrument_listing_assignments ("
     "assignment_id TEXT PRIMARY KEY, security_id INTEGER NOT NULL REFERENCES securities(security_id), "
     "instrument_id TEXT NOT NULL REFERENCES instrument_registry(instrument_id), valid_from TEXT, valid_until TEXT, "
+    "valid_from_status TEXT NOT NULL CHECK(valid_from_status IN ('known','open','unknown')), "
+    "valid_until_status TEXT NOT NULL CHECK(valid_until_status IN ('known','open','unknown')), "
     "public_available_at TEXT NOT NULL, first_known_at TEXT NOT NULL, source TEXT NOT NULL, "
     "evidence_url TEXT NOT NULL, reviewer TEXT NOT NULL, reviewed_at TEXT NOT NULL, review_note TEXT NOT NULL, "
     "CHECK(valid_from IS NULL OR valid_until IS NULL OR valid_from < valid_until), "
@@ -79,6 +86,8 @@ DDL = (
     "CREATE TABLE IF NOT EXISTS instrument_issuer_assignments ("
     "assignment_id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL REFERENCES instrument_registry(instrument_id), "
     "issuer_entity_id TEXT NOT NULL REFERENCES entity_registry(entity_id), valid_from TEXT, valid_until TEXT, "
+    "valid_from_status TEXT NOT NULL CHECK(valid_from_status IN ('known','open','unknown')), "
+    "valid_until_status TEXT NOT NULL CHECK(valid_until_status IN ('known','open','unknown')), "
     "public_available_at TEXT NOT NULL, first_known_at TEXT NOT NULL, source TEXT NOT NULL, "
     "evidence_url TEXT NOT NULL, reviewer TEXT NOT NULL, reviewed_at TEXT NOT NULL, review_note TEXT NOT NULL, "
     "CHECK(valid_from IS NULL OR valid_until IS NULL OR valid_from < valid_until), "
@@ -104,6 +113,17 @@ def migrate(db: sqlite3.Connection) -> dict:
     try:
         for statement in DDL:
             db.execute(statement)
+        # Migrations created before the boundary states used NULL for both
+        # unknown and unbounded. Preserve that conservatively as unknown.
+        for table in ('instrument_identifier_assignments','listing_identifier_assignments',
+                      'instrument_listing_assignments','instrument_issuer_assignments'):
+            columns = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
+            for column in ('valid_from_status','valid_until_status'):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT 'unknown' "
+                               "CHECK(" + column + " IN ('known','open','unknown'))")
+            db.execute(f"UPDATE {table} SET valid_from_status='known' WHERE valid_from IS NOT NULL")
+            db.execute(f"UPDATE {table} SET valid_until_status='known' WHERE valid_until IS NOT NULL")
         now = utcnow()
         for row in db.execute('SELECT cik FROM issuers ORDER BY cik').fetchall():
             cik = row['cik']
@@ -212,11 +232,19 @@ def _evidence_metadata(*, source: str, evidence_url: str, reviewer: str,
     return source.strip(), evidence_url, reviewer.strip(), note.strip()
 
 
-def _validate_interval(valid_from: str | None, valid_until: str | None) -> tuple[str | None, str | None]:
+def _validate_interval(valid_from: str | None, valid_until: str | None,
+                       valid_from_status: str | None = None,
+                       valid_until_status: str | None = None) -> tuple[str | None, str | None, str, str]:
     start, end = _timestamp(valid_from), _timestamp(valid_until)
     if start is not None and end is not None and start >= end:
         raise ValueError('invalid_interval')
-    return start, end
+    start_status = valid_from_status or ('known' if start is not None else 'unknown')
+    end_status = valid_until_status or ('known' if end is not None else 'unknown')
+    if start_status not in {'known','open','unknown'} or end_status not in {'known','open','unknown'}:
+        raise ValueError('invalid_validity_status')
+    if (start is not None) != (start_status == 'known') or (end is not None) != (end_status == 'known'):
+        raise ValueError('validity_date_status_mismatch')
+    return start, end, start_status, end_status
 
 
 def create_instrument(db: sqlite3.Connection, *, instrument_type: str,
@@ -281,7 +309,9 @@ def assign_instrument_identifier(db: sqlite3.Connection, *, instrument_id: str,
                                  public_available_at: str, first_known_at: str,
                                  source: str, evidence_url: str, reviewer: str,
                                  reviewed_at: str, note: str,
-                                 valid_from: str | None = None, valid_until: str | None = None) -> str:
+                                 valid_from: str | None = None, valid_until: str | None = None,
+                                 valid_from_status: str | None = None,
+                                 valid_until_status: str | None = None) -> str:
     """Record a reviewed ISIN or non-listing FIGI assignment with separate time axes."""
     if scheme not in {'ISIN','FIGI'} or level not in {'instrument','share_class','composite'}:
         raise ValueError('invalid_identifier_level')
@@ -294,14 +324,16 @@ def assign_instrument_identifier(db: sqlite3.Connection, *, instrument_id: str,
     public = _timestamp(public_available_at, required=True)
     known = _timestamp(first_known_at, required=True)
     reviewed = _timestamp(reviewed_at, required=True)
-    start, end = _validate_interval(valid_from, valid_until)
+    start, end, start_status, end_status = _validate_interval(
+        valid_from, valid_until, valid_from_status, valid_until_status)
     normalized = value.strip().upper()
     assignment_id = _assignment_id('instrument_identifier', instrument_id, scheme, normalized, level,
-        scope.strip(), start, end, public, known, source, evidence_url, reviewer, reviewed, note)
+        scope.strip(), start, end, start_status, end_status, public, known, source, evidence_url, reviewer, reviewed, note)
     columns = ('assignment_id','instrument_id','scheme','value','identifier_level','scope','valid_from',
-        'valid_until','public_available_at','first_known_at','source','evidence_url','reviewer','reviewed_at','review_note')
+        'valid_until','valid_from_status','valid_until_status','public_available_at','first_known_at',
+        'source','evidence_url','reviewer','reviewed_at','review_note')
     return _insert_assignment(db, 'instrument_identifier_assignments', columns,
-        (assignment_id,instrument_id,scheme,normalized,level,scope.strip(),start,end,public,known,
+        (assignment_id,instrument_id,scheme,normalized,level,scope.strip(),start,end,start_status,end_status,public,known,
          source,evidence_url,reviewer,reviewed,note))
 
 
@@ -309,7 +341,9 @@ def assign_listing_identifier(db: sqlite3.Connection, *, security_id: int, schem
                               value: str, scope: str, public_available_at: str,
                               first_known_at: str, source: str, evidence_url: str,
                               reviewer: str, reviewed_at: str, note: str,
-                              valid_from: str | None = None, valid_until: str | None = None) -> str:
+                              valid_from: str | None = None, valid_until: str | None = None,
+                              valid_from_status: str | None = None,
+                              valid_until_status: str | None = None) -> str:
     """Record a listing-level FIGI; ticker/exchange observations are not promoted automatically."""
     if scheme != 'FIGI':
         raise ValueError('listing_identifier_must_be_figi')
@@ -320,65 +354,78 @@ def assign_listing_identifier(db: sqlite3.Connection, *, security_id: int, schem
     public = _timestamp(public_available_at, required=True)
     known = _timestamp(first_known_at, required=True)
     reviewed = _timestamp(reviewed_at, required=True)
-    start, end = _validate_interval(valid_from, valid_until)
+    start, end, start_status, end_status = _validate_interval(
+        valid_from, valid_until, valid_from_status, valid_until_status)
     normalized = value.strip().upper()
     assignment_id = _assignment_id('listing_identifier', str(security_id), scheme, normalized,
-        scope.strip(), start, end, public, known, source, evidence_url, reviewer, reviewed, note)
+        scope.strip(), start, end, start_status, end_status, public, known, source, evidence_url, reviewer, reviewed, note)
     columns = ('assignment_id','security_id','scheme','value','identifier_level','scope','valid_from',
-        'valid_until','public_available_at','first_known_at','source','evidence_url','reviewer','reviewed_at','review_note')
+        'valid_until','valid_from_status','valid_until_status','public_available_at','first_known_at',
+        'source','evidence_url','reviewer','reviewed_at','review_note')
     return _insert_assignment(db, 'listing_identifier_assignments', columns,
-        (assignment_id,security_id,scheme,normalized,'listing',scope.strip(),start,end,public,known,
+        (assignment_id,security_id,scheme,normalized,'listing',scope.strip(),start,end,start_status,end_status,public,known,
          source,evidence_url,reviewer,reviewed,note))
 
 
 def link_listing_instrument(db: sqlite3.Connection, *, security_id: int, instrument_id: str,
                             public_available_at: str, first_known_at: str, source: str,
                             evidence_url: str, reviewer: str, reviewed_at: str, note: str,
-                            valid_from: str | None = None, valid_until: str | None = None) -> str:
+                            valid_from: str | None = None, valid_until: str | None = None,
+                            valid_from_status: str | None = None,
+                            valid_until_status: str | None = None) -> str:
     """Confirm a listing-to-instrument relation only with explicit human evidence."""
     source, evidence_url, reviewer, note = _evidence_metadata(
         source=source, evidence_url=evidence_url, reviewer=reviewer, reviewed_at=reviewed_at, note=note)
     public = _timestamp(public_available_at, required=True)
     known = _timestamp(first_known_at, required=True)
     reviewed = _timestamp(reviewed_at, required=True)
-    start, end = _validate_interval(valid_from, valid_until)
+    start, end, start_status, end_status = _validate_interval(
+        valid_from, valid_until, valid_from_status, valid_until_status)
     assignment_id = _assignment_id('listing_instrument', str(security_id), instrument_id,
-        start, end, public, known, source, evidence_url, reviewer, reviewed, note)
+        start, end, start_status, end_status, public, known, source, evidence_url, reviewer, reviewed, note)
     columns = ('assignment_id','security_id','instrument_id','valid_from','valid_until',
+        'valid_from_status','valid_until_status',
         'public_available_at','first_known_at','source','evidence_url','reviewer','reviewed_at','review_note')
     return _insert_assignment(db, 'instrument_listing_assignments', columns,
-        (assignment_id,security_id,instrument_id,start,end,public,known,source,evidence_url,reviewer,reviewed,note))
+        (assignment_id,security_id,instrument_id,start,end,start_status,end_status,public,known,source,evidence_url,reviewer,reviewed,note))
 
 
 def link_instrument_issuer(db: sqlite3.Connection, *, instrument_id: str, issuer_entity_id: str,
                            public_available_at: str, first_known_at: str, source: str,
                            evidence_url: str, reviewer: str, reviewed_at: str, note: str,
-                           valid_from: str | None = None, valid_until: str | None = None) -> str:
+                           valid_from: str | None = None, valid_until: str | None = None,
+                           valid_from_status: str | None = None,
+                           valid_until_status: str | None = None) -> str:
     """Record a reviewed issuer relation without copying legacy CIK mappings."""
     source, evidence_url, reviewer, note = _evidence_metadata(
         source=source, evidence_url=evidence_url, reviewer=reviewer, reviewed_at=reviewed_at, note=note)
     public = _timestamp(public_available_at, required=True)
     known = _timestamp(first_known_at, required=True)
     reviewed = _timestamp(reviewed_at, required=True)
-    start, end = _validate_interval(valid_from, valid_until)
+    start, end, start_status, end_status = _validate_interval(
+        valid_from, valid_until, valid_from_status, valid_until_status)
     assignment_id = _assignment_id('instrument_issuer', instrument_id, issuer_entity_id,
-        start, end, public, known, source, evidence_url, reviewer, reviewed, note)
+        start, end, start_status, end_status, public, known, source, evidence_url, reviewer, reviewed, note)
     columns = ('assignment_id','instrument_id','issuer_entity_id','valid_from','valid_until',
+        'valid_from_status','valid_until_status',
         'public_available_at','first_known_at','source','evidence_url','reviewer','reviewed_at','review_note')
     return _insert_assignment(db, 'instrument_issuer_assignments', columns,
-        (assignment_id,instrument_id,issuer_entity_id,start,end,public,known,source,evidence_url,reviewer,reviewed,note))
+        (assignment_id,instrument_id,issuer_entity_id,start,end,start_status,end_status,public,known,source,evidence_url,reviewer,reviewed,note))
 
 
 def resolve_instrument_identifier(db: sqlite3.Connection, scheme: str, value: str, *,
-                                  as_of_public: str, as_of_known: str,
+                                  as_of_public: str, as_of_known: str, as_of_valid: str,
                                   level: str | None = None, scope: str | None = None) -> list[dict]:
-    """Return all reviewed matches using public-availability and first-known cutoffs."""
-    public, known = _timestamp(as_of_public, required=True), _timestamp(as_of_known, required=True)
+    """Return reviewed matches at separate public, known, and validity cutoffs."""
+    public = _timestamp(as_of_public, required=True)
+    known = _timestamp(as_of_known, required=True)
+    valid = _timestamp(as_of_valid, required=True)
     query = ('SELECT a.*,i.instrument_type FROM instrument_identifier_assignments a '
         'JOIN instrument_registry i USING(instrument_id) WHERE a.scheme=? AND a.value=? '
         'AND a.public_available_at<=? AND a.first_known_at<=? '
-        'AND (a.valid_from IS NULL OR a.valid_from<=?) AND (a.valid_until IS NULL OR a.valid_until>?)')
-    params: list = [scheme, value.strip().upper(), public, known, public, public]
+        "AND ((a.valid_from_status='open') OR (a.valid_from_status='known' AND a.valid_from<=?)) "
+        "AND ((a.valid_until_status='open') OR (a.valid_until_status='known' AND a.valid_until>?))")
+    params: list = [scheme, value.strip().upper(), public, known, valid, valid]
     if level is not None:
         query += ' AND a.identifier_level=?'; params.append(level)
     if scope is not None:
@@ -387,40 +434,49 @@ def resolve_instrument_identifier(db: sqlite3.Connection, scheme: str, value: st
 
 
 def resolve_listing_identifier(db: sqlite3.Connection, scheme: str, value: str, *,
-                               as_of_public: str, as_of_known: str,
+                               as_of_public: str, as_of_known: str, as_of_valid: str,
                                scope: str | None = None) -> list[dict]:
-    public, known = _timestamp(as_of_public, required=True), _timestamp(as_of_known, required=True)
+    public = _timestamp(as_of_public, required=True)
+    known = _timestamp(as_of_known, required=True)
+    valid = _timestamp(as_of_valid, required=True)
     query = ('SELECT a.*,s.ticker,s.exchange,s.cik FROM listing_identifier_assignments a '
         'JOIN securities s USING(security_id) WHERE a.scheme=? AND a.value=? '
         'AND a.public_available_at<=? AND a.first_known_at<=? '
-        'AND (a.valid_from IS NULL OR a.valid_from<=?) AND (a.valid_until IS NULL OR a.valid_until>?)')
-    params: list = [scheme, value.strip().upper(), public, known, public, public]
+        "AND ((a.valid_from_status='open') OR (a.valid_from_status='known' AND a.valid_from<=?)) "
+        "AND ((a.valid_until_status='open') OR (a.valid_until_status='known' AND a.valid_until>?))")
+    params: list = [scheme, value.strip().upper(), public, known, valid, valid]
     if scope is not None:
         query += ' AND a.scope=?'; params.append(scope)
     return [dict(row) for row in db.execute(query + ' ORDER BY a.assignment_id', params)]
 
 
 def resolve_listing_instruments(db: sqlite3.Connection, security_id: int, *,
-                                as_of_public: str, as_of_known: str) -> list[dict]:
+                                as_of_public: str, as_of_known: str, as_of_valid: str) -> list[dict]:
     """Return reviewed instrument matches without collapsing ambiguous listings."""
-    public, known = _timestamp(as_of_public, required=True), _timestamp(as_of_known, required=True)
+    public = _timestamp(as_of_public, required=True)
+    known = _timestamp(as_of_known, required=True)
+    valid = _timestamp(as_of_valid, required=True)
     query = ('SELECT a.*,i.instrument_type FROM instrument_listing_assignments a '
         'JOIN instrument_registry i USING(instrument_id) WHERE a.security_id=? '
         'AND a.public_available_at<=? AND a.first_known_at<=? '
-        'AND (a.valid_from IS NULL OR a.valid_from<=?) AND (a.valid_until IS NULL OR a.valid_until>?)')
+        "AND ((a.valid_from_status='open') OR (a.valid_from_status='known' AND a.valid_from<=?)) "
+        "AND ((a.valid_until_status='open') OR (a.valid_until_status='known' AND a.valid_until>?))")
     return [dict(row) for row in db.execute(query + ' ORDER BY a.assignment_id',
-        (security_id,public,known,public,public))]
+        (security_id,public,known,valid,valid))]
 
 
 def resolve_instrument_issuers(db: sqlite3.Connection, instrument_id: str, *,
-                               as_of_public: str, as_of_known: str) -> list[dict]:
-    """Return reviewed issuer links with public-time and local-known-time cutoffs."""
-    public, known = _timestamp(as_of_public, required=True), _timestamp(as_of_known, required=True)
+                               as_of_public: str, as_of_known: str, as_of_valid: str) -> list[dict]:
+    """Return reviewed issuer links at separate public, known, and validity cutoffs."""
+    public = _timestamp(as_of_public, required=True)
+    known = _timestamp(as_of_known, required=True)
+    valid = _timestamp(as_of_valid, required=True)
     query = ('SELECT a.*,l.cik,i.name AS issuer_name FROM instrument_issuer_assignments a '
         'JOIN entity_issuer_links l ON l.entity_id=a.issuer_entity_id '
         'JOIN issuers i ON i.cik=l.cik WHERE a.instrument_id=? '
         'AND a.public_available_at<=? AND a.first_known_at<=? '
-        'AND (a.valid_from IS NULL OR a.valid_from<=?) AND (a.valid_until IS NULL OR a.valid_until>?)')
+        "AND ((a.valid_from_status='open') OR (a.valid_from_status='known' AND a.valid_from<=?)) "
+        "AND ((a.valid_until_status='open') OR (a.valid_until_status='known' AND a.valid_until>?))")
     return [dict(row) for row in db.execute(query + ' ORDER BY a.assignment_id',
-        (instrument_id,public,known,public,public))]
+        (instrument_id,public,known,valid,valid))]
 
