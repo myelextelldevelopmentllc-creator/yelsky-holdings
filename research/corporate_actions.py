@@ -180,3 +180,30 @@ def observations_as_of(db: sqlite3.Connection, *, as_of_public: str, as_of_known
     query += " ORDER BY security_id,COALESCE(effective_date,ex_date,announcement_date),source,revision_key"
     rows = db.execute(query, params).fetchall()
     return [{key: row[key] for key in row.keys()} for row in rows]
+
+
+def observations_for_instrument(db: sqlite3.Connection, instrument_id: str, *,
+                                as_of_public: str, as_of_known: str,
+                                as_of_valid: str) -> list[dict]:
+    """Resolve listing-keyed actions through explicit reviewed instrument links.
+
+    Public availability, local knowledge, and listing-link validity use separate
+    cutoffs. Rows are not deduplicated across listings or conflicting links.
+    Requires both the corporate-action and canonical-entity pilot migrations.
+    """
+    public = _timestamp(as_of_public, 'as_of_public')
+    known = _timestamp(as_of_known, 'as_of_known')
+    valid = _timestamp(as_of_valid, 'as_of_valid')
+    query = ('SELECT c.*,a.instrument_id,a.assignment_id AS instrument_link_id,a.valid_from AS link_valid_from,'
+        'a.valid_until AS link_valid_until,a.evidence_url AS link_evidence_url,'
+        'a.source AS link_source,a.reviewer AS link_reviewer,i.instrument_type '
+        'FROM corporate_action_observations c '
+        'JOIN instrument_listing_assignments a USING(security_id) '
+        'JOIN instrument_registry i USING(instrument_id) '
+        'WHERE a.instrument_id=? AND c.public_available_at<=? AND c.first_known_at<=? '
+        'AND a.public_available_at<=? AND a.first_known_at<=? '
+        "AND ((a.valid_from_status='open') OR (a.valid_from_status='known' AND a.valid_from<=?)) "
+        "AND ((a.valid_until_status='open') OR (a.valid_until_status='known' AND a.valid_until>?))")
+    params = (instrument_id, public, known, public, known, valid, valid)
+    rows = db.execute(query + ' ORDER BY c.security_id,c.action_id,c.revision_key,a.assignment_id', params).fetchall()
+    return [dict(row) for row in rows]

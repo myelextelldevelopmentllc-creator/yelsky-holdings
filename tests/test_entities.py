@@ -137,6 +137,7 @@ class CanonicalInstrumentTests(unittest.TestCase):
         first, second = self.make_instrument('1'), self.make_instrument('2')
         kwargs = dict(scheme='FIGI', value='BBG000000001', level='share_class', scope='US',
             public_available_at='2025-01-01T00:00:00Z', first_known_at='2026-01-01T00:00:00Z',
+            valid_from_status='open', valid_until_status='open',
             source='Official reference', evidence_url=self.id_evidence, reviewer='Analyst',
             reviewed_at=self.review_time, note='Matched share class with cited record.')
         assign_instrument_identifier(self.db, instrument_id=first, **kwargs)
@@ -145,9 +146,11 @@ class CanonicalInstrumentTests(unittest.TestCase):
         self.assertEqual(original_assignment,assign_instrument_identifier(self.db, instrument_id=first, **kwargs))
         assign_instrument_identifier(self.db, instrument_id=second, **kwargs)
         self.assertEqual(resolve_instrument_identifier(self.db,'FIGI','BBG000000001',
-            as_of_public='2025-12-31T23:59:59Z',as_of_known='2025-12-31T23:59:59Z'), [])
+            as_of_public='2025-12-31T23:59:59Z',as_of_known='2025-12-31T23:59:59Z',
+            as_of_valid='2025-06-01T00:00:00Z'), [])
         resolved=resolve_instrument_identifier(self.db,'FIGI','BBG000000001',
-            as_of_public='2025-12-31T23:59:59Z',as_of_known='2026-01-01T00:00:00Z',level='share_class')
+            as_of_public='2025-12-31T23:59:59Z',as_of_known='2026-01-01T00:00:00Z',
+            as_of_valid='2025-06-01T00:00:00Z',level='share_class')
         self.assertEqual({row['instrument_id'] for row in resolved},{first,second})
         self.assertEqual(len(resolved),2)
         assign_instrument_identifier(self.db,instrument_id=first,scheme='ISIN',value='US0000000001',
@@ -157,9 +160,16 @@ class CanonicalInstrumentTests(unittest.TestCase):
             evidence_url=self.id_evidence,reviewer='Analyst',reviewed_at=self.review_time,
             note='Confirmed ISIN with dated source evidence.')
         self.assertEqual(len(resolve_instrument_identifier(self.db,'ISIN','US0000000001',
-            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z')),1)
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z',
+            as_of_valid='2025-06-01T00:00:00Z')),1)
         self.assertEqual(resolve_instrument_identifier(self.db,'ISIN','US0000000001',
-            as_of_public='2026-02-01T00:00:00Z',as_of_known='2026-02-01T00:00:00Z'),[])
+            as_of_public='2026-02-01T00:00:00Z',as_of_known='2026-02-01T00:00:00Z',
+            as_of_valid='2026-02-01T00:00:00Z'),[])
+        # Valid time is independent: a late public/known cutoff can query the
+        # relationship during its earlier effective interval.
+        self.assertEqual(len(resolve_instrument_identifier(self.db,'ISIN','US0000000001',
+            as_of_public='2026-03-01T00:00:00Z',as_of_known='2026-03-01T00:00:00Z',
+            as_of_valid='2025-06-01T00:00:00Z')),1)
 
     def test_listing_identifier_and_relationships_require_reviewed_evidence(self):
         instrument=self.make_instrument()
@@ -167,28 +177,35 @@ class CanonicalInstrumentTests(unittest.TestCase):
             public_available_at='2025-01-01T00:00:00Z',first_known_at='2026-01-01T00:00:00Z',
             source='Official listing record',evidence_url=self.id_evidence,reviewer='Analyst',
             reviewed_at=self.review_time,note='Filing explicitly connects this listing to the instrument.',
-            valid_from='2025-01-01T00:00:00Z')
+            valid_from='2025-01-01T00:00:00Z',valid_until_status='open')
         link_instrument_issuer(self.db,instrument_id=instrument,issuer_entity_id=self.issuer_id,
             public_available_at='2025-01-01T00:00:00Z',first_known_at='2026-01-01T00:00:00Z',
             source='Official issuer filing',evidence_url=self.id_evidence,reviewer='Analyst',
-            reviewed_at=self.review_time,note='Filing explicitly identifies the issuer.')
+            reviewed_at=self.review_time,note='Filing explicitly identifies the issuer.',
+            valid_from_status='open',valid_until_status='open')
         assign_listing_identifier(self.db,security_id=self.security_id,scheme='FIGI',value='BBG000000002',
             scope='NASDAQ',public_available_at='2025-01-01T00:00:00Z',first_known_at='2026-01-01T00:00:00Z',
             source='Official listing record',evidence_url=self.id_evidence,reviewer='Analyst',
-            reviewed_at=self.review_time,note='Confirmed listing-level FIGI.')
+            reviewed_at=self.review_time,note='Confirmed listing-level FIGI.',
+            valid_from_status='open',valid_until_status='open')
         self.assertEqual(resolve_listing_identifier(self.db,'FIGI','BBG000000002',
-            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z',scope='NASDAQ')[0]['security_id'],
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z',
+            as_of_valid='2025-06-01T00:00:00Z',scope='NASDAQ')[0]['security_id'],
             self.security_id)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM instrument_listing_assignments').fetchone()[0],1)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM instrument_issuer_assignments').fetchone()[0],1)
         self.assertEqual(resolve_listing_instruments(self.db,self.security_id,
-            as_of_public='2024-12-31T23:59:59Z',as_of_known='2026-01-02T00:00:00Z'),[])
+            as_of_public='2024-12-31T23:59:59Z',as_of_known='2026-01-02T00:00:00Z',
+            as_of_valid='2025-06-01T00:00:00Z'),[])
         self.assertEqual(resolve_listing_instruments(self.db,self.security_id,
-            as_of_public='2025-06-01T00:00:00Z',as_of_known='2025-12-31T23:59:59Z'),[])
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2025-12-31T23:59:59Z',
+            as_of_valid='2025-06-01T00:00:00Z'),[])
         self.assertEqual(resolve_listing_instruments(self.db,self.security_id,
-            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z')[0]['instrument_id'],instrument)
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z',
+            as_of_valid='2025-06-01T00:00:00Z')[0]['instrument_id'],instrument)
         issuers=resolve_instrument_issuers(self.db,instrument,
-            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z')
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z',
+            as_of_valid='2025-06-01T00:00:00Z')
         self.assertEqual([(row['cik'],row['issuer_name']) for row in issuers],[('0000000001','Issuer')])
 
     def test_validation_and_rollback_preserve_legacy_data(self):
@@ -205,9 +222,78 @@ class CanonicalInstrumentTests(unittest.TestCase):
                 reviewed_at=self.review_time,note='Invalid evidence URL.')
         with self.assertRaisesRegex(ValueError,'timezone_required'):
             resolve_instrument_identifier(self.db,'ISIN','US0000000001',as_of_public='2026-01-01',
-                                           as_of_known='2026-01-01T00:00:00Z')
+                                           as_of_known='2026-01-01T00:00:00Z',
+                                           as_of_valid='2026-01-01T00:00:00Z')
         before=tuple(self.db.execute("SELECT ticker,exchange,cik FROM securities").fetchone())
         rollback(self.db)
         self.assertEqual(tuple(self.db.execute("SELECT ticker,exchange,cik FROM securities").fetchone()),before)
         self.assertIsNone(self.db.execute("SELECT name FROM sqlite_master WHERE name='instrument_registry'").fetchone())
+
+    def test_unknown_validity_is_not_treated_as_open_ended(self):
+        instrument=self.make_instrument()
+        assignment = assign_instrument_identifier(self.db, instrument_id=instrument,
+            scheme='FIGI', value='BBG000000099', level='instrument', scope='US',
+            public_available_at='2025-01-01T00:00:00Z', first_known_at='2026-01-01T00:00:00Z',
+            source='Official reference', evidence_url=self.id_evidence, reviewer='Analyst',
+            reviewed_at=self.review_time, note='Effective interval not stated by source.')
+        row=self.db.execute('SELECT valid_from_status,valid_until_status FROM instrument_identifier_assignments '
+                            'WHERE assignment_id=?',(assignment,)).fetchone()
+        self.assertEqual(tuple(row),('unknown','unknown'))
+        self.assertEqual(resolve_instrument_identifier(self.db,'FIGI','BBG000000099',
+            as_of_public='2026-02-01T00:00:00Z',as_of_known='2026-02-01T00:00:00Z',
+            as_of_valid='2025-06-01T00:00:00Z'),[])
+        with self.assertRaisesRegex(ValueError,'validity_date_status_mismatch'):
+            assign_instrument_identifier(self.db, instrument_id=instrument, scheme='ISIN',
+                value='US0000000999',level='instrument',scope='US',
+                public_available_at='2025-01-01T00:00:00Z',first_known_at='2026-01-01T00:00:00Z',
+                valid_from='2025-01-01T00:00:00Z',valid_from_status='unknown',
+                source='Official reference',evidence_url=self.id_evidence,reviewer='Analyst',
+                reviewed_at=self.review_time,note='Contradictory boundary metadata.')
+
+    def test_migration_upgrades_legacy_assignment_boundaries_conservatively(self):
+        old = sqlite3.connect(':memory:')
+        old.row_factory = sqlite3.Row
+        old.executescript(SCHEMA)
+        old.executescript("""
+            CREATE TABLE instrument_registry (
+                instrument_id TEXT PRIMARY KEY, instrument_type TEXT NOT NULL,
+                created_at TEXT NOT NULL, evidence_url TEXT NOT NULL,
+                reviewer TEXT NOT NULL, review_note TEXT NOT NULL);
+            CREATE TABLE instrument_identifier_assignments (
+                assignment_id TEXT PRIMARY KEY,
+                instrument_id TEXT NOT NULL REFERENCES instrument_registry(instrument_id),
+                scheme TEXT NOT NULL, value TEXT NOT NULL, identifier_level TEXT NOT NULL,
+                scope TEXT NOT NULL, valid_from TEXT, valid_until TEXT,
+                public_available_at TEXT NOT NULL, first_known_at TEXT NOT NULL,
+                source TEXT NOT NULL, evidence_url TEXT NOT NULL, reviewer TEXT NOT NULL,
+                reviewed_at TEXT NOT NULL, review_note TEXT NOT NULL);
+        """)
+        old.execute("INSERT INTO instrument_registry VALUES (?,?,?,?,?,?)", (
+            '00000000-0000-0000-0000-000000000021','equity_share','2026-01-01T00:00:00Z',
+            'https://example.org/instrument','analyst','reviewed'))
+        old.execute("INSERT INTO instrument_identifier_assignments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+            'legacy-assignment','00000000-0000-0000-0000-000000000021','FIGI','BBG000000021',
+            'instrument','US',None,None,'2025-01-01T00:00:00+00:00','2026-01-01T00:00:00+00:00',
+            'source','https://example.org/id','analyst','2026-01-01T00:00:00+00:00','reviewed'))
+        old.execute("INSERT INTO instrument_identifier_assignments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+            'dated-legacy-assignment','00000000-0000-0000-0000-000000000021','ISIN','US0000000021',
+            'instrument','US','2025-01-01T00:00:00+00:00','2027-01-01T00:00:00+00:00',
+            '2025-01-01T00:00:00+00:00','2026-01-01T00:00:00+00:00',
+            'source','https://example.org/id','analyst','2026-01-01T00:00:00+00:00','reviewed'))
+        migrate(old)
+        rows=old.execute('SELECT value,valid_from_status,valid_until_status FROM instrument_identifier_assignments ORDER BY value').fetchall()
+        self.assertEqual([tuple(row) for row in rows],[('BBG000000021','unknown','unknown'),
+                                                       ('US0000000021','known','known')])
+        self.assertEqual(resolve_instrument_identifier(old,'FIGI','BBG000000021',
+            as_of_public='2026-02-01T00:00:00Z',as_of_known='2026-02-01T00:00:00Z',
+            as_of_valid='2026-02-01T00:00:00Z'),[])
+        self.assertEqual(len(resolve_instrument_identifier(old,'ISIN','US0000000021',
+            as_of_public='2026-02-01T00:00:00Z',as_of_known='2026-02-01T00:00:00Z',
+            as_of_valid='2026-02-01T00:00:00Z')),1)
+        for table in ('instrument_identifier_assignments','listing_identifier_assignments',
+                      'instrument_listing_assignments','instrument_issuer_assignments'):
+            columns={row['name'] for row in old.execute(f'PRAGMA table_info({table})')}
+            self.assertTrue({'valid_from_status','valid_until_status'} <= columns)
+        self.assertEqual(old.execute('PRAGMA foreign_key_check').fetchall(),[])
+        old.close()
 
