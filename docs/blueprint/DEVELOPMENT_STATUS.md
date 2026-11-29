@@ -1,22 +1,18 @@
 # Development checkpoint — 29 November 2026 ET
 
-**Current GitHub main:** `c5a65e3ed4dbf9d2c076a8916b28b1aba20782f8`, which merges PR #97. PRs #95 and #96 are also merged; their Global Economy workbench uses rights-cleared local imports and does not provide automatic worldwide ingestion.
+**Current GitHub main:** `78a2ebe174256cd21b9de1c9c02459e63da5170e`. It includes merged PRs #100, #101, and #102, plus PR #103's approved terminal design baseline. PR #100 revalidated relationship-review integrity; #101 added typed instrument identities and reviewed identifier/link assignments; #102 added the corporate-action observation ledger.
 
-**Open integration queue:** PR #92 is superseded by PR #98. PR #98 is open and its CI run [46231995909](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/46231995909) passed, but it was prepared against `770ae27556487bc2cf8310bb649eb3322e7913d4`; validate it against current main before merge. PRs #93 and #94 remain open and also require current-base review.
+**Open integration queue:** PRs #92 and #98 are superseded by merged #100 and need duplicate cleanup after their remaining changes are checked. PR #93 (customer-disclosure pilot) and PR #94 (listing snapshot identity audit) remain open on an older base and need current-main validation before merge.
 
-The registry contains 528 feature IDs and 224 source records; those counts are not completion measures. The local checkout has a clean `master` at `a48ba1a`; GitHub has no matching backup branch or commit at this checkpoint. Protect it from the authenticated checkout before any integration.
+The registry contains 528 feature/coverage rows and 224 source/access rows. These counts are not completion measures.
 
+The shared local checkout is still on `feature/canonical-instrument-identities` at local commit `a48ba1a`, with uncommitted copies of the now-merged identity and corporate-action files. GitHub main is newer. Preserve that worktree while syncing; do not reset or force-push it.
 
 ## Current project stage
 
-YELSKY is an existing US equity research workbench expanding toward the 35-chapter global intelligence blueprint. The current focus is foundation work: source governance, issuer and instrument identity, evidence-backed relationship data, and private Brain/Knowledge Access readiness. The wider global platform is not yet integrated.
+YELSKY remains an existing US equity research workbench expanding toward the 35-chapter global blueprint. Stage 1 P0 identity and provenance work is in progress. Main now contains issuer/listing and typed-instrument identity pilots plus an evidence-backed corporate-action ledger. Global identifier coverage, full listing lifecycle history, international exchange coverage, FX normalization, and GAAP/IFRS mappings remain incomplete.
 
-Recent changes merged on main:
-- Private OCI Brain runtime groundwork and a staged deployment plan. No OCI infrastructure or Brain service has been deployed.
-- A read-only KAE readiness checklist and Brain API contract. The API contract is not a running service.
-- A read-only KAE doctor command. It checks aggregate local readiness; it has not been verified against the owner's private library.
-
-The local workspace also has a clean, unpushed branch `master` at `a48ba1a`. It has no local tracking ref for current GitHub main. Reconcile it before carrying those changes forward; do not assume they are already merged.
+The next increment separates public availability, local first-known time, and valid time in all canonical resolvers. It also distinguishes known, explicitly open, and unknown validity boundaries, adds reviewed listing lifecycle events, and resolves corporate-action observations only through reviewed listing-to-instrument links. Snapshot gaps remain non-evidence of delisting.
 
 ## Whole-blueprint implementation map
 
@@ -62,13 +58,13 @@ The local workspace also has a clean, unpushed branch `master` at `a48ba1a`. It 
 
 ## Next steps in dependency order
 
-1. From the authenticated owner checkout, create and push a backup ref for local commit `a48ba1a`; GitHub currently has no matching backup branch or commit. Then compare it with current main without resetting or force-pushing.
-2. Revalidate PR #98 on current main `c5a65e3`, rerun CI, and integrate it before closing superseded PR #92. Do not merge both relationship implementations.
-3. Review and validate PR #93, then PR #94, each against the then-current main with full CI. Keep customer/supplier edges pending analyst review and preserve listing ambiguity.
-4. Run the KAE doctor from the current main checkout with the owner's private library path set. Private-corpus readiness is still unverified.
-5. Start Stage 1 P0 canonical data work in separate, reversible migrations: entity/instrument identities and temporal provenance, then listing lifecycle, corporate actions, FX, and accounting mappings. Preserve legacy behavior and fixtures.
-6. Keep OpenFIGI live access disabled until rights, account-wide quota enforcement, secrets, and field-level retention are resolved. Do not activate shared D1 controls until configured and reviewed.
-7. Treat OCI as a later private deployment stage: establish region, identity, backup, rollback, and a hard cost boundary before any narrow Brain pilot.
+1. Complete the current Stage 1 listing-lifecycle and temporal-validity increment. Keep public, first-known, and valid cutoffs independent; treat missing interval boundaries as unknown unless explicitly reviewed as open.
+2. Revalidate PR #94's listing-symbol audit and PR #93's customer-disclosure pilot against current main. Keep ticker and counterparty ambiguity visible. Confirm the exact overlap before closing superseded PRs #92 and #98.
+3. Extend reviewed corporate-action resolution through explicit listing-to-instrument assignments only. Preserve source revisions and do not adjust prices until coverage and action semantics are independently validated.
+4. Build FX normalization from permitted official reference fixings. Store base/quote direction, units, fixing time, publication time, retrieval time, revision, and source; keep reference fixings distinct from executable quotes.
+5. Build IFRS/US GAAP mappings by jurisdiction and taxonomy version. Preserve source tags and raw facts; do not silently convert between standards.
+6. Keep OpenFIGI live access disabled until dataset rights, account-wide quota enforcement, secrets, and field-level retention are resolved.
+7. Run the KAE doctor from the current main checkout with the owner's private-library path when that path is available. Keep OCI deployment later, behind region, identity, backup, rollback, and hard-cost gates.
 
 No paid access or production deployment is implied by these steps.
 
