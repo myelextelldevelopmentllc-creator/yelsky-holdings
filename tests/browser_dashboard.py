@@ -115,6 +115,21 @@ with local_server(root) as base_url, sync_playwright() as p:
  with page.expect_download() as relationship_download:page.locator('#exposure-export').click()
  exported_relationship=json.loads(relationship_download.value.path().read_text())
  assert len(exported_relationship['decisions'])==1 and exported_relationship['decisions'][0]['decision']=='confirmed'
+ # Reusing an ID with changed evidence must not inherit a confirmation.
+ changed_relationship=json.loads(relationship_file.read_text())
+ changed_relationship['candidates'][0].update(evidence_url='https://example.org/changed-agreement',
+     decision='confirmed',reviewer='Untrusted candidate field',note='Not a reviewed ledger',
+     reviewed_at='2026-11-28T12:00:00Z')
+ changed_file=root/'changed-relationship.json'
+ changed_file.write_text(json.dumps(changed_relationship))
+ page.locator('#exposure-import').set_input_files(str(changed_file))
+ page.wait_for_function("document.querySelector('#exposure-candidate option:checked')?.textContent.includes('pending')")
+ assert page.locator('#exposure-edges .exposure-edge').count()==0
+ assert page.locator('#exposure-export').is_disabled()
+ assert page.locator('#exposure-reviewer').input_value()==''
+ page.locator('#exposure-import').set_input_files(str(relationship_file))
+ page.wait_for_function("document.querySelector('#exposure-candidate option:checked')?.textContent.includes('confirmed')")
+ assert page.locator('#exposure-export').is_enabled()
  # Rejection must survive reload and remain excluded from graph/export.
  page.locator('#exposure-attest').check()
  page.locator('#exposure-reject').click()
@@ -123,6 +138,13 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.wait_for_function('window.yelskyReportReady===true')
  click_route(page,'exposure')
  page.locator('#exposure-import').set_input_files(str(relationship_file))
+ page.wait_for_function("document.querySelector('#exposure-candidate option:checked')?.textContent.includes('rejected')")
+ assert page.locator('#exposure-edges .exposure-edge').count()==0
+ assert page.locator('#exposure-export').is_disabled()
+ # An older confirmed ledger must not undo the locally saved rejection.
+ old_ledger=root/'old-relationship-ledger.json'
+ old_ledger.write_text(json.dumps(exported_relationship))
+ page.locator('#exposure-import').set_input_files(str(old_ledger))
  page.wait_for_function("document.querySelector('#exposure-candidate option:checked')?.textContent.includes('rejected')")
  assert page.locator('#exposure-edges .exposure-edge').count()==0
  assert page.locator('#exposure-export').is_disabled()
