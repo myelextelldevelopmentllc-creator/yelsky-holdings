@@ -2,7 +2,7 @@
 
 **Current GitHub main:** `57a445f1ea8ced04b6b7b9703e1d863aad14a8ed`. It includes merged PRs #100–#104. PR #100 revalidated relationship-review integrity; #101 added typed instrument identities and reviewed identifier/link assignments; #102 added the corporate-action observation ledger; #103 added the approved terminal design baseline; #104 added reviewed listing lifecycle events and separate public, first-known, and valid-time cutoffs.
 
-**Integration queue:** PRs #92 and #98 were closed as superseded by merged #100 after confirming #98's two changed files exactly match current main. PRs #93 (customer-disclosure pilot) and #94 (listing-symbol audit) were based on an older commit and are being revalidated on fresh branches from current main. Do not merge the older references.
+**Integration queue:** PRs #92 and #98 were closed as superseded by merged #100 after confirming #98's two changed files exactly match current main. PR #93 is replaced by PR #105; its exact-head CI passed and old PR #93 is closed. PR #94 is replaced by PR #106; its exact-head CI passed on rerun and old PR #94 is closed. PRs #105 and #106 remain open for review against current main; do not merge stale heads.
 
 The registry contains 528 feature/coverage rows and 224 source/access rows. These counts are not completion measures.
 
@@ -10,9 +10,9 @@ The old local checkout at `a48ba1a` was preserved with its uncommitted files in 
 
 ## Current project stage
 
-YELSKY remains an existing US equity research workbench expanding toward the 35-chapter global blueprint. Stage 1 P0 identity and provenance work remains in progress. Main now contains issuer/listing and typed-instrument identity pilots, separate public/first-known/valid-time cutoffs, explicit known/open/unknown validity boundaries, reviewed listing lifecycle events, and an evidence-backed corporate-action ledger resolved only through reviewed listing-to-instrument assignments. Global identifier coverage, international exchange coverage, FX normalization, and GAAP/IFRS mappings remain incomplete.
+YELSKY remains an existing US equity research workbench expanding toward the 35-chapter global blueprint. Stage 1 P0 identity and provenance work remains in progress. Main now contains issuer/listing and typed-instrument identity pilots, separate public/first-known/valid-time cutoffs, explicit known/open/unknown validity boundaries, reviewed listing lifecycle events, and an evidence-backed corporate-action ledger resolved only through reviewed listing-to-instrument assignments. FX normalization is in PR #107 as an offline pilot; global identifier coverage, international exchange coverage, and GAAP/IFRS mappings remain incomplete.
 
-The listing-lifecycle and temporal-validity increment is merged. The next ordered work is current-main validation of the customer-disclosure and listing-symbol audit pilots, followed by FX normalization from permitted official reference fixings. Snapshot gaps remain non-evidence of delisting; corporate-action observations do not adjust raw prices.
+The listing-lifecycle and temporal-validity increment is merged. Current-main validation of the customer-disclosure and listing-symbol audit pilots passed exact-head CI; the old references are closed. PR #107 adds the offline FX ledger; provider integration remains disabled pending source rights and runtime controls. Snapshot gaps remain non-evidence of delisting; corporate-action observations do not adjust raw prices.
 
 ## Whole-blueprint implementation map
 
@@ -58,8 +58,8 @@ The listing-lifecycle and temporal-validity increment is merged. The next ordere
 
 ## Next steps in dependency order
 
-1. Revalidate PR #93's customer-disclosure pilot and PR #94's listing-symbol audit against current main, one at a time. Keep issuer direction, ticker ambiguity, and snapshot gaps explicit; only supersede the old refs after their replacement checks pass.
-2. Build FX normalization from permitted official reference fixings. Store base/quote direction, units, fixing time, publication time, retrieval time, revision, and source; keep reference fixings distinct from executable quotes.
+1. Review and integrate PRs #105 and #106 against current main; both exact-head CI runs passed and stale PRs #93/#94 are closed.
+2. Review and integrate PR #107 after the revalidation queue. Keep ECB and other source adapters disabled until dataset rights, endpoint policy, retention, and quota controls are reviewed.
 3. Build IFRS/US GAAP mappings by jurisdiction and taxonomy version. Preserve source tags and raw facts; do not silently convert between standards.
 4. Keep OpenFIGI live access disabled until dataset rights, account-wide quota enforcement, secrets, and field-level retention are resolved.
 5. Run the KAE doctor from the current main checkout with the owner's private-library path when that path is available. Keep OCI deployment later, behind region, identity, backup, rollback, and hard-cost gates.
