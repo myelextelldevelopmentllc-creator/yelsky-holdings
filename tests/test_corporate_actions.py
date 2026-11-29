@@ -2,8 +2,11 @@
 import sqlite3
 import unittest
 
-from research.corporate_actions import migrate, observations_as_of, record_observation, rollback
+from research.corporate_actions import (migrate, observations_as_of,
+                                        observations_for_instrument,
+                                        record_observation, rollback)
 from research.database import SCHEMA
+from research.entities import create_instrument, link_listing_instrument, migrate as migrate_entities
 
 
 class CorporateActionLedgerTests(unittest.TestCase):
@@ -71,6 +74,34 @@ class CorporateActionLedgerTests(unittest.TestCase):
         self.assertEqual(len(self.db.execute('SELECT * FROM securities').fetchall()), len(before))
         self.assertEqual(self.db.execute("SELECT value FROM caller_work").fetchone()[0], 'caller-owned')
         self.assertIsNone(self.db.execute("SELECT name FROM sqlite_master WHERE name='corporate_action_observations'").fetchone())
+
+    def test_instrument_resolution_uses_explicit_link_and_independent_cutoffs(self):
+        migrate_entities(self.db)
+        instrument = create_instrument(self.db, instrument_type='equity_share',
+            instrument_id='00000000-0000-0000-0000-000000000011',
+            evidence_url='https://example.org/instrument', reviewer='analyst',
+            note='Instrument record reviewed.', created_at='2024-01-01T00:00:00Z')
+        link_listing_instrument(self.db, security_id=self.security_id, instrument_id=instrument,
+            public_available_at='2024-01-01T00:00:00Z', first_known_at='2026-01-01T00:00:00Z',
+            valid_from='2025-01-01T00:00:00Z', valid_until='2026-01-01T00:00:00Z',
+            source='reviewed listing record', evidence_url='https://example.org/link',
+            reviewer='analyst', reviewed_at='2026-01-01T00:01:00Z', note='Explicit listing link.')
+        observation = record_observation(self.db, **self.common)
+        # Even with a later public/known cutoff, the link is not valid before its start.
+        self.assertEqual(observations_for_instrument(self.db, instrument,
+            as_of_public='2026-01-04T00:00:00Z', as_of_known='2026-01-04T00:00:00Z',
+            as_of_valid='2024-12-31T23:59:59Z'), [])
+        # A late public/known cutoff can resolve the relationship at an earlier valid time.
+        rows = observations_for_instrument(self.db, instrument,
+            as_of_public='2026-01-04T00:00:00Z', as_of_known='2026-01-04T00:00:00Z',
+            as_of_valid='2025-06-01T00:00:00Z')
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['observation_id'], observation)
+        self.assertEqual(rows[0]['instrument_id'], instrument)
+        # Corporate-action visibility is still gated by its own public and known times.
+        self.assertEqual(observations_for_instrument(self.db, instrument,
+            as_of_public='2026-01-01T23:59:59Z', as_of_known='2026-01-04T00:00:00Z',
+            as_of_valid='2025-06-01T00:00:00Z'), [])
 
 
 if __name__ == '__main__':
