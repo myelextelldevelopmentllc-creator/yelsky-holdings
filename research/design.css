@@ -3382,3 +3382,41 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 .exposure-edge a { overflow-wrap: anywhere; }
 @media (max-width: 700px) { #exposure-evidence { grid-template-columns: 1fr; } }
 
+
+/* Global Economy: independent grids, not the legacy five-column scan filters. */
+#global-economy, #economy-profile, #economy-screen,
+#economy-results, #economy-profile-table, #economy-trend, #economy-screen-results {
+  min-width: 0;
+  max-width: 100%;
+}
+#global-economy .filters, #global-economy .economy-profile-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 12px 0;
+}
+#global-economy .filters > .field { grid-column: auto; grid-row: auto; }
+#global-economy .economy-screen-controls { display: grid; gap: 12px; min-width: 0; }
+#global-economy .economy-screen-criterion {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+  min-width: 0;
+}
+#global-economy :is(.field, .economy-screen-controls > button) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#global-economy :is(.field input, .field select) { min-width: 0; max-width: 100%; width: 100%; }
+#global-economy button { min-width: 0; max-width: 100%; white-space: normal; }
+#economy-screen-run { justify-self: start; }
+#economy-trend svg { display: block; max-width: 100%; height: auto; }
+#economy-trend details { min-width: 0; max-width: 100%; overflow-x: auto; }
+#global-economy :is(td, th) { overflow-wrap: anywhere; white-space: normal; }
+@media (max-width: 600px) {
+  #global-economy .filters, #global-economy .economy-profile-controls,
+  #global-economy .economy-screen-criterion { grid-template-columns: minmax(0, 1fr); }
+  #economy-screen-run { width: 100%; }
+}
