@@ -9,14 +9,15 @@ The 90-day horizon is a prioritization window, not a delivery promise.
 
 ## Verified starting point
 
-Main audited at `770ae27556487bc2cf8310bb649eb3322e7913d4`: PR #96 merged, final
-[CI run 46229260503](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/46229260503)
-completed successfully. PR #95 and #96 introduce local-only annual economy
-comparison, profiles, charts and threshold screening; automated ingestion,
-global coverage and sovereign scoring remain unverified. PRs #92, #93 and #94
-remain open; recheck compatibility against current main before integration.
-GitHub did not resolve `a48ba1a` or `backup/local-a48ba1a` at audit time;
-an authenticated checkout containing the commit is required to protect it.
+Main audited at `c5a65e3ed4dbf9d2c076a8916b28b1aba20782f8`, merging PR #97.
+PRs #95 and #96 are merged; [CI run 46229260503](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/46229260503)
+passed. Their economy workbench uses local, rights-cleared imports; automatic
+ingestion, full global coverage and sovereign scoring remain unverified.
+PR #98 supersedes #92. Its [CI run 46231995909](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/46231995909)
+passed against base `770ae27556487bc2cf8310bb649eb3322e7913d4`; validate against
+current main before merging. PRs #93 and #94 remain open and require current-base
+review. The owner’s local `a48ba1a` commit is not present on GitHub; back it up
+from the authenticated checkout before integration.
 Registry counts at this checkpoint: 528 unique features, 224 unique sources;
 status labels: 347 planned/unverified, 85 partial/repo evidence untested,
 56 owner-approved/runtime unverified, 2 owner-approved/access deferred,
@@ -42,13 +43,13 @@ not AI agent names; owner confirms directory responsibilities. Use separate
 agent branches/worktrees and a coordination ledger for ChatGPT/Claude scope.
 Avoid self-approval workarounds. No rule changes without explicit owner consent.
 
-Before additional product PRs reconcile #92, then #93, then #94 against current
-main, one at a time. Prefer merge current main into PR branch or a fresh
-replacement branch (no force push), review diffs and conflicts, run the full
-Python suite, registry validator, JS and all Playwright workflows. Verify
-CI on the actual merge candidate and on main after each owner-approved merge.
-Do not assume older green checks remain current. Do not duplicate old commits.
-If CI fails, repair or stop; do not bypass a check.
+Before additional product PRs, revalidate #98 (the replacement for #92) against
+current main, then #93, then #94, one at a time. Prefer merging current main
+into a PR branch or a fresh replacement branch (no force push), review diffs
+and conflicts, and run the full Python suite, registry validator, JS and all
+Playwright workflows. Verify CI on the actual merge candidate and on main after
+each merge. Do not merge both #92 and #98. Do not assume older green checks
+remain current, duplicate commits, or bypass a failing check.
 
 JS isolation: mandatory strict IIFE or ES module for new code. Incrementally
 migrate inlined scripts to ES modules after preserving route/storage/export
