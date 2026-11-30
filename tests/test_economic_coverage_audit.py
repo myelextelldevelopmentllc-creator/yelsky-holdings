@@ -69,8 +69,9 @@ class CoverageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.audit(cohort=(CohortMember("a","aggregate","wrong fixture"),))
     def test_rate_independent_of_ambient_precision(self):
-        from decimal import localcontext
+        from decimal import localcontext, Inexact
         with localcontext() as ctx:
             ctx.prec=3
+            ctx.traps[Inexact]=True
             result=self.audit(as_of_public=stamp(2024,2,1))
             self.assertEqual(result.coverage_rate,Decimal("0.3333333333333333333333333333"))

@@ -4,7 +4,7 @@ No provider access, global denominator inference, or production scoring.
 """
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal, localcontext
+from decimal import Decimal, Context, ROUND_HALF_EVEN
 import re
 from .economic_vintage_prep import Indicator, VintageBook, _utc
 
@@ -62,10 +62,8 @@ class Coverage:
         numerator,denominator=self.coverage_fraction
         if denominator==0:
             return None
-        with localcontext() as ctx:
-            ctx.prec=28
-            ctx.rounding='ROUND_HALF_EVEN'
-            return Decimal(numerator)/Decimal(denominator)
+        ctx=Context(prec=28,rounding=ROUND_HALF_EVEN,Emin=-999999,Emax=999999,traps=[])
+        return ctx.divide(Decimal(numerator),Decimal(denominator))
 
     @property
     def worldwide_coverage_verified(self):
