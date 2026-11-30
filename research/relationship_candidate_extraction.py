@@ -6,14 +6,14 @@ sentences and independently reviewed aliases; the operator remains responsible
 for source scope, contextual qualification, and exact public availability.
 """
 from hashlib import sha256
-from datetime import timezone
+from datetime import datetime, timezone
 import json
 import re
 from urllib.parse import urlsplit
 
 from .relationship_evidence import edge_key, instant, required
 
-RULE_VERSION = "explicit-sentence-v1"
+RULE_VERSION = "explicit-sentence-v2"
 RULES = (
     ("supplier_to_customer", " is a supplier of ", "supplies", False),
     ("supplier_to_customer_to", " is a supplier to ", "supplies", False),
@@ -41,7 +41,7 @@ def _bounded(value, maximum):
         raise ValueError("invalid_metadata_text")
 
 
-def _source(metadata, permission):
+def _source(metadata, permission, public_cutoff):
     fields={"passage_id","issuer","url","locator","public_at"}
     if not isinstance(metadata,dict) or set(metadata)!=fields:
         raise ValueError("invalid_passage_metadata")
@@ -53,7 +53,9 @@ def _source(metadata, permission):
     if (url.scheme!="https" or url.netloc!="www.sec.gov" or url.query or url.fragment
             or not re.fullmatch(r"/Archives/edgar/data/[0-9]{1,10}/[0-9]{18}/[A-Za-z0-9_.-]+\.(?:htm|html|txt)",url.path)):
         raise ValueError("sec_archive_document_required")
-    instant(metadata["public_at"])
+    public=instant(metadata["public_at"])
+    if public > datetime.now(timezone.utc) or (public_cutoff is not None and public > instant(public_cutoff)):
+        raise ValueError("publication_outside_cutoff")
     if (not isinstance(permission,dict) or set(permission)!={"url","locator","rights_reference",
             "local_analysis_permitted","derived_metadata_permitted","complete_context_reviewed"}
             or permission["url"]!=metadata["url"] or permission["locator"]!=metadata["locator"]
@@ -75,23 +77,26 @@ def _aliases(rows):
         name=_norm(row["alias"])
         if name in GENERIC or not any(c.isalpha() for c in name):
             raise ValueError("generic_alias_not_allowed")
-        resolved.setdefault(name,set()).add(row["node_id"])
+        resolved.setdefault(name,{}).setdefault(row["node_id"],set()).add(row["review_reference"])
     return resolved
 
 
-def extract(sentence, *, metadata, permission, aliases):
+def extract(sentence, *, metadata, permission, aliases, public_cutoff=None):
     """Return zero or one pending candidate, or an explicit abstention.
 
     No substring matching, fuzzy identity, pronoun resolution, or implicit
     ownership. A disclosed subsidiary is not necessarily an ownership share.
     No period, weight, or confidence score is inferred from a sentence.
     """
-    _source(metadata,permission)
+    _source(metadata,permission,public_cutoff)
     lookup=_aliases(aliases)
     if not isinstance(sentence,str) or len(sentence)>4000:
         raise ValueError("invalid_passage_size")
     result={"passage_id":metadata["passage_id"],"rule_version":RULE_VERSION,
-            "status":"abstained","reason":"unsupported_or_ambiguous_sentence","candidates":[]}
+            "status":"abstained","reason":"unsupported_or_ambiguous_sentence","candidates":[],
+            "source_url":metadata["url"],"source_locator":metadata["locator"],
+            "public_at":instant(metadata["public_at"]).isoformat(),"issuer":metadata["issuer"],
+            "rights_reference":permission["rights_reference"]}
     if not sentence.strip() or "\n" in sentence or "\r" in sentence or QUALIFIER.search(sentence):
         result["reason"]="qualified_or_incomplete_sentence"
         return result
@@ -101,12 +106,16 @@ def extract(sentence, *, metadata, permission, aliases):
         variants.add(normalized[:-1].rstrip())
     matches=set()
     unresolved=False
+    ambiguous=False
+    provenance={}
     for text in variants:
         for rule, connector, kind, reverse in RULES:
             if text.count(connector)!=1:
                 continue
             left,right=text.split(connector,1)
-            first,second=lookup.get(left,set()),lookup.get(right,set())
+            first,second=lookup.get(left,{}),lookup.get(right,{})
+            if first and second and (len(first)>1 or len(second)>1):
+                ambiguous=True
             if len(first)!=1 or len(second)!=1:
                 unresolved=True
                 continue
@@ -116,21 +125,27 @@ def extract(sentence, *, metadata, permission, aliases):
                 continue
             if reverse:
                 a,b=b,a
-            matches.add((edge_key(a,b,kind),rule))
+            match=(edge_key(a,b,kind),rule)
+            matches.add(match)
+            refs=provenance.setdefault(match,{})
+            for mapping in (first,second):
+                for node,references in mapping.items():
+                    refs.setdefault(node,set()).update(references)
     # Even two different rule hits on one input indicate unsupported ambiguity.
-    if len(matches)!=1:
+    if ambiguous or len(matches)!=1:
         if unresolved:
             result["reason"]="identity_or_scope_unresolved"
         return result
     key,rule=next(iter(matches))
     public_at=instant(metadata["public_at"]).astimezone(timezone.utc).isoformat()
-    identity=[RULE_VERSION,metadata["url"],metadata["locator"],public_at,key,rule]
+    identity=[RULE_VERSION,metadata["url"],metadata["locator"],public_at,metadata["issuer"],key,rule]
     candidate_id=sha256(json.dumps(identity,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
     result.update(status="candidate_pending_review",reason=None,candidates=[{
         "candidate_id":candidate_id,"source_node":key[0],"target_node":key[1],"kind":key[2],
         "source_url":metadata["url"],"source_locator":metadata["locator"],
         "public_at":public_at,"issuer":metadata["issuer"],
         "rights_reference":permission["rights_reference"],"rule":rule,
+        "identity_review_references":{node:sorted(refs) for node,refs in provenance[(key,rule)].items()},
         "effective_from":None,"effective_until":None,"weight":None,"review_status":"pending",
     }])
     return result

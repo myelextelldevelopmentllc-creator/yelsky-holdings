@@ -45,3 +45,20 @@ class BenchmarkTests(unittest.TestCase):
         self.assertTrue(result["heldout_point_estimate_meets_target"])
         self.assertFalse(result["heldout_precision_lower_bound_meets_target"])
         self.assertFalse(result["production_certified"])
+
+
+    def test_extraction_run_binds_manifest_metadata(self):
+        from research.relationship_benchmark import evaluate_extraction_run
+        from research.relationship_candidate_extraction import RULE_VERSION
+        rows=[self.row(1,"A","dev"),self.row(2,"B","heldout")]
+        results=[dict(passage_id=r["passage_id"],issuer=r["issuer"],source_url=r["url"],
+                      source_locator=r["locator"],rights_reference=r["rights_reference"],
+                      public_at=r["public_at"],rule_version=RULE_VERSION,status="abstained",
+                      candidates=[]) for r in rows]
+        frozen=validate_manifest(rows)
+        a=evaluate_extraction_run(rows,results,frozen_sha256=frozen)
+        b=evaluate_extraction_run(rows,list(reversed(results)),frozen_sha256=frozen)
+        self.assertEqual(a["extraction_run_sha256"],b["extraction_run_sha256"])
+        results[0]["source_locator"]="wrong"
+        with self.assertRaisesRegex(ValueError,"extraction_manifest_mismatch"):
+            evaluate_extraction_run(rows,results,frozen_sha256=frozen)

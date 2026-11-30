@@ -56,7 +56,7 @@
     return saved && reviewedDecision(saved) && evidenceKey(saved) === evidenceKey(edge) ? saved : null;
   }
   function currentConfirmations() {
-    return imported.edges.map(decisionFor).filter(item => item?.decision === "confirmed");
+    return imported.edges.map(decisionFor).filter(item => item?.decision === "confirmed" && !item.candidate_id.startsWith("extracted-v2:"));
   }
   function savedDecisions() {
     try {
@@ -208,7 +208,7 @@
     decisions.set(edge.candidate_id, reviewed);
     persist(); renderCandidate();
     $("exposure-status").textContent = decision === "confirmed" ?
-      "Relationship confirmed locally. Export the ledger to apply it to the private database." :
+      (edge.candidate_id.startsWith("extracted-v2:") ? "Relationship confirmed locally. Export the session handoff for strict private operator review." : "Relationship confirmed locally. Export the ledger to apply it to the private database.") :
       decision === "revoked" ? "Relationship review revoked locally; export the handoff for private operator review." :
       "Relationship rejected locally and excluded from the graph.";
   }

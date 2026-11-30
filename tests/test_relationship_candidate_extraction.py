@@ -75,3 +75,20 @@ class CandidateTests(unittest.TestCase):
             self.run_sentence(sentence,permission=dict(self.permission,locator="different"))
         with self.assertRaisesRegex(ValueError,"sec_archive_document_required"):
             self.run_sentence(sentence,metadata=dict(self.meta,url="https://www.sec.gov.example.org/Archives/edgar/data/1/000000000125000001/synthetic.htm"))
+
+
+    def test_punctuation_variant_conflict_and_provenance(self):
+        sentence="Synthetic Alpha Inc. supplies Synthetic Beta Corp."
+        aliases=self.aliases+[dict(alias="Synthetic Beta Corp",node_id="b",review_reference="second"),
+                              dict(alias="Synthetic Beta Corp",node_id="c",review_reference="conflict")]
+        self.assertIsNone(prediction(self.run_sentence(sentence,aliases=aliases)))
+        aliases=self.aliases+[dict(alias="Synthetic Beta Corp",node_id="b",review_reference="second")]
+        candidate=self.run_sentence(sentence,aliases=aliases)["candidates"][0]
+        self.assertEqual(candidate["identity_review_references"]["b"],["second","synthetic"])
+
+    def test_public_cutoff(self):
+        sentence="Synthetic Alpha Inc. supplies Synthetic Beta Corp."
+        with self.assertRaisesRegex(ValueError,"publication_outside_cutoff"):
+            self.run_sentence(sentence,public_cutoff="2025-01-01T00:00:00Z")
+        with self.assertRaisesRegex(ValueError,"publication_outside_cutoff"):
+            self.run_sentence(sentence,metadata=dict(self.meta,public_at="2999-01-01T00:00:00Z"))
