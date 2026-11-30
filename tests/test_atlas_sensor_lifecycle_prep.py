@@ -2,6 +2,7 @@
 import unittest
 from datetime import datetime, timezone
 from dataclasses import replace
+from types import SimpleNamespace
 
 from research.atlas_sensor_lifecycle_prep import (
     Product, Notice, Observation, ReplacementReview, snapshot, replacement_review_status,
@@ -14,8 +15,8 @@ def day(n):
 
 class SensorLifecycleTests(unittest.TestCase):
     def setUp(self):
-        self.old = Product("fixture mission", "Terra (synthetic)", "MODIS", "fixture-v1")
-        self.new = Product("fixture mission", "successor (synthetic)", "VIIRS", "fixture-v2")
+        self.old = Product("fixture mission", "Terra (synthetic)", "MODIS", "fixture-v1", "fixture-fire")
+        self.new = Product("fixture mission", "successor (synthetic)", "VIIRS", "fixture-v2", "fixture-fire")
         self.announcement = Notice(self.old, 1, "notice-1", day(1), day(2), announced_end=day(5))
         self.retirement = Notice(self.old, 2, "notice-2", day(6), day(8),
                                  announced_end=day(5), observed_end=day(5))
@@ -98,6 +99,80 @@ class SensorLifecycleTests(unittest.TestCase):
         self.assertEqual(status((complete,), candidate=replace(self.new, version="other")), "unreviewed")
         with self.assertRaises(ValueError):
             replace(complete, candidate=self.old)
+
+    def test_dataset_family_isolation_at_same_sensor_version(self):
+        sibling = replace(self.old, dataset_id="fixture-other")
+        self.assertNotEqual(sibling, self.old)
+        later = Observation(sibling, "sibling-obs", day(6), day(7), day(8))
+        notice = Notice(sibling, 1, "sibling-notice", day(1), day(2), announced_end=day(9))
+        state = self.state(9, 9, notices=(self.announcement, self.retirement, notice),
+                           observations=(self.obs, later))
+        self.assertEqual(state.status, "retirement_observed")
+        self.assertEqual(state.observations, (self.obs,))
+        review = ReplacementReview(sibling, self.new, day(5), day(7), "a", "c", "r")
+        self.assertEqual(replacement_review_status(
+            self.old, self.new, (review,), as_of_public=day(9), as_of_known=day(9)), "unreviewed")
+        with self.assertRaises(ValueError):
+            replace(self.old, dataset_id=" ")
+
+    def test_wrong_record_types_rejected_even_if_not_visible(self):
+        future_notice = SimpleNamespace(product=self.old, revision=1, evidence="fake",
+                                        public_at=day(1), known_at=day(1),
+                                        announced_end=None, observed_end=day(20))
+        future_obs = SimpleNamespace(product=self.new, acquired_at=day(20), evidence="fake",
+                                     public_at=day(20), known_at=day(20))
+        fake_review = SimpleNamespace(original=self.old, candidate=self.new,
+                                      public_at=day(1), known_at=day(1),
+                                      availability_evidence="a", calibration_evidence="c",
+                                      rights_evidence="r")
+        for bad in (future_notice, self.obs, None):
+            with self.subTest(bad=type(bad).__name__), self.assertRaises(ValueError):
+                self.state(9, 9, notices=(bad,))
+        for bad in (future_obs, self.announcement, None):
+            with self.subTest(bad=type(bad).__name__), self.assertRaises(ValueError):
+                self.state(9, 9, observations=(bad,))
+        for bad in (fake_review, self.announcement, None):
+            with self.subTest(bad=type(bad).__name__), self.assertRaises(ValueError):
+                replacement_review_status(self.old, self.new, (bad,),
+                                          as_of_public=day(9), as_of_known=day(9))
+
+    def test_typed_record_revalidated_at_boundary(self):
+        bad = replace(self.retirement)
+        object.__setattr__(bad, "observed_end", day(20))
+        with self.assertRaises(ValueError):
+            self.state(9, 9, notices=(bad,))
+        bad_observation = replace(self.obs)
+        object.__setattr__(bad_observation, "public_at", day(1))
+        with self.assertRaises(ValueError):
+            self.state(9, 9, observations=(bad_observation,))
+        bad_review = ReplacementReview(self.old, self.new, day(5), day(7), "a", "c", "r")
+        object.__setattr__(bad_review, "known_at", day(1))
+        with self.assertRaises(ValueError):
+            replacement_review_status(self.old, self.new, (bad_review,),
+                                      as_of_public=day(9), as_of_known=day(9))
+
+    def test_revision_chronology_and_cross_record_evidence_collision(self):
+        reversed_notice = Notice(self.old, 2, "reverse", day(1), day(2))
+        predecessor = Notice(self.old, 1, "first", day(2), day(3))
+        self.assertEqual(self.state(9, 9, notices=(predecessor, reversed_notice)).status,
+                         "review_hold")
+        collision = replace(self.obs, evidence=self.announcement.evidence)
+        self.assertEqual(self.state(9, 9, observations=(collision,)).status, "review_hold")
+
+    def test_corrected_observed_end_and_inclusive_boundary(self):
+        boundary = Observation(self.old, "at-end", day(5), day(6), day(7))
+        after = Observation(self.old, "after-end", day(6), day(7), day(8))
+        self.assertEqual(self.state(9, 9, observations=(boundary,)).status, "retirement_observed")
+        self.assertEqual(self.state(9, 9, observations=(boundary, after)).status, "review_hold")
+        correction = Notice(self.old, 3, "correction", day(9), day(10),
+                            observed_end=day(6))
+        notices = (self.announcement, self.retirement, correction)
+        self.assertEqual(self.state(9, 9, notices, (boundary, after)).status, "review_hold")
+        corrected = self.state(9, 10, notices, (boundary, after))
+        self.assertEqual(corrected.status, "retirement_observed")
+        self.assertEqual(corrected.observations, (boundary, after))
+        self.assertEqual(corrected.last_observation, day(6))
+        self.assertEqual(corrected.coverage, "unknown")
 
 
 if __name__ == "__main__":

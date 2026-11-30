@@ -27,15 +27,23 @@ aggregate port/aviation statistics after applicable gates; no ingestion here.
 
 ## Offline contract
 
-Immutable product keys include mission, platform, instrument and version.
+Immutable product keys include mission, platform, instrument, dataset family ID
+and collection version. Dataset ID is an exact caller-attested identifier,
+not an inferred sensor equivalence; old four-argument synthetic constructors
+must supply it explicitly. No default or cross-family matching.
 Each full replacement notice carries an explicit UTC public timestamp,
 local first-known timestamp, revision number and opaque evidence reference.
-Independent cutoffs govern notices and observations. Distinguish announcement,
+Independent cutoffs govern notices and observations. Exact record types are
+required at the collection boundary and their constructor invariants are
+revalidated before selection, including rows outside the requested scope or
+cutoffs. Malformed input raises ValueError instead of producing a projection. Distinguish announcement,
 elapsed unconfirmed end, observed retirement and unknown state. Missing or
 conflicting visible notice revisions, reused conflicting evidence IDs and
 observations later than a confirmed end require review. History remains in
 the returned eligible observations; coverage is always unknown. A withdrawal
-is represented by a complete corrected notice, not by deleting history.
+or corrected observed end is represented by a complete later visible notice,
+not by deleting history. An observation exactly at the confirmed end is
+allowed; a later observation holds until a valid correction becomes visible.
 Revision numbers are synthetic local contract inputs, not assumed NASA fields.
 
 A replacement review is scoped to exact original/candidate versions and both
@@ -47,9 +55,11 @@ no automatic fallback, network, credential, storage, map, or deployment path.
 ## Acceptance and remaining gates
 
 Run python -m unittest discover -s tests -p 'test_atlas_sensor_lifecycle_prep.py'.
-Eight test methods cover independent cutoffs, retention of history, version
+Thirteen test methods cover independent cutoffs, retention of history, version
 isolation, conflicts and revision gaps, post-retirement observations,
-withdrawal, malformed timestamps and replacement review abstention.
+withdrawal, malformed timestamps, replacement review abstention, dataset
+family isolation, wrong-record rejection, revalidation, reversed chronology,
+evidence collision and corrected observed-end boundary.
 Independent reviewer: reproduce exact-head tests and full combined CI;
 check no overlapping paths and current main before owner merge.
 

@@ -20,10 +20,26 @@ class Product:
     platform: str
     instrument: str
     version: str
+    dataset_id: str
 
     def __post_init__(self):
-        for value in (self.mission, self.platform, self.instrument, self.version):
+        for value in (self.mission, self.platform, self.instrument, self.version, self.dataset_id):
             _label(value)
+
+
+def _product(value):
+    if type(value) is not Product:
+        raise ValueError("exact product required")
+    Product.__post_init__(value)
+
+
+def _checked(records, expected):
+    """Validate the entire input collection before a row can enter a projection."""
+    for row in records:
+        if type(row) is not expected:
+            raise ValueError("unexpected lifecycle record type")
+        expected.__post_init__(row)
+        yield row
 
 
 @dataclass(frozen=True)
@@ -37,8 +53,7 @@ class Notice:
     observed_end: Optional[datetime] = None
 
     def __post_init__(self):
-        if not isinstance(self.product, Product):
-            raise ValueError("exact product required")
+        _product(self.product)
         if type(self.revision) is not int or self.revision < 1:
             raise ValueError("positive integer revision required")
         _label(self.evidence)
@@ -62,8 +77,7 @@ class Observation:
     known_at: datetime
 
     def __post_init__(self):
-        if not isinstance(self.product, Product):
-            raise ValueError("exact product required")
+        _product(self.product)
         _label(self.evidence)
         for value in (self.acquired_at, self.public_at, self.known_at):
             _utc(value)
@@ -87,14 +101,13 @@ def snapshot(product, notices, observations, *, as_of_public, as_of_known):
     Missing/conflicting visible revisions or observations after a confirmed end
     result in a review hold. Original immutable inputs are not changed.
     """
-    if not isinstance(product, Product):
-        raise ValueError("exact product required")
+    _product(product)
     _utc(as_of_public)
     _utc(as_of_known)
     visible = lambda row: (row.product == product and
                            row.public_at <= as_of_public and row.known_at <= as_of_known)
-    n = [row for row in notices if visible(row)]
-    o = tuple(sorted(set(row for row in observations if visible(row)),
+    n = [row for row in _checked(notices, Notice) if visible(row)]
+    o = tuple(sorted(set(row for row in _checked(observations, Observation) if visible(row)),
                      key=lambda row: (row.acquired_at, row.evidence, row.public_at, row.known_at)))
     last = max((row.acquired_at for row in o), default=None)
     revisions = {}
@@ -140,8 +153,9 @@ class ReplacementReview:
     rights_evidence: Optional[str] = None
 
     def __post_init__(self):
-        if (not isinstance(self.original, Product) or
-                not isinstance(self.candidate, Product) or self.original == self.candidate):
+        _product(self.original)
+        _product(self.candidate)
+        if self.original == self.candidate:
             raise ValueError("distinct exact products required")
         _utc(self.public_at)
         _utc(self.known_at)
@@ -156,9 +170,11 @@ def replacement_review_status(original, candidate, reviews, *, as_of_public, as_
     """Check caller-attested review references only; never activate a replacement."""
     _utc(as_of_public)
     _utc(as_of_known)
-    if not isinstance(original, Product) or not isinstance(candidate, Product) or original == candidate:
+    _product(original)
+    _product(candidate)
+    if original == candidate:
         raise ValueError("distinct exact products required")
-    eligible = set(row for row in reviews if row.original == original
+    eligible = set(row for row in _checked(reviews, ReplacementReview) if row.original == original
                    and row.candidate == candidate
                    and row.public_at <= as_of_public and row.known_at <= as_of_known)
     if not eligible:
