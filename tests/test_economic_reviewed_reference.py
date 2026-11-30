@@ -38,6 +38,15 @@ class ReviewedReferenceTests(unittest.TestCase):
         self.assertIsNone(code_at(SOURCE,EDITION,"HR",date(2013,1,1),
                                   as_of_public=ts(2012,12,31),as_of_known=NOW["as_of_known"]))
 
+    def test_later_repeal_metadata_does_not_leak(self):
+        early = code_at(SOURCE, EDITION, 'HR', date(2013,1,1),
+                        as_of_public=ts(2014,1,1), as_of_known=NOW['as_of_known'])
+        self.assertIsNone(early.alias.end)
+        self.assertIsNone(early.end_evidence)
+        late = code_at(SOURCE, EDITION, 'HR', date(2013,1,1), **NOW)
+        self.assertEqual(late.alias.end, date(2021,1,1))
+        self.assertIsNotNone(late.end_evidence)
+
     def test_actual_accession_and_conservative_membership(self):
         self.assertEqual(len(ACCESSIONS),3)
         a = accession_event("croatia","eu",**NOW)

@@ -3,7 +3,7 @@
 Date-only evidence is eligible only after its documented UTC calendar day.
 This module deliberately does not relax the synthetic-only vintage contract.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from .economic_vintage_prep import Alias, Indicator, _utc
 import re
@@ -37,7 +37,7 @@ class CodeRecord:
     alias: Alias
     edition: str
     evidence: Evidence
-    end_evidence: Evidence
+    end_evidence: Evidence | None
 
 
 CODES = tuple(
@@ -86,6 +86,8 @@ def code_at(source, edition, code, at, *, as_of_public, as_of_known):
                 as_of_public, as_of_known):
             if at > _utc(as_of_public).date() or at > _utc(as_of_known).date():
                 return None
+            if not record.end_evidence.eligible(as_of_public, as_of_known):
+                return replace(record, alias=replace(a, end=None), end_evidence=None)
             return record
     return None
 
