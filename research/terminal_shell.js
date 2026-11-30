@@ -153,24 +153,36 @@ function initTerminalShell() {
     const metric = layout.metric, price = metric === "close";
     const proof = row.evidence?.[metric], quote = row.market_price;
     const value = terminalMetric(row, metric);
+    // This legacy inspector is USD-only. Do not reinterpret an unknown or non-USD quote.
+    const observed = Number.isFinite(value) && (!price || (value > 0 && quote?.currency === "USD"));
+    const textFact = fact => typeof fact === "string" && fact.trim() ? fact : null;
+    const basis = price && Object.hasOwn(priceAdjustmentLabels, quote?.adjustment_policy)
+      ? priceAdjustmentLabels[quote.adjustment_policy] : null;
+    const filingEvidence = ["tag", "filed", "accession"].every(key => textFact(proof?.[key]));
+    const quoteEvidence = textFact(quote?.source) && textFact(quote?.as_of) && basis;
+    const observationStatus = !Number.isFinite(value) ? "No value in this report"
+      : price && quote?.currency !== "USD" ? "Unsupported or missing quote currency; USD-only inspector"
+      : price && value <= 0 ? "Invalid daily close"
+      : price ? (quoteEvidence ? "Published USD close" : "USD close; quote evidence incomplete")
+      : filingEvidence ? "Reported annual value with filing evidence" : "Reported annual value; filing evidence incomplete";
     host.append(tn("h3", row.ticker + " / " + row.exchange), tn("p", row.name),
-      tn("strong", Number.isFinite(value) ? new Intl.NumberFormat("en-US",
+      tn("strong", observed ? new Intl.NumberFormat("en-US",
         {style: "currency", currency: "USD", maximumFractionDigits: 2}).format(value) : "Unavailable", "shell-observation"));
-    const observed = Number.isFinite(value);
     // This legacy published report does not carry a reviewed dual-cutoff receipt.
     // Do not turn a period, filing date or snapshot ID into an availability timestamp.
     const fields = [
-      ["Source", observed ? (price ? quote?.source : proof ? "SEC companyfacts" : null) : null],
-      [price ? "Price date" : "Financial period end", observed ? (price ? quote?.as_of : row.period_end) : null],
+      ["Observation status", observationStatus],
+      ["Source", observed ? (price ? textFact(quote?.source) : filingEvidence ? "SEC companyfacts" : null) : null],
+      [price ? "Price date" : "Financial period end", observed ? textFact(price ? quote?.as_of : row.period_end) : null],
       ["Report cutoff (date only)", report.as_of],
       ["Units", observed ? (price ? "USD per share" : "USD") : null],
     ];
     if (price) {
-      fields.push(["Price basis", observed ? priceAdjustmentLabels[quote?.adjustment_policy] : null],
+      fields.push(["Price basis", observed ? basis : null],
         ["Eligibility rule", "Published daily close; not an intraday or execution quote"]);
     } else {
-      fields.push(["SEC tag", observed ? proof?.tag : null], ["Filed (date only)", observed ? proof?.filed : null],
-        ["Accession", observed ? proof?.accession : null],
+      fields.push(["SEC tag", observed ? textFact(proof?.tag) : null], ["Filed (date only)", observed ? textFact(proof?.filed) : null],
+        ["Accession", observed ? textFact(proof?.accession) : null],
         ["Eligibility rule", "Legacy annual US-GAAP facts: eligible from the calendar day after filing"]);
     }
     fields.push(["Public availability timestamp", null], ["First known locally timestamp", null],

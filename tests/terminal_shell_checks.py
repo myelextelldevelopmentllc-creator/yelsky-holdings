@@ -1,4 +1,5 @@
 """Exercise the opt-in shell against the same published fixture and browser as the legacy checks."""
+import json
 from pathlib import Path
 
 from playwright.sync_api import expect
@@ -50,8 +51,72 @@ def check_empty_link_group(browser, url):
         fresh.close()
 
 
+def check_inspector_provenance(browser, url):
+    # Mutate only the local synthetic report served to a fresh browser context.
+    # The normal fixture and classic parity checks remain unchanged.
+    base_quote = {"close": 12.5, "currency": "USD", "as_of": "2026-11-14",
+                  "source": "Synthetic fixture", "adjustment_policy": "unadjusted"}
+    cases = [
+        (base_quote, "close", "$12.50", "USD per share", "Synthetic fixture",
+         "Unadjusted close", "Published USD close"),
+        ({**base_quote, "currency": "EUR"}, "close", "Unavailable", "Unavailable",
+         "Unavailable", "Unavailable", "Unsupported or missing quote currency; USD-only inspector"),
+        ({k: v for k, v in base_quote.items() if k != "currency"}, "close", "Unavailable",
+         "Unavailable", "Unavailable", "Unavailable", "Unsupported or missing quote currency; USD-only inspector"),
+        ({**base_quote, "adjustment_policy": "unknown"}, "close", "$12.50", "USD per share",
+         "Synthetic fixture", "Unavailable", "USD close; quote evidence incomplete"),
+        (base_quote, "revenue", "$120.00", "USD", "Unavailable", None,
+         "Reported annual value; filing evidence incomplete"),
+    ]
+    for quote, metric, observation, units, source, basis, status in cases:
+        fresh = browser.new_page()
+        try:
+            def fixture(route):
+                response = route.fetch()
+                html = response.text()
+                start = html.index("const report=") + len("const report=")
+                data, consumed = json.JSONDecoder().raw_decode(html[start:])
+                row = next(item for item in data["rows"] if item["ticker"] == "AAPL")
+                row["market_price"] = quote
+                if metric == "revenue":
+                    row.setdefault("evidence", {}).pop("revenue", None)
+                payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
+                route.fulfill(response=response, body=html[:start] + payload + html[start + consumed:])
+            fresh.route(url.split("#", 1)[0], fixture)
+            fresh.goto(url)
+            fresh.wait_for_function("window.yelskyReportReady === true")
+            fresh.locator("#shell-switch").click()
+            fresh.keyboard.press("Control+k")
+            query = fresh.locator("#terminal-command-query")
+            query.fill("AAPL DES")
+            query.press("Enter")
+            fresh.locator("#shell-inspect").click()
+            fresh.locator("#shell-inspect-selection").click()
+            fresh.locator("#shell-metric").select_option(metric)
+            evidence = fresh.locator("#shell-evidence")
+            expect(evidence.locator(".shell-observation")).to_have_text(observation)
+
+            def field(label, value):
+                expect(evidence.locator("dt").filter(has_text=label).locator("xpath=following-sibling::dd[1]")).to_have_text(value)
+
+            field("Observation status", status)
+            field("Units", units)
+            field("Source", source)
+            field("Public availability timestamp", "Unavailable")
+            field("First known locally timestamp", "Unavailable")
+            if metric == "close":
+                field("Price date", "2026-11-14" if observation == "$12.50" else "Unavailable")
+                field("Price basis", basis)
+            else:
+                for label in ("SEC tag", "Filed (date only)", "Accession"):
+                    field(label, "Unavailable")
+        finally:
+            fresh.close()
+
+
 def check_terminal_shell(page, contract, screenshots):
     check_empty_link_group(page.context.browser, page.url)
+    check_inspector_provenance(page.context.browser, page.url)
     def command(text):
         page.keyboard.press("Control+k")
         query = page.locator("#terminal-command-query")
