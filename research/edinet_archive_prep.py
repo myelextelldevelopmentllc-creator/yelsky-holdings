@@ -5,6 +5,7 @@ No filesystem extraction, XML parsing, malware clearance or production authoriza
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
+from pathlib import PurePosixPath
 import re
 import stat
 import unicodedata
@@ -75,7 +76,7 @@ def inspect_fixture_zip(raw, *, rights="synthetic_only"):
                         raise ValueError("directory contains data")
                     dirs.add(path)
                     continue
-                if ("." + path.rsplit(".",1)[-1] not in ALLOWED
+                if (PurePosixPath(path).suffix not in ALLOWED
                         or info.file_size > MAX_MEMBER
                         or info.file_size > MAX_RATIO * max(1,info.compress_size)):
                     raise ValueError("member type or expansion limit")

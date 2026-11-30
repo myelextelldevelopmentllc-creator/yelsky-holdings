@@ -188,6 +188,8 @@ def parse_fixture(raw, *, file_date, retrieved_at, rights="synthetic_only"):
 
 def _eligible_rows(rows, document_id, mode, cutoff):
     """Linear indexing and iterative traversal, with fail-closed event handling."""
+    if not isinstance(document_id, str) or not re.fullmatch(r"S[A-Z0-9]{7}", document_id):
+        return False
     by_id = {}
     blocked = set()
     for row in rows:

@@ -138,6 +138,11 @@ class EdinetWindowTests(unittest.TestCase):
         old=self.make(prior,[row(submitDateTime="2024-03-31 10:00")],NOW-timedelta(hours=2))
         self.assertFalse(self.eligible([old,b]))
 
+    def test_invalid_requested_document(self):
+        s=self.make(DAY,[row()])
+        for doc in (None,"",123,"unknown"):
+            self.assertFalse(self.eligible([s],doc=doc))
+
     def test_cyclic_and_deep_parents(self):
         a=row(parentDocID="S0000002")
         b=row(seqNumber=2,docID="S0000002",parentDocID="S0000001")

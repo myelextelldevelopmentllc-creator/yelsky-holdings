@@ -27,7 +27,7 @@ class EdinetArchiveTests(unittest.TestCase):
 
     def test_unsafe_names_and_nested_archives(self):
         for name in ("../a.xml","/a.xml","C:/a.xml","a/../b.xml",
-                     "a\\b.xml","CON.xml","a./b.xml","inner.zip","payload.exe"):
+                     "a\\b.xml","CON.xml","a./b.xml","inner.zip","payload.exe","xml"):
             with self.subTest(name=name),self.assertRaises(ValueError):
                 inspect_fixture_zip(packed([(name,b"x")]))
 
