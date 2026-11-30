@@ -5,28 +5,42 @@ import unittest
 from pathlib import Path
 from datetime import datetime,timezone,timedelta
 from urllib.error import HTTPError
-from research.fred import fetch_fred,SERIES
+from research.fred import fetch_fred, read_fred_snapshot, normalize_synthetic_series, SERIES
 from research.fmp import fetch_caps,caps_csv
 from research.report import read_prices
 
 class ProviderPhaseTests(unittest.TestCase):
     def test_fred_dates_missing_values_and_cpi_transform(self):
         now=datetime(2026,11,17,tzinfo=timezone.utc)
-        def opener(request,**kwargs):
-            return io.BytesIO(json.dumps({'observations':[{'date':'2026-10-01','value':'110'},{'date':'2025-10-01','value':'100'},{'date':'2027-01-01','value':'999'},{'date':'2026-09-01','value':'.'}]}).encode())
-        with tempfile.TemporaryDirectory() as tmp:
-            path=Path(tmp)/'fred.json';result=fetch_fred('DUMMY_KEY',path,opener=opener,now=now)
-            self.assertEqual(result['status'],'partial');self.assertEqual(len(result['series']),len(SERIES))
-            cpi=next(s for s in result['series'] if s['id']=='CPIAUCSL')
-            self.assertAlmostEqual(cpi['year_over_year_pct'],10)
-            self.assertEqual(len(cpi['observations']),2);self.assertNotIn('DUMMY_KEY',path.read_text())
-    def test_unconfigured_and_denied_sources_do_not_invent_values(self):
-        def denied(request,**kwargs):raise HTTPError(request.full_url,403,'Denied',{},None)
+        rows=[{'date':'2026-10-01','value':'110'},{'date':'2025-10-01','value':'100'},
+              {'date':'2027-01-01','value':'999'},{'date':'2026-09-01','value':'.'}]
+        cpi=normalize_synthetic_series('CPIAUCSL',rows,now=now)
+        self.assertAlmostEqual(cpi['year_over_year_pct'],10)
+        self.assertEqual(len(cpi['observations']),2)
+        self.assertEqual(cpi['missing_dates'],['2026-09-01'])
+
+    def test_fred_rights_block_prevents_request_and_persistence(self):
+        def no_network(*args,**kwargs):self.fail('FRED request attempted')
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'fred.json'
-            self.assertEqual(fetch_fred('',p)['status'],'unconfigured')
-            result=fetch_fred('DUMMY_KEY',p,opener=denied)
-            self.assertEqual(result['status'],'access_denied');self.assertTrue(all(not s['observations'] for s in result['series']))
+            for key in ('','DUMMY_KEY'):
+                result=fetch_fred(key,p,opener=no_network)
+                self.assertEqual(result['status'],'rights_blocked')
+                self.assertEqual(result['series'],[])
+                self.assertNotIn('retrieved_at_utc',result)
+                self.assertFalse(p.exists())
+            p.write_text('legacy fixture not authorized for reuse')
+            self.assertEqual(fetch_fred('DUMMY_KEY',p,opener=no_network)['status'],'rights_blocked')
+            self.assertEqual(read_fred_snapshot(p)['series'],[])
+            self.assertEqual(p.read_text(),'legacy fixture not authorized for reuse')
+
+    def test_synthetic_duplicate_and_nonfinite_rejected(self):
+        now=datetime(2026,11,17,tzinfo=timezone.utc)
+        row={'date':'2026-10-01','value':'1'}
+        for rows in ([row,row],[{'date':'2026-10-01','value':'Infinity'}]):
+            with self.assertRaises(ValueError):
+                normalize_synthetic_series('CPIAUCSL',rows,now=now)
+
     def test_caps_dated_validated_and_daily_cached(self):
         calls=[]
         def opener(request,**kwargs):
