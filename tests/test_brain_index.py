@@ -116,12 +116,20 @@ class BrainIndexTests(unittest.TestCase):
     def test_duplicate_pages_and_malformed_source_reference(self):
         with tempfile.TemporaryDirectory() as temporary:
             archive = Path(temporary) / 'brain.zip'
-            for content in ['# Example\\n## Page 1\\nA long paragraph.\\n## Page 1\\nDuplicate.',
-                            '# Example\\nSource: `../outside.pdf`\\nText.']:
-                with ZipFile(archive, 'w') as output:
-                    output.writestr('knowledge/extracted_pdfs/source.md', content)
-                with self.assertRaises(ValueError):
-                    build_index(archive)
+            cases = [
+                ("Invalid or duplicate page marker",
+                 ["# Example", "## Page 1", "A long paragraph.",
+                  "## Page 1", "Duplicate."]),
+                ("Unsafe archive/source path",
+                 ["# Example", "Source: `../outside.pdf`", "Text."]),
+            ]
+            for reason, lines in cases:
+                with self.subTest(reason=reason):
+                    with ZipFile(archive, 'w') as output:
+                        output.writestr('knowledge/extracted_pdfs/source.md',
+                                        chr(10).join(lines))
+                    with self.assertRaisesRegex(ValueError, reason):
+                        build_index(archive)
 
     def test_output_and_jsonl_limits(self):
         from unittest.mock import patch
@@ -133,10 +141,11 @@ class BrainIndexTests(unittest.TestCase):
                 passages.append({'text': 'second'})
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'records.jsonl'
-            path.write_text('{"id":"a","id":"b"}\\n', encoding='utf-8')
+            path.write_text('{"id":"a","id":"b"}' + chr(10), encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'Duplicate JSON'):
                 object_rows(path, limit=100, max_rows=2)
-            path.write_text('{}\\n{}\\n', encoding='utf-8')
+            path.write_text(chr(10).join(['{}', '{}', '']), encoding='utf-8')
+            self.assertEqual(object_rows(path, limit=100, max_rows=2), [{}, {}])
             with self.assertRaisesRegex(ValueError, 'row budget'):
                 object_rows(path, limit=100, max_rows=1)
             with self.assertRaisesRegex(ValueError, 'byte budget'):
