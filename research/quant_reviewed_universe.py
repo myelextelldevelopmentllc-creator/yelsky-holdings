@@ -86,7 +86,7 @@ def _classification_revision_first(records, decision, public, known, scheme):
     for row in _unique_revisions(records):
         _label(row["evidence"])
         _label(row["scheme"])
-        lineage = _label(row["classification_id"])
+        lineage = _label(row.get("classification_id"))
         _interval(row, decision)  # validate dates even on inactive records
         reason, released, reviewed = _temporal(row, public, known)
         if row["scheme"] != scheme:
