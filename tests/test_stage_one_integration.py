@@ -134,7 +134,9 @@ class StageOneIntegrationTests(unittest.TestCase):
             listing, = entities.resolve_listing_instruments(self.db, security_id, **temporal)
             instrument = listing["instrument_id"]
             issuer, = entities.resolve_instrument_issuers(self.db, instrument, **temporal)
-            actions = corporate_actions.observations_for_instrument(self.db, instrument, **temporal)
+            # Resolve the split against the listing assignment on the action date.
+            action_time = cutoffs | dict(as_of_valid="2026-01-03T00:00:00Z")
+            actions = corporate_actions.observations_for_instrument(self.db, instrument, **action_time)
             rows = accounting.normalize_as_of(self.db, entity_id=issuer["issuer_entity_id"],
                 mapping_version="v1", **cutoffs)
             converted = {}
