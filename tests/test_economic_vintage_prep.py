@@ -65,6 +65,12 @@ class EconomicVintagePreparationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             VintageBook(geo, [self.first])
 
+    def test_conflicting_geographic_classification(self):
+        with self.assertRaises(ValueError):
+            Geography([self.a, replace(self.a, source="other", kind="aggregate")])
+        Geography([replace(self.a, end=date(2000,1,1)),
+                   replace(self.a, source="other", start=date(2000,1,1), kind="territory")])
+
     def test_reject_conflicting_versions_and_release_ids(self):
         for row in (replace(self.first, value=Decimal("4")),
                     replace(self.revised, release_id="r1"),

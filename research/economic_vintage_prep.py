@@ -48,7 +48,13 @@ class Geography:
     def __init__(self, aliases):
         self.aliases = tuple(dict.fromkeys(aliases))
         groups = {}
+        economies = {}
         for a in self.aliases:
+            for b in economies.setdefault(a.economy, []):
+                if (a.kind != b.kind and (a.end is None or b.start < a.end)
+                        and (b.end is None or a.start < b.end)):
+                    raise ValueError("conflicting geographic classifications")
+            economies[a.economy].append(a)
             group = groups.setdefault((a.source, a.code), [])
             for b in group:
                 if ((a.end is None or b.start < a.end)
