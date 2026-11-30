@@ -153,6 +153,38 @@ class AnnualResearchRunTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             execute(roster, inputs, strategy)
 
+    def test_missing_result_review_cannot_predate_competing_revision(self):
+        roster, inputs, strategy = fixture()
+        bundle = inputs["1"]["bundle"]
+        existing = bundle["records"][-1]
+        competing = deepcopy(existing)
+        stamp = "2020-06-01T10:00:00+00:00"
+        competing.update(revision="competing", reviewed_at=stamp)
+        bundle["records"].append(competing)
+        inputs["1"] = pin(bundle)
+        with self.assertRaisesRegex(ValueError, "derived-run review outside"):
+            execute(roster, inputs, strategy)
+        inputs["1"] = pin(bundle, reviewed_at=stamp)
+        run = execute(roster, inputs, strategy)
+        self.assertEqual(run["provenance"]["1"]["missing"][FACTOR],
+                         "ambiguous_annual_revision")
+        self.assertIsNone(results(run)["1"]["score"])
+        self.assertEqual(replay_annual_research(run), run)
+
+    def test_review_floor_ignores_ineligible_revision_and_basis(self):
+        roster, inputs, strategy = fixture()
+        bundle = inputs["1"]["bundle"]
+        for revision, basis, stamp in (
+                ("late", bundle["basis"], LATE),
+                ("other", "incompatible", "2020-06-01T10:00:00+00:00")):
+            row = deepcopy(bundle["records"][-1])
+            row.update(revision=revision, basis=basis, reviewed_at=stamp)
+            bundle["records"].append(row)
+        inputs["1"] = pin(bundle)
+        run = execute(roster, inputs, strategy)
+        self.assertEqual(run["reviewed_scoring"]["scored_count"], 7)
+        self.assertEqual(replay_annual_research(run), run)
+
     def test_input_order_and_tamper_detection(self):
         roster, inputs, strategy = fixture()
         run = execute(roster, inputs, strategy)

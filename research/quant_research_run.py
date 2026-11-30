@@ -20,6 +20,31 @@ def _same_cutoffs(bundle, roster):
                     for key in ("as_of_public", "as_of_known")))
 
 
+def _review_floor(bundle, run):
+    """Conservative floor includes eligible records responsible for missingness.
+
+    A competing or incomplete revision can change a result without emitting
+    any factor. Match the annual engine's eligibility gates and include every
+    eligible same-basis review, not just reviews attached to emitted factors.
+    """
+    decision = _day(bundle["as_of"])
+    public, known = (_time(bundle[key]) for key in ("as_of_public", "as_of_known"))
+    reviews = [_time(bundle["reviewed_at"])]
+    reviews.extend(_time(obs["known_at"]) for obs in run["factors"].values())
+    for record in bundle["records"]:
+        if (_day(record["period_end"]) > decision
+                or _time(record["public_at"]) > public
+                or _time(record["known_at"]) > known
+                or record["basis"] != bundle["basis"]
+                or record["currency"] != bundle["currency"]
+                or record["reviewed"] is not True):
+            continue
+        stamp = _time(record["reviewed_at"])
+        if stamp <= known:
+            reviews.append(stamp)
+    return max(reviews)
+
+
 def run_annual_research(roster, annual_inputs, strategy, *, history_years):
     """Create one replayable research run using only reviewed annual factors.
 
@@ -76,8 +101,7 @@ def run_annual_research(roster, annual_inputs, strategy, *, history_years):
             raise ValueError("review must pin exact annual factor run")
         _label(receipt["evidence"])
         review_time = _time(receipt["reviewed_at"])
-        earliest = max([_time(bundle["reviewed_at"])] +
-                       [_time(obs["known_at"]) for obs in run["factors"].values()])
+        earliest = _review_floor(bundle, run)
         if not earliest <= review_time <= _time(roster["as_of_known"]):
             raise ValueError("derived-run review outside eligible knowledge interval")
         annual_inputs[issuer]["bundle"] = run["manifest"]["bundle"]

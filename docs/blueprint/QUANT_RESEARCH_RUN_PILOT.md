@@ -74,3 +74,16 @@ snapshots. Promote the previously validated combined tests on accepted main
 without merging #134. Real source rights, canonical historical coverage,
 review authenticity and data quality remain prerequisites for production and
 backtesting. Repeat the required stage-transition audit before activation.
+
+## Pre-acceptance temporal audit
+
+A competing reviewed revision can make the latest annual year ambiguous,
+producing no factor observations. Checking emitted factors alone then permits
+an approval earlier than the review that caused the missing result. The
+receipt floor now conservatively includes every eligible same-basis and
+same-currency record review, even if superseded or no value is emitted, plus
+the bundle and emitted-factor bounds. Later, incompatible or unreviewed
+records cannot move that floor. Two additional synthetic regression methods
+cover missing-result approval and ineligible revision isolation. This is a
+conservative bound, not proof that a historical caller actually reviewed the
+full manifest. Prior CI passed all nine original tests; fresh CI required.
