@@ -1,0 +1,13 @@
+# ALFRED historical archive preparation and rights audit
+
+Scope YEL-MACRO-036 and supporting CORE-009/010/012. Current base 21d8c8fb7898e62a0f40a103002ab5e8a846dce0. PRs 113,119,120,121,122 merged; inspected seven open PRs (109,111,114,115,116,117,118), no changed-path overlap. Existing research/fred.py is a current-snapshot client; no existing dedicated ALFRED archive adapter found.
+
+## Critical rights blocker
+
+Official FRED Services terms https://fred.stlouisfed.org/legal/terms/ under Additional Terms of Use for the FRED API, Prohibitions (l), prohibit using the API for storing, caching or archiving FRED content or incorporating it in a database. Third-party data restrictions also apply. A free key and public-domain underlying source do not override API-specific restrictions. No API requests, actual payloads, new secrets, cache writes or new runtime activation here. Obtain explicit applicable permission or use authorized original agency archives (BEA/BLS etc.) with separate terms. Audit existing FRED snapshot caching and downstream publication as a separate compliance remediation before further use; this PR neither authorizes nor changes existing behavior. No automatic deletion of existing files. Owner review required for operational changes.
+
+## Archive semantics
+
+https://fred.stlouisfed.org/docs/api/fred/series_observations.html output_type=1 represents real-time periods; https://fred.stlouisfed.org/docs/api/fred/realtime_period.html documents closed dates. https://alfred.stlouisfed.org/help explains dates can come from original source, intermediary or first FRED availability, with archive update lag. https://fred.stlouisfed.org/docs/api/fred/release_dates.html distinguishes release dates from actual FRED availability. Thus returned interval boundaries may reflect query clipping and are not exact publication timestamps. The synthetic GDPC1-shaped native-level parser requires a complete bounded single page, exact window and output metadata, quarterly period starts, disjoint inclusive intervals, exact Decimal, missing marker, payload digest and separate local retrieval cutoff. No forward fill across gaps. No conversion into production Vintage or claim of verified historical source publication. No transformations or frequency aggregation. Series identity is request-context evidence, not response-proven. No actual source or endpoint entitlement tested. Six fictional acceptance tests, existing full CI required.
+
+Next: original BEA GDP release archive documentary rights and dated release evidence; only proceed with separately cleared and bounded offline imports. No new feature IDs, UI, canonical systems or sovereign scoring.
