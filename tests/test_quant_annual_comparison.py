@@ -145,7 +145,7 @@ class AnnualComparisonTests(unittest.TestCase):
                                      "research_shortlists"})
         for mutate in (
             lambda r: r["manifest"]["left"]["annual_runs"]["1"]["factors"][FACTOR].update(value="99"),
-            lambda r: r["manifest"]["right"]["provenance"]["1"].update(missing={}),
+            lambda r: r["manifest"]["right"]["provenance"]["1"].update(missing={FACTOR: "forged"}),
             lambda r: r["research_shortlists"].update(long=["1"]),
             lambda r: r.update(comparison_run_id="forged"),
         ):
