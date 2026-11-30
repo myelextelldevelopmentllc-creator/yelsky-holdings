@@ -20,7 +20,7 @@ assert.equal((await handle(new Request('https://research.example.org/api/session
 assert.equal((await handle(req('session'),{})).status,503);
 assert.equal((await handle(req('records/yelsky.note.test'),env)).status,503);
 const aiOnlyEnv={...env,OPENAI_API_KEY:'test-key'};
-assert.equal((await handle(req('ai/market',{method:'POST',body:'{}'}),aiOnlyEnv)).status,400);
+assert.equal((await handle(req('ai/market',{method:'POST',body:'{}'}),aiOnlyEnv)).status,503);
 assert.equal((await handle(req('ai/market',{method:'POST',body:'{}',headers:{Origin:'https://outside.example'}}),aiOnlyEnv)).status,403);
 const folder=mkdtempSync(join(tmpdir(),'yelsky-private-')),file=join(folder,'test.sqlite');
 const py=`import sys,json,sqlite3
@@ -52,6 +52,11 @@ assert.equal((await handle(req(key,{method:'PUT',body:JSON.stringify({revision:0
 assert.equal((await handle(req(key,{method:'PUT',headers:{Origin:'https://evil.example'},body:'{}'}),env)).status,403);
 assert.equal((await handle(req(key,{method:'PUT',body:JSON.stringify({revision:1,value:'x'.repeat(70000)})}),env)).status,413);
 assert.equal((await (await handle(req(key,{},await token({sub:'different-owner'})),env)).json()).value,null);
+const other=await token({sub:'different-owner'});
+assert.equal((await (await handle(req('records',{},other),env)).json()).records.length,0);
+assert.equal((await handle(req(key,{method:'PUT',body:JSON.stringify({revision:1,value:'cross-owner overwrite'})},other),env)).status,409);
+await handle(req(key,{method:'DELETE',body:'{}'},other),env);
+assert.equal((await (await handle(req(key),env)).json()).value,'private note');
 const list=await (await handle(req('records'),env)).json();assert.equal(list.records.length,1);
 for(let revision=1;revision<23;revision++)assert.equal((await handle(req(key,{method:'PUT',body:JSON.stringify({revision,value:'version '+revision})}),env)).status,200);
 const count=sql([{sql:'SELECT COUNT(*) AS n FROM research_versions',args:[]}])[0].results[0].n;assert.equal(count,20);
