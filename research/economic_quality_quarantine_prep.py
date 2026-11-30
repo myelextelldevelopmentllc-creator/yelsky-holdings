@@ -1,5 +1,6 @@
 """Offline discrepancy review disposition using existing synthetic comparison engine."""
 from dataclasses import dataclass
+from datetime import datetime
 from .economic_discrepancy_prep import compare, Discrepancy
 from .economic_vintage_prep import _utc
 
@@ -9,8 +10,8 @@ class ReviewDisposition:
     status: str
     reason: str
     comparison: Discrepancy
-    as_of_public: object
-    as_of_known: object
+    as_of_public: datetime
+    as_of_known: datetime
 
     @property
     def production_eligible(self):

@@ -99,8 +99,8 @@ def select_schedule(events,event,*,as_of_public,as_of_known):
         if latest.scheduled_at is not None:
             if _utc(latest.scheduled_at)<=min(p,k):
                 status="scheduled_time_elapsed_unverified"
-        elif latest.scheduled_day<min(p,k).date():
-            status="scheduled_day_elapsed_unverified"
+        else:
+            status="scheduled_date_only_unverified"
     return CalendarResult(status,ordered,latest)
 
 
@@ -129,16 +129,16 @@ def utc(y,m,d,h=0,minute=0):
     return datetime(y,m,d,h,minute,tzinfo=timezone.utc)
 
 
-# Date-only announcements are eligible after their entire UTC calendar day,
+# Date-only US announcements are eligible after their entire Eastern calendar day,
 # conservative next-day boundary. The original scheduled day is only a
 # retrospective fact in the Jan 7 notice; not an invented earlier notice.
 BEA_NOTICES=(
     ReviewedBeaNotice(ADVANCE,"scheduled",date(2026,1,7),date(2026,1,29),
-                      date(2026,2,20),utc(2026,2,20,13,30),NOTICE,utc(2026,1,8)),
+                      date(2026,2,20),utc(2026,2,20,13,30),NOTICE,utc(2026,1,8,5)),
     ReviewedBeaNotice(SECOND,"rescheduled_pending",date(2026,1,7),date(2026,2,26),
                       None,None,NOTICE,utc(2026,1,8)),
     ReviewedBeaNotice(SECOND,"scheduled",date(2026,1,15),date(2026,2,26),
-                      date(2026,3,13),utc(2026,3,13,12,30),SECOND_NOTICE,utc(2026,1,16)),
+                      date(2026,3,13),utc(2026,3,13,12,30),SECOND_NOTICE,utc(2026,1,16,5)),
     ReviewedBeaNotice(ADVANCE,"published",date(2026,2,20),None,
                       date(2026,2,20),utc(2026,2,20,13,30),ACTUAL,utc(2026,2,20,13,30)),
 )
