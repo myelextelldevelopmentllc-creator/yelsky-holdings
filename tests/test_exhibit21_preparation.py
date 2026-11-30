@@ -26,6 +26,9 @@ class ExhibitTests(unittest.TestCase):
         self.assertEqual(c["review_status"],"pending")
         self.assertEqual(result["pending"][0]["status"],"pending_identity")
         self.assertIsNone(result["complete_group"])
+        self.assertEqual(result["provenance_mode"],"manual_structured_unverified_bytes")
+        self.assertIsNone(result["document_sha256"])
+        self.assertEqual(c["provenance_mode"],"manual_structured_unverified_bytes")
         self.assertEqual(result,prepare(**dict(self.args,rows=list(reversed(rows)))))
 
     def test_conflict_and_permission(self):

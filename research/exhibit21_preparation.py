@@ -10,6 +10,7 @@ import json
 import re
 from urllib.parse import urlsplit
 from .relationship_evidence import instant, required
+from .exhibit21_html import row_fingerprint
 
 
 def prepare(*,issuer_node,issuer_cik,url,public_at,as_of_date,rights_reference,
@@ -27,14 +28,37 @@ def prepare(*,issuer_node,issuer_cik,url,public_at,as_of_date,rights_reference,
     day=date.fromisoformat(as_of_date)
     if day.isoformat()!=as_of_date or day>public.date():
         raise ValueError("invalid_observation_date")
-    if not isinstance(permission,dict) or set(permission)!={"url","rights_reference","local_analysis_permitted","derived_metadata_permitted","exhibit_scope_reviewed"} or permission["url"]!=url or permission["rights_reference"]!=rights_reference or any(permission[k] is not True for k in ("local_analysis_permitted","derived_metadata_permitted","exhibit_scope_reviewed")):
+    base_fields={"url","rights_reference","local_analysis_permitted","derived_metadata_permitted","exhibit_scope_reviewed"}
+    exact_fields=base_fields|{"document_sha256","table_index"}
+    if (not isinstance(permission,dict) or set(permission) not in (base_fields,exact_fields)
+            or permission["url"]!=url or permission["rights_reference"]!=rights_reference
+            or any(permission[k] is not True for k in ("local_analysis_permitted","derived_metadata_permitted","exhibit_scope_reviewed"))):
         raise ValueError("explicit_exhibit_permission_required")
+    exact=set(permission)==exact_fields
+    if exact and (not isinstance(permission["document_sha256"],str)
+            or not re.fullmatch(r"[0-9a-f]{64}",permission["document_sha256"])
+            or type(permission["table_index"]) is not int or not 1<=permission["table_index"]<=100):
+        raise ValueError("invalid_exact_exhibit_permission")
     if not isinstance(rows,list) or len(rows)>1000:
         raise ValueError("invalid_exhibit_rows")
     candidates=[]; pending=[]; by_node={}; locators=set()
     for row in rows:
-        if not isinstance(row,dict) or set(row)!={"locator","node_id","identity_review_reference","jurisdiction"}:
-            raise ValueError("invalid_exhibit_row")
+        fields={"locator","node_id","identity_review_reference","jurisdiction"}
+        if not isinstance(row,dict) or set(row)!=(fields|{"exact_binding","binding_sha256"} if exact else fields):
+            raise ValueError("invalid_exhibit_row_provenance")
+        if exact:
+            binding=row["exact_binding"]
+            if (not isinstance(binding,dict) or set(binding)!=fields|{"legal_name","source_url","rights_reference","document_sha256","table_index"}
+                    or any(binding[k]!=row[k] for k in fields)
+                    or binding["source_url"]!=url or binding["rights_reference"]!=rights_reference
+                    or binding["document_sha256"]!=permission["document_sha256"]
+                    or binding["table_index"]!=permission["table_index"]
+                    or type(binding["table_index"]) is not int
+                    or row["binding_sha256"]!=row_fingerprint(binding)):
+                raise ValueError("exact_row_provenance_mismatch")
+            required(binding["legal_name"])
+            if not re.fullmatch(r"table "+str(permission["table_index"])+r", row [0-9]+",row["locator"]):
+                raise ValueError("exact_row_locator_mismatch")
         required(row["locator"])
         if len(row["locator"])>300 or row["locator"] in locators:
             raise ValueError("duplicate_or_invalid_locator")
@@ -46,7 +70,8 @@ def prepare(*,issuer_node,issuer_cik,url,public_at,as_of_date,rights_reference,
         if row["node_id"] is None:
             if row["identity_review_reference"] is not None:
                 raise ValueError("unresolved_identity_not_reviewed")
-            pending.append(dict(locator=row["locator"],status="pending_identity"))
+            pending.append(dict(locator=row["locator"],status="pending_identity",
+                                **({"binding_sha256":row["binding_sha256"]} if exact else {})))
             continue
         required(row["node_id"],row["identity_review_reference"])
         if row["node_id"]==issuer_node:
@@ -57,15 +82,24 @@ def prepare(*,issuer_node,issuer_cik,url,public_at,as_of_date,rights_reference,
     for node,group in sorted(by_node.items()):
         jurisdictions={r["jurisdiction"] for r in group}
         if len(jurisdictions)>1:
-            pending.extend(dict(locator=r["locator"],status="conflicting_identity_metadata") for r in group)
+            pending.extend(dict(locator=r["locator"],status="conflicting_identity_metadata",
+                                **({"binding_sha256":r["binding_sha256"]} if exact else {})) for r in group)
             continue
         record=dict(source_node=issuer_node,target_node=node,scope="subsidiary_listing",
             source_url=url,public_at=public.isoformat(),as_of_date=as_of_date,
             rights_reference=rights_reference,locators=sorted(r["locator"] for r in group),
             identity_review_references=sorted({r["identity_review_reference"] for r in group}),
             jurisdiction=group[0]["jurisdiction"],directness=None,percent=None,
-            effective_from=None,effective_until=None,review_status="pending")
+            effective_from=None,effective_until=None,review_status="pending",
+            provenance_mode="exact_document" if exact else "manual_structured_unverified_bytes")
+        if exact:
+            record.update(document_sha256=permission["document_sha256"],table_index=permission["table_index"],
+                          row_bindings=sorted((dict(binding=r["exact_binding"],binding_sha256=r["binding_sha256"])
+                                               for r in group),key=lambda b:b["binding"]["locator"]))
         record["candidate_id"]=sha256(json.dumps(record,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
         candidates.append(record)
     return dict(candidates=candidates,pending=sorted(pending,key=lambda r:r["locator"]),
-                observed_candidate_count=len(candidates),complete_group=None,missing_subsidiaries=None)
+                observed_candidate_count=len(candidates),complete_group=None,missing_subsidiaries=None,
+                provenance_mode="exact_document" if exact else "manual_structured_unverified_bytes",
+                document_sha256=permission["document_sha256"] if exact else None,
+                table_index=permission["table_index"] if exact else None)

@@ -4,6 +4,7 @@ Only an explicitly reviewed table with exact supported headings is accepted.
 Output is an ephemeral name/jurisdiction review queue, not resolved identities.
 """
 from hashlib import sha256
+import json
 from html.parser import HTMLParser
 from .relationship_evidence import required
 
@@ -14,6 +15,22 @@ JUR_HEADERS={"jurisdiction of incorporation","jurisdiction of organization","jur
              "state or country of incorporation","jurisdiction of formation"}
 FORBIDDEN={"script","style","iframe","object","embed","template","svg","math","form","input","textarea"}
 INLINE={"a","span","div","p","b","strong","i","em","u","font","br","small","sup","sub"}
+VOID={"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}
+
+
+def _ambiguous(tag, attrs):
+    attributes = dict(attrs)
+    style = (attributes.get("style") or "").lower()
+    return (len(attributes) != len(attrs) or tag in FORBIDDEN or
+            "hidden" in attributes or "aria-hidden" in attributes or
+            "inert" in attributes or "content-visibility" in style or
+            any(k in style for k in ("display","visibility","opacity","/*","\\")))
+
+
+def row_fingerprint(binding):
+    """Content identity, not an authenticated receipt."""
+    return sha256(json.dumps(binding,sort_keys=True,separators=(",",":"),
+                            ensure_ascii=True).encode()).hexdigest()
 
 
 def _norm(text):
@@ -32,8 +49,19 @@ class _Table(HTMLParser):
         self.cell=None
         self.cell_tag=None
         self.rows=[]
+        self.stack=[]
 
     def handle_starttag(self,tag,attrs):
+        if self.closed:
+            return
+        if tag=="table" and self.count+1==self.index:
+            if any(t=="table" or _ambiguous(t,a) for t,a in self.stack):
+                raise ValueError("ambiguous_table_ancestor")
+        if self.active or (tag=="table" and self.count+1==self.index):
+            if _ambiguous(tag,attrs):
+                raise ValueError("unsupported_table_markup")
+        if tag not in VOID:
+            self.stack.append((tag,attrs))
         if tag=="table":
             if self.active:
                 raise ValueError("nested_table")
@@ -66,7 +94,17 @@ class _Table(HTMLParser):
         elif tag not in ("table","thead","tbody","tfoot","colgroup","col"):
             raise ValueError("unsupported_table_markup")
 
+    def handle_startendtag(self,tag,attrs):
+        self.handle_starttag(tag,attrs)
+        if tag not in VOID:
+            self.handle_endtag(tag)
+
     def handle_endtag(self,tag):
+        if self.closed:
+            return
+        if tag in VOID or not self.stack or self.stack[-1][0]!=tag:
+            raise ValueError("invalid_table_structure")
+        self.stack.pop()
         if not self.active:
             return
         if tag in ("td","th"):
@@ -160,7 +198,13 @@ def bind_rows(parsed,bindings):
                     row["legal_name"],row["jurisdiction"],parsed["document_sha256"]):
                 raise ValueError("identity_binding_mismatch")
             required(b["node_id"],b["identity_review_reference"])
-        result.append(dict(locator=row["locator"],jurisdiction=row["jurisdiction"],
-                           node_id=b["node_id"] if b else None,
-                           identity_review_reference=b["identity_review_reference"] if b else None))
+        binding=dict(locator=row["locator"],jurisdiction=row["jurisdiction"],
+                     legal_name=row["legal_name"],node_id=b["node_id"] if b else None,
+                     identity_review_reference=b["identity_review_reference"] if b else None,
+                     source_url=parsed["source_url"],rights_reference=parsed["rights_reference"],
+                     document_sha256=parsed["document_sha256"],table_index=parsed["table_index"])
+        result.append(dict(locator=binding["locator"],jurisdiction=binding["jurisdiction"],
+                           node_id=binding["node_id"],
+                           identity_review_reference=binding["identity_review_reference"],
+                           exact_binding=binding,binding_sha256=row_fingerprint(binding)))
     return result

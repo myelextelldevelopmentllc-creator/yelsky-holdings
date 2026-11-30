@@ -27,9 +27,12 @@ class ExhibitHTMLTests(unittest.TestCase):
         prepared=prepare(issuer_node="a",issuer_cik="0000000001",url=self.url,
             public_at="2025-02-01T00:00:00Z",as_of_date="2024-12-31",rights_reference="synthetic",
             permission=dict(url=self.url,rights_reference="synthetic",local_analysis_permitted=True,
-                derived_metadata_permitted=True,exhibit_scope_reviewed=True),rows=rows)
+                derived_metadata_permitted=True,exhibit_scope_reviewed=True,
+                document_sha256=out["document_sha256"],table_index=1),rows=rows)
         self.assertEqual(prepared["candidates"][0]["scope"],"subsidiary_listing")
         self.assertIsNone(prepared["candidates"][0]["percent"])
+        self.assertEqual(prepared["candidates"][0]["document_sha256"],out["document_sha256"])
+        self.assertEqual(prepared["candidates"][0]["row_bindings"][0]["binding"]["legal_name"],row["legal_name"])
         with self.assertRaisesRegex(ValueError,"identity_binding_mismatch"):
             bind_rows(out,{row["locator"]:dict(binding,legal_name="Different")})
     def test_reject_modified_permission_and_complex_markup(self):
@@ -43,3 +46,49 @@ class ExhibitHTMLTests(unittest.TestCase):
             with self.subTest(html=html):
                 with self.assertRaises(ValueError):
                     self.parse(html)
+
+    def test_ancestor_and_structure_negative_controls(self):
+        for html in (b"<div hidden>"+self.html+b"</div>",
+                     b"<div style='display:none'>"+self.html+b"</div>",
+                     b"<template>"+self.html+b"</template>",
+                     self.html.replace(b"<td>Alpha",b"<td style='display:none' style='color:red'>Alpha"),
+                     self.html.replace(b"<td>Alpha",b"<td><b>Alpha").replace(b"LLC</td>",b"LLC</i></td>")):
+            with self.subTest(html=html):
+                with self.assertRaises(ValueError):
+                    self.parse(html)
+        self.assertEqual(len(self.parse(b"<html><body><div>"+self.html+b"</div></body></html>")["rows"]),1)
+
+    def test_exact_permission_and_candidate_lineage(self):
+        from copy import deepcopy
+        def bound(html):
+            out=self.parse(html)
+            row=out["rows"][0]
+            binding=dict(legal_name=row["legal_name"],jurisdiction=row["jurisdiction"],node_id="b",
+                         identity_review_reference="identity",document_sha256=out["document_sha256"])
+            permission=dict(url=self.url,rights_reference="synthetic",local_analysis_permitted=True,
+                            derived_metadata_permitted=True,exhibit_scope_reviewed=True,
+                            document_sha256=out["document_sha256"],table_index=1)
+            return bind_rows(out,{row["locator"]:binding}),permission
+        rows,permission=bound(self.html)
+        newer,new_permission=bound(self.html+b"<!-- changed source bytes -->")
+        def run(rows,permission,url=None):
+            return prepare(issuer_node="a",issuer_cik="0000000001",url=url or self.url,
+                public_at="2025-02-01T00:00:00Z",as_of_date="2024-12-31",
+                rights_reference="synthetic",permission=permission,rows=rows)
+        first=run(rows,permission)["candidates"][0]
+        second=run(newer,new_permission)["candidates"][0]
+        self.assertNotEqual(first["candidate_id"],second["candidate_id"])
+        with self.assertRaisesRegex(ValueError,"exact_row_provenance_mismatch"):
+            run(rows,new_permission)
+        other_url=self.url.replace("ex21.htm","other.htm")
+        with self.assertRaisesRegex(ValueError,"exact_row_provenance_mismatch"):
+            run(rows,dict(permission,url=other_url),other_url)
+        with self.assertRaisesRegex(ValueError,"exact_row_provenance_mismatch"):
+            run(rows+newer,permission)
+        changed=deepcopy(rows)
+        changed[0]["node_id"]="c"
+        with self.assertRaisesRegex(ValueError,"exact_row_provenance_mismatch"):
+            run(changed,permission)
+        weaker={k:v for k,v in permission.items() if k not in ("document_sha256","table_index")}
+        with self.assertRaisesRegex(ValueError,"invalid_exhibit_row_provenance"):
+            run(rows,weaker)

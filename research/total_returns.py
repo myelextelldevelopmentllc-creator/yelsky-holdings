@@ -1,0 +1,190 @@
+"""Reviewed ledger-native gross total return, reinvesting at ex-date closes.
+
+A retrospective index convention, not an executable strategy or cash settlement.
+All required closes are explicitly pinned to immutable eligible observation IDs.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import date, datetime
+from fractions import Fraction
+import hashlib
+import json
+import sqlite3
+
+from . import price_reconstruction as reconstruction
+from . import price_vintages as vintages
+
+METHOD = "listing-gross-ex-date-close-reinvestment-v1"
+
+
+@contextmanager
+def _atomic(db, name):
+    db.execute("SAVEPOINT " + name)
+    try:
+        yield
+    except BaseException:
+        db.execute("ROLLBACK TO " + name)
+        db.execute("RELEASE " + name)
+        raise
+    else:
+        db.execute("RELEASE " + name)
+
+
+def migrate(db: sqlite3.Connection) -> int:
+    """Add a child run table; migrate both parent pilots first."""
+    with _atomic(db, "total_return_migrate"):
+        db.execute("SELECT run_id FROM price_reconstruction_runs LIMIT 0")
+        db.execute("SELECT observation_id FROM raw_close_observations LIMIT 0")
+        db.execute("""CREATE TABLE IF NOT EXISTS total_return_runs (
+            run_id TEXT PRIMARY KEY,
+            reconstruction_run_id TEXT NOT NULL REFERENCES price_reconstruction_runs(run_id),
+            security_id INTEGER NOT NULL REFERENCES securities(security_id),
+            method TEXT NOT NULL, payload_json TEXT NOT NULL)""")
+        return db.execute("SELECT COUNT(*) FROM total_return_runs").fetchone()[0]
+
+
+def rollback(db: sqlite3.Connection) -> None:
+    with _atomic(db, "total_return_rollback"):
+        db.execute("DROP TABLE IF EXISTS total_return_runs")
+
+
+def _day(value):
+    try:
+        if date.fromisoformat(value).isoformat() != value:
+            raise ValueError()
+        return value
+    except (TypeError, ValueError) as exc:
+        raise ValueError("price_date_invalid") from exc
+
+
+def _time(value):
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.utcoffset() is None:
+        raise ValueError("timezone_required")
+    return parsed
+
+
+def _ratio(value):
+    return {"numerator": str(value.numerator), "denominator": str(value.denominator)}
+
+
+def _hash(payload):
+    data = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(data.encode()).hexdigest(), data
+
+
+def reconstruct_total_return(db: sqlite3.Connection, *, security_id: int,
+                             price_source: str, series_key: str, currency: str,
+                             start_date: str, end_date: str, price_pins: dict[str, str],
+                             action_observation_ids: list[str], coverage: dict,
+                             as_of_public: str, as_of_known: str) -> dict:
+    """Reinvest gross cash entitlements at the exact ex-date closing price.
+
+    The existing price-reconstruction pilot validates interval, action source,
+    coverage, unsupported events, currency and ambiguous revisions. A reviewed
+    action set is explicitly pinned here and must match that eligible set.
+    All writes, including the parent reconstruction, succeed or roll back together.
+    """
+    start_date, end_date = _day(start_date), _day(end_date)
+    if start_date >= end_date:
+        raise ValueError("interval_invalid")
+    if not isinstance(price_pins, dict) or any(
+            not isinstance(key, str) or not isinstance(value, str) or not value
+            for key, value in price_pins.items()):
+        raise ValueError("price_pins_invalid")
+    if not isinstance(action_observation_ids, list) or any(
+            not isinstance(value, str) or not value for value in action_observation_ids):
+        raise ValueError("action_pins_invalid")
+    if len(set(action_observation_ids)) != len(action_observation_ids):
+        raise ValueError("duplicate_action_pin")
+    if start_date not in price_pins or end_date not in price_pins:
+        raise ValueError("endpoint_price_pin_required")
+    cutoffs = dict(as_of_public=as_of_public, as_of_known=as_of_known)
+    rows = {}
+
+    def resolve(day):
+        if day not in price_pins:
+            raise ValueError("ex_date_price_pin_required")
+        result = vintages.resolve_close(db, security_id=security_id, source=price_source,
+            series_key=series_key, currency=currency, price_date=day,
+            observation_id=price_pins[day], **cutoffs)
+        if result["status"] != "resolved":
+            raise ValueError("pinned_close_unavailable")
+        rows[day] = result["observation"]
+        return rows[day]
+
+    with _atomic(db, "total_return_reconstruct"):
+        start, end = resolve(start_date), resolve(end_date)
+        parent = reconstruction.reconstruct(db, security_id=security_id,
+            start_price=vintages.reconstruction_price(start),
+            end_price=vintages.reconstruction_price(end), coverage=coverage, **cutoffs)
+        events = parent["actions"]
+        if {row["observation_id"] for row in events} != set(action_observation_ids):
+            raise ValueError("reviewed_action_set_mismatch")
+        # A reviewed coverage claim may not predate the observations it attests.
+        reviewed = _time(coverage["reviewed_at"])
+        if any(_time(row["reviewed_at"]) > reviewed for row in events):
+            raise ValueError("coverage_review_precedes_action_review")
+        dividend_dates = {row["ex_date"] for row in events if row["action_type"] == "cash_dividend"}
+        needed = {start_date, end_date} | dividend_dates
+        if needed - price_pins.keys():
+            raise ValueError("ex_date_price_pin_required")
+        if price_pins.keys() - needed:
+            raise ValueError("unexpected_price_pin")
+        for day in sorted(dividend_dates):
+            if day not in rows:
+                resolve(day)
+        ordered = [rows[day] for day in sorted(rows)]
+        if any(_time(a["close_at"]) >= _time(b["close_at"]) for a,b in zip(ordered,ordered[1:])):
+            raise ValueError("close_order_invalid")
+
+        shares = Fraction(1)
+        steps = []
+        for row in events:
+            before = shares
+            step = {"action_observation_id": row["observation_id"],
+                    "action_type": row["action_type"], "shares_before": _ratio(before)}
+            if row["action_type"] == "split":
+                split = Fraction(row["ratio_numerator"]) / Fraction(row["ratio_denominator"])
+                shares *= split
+                step.update(date=row["effective_date"], split_ratio=_ratio(split))
+            else:
+                day = row["ex_date"]
+                close = rows[day]
+                entitlement = shares * Fraction(row["cash_amount"])
+                purchased = entitlement / Fraction(close["raw_close"])
+                shares += purchased
+                step.update(date=day, reinvestment_price_observation_id=close["observation_id"],
+                            gross_entitlement=_ratio(entitlement), shares_added=_ratio(purchased))
+            step["shares_after"] = _ratio(shares)
+            steps.append(step)
+        initial = Fraction(start["raw_close"])
+        ending = shares * Fraction(end["raw_close"])
+        payload = dict(method=METHOD, security_id=security_id, currency=currency,
+            price_source=price_source, series_key=series_key,
+            as_of_public=parent["as_of_public"], as_of_known=parent["as_of_known"],
+            reconstruction_run_id=parent["run_id"], coverage=coverage,
+            price_observations=ordered, action_observations=events, steps=steps,
+            ending_shares_per_initial_share=_ratio(shares), ending_value_per_initial_share=_ratio(ending),
+            split_adjusted_price_return=parent["split_adjusted_price_return"],
+            cash_inclusive_holding_period_return=parent["cash_inclusive_holding_period_return"],
+            gross_reinvested_total_return=_ratio(ending / initial - 1),
+            reinvestment_convention="ex_date_unadjusted_close", dividend_reinvestment=True,
+            executable_cash_flow=False)
+        run_id, serialized = _hash(payload)
+        db.execute("INSERT INTO total_return_runs VALUES (?,?,?,?,?) ON CONFLICT(run_id) DO NOTHING",
+                   (run_id,parent["run_id"],security_id,METHOD,serialized))
+        saved = db.execute("SELECT payload_json FROM total_return_runs WHERE run_id=?", (run_id,)).fetchone()
+        if saved is None or saved[0] != serialized:
+            raise ValueError("total_return_run_conflict")
+        return {"run_id":run_id, **payload}
+
+
+def get_run(db: sqlite3.Connection, run_id: str) -> dict | None:
+    row = db.execute("SELECT payload_json FROM total_return_runs WHERE run_id=?", (run_id,)).fetchone()
+    if row is None:
+        return None
+    if hashlib.sha256(row[0].encode()).hexdigest() != run_id:
+        raise ValueError("total_return_run_integrity_failure")
+    return {"run_id":run_id, **json.loads(row[0])}

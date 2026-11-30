@@ -1,0 +1,153 @@
+"""Synthetic exact total-return acceptance; no provider requests."""
+import sqlite3
+import unittest
+from research.database import SCHEMA
+from research import corporate_actions, price_vintages, price_reconstruction, total_returns
+
+
+class TotalReturnTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.addCleanup(self.db.close)
+        self.db.executescript(SCHEMA)
+        self.db.execute("INSERT INTO listing_snapshots VALUES ('one','2026-01-01T00:00:00Z','n','o','sec','','')")
+        self.db.execute("INSERT INTO securities(ticker,exchange,cik,security_type,classification,last_seen_snapshot_id) "
+                        "VALUES ('AAA','NASDAQ',NULL,'equity','review','one')")
+        self.security = self.db.execute("SELECT security_id FROM securities").fetchone()[0]
+        self.db.execute("INSERT INTO prices VALUES (?,?,?,?,?,?,?)",
+                        (self.security,"2026-01-02","legacy",100,None,"unadjusted","2026-01-03T00:00:00Z"))
+        self.db.commit()
+        for module in (corporate_actions,price_vintages,price_reconstruction,total_returns):
+            module.migrate(self.db)
+        self.pins = {day:self.close(day,amount) for day,amount in
+                     (("2026-01-02","100"),("2026-01-09","60"))}
+        self.coverage = dict(security_id=self.security,start_date="2026-01-02",end_date="2026-01-09",
+            action_source="fixture-actions",complete=True,same_instrument=True,reviewer="fixture",
+            rationale="Reviewed synthetic coverage",evidence_url="https://example.test/coverage",
+            public_available_at="2026-01-10T00:00:00Z",first_known_at="2026-01-10T00:00:00Z",
+            observed_at="2026-01-10T00:00:00Z",reviewed_at="2026-01-10T00:00:00Z")
+
+    def close(self,day,amount,**changes):
+        args = dict(security_id=self.security,source="fixture-prices",series_key="regular-close",
+            record_id="close:"+day,revision_key="r1",price_date=day,currency="USD",
+            close_at=day+"T16:00:00-05:00",raw_close=amount,policy="unadjusted",
+            public_available_at=day+"T21:01:00Z",first_known_at=day+"T21:02:00Z",
+            observed_at=day+"T21:02:00Z",evidence_url="https://example.test/price")
+        return price_vintages.record_close(self.db,**(args | changes))
+
+    def action(self,**changes):
+        args = dict(security_id=self.security,action_type="split",effective_date="2026-01-05",
+            ratio_numerator="2",ratio_denominator="1",public_available_at="2026-01-04T00:00:00Z",
+            first_known_at="2026-01-04T00:00:00Z",observed_at="2026-01-04T00:00:00Z",
+            reviewed_at="2026-01-04T00:00:00Z",source="fixture-actions",source_record_id="split",
+            evidence_url="https://example.test/action",reviewer="fixture",review_note="Reviewed")
+        return corporate_actions.record_observation(self.db,**(args | changes))
+
+    def dividend(self,day,amount,**changes):
+        return self.action(**(dict(action_type="cash_dividend",effective_date=None,ex_date=day,
+            ratio_numerator=None,ratio_denominator=None,cash_amount=amount,currency="USD",
+            source_record_id="dividend:"+day) | changes))
+
+    def calculate(self,actions=(),**changes):
+        args = dict(security_id=self.security,price_source="fixture-prices",series_key="regular-close",
+            currency="USD",start_date="2026-01-02",end_date="2026-01-09",price_pins=self.pins,
+            action_observation_ids=list(actions),coverage=self.coverage,
+            as_of_public="2026-01-11T00:00:00Z",as_of_known="2026-01-11T00:00:00Z")
+        return total_returns.reconstruct_total_return(self.db,**(args | changes))
+
+    def counts(self):
+        return tuple(self.db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0]
+                     for table in ("price_reconstruction_runs","total_return_runs"))
+
+    def test_split_and_reinvestment_exact(self):
+        split=self.action()
+        dividend=self.dividend("2026-01-07","2")
+        self.pins["2026-01-07"]=self.close("2026-01-07","50")
+        run=self.calculate([split,dividend])
+        self.assertEqual(run["split_adjusted_price_return"],{"numerator":"1","denominator":"5"})
+        self.assertEqual(run["cash_inclusive_holding_period_return"],{"numerator":"6","denominator":"25"})
+        self.assertEqual(run["gross_reinvested_total_return"],{"numerator":"31","denominator":"125"})
+        self.assertEqual(run["ending_shares_per_initial_share"],{"numerator":"52","denominator":"25"})
+        self.assertEqual(run["steps"][1]["reinvestment_price_observation_id"],self.pins["2026-01-07"])
+        self.assertEqual(run,total_returns.get_run(self.db,run["run_id"]))
+        self.assertEqual(run,self.calculate([dividend,split]))
+        self.assertEqual(self.counts(),(1,1))
+        self.assertEqual(tuple(self.db.execute("SELECT raw_close,adjusted_close FROM prices").fetchone()),(100,None))
+
+    def test_compounding_and_end_date_dividend(self):
+        split=self.action()
+        first=self.dividend("2026-01-07","2")
+        second=self.dividend("2026-01-09","3")
+        self.pins["2026-01-07"]=self.close("2026-01-07","50")
+        run=self.calculate([split,first,second])
+        self.assertEqual(run["ending_shares_per_initial_share"],{"numerator":"273","denominator":"125"})
+        self.assertEqual(run["gross_reinvested_total_return"],{"numerator":"194","denominator":"625"})
+        self.assertEqual(run["steps"][-1]["reinvestment_price_observation_id"],self.pins["2026-01-09"])
+
+    def test_missing_dividend_close_is_atomic(self):
+        dividend=self.dividend("2026-01-07","2")
+        with self.assertRaisesRegex(ValueError,"ex_date_price_pin_required"):
+            self.calculate([dividend])
+        self.assertEqual(self.counts(),(0,0))
+
+    def test_wrong_series_and_late_price_pins(self):
+        dividend=self.dividend("2026-01-07","2")
+        self.pins["2026-01-07"]=self.close("2026-01-07","50",series_key="other")
+        with self.assertRaisesRegex(ValueError,"pinned_close_unavailable"):
+            self.calculate([dividend])
+        self.pins["2026-01-07"]=self.close("2026-01-07","50",
+            public_available_at="2026-01-12T00:00:00Z",first_known_at="2026-01-12T00:00:00Z",
+            observed_at="2026-01-12T00:00:00Z")
+        with self.assertRaisesRegex(ValueError,"pinned_close_unavailable"):
+            self.calculate([dividend])
+        self.assertEqual(self.counts(),(0,0))
+
+    def test_action_set_and_coverage_fail_closed(self):
+        split=self.action()
+        with self.assertRaisesRegex(ValueError,"reviewed_action_set_mismatch"):
+            self.calculate()
+        with self.assertRaisesRegex(ValueError,"duplicate_action_pin"):
+            self.calculate([split,split])
+        with self.assertRaisesRegex(ValueError,"reviewed_coverage_required"):
+            self.calculate([split],coverage=self.coverage | {"complete":False})
+        self.assertEqual(self.counts(),(0,0))
+
+    def test_revision_pins_preserve_historical_runs(self):
+        old=self.calculate()
+        new=self.close("2026-01-09","65",revision_key="r2",
+            public_available_at="2026-01-12T00:00:00Z",first_known_at="2026-01-12T00:00:00Z",
+            observed_at="2026-01-12T00:00:00Z")
+        newpins=self.pins | {"2026-01-09":new}
+        with self.assertRaisesRegex(ValueError,"pinned_close_unavailable"):
+            self.calculate(price_pins=newpins)
+        later=self.calculate(price_pins=newpins,as_of_public="2026-01-13T00:00:00Z",
+            as_of_known="2026-01-13T00:00:00Z")
+        self.assertNotEqual(old["run_id"],later["run_id"])
+        self.assertEqual(old,total_returns.get_run(self.db,old["run_id"]))
+        self.assertEqual(old,self.calculate())
+
+    def test_coverage_must_follow_action_review(self):
+        split=self.action(reviewed_at="2026-01-10T12:00:00Z")
+        with self.assertRaisesRegex(ValueError,"coverage_review_precedes_action_review"):
+            self.calculate([split])
+        self.assertEqual(self.counts(),(0,0))
+
+    def test_scoped_rollback_and_reapply(self):
+        self.calculate()
+        self.db.commit()
+        self.db.execute("CREATE TABLE caller_owned(value TEXT)")
+        self.db.execute("INSERT INTO caller_owned VALUES ('keep')")
+        self.assertEqual(total_returns.migrate(self.db),1)
+        total_returns.rollback(self.db)
+        total_returns.rollback(self.db)
+        self.assertEqual(self.db.execute("SELECT value FROM caller_owned").fetchone()[0],"keep")
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM price_reconstruction_runs").fetchone()[0],1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM raw_close_observations").fetchone()[0],2)
+        self.assertEqual(total_returns.migrate(self.db),0)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
+
+
+if __name__ == "__main__":
+    unittest.main()
