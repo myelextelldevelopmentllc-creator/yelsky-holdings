@@ -9,7 +9,7 @@ See [Master Blueprint](../MASTER_BLUEPRINT.md) and [audit](../REPOSITORY_AUDIT.m
 | YEL-CORE-003 | Exchange and listing registry | Partial / snapshot history and reviewed lifecycle event pilot; global coverage remains incomplete |
 | YEL-CORE-004 | Historical and delisted securities | Partial / explicit event-history pilot; broad delisted universe remains unverified |
 | YEL-CORE-005 | Identifier mapping CIK LEI ISIN FIGI | Partial / reviewed identity assignments; global source coverage remains incomplete |
-| YEL-CORE-006 | Currency and FX normalization | Planned / unverified |
+| YEL-CORE-006 | Currency and FX normalization | Partial / offline ledger pilot; provider integration disabled |
 | YEL-CORE-007 | IFRS GAAP mapping | Planned / unverified |
 | YEL-CORE-008 | Point-in-time data | Partial / repo evidence; untested |
 | YEL-CORE-009 | Source provenance and licensing | Partial / repo evidence; untested |

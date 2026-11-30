@@ -1,18 +1,18 @@
 # Development checkpoint — 29 November 2026 ET
 
-**Current GitHub main:** `57a445f1ea8ced04b6b7b9703e1d863aad14a8ed`. It includes merged PRs #100–#104. PR #100 revalidated relationship-review integrity; #101 added typed instrument identities and reviewed identifier/link assignments; #102 added the corporate-action observation ledger; #103 added the approved terminal design baseline; #104 added reviewed listing lifecycle events and separate public, first-known, and valid-time cutoffs.
+**Current GitHub main:** `4f33d95bb4bcbe0f8e7fd582a88e1572937394a3`. It includes merged PRs #100–#106: relationship-review integrity, typed instrument identities, the corporate-action ledger, terminal design baseline, listing lifecycle events, the customer-disclosure pilot, and the listing-symbol audit.
 
-**Integration queue:** PRs #92 and #98 were closed as superseded by merged #100 after confirming #98's two changed files exactly match current main. PR #93 is replaced by PR #105; its exact-head CI passed and old PR #93 is closed. PR #94 is replaced by PR #106; its exact-head CI passed on rerun and old PR #94 is closed. PRs #105 and #106 remain open for review against current main; do not merge stale heads.
+**Integration queue:** PRs #92 and #98 were closed as superseded by #100. PRs #93 and #94 were superseded and closed after their current-main replacements #105 and #106 passed exact-head CI; #105 and #106 are merged. FX PR #107 is based on the pre-merge main and is being replaced with current-main PR #108.
 
 The registry contains 528 feature/coverage rows and 224 source/access rows. These counts are not completion measures.
 
-The old local checkout at `a48ba1a` was preserved with its uncommitted files in a named stash. A separate clean worktree was reconstructed from and verified against GitHub main `57a445f`; no local work was discarded and no force-push was used.
+The original stale checkout at `a48ba1a` remains preserved with a named safety stash and backup branch. All six stashed source/test files match current GitHub main byte-for-byte; no restore or cherry-pick is needed. The clean local `yelsky-holdings-main` mirror remains at prior main `57a445f1ea8ced04b6b7b9703e1d863aad14a8ed`; PR #108 is based directly on current GitHub main `4f33d95bb4bcbe0f8e7fd582a88e1572937394a3`. The two PR-revalidation worktrees still show one local modified file each, and both file blobs match the files already merged on GitHub main; they were left intact.
 
 ## Current project stage
 
-YELSKY remains an existing US equity research workbench expanding toward the 35-chapter global blueprint. Stage 1 P0 identity and provenance work remains in progress. Main now contains issuer/listing and typed-instrument identity pilots, separate public/first-known/valid-time cutoffs, explicit known/open/unknown validity boundaries, reviewed listing lifecycle events, and an evidence-backed corporate-action ledger resolved only through reviewed listing-to-instrument assignments. FX normalization is in PR #107 as an offline pilot; global identifier coverage, international exchange coverage, and GAAP/IFRS mappings remain incomplete.
+YELSKY remains an existing US equity research workbench expanding toward the 35-chapter global blueprint. Stage 1 P0 identity and provenance work remains in progress. Main now contains issuer/listing and typed-instrument identity pilots, separate public/first-known/valid-time cutoffs, reviewed listing lifecycle events, the corporate-action ledger, and the revalidated disclosure and listing-symbol pilots. FX normalization is the current next feature in PR #108; global coverage and GAAP/IFRS mapping remain incomplete.
 
-The listing-lifecycle and temporal-validity increment is merged. Current-main validation of the customer-disclosure and listing-symbol audit pilots passed exact-head CI; the old references are closed. PR #107 adds the offline FX ledger; provider integration remains disabled pending source rights and runtime controls. Snapshot gaps remain non-evidence of delisting; corporate-action observations do not adjust raw prices.
+The listing-lifecycle, temporal-validity, customer-disclosure, and listing-symbol increments are integrated. PR #108 adds the offline FX ledger on current main; provider integration remains disabled pending dataset rights, endpoint policy, retention, and quota controls. Snapshot gaps remain non-evidence of delisting; corporate-action observations do not adjust raw prices.
 
 ## Whole-blueprint implementation map
 
@@ -58,11 +58,10 @@ The listing-lifecycle and temporal-validity increment is merged. Current-main va
 
 ## Next steps in dependency order
 
-1. Review and integrate PRs #105 and #106 against current main; both exact-head CI runs passed and stale PRs #93/#94 are closed.
-2. Review and integrate PR #107 after the revalidation queue. Keep ECB and other source adapters disabled until dataset rights, endpoint policy, retention, and quota controls are reviewed.
-3. Build IFRS/US GAAP mappings by jurisdiction and taxonomy version. Preserve source tags and raw facts; do not silently convert between standards.
-4. Keep OpenFIGI live access disabled until dataset rights, account-wide quota enforcement, secrets, and field-level retention are resolved.
-5. Run the KAE doctor from the current main checkout with the owner's private-library path when that path is available. Keep OCI deployment later, behind region, identity, backup, rollback, and hard-cost gates.
+1. Review and integrate PR #108 after current-main CI passes. Keep ECB and other FX source adapters disabled until dataset rights, endpoint policy, retention, and quota controls are reviewed.
+2. Build IFRS/US GAAP mappings by jurisdiction and taxonomy version. Preserve source tags and raw facts; do not silently convert between standards.
+3. Keep OpenFIGI live access disabled until dataset rights, account-wide quota enforcement, secrets, and field-level retention are resolved.
+4. Run the KAE doctor from the current main checkout with the owner's private-library path when that path is available. Keep OCI deployment later, behind region, identity, backup, rollback, and hard-cost gates.
 
 No paid access or production deployment is implied by these steps.
 
@@ -163,3 +162,8 @@ SQLite database. They do not meter other machines, manual account use, monthly
 credits or byte quotas. Do not activate an endpoint until its full account and
 transport limits are enforced. No public redistribution follows from a passing
 sample or from a policy reservation.
+
+
+## FX normalization pilot — PR #108
+
+Based on current main `4f33d95bb4bcbe0f8e7fd582a88e1572937394a3`, this increment adds `research.fx`, `tests/test_fx.py`, and the pilot specification. It stores direct quote-per-base rates and retrieval history, resolves exact fixings under separate public and known cutoffs, and returns Decimal conversion provenance without rounding. No provider was called or activated; no production database was migrated.
