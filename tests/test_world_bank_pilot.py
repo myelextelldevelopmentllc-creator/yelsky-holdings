@@ -70,6 +70,24 @@ class PilotTests(unittest.TestCase):
             self.assertEqual(health['cached_rows'], 2)
             self.assertEqual(health['latest_period'], '2026')
             self.assertEqual(health['status'], 'available')
+            self.assertEqual(health['pages_total'], 1)
+            self.assertEqual(result['pages_total'], 1)
+
+    def test_invalid_numbers_metadata_and_absent_value(self):
+        for value in (float('inf'), float('-inf'), float('nan'), True):
+            bad = json.loads(json.dumps(SAMPLE))
+            bad[1][0]['value'] = value
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                normalize({'data': bad}, retrieved_at=NOW.isoformat())
+        for page in (True, None, 1.5, 'invalid'):
+            bad = json.loads(json.dumps(SAMPLE))
+            bad[0]['page'] = page
+            with self.assertRaises(ValueError):
+                normalize({'data': bad}, retrieved_at=NOW.isoformat())
+        bad = json.loads(json.dumps(SAMPLE))
+        del bad[1][0]['value']
+        with self.assertRaises(ValueError):
+            normalize({'data': bad}, retrieved_at=NOW.isoformat())
 
     def test_mismatch_fails_without_impacting_other_data(self):
         bad = json.loads(json.dumps(SAMPLE))
