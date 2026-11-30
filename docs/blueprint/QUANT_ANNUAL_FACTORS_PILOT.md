@@ -43,7 +43,7 @@ Never label a legacy screen as a validated historical backtest. No changes to
 legacy scores or saved strategy versions are made while canonical data is
 unfinished. The seven findings are therefore not seven production fixes.
 
-## Method reviewed-operating-annual-v1
+## Method reviewed-operating-annual-v2
 
 research/quant_annual_factors.py accepts caller-reviewed consolidated annual
 records of a single issuer, explicit accounting/normalization basis, currency,
@@ -52,6 +52,10 @@ revision ID. The caller must verify consolidated scope, consistent units and
 flow/balance semantics. No taxonomy mapping, FX conversion or source retrieval
 is performed. Select eligible revisions by latest public timestamp under
 independent public and known cutoffs; equal latest timestamps are ambiguous.
+Each approved input requires an explicit offset-aware review timestamp no earlier
+than its local knowledge time and no later than the historical knowledge cutoff.
+The bundle-scope attestation also requires an explicit review timestamp within
+the knowledge cutoff; it does not substitute for review of each input revision.
 Reject invalid annual chronology. Other basis/currency records do not enter
 this series. Unreviewed records are not eligible; completeness attestation is
 not independently verified.
@@ -84,7 +88,8 @@ ties at this declared precision are expected. Factor method identity includes
 basis and chosen history length, so heterogeneous windows/bases cannot share
 a peer population accidentally. Each derived revision hashes exact source
 records and factor identity, and carries input revision IDs and latest input
-public/known timestamps. Separate annual manifest and deterministic replay
+public timestamp and a derived known timestamp no earlier than either the
+bundle attestation or any contributing record review. Separate annual manifest and deterministic replay
 detect modified inputs/outputs. Preserve annual runs alongside score runs
 for full lineage; passing observations alone does not include the entire
 annual manifest. Missing formula reasons live in the annual run; the scoring
@@ -98,11 +103,11 @@ status changes.
 
 ## Acceptance
 
-tests/test_quant_annual_factors.py adds ten synthetic methods: hand-calculated
+tests/test_quant_annual_factors.py adds twelve synthetic methods: hand-calculated
 formula outputs, missing-year and stub rejection, separate temporal cutoffs,
 restatement ambiguity, incompatible basis/currency, zero vs missing, invalid
 denominators, ROIC capital requirements, window-version/decimal-context
-independence, input tampering, and end-to-end scoring including an issuer
+independence, input tampering, delayed record review and delayed bundle attestation, and end-to-end scoring including an issuer
 that subsequently delists. Run:
 python3 -m unittest discover -s tests -p test_quant_annual_factors.py -v
 
@@ -112,3 +117,26 @@ main before review. A real dated source adapter, independent classification
 history, rights-cleared fixtures, canonical accounting/FX/price acceptance and
 legacy-vs-new score comparison remain release gates. Stop before advancing to
 the next major stage; no automatic merge.
+
+## Independent transition audit (before next major stage)
+
+PR #116 original head 12adddddc8a25905ff9d98c599fd7d60cf8e27d5 passed
+full interface CI 46339070066. Main d85d4a925ffab7dd6dbaec9da9f867de3920c816
+was unchanged. Open #109/#111/#114/#115/#117 and available parallel-chat
+handoffs were reconciled. #115 independently addresses temporal review gating
+in core, not annual quant inputs; #117 covers European reference data.
+No file overlap or duplicate quant implementation was found. Unpushed work
+cannot be exhaustively verified. Existing sector_models.py is a valuation
+scenario module, not specialist factor normalization; specialist data is gated.
+
+Audit discovered the original annual pilot's boolean reviewed flag did not
+encode when review happened. A later approval could therefore have been used
+at an earlier historical cutoff. Corrected within #116 before merge; method
+version advanced to v2. Separate negative controls check late review, invalid
+review chronology, late bundle attestation, and derived known timestamp.
+Original v1 CI does not certify the updated head; rerun comprehensive CI.
+The already-merged #112 scoring pilot still relies on caller-attested dated
+membership and classification and precomputed observation knowledge times;
+it does not independently validate separate human-review timestamps. A future
+strict integration adapter must enforce this before using real historical data.
+No stage promotion, live screening, provider access, or automatic merge.
