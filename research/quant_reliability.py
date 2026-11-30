@@ -5,7 +5,7 @@ All inputs are synthetic or explicitly reviewed by the caller.
 """
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from fractions import Fraction
 import hashlib
 import json
@@ -84,8 +84,9 @@ def _rank(value, peers, direction, clip):
     return (rank if direction == "higher" else 100 - rank), bounds
 
 
-def _select(records, as_of, public, known, max_age):
+def _select(records, as_of, public, known, max_age, method):
     candidates = []
+    mismatch = False
     ids = set()
     for record in records:
         revision = _label(record["revision"])
@@ -97,9 +98,12 @@ def _select(records, as_of, public, known, max_age):
         available = _available(record, public, known)
         value = None if record["value"] is None else _number(record["value"])
         if period <= as_of and available:
-            candidates.append((period, _time(record["public_at"]), revision, value))
+            if _label(record["method"]) == method:
+                candidates.append((period, _time(record["public_at"]), revision, value))
+            else:
+                mismatch = True
     if not candidates:
-        return None, "no_eligible_observation"
+        return None, "method_mismatch" if mismatch else "no_eligible_observation"
     # Most recent eligible period, then latest public revision. Do not resolve
     # equally timed competing revisions by ingestion order or arbitrary ID.
     latest = max((row[0], row[1]) for row in candidates)
@@ -137,7 +141,7 @@ def score_snapshot(snapshot, strategy):
     snapshot, strategy = json.loads(_json(snapshot)), json.loads(_json(strategy))
     as_of = _day(snapshot["as_of"])
     public, known = _time(snapshot["as_of_public"]), _time(snapshot["as_of_known"])
-    if public.date() > as_of or known.date() > as_of:
+    if public.astimezone(timezone.utc).date() > as_of or known.astimezone(timezone.utc).date() > as_of:
         # Require the caller to use a consistent UTC decision calendar.
         raise ValueError("cutoff after decision date")
     _label(snapshot["universe_version"])
@@ -199,11 +203,8 @@ def score_snapshot(snapshot, strategy):
             values[issuer] = {}
             for name, spec in specs.items():
                 records = row["factors"].get(name, [])
-                if any(record["method"] != spec["method"] for record in records):
-                    values[issuer][name] = (None, "method_mismatch")
-                else:
-                    values[issuer][name] = _select(records, as_of, public, known,
-                                                   spec["max_age_days"])
+                values[issuer][name] = _select(records, as_of, public, known,
+                                               spec["max_age_days"], spec["method"])
 
     results = {}
     for issuer, row in sorted(rows.items()):
