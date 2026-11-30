@@ -1,0 +1,13 @@
+# Reviewed historical price reconstruction — Stage 1 pilot
+
+Existing scope: YEL-CORE-013 and YEL-TERMINAL-032. This offline, additive pilot does not read or overwrite the mutable legacy prices table. It consumes two explicitly reviewed unadjusted close inputs and the existing listing-keyed corporate-action ledger, records the exact inputs, selected action revisions and rational adjustment factors in a content-addressed run, and supports idempotent replay and scoped rollback. No provider access or production activation.
+
+## Method v1
+
+For one initial share, let S be the product of applicable new/old split ratios and C the sum of cash entitlements per initial share (share count at each ex-date times distribution). The end-basis adjusted starting close is P0/S. Split-only price return is P1*S/P0 - 1; cash-inclusive holding-period return is (P1*S+C)/P0 - 1. Results are exact numerator/denominator pairs, not rounded floats. Cash entitlement at ex-date is not payment settlement or dividend reinvestment, and must not be labeled a reinvested total-return index. No taxes, fees, FX or portfolio cash flows.
+
+The interval uses (start close date, end close date] with caller-supplied exchange-local dates and offset-aware close times. The coverage attestation must specify the exact listing, interval and action source, explicitly attest continuous instrument identity and complete action review, include evidence and be available by both cutoffs. This is an input assertion, not independently verified canonical identity or coverage. The selected source alone is queried, with independent public and local-known/review cutoffs. Other sources are not reconciled or claimed complete. Revisions in scope, unknown action dates, same-day multiple actions, unsupported events, mismatched currency and non-raw prices fail closed. No default latest revision selection. Empty action sets require the same explicit coverage attestation.
+
+## Remaining gates
+
+Synthetic tests only; no actual market or taxonomy coverage. The supplied price values and evidence must be reviewed upstream; no durable source price ingestion, session/calendar validation, source-rights verification, canonical link interval check, or source completeness proof is performed. Stored runs are reproducible snapshots, not a production append-only market-data archive; direct SQL writes are not prohibited. Full Stage 1 acceptance requires rights-cleared dated fixtures, independently verified identity/coverage, revision resolution, corporate-action ordering, and a separate reinvested total-return methodology. No automatic deployment, registry recertification or paid access.
