@@ -3,6 +3,7 @@
 No passage acquisition, automated labels, or production certification.
 """
 from hashlib import sha256
+from math import sqrt
 import json
 from urllib.parse import urlsplit
 from .relationship_evidence import edge_key, evaluate_candidates, instant, required
@@ -58,6 +59,20 @@ def validate_manifest(rows):
     return sha256(json.dumps(rows,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
 
 
+def wilson_interval(successes, total):
+    """Approximate 95% binomial interval; no interval when denominator is zero."""
+    if type(successes) is not int or type(total) is not int or not 0 <= successes <= total:
+        raise ValueError("invalid_binomial_counts")
+    if not total:
+        return None
+    z=1.959963984540054
+    p=successes/total
+    scale=1+z*z/total
+    center=(p+z*z/(2*total))/scale
+    half=z*sqrt(p*(1-p)/total+z*z/(4*total*total))/scale
+    return [max(0.0,center-half),min(1.0,center+half)]
+
+
 def evaluate_manifest(rows,predictions,*,frozen_sha256):
     """Evaluate only adjudicated examples; separately report ambiguous abstention.
 
@@ -83,8 +98,12 @@ def evaluate_manifest(rows,predictions,*,frozen_sha256):
             eval_rows.append(dict(issuer=r["issuer"],passage_id=r["passage_id"],split=r["split"],
                                   expected=r["expected"],predicted=prediction))
     metrics=evaluate_candidates(eval_rows)
+    for split in metrics.values():
+        split["precision_wilson_95"]=wilson_interval(split["tp"],split["tp"]+split["fp"])
+        split["recall_wilson_95"]=wilson_interval(split["tp"],split["tp"]+split["fn"])
     held=metrics["heldout"]
     return {"metrics":metrics,"ambiguous":ambiguous,"manifest_passages":len(rows),
             "heldout_precision_target":0.95,
             "heldout_point_estimate_meets_target":None if held["precision"] is None else held["precision"]>=0.95,
+            "heldout_precision_lower_bound_meets_target":None if held["precision_wilson_95"] is None else held["precision_wilson_95"][0]>=0.95,
             "production_certified":False}

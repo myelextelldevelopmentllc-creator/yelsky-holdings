@@ -6,6 +6,7 @@ sentences and independently reviewed aliases; the operator remains responsible
 for source scope, contextual qualification, and exact public availability.
 """
 from hashlib import sha256
+from datetime import timezone
 import json
 import re
 from urllib.parse import urlsplit
@@ -122,12 +123,13 @@ def extract(sentence, *, metadata, permission, aliases):
             result["reason"]="identity_or_scope_unresolved"
         return result
     key,rule=next(iter(matches))
-    identity=[RULE_VERSION,metadata["url"],metadata["locator"],metadata["public_at"],key,rule]
+    public_at=instant(metadata["public_at"]).astimezone(timezone.utc).isoformat()
+    identity=[RULE_VERSION,metadata["url"],metadata["locator"],public_at,key,rule]
     candidate_id=sha256(json.dumps(identity,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
     result.update(status="candidate_pending_review",reason=None,candidates=[{
         "candidate_id":candidate_id,"source_node":key[0],"target_node":key[1],"kind":key[2],
         "source_url":metadata["url"],"source_locator":metadata["locator"],
-        "public_at":metadata["public_at"],"issuer":metadata["issuer"],
+        "public_at":public_at,"issuer":metadata["issuer"],
         "rights_reference":permission["rights_reference"],"rule":rule,
         "effective_from":None,"effective_until":None,"weight":None,"review_status":"pending",
     }])

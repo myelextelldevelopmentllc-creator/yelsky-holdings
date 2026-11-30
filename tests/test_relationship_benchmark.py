@@ -32,3 +32,16 @@ class BenchmarkTests(unittest.TestCase):
         rows[1]["issuer"]="A"
         with self.assertRaisesRegex(ValueError,"issuer_split_leakage"):
             validate_manifest(rows)
+
+
+    def test_precision_uncertainty_does_not_certify_small_sample(self):
+        from research.relationship_benchmark import wilson_interval
+        self.assertIsNone(wilson_interval(0,0))
+        self.assertLess(wilson_interval(1,1)[0],0.95)
+        self.assertGreater(wilson_interval(100,100)[0],0.95)
+        rows=[self.row(1,"A","dev"),self.row(2,"B","heldout")]
+        result=evaluate_manifest(rows,{"1":[["a","b","supplies"]],"2":[["a","b","supplies"]]},
+                                 frozen_sha256=validate_manifest(rows))
+        self.assertTrue(result["heldout_point_estimate_meets_target"])
+        self.assertFalse(result["heldout_precision_lower_bound_meets_target"])
+        self.assertFalse(result["production_certified"])
