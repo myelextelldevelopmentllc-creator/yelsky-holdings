@@ -153,16 +153,36 @@ function initTerminalShell() {
     const metric = layout.metric, price = metric === "close";
     const proof = row.evidence?.[metric], quote = row.market_price;
     const value = terminalMetric(row, metric);
-    // This legacy inspector is USD-only. Do not reinterpret an unknown or non-USD quote.
-    const observed = Number.isFinite(value) && (!price || (value > 0 && quote?.currency === "USD"));
+    // Match the producers' date-only eligibility without inventing publication timestamps.
     const textFact = fact => typeof fact === "string" && fact.trim() ? fact : null;
+    const isoDate = fact => {
+      if (typeof fact !== "string" || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(fact) ||
+          fact.startsWith("0000-")) return null;
+      const date = new Date(fact + "T00:00:00Z");
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === fact ? fact : null;
+    };
+    const cutoff = isoDate(report.as_of);
+    const period = isoDate(price ? quote?.as_of : row.period_end);
+    const filed = isoDate(proof?.filed);
+    const periodEligible = Boolean(cutoff && period && period <= cutoff);
+    const filingConflict = !price && proof?.filed != null &&
+      (!filed || !periodEligible || filed < period || filed >= cutoff);
+    // Missing receipts may leave a reported value visible with a warning.
+    // Contradictory dates must not appear as eligible observations.
+    const observed = Number.isFinite(value) && periodEligible && !filingConflict &&
+      (!price || (value > 0 && quote?.currency === "USD"));
     const basis = price && Object.hasOwn(priceAdjustmentLabels, quote?.adjustment_policy)
       ? priceAdjustmentLabels[quote.adjustment_policy] : null;
-    const filingEvidence = ["tag", "filed", "accession"].every(key => textFact(proof?.[key]));
-    const quoteEvidence = textFact(quote?.source) && textFact(quote?.as_of) && basis;
+    const filingEvidence = Boolean(periodEligible && !filingConflict && filed &&
+      textFact(proof?.tag) && textFact(proof?.accession));
+    const quoteEvidence = Boolean(periodEligible && textFact(quote?.source) && basis);
     const observationStatus = !Number.isFinite(value) ? "No value in this report"
       : price && quote?.currency !== "USD" ? "Unsupported or missing quote currency; USD-only inspector"
       : price && value <= 0 ? "Invalid daily close"
+      : !cutoff ? "Invalid or missing report cutoff; observation unavailable"
+      : !periodEligible ? (price ? "Invalid, missing or future quote date; observation unavailable"
+        : "Invalid, missing or future financial period; observation unavailable")
+      : filingConflict ? "Filing date conflicts with annual eligibility; observation unavailable"
       : price ? (quoteEvidence ? "Published USD close" : "USD close; quote evidence incomplete")
       : filingEvidence ? "Reported annual value with filing evidence" : "Reported annual value; filing evidence incomplete";
     host.append(tn("h3", row.ticker + " / " + row.exchange), tn("p", row.name),
@@ -173,15 +193,15 @@ function initTerminalShell() {
     const fields = [
       ["Observation status", observationStatus],
       ["Source", observed ? (price ? textFact(quote?.source) : filingEvidence ? "SEC companyfacts" : null) : null],
-      [price ? "Price date" : "Financial period end", observed ? textFact(price ? quote?.as_of : row.period_end) : null],
-      ["Report cutoff (date only)", report.as_of],
+      [price ? "Price date" : "Financial period end", observed ? period : null],
+      ["Report cutoff (date only)", cutoff],
       ["Units", observed ? (price ? "USD per share" : "USD") : null],
     ];
     if (price) {
       fields.push(["Price basis", observed ? basis : null],
         ["Eligibility rule", "Published daily close; not an intraday or execution quote"]);
     } else {
-      fields.push(["SEC tag", observed ? textFact(proof?.tag) : null], ["Filed (date only)", observed ? textFact(proof?.filed) : null],
+      fields.push(["SEC tag", observed ? textFact(proof?.tag) : null], ["Filed (date only)", observed ? filed : null],
         ["Accession", observed ? textFact(proof?.accession) : null],
         ["Eligibility rule", "Legacy annual US-GAAP facts: eligible from the calendar day after filing"]);
     }

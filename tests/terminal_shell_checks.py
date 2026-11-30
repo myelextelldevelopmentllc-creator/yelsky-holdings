@@ -56,19 +56,33 @@ def check_inspector_provenance(browser, url):
     # The normal fixture and classic parity checks remain unchanged.
     base_quote = {"close": 12.5, "currency": "USD", "as_of": "2026-11-14",
                   "source": "Synthetic fixture", "adjustment_policy": "unadjusted"}
+    unavailable = "Unavailable"
+    currency_error = "Unsupported or missing quote currency; USD-only inspector"
+    quote_date_error = "Invalid, missing or future quote date; observation unavailable"
+    filing_error = "Filing date conflicts with annual eligibility; observation unavailable"
+    period_error = "Invalid, missing or future financial period; observation unavailable"
+    cutoff_error = "Invalid or missing report cutoff; observation unavailable"
     cases = [
-        (base_quote, "close", "$12.50", "USD per share", "Synthetic fixture",
-         "Unadjusted close", "Published USD close"),
-        ({**base_quote, "currency": "EUR"}, "close", "Unavailable", "Unavailable",
-         "Unavailable", "Unavailable", "Unsupported or missing quote currency; USD-only inspector"),
-        ({k: v for k, v in base_quote.items() if k != "currency"}, "close", "Unavailable",
-         "Unavailable", "Unavailable", "Unavailable", "Unsupported or missing quote currency; USD-only inspector"),
-        ({**base_quote, "adjustment_policy": "unknown"}, "close", "$12.50", "USD per share",
-         "Synthetic fixture", "Unavailable", "USD close; quote evidence incomplete"),
-        (base_quote, "revenue", "$120.00", "USD", "Unavailable", None,
-         "Reported annual value; filing evidence incomplete"),
+        ({}, {}, "close", "$12.50", "USD per share", "Synthetic fixture", "Unadjusted close", "Published USD close"),
+        ({"currency": "EUR"}, {}, "close", unavailable, unavailable, unavailable, unavailable, currency_error),
+        ({"currency": None}, {}, "close", unavailable, unavailable, unavailable, unavailable, currency_error),
+        ({"adjustment_policy": "unknown"}, {}, "close", "$12.50", "USD per share", "Synthetic fixture", unavailable, "USD close; quote evidence incomplete"),
+        ({"source": None}, {}, "close", "$12.50", "USD per share", unavailable, "Unadjusted close", "USD close; quote evidence incomplete"),
+        *[({"as_of": day}, {}, "close", unavailable, unavailable, unavailable, unavailable, quote_date_error)
+          for day in ("not-a-date", "2026-02-30", "2026-11-16", "2026-11-1", "0000-01-01", None)],
+        ({"as_of": "2024-02-29"}, {}, "close", "$12.50", "USD per share", "Synthetic fixture", "Unadjusted close", "Published USD close"),
+        ({"as_of": "2026-11-15"}, {}, "close", "$12.50", "USD per share", "Synthetic fixture", "Unadjusted close", "Published USD close"),
+        ({}, {"cutoff": "2026-02-30"}, "close", unavailable, unavailable, unavailable, unavailable, cutoff_error),
+        ({}, {"proof": None}, "revenue", "$120.00", "USD", unavailable, None, "Reported annual value; filing evidence incomplete"),
+        ({}, {"filed": None}, "revenue", "$120.00", "USD", unavailable, None, "Reported annual value; filing evidence incomplete"),
+        *[({}, {"filed": day}, "revenue", unavailable, unavailable, unavailable, None, filing_error)
+          for day in ("2026-11-15", "2026-11-16", "2026-02-30", "2020-01-01")],
+        *[({}, {"period": day}, "revenue", unavailable, unavailable, unavailable, None, period_error)
+          for day in ("2026-11-16", "2026-02-30", None)],
+        ({}, {"filed": "2026-11-14"}, "revenue", "$120.00", "USD", "SEC companyfacts", None, "Reported annual value with filing evidence"),
     ]
-    for quote, metric, observation, units, source, basis, status in cases:
+    for quote_patch, annual_patch, metric, observation, units, source, basis, status in cases:
+        quote = {**base_quote, **quote_patch}
         fresh = browser.new_page()
         try:
             def fixture(route):
@@ -78,8 +92,14 @@ def check_inspector_provenance(browser, url):
                 data, consumed = json.JSONDecoder().raw_decode(html[start:])
                 row = next(item for item in data["rows"] if item["ticker"] == "AAPL")
                 row["market_price"] = quote
-                if metric == "revenue":
+                if "cutoff" in annual_patch:
+                    data["as_of"] = annual_patch["cutoff"]
+                if "period" in annual_patch:
+                    row["period_end"] = annual_patch["period"]
+                if "proof" in annual_patch:
                     row.setdefault("evidence", {}).pop("revenue", None)
+                if "filed" in annual_patch:
+                    row["evidence"]["revenue"]["filed"] = annual_patch["filed"]
                 payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
                 route.fulfill(response=response, body=html[:start] + payload + html[start + consumed:])
             fresh.route(url.split("#", 1)[0], fixture)
@@ -102,14 +122,17 @@ def check_inspector_provenance(browser, url):
             field("Observation status", status)
             field("Units", units)
             field("Source", source)
+            field("Report cutoff (date only)", unavailable if "cutoff" in annual_patch else "2026-11-15")
             field("Public availability timestamp", "Unavailable")
             field("First known locally timestamp", "Unavailable")
             if metric == "close":
-                field("Price date", "2026-11-14" if observation == "$12.50" else "Unavailable")
+                field("Price date", quote["as_of"] if observation == "$12.50" else unavailable)
                 field("Price basis", basis)
-            else:
+            elif observation == unavailable or "proof" in annual_patch:
                 for label in ("SEC tag", "Filed (date only)", "Accession"):
-                    field(label, "Unavailable")
+                    field(label, unavailable)
+            elif "filed" in annual_patch:
+                field("Filed (date only)", annual_patch["filed"] or unavailable)
         finally:
             fresh.close()
 
