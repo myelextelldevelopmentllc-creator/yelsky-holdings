@@ -12,6 +12,7 @@ import json
 from .quant_reliability import _day, _hash, _json, _label, _time, score_snapshot
 
 METHOD = "reviewed-peer-universe-v1"
+REVISION_METHOD = "reviewed-peer-universe-v2"
 
 
 def _temporal(record, public, known):
@@ -74,6 +75,51 @@ def _classification(records, decision, public, known, scheme):
     return matching[0], None, dict(rejected)
 
 
+def _classification_revision_first(records, decision, public, known, scheme):
+    """Resolve reviewed revisions within stable intervals before testing validity.
+
+    A revision may amend either interval boundary; selecting only currently
+    active rows first would resurrect superseded classifications.
+    """
+    lineages = {}
+    rejected = Counter()
+    for row in _unique_revisions(records):
+        _label(row["evidence"])
+        _label(row["scheme"])
+        lineage = _label(row.get("classification_id"))
+        _interval(row, decision)  # validate dates even on inactive records
+        reason, released, reviewed = _temporal(row, public, known)
+        if row["scheme"] != scheme:
+            rejected["scheme_mismatch"] += 1
+        elif reason:
+            rejected[reason] += 1
+        else:
+            lineages.setdefault(lineage, []).append((released, reviewed, row))
+    active = []
+    for versions in lineages.values():
+        latest = max(item[0] for item in versions)
+        matching = [item for item in versions if item[0] == latest]
+        rejected["superseded_classification_revision"] += len(versions) - len(matching)
+        if len(matching) != 1:
+            # Conservative even if a competing revision looks inactive:
+            # its effective interval is itself disputed.
+            return None, "ambiguous_classification_revision", {
+                key: value for key, value in rejected.items() if value}
+        selected = matching[0]
+        if _interval(selected[2], decision):
+            active.append(selected)
+        else:
+            rejected["outside_classification_interval"] += 1
+    rejected = {key: value for key, value in rejected.items() if value}
+    if not active:
+        return None, "no_eligible_classification", rejected
+    if len(active) != 1:
+        # Separate logical intervals must not overlap at the decision date.
+        # Never use latest release to arbitrate different logical histories.
+        return None, "overlapping_classification_intervals", rejected
+    return active[0], None, rejected
+
+
 def _factor_records(records, decision, public, known):
     eligible, rejected = [], Counter()
     for row in _unique_revisions(records):
@@ -96,13 +142,18 @@ def _factor_records(records, decision, public, known):
     return eligible, dict(rejected)
 
 
-def score_reviewed_universe(snapshot, strategy):
+def score_reviewed_universe(snapshot, strategy, *, method=METHOD):
     """Project reviewed evidence into the existing exact midrank engine.
+
+    Legacy v1 remains available for existing synthetic replay. New revision-
+    aware callers must explicitly select REVISION_METHOD (v2).
 
     The reviewed roster is a caller attestation, not a discovery mechanism.
     A missing/ineligible membership for any attested member aborts the run,
     rather than silently narrowing the historical denominator.
     """
+    if method not in (METHOD, REVISION_METHOD):
+        raise ValueError("unsupported reviewed universe method")
     snapshot, strategy = json.loads(_json(snapshot)), json.loads(_json(strategy))
     decision = _day(snapshot["as_of"])
     public = _time(snapshot["as_of_public"])
@@ -145,7 +196,9 @@ def score_reviewed_universe(snapshot, strategy):
         if membership_reason or not _interval(membership, decision):
             raise ValueError("roster membership not established at cutoff: " + issuer)
         row["classifications"] = _unique_revisions(row["classifications"])
-        selected, classification_reason, rejected = _classification(
+        selector = (_classification_revision_first if method == REVISION_METHOD
+                    else _classification)
+        selected, classification_reason, rejected = selector(
             row["classifications"], decision, public, known, scheme)
         entry = {"issuer_id": issuer, "valid_from": membership["valid_from"],
                  "valid_to": membership["valid_to"],
@@ -158,8 +211,13 @@ def score_reviewed_universe(snapshot, strategy):
                    "classification_revision": None,
                    "classification_reason": classification_reason,
                    "classification_rejections": rejected, "factor_rejections": {}}
+        if method == REVISION_METHOD:
+            details["classification_id"] = None
         if selected is not None:
             released, reviewed, classification = selected
+            if method == REVISION_METHOD:
+                details["classification_id"] = classification["classification_id"]
+                entry["classification_id"] = classification["classification_id"]
             entry["category"] = _label(classification["category"])
             for field in ("sector", "country"):
                 entry[field] = (None if classification[field] is None
@@ -182,7 +240,7 @@ def score_reviewed_universe(snapshot, strategy):
         audit[issuer] = details
 
     scoring = score_snapshot(projected, strategy)
-    manifest = {"method": METHOD, "snapshot": snapshot, "strategy": strategy}
+    manifest = {"method": method, "snapshot": snapshot, "strategy": strategy}
     return {"run_id": _hash(manifest), "manifest": manifest,
             "scoring": scoring, "evidence_audit": audit,
             "roster_count": len(ids),
@@ -194,9 +252,10 @@ def score_reviewed_universe(snapshot, strategy):
 
 def replay_reviewed_universe(run):
     manifest = run["manifest"]
-    if manifest["method"] != METHOD or _hash(manifest) != run["run_id"]:
+    if manifest["method"] not in (METHOD, REVISION_METHOD) or _hash(manifest) != run["run_id"]:
         raise ValueError("reviewed universe manifest integrity failure")
-    rebuilt = score_reviewed_universe(manifest["snapshot"], manifest["strategy"])
+    rebuilt = score_reviewed_universe(manifest["snapshot"], manifest["strategy"],
+                                      method=manifest["method"])
     if rebuilt != run:
         raise ValueError("reviewed universe replay mismatch")
     return rebuilt
