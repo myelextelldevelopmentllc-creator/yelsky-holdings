@@ -1,0 +1,108 @@
+name: Parallel CI pilot (manual, quota confirmed)
+on:
+  workflow_dispatch:
+    inputs:
+      free_quota_confirmed:
+        description: 'Owner verified remaining free runner minutes and approved this pilot'
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: parallel-ci-pilot
+  cancel-in-progress: false
+jobs:
+  python_registry:
+    if: ${{ inputs.free_quota_confirmed && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install interface test dependencies
+        run: python3 -m pip install '.[modeling,ui]'
+      - name: Install test browser
+        run: python3 -m playwright install --with-deps chromium
+      - name: Validate blueprint registry consistency
+        run: python3 -m research.registry_validation
+      - name: Check legacy preservation contract and Python baseline
+        run: python3 -m unittest discover -s tests -v
+      - name: Check conservative market-cap estimates
+        run: |
+          python3 -m unittest discover -s tests -p test_sec_market_caps.py -v
+          python3 -m unittest discover -s tests -p test_price_refresh_recovery.py -v
+  javascript:
+    if: ${{ inputs.free_quota_confirmed && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check scan engine
+        run: |
+          node tests/test_scan_js.cjs
+          node tests/test_model_suite_js.cjs
+          node tests/test_private_worker.mjs
+          node tests/test_provider_budget.mjs
+          node tests/test_openfigi_worker.mjs
+          node tests/test_private_sync.cjs
+          node tests/test_ai_research.mjs
+          node tests/test_market_ai.mjs
+          node tests/test_brain_decision.cjs
+          node tests/test_fmp_transcript.mjs
+          node tests/test_market_views.cjs
+          node tests/test_terminal_math.cjs
+  browser:
+    if: ${{ inputs.free_quota_confirmed && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install interface test dependencies
+        run: python3 -m pip install '.[modeling,ui]'
+      - name: Install test browser
+        run: python3 -m playwright install --with-deps chromium
+      - name: Check desktop and mobile research flows
+        run: |
+          python3 tests/browser_dashboard.py --screenshots data/interface-preview
+          python3 tests/browser_openfigi_review.py
+          python3 tests/browser_market_views.py --screenshots data/interface-preview
+          python3 tests/browser_terminal.py --screenshots data/interface-preview
+      - name: Save interface previews
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interface-previews-synthetic-data
+          path: data/interface-preview/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  combined:
+    if: ${{ always() && inputs.free_quota_confirmed && github.ref == 'refs/heads/main' }}
+    needs: [python_registry, javascript, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every group to succeed
+        env:
+          PYTHON_RESULT: ${{ needs.python_registry.result }}
+          JS_RESULT: ${{ needs.javascript.result }}
+          BROWSER_RESULT: ${{ needs.browser.result }}
+        run: |
+          test "$PYTHON_RESULT" = success
+          test "$JS_RESULT" = success
+          test "$BROWSER_RESULT" = success

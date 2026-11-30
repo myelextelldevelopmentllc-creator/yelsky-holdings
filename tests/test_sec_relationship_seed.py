@@ -21,6 +21,42 @@ class SeedTests(unittest.TestCase):
         self.assertEqual([x['status'] for x in result], ['pending_identity'] * len(DISCLOSED_PARTIES))
         self.assertEqual(db.execute('SELECT COUNT(*) FROM relationship_edges').fetchone()[0], 0)
 
+    def test_name_prefix_alone_is_not_identity_review(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.executescript(SCHEMA)
+        db.executemany("INSERT INTO issuers VALUES (?,?,NULL,NULL,'2026-02-20')", [
+            ('0001022652','Inseego Corp.'), ('0000000002','HON HAI PRECISION INDUSTRY Synthetic Test Only')])
+        migrate(db)
+        migrate_graph(db)
+        focal = db.execute("SELECT entity_id FROM entity_issuer_links WHERE cik='0001022652'").fetchone()[0]
+        party = db.execute("SELECT entity_id FROM entity_issuer_links WHERE cik='0000000002'").fetchone()[0]
+        mapping = {DISCLOSED_PARTIES[0]['name']: party}
+        out = seed_inseego_manufacturers(db, issuer_entity_id=focal, counterparty_entities=mapping)
+        self.assertEqual(out[0]['status'], 'pending_identity_review')
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM relationship_edges').fetchone()[0], 0)
+        review = {DISCLOSED_PARTIES[0]['name']: {
+            'cik':'0000000003','identity_evidence_url':'https://example.invalid/identity',
+            'reviewer':'Synthetic reviewer','note':'Synthetic wrong CIK'}}
+        out = seed_inseego_manufacturers(db, issuer_entity_id=focal, counterparty_entities=mapping,
+                                         identity_reviews=review)
+        self.assertEqual(out[0]['status'], 'pending_identity_review')
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM relationship_edges').fetchone()[0], 0)
+
+    def test_wrong_focal_issuer_is_not_seeded(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.executescript(SCHEMA)
+        db.execute("INSERT INTO issuers VALUES ('0001033767','Unrelated Synthetic Issuer','','','2026-02-20')")
+        migrate(db)
+        migrate_graph(db)
+        focal = db.execute("SELECT entity_id FROM entity_issuer_links WHERE cik='0001033767'").fetchone()[0]
+        result = seed_inseego_manufacturers(db, issuer_entity_id=focal, counterparty_entities={})
+        self.assertEqual([x['status'] for x in result], ['pending_focal_identity'] * len(DISCLOSED_PARTIES))
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM relationship_edges').fetchone()[0], 0)
+
     def test_wrong_cik_entity_kind_is_rejected(self):
         db = sqlite3.connect(':memory:')
         db.row_factory = sqlite3.Row
