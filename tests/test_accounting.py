@@ -10,6 +10,7 @@ from research.entities import migrate as migrate_entities
 class AccountingTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
         self.addCleanup(self.db.close)
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript(SCHEMA)
