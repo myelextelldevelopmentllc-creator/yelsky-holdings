@@ -255,7 +255,7 @@
   });
   $("exposure-clear").addEventListener("click", () => {
     imported.edges = []; imported.focal = ""; decisions.clear();
-    // Preserve session events until page close; clear is not a private revocation.
+    journal.length = 0; // Explicit clear discards the local handoff, not private history.
     try { localStorage.removeItem(KEY); } catch {}
     renderFocals(); renderCandidate(); $("exposure-status").textContent = "Imported relationship queue and browser decisions cleared.";
     $("exposure-reviewer").value = ""; $("exposure-note").value = ""; $("exposure-attest").checked = false;

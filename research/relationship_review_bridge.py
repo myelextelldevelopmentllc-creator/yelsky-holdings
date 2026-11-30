@@ -119,6 +119,14 @@ def apply(db, packet, approval):
             event_id TEXT PRIMARY KEY, event_hash TEXT NOT NULL, evidence_id TEXT NOT NULL,
             browser_time TEXT NOT NULL, approval_hash TEXT NOT NULL,
             operator TEXT NOT NULL, FOREIGN KEY(event_id) REFERENCES relationship_review_events(event_id))""")
+        for operation in ("UPDATE","DELETE"):
+            db.execute(f"""CREATE TRIGGER IF NOT EXISTS relationship_handoff_no_{operation.lower()}
+                BEFORE {operation} ON relationship_handoff_audit BEGIN
+                SELECT RAISE(ABORT,'append_only_handoff_audit'); END""")
+        db.execute("""CREATE TRIGGER IF NOT EXISTS relationship_handoff_no_replace
+            BEFORE INSERT ON relationship_handoff_audit
+            WHEN EXISTS(SELECT 1 FROM relationship_handoff_audit WHERE event_id=NEW.event_id)
+            BEGIN SELECT RAISE(ABORT,'append_only_handoff_audit'); END""")
         imported = replayed = 0
         for event in packet["events"]:
             a = approvals[event["event_id"]]

@@ -1,6 +1,6 @@
 # Offline relationship review handoff — YEL-EXPOSURE-005/-017/-024
 
-PR #127 introduced strict private evidence history. This increment adds a separate session handoff to the existing review interface. The original confirmations-only v1 export and CLI remain unchanged. New review events include confirmation, rejection and explicit revocation. Session handoffs are untrusted drafts, not graph edges; export before page reload or close. Existing browser decisions are not reconstructed into event history. Clearing the queue is not a revocation. The original v1 graph is not a strict historical graph.
+PR #127 introduced strict private evidence history. This increment adds a separate session handoff to the existing review interface. The original confirmations-only v1 export and CLI remain unchanged. New review events include confirmation, rejection and explicit revocation. Session handoffs are untrusted drafts, not graph edges; export before clearing, page reload or close. Existing browser decisions are not reconstructed into event history. Clearing the queue is not a revocation. The original v1 graph is not a strict historical graph.
 
 ## Private workflow
 
