@@ -21,6 +21,10 @@ def seed_inseego_manufacturers(db, *, issuer_entity_id, counterparty_entities):
     canonical issuer entity ID. Missing or ambiguous names are reported pending;
     no name-only entities or fabricated CIK mapping is created.
     """
+    focal = db.execute('SELECT cik FROM entity_issuer_links WHERE entity_id=?',
+                       (issuer_entity_id,)).fetchone()
+    if not focal or focal[0] != ISSUER_CIK:
+        return [{'name': party['name'], 'status': 'pending_focal_identity'} for party in DISCLOSED_PARTIES]
     rows = []
     for party in DISCLOSED_PARTIES:
         entity_id = counterparty_entities.get(party['name'])
@@ -39,7 +43,7 @@ def seed_inseego_manufacturers(db, *, issuer_entity_id, counterparty_entities):
                 kind=party['kind'], evidence_url=FILING_URL,
                 evidence_label='Inseego FY2025 Form 10-K identifies this entity as a primary contract manufacturer',
                 observed_at='2026-02-20T00:00:00Z',
-                valid_from='2025-01-01T00:00:00Z', weight=1.0)
+                valid_from=None, weight=None)
             rows.append({'name': party['name'], 'status': 'recorded',
                          'edge_id': edge_id, 'relationship': 'manufactures_for'})
         except (ValueError, KeyError):
