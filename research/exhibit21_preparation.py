@@ -10,11 +10,11 @@ import json
 import re
 from urllib.parse import urlsplit
 from .relationship_evidence import instant, required
-from .exhibit21_html import row_fingerprint
+from .exhibit21_html import parse, row_fingerprint
 
 
 def prepare(*,issuer_node,issuer_cik,url,public_at,as_of_date,rights_reference,
-            permission,rows):
+            permission,rows,document_bytes=None):
     required(issuer_node,issuer_cik,url,rights_reference)
     if not re.fullmatch(r"[0-9]{10}",issuer_cik):
         raise ValueError("invalid_issuer_cik")
@@ -41,6 +41,16 @@ def prepare(*,issuer_node,issuer_cik,url,public_at,as_of_date,rights_reference,
         raise ValueError("invalid_exact_exhibit_permission")
     if not isinstance(rows,list) or len(rows)>1000:
         raise ValueError("invalid_exhibit_rows")
+    if exact:
+        # Reparse the exact approved bytes at the final preparation boundary.
+        # A self-consistent caller-generated hash is not evidence of a source row.
+        parsed=parse(document_bytes,url=url,rights_reference=rights_reference,
+                     table_index=permission["table_index"],permission=permission)
+        original={row["locator"]:row for row in parsed["rows"]}
+    else:
+        if document_bytes is not None:
+            raise ValueError("manual_mode_cannot_claim_document_bytes")
+        original={}
     candidates=[]; pending=[]; by_node={}; locators=set()
     for row in rows:
         fields={"locator","node_id","identity_review_reference","jurisdiction"}
@@ -59,6 +69,11 @@ def prepare(*,issuer_node,issuer_cik,url,public_at,as_of_date,rights_reference,
             required(binding["legal_name"],row["locator"])
             if len(binding["legal_name"])>500:
                 raise ValueError("invalid_exact_legal_name")
+            source_row=original.get(row["locator"])
+            if (source_row is None or
+                    (binding["legal_name"],binding["jurisdiction"])!=
+                    (source_row["legal_name"],source_row["jurisdiction"])):
+                raise ValueError("row_not_in_approved_document")
             if not re.fullmatch(r"table "+str(permission["table_index"])+r", row [0-9]+",row["locator"]):
                 raise ValueError("exact_row_locator_mismatch")
         required(row["locator"])
@@ -81,6 +96,8 @@ def prepare(*,issuer_node,issuer_cik,url,public_at,as_of_date,rights_reference,
         # Do not merge name-only or jurisdiction-only records. Same canonical
         # node with conflicting disclosed jurisdiction stays unresolved.
         by_node.setdefault(row["node_id"],[]).append(row)
+    if exact and locators!=set(original):
+        raise ValueError("incomplete_approved_table_rows")
     for node,group in sorted(by_node.items()):
         jurisdictions={r["jurisdiction"] for r in group}
         if len(jurisdictions)>1:

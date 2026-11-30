@@ -29,7 +29,7 @@ class ExhibitHTMLTests(unittest.TestCase):
             public_at="2025-02-01T00:00:00Z",as_of_date="2024-12-31",rights_reference="synthetic",
             permission=dict(url=self.url,rights_reference="synthetic",local_analysis_permitted=True,
                 derived_metadata_permitted=True,exhibit_scope_reviewed=True,
-                document_sha256=out["document_sha256"],table_index=1),rows=rows)
+                document_sha256=out["document_sha256"],table_index=1),rows=rows,document_bytes=self.html)
         self.assertEqual(prepared["candidates"][0]["scope"],"subsidiary_listing")
         self.assertIsNone(prepared["candidates"][0]["percent"])
         self.assertEqual(prepared["candidates"][0]["document_sha256"],out["document_sha256"])
@@ -78,17 +78,18 @@ class ExhibitHTMLTests(unittest.TestCase):
             return bind_rows(out,{row["locator"]:binding}),permission
         rows,permission=bound(self.html)
         newer,new_permission=bound(self.html+b"<!-- changed source bytes -->")
-        def run(rows,permission,url=None):
+        def run(rows,permission,url=None,html=None):
             return prepare(issuer_node="a",issuer_cik="0000000001",url=url or self.url,
                 public_at="2025-02-01T00:00:00Z",as_of_date="2024-12-31",
-                rights_reference="synthetic",permission=permission,rows=rows)
+                rights_reference="synthetic",permission=permission,rows=rows,
+                document_bytes=self.html if html is None else html)
         first=run(rows,permission)["candidates"][0]
-        second=run(newer,new_permission)["candidates"][0]
+        second=run(newer,new_permission,html=self.html+b"<!-- changed source bytes -->")["candidates"][0]
         self.assertNotEqual(first["candidate_id"],second["candidate_id"])
         first_binding=first["row_bindings"][0]["binding"]
         self.assertIsNot(first_binding,rows[0]["exact_binding"])
         with self.assertRaisesRegex(ValueError,"exact_row_provenance_mismatch"):
-            run(rows,new_permission)
+            run(rows,new_permission,html=self.html+b"<!-- changed source bytes -->")
         other_url=self.url.replace("ex21.htm","other.htm")
         with self.assertRaisesRegex(ValueError,"exact_row_provenance_mismatch"):
             run(rows,dict(permission,url=other_url),other_url)
@@ -99,5 +100,42 @@ class ExhibitHTMLTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"exact_row_provenance_mismatch"):
             run(changed,permission)
         weaker={k:v for k,v in permission.items() if k not in ("document_sha256","table_index")}
-        with self.assertRaisesRegex(ValueError,"invalid_exhibit_row_provenance"):
+        with self.assertRaisesRegex(ValueError,"manual_mode_cannot_claim_document_bytes"):
             run(rows,weaker)
+
+
+    def test_exact_bytes_reparsed_and_complete_rows_required(self):
+        from copy import deepcopy
+        from research.exhibit21_html import row_fingerprint
+        html=self.html.replace(b"</table>",b"<tr><td>Other LLC</td><td>Texas</td></tr></table>")
+        out=self.parse(html)
+        rows=bind_rows(out,{})
+        permission=dict(url=self.url,rights_reference="synthetic",local_analysis_permitted=True,
+                        derived_metadata_permitted=True,exhibit_scope_reviewed=True,
+                        document_sha256=out["document_sha256"],table_index=1)
+        def run(rows,document_bytes=html,permission=permission):
+            return prepare(issuer_node="a",issuer_cik="0000000001",url=self.url,
+                public_at="2025-02-01T00:00:00Z",as_of_date="2024-12-31",
+                rights_reference="synthetic",permission=permission,rows=rows,
+                document_bytes=document_bytes)
+        self.assertEqual(len(run(rows)["pending"]),2)
+        self.assertEqual(run(rows),run(list(reversed(rows))))
+        with self.assertRaisesRegex(ValueError,"incomplete_approved_table_rows"):
+            run(rows[:1])
+        with self.assertRaisesRegex(ValueError,"invalid_html_size"):
+            run(rows,None)
+        with self.assertRaisesRegex(ValueError,"exact_document_permission_required"):
+            run(rows,html+b"<!-- different bytes -->")
+        for field,value in (("legal_name","Invented LLC"),("jurisdiction","Invented"),
+                            ("locator","table 1, row 99")):
+            changed=deepcopy(rows)
+            binding=changed[0]["exact_binding"]
+            binding[field]=value
+            if field in changed[0]:
+                changed[0][field]=value
+            changed[0]["binding_sha256"]=row_fingerprint(binding)
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ValueError,"row_not_in_approved_document"):
+                    run(changed)
+        with self.assertRaisesRegex(ValueError,"duplicate_or_invalid_locator"):
+            run([rows[0],rows[0]])
