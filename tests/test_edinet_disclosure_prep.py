@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone, timedelta
 from hashlib import sha256
 import json
 import unittest
-from research.edinet_disclosure_prep import parse_fixture, fixture_format_eligible
+from research.edinet_disclosure_prep import parse_fixture, fixture_format_eligible, fixture_window_eligible
 
 DAY = date(2024,4,1)
 NOW = datetime(2024,4,1,4,tzinfo=timezone.utc)
@@ -104,3 +104,44 @@ class EdinetDisclosureTests(unittest.TestCase):
 
     def test_empty_list_is_not_coverage_claim(self):
         self.assertFalse(self.eligible(self.parse([])))
+
+class EdinetWindowTests(unittest.TestCase):
+    def make(self, day, rows, known=NOW):
+        raw=payload(rows,parameter={"date":day.isoformat(),"type":"2"})
+        return parse_fixture(raw,file_date=day,retrieved_at=known)
+
+    def eligible(self, lists, doc="S0000001"):
+        return fixture_window_eligible(lists,doc,1,as_of_public=NOW,as_of_known=NOW)
+
+    def test_cross_day_event_blocks_parent_and_child(self):
+        prior=DAY-timedelta(days=1)
+        original=row(submitDateTime="2024-03-31 10:00")
+        child=row(seqNumber=2,docID="S0000002",parentDocID="S0000001",
+                  submitDateTime="2024-03-31 11:00")
+        a=self.make(prior,[original,child])
+        self.assertTrue(self.eligible([a,self.make(DAY,[])]))
+        for flags in ({"withdrawalStatus":"1"},{"docInfoEditStatus":"1"},
+                      {"disclosureStatus":"1"},{"disclosureStatus":"3"}):
+            event=row(docID="S0000003",parentDocID="S0000001",**flags)
+            b=self.make(DAY,[event])
+            self.assertFalse(self.eligible([a,b]))
+            self.assertFalse(self.eligible([a,b],doc="S0000002"))
+
+    def test_missing_days_duplicate_days_and_old_refresh(self):
+        prior=DAY-timedelta(days=1)
+        a=self.make(prior,[row(submitDateTime="2024-03-31 10:00")])
+        b=self.make(DAY,[])
+        self.assertFalse(self.eligible([a]))
+        self.assertFalse(self.eligible([a,b,b]))
+        gap=self.make(DAY-timedelta(days=2),[row(submitDateTime="2024-03-30 10:00")])
+        self.assertFalse(self.eligible([gap,b]))
+        old=self.make(prior,[row(submitDateTime="2024-03-31 10:00")],NOW-timedelta(hours=2))
+        self.assertFalse(self.eligible([old,b]))
+
+    def test_cyclic_and_deep_parents(self):
+        a=row(parentDocID="S0000002")
+        b=row(seqNumber=2,docID="S0000002",parentDocID="S0000001")
+        self.assertFalse(self.eligible([self.make(DAY,[a,b])]))
+        rows=[row(seqNumber=i+1,docID=f"S{i+1:07d}",
+                  parentDocID=f"S{i:07d}" if i else None) for i in range(1100)]
+        self.assertTrue(self.eligible([self.make(DAY,rows)],doc="S0001100"))

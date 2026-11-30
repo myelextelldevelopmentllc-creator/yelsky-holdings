@@ -186,37 +186,77 @@ def parse_fixture(raw, *, file_date, retrieved_at, rights="synthetic_only"):
     return DailySnapshot(file_date,known,tuple(sorted(parsed,key=lambda r:r.sequence)),digest)
 
 
-def fixture_format_eligible(snapshot, document_id, mode, *, as_of_public, as_of_known):
-    """Conservative snapshot-only candidate check; never permission to fetch or serve.
-
-    Refuse event rows, duplicates for the same document, future snapshots, stale
-    snapshots, and known parent blocks. Absence of parent evidence is not clearance.
-    """
-    public, known = _utc(as_of_public), _utc(as_of_known)
-    if not isinstance(snapshot, DailySnapshot) or snapshot.rights != "synthetic_only":
-        raise ValueError("synthetic snapshot required")
-    if type(mode) is not int or not 1 <= mode <= 5:
-        raise ValueError("unknown document mode")
-    if not snapshot.retrieved_at <= min(public, known) <= max(public, known):
-        return False
-    if max(public, known) - snapshot.retrieved_at > timedelta(hours=24):
-        return False
-    def check(doc, visited):
-        if doc in visited:
+def _eligible_rows(rows, document_id, mode, cutoff):
+    """Linear indexing and iterative traversal, with fail-closed event handling."""
+    by_id = {}
+    blocked = set()
+    for row in rows:
+        by_id.setdefault(row.document_id, []).append(row)
+        if row.row_kind == "event" and row.parent_id is not None:
+            blocked.add(row.parent_id)
+    current, visited = document_id, set()
+    while current is not None:
+        if current in visited or current in blocked:
             return False
-        matches = [r for r in snapshot.rows if r.document_id == doc]
+        visited.add(current)
+        matches = by_id.get(current, ())
         if len(matches) != 1:
             return False
-        r = matches[0]
-        if (r.state != "listed_eligible" or r.row_kind != "document_state"
-                or r.submitted_minute + timedelta(minutes=1) > min(public,known)):
+        row = matches[0]
+        if (row.state != "listed_eligible" or row.submitted_minute is None
+                or row.submitted_minute + timedelta(minutes=1) > cutoff):
             return False
-        if any(e.withdrawal == "1" and e.parent_id == doc for e in snapshot.rows):
+        if current == document_id and not row.formats[mode - 1]:
             return False
-        if r.parent_id is not None and not check(r.parent_id, visited | {doc}):
-            return False
-        return True
-    if not check(document_id,set()):
+        current = row.parent_id
+    return True
+
+
+def _eligible_snapshot(snapshot, public, known):
+    if not isinstance(snapshot, DailySnapshot) or snapshot.rights != "synthetic_only":
+        raise ValueError("synthetic snapshot required")
+    return (snapshot.retrieved_at <= min(public, known)
+            and max(public, known) - snapshot.retrieved_at <= timedelta(hours=24))
+
+
+def _mode(mode):
+    if type(mode) is not int or not 1 <= mode <= 5:
+        raise ValueError("unknown document mode")
+
+
+def fixture_format_eligible(snapshot, document_id, mode, *, as_of_public, as_of_known):
+    """Single-list fixture candidate only; not evidence of other filing days."""
+    public, known = _utc(as_of_public), _utc(as_of_known)
+    _mode(mode)
+    return (_eligible_snapshot(snapshot, public, known)
+            and _eligible_rows(snapshot.rows, document_id, mode, min(public, known)))
+
+
+def fixture_window_eligible(snapshots, document_id, mode, *, as_of_public, as_of_known):
+    """Require a short contiguous rechecked window including the current JST day.
+
+    The earliest provided list is only a window boundary, not an assertion of
+    complete history. Missing parents and all linked events block candidates.
+    Never authorizes actual document retrieval or service.
+    """
+    public, known = _utc(as_of_public), _utc(as_of_known)
+    _mode(mode)
+    if type(snapshots) not in (tuple, list) or not 1 <= len(snapshots) <= 31:
+        raise ValueError("bounded snapshot window required")
+    if not all(_eligible_snapshot(s, public, known) for s in snapshots):
         return False
-    r = next(r for r in snapshot.rows if r.document_id == document_id)
-    return r.formats[mode-1]
+    cutoff = min(public, known)
+    current_day = cutoff.astimezone(JST).date()
+    ordered = sorted(snapshots, key=lambda s: s.file_date)
+    if ordered[-1].file_date != current_day:
+        return False
+    first = ordered[0].file_date
+    for i, s in enumerate(ordered):
+        if (s.file_date != first + timedelta(days=i)
+                or s.retrieved_at.astimezone(JST).date() != current_day):
+            return False
+    if max(s.retrieved_at for s in ordered) - min(s.retrieved_at for s in ordered) > timedelta(hours=1):
+        return False
+    if sum(len(s.rows) for s in ordered) > MAX_ROWS:
+        return False
+    return _eligible_rows((row for s in ordered for row in s.rows), document_id, mode, cutoff)
