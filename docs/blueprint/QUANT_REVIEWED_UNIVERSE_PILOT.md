@@ -96,3 +96,79 @@ automatic merge. No production activation. Canonical dated identity/roster,
 classification lineage, source rights, complete accounting and historical
 price gates still apply. Stop before advancing to a major stage and repeat
 the documented quantitative transition audit.
+
+## Independent audit: revision-first classification method v2
+
+29 November 2026. Main at audit start:
+21d8c8fb7898e62a0f40a103002ab5e8a846dce0. #122 merged, #123 exact-head
+CI 46341496739 passed, #116 remains open and requires base revalidation.
+Checked changed paths of all eleven open PRs (#109, #111, #114–#118,
+#123–#126). No overlap with this quantitative-only correction. Unified
+annual-factor-to-strategy replay integration is deferred until #116/#123
+are accepted; no duplicate or stacked PR for that integration is created.
+
+The v1 selector tests interval validity before selecting an eligible latest
+revision. This can resurrect a superseded open-ended classification if a
+newly reviewed correction closes its interval before the decision date or
+moves its start beyond the decision date. A synthetic regression reproduces
+this defect in v1 and verifies that v2 excludes the issuer from classified
+peers while retaining it in the attested roster.
+
+The explicit method argument REVISION_METHOD (reviewed-peer-universe-v2)
+requires a stable classification_id on each supplied classification revision.
+The ID identifies a logical classification interval within issuer and scheme,
+not a country code, canonical identity or inferred sequence. For the chosen
+scheme, enforce public/knowledge/review cutoffs, select latest eligible public
+revision inside each lineage first, then test its effective interval.
+Equally timed latest revisions are ambiguous; conservatively withhold the
+issuer even if a disputed revision appears inactive. Two independently
+active lineages are also ambiguous regardless of release ordering. Adjacent
+half-open intervals are valid. Delayed reviews cannot retroactively change
+an earlier decision. Different schemes do not supersede one another.
+Original evidence is retained in the manifest, and selected lineage/revision
+and exclusion counts/reasons are visible. Upstream must attest correct
+lineage IDs, complete revisions, source rights and historical classification
+coverage; this does not create or resolve a canonical registry.
+
+Preserve existing v1 interface/default and exact replay for already-created
+synthetic artifacts. New integration must explicitly select v2 and may not
+use v1 for validated historical classification. Replay dispatches by the
+manifest's immutable method; v1 results are not silently recomputed as v2.
+Nine regression test methods cover closed/reopened boundaries, delayed review,
+future effective start, adjacent and overlapping intervals, equal-release
+ambiguity, scheme isolation, required lineage, legacy replay and deterministic
+v2 replay. Run python3 -m unittest discover -s tests -p
+ test_quant_classification_revisions.py -v (on one shell line).
+No core data files, global registries, saved strategies, provider calls,
+production activation, paid access, or automatic merges. Exact-head full CI
+and current-base reconciliation required; unpushed parallel work cannot be
+exhaustively verified.
+
+During implementation #126 merged. Compared all five changed global paths;
+no overlap. Recreated the correction from main
+7c57c05029d7e4dad81065534a4db32aa2184f1b without deleting the old branch.
+
+A second concurrent change merged #109; compared six additional commits and
+four accounting paths. No overlap. Final base at reconciliation:
+1e7abc46851810366c704d35c19f0e25ecd360c7.
+
+## Revocation safeguard (same PR, pre-acceptance)
+
+A closed interval alone cannot express withdrawal of an entire erroneous logical
+classification. V2 now accepts an optional status of active (default for prior
+inputs) or revoked on each classification revision. A reviewed revocation is a
+whole-lineage withdrawal, not a delisting or a statement about the issuer's
+actual business. It follows identical public, local knowledge and review gates
+and latest-release selection. Retain valid interval metadata for schema audit;
+the revoked revision never supplies a classification, irrespective of that
+interval. Do not resurrect superseded records. Another independently active
+lineage may supply classification; explicit later reviewed active revision may
+reinstate the withdrawn lineage. Equally timed active/revoked revisions remain
+ambiguous. Unknown statuses fail closed. V1 remains legacy replay only; v2
+inputs without status retain their existing outputs and replay behavior.
+Four additional synthetic regressions cover revocation, delayed review,
+lineage isolation/reinstatement, equal-release disputes and invalid status.
+No canonical classification or exposure-store changes, no live activation.
+Reconcile the existing #129 PR (not a duplicate PR) against pinned main
+48e888cde84ed9f845aea18325b6e66f4e22c895; previous combined #134 CI passed on prior exact heads, but its
+result is not fresh evidence for this changed head. Revalidate before merging.
