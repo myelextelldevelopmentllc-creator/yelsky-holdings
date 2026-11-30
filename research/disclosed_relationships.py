@@ -85,6 +85,8 @@ def import_review_ledger(db, ledger):
         raise ValueError('invalid_relationship_decisions')
     if any(not isinstance(item, dict) or item.get('decision') != 'confirmed' for item in decisions):
         raise ValueError('ledger_must_contain_only_confirmations')
+    if any(isinstance(item.get('candidate_id'),str) and item['candidate_id'].startswith('extracted-v2:') for item in decisions):
+        raise ValueError('extracted_candidate_requires_private_adapter')
     migrate(db)
     db.execute('SAVEPOINT disclosed_relationship_import')
     results = []
