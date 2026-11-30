@@ -28,3 +28,7 @@ Backup: use SQLite online backup, not a bare copy of a live WAL database; encryp
 Benchmark: target 50 human-reviewed questions covering answerability, stale and revoked data, adversarial text and isolation. Score correctness, semantic citation support, abstention, leakage, latency and resource use. No model quality measured here. Pin specific Qwen/Llama checkpoint and model license; pin FAISS/MLflow software and dependency licenses; no telemetry or artifact egress. No model integration or license clearance.
 
 Run full interface CI and synthetic tests. Do not promote feature status. No owner corpus, OCI, D1 contents or credentials accessed. No deployment or merge.
+
+## Follow-up acceptance fixtures
+
+The PR includes real-index synthetic doctor/review/revocation coverage, an isolated SQLite online backup/restore and revocation-replay test, and a seed of 50 synthetic benchmark questions (25 answerable, 25 deliberately unsupported future periods). No model execution or owner encrypted backup has been verified. The benchmark is not a human-reviewed production quality suite; hostile text and authorization tests are separate. The branch incorporates newer unrelated main work after overlap review.

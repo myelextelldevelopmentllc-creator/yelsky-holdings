@@ -27,6 +27,7 @@ def dispatch(root: Path, operation: str, arguments: dict, *,
              "timestamp_utc": datetime.now(timezone.utc).isoformat(),
              "outcome": "invalid_request", "result_count": 0}
     results = []
+    validated = False
     try:
         if not isinstance(operation, str) or operation not in ALLOWED_TOOLS:
             audit["outcome"] = "denied"
@@ -43,6 +44,9 @@ def dispatch(root: Path, operation: str, arguments: dict, *,
                 raise ValueError("Invalid feature")
             if type(limit) is not int or not 1 <= limit <= 100:
                 raise ValueError("Invalid limit")
+            if not 1 <= len(re.findall(r"[^\W_]+", query, flags=re.UNICODE)) <= 30:
+                raise ValueError("Invalid search tokens")
+            validated = True
             rows = full_text_search(root, query, feature=feature, limit=limit,
                                     today=today, timeout_seconds=2.0)
             results = [{"document_id": row["document_id"], "passage_id": row["chunk_id"],
@@ -61,6 +65,8 @@ def dispatch(root: Path, operation: str, arguments: dict, *,
         audit["outcome"] = "unavailable"
     except (ValueError, TypeError):
         results = []
+        if validated:
+            audit["outcome"] = "unavailable"
     audit["result_count"] = len(results)
     audit["evidence_digest"] = hashlib.sha256(json.dumps(
         [row["passage_id"] for row in results], separators=(",", ":")).encode()).hexdigest()
