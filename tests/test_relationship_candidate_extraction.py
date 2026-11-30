@@ -92,3 +92,9 @@ class CandidateTests(unittest.TestCase):
             self.run_sentence(sentence,public_cutoff="2025-01-01T00:00:00Z")
         with self.assertRaisesRegex(ValueError,"publication_outside_cutoff"):
             self.run_sentence(sentence,metadata=dict(self.meta,public_at="2999-01-01T00:00:00Z"))
+
+
+    def test_resolved_out_of_scope_punctuation_variant_abstains(self):
+        aliases=self.aliases+[dict(alias="Synthetic Beta Corp",node_id="a",review_reference="conflicting")]
+        result=self.run_sentence("Synthetic Alpha Inc. supplies Synthetic Beta Corp.",aliases=aliases)
+        self.assertIsNone(prediction(result))

@@ -4,7 +4,9 @@ Uses existing graph node IDs, Evidence and Review semantics. Generic legacy
 'owns' edges never become typed ownership claims automatically. No ingestion,
 identity creation, persistence, or production integration.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict, replace
+from hashlib import sha256
+import json
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from .relationship_evidence import Evidence, Review, instant, required, snapshot
@@ -38,6 +40,13 @@ def _share(value):
     return d
 
 
+def _binding(kind,record):
+    # Use exact reviewed metadata, including classification and denominator.
+    # Decimal is represented as text, not a binary floating-point value.
+    return kind+":"+sha256(json.dumps(asdict(record),sort_keys=True,separators=(",",":"),
+        ensure_ascii=True,default=str).encode()).hexdigest()
+
+
 @dataclass(frozen=True)
 class OwnershipClaim:
     evidence: Evidence
@@ -69,6 +78,10 @@ class OwnershipClaim:
             raise ValueError("subsidiary_listing_requires_point_observation")
 
     @property
+    def review_id(self):
+        return _binding('ownership',self)
+
+    @property
     def key(self):
         return self.evidence.source,self.evidence.target,self.scope,self.basis
 
@@ -92,11 +105,14 @@ def project(claims,reviews,*,public_cutoff,knowledge_cutoff,effective_at,
     # The existing projection handles immutable events and revocations.
     # Group each claim independently so one scope cannot confirm another.
     by_id={}
+    bindings={c.review_id:c.evidence.evidence_id for c in unique.values()}
     for review in reviews:
-        if review.evidence_id not in unique:
+        if instant(review.known_at)>knowledge:
+            continue
+        if review.evidence_id not in bindings:
             raise ValueError("review_without_typed_evidence")
-        if instant(review.known_at)<=knowledge:
-            by_id.setdefault(review.evidence_id,[]).append(review)
+        eid=bindings[review.evidence_id]
+        by_id.setdefault(eid,[]).append(replace(review,evidence_id=eid))
     # Duplicate event IDs across claims are invalid even when evaluated separately.
     events={}
     for group in by_id.values():
@@ -116,7 +132,7 @@ def project(claims,reviews,*,public_cutoff,knowledge_cutoff,effective_at,
         if c.as_of_date is not None:
             timing="point_observed" if point==_date(c.as_of_date) else "other_point"
         groups.setdefault(c.key,[]).append(dict(
-            evidence_id=e.evidence_id,source_url=e.url,label=e.label,
+            evidence_id=e.evidence_id,typed_review_id=c.review_id,source_url=e.url,label=e.label,
             identity_review_reference=c.identity_review_reference,rights_reference=c.rights_reference,
             public_at=e.public_at,known_at=e.known_at,review_known_at=audit["review_known_at"],
             decision=audit["decision"],polarity=e.polarity,timing=timing,
@@ -201,8 +217,12 @@ class CorporateEvent:
     identity_review_reference: str
     rights_reference: str
 
+    @property
+    def review_id(self):
+        return _binding('corporate-event',self)
+
     def __post_init__(self):
-        if self.evidence.kind!="owns" or self.event_type not in EVENT_TYPES:
+        if not isinstance(self.evidence,Evidence) or self.evidence.kind!="owns" or self.event_type not in EVENT_TYPES:
             raise ValueError("invalid_corporate_event")
         required(self.identity_review_reference,self.rights_reference)
         if self.evidence.effective_from is not None or self.evidence.effective_until is not None:
@@ -222,15 +242,17 @@ def event_history(events,reviews,*,public_cutoff,knowledge_cutoff,through_date):
             raise ValueError("conflicting_event_evidence_id")
         unique[eid]=event
     by_id={}; by_event_id={}
+    bindings={event.review_id:eid for eid,event in unique.items()}
     for review in reviews:
-        if review.evidence_id not in unique:
-            raise ValueError("review_without_event_evidence")
         if instant(review.known_at)>knowledge:
             continue
+        if review.evidence_id not in bindings:
+            raise ValueError("review_without_event_evidence")
         if review.event_id in by_event_id and by_event_id[review.event_id]!=review:
             raise ValueError("conflicting_immutable_id")
         by_event_id[review.event_id]=review
-        by_id.setdefault(review.evidence_id,[]).append(review)
+        eid=bindings[review.evidence_id]
+        by_id.setdefault(eid,[]).append(replace(review,evidence_id=eid))
     groups={}
     for eid,event in unique.items():
         e=event.evidence
@@ -241,7 +263,7 @@ def event_history(events,reviews,*,public_cutoff,knowledge_cutoff,through_date):
         row=view[e.key]["evidence"][0]
         if row["decision"]=="confirmed":
             key=(e.source,e.target,event.event_type,event.event_date)
-            groups.setdefault(key,[]).append(dict(evidence_id=eid,polarity=e.polarity,url=e.url,
+            groups.setdefault(key,[]).append(dict(evidence_id=eid,typed_review_id=event.review_id,polarity=e.polarity,url=e.url,
                 public_at=e.public_at,known_at=e.known_at,review_known_at=row["review_known_at"],
                 identity_review_reference=event.identity_review_reference,rights_reference=event.rights_reference))
     result=[]
