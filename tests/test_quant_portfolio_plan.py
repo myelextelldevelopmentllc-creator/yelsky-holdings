@@ -33,7 +33,7 @@ def fixture():
 def prepare(calendar, roster, inputs, left, right, limits=None):
     run = execute(roster, inputs, left, right) if limits is None else execute(
         roster, inputs, left, right, limits=limits)
-    approval = {"config_id": allocation_config_id(run, long_budget=".4", short_budget=".4"),
+    approval = {"config_id": allocation_config_id(run, long_budget="0.4", short_budget="0.4"),
                 "known_at": "2020-05-01T00:00:00Z",
                 "reviewed_at": "2020-05-01T01:00:00Z", "evidence": "synthetic approval"}
     decisions = [{"comparison_run": run, "decision_at": "2020-06-05T20:00:00Z",
@@ -42,7 +42,7 @@ def prepare(calendar, roster, inputs, left, right, limits=None):
 
 
 def plan(*args):
-    return plan_targets(*args, long_budget=".4", short_budget=".4")
+    return plan_targets(*args, long_budget="0.4", short_budget="0.4")
 
 
 class PortfolioPlanTests(unittest.TestCase):
@@ -82,9 +82,9 @@ class PortfolioPlanTests(unittest.TestCase):
     def test_policy_and_strategy_approval_pinned(self):
         args = prepare(*fixture())
         with self.assertRaises(ValueError):
-            plan_targets(*args, long_budget=".5", short_budget=".4")
+            plan_targets(*args, long_budget="0.5", short_budget="0.4")
         with self.assertRaises(ValueError):
-            plan_targets(*args, long_budget=".8", short_budget=".8")
+            plan_targets(*args, long_budget="0.8", short_budget="0.8")
         calendar, roster, inputs, left, right = fixture()
         left["factors"][FACTOR]["max_age_days"] += 1
         changed = prepare(calendar, roster, inputs, left, right)
@@ -117,7 +117,7 @@ class PortfolioPlanTests(unittest.TestCase):
         calendar, roster, inputs, left, right = fixture()
         run = execute(roster, inputs, left, right, limits=None)
         with self.assertRaises(ValueError):
-            allocation_config_id(run, long_budget=".4", short_budget=".4")
+            allocation_config_id(run, long_budget="0.4", short_budget="0.4")
 
     def test_replay_detects_tampered_targets(self):
         run = plan(*prepare(*fixture()))
