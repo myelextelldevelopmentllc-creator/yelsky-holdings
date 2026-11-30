@@ -4,6 +4,7 @@ import unittest
 
 from research.relationship_evidence import (
     Evidence, Review, from_disclosed_edge, snapshot, observed_coverage, evaluate_candidates,
+    search_status, supply_reachability,
 )
 
 EARLY = "2025-01-01T00:00:00Z"
@@ -81,10 +82,13 @@ class EvidenceTests(unittest.TestCase):
                    kind="supplies", evidence_url=self.e.url, evidence_label="Synthetic",
                    valid_from=EARLY, valid_until=END, reviewed_at=REVIEWED,
                    reviewer="Analyst", review_note="Checked", weight=1)
-        item, review = from_disclosed_edge(row, public_at=PUBLIC, local_receipt_at=KNOWN)
+        item, review = from_disclosed_edge(row, public_at=PUBLIC, local_receipt_at=KNOWN,
+                                               local_review_receipt_at=LATE)
         self.assertEqual(self.snap([item], [review])[self.key]["status"], "confirmed")
+        self.assertEqual(self.snap([item], [review], knowledge_cutoff=REVIEWED)[self.key]["evidence"][0]["decision"], "pending")
         with self.assertRaises(ValueError):
-            from_disclosed_edge(dict(row, reviewed_at=None), public_at=PUBLIC, local_receipt_at=KNOWN)
+            from_disclosed_edge(dict(row, reviewed_at=None), public_at=PUBLIC, local_receipt_at=KNOWN,
+                                local_review_receipt_at=LATE)
 
     def test_coverage_has_no_invented_denominator(self):
         extra = replace(self.e, evidence_id="e2")
@@ -111,3 +115,29 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(result["coverage"], 2/3)
         with self.assertRaisesRegex(ValueError, "issuer_split_leakage"):
             evaluate_candidates(rows + [dict(rows[0], passage_id="5", split="heldout")])
+
+
+    def test_search_states_distinguish_absence_from_rejection(self):
+        args = dict(selected_documents=["a"], reviewed_documents=["a"],
+                    complete_review_attested=True)
+        self.assertEqual(search_status(**args, candidate_states=[]), "no_relationship_disclosed")
+        self.assertEqual(search_status(**args, candidate_states=["rejected"]), "reviewed_candidates_not_confirmed")
+        self.assertEqual(search_status(**args, candidate_states=["pending"]), "pending")
+        self.assertEqual(search_status(**args, candidate_states=["confirmed"]), "confirmed")
+        self.assertEqual(search_status(selected_documents=["a"], reviewed_documents=[], candidate_states=[]), "unsearched")
+        self.assertEqual(search_status(selected_documents=["a", "b"], reviewed_documents=["a"], candidate_states=[]), "searched_partial")
+
+    def test_bounded_supply_paths_cycle_and_deduplication(self):
+        graph = {(a, b, kind): {"status": status} for a, b, kind, status in [
+            ("A", "B", "supplies", "confirmed"), ("A", "B", "manufactures_for", "confirmed"),
+            ("B", "C", "supplies", "confirmed"), ("A", "D", "supplies", "confirmed"),
+            ("D", "C", "supplies", "confirmed"), ("C", "A", "supplies", "confirmed"),
+            ("C", "E", "owns", "confirmed"), ("C", "F", "supplies", "conflicting"),
+        ]}
+        view = supply_reachability(graph, focal="A", direction="downstream")
+        self.assertEqual(view["entities"], ["B", "C", "D"])
+        self.assertEqual(len(view["paths"]), 4)
+        self.assertEqual(len(view["cycles"]), 2)
+        self.assertIsNone(view["aggregate_exposure"])
+        self.assertEqual(supply_reachability(graph, focal="C", max_depth=1)["entities"], ["B", "D"])
+        self.assertTrue(supply_reachability(graph, focal="A", direction="downstream", max_steps=1)["truncated"])

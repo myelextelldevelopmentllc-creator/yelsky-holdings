@@ -21,6 +21,19 @@ class SeedTests(unittest.TestCase):
         self.assertEqual([x['status'] for x in result], ['pending_identity'] * len(DISCLOSED_PARTIES))
         self.assertEqual(db.execute('SELECT COUNT(*) FROM relationship_edges').fetchone()[0], 0)
 
+    def test_wrong_focal_issuer_is_not_seeded(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.executescript(SCHEMA)
+        db.execute("INSERT INTO issuers VALUES ('0001033767','Unrelated Synthetic Issuer','','','2026-02-20')")
+        migrate(db)
+        migrate_graph(db)
+        focal = db.execute("SELECT entity_id FROM entity_issuer_links WHERE cik='0001033767'").fetchone()[0]
+        result = seed_inseego_manufacturers(db, issuer_entity_id=focal, counterparty_entities={})
+        self.assertEqual([x['status'] for x in result], ['pending_focal_identity'] * len(DISCLOSED_PARTIES))
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM relationship_edges').fetchone()[0], 0)
+
     def test_wrong_cik_entity_kind_is_rejected(self):
         db = sqlite3.connect(':memory:')
         db.row_factory = sqlite3.Row

@@ -142,6 +142,9 @@ def snapshot(evidence, reviews, *, public_cutoff, knowledge_cutoff, effective_at
             "polarity": record.polarity, "url": record.url, "label": record.label,
             "public_at": record.public_at, "known_at": record.known_at,
             "review_event_id": visible[-1].event_id if visible else None,
+            "review_known_at": visible[-1].known_at if visible else None,
+            "reviewer": visible[-1].reviewer if visible else None,
+            "review_note": visible[-1].note if visible else None,
         })
     result = {}
     for key, rows in grouped.items():
@@ -159,7 +162,7 @@ def snapshot(evidence, reviews, *, public_cutoff, knowledge_cutoff, effective_at
     return result
 
 
-def from_disclosed_edge(row, *, public_at, local_receipt_at):
+def from_disclosed_edge(row, *, public_at, local_receipt_at, local_review_receipt_at):
     """Adapt an existing v1 reviewed DB row with independently verified times.
 
     Neither observed_at nor import time is silently substituted for SEC
@@ -169,8 +172,11 @@ def from_disclosed_edge(row, *, public_at, local_receipt_at):
     item = Evidence(row["edge_id"], row["source_node"], row["target_node"],
                     row["kind"], row["evidence_url"], row["evidence_label"],
                     public_at, local_receipt_at, row["valid_from"], row["valid_until"])
+    reviewed_at = instant(row["reviewed_at"])
+    if reviewed_at < instant(public_at) or reviewed_at > instant(local_review_receipt_at):
+        raise ValueError("invalid_review_receipt_time")
     event = Review(item.evidence_id + ":v1-review", item.evidence_id,
-                   row["reviewed_at"], "confirmed", row["reviewer"], row["review_note"])
+                   local_review_receipt_at, "confirmed", row["reviewer"], row["review_note"])
     if instant(event.known_at) < instant(item.known_at):
         raise ValueError("review_without_prior_evidence")
     return item, event
@@ -192,6 +198,7 @@ def observed_coverage(graph, *, company, selected_documents, reviewed_documents)
     return {"selected_documents": len(selected), "reviewed_documents": len(reviewed),
             "document_coverage": len(reviewed) / len(selected) if selected else None,
             "observed_typed_edges": len(keys), "observed_counterparties": len(peers),
+            "edges_per_reviewed_document": len(keys) / len(reviewed) if reviewed else None,
             "expected_edges": None}
 
 
@@ -233,3 +240,76 @@ def evaluate_candidates(passages):
                          "abstention": abstained / count if count else None,
                          "coverage": (count - abstained) / count if count else None}
     return result
+
+
+def search_status(*, selected_documents, reviewed_documents, candidate_states,
+                  complete_review_attested=False):
+    """Status of a bounded reviewed search, not a claim of relationship absence."""
+    selected, reviewed = set(selected_documents), set(reviewed_documents)
+    if not reviewed <= selected:
+        raise ValueError("reviewed_outside_scope")
+    states = set(candidate_states)
+    if not states <= {"confirmed", "rejected", "pending", "revoked", "conflicting"}:
+        raise ValueError("invalid_candidate_status")
+    if complete_review_attested is not True or not selected or reviewed != selected:
+        return "searched_partial" if reviewed else "unsearched"
+    if "conflicting" in states:
+        return "conflicting"
+    if "pending" in states:
+        return "pending"
+    if "confirmed" in states:
+        return "confirmed"
+    if states:
+        return "reviewed_candidates_not_confirmed"
+    return "no_relationship_disclosed"
+
+
+def supply_reachability(graph, *, focal, direction="upstream", max_depth=3, max_steps=10000):
+    """Bounded path exploration; reachability is not quantified economic exposure.
+
+    Supply and contract manufacturing share a reachability link, but the
+    original typed edges remain in the evidence projection. Do not propagate
+    ownership or competition as supply. No path weights or sums are calculated.
+    """
+    required(focal)
+    if direction not in ("upstream", "downstream"):
+        raise ValueError("invalid_direction")
+    if type(max_depth) is not int or not 1 <= max_depth <= 8:
+        raise ValueError("invalid_depth")
+    if type(max_steps) is not int or not 1 <= max_steps <= 100000:
+        raise ValueError("invalid_step_budget")
+    adjacent = {}
+    for (source, target, kind), value in graph.items():
+        if kind not in ("supplies", "manufactures_for") or value["status"] != "confirmed":
+            continue
+        start, end = (target, source) if direction == "upstream" else (source, target)
+        adjacent.setdefault(start, set()).add(end)
+    paths, cycles, reached, links = [], [], set(), set()
+    steps = 0
+    truncated = False
+
+    def visit(path):
+        nonlocal steps, truncated
+        if len(path) - 1 == max_depth:
+            return
+        for node in sorted(adjacent.get(path[-1], ())):
+            if steps == max_steps:
+                truncated = True
+                return
+            steps += 1
+            next_path = path + (node,)
+            if node in path:
+                cycles.append(next_path)
+                continue
+            links.add((path[-1], node))
+            reached.add(node)
+            paths.append(next_path)
+            visit(next_path)
+            if truncated:
+                return
+
+    visit((focal,))
+    return {"entities": sorted(reached), "traversal_links": sorted(links),
+            "paths": paths, "cycles": cycles, "steps": steps,
+            "truncated": truncated, "max_depth": max_depth,
+            "aggregate_exposure": None}
