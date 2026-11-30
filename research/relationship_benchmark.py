@@ -1,0 +1,90 @@
+"""Review-gated, metadata-only filing passage benchmark preparation.
+
+No passage acquisition, automated labels, or production certification.
+"""
+from hashlib import sha256
+import json
+from urllib.parse import urlsplit
+from .relationship_evidence import edge_key, evaluate_candidates, instant, required
+
+CATEGORIES={"supplier","customer","ownership","competition","unnamed",
+            "prospective","negation","ambiguous","unrelated"}
+
+
+def _keys(items):
+    if not isinstance(items,list):
+        raise ValueError("edge_list_required")
+    return sorted({edge_key(*x) for x in items})
+
+
+def validate_manifest(rows):
+    if not isinstance(rows,list) or len(rows)>1000:
+        raise ValueError("invalid_manifest")
+    seen=set(); locations=set(); issuers={"dev":set(),"heldout":set()}
+    for row in rows:
+        if not isinstance(row,dict) or set(row)!={"passage_id","issuer","split","url",
+            "locator","public_at","rights_reference","category","label_status","expected",
+            "reviewer","second_reviewer","adjudication_note"}:
+            raise ValueError("invalid_manifest_fields")
+        required(row["passage_id"],row["issuer"],row["locator"],row["rights_reference"])
+        if row["passage_id"] in seen or row["split"] not in issuers or row["category"] not in CATEGORIES:
+            raise ValueError("invalid_partition")
+        seen.add(row["passage_id"]); issuers[row["split"]].add(row["issuer"])
+        parsed=urlsplit(row["url"])
+        if parsed.scheme!="https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("invalid_source_url")
+        instant(row["public_at"])
+        loc=(row["url"],row["locator"])
+        if loc in locations:
+            raise ValueError("duplicate_passage_locator")
+        locations.add(loc)
+        status=row["label_status"]
+        if status=="pending":
+            if row["expected"] is not None or any(row[k] is not None for k in ("reviewer","second_reviewer","adjudication_note")):
+                raise ValueError("pending_label_not_truth")
+        elif status in ("adjudicated","ambiguous"):
+            required(row["reviewer"],row["second_reviewer"],row["adjudication_note"])
+            if row["reviewer"].strip().casefold()==row["second_reviewer"].strip().casefold():
+                raise ValueError("independent_review_required")
+            if status=="ambiguous":
+                if row["expected"] is not None:
+                    raise ValueError("ambiguous_not_negative")
+            else:
+                _keys(row["expected"])
+        else:
+            raise ValueError("invalid_label_status")
+    if issuers["dev"] & issuers["heldout"]:
+        raise ValueError("issuer_split_leakage")
+    return sha256(json.dumps(rows,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
+
+
+def evaluate_manifest(rows,predictions,*,frozen_sha256):
+    """Evaluate only adjudicated examples; separately report ambiguous abstention.
+
+    Every passage must have an explicit prediction (None means abstained).
+    Pending labels block scoring. A numerical target is not certification.
+    """
+    if validate_manifest(rows)!=frozen_sha256:
+        raise ValueError("manifest_digest_mismatch")
+    if not isinstance(predictions,dict) or set(predictions)!={r["passage_id"] for r in rows}:
+        raise ValueError("prediction_coverage_required")
+    if any(r["label_status"]=="pending" for r in rows):
+        raise ValueError("pending_labels")
+    eval_rows=[]
+    ambiguous={"dev":{"passages":0,"abstained":0},"heldout":{"passages":0,"abstained":0}}
+    for r in rows:
+        prediction=predictions[r["passage_id"]]
+        if prediction is not None:
+            prediction=_keys(prediction)
+        if r["label_status"]=="ambiguous":
+            a=ambiguous[r["split"]]
+            a["passages"]+=1; a["abstained"]+=prediction is None
+        else:
+            eval_rows.append(dict(issuer=r["issuer"],passage_id=r["passage_id"],split=r["split"],
+                                  expected=r["expected"],predicted=prediction))
+    metrics=evaluate_candidates(eval_rows)
+    held=metrics["heldout"]
+    return {"metrics":metrics,"ambiguous":ambiguous,"manifest_passages":len(rows),
+            "heldout_precision_target":0.95,
+            "heldout_point_estimate_meets_target":None if held["precision"] is None else held["precision"]>=0.95,
+            "production_certified":False}
