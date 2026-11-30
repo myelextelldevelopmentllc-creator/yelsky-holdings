@@ -6,6 +6,8 @@ It returns event history rather than choosing one source's latest status.
 """
 from __future__ import annotations
 
+from .reviewed_temporal import register_utc_key, utc_key
+
 import hashlib
 import json
 import sqlite3
@@ -125,13 +127,14 @@ def events_as_of(db: sqlite3.Connection, *, as_of_public: str, as_of_known: str,
     All qualifying source revisions are returned. Conflicting sources and
     corrected records are not collapsed into a single current listing status.
     """
-    public = _timestamp(as_of_public, 'as_of_public')
-    known = _timestamp(as_of_known, 'as_of_known')
-    valid = _timestamp(as_of_valid, 'as_of_valid')
+    register_utc_key(db)
+    public = utc_key(_timestamp(as_of_public, 'as_of_public'))
+    known = utc_key(_timestamp(as_of_known, 'as_of_known'))
+    valid = utc_key(_timestamp(as_of_valid, 'as_of_valid'))
     query = ('SELECT l.*,s.ticker,s.exchange FROM listing_lifecycle_observations l '
-             'JOIN securities s USING(security_id) WHERE l.public_available_at<=? '
-             'AND l.first_known_at<=? AND l.effective_at<=?')
-    params: list = [public, known, valid]
+             'JOIN securities s USING(security_id) WHERE yelsky_review_utc(l.public_available_at)<=? '
+             'AND yelsky_review_utc(l.first_known_at)<=? AND yelsky_review_utc(l.effective_at)<=? AND yelsky_review_utc(l.public_available_at)<=yelsky_review_utc(l.first_known_at) AND yelsky_review_utc(l.first_known_at)<=yelsky_review_utc(l.observed_at) AND yelsky_review_utc(l.observed_at)<=yelsky_review_utc(l.reviewed_at) AND yelsky_review_utc(l.reviewed_at)<=? ')
+    params: list = [public, known, valid, known]
     if security_id is not None:
         query += ' AND l.security_id=?'
         params.append(int(security_id))

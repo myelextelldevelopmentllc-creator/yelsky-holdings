@@ -33,11 +33,13 @@ class CorporateActionLedgerTests(unittest.TestCase):
         self.assertEqual(first, record_observation(self.db, **self.common))
         self.assertEqual(len(observations_as_of(self.db, as_of_public='2026-01-02T00:00:00Z',
             as_of_known='2026-01-02T23:59:59Z')), 0)
+        self.assertEqual(observations_as_of(self.db, as_of_public='2026-01-02T00:00:00Z',
+            as_of_known='2026-01-03T00:01:59.999999Z'), [])
         initial = observations_as_of(self.db, as_of_public='2026-01-02T00:00:00Z',
-                                     as_of_known='2026-01-03T00:00:00Z')
+                                     as_of_known='2026-01-03T00:02:00Z')
         self.assertEqual(len(initial), 1)
         revised = dict(self.common, ratio_numerator='3', observed_at='2026-01-04T00:00:00Z',
-                       first_known_at='2026-01-04T00:00:00Z', review_note='Later source correction reviewed.')
+                       first_known_at='2026-01-04T00:00:00Z', reviewed_at='2026-01-04T00:00:00Z', review_note='Later source correction reviewed.')
         second = record_observation(self.db, **revised)
         self.assertNotEqual(first, second)
         self.assertEqual(len(observations_as_of(self.db, as_of_public='2026-01-02T00:00:00Z',
