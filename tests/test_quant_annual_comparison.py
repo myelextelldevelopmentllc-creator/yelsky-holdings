@@ -141,7 +141,9 @@ class AnnualComparisonTests(unittest.TestCase):
         view = decision_results(run)
         self.assertEqual(set(view), {"method", "decision_id", "as_of", "as_of_public",
                                      "as_of_known", "left_strategy_version",
-                                     "right_strategy_version", "comparison",
+                                     "right_strategy_version", "left_strategy_config_id",
+                                     "right_strategy_config_id", "history_years",
+                                     "shortlist_limits", "comparison",
                                      "research_shortlists"})
         for mutate in (
             lambda r: r["manifest"]["left"]["annual_runs"]["1"]["factors"][FACTOR].update(value="99"),
@@ -157,6 +159,18 @@ class AnnualComparisonTests(unittest.TestCase):
             changed["run_id"] = _hash(changed["manifest"])
             with self.assertRaises(ValueError):
                 decision_results(changed)
+
+    def test_decision_id_pins_configuration_even_when_scores_match(self):
+        roster, inputs, left, right = fixture()
+        before = decision_results(execute(roster, inputs, left, right))
+        left["factors"][FACTOR]["max_age_days"] = 541
+        after = decision_results(execute(roster, inputs, left, right))
+        self.assertEqual(before["comparison"], after["comparison"])
+        self.assertEqual(before["research_shortlists"], after["research_shortlists"])
+        self.assertNotEqual(before["left_strategy_config_id"], after["left_strategy_config_id"])
+        self.assertNotEqual(before["decision_id"], after["decision_id"])
+        left["audit_note"] = "arbitrary future metadata"
+        self.assertEqual(after, decision_results(execute(roster, inputs, left, right)))
 
     def test_permutation_and_invalid_cutoffs(self):
         roster, inputs, left, right = fixture()

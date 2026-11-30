@@ -61,6 +61,17 @@ def replay_annual_comparison(run):
     return rebuilt
 
 
+def _strategy_config_id(strategy):
+    """Pin the defined scoring configuration, not arbitrary extra metadata."""
+    fields = ("version", "side", "min_peers", "min_coverage", "scopes",
+              "winsorize_1_99")
+    config = {key: strategy[key] for key in fields}
+    config["factors"] = {name: {key: spec[key] for key in
+                               ("weight", "direction", "max_age_days", "method")}
+                         for name, spec in strategy["factors"].items()}
+    return _hash(config)
+
+
 def decision_results(run):
     """Return only validated scores, ranks and research shortlist diagnostics.
 
@@ -69,14 +80,20 @@ def decision_results(run):
     data-shape boundary, not access control or proof of review authenticity.
     """
     checked = replay_annual_comparison(run)
-    roster = checked["manifest"]["left"]["manifest"]["roster"]
+    left = checked["manifest"]["left"]["manifest"]
+    right = checked["manifest"]["right"]["manifest"]
+    roster = left["roster"]
     # Do not expose the audit run hash: it changes when ineligible evidence
     # changes and would itself be a historical decision-time side channel.
     view = {"method": METHOD,
             "as_of": roster["as_of"], "as_of_public": roster["as_of_public"],
             "as_of_known": roster["as_of_known"],
-            "left_strategy_version": checked["manifest"]["left"]["manifest"]["strategy"]["version"],
-            "right_strategy_version": checked["manifest"]["right"]["manifest"]["strategy"]["version"],
+            "left_strategy_version": left["strategy"]["version"],
+            "right_strategy_version": right["strategy"]["version"],
+            "left_strategy_config_id": _strategy_config_id(left["strategy"]),
+            "right_strategy_config_id": _strategy_config_id(right["strategy"]),
+            "history_years": left["history_years"],
+            "shortlist_limits": checked["manifest"]["shortlist_limits"],
             "comparison": checked["comparison"],
             "research_shortlists": checked["research_shortlists"]}
     return dict(view, decision_id=_hash(view))

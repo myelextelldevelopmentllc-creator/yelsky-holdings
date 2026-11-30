@@ -54,3 +54,15 @@ canonical price/return coverage and remaining dependency PR #114 before
 historical backtest preparation. Use separate synthetic signal-date and
 execution-date validation; no realized return claim without evidenced prices,
 corporate actions, currency, delisting, transaction costs and borrow inputs.
+
+## Pre-acceptance decision identity audit
+
+Different factor age thresholds, peer settings or weights may yield identical
+scores under the same caller version label. The decision view now also pins
+the defined scoring configuration for each side (explicit allowlist, excluding
+arbitrary extra metadata), history window and shortlist limits. The decision
+ID distinguishes different configurations even when rankings are identical.
+One additional regression checks this and arbitrary metadata isolation. This
+is exact configuration identity, not proof of when the strategy was designed;
+backtests must separately pin strategy availability before signal time. Prior
+CI 46348467365 passed all eight original tests; changed head needs fresh CI.
