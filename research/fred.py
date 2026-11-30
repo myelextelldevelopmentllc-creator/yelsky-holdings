@@ -1,10 +1,10 @@
-"""Federal Reserve economic observations: dated levels, never trading signals."""
-import os
+"""FRED persistence is blocked pending written permission and series-level review.
+
+Retain source metadata and an offline synthetic normalization test path.
+The legacy public callable is intentionally fail closed even with a key.
+"""
+from datetime import date, datetime, timezone
 import math
-from datetime import date,datetime,timedelta,timezone
-from pathlib import Path
-from urllib.parse import urlencode
-from .providers import request_json,save_json
 
 SERIES={
  'FEDFUNDS':('Effective federal funds rate','Percent; monthly'),
@@ -18,45 +18,70 @@ SERIES={
 }
 
 
-def fetch_fred(key,path,*,opener=None,now=None):
-    now=now or datetime.now(timezone.utc)
-    result={'status':'unconfigured','retrieved_at_utc':now.isoformat(),'series':[]}
-    if key:
-        statuses=[]
-        for code,(label,units) in SERIES.items():
-            query=urlencode({'api_key':key,'file_type':'json','series_id':code,'sort_order':'desc','limit':2500,'observation_start':(now.date()-timedelta(days=6*366)).isoformat(),'observation_end':now.date().isoformat()})
-            data,status=request_json('https://api.stlouisfed.org/fred/series/observations?'+query,**({'opener':opener} if opener else {}))
-            values=[];missing_dates=[]
-            for item in (data.get('observations',[]) if isinstance(data,dict) else []):
-                try:
-                    stamp=date.fromisoformat(item['date'])
-                    if item['value']=='.':
-                        if stamp<=now.date():missing_dates.append(stamp.isoformat())
-                        continue
-                    value=float(item['value'])
-                    if stamp<=now.date() and math.isfinite(value):values.append({'date':stamp.isoformat(),'value':value})
-                except (ValueError,KeyError,TypeError):continue
-            values.sort(key=lambda x:x['date'],reverse=True)
-            if status=='available' and not values:status='empty'
-            if values and status=='available':
-                max_age=150 if code=='GDPC1' else 70 if code in ('CPIAUCSL','UNRATE','FEDFUNDS') else 10
-                if (now.date()-date.fromisoformat(values[0]['date'])).days>max_age:status='stale'
-            entry={'id':code,'label':label,'units':units,'status':status,'observations':values,
-                   'source':'https://fred.stlouisfed.org/series/'+code,'missing_dates':missing_dates}
-            if code=='CPIAUCSL' and values:
-                lookup={v['date']:v['value'] for v in values};yoy=[]
-                for point in values:
-                    prior_value=lookup.get(str(int(point['date'][:4])-1)+point['date'][4:])
-                    if prior_value is not None and prior_value>0:yoy.append({'date':point['date'],'value':(point['value']/prior_value-1)*100})
-                entry['year_over_year_observations']=yoy
-                latest=values[0];prior=next((v for v in values if v['date']==str(int(latest['date'][:4])-1)+latest['date'][4:]),None)
-                entry['year_over_year_pct']=(latest['value']/prior['value']-1)*100 if prior and prior['value']>0 else None
-            result['series'].append(entry);statuses.append(status)
-        result['status']='available' if all(s=='available' for s in statuses) else 'partial' if any(s=='available' for s in statuses) else statuses[0]
-    save_json(path,result);return result
+def fred_rights_status():
+    """Status only; no observation payload, no false retrieval timestamp."""
+    return {
+        "status": "rights_blocked",
+        "reason": "fred_api_persistence_permission_unverified",
+        "series": [],
+        "rights_url": "https://fred.stlouisfed.org/legal/terms/",
+    }
 
 
-if __name__=='__main__':
+def fetch_fred(key, path, *, opener=None, now=None):
+    """Legacy entry point: no request, cache read, cache write, or credential use."""
+    return fred_rights_status()
+
+
+def read_fred_snapshot(path=None, *, hours=36):
+    """Quarantine legacy cache from report consumption without deleting artifacts."""
+    return fred_rights_status()
+
+
+def normalize_synthetic_series(code, observations, *, now):
+    """Pure fixture transformation; not a provider fetch or publication path."""
+    if code not in SERIES or not isinstance(now, datetime) or now.utcoffset() is None:
+        raise ValueError("invalid synthetic fixture scope")
+    values, missing = {}, set()
+    for item in observations:
+        stamp = date.fromisoformat(item["date"])
+        if stamp > now.date():
+            continue
+        raw = item["value"]
+        if stamp in values or stamp in missing:
+            raise ValueError("duplicate synthetic observation")
+        if raw == ".":
+            missing.add(stamp)
+            continue
+        if not isinstance(raw, str):
+            raise ValueError("expected numeric string")
+        value = float(raw)
+        if not math.isfinite(value):
+            raise ValueError("nonfinite synthetic value")
+        values[stamp] = value
+    result = {"id": code, "observations": [
+        {"date": d.isoformat(), "value": v} for d, v in sorted(values.items(), reverse=True)
+    ], "missing_dates": sorted(d.isoformat() for d in missing)}
+    if code == "CPIAUCSL":
+        yoy = []
+        for stamp, value in sorted(values.items(), reverse=True):
+            try:
+                prior = values.get(stamp.replace(year=stamp.year - 1))
+            except ValueError:
+                prior = None
+            if prior is not None and prior > 0:
+                change = (value / prior - 1) * 100
+                if not math.isfinite(change):
+                    raise ValueError("nonfinite synthetic change")
+                yoy.append({"date": stamp.isoformat(), "value": change})
+        result["year_over_year_observations"] = yoy
+        result["year_over_year_pct"] = (
+            yoy[0]["value"] if yoy and yoy[0]["date"] == result["observations"][0]["date"] else None
+        )
+    return result
+
+
+if __name__ == "__main__":
     import json
-    r=fetch_fred(os.getenv('FRED_API_KEY',''),Path('data/raw/macro/fred.json'))
-    print(json.dumps({'provider':'FRED','status':r['status'],'series_available':sum(s['status']=='available' for s in r['series'])}))
+    print(json.dumps({"provider": "FRED", "status": fred_rights_status()["status"],
+                      "series_available": 0}))
