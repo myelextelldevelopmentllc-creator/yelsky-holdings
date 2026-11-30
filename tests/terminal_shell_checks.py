@@ -19,7 +19,30 @@ def check_empty_link_group(browser, url):
         expect(fresh.locator("#shell-evidence")).to_contain_text("Select a company")
         fresh.locator("#shell-research-group").select_option("A")
         expect(fresh.locator("#terminal-selected")).to_contain_text("AAPL")
-        expect(fresh.locator("#shell-evidence")).to_contain_text("$120.00")
+        evidence = fresh.locator("#shell-evidence")
+        expect(evidence).to_contain_text("$120.00")
+
+        def field(label, value):
+            expect(evidence.locator("dt").filter(has_text=label).locator("xpath=following-sibling::dd[1]")).to_have_text(value)
+
+        field("Report cutoff (date only)", "2026-11-15")
+        field("Filed (date only)", "2026-11-01")
+        field("Units", "USD")
+        field("Eligibility rule", "Legacy annual US-GAAP facts: eligible from the calendar day after filing")
+        field("Public availability timestamp", "Unavailable")
+        field("First known locally timestamp", "Unavailable")
+        field("Historical replay", "Not verified by this published snapshot")
+
+        # Missing daily close must not inherit the issuer's annual period or currency.
+        fresh.locator("#shell-metric").select_option("close")
+        expect(evidence.locator(".shell-observation")).to_have_text("Unavailable")
+        for label in ("Source", "Price date", "Units", "Price basis",
+                      "Public availability timestamp", "First known locally timestamp"):
+            field(label, "Unavailable")
+        field("Report cutoff (date only)", "2026-11-15")
+        field("Eligibility rule", "Published daily close; not an intraday or execution quote")
+        fresh.locator("#shell-metric").select_option("revenue")
+        field("Units", "USD")
         shell_snapshot = fresh.locator("#terminal-snapshot").inner_text()
         fresh.locator("#shell-switch").click()
         expect(fresh.locator("#terminal-snapshot")).to_have_text(shell_snapshot, use_inner_text=True)
