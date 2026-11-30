@@ -153,8 +153,21 @@ def extract(sentence, *, metadata, permission, aliases, public_cutoff=None):
 
 def prediction(result):
     """Exact edge-key prediction for the existing benchmark evaluator."""
+    candidates=result["candidates"]
+    if not isinstance(candidates,list):
+        raise ValueError("invalid_candidate_count")
     if result["status"]=="abstained":
+        if candidates:
+            raise ValueError("invalid_abstention")
         return None
-    if result["status"]!="candidate_pending_review":
-        raise ValueError("unknown_extraction_status")
-    return [[c["source_node"],c["target_node"],c["kind"]] for c in result["candidates"]]
+    if result["status"]!="candidate_pending_review" or len(candidates)!=1:
+        raise ValueError("invalid_candidate_result")
+    c=candidates[0]
+    if c["review_status"]!="pending" or any(c[k] is not None for k in ("effective_from","effective_until","weight")):
+        raise ValueError("candidate_not_pending")
+    if any(c[k]!=result[k] for k in ("issuer","source_url","source_locator","public_at","rights_reference")):
+        raise ValueError("candidate_metadata_mismatch")
+    key=edge_key(c["source_node"],c["target_node"],c["kind"])
+    if c["issuer"] not in key[:2]:
+        raise ValueError("invalid_candidate_direction")
+    return [list(key)]

@@ -37,6 +37,12 @@ class ExtractedReviewTests(unittest.TestCase):
         changed["events"][0]["evidence_label"]="changed"
         with self.assertRaisesRegex(ValueError,"handoff_not_bound"):
             apply_reviewed_queue(self.db,self.results,changed,approval)
+        from research.relationship_review_bridge import apply
+        from research.disclosed_relationships import import_review_ledger
+        with self.assertRaisesRegex(ValueError,"extracted_candidate_requires_private_adapter"):
+            apply(self.db,packet,approval)
+        with self.assertRaisesRegex(ValueError,"extracted_candidate_requires_private_adapter"):
+            import_review_ledger(self.db,dict(format="yelsky-disclosed-relationships-v1",decisions=[event]))
         self.assertEqual(apply_reviewed_queue(self.db,self.results,packet,approval)["imported"],1)
         self.assertEqual(apply_reviewed_queue(self.db,self.results,packet,approval)["replayed"],1)
     def test_missing_identity_and_issuer_mismatch(self):

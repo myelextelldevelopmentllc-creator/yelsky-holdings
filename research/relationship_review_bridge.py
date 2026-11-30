@@ -99,7 +99,7 @@ def _resolve(db, node):
     return rows[0][0]
 
 
-def apply(db, packet, approval):
+def apply(db, packet, approval, *, _verified_extracted_ids=()):
     """Atomic local import; approval must explicitly bind every exact event.
 
     Browser time is an untrusted ordering diagnostic, never local knowledge
@@ -107,6 +107,9 @@ def apply(db, packet, approval):
     direction, identity and event order before approving this exact packet.
     """
     info = inspect(packet)
+    extracted={e["candidate_id"] for e in packet["events"] if e["candidate_id"].startswith("extracted-v2:")}
+    if extracted != set(_verified_extracted_ids):
+        raise ValueError("extracted_candidate_requires_private_adapter")
     if not isinstance(approval, dict) or set(approval) != {"packet_sha256","operator","events"} or approval["packet_sha256"] != info["packet_sha256"]:
         raise ValueError("approval_digest_mismatch")
     _text(approval["operator"],120)

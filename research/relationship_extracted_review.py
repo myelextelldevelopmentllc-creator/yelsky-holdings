@@ -113,4 +113,4 @@ def apply_reviewed_queue(db, results, packet, approval):
         matching=[c for result in results for c in result["candidates"] if PREFIX+digest(c)==event["candidate_id"]]
         if not matching or a["rights_reference"]!=matching[0]["rights_reference"] or instant(a["public_at"])!=instant(row["observed_at"]) or a["polarity"]!="supports":
             raise ValueError("extraction_approval_mismatch")
-    return apply(db,packet,approval)
+    return apply(db,packet,approval,_verified_extracted_ids={e['candidate_id'] for e in packet['events']})
