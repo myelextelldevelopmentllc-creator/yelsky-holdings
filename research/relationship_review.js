@@ -6,8 +6,10 @@
   const MAX_BYTES = 1_000_000, MAX_ROWS = 1000;
   const imported = { edges: [], focal: "" };
   const decisions = new Map();
+  // This session journal is a handoff, never authoritative private history.
+  const journal = [];
   const safeUrl = value => {
-    try { const url = new URL(value); return url.protocol === "https:" ? url.href : null; }
+    try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password ? url.href : null; }
     catch { return null; }
   };
   const nodeValid = node => node && ((node.kind === "issuer" && /^\d{10}$/.test(node.cik || "") &&
@@ -42,7 +44,7 @@
       edge.valid_until || null, edge.weight ?? null]);
   }
   function reviewedDecision(row) {
-    return ["confirmed", "rejected"].includes(row.decision) &&
+    return ["confirmed", "rejected", "revoked"].includes(row.decision) &&
       typeof row.reviewer === "string" && row.reviewer.trim() &&
       typeof row.note === "string" && row.note.trim() &&
       typeof row.reviewed_at === "string" &&
@@ -156,7 +158,7 @@
       p.append(source, arrow, target); box.append(p);
       const date = document.createElement("p"); date.className = "val-note";
       date.textContent = "Effective " + (edge.valid_from ? edge.valid_from.slice(0, 10) : "from unknown") + " through " +
-        (edge.valid_until ? throughDate(edge.valid_until) : "open-ended") +
+        (edge.valid_until ? throughDate(edge.valid_until) : "unknown end") +
         " · observed " + edge.observed_at + " · reviewed by " + decisionFor(edge).reviewer;
       box.append(date);
       const a = document.createElement("a"); a.href = edge.evidence_url; a.target = "_blank";
@@ -171,16 +173,43 @@
     $("exposure-confirm").disabled = !ready || !edge || status === "confirmed";
     $("exposure-reject").disabled = !ready || !edge || status === "rejected";
     $("exposure-export").disabled = !currentConfirmations().length;
+    $("exposure-handoff").disabled = !journal.length;
+    $("exposure-revoke").disabled = !ready || !edge || status !== "confirmed";
   }
   function decide(decision) {
     const edge = imported.edges.find(item => item.candidate_id === $("exposure-candidate").value);
     if (!edge || !$("exposure-attest").checked ||
         !$("exposure-reviewer").value.trim() || !$("exposure-note").value.trim()) return;
-    decisions.set(edge.candidate_id, {...edge, decision, reviewer:$("exposure-reviewer").value.trim(),
-      note:$("exposure-note").value.trim(), reviewed_at:new Date().toISOString()});
+    if (journal.length >= MAX_ROWS) {
+      $("exposure-status").textContent = "Session history limit reached. Export your handoff before starting a new session."; return;
+    }
+    const reviewed = {...edge, decision, reviewer:$("exposure-reviewer").value.trim(),
+      note:$("exposure-note").value.trim(), reviewed_at:new Date().toISOString()};
+    const eventId = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join("");
+    // Copy only the reviewed fields, never arbitrary fields from imported JSON.
+    const event = {event_id:eventId, candidate_id:edge.candidate_id,
+      source:edge.source, target:edge.target, kind:edge.kind, evidence_url:edge.evidence_url,
+      evidence_label:edge.evidence_label, observed_at:edge.observed_at,
+      valid_from:edge.valid_from || null, valid_until:edge.valid_until || null,
+      weight:edge.weight ?? null, decision, reviewer:reviewed.reviewer, note:reviewed.note,
+      reviewed_at:reviewed.reviewed_at};
+    // Do not accept new node metadata or embedded private fields into handoffs.
+    for (const side of ["source","target"]) {
+      const node = event[side];
+      event[side] = node.kind === "issuer" ? {kind:node.kind,cik:node.cik,name:node.name} :
+        {kind:node.kind,legal_name:node.legal_name,jurisdiction:node.jurisdiction || "",
+          identity_evidence_url:node.identity_evidence_url || edge.evidence_url};
+    }
+    const next = [...journal,event];
+    if (new TextEncoder().encode(JSON.stringify({format:"yelsky-relationship-review-handoff-v2",events:next})).length > MAX_BYTES) {
+      $("exposure-status").textContent = "Handoff size limit reached. Export before starting a new session."; return;
+    }
+    journal.push(event);
+    decisions.set(edge.candidate_id, reviewed);
     persist(); renderCandidate();
     $("exposure-status").textContent = decision === "confirmed" ?
       "Relationship confirmed locally. Export the ledger to apply it to the private database." :
+      decision === "revoked" ? "Relationship review revoked locally; export the handoff for private operator review." :
       "Relationship rejected locally and excluded from the graph.";
   }
   $("exposure-import").addEventListener("change", async event => {
@@ -216,8 +245,17 @@
   $("exposure-attest").addEventListener("change", updateButtons);
   $("exposure-confirm").addEventListener("click", () => decide("confirmed"));
   $("exposure-reject").addEventListener("click", () => decide("rejected"));
+  $("exposure-revoke").addEventListener("click", () => { if (!$("exposure-revoke").disabled) decide("revoked"); });
+  $("exposure-handoff").addEventListener("click", () => {
+    if (!journal.length) return;
+    const payload = {format:"yelsky-relationship-review-handoff-v2",events:journal};
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload)], {type:"application/json"}));
+    const link = document.createElement("a"); link.href=url; link.download="yelsky-relationship-review-handoff.json";
+    link.click(); URL.revokeObjectURL(url);
+  });
   $("exposure-clear").addEventListener("click", () => {
     imported.edges = []; imported.focal = ""; decisions.clear();
+    journal.length = 0; // Explicit clear discards the local handoff, not private history.
     try { localStorage.removeItem(KEY); } catch {}
     renderFocals(); renderCandidate(); $("exposure-status").textContent = "Imported relationship queue and browser decisions cleared.";
     $("exposure-reviewer").value = ""; $("exposure-note").value = ""; $("exposure-attest").checked = false;
