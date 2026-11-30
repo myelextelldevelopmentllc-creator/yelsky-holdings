@@ -94,7 +94,7 @@ def _top(results, count):
 
 
 def _shortlists(left, right, limits):
-    if set(limits) != {"long", "short"} or any(
+    if not isinstance(limits, dict) or set(limits) != {"long", "short"} or any(
             type(v) is not int or v < 1 for v in limits.values()):
         raise ValueError("positive integer long and short research limits required")
     if (left["manifest"]["strategy"]["side"], right["manifest"]["strategy"]["side"]) != ("long", "short"):
