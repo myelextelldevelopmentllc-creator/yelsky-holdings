@@ -19,7 +19,7 @@ def fixture(issuer="1"):
         stamp = f"{year + 1}-02-01T12:00:00+00:00"
         records.append({"fiscal_year": year, "period_start": f"{year}-01-01",
                         "period_end": f"{year}-12-31", "public_at": stamp,
-                        "known_at": stamp, "revision": f"r{year}", "reviewed": True,
+                        "known_at": stamp, "reviewed_at": stamp, "revision": f"r{year}", "reviewed": True,
                         "basis": "synthetic-consolidated-v1", "currency": "USD",
                         "evidence": f"synthetic annual {year}",
                         "values": {"revenue": revenue, "operating_income": revenue // 5,
@@ -31,7 +31,8 @@ def fixture(issuer="1"):
     return {"issuer_id": issuer, "category": "operating", "as_of": "2020-06-01",
             "as_of_public": CUTOFF, "as_of_known": CUTOFF,
             "basis": "synthetic-consolidated-v1", "currency": "USD",
-            "complete_reviewed": True, "evidence": "synthetic reviewed bundle",
+            "complete_reviewed": True, "reviewed_at": "2020-02-01T12:00:00+00:00",
+            "evidence": "synthetic reviewed bundle",
             "records": records}
 
 
@@ -86,7 +87,7 @@ class AnnualFactorTests(unittest.TestCase):
         original = calculate_reviewed_factors(bundle)
         revised = deepcopy(bundle["records"][-1])
         revised.update(revision="later", public_at="2020-05-20T12:00:00+00:00",
-                       known_at=LATE)
+                       known_at=LATE, reviewed_at=LATE)
         revised["values"]["operating_income"] = 320
         bundle["records"].append(revised)
         late = calculate_reviewed_factors(bundle)
@@ -97,6 +98,36 @@ class AnnualFactorTests(unittest.TestCase):
         self.assertEqual(value(later, "operating_margin"), Decimal(".1"))
         self.assertEqual(later["factors"]["operating_margin"]["known_at"], LATE)
         self.assertEqual(replay_annual_factors(original), original)
+
+    def test_review_cutoff_and_derived_availability(self):
+        bundle = fixture()
+        original = calculate_reviewed_factors(bundle)
+        revised = deepcopy(bundle["records"][-1])
+        revised.update(revision="pending-review", public_at="2020-05-20T12:00:00+00:00",
+                       known_at="2020-05-21T12:00:00+00:00", reviewed_at=LATE)
+        revised["values"]["operating_income"] = 320
+        bundle["records"].append(revised)
+        before_review = calculate_reviewed_factors(bundle)
+        self.assertEqual(before_review["factors"], original["factors"])
+        bundle["as_of"] = "2020-06-03"
+        bundle["as_of_known"] = "2020-06-03T12:00:00+00:00"
+        after_review = calculate_reviewed_factors(bundle)
+        self.assertEqual(value(after_review, "operating_margin"), Decimal(".1"))
+        self.assertEqual(after_review["factors"]["operating_margin"]["known_at"], LATE)
+        self.assertEqual(replay_annual_factors(before_review), before_review)
+        revised["reviewed_at"] = "2020-05-20T12:00:00+00:00"
+        with self.assertRaises(ValueError):
+            calculate_reviewed_factors(bundle)
+
+    def test_bundle_attestation_cannot_be_used_before_review(self):
+        bundle = fixture()
+        bundle["reviewed_at"] = LATE
+        with self.assertRaises(ValueError):
+            calculate_reviewed_factors(bundle)
+        bundle["as_of"] = "2020-06-03"
+        bundle["as_of_known"] = "2020-06-03T12:00:00+00:00"
+        run = calculate_reviewed_factors(bundle)
+        self.assertEqual(run["factors"]["operating_margin"]["known_at"], LATE)
 
     def test_ambiguity_and_mixed_basis(self):
         bundle = fixture()
