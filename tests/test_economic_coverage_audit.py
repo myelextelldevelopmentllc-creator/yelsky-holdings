@@ -60,3 +60,17 @@ class CoverageTests(unittest.TestCase):
                    dict(as_of_known=datetime(2025,1,1))):
             with self.subTest(kw=kw),self.assertRaises(ValueError):
                 self.audit(**kw)
+
+    def test_period_end_day_not_complete(self):
+        for key in ("as_of_public","as_of_known"):
+            with self.assertRaises(ValueError):
+                self.audit(**{key:stamp(2023,12,31)})
+    def test_false_aggregate_cannot_hide_eligible_economy(self):
+        with self.assertRaises(ValueError):
+            self.audit(cohort=(CohortMember("a","aggregate","wrong fixture"),))
+    def test_rate_independent_of_ambient_precision(self):
+        from decimal import localcontext
+        with localcontext() as ctx:
+            ctx.prec=3
+            result=self.audit(as_of_public=stamp(2024,2,1))
+            self.assertEqual(result.coverage_rate,Decimal("0.3333333333333333333333333333"))

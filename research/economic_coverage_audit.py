@@ -4,7 +4,7 @@ No provider access, global denominator inference, or production scoring.
 """
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import re
 from .economic_vintage_prep import Indicator, VintageBook, _utc
 
@@ -60,7 +60,12 @@ class Coverage:
     @property
     def coverage_rate(self):
         numerator,denominator=self.coverage_fraction
-        return None if denominator==0 else Decimal(numerator)/Decimal(denominator)
+        if denominator==0:
+            return None
+        with localcontext() as ctx:
+            ctx.prec=28
+            ctx.rounding='ROUND_HALF_EVEN'
+            return Decimal(numerator)/Decimal(denominator)
 
     @property
     def worldwide_coverage_verified(self):
@@ -92,15 +97,17 @@ def audit_coverage(book, indicator, cohort, periods, *, as_of_public, as_of_know
     for p in periods:
         q=4 if indicator.frequency=="annual" else int(p[-1])
         month,day=((3,31),(6,30),(9,30),(12,31))[q-1]
-        if date(int(p[:4]),month,day)>min(public,known).date():
+        if date(int(p[:4]),month,day)>=min(public,known).date():
             raise ValueError("period not yet complete at both cutoffs")
     cells=[]
     for c in cohort:
         for p in periods:
+            row=book.select(indicator,c.economy,p,as_of_public=public,as_of_known=known)
             if c.kind=="aggregate":
+                if row is not None and row.alias.kind!="aggregate":
+                    raise ValueError("aggregate declaration conflicts with eligible release")
                 cells.append(Cell(c.economy,p,"aggregate_excluded"))
                 continue
-            row=book.select(indicator,c.economy,p,as_of_public=public,as_of_known=known)
             if row is None:
                 cells.append(Cell(c.economy,p,"not_available"))
                 continue
