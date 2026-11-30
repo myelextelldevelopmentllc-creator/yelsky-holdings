@@ -56,7 +56,9 @@ def prepare(*,issuer_node,issuer_cik,url,public_at,as_of_date,rights_reference,
                     or type(binding["table_index"]) is not int
                     or row["binding_sha256"]!=row_fingerprint(binding)):
                 raise ValueError("exact_row_provenance_mismatch")
-            required(binding["legal_name"])
+            required(binding["legal_name"],row["locator"])
+            if len(binding["legal_name"])>500:
+                raise ValueError("invalid_exact_legal_name")
             if not re.fullmatch(r"table "+str(permission["table_index"])+r", row [0-9]+",row["locator"]):
                 raise ValueError("exact_row_locator_mismatch")
         required(row["locator"])
@@ -94,7 +96,7 @@ def prepare(*,issuer_node,issuer_cik,url,public_at,as_of_date,rights_reference,
             provenance_mode="exact_document" if exact else "manual_structured_unverified_bytes")
         if exact:
             record.update(document_sha256=permission["document_sha256"],table_index=permission["table_index"],
-                          row_bindings=sorted((dict(binding=r["exact_binding"],binding_sha256=r["binding_sha256"])
+                          row_bindings=sorted((dict(binding=dict(r["exact_binding"]),binding_sha256=r["binding_sha256"])
                                                for r in group),key=lambda b:b["binding"]["locator"]))
         record["candidate_id"]=sha256(json.dumps(record,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
         candidates.append(record)

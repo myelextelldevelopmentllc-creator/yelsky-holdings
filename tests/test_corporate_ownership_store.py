@@ -137,3 +137,32 @@ class TypedStoreTests(unittest.TestCase):
                         (event.event_id,event.evidence_id,event.known_at,_json(asdict(event))))
         with self.assertRaisesRegex(ValueError,"review_without_prior_evidence"):
             self.snapshot(P)
+
+    def test_review_cannot_cross_record_types(self):
+        from dataclasses import asdict
+        from research.corporate_ownership_store import _json, historical_events
+        from research.relationship_evidence import Review
+        claim=self.record()
+        event=self.record(evidence_id="event",scope=None,basis=None,percent=None,
+                          effective_from=None,effective_until=None,event_type="acquisition",
+                          event_date="2024-12-31")
+        bad=Review("r",event.review_id,R,"confirmed","Operator","Synthetic")
+        self.db.execute("INSERT INTO corporate_typed_reviews VALUES (?,?,?,?)",
+                        ("r",claim.review_id,R,_json(asdict(bad))))
+        with self.assertRaisesRegex(ValueError,"typed_review_envelope_mismatch"):
+            self.snapshot(V)
+        with self.assertRaisesRegex(ValueError,"typed_review_envelope_mismatch"):
+            historical_events(self.db,public_cutoff=V,knowledge_cutoff=V,through_date="2025-01-01")
+
+    def test_record_wrong_fingerprint_rejected(self):
+        from dataclasses import asdict
+        from research.corporate_ownership_store import _json
+        from research.corporate_ownership import OwnershipClaim
+        from research.relationship_evidence import Evidence
+        c=self.record()
+        e=Evidence(**dict(asdict(c.evidence),evidence_id="second"))
+        other=OwnershipClaim(e,c.scope,c.identity_review_reference,c.rights_reference,c.basis,c.percent)
+        self.db.execute("INSERT INTO corporate_typed_records VALUES (?,?,?,?,?,?,?)",
+                        ("second","wrong","claim","a","b",K,_json(asdict(other))))
+        with self.assertRaisesRegex(ValueError,"typed_record_envelope_mismatch"):
+            self.snapshot(V)

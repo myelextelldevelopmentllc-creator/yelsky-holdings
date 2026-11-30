@@ -13,7 +13,7 @@ MAX_ROWS=1000
 NAME_HEADERS={"name of subsidiary","subsidiary name","name of subsidiaries","subsidiary"}
 JUR_HEADERS={"jurisdiction of incorporation","jurisdiction of organization","jurisdiction",
              "state or country of incorporation","jurisdiction of formation"}
-FORBIDDEN={"script","style","iframe","object","embed","template","svg","math","form","input","textarea"}
+FORBIDDEN={"script","style","iframe","object","embed","template","svg","math","form","input","textarea","noscript","details","head","dialog"}
 INLINE={"a","span","div","p","b","strong","i","em","u","font","br","small","sup","sub"}
 VOID={"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}
 
@@ -60,6 +60,15 @@ class _Table(HTMLParser):
         if self.active or (tag=="table" and self.count+1==self.index):
             if _ambiguous(tag,attrs):
                 raise ValueError("unsupported_table_markup")
+        if self.active:
+            parent = self.stack[-1][0] if self.stack else None
+            allowed = (tag in ("thead","tbody","tfoot","colgroup") and parent=="table" or
+                       tag=="col" and parent=="colgroup" or
+                       tag=="tr" and parent in ("table","thead","tbody","tfoot") or
+                       tag in ("td","th") and parent=="tr" or
+                       tag in INLINE and parent in ({"td","th"}|INLINE))
+            if not allowed:
+                raise ValueError("invalid_table_structure")
         if tag not in VOID:
             self.stack.append((tag,attrs))
         if tag=="table":
@@ -155,7 +164,7 @@ def parse(html,*,url,rights_reference,table_index,permission):
             "local_analysis_permitted","derived_metadata_permitted","exhibit_scope_reviewed"}
     if (not isinstance(permission,dict) or set(permission)!=fields or
             permission["url"]!=url or permission["rights_reference"]!=rights_reference or
-            permission["document_sha256"]!=fingerprint or permission["table_index"]!=table_index or
+            permission["document_sha256"]!=fingerprint or type(permission["table_index"]) is not int or permission["table_index"]!=table_index or
             any(permission[k] is not True for k in ("local_analysis_permitted","derived_metadata_permitted","exhibit_scope_reviewed"))):
         raise ValueError("exact_document_permission_required")
     reader=_Table(table_index)
@@ -193,9 +202,12 @@ def bind_rows(parsed,bindings):
     for row in parsed["rows"]:
         b=bindings.get(row["locator"])
         if b is not None:
-            if set(b)!={"legal_name","jurisdiction","node_id","identity_review_reference","document_sha256"} or (
-                b["legal_name"],b["jurisdiction"],b["document_sha256"])!=(
-                    row["legal_name"],row["jurisdiction"],parsed["document_sha256"]):
+            expected=dict(legal_name=row["legal_name"],jurisdiction=row["jurisdiction"],
+                          document_sha256=parsed["document_sha256"],source_url=parsed["source_url"],
+                          rights_reference=parsed["rights_reference"],table_index=parsed["table_index"],
+                          locator=row["locator"])
+            if (not isinstance(b,dict) or set(b)!=set(expected)|{"node_id","identity_review_reference"}
+                    or type(b["table_index"]) is not int or any(b[k]!=value for k,value in expected.items())):
                 raise ValueError("identity_binding_mismatch")
             required(b["node_id"],b["identity_review_reference"])
         binding=dict(locator=row["locator"],jurisdiction=row["jurisdiction"],
