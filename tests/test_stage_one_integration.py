@@ -44,10 +44,11 @@ class StageOneIntegrationTests(unittest.TestCase):
         return {table: [tuple(row) for row in self.db.execute("SELECT * FROM " + table)]
                 for table in ("issuers", "securities", "listing_snapshots", "financial_facts", "prices", "screen_results")}
 
-    def populate(self):
+    def populate(self, *, listing_end=None):
         link = self.evidence | dict(source="fixture", note="Explicit reviewed link",
             valid_from="2026-01-01T00:00:00Z", valid_until_status="open")
-        entities.link_listing_instrument(self.db, security_id=self.security, instrument_id=self.instrument, **link)
+        entities.link_listing_instrument(self.db, security_id=self.security, instrument_id=self.instrument,
+            **(link | dict(valid_until=listing_end, valid_until_status="known" if listing_end else "open")))
         entities.link_instrument_issuer(self.db, instrument_id=self.instrument, issuer_entity_id=self.issuer, **link)
         event_evidence = self.evidence | dict(source="fixture", observed_at=self.known, review_note="Synthetic event")
         event = listing_lifecycle.record_event(self.db, lifecycle_id="00000000-0000-0000-0000-000000000022",
@@ -107,6 +108,59 @@ class StageOneIntegrationTests(unittest.TestCase):
         self.assertIsNone(fx.convert_amount(self.db, **(query | dict(fixing_date="2026-01-01")), **self.cutoffs))
         result, = accounting.normalize_as_of(self.db, entity_id=self.issuer, mapping_version="unknown", **self.cutoffs)
         self.assertEqual(result["status"], "unmapped")
+
+    def test_replay_across_ticker_change_and_amended_filing(self):
+        change = "2026-01-06T00:00:00Z"
+        amendment_public = "2026-01-07T00:00:00Z"
+        amendment_known = "2026-01-08T00:00:00Z"
+        amendment_reviewed = "2026-01-09T00:00:00Z"
+        _, split, original, rate = self.populate(listing_end=change)
+        successor = self.db.execute(
+            "INSERT INTO securities(ticker,exchange,cik,security_type,classification,last_seen_snapshot_id) "
+            "VALUES ('BBB','NASDAQ','0000000001','equity','review','one')"
+        ).lastrowid
+        entities.link_listing_instrument(self.db, security_id=successor, instrument_id=self.instrument,
+            source="fixture", note="Reviewed ticker change", valid_from=change, valid_until_status="open",
+            **(self.evidence | dict(public_available_at=change, first_known_at=change, reviewed_at=change)))
+        amended = accounting.record_fact(self.db, entity_id=self.issuer, source_record_id="fact-2",
+            filing_id="filing-1-amended", period_start="2025-01-01", period_end="2025-12-31",
+            raw_value="120.00", scope=self.scope, evidence=self.evidence | dict(
+                public_available_at=amendment_public, first_known_at=amendment_known,
+                observed_at=amendment_known, reviewed_at=amendment_reviewed, rationale="Synthetic amendment"))
+
+        def replay(security_id, public, known, valid):
+            cutoffs = dict(as_of_public=public, as_of_known=known)
+            temporal = cutoffs | dict(as_of_valid=valid)
+            listing, = entities.resolve_listing_instruments(self.db, security_id, **temporal)
+            instrument = listing["instrument_id"]
+            issuer, = entities.resolve_instrument_issuers(self.db, instrument, **temporal)
+            actions = corporate_actions.observations_for_instrument(self.db, instrument, **temporal)
+            rows = accounting.normalize_as_of(self.db, entity_id=issuer["issuer_entity_id"],
+                mapping_version="v1", **cutoffs)
+            converted = {}
+            for row in rows:
+                self.assertEqual(row["status"], "mapped")
+                raw = row["fact"]
+                result = fx.convert_amount(self.db, amount=raw["raw_value"], base_currency=raw["currency"],
+                    quote_currency="USD", fixing_date=raw["period_end"], rate_kind="reference_fixing", **cutoffs)
+                converted[raw["fact_id"]] = (raw["filing_id"], Decimal(result["converted_amount"]),
+                    result["observation_id"])
+            return instrument, [action["observation_id"] for action in actions], converted
+
+        before = (self.security, self.cutoffs["as_of_public"], self.cutoffs["as_of_known"],
+            self.temporal["as_of_valid"])
+        after = (successor, amendment_public, amendment_reviewed, amendment_reviewed)
+        expected_original = self.instrument, [split], {original: ("filing-1", Decimal("125"), rate)}
+        self.assertEqual(replay(*before), expected_original)
+        self.assertEqual(replay(successor, amendment_public, amendment_known, amendment_known), expected_original)
+        self.assertEqual(replay(successor, change, amendment_reviewed, amendment_reviewed), expected_original)
+        expected_after = self.instrument, [split], expected_original[2] | {
+            amended: ("filing-1-amended", Decimal("150"), rate)}
+        self.assertEqual(replay(*after), expected_after)
+        self.assertEqual(replay(*before), expected_original)
+        self.assertEqual(replay(*after), expected_after)
+        self.assertEqual(entities.resolve_listing_instruments(self.db, self.security,
+            as_of_public=change, as_of_known=change, as_of_valid=change), [])
 
     def test_reverse_rollback_and_reapply_preserve_legacy(self):
         self.populate()
