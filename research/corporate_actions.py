@@ -7,6 +7,8 @@ identity is merged and reviewed.
 """
 from __future__ import annotations
 
+from .reviewed_temporal import register_utc_key, utc_key
+
 import hashlib
 import json
 import sqlite3
@@ -166,11 +168,12 @@ def record_observation(db: sqlite3.Connection, *, security_id: int, action_type:
 def observations_as_of(db: sqlite3.Connection, *, as_of_public: str, as_of_known: str,
                        security_id: int | None = None, action_type: str | None = None) -> list[dict]:
     """Return every qualifying revision; callers must handle source conflicts."""
-    public = _timestamp(as_of_public, 'as_of_public')
-    known = _timestamp(as_of_known, 'as_of_known')
+    register_utc_key(db)
+    public = utc_key(_timestamp(as_of_public, 'as_of_public'))
+    known = utc_key(_timestamp(as_of_known, 'as_of_known'))
     query = ("SELECT * FROM corporate_action_observations "
-             "WHERE public_available_at<=? AND first_known_at<=?")
-    params: list = [public, known]
+             "WHERE yelsky_review_utc(public_available_at)<=? AND yelsky_review_utc(first_known_at)<=? AND yelsky_review_utc(public_available_at)<=yelsky_review_utc(first_known_at) AND yelsky_review_utc(first_known_at)<=yelsky_review_utc(observed_at) AND yelsky_review_utc(observed_at)<=yelsky_review_utc(reviewed_at) AND yelsky_review_utc(reviewed_at)<=? ")
+    params: list = [public, known, known]
     if security_id is not None:
         query += " AND security_id=?"
         params.append(int(security_id))
@@ -191,19 +194,20 @@ def observations_for_instrument(db: sqlite3.Connection, instrument_id: str, *,
     cutoffs. Rows are not deduplicated across listings or conflicting links.
     Requires both the corporate-action and canonical-entity pilot migrations.
     """
-    public = _timestamp(as_of_public, 'as_of_public')
-    known = _timestamp(as_of_known, 'as_of_known')
-    valid = _timestamp(as_of_valid, 'as_of_valid')
+    register_utc_key(db)
+    public = utc_key(_timestamp(as_of_public, 'as_of_public'))
+    known = utc_key(_timestamp(as_of_known, 'as_of_known'))
+    valid = utc_key(_timestamp(as_of_valid, 'as_of_valid'))
     query = ('SELECT c.*,a.instrument_id,a.assignment_id AS instrument_link_id,a.valid_from AS link_valid_from,'
         'a.valid_until AS link_valid_until,a.evidence_url AS link_evidence_url,'
         'a.source AS link_source,a.reviewer AS link_reviewer,i.instrument_type '
         'FROM corporate_action_observations c '
         'JOIN instrument_listing_assignments a USING(security_id) '
         'JOIN instrument_registry i USING(instrument_id) '
-        'WHERE a.instrument_id=? AND c.public_available_at<=? AND c.first_known_at<=? '
-        'AND a.public_available_at<=? AND a.first_known_at<=? '
-        "AND ((a.valid_from_status='open') OR (a.valid_from_status='known' AND a.valid_from<=?)) "
-        "AND ((a.valid_until_status='open') OR (a.valid_until_status='known' AND a.valid_until>?))")
-    params = (instrument_id, public, known, public, known, valid, valid)
+        'WHERE a.instrument_id=? AND yelsky_review_utc(c.public_available_at)<=? AND yelsky_review_utc(c.first_known_at)<=?  AND yelsky_review_utc(c.public_available_at)<=yelsky_review_utc(c.first_known_at) AND yelsky_review_utc(c.first_known_at)<=yelsky_review_utc(c.observed_at) AND yelsky_review_utc(c.observed_at)<=yelsky_review_utc(c.reviewed_at) AND yelsky_review_utc(c.reviewed_at)<=? '
+        'AND yelsky_review_utc(a.public_available_at)<=? AND yelsky_review_utc(a.first_known_at)<=?  AND yelsky_review_utc(a.public_available_at)<=yelsky_review_utc(a.first_known_at) AND yelsky_review_utc(a.first_known_at)<=yelsky_review_utc(a.first_known_at) AND yelsky_review_utc(a.first_known_at)<=yelsky_review_utc(a.reviewed_at) AND yelsky_review_utc(a.reviewed_at)<=? '
+        "AND ((a.valid_from_status='open') OR (a.valid_from_status='known' AND yelsky_review_utc(a.valid_from)<=?)) "
+        "AND ((a.valid_until_status='open') OR (a.valid_until_status='known' AND yelsky_review_utc(a.valid_until)>?))")
+    params = (instrument_id, public, known, known, public, known, known, valid, valid)
     rows = db.execute(query + ' ORDER BY c.security_id,c.action_id,c.revision_key,a.assignment_id', params).fetchall()
     return [dict(row) for row in rows]

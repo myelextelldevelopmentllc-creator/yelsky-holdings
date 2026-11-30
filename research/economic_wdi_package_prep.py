@@ -2,11 +2,10 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from hashlib import sha256
-import json
 import re
 
 from .economic_vintage_prep import _utc
+from .wdi_page_validation import validate_pages
 
 MAX_PAGES = 40
 MAX_BYTES = 2_000_000
@@ -16,33 +15,6 @@ SUPPORTED = frozenset({
     "FP.CPI.TOTL.ZG", "SL.UEM.TOTL.ZS", "SP.POP.TOTL",
     "NE.TRD.GNFS.ZS", "BN.CAB.XOKA.GD.ZS",
 })
-
-
-def _integer(value):
-    if type(value) is int:
-        return value
-    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,9}", value):
-        return int(value)
-    raise ValueError("invalid pagination integer")
-
-
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON key")
-        result[key] = value
-    return result
-
-
-def _invalid_constant(value):
-    raise ValueError("nonfinite JSON constant")
-
-
-def _date(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-        raise ValueError("ISO calendar date required")
-    return date.fromisoformat(value)
 
 
 @dataclass(frozen=True)
@@ -107,74 +79,13 @@ def validate_fixture_pages(request, pages):
     """
     if not isinstance(request, FixtureRequest):
         raise ValueError("typed synthetic request required")
-    if type(pages) not in (tuple, list) or not 1 <= len(pages) <= MAX_PAGES:
-        raise ValueError("bounded page collection required")
     expected = {(c, y) for c in request.codes
                 for y in range(request.first_year, request.last_year + 1)}
-    headers = None
-    page_hashes = {}
-    result = {}
-    total_bytes = 0
-    for raw in pages:
-        if type(raw) is not bytes or not 0 < len(raw) <= MAX_BYTES:
-            raise ValueError("bounded UTF-8 page bytes required")
-        total_bytes += len(raw)
-        if total_bytes > MAX_PAGES * MAX_BYTES:
-            raise ValueError("batch byte limit exceeded")
-        digest = sha256(raw).hexdigest()
-        payload = json.loads(raw.decode("utf-8"), parse_float=Decimal,
-                             object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
-        if not isinstance(payload, list) or len(payload) != 2:
-            raise ValueError("invalid response or provider error")
-        meta, rows = payload
-        if not isinstance(meta, dict) or not isinstance(rows, list):
-            raise ValueError("invalid metadata or missing row array")
-        if _integer(meta.get("sourceid")) != 2:
-            raise ValueError("not source 2")
-        page, page_count, per_page, total = (
-            _integer(meta.get(k)) for k in ("page", "pages", "per_page", "total"))
-        update = _date(meta.get("lastupdated"))
-        if update > _utc(request.retrieved_at).date():
-            raise ValueError("update after retrieval")
-        if not (1 <= page <= page_count <= MAX_PAGES and 1 <= per_page <= MAX_ROWS
-                and total == len(expected) and page_count == (total + per_page - 1) // per_page):
-            raise ValueError("pagination or query-grid mismatch")
-        if len(rows) != min(per_page, total - (page - 1) * per_page):
-            raise ValueError("truncated or oversized page")
-        header = (page_count, per_page, total, update)
-        if headers is None:
-            headers = header
-        if header != headers or page in page_hashes:
-            raise ValueError("mixed editions or duplicate page")
-        page_hashes[page] = digest
-        for row in rows:
-            if not isinstance(row, dict) or not isinstance(row.get("indicator"), dict):
-                raise ValueError("invalid row")
-            if row["indicator"].get("id") != request.indicator:
-                raise ValueError("mixed indicator")
-            code, year = row.get("countryiso3code"), row.get("date")
-            if not isinstance(code, str) or not isinstance(year, str) or not re.fullmatch(r"[0-9]{4}", year):
-                raise ValueError("invalid source code or year")
-            key = (code, int(year))
-            if key not in expected or key in result:
-                raise ValueError("out-of-scope or duplicate cell")
-            if "value" not in row:
-                raise ValueError("missing value field")
-            value = row["value"]
-            if value is not None:
-                if type(value) not in (int, Decimal):
-                    raise ValueError("numeric or null value required")
-                value = Decimal(value)
-                if not value.is_finite():
-                    raise ValueError("nonfinite value")
-            unit, status = row.get("unit"), row.get("obs_status")
-            if not isinstance(unit, str) or not isinstance(status, str):
-                raise ValueError("unit and observation status required")
-            decimals = _integer(row.get("decimal"))
-            if not 0 <= decimals <= 20:
-                raise ValueError("unsupported source decimals")
-            result[key] = SnapshotRow(code, key[1], value, unit, status, decimals, digest)
-    if len(page_hashes) != headers[0] or result.keys() != expected:
-        raise ValueError("incomplete package")
-    return Snapshot(request, headers[3], tuple(result[k] for k in sorted(result)),
-                    tuple(page_hashes[p] for p in sorted(page_hashes)))
+    updated, cells, digests = validate_pages(
+        pages, expected=expected, indicator=request.indicator,
+        retrieved_at=request.retrieved_at, complete_grid=True, max_rows=MAX_ROWS,
+        max_per_page=MAX_ROWS, max_total_bytes=MAX_PAGES * MAX_BYTES,
+        require_metadata=True)
+    rows = tuple(SnapshotRow(c.code, c.year, c.value, c.unit, c.status,
+                             c.decimals, c.digest) for c in cells)
+    return Snapshot(request, updated, rows, digests)
