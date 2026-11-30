@@ -148,8 +148,11 @@ class CanonicalInstrumentTests(unittest.TestCase):
         self.assertEqual(resolve_instrument_identifier(self.db,'FIGI','BBG000000001',
             as_of_public='2025-12-31T23:59:59Z',as_of_known='2025-12-31T23:59:59Z',
             as_of_valid='2025-06-01T00:00:00Z'), [])
+        self.assertEqual(resolve_instrument_identifier(self.db,'FIGI','BBG000000001',
+            as_of_public='2025-12-31T23:59:59Z',as_of_known='2026-02-01T11:59:59.999999Z',
+            as_of_valid='2025-06-01T00:00:00Z'), [])
         resolved=resolve_instrument_identifier(self.db,'FIGI','BBG000000001',
-            as_of_public='2025-12-31T23:59:59Z',as_of_known='2026-01-01T00:00:00Z',
+            as_of_public='2025-12-31T23:59:59Z',as_of_known=self.review_time,
             as_of_valid='2025-06-01T00:00:00Z',level='share_class')
         self.assertEqual({row['instrument_id'] for row in resolved},{first,second})
         self.assertEqual(len(resolved),2)
@@ -160,7 +163,7 @@ class CanonicalInstrumentTests(unittest.TestCase):
             evidence_url=self.id_evidence,reviewer='Analyst',reviewed_at=self.review_time,
             note='Confirmed ISIN with dated source evidence.')
         self.assertEqual(len(resolve_instrument_identifier(self.db,'ISIN','US0000000001',
-            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z',
+            as_of_public='2025-06-01T00:00:00Z',as_of_known=self.review_time,
             as_of_valid='2025-06-01T00:00:00Z')),1)
         self.assertEqual(resolve_instrument_identifier(self.db,'ISIN','US0000000001',
             as_of_public='2026-02-01T00:00:00Z',as_of_known='2026-02-01T00:00:00Z',
@@ -189,7 +192,7 @@ class CanonicalInstrumentTests(unittest.TestCase):
             reviewed_at=self.review_time,note='Confirmed listing-level FIGI.',
             valid_from_status='open',valid_until_status='open')
         self.assertEqual(resolve_listing_identifier(self.db,'FIGI','BBG000000002',
-            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z',
+            as_of_public='2025-06-01T00:00:00Z',as_of_known=self.review_time,
             as_of_valid='2025-06-01T00:00:00Z',scope='NASDAQ')[0]['security_id'],
             self.security_id)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM instrument_listing_assignments').fetchone()[0],1)
@@ -201,10 +204,13 @@ class CanonicalInstrumentTests(unittest.TestCase):
             as_of_public='2025-06-01T00:00:00Z',as_of_known='2025-12-31T23:59:59Z',
             as_of_valid='2025-06-01T00:00:00Z'),[])
         self.assertEqual(resolve_listing_instruments(self.db,self.security_id,
-            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z',
+            as_of_public='2025-06-01T00:00:00Z',as_of_known=self.review_time,
             as_of_valid='2025-06-01T00:00:00Z')[0]['instrument_id'],instrument)
+        self.assertEqual(resolve_listing_instruments(self.db,self.security_id,
+            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-02-01T11:59:59.999999Z',
+            as_of_valid='2025-06-01T00:00:00Z'),[])
         issuers=resolve_instrument_issuers(self.db,instrument,
-            as_of_public='2025-06-01T00:00:00Z',as_of_known='2026-01-02T00:00:00Z',
+            as_of_public='2025-06-01T00:00:00Z',as_of_known=self.review_time,
             as_of_valid='2025-06-01T00:00:00Z')
         self.assertEqual([(row['cik'],row['issuer_name']) for row in issuers],[('0000000001','Issuer')])
 

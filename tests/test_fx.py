@@ -206,6 +206,66 @@ class FxLedgerTests(unittest.TestCase):
         self.assertEqual(before_second_retrieval["last_retrieved_at"], events[0][0])
         self.assertEqual(after_second_retrieval["last_retrieved_at"], events[1][0])
 
+    def test_fractional_second_cutoffs_and_revision_order(self):
+        first = self.record()
+        later = self.record(revision_key="r2", rate="1.25", source_rate_value="1.25",
+            first_known_at="2026-11-28T10:01:00.000001Z",
+            retrieved_at="2026-11-28T10:01:00.000001Z")
+        self.assertEqual([row["observation_id"] for row in self.query(
+            as_of_known="2026-11-28T10:01:00Z")], [first])
+        self.assertEqual([row["observation_id"] for row in self.query(
+            as_of_known="2026-11-28T05:01:00.000001-05:00")], [later])
+
+    def test_first_known_without_eligible_retrieval_is_not_available(self):
+        self.record(retrieved_at="2026-11-28T10:01:00.000001Z")
+        self.assertEqual(self.query(as_of_known="2026-11-28T10:01:00Z"), [])
+        self.assertEqual(len(self.query(as_of_known="2026-11-28T10:01:00.000001Z")), 1)
+
+    def test_equal_known_revisions_are_ambiguous(self):
+        self.record()
+        self.record(revision_key="r2", rate="1.25", source_rate_value="1.25")
+        self.assertEqual(len(self.query()), 2)
+        with self.assertRaisesRegex(ValueError, "rate_ambiguous"):
+            get_rate(self.db, base_currency="EUR", quote_currency="USD",
+                fixing_date="2026-11-27", rate_kind="reference_fixing",
+                as_of_public="2026-11-29", as_of_known="2026-11-29T00:00:00Z")
+
+    def test_high_precision_conversion_does_not_round(self):
+        from decimal import localcontext
+        rate = "1.123456789012345678901234567890123456789"
+        amount = "987654321098765432109876543210.123456789"
+        with localcontext() as context:
+            context.prec = 100
+            expected = format(Decimal(rate) * Decimal(amount), "f").rstrip("0").rstrip(".")
+        with localcontext() as context:
+            context.prec = 12
+            self.record(rate=rate, source_rate_value=rate)
+            result = convert_amount(self.db, amount=amount, base_currency="EUR",
+                quote_currency="USD", fixing_date="2026-11-27", rate_kind="reference_fixing",
+                as_of_public="2026-11-29", as_of_known="2026-11-29T00:00:00Z")
+        self.assertEqual(result["rate"], rate)
+        self.assertEqual(result["original_amount"], amount)
+        self.assertEqual(result["converted_amount"], expected)
+
+    def test_retrieval_extrema_at_fractional_boundary(self):
+        first = self.record()
+        self.assertEqual(first, self.record(retrieved_at="2026-11-28T10:01:00.1Z"))
+        for cutoff, expected in (("2026-11-28T10:01:00Z","2026-11-28T10:01:00+00:00"),
+                                 ("2026-11-28T10:01:00.1Z","2026-11-28T10:01:00.100000+00:00")):
+            result=convert_amount(self.db, amount="1", base_currency="EUR",
+                quote_currency="USD", fixing_date="2026-11-27", rate_kind="reference_fixing",
+                as_of_public="2026-11-29", as_of_known=cutoff)
+            self.assertEqual(result["first_retrieved_at"], "2026-11-28T10:01:00+00:00")
+            self.assertEqual(result["last_retrieved_at"], expected)
+
+    def test_reject_impossible_fixing_and_backdated_replay(self):
+        with self.assertRaisesRegex(ValueError, "fixing_after_publication"):
+            self.record(fixing_at="2026-11-28T09:30:00Z")
+        self.record()
+        with self.assertRaisesRegex(ValueError, "first_known_rewrite_not_supported"):
+            self.record(first_known_at="2026-11-28T09:59:00Z",
+                        retrieved_at="2026-11-28T10:00:00Z")
+
 
 if __name__ == "__main__":
     unittest.main()

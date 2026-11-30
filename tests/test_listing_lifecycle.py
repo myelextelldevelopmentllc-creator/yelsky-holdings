@@ -32,7 +32,7 @@ class ListingLifecycleTests(unittest.TestCase):
         delisted = record_event(self.db, **dict(self.common, event_type='delisted',
             effective_at='2024-06-01T00:00:00Z', public_available_at='2024-06-02T00:00:00Z',
             first_known_at='2026-02-01T00:00:00Z', observed_at='2026-02-01T00:00:00Z',
-            source_record_id='delisting-1', review_note='Official delisting notice verified.'))
+            reviewed_at='2026-02-01T00:00:00.000001Z', source_record_id='delisting-1', review_note='Official delisting notice verified.'))
         # Public and local-known cutoffs do not substitute for effective time.
         self.assertEqual(events_as_of(self.db, as_of_public='2026-01-01T00:00:00Z',
             as_of_known='2026-01-03T00:00:00Z', as_of_valid='2009-12-31T00:00:00Z'), [])
@@ -43,9 +43,13 @@ class ListingLifecycleTests(unittest.TestCase):
         rows = events_as_of(self.db, as_of_public='2026-02-01T00:00:00Z',
             as_of_known='2026-01-31T23:59:59Z', as_of_valid='2025-01-01T00:00:00Z')
         self.assertEqual([row['observation_id'] for row in rows], [listed])
-        # Once known, both historical events are returned; no status is inferred.
+        # Known but not yet reviewed is not available as reviewed evidence.
         rows = events_as_of(self.db, as_of_public='2026-02-01T00:00:00Z',
             as_of_known='2026-02-01T00:00:00Z', as_of_valid='2025-01-01T00:00:00Z')
+        self.assertEqual([row['observation_id'] for row in rows], [listed])
+        # Once reviewed, both historical events are returned; no status is inferred.
+        rows = events_as_of(self.db, as_of_public='2026-02-01T00:00:00Z',
+            as_of_known='2026-02-01T00:00:00.000001Z', as_of_valid='2025-01-01T00:00:00Z')
         self.assertEqual({row['observation_id'] for row in rows}, {listed, delisted})
         self.assertEqual({row['event_type'] for row in rows}, {'listed', 'delisted'})
 

@@ -137,7 +137,9 @@ def _decimal(value: str | int | Decimal, name: str, *, positive: bool = False) -
 
 
 def _decimal_text(value: Decimal) -> str:
-    return format(value.normalize(), "f")
+    # Decimal.normalize() applies the ambient precision and can silently round.
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def _required_text(value: str, name: str) -> str:
@@ -227,6 +229,12 @@ def record_rate_observation(
             raise ValueError("public_availability_must_be_unknown")
         public_at = public_date = None
     fixing_time = _timestamp(fixing_at, "fixing_at") if fixing_at is not None else None
+    if fixing_time is not None:
+        fixing_instant = datetime.fromisoformat(fixing_time)
+        if fixing_instant > datetime.fromisoformat(retrieved):
+            raise ValueError("fixing_after_retrieval")
+        if public_at is not None and fixing_instant > datetime.fromisoformat(public_at):
+            raise ValueError("fixing_after_publication")
     source_fixing_time = fixing_at
     source_public_time = public_available_at
     payload_hash = _sha256(source_payload_sha256, "source_payload_sha256")
@@ -264,6 +272,10 @@ def record_rate_observation(
         if existing_immutable != immutable:
             raise ValueError("revision_content_conflict_new_revision_required")
         observation_id = existing[0]
+        if datetime.fromisoformat(first_known) < datetime.fromisoformat(existing[23]):
+            raise ValueError("first_known_rewrite_not_supported")
+        if datetime.fromisoformat(retrieved) < datetime.fromisoformat(existing[23]):
+            raise ValueError("retrieval_before_original_first_known")
 
     retrieval_id = str(uuid5(NAMESPACE_URL, "yelsky-fx-retrieval:" + "\x1f".join((
         observation_id, retrieved, payload_hash or ""))))
@@ -289,6 +301,8 @@ def rates_as_of(
 ) -> list[dict]:
     """Return each source series' latest eligible revision for the exact fixing.
 
+    Equally timed latest revisions remain ambiguous; no lexical revision tie-break.
+    An eligible retrieval is required in addition to first-known time.
     A date-only public cutoff includes date-precision releases on that date.
     For an exact intraday cutoff, date-precision releases are included only
     after that publication date has ended. Unknown public times are excluded.
@@ -304,9 +318,9 @@ def rates_as_of(
     known_cutoff = _timestamp(as_of_known, "as_of_known")
     query = (
         "SELECT * FROM fx_rate_observations WHERE base_currency=? AND quote_currency=? "
-        "AND fixing_date=? AND rate_kind=? AND first_known_at<=?"
+        "AND fixing_date=? AND rate_kind=?"
     )
-    params: list[str] = [base, quote, fixing_date, rate_kind, known_cutoff]
+    params: list[str] = [base, quote, fixing_date, rate_kind]
     if source is not None:
         query += " AND source=?"
         params.append(source)
@@ -318,8 +332,18 @@ def rates_as_of(
     fetched = cursor.fetchall()
     rows = [dict(row) if isinstance(row, sqlite3.Row) else dict(zip(columns, row))
             for row in fetched]
+    known_instant = datetime.fromisoformat(known_cutoff)
     eligible = []
     for row in rows:
+        first_known = datetime.fromisoformat(row["first_known_at"])
+        if first_known > known_instant:
+            continue
+        if not _eligible_retrievals(db, row, known_instant):
+            continue
+        if row["fixing_at"] is not None:
+            fixing = datetime.fromisoformat(row["fixing_at"])
+            if fixing > known_instant or (public_cutoff is not None and fixing > public_cutoff):
+                continue
         if row["public_availability_precision"] == "timestamp":
             published = datetime.fromisoformat(row["public_available_at"])
             if public_cutoff is None:
@@ -339,15 +363,30 @@ def rates_as_of(
             continue
         eligible.append(row)
 
-    latest: dict[tuple, dict] = {}
+    latest: dict[tuple, list[dict]] = {}
     for row in eligible:
         key = (row["source"], row["source_series_key"], row["fixing_date"],
                row["base_currency"], row["quote_currency"], row["rate_kind"])
-        current = latest.get(key)
-        rank = (row["first_known_at"], row["revision_key"])
-        if current is None or rank > (current["first_known_at"], current["revision_key"]):
-            latest[key] = row
-    return sorted(latest.values(), key=lambda row: (row["source"], row["source_series_key"]))
+        current = latest.get(key, [])
+        rank = datetime.fromisoformat(row["first_known_at"])
+        if not current or rank > datetime.fromisoformat(current[0]["first_known_at"]):
+            latest[key] = [row]
+        elif rank == datetime.fromisoformat(current[0]["first_known_at"]):
+            current.append(row)
+    return sorted((row for group in latest.values() for row in group),
+                  key=lambda row: (row["source"], row["source_series_key"], row["revision_key"]))
+
+
+def _eligible_retrievals(db, row, cutoff):
+    """Use actual UTC instants, not variable-width ISO string comparisons."""
+    first_known = datetime.fromisoformat(row["first_known_at"])
+    events = db.execute(
+        "SELECT retrieved_at FROM fx_rate_retrievals WHERE observation_id=?",
+        (row["observation_id"],),
+    ).fetchall()
+    return sorted((event[0] for event in events
+                   if first_known <= datetime.fromisoformat(event[0]) <= cutoff),
+                  key=datetime.fromisoformat)
 
 
 def get_rate(db: sqlite3.Connection, **query) -> dict | None:
@@ -391,11 +430,9 @@ def convert_amount(
         context.prec = max(context.prec, len(original.as_tuple().digits) + len(rate.as_tuple().digits))
         converted = original * rate
     known_cutoff = _timestamp(as_of_known, "as_of_known")
-    retrieval = db.execute(
-        "SELECT MIN(retrieved_at) AS first_retrieved_at, MAX(retrieved_at) AS last_retrieved_at "
-        "FROM fx_rate_retrievals WHERE observation_id=? AND retrieved_at<=?",
-        (row["observation_id"], known_cutoff),
-    ).fetchone()
+    retrieval = _eligible_retrievals(db, row, datetime.fromisoformat(known_cutoff))
+    if not retrieval:
+        return None
     return {
         "original_amount": _decimal_text(original),
         "original_currency": base,
@@ -420,6 +457,6 @@ def convert_amount(
         "public_available_date": row["public_available_date"],
         "first_known_at": row["first_known_at"],
         "first_retrieved_at": retrieval[0],
-        "last_retrieved_at": retrieval[1],
+        "last_retrieved_at": retrieval[-1],
         "evidence_url": row["evidence_url"],
     }
