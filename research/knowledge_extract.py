@@ -21,6 +21,8 @@ from research.knowledge_acquisition import (
     review_valid, ID,
 )
 
+from research.brain_ingestion import check_archive
+
 MAX_ORIGINAL = 25_000_000
 MAX_PAGES = 300
 MAX_ROWS = 20_000
@@ -68,9 +70,7 @@ def render(raw: bytes, suffix: str) -> tuple[str, dict]:
     elif suffix == ".xlsx":
         from openpyxl import load_workbook
         with ZipFile(io.BytesIO(raw)) as z:
-            entries = z.infolist()
-            if len(entries) > 1000 or sum(e.file_size for e in entries) > MAX_ARCHIVE:
-                raise ValueError("Workbook archive exceeds limit")
+            check_archive(z, max_entries=1000, max_expanded=MAX_ARCHIVE, max_file=50_000_000)
         workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
         try:
             if len(workbook.worksheets) > 50:
