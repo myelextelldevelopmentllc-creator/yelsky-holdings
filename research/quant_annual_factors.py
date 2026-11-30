@@ -12,7 +12,7 @@ import json
 
 from .quant_reliability import _day, _hash, _json, _label, _number, _time
 
-METHOD = "reviewed-operating-annual-v1"
+METHOD = "reviewed-operating-annual-v2"
 PRECISION = 12
 FIELDS = frozenset({"revenue", "operating_income", "gross_profit", "net_income",
                     "operating_cash", "capex", "assets", "liabilities", "cash",
@@ -71,6 +71,9 @@ def _periods(bundle):
     _label(bundle["evidence"])
     if bundle["category"] != "operating" or bundle["complete_reviewed"] is not True:
         raise ValueError("reviewed operating-company annual bundle required")
+    bundle_review = _time(bundle["reviewed_at"])
+    if bundle_review > known:
+        raise ValueError("bundle review unavailable at knowledge cutoff")
     ids, eligible = set(), {}
     for record in bundle["records"]:
         revision = _label(record["revision"])
@@ -94,6 +97,11 @@ def _periods(bundle):
         if released.astimezone(timezone.utc).date() < end or observed < released:
             raise ValueError("invalid annual release/knowledge chronology")
         if record["reviewed"] is not True:
+            continue
+        review = _time(record["reviewed_at"])
+        if review < observed:
+            raise ValueError("annual review predates local knowledge")
+        if review > known:
             continue
         eligible.setdefault(year, []).append((released, record))
     selected = {}
@@ -175,16 +183,18 @@ def calculate_reviewed_factors(bundle, history_years=5):
         if value is None:
             missing[name] = "missing_required_input"
             return
-        # Publish derived values only as of the latest input's release AND
-        # knowledge time. Include all exact source revision IDs in the digest.
+        # Derived evidence cannot be locally usable before every input and
+        # the bundle attestation have been reviewed.
         ids = [row["revision"] for row in rows]
         revision = _hash({"method": METHOD, "factor": name, "issuer": bundle["issuer_id"],
                           "basis": bundle["basis"], "currency": bundle["currency"],
-                          "history_years": history_years, "records": rows})
+                          "history_years": history_years, "records": rows,
+                          "bundle_reviewed_at": bundle["reviewed_at"],
+                          "bundle_evidence": bundle["evidence"]})
         output[name] = {"value": _format(value), "revision": revision, "method": factor_method(bundle["basis"], history_years),
                         "period_end": rows[0]["period_end"],
                         "public_at": max((row["public_at"] for row in rows), key=_time),
-                        "known_at": max((row["known_at"] for row in rows), key=_time),
+                        "known_at": max([bundle["reviewed_at"]] + [row["reviewed_at"] for row in rows], key=_time),
                         "evidence": "derived:" + revision, "input_revisions": ids}
 
     def divide(name, numerator, denominator, rows, subtract=0):
