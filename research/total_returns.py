@@ -106,7 +106,17 @@ def _calculate(db: sqlite3.Connection, *, security_id: int,
             observation_id=price_pins[day], **cutoffs)
         if result["status"] != "resolved":
             raise ValueError("pinned_close_unavailable")
-        rows[day] = result["observation"]
+        row = result["observation"]
+        # Recheck raw instants and value, not only the indexed UTC eligibility keys.
+        # An inconsistent imported row must not authorize a late dividend close.
+        for raw, indexed in (("public_available_at", "public_utc"),
+                             ("first_known_at", "known_utc"), ("observed_at", "observed_utc")):
+            if vintages._utc(vintages._time(row[raw], raw)) != row[indexed]:
+                raise ValueError("pinned_close_temporal_integrity_failure")
+        reconstruction._price(vintages.reconstruction_price(row), security_id,
+            reconstruction._time(as_of_public, "as_of_public"),
+            reconstruction._time(as_of_known, "as_of_known"))
+        rows[day] = row
         return rows[day]
 
     start, end = resolve(start_date), resolve(end_date)

@@ -323,6 +323,30 @@ class TotalReturnTests(unittest.TestCase):
             total_returns.get_run(self.db, forged)
         self.assertEqual(run, total_returns.get_run(self.db, run["run_id"]))
 
+    def test_retained_import_with_false_utc_index_is_ineligible(self):
+        run = self._dividend_run()
+        late_id = self.close("2026-01-07", "49", revision_key="r2",
+            public_available_at="2026-01-12T00:00:00Z", first_known_at="2026-01-12T00:00:00Z",
+            observed_at="2026-01-12T00:00:00Z")
+        imported = dict(self.db.execute("SELECT * FROM raw_close_observations WHERE observation_id=?",
+                                       (late_id,)).fetchone())
+        imported.pop("observation_id")
+        imported["revision_key"] = "invalid-import"
+        a, b, c = run["price_observations"]
+        for key in ("public_utc", "known_utc", "observed_utc"):
+            imported[key] = b[key]
+        imported["observation_id"] = hashlib.sha256(json.dumps(imported, sort_keys=True,
+            separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+        self.db.execute("INSERT INTO raw_close_observations (" + ",".join(imported) + ") VALUES ("
+                        + ",".join("?" for _ in imported) + ")", tuple(imported.values()))
+        forged = self._insert_rehashed_child(run, {"price_observations": [a,imported,c]})
+        with self.assertRaisesRegex(ValueError, "total_return_replay_integrity_failure"):
+            total_returns.get_run(self.db, forged)
+        with self.assertRaisesRegex(ValueError, "pinned_close_temporal_integrity_failure"):
+            self.calculate([r["observation_id"] for r in run["action_observations"]],
+                price_pins=self.pins | {"2026-01-07": imported["observation_id"]})
+        self.assertEqual(run, total_returns.get_run(self.db, run["run_id"]))
+
     def test_parent_replay_rejects_rehashed_arithmetic(self):
         run = self._dividend_run()
         parent = price_reconstruction.get_run(self.db, run["reconstruction_run_id"])
