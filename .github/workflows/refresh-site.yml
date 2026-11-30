@@ -64,19 +64,7 @@ jobs:
       - name: Check project
         run: |
           python3 -m unittest discover -s tests -q
-          node tests/test_workbench_js.cjs
-          node tests/test_valuation_js.cjs
-          node tests/test_scan_js.cjs
-          node tests/test_model_suite_js.cjs
-          node tests/test_private_worker.mjs
-          node tests/test_private_sync.cjs
-          node tests/test_ai_research.mjs
-          node tests/test_market_ai.mjs
-          node tests/test_brain_decision.cjs
-          node tests/test_fmp_transcript.mjs
-          node tests/test_market_views.cjs
-          node tests/test_terminal_math.cjs
-          node tests/test_filing_worker.mjs
+          python3 scripts/check_javascript.py
       - name: Prepare daily market-data cache keys
         id: market-cache-date
         run: python3 scripts/market_cache_keys.py
