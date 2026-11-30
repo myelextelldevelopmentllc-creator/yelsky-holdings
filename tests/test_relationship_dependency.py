@@ -23,6 +23,8 @@ class DependencyTests(unittest.TestCase):
         b = replace(self.a, counterparty="buyer2", numerator="20", evidence_id="e2")
         c = replace(self.a, counterparty="buyer3", numerator=None, evidence_id="e3")
         self.assertIsNone(concentration([self.a, b])["observed_share"])
+        with self.assertRaises(ValueError):
+            concentration([self.a, b], nonoverlap_review_reference=" ")
         out = concentration([self.a, self.a, b, c], nonoverlap_review_reference="synthetic review")
         self.assertEqual(out, dict(observed_share=Decimal("0.33"), known_counterparties=2, unknown_counterparties=1))
         for other in (replace(b, metric="procurement"), replace(b, currency="EUR"),

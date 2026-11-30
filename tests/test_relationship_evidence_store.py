@@ -74,6 +74,7 @@ class EvidenceStoreTests(unittest.TestCase):
 
     def test_mutations_blocked_and_transaction_preserved(self):
         self.db.commit()
+        self.db.execute("BEGIN")
         self.evidence()
         self.review()
         for sql in (
@@ -81,6 +82,7 @@ class EvidenceStoreTests(unittest.TestCase):
             "DELETE FROM relationship_review_events",
             "INSERT OR REPLACE INTO relationship_evidence_records SELECT * FROM relationship_evidence_records",
             "INSERT OR REPLACE INTO relationship_review_events SELECT * FROM relationship_review_events",
+            "INSERT OR REPLACE INTO relationship_review_events SELECT 'different',evidence_id,known_at,payload FROM relationship_review_events",
         ):
             with self.assertRaises(sqlite3.IntegrityError):
                 self.db.execute(sql)

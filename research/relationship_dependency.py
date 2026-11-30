@@ -86,9 +86,10 @@ def concentration(rows, *, nonoverlap_review_reference=None):
     known = [r for r in values if r.share() is not None]
     result = {"observed_share": None, "known_counterparties": len(known),
               "unknown_counterparties": len(values) - len(known)}
-    if not known or not nonoverlap_review_reference:
+    if nonoverlap_review_reference is not None:
+        required(nonoverlap_review_reference)
+    if not known or nonoverlap_review_reference is None:
         return result
-    required(nonoverlap_review_reference)
     denominator = _amount(known[0].denominator)
     with localcontext() as context:
         context.prec = 34

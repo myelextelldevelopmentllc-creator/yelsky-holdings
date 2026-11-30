@@ -58,6 +58,11 @@ def migrate(db):
                 BEFORE INSERT ON {table}
                 WHEN EXISTS(SELECT 1 FROM {table} WHERE {key}=NEW.{key})
                 BEGIN SELECT RAISE(ABORT,'append_only_relationship_history'); END""")
+        db.execute("""CREATE TRIGGER IF NOT EXISTS relationship_review_events_no_time_replace
+            BEFORE INSERT ON relationship_review_events
+            WHEN EXISTS(SELECT 1 FROM relationship_review_events
+                        WHERE evidence_id=NEW.evidence_id AND known_at=NEW.known_at)
+            BEGIN SELECT RAISE(ABORT,'append_only_relationship_history'); END""")
 
 
 def _json(obj):
