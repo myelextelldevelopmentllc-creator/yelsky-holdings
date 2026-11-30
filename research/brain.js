@@ -94,21 +94,26 @@ function validBrainIndex(index) {
 }
 // Offline snapshots cannot prove subsequent revocation. Keep KAE snapshots in
 // memory, expire them at the next review day, and never restore them silently.
+function clearBrainEvidenceViews() {
+  lastBrainDecision = null;
+  for (const id of ["brain-results", "brain-file-reader", "brain-sources", "brain-market-evidence",
+    "brain-market-answer", "brain-ai-result", "brain-evaluation-result"]) $(id)?.replaceChildren();
+  if (typeof marketQuestionSources !== "undefined") marketQuestionSources = [];
+}
 function enforceBrainEligibility() {
   if (!brainPrivateSnapshot) return false;
   const today = brainReviewToday();
   const valid = new Set(brainDocuments.filter(d => brainSnapshotDate === today &&
     d.review_until >= today).map(d => d.document_id));
   const previous = brainPassages.length;
+  const previousDocuments = brainDocuments.length;
   brainDocuments = brainDocuments.filter(d => valid.has(d.document_id));
   brainPassages = brainPassages.filter(p => valid.has(p.document_id) && p.review_until >= today);
   const eligible = new Set(brainPassages.map(p => p.chunk_id));
   for (const id of brainCitations) if (!eligible.has(id)) brainCitations.delete(id);
   if (!valid.has(brainSource)) brainSource = "";
-  if (brainPassages.length !== previous) {
-    lastBrainDecision = null;
-    for (const id of ["brain-results", "brain-file-reader", "brain-sources", "brain-market-evidence",
-      "brain-market-answer", "brain-ai-result"]) $(id)?.replaceChildren();
+  if (brainPassages.length !== previous || brainDocuments.length !== previousDocuments) {
+    clearBrainEvidenceViews();
     $("brain-file-count").textContent = brainDocuments.length + " / " + brainDocuments.length + " files shown";
     $("brain-status").textContent = "Expired snapshot evidence removed. Re-export from the reviewed local library.";
     return true;
@@ -473,7 +478,7 @@ $("brain-import").onchange = async event => {
   lastBrainDecision = null;
   brainCitations.clear();
   brainSource = "";
-  $("brain-results").replaceChildren();
+  clearBrainEvidenceViews();
   renderBrainSources();
   renderBrainFileReader();
   try {
@@ -501,27 +506,32 @@ $("brain-import").onchange = async event => {
       if (generation !== brainImportGeneration) return;
       $("brain-status").textContent = brainLibraryStatus(index, file.name, "Saved on this browser; use Remove saved library to clear it.");
     } catch {
+      if (generation !== brainImportGeneration) return;
       $("brain-status").textContent = brainLibraryStatus(index, file.name, "Available in this tab only; browser storage failed.");
     }
   } catch (error) {
-    $("brain-status").textContent = error.message;
+    if (generation === brainImportGeneration) $("brain-status").textContent = error.message;
   }
 };
 const forgetBrainLibrary = tb("Remove saved library", async () => {
+  const generation = ++brainImportGeneration;
+  brainPrivateSnapshot = false;
+  brainSnapshotDate = null;
+  brainPassages = [];
+  brainDocuments = [];
+  brainCitations.clear();
+  brainSource = "";
+  clearBrainEvidenceViews();
+  renderBrainSources();
+  renderBrainFileReader();
   try {
     await brainLibraryStore("readwrite", store => store.delete("current"));
-    brainImportGeneration++;
-    brainPrivateSnapshot = false;
-    brainSnapshotDate = null;
-    brainPassages = [];
-    brainDocuments = [];
-    brainCitations.clear();
-    brainSource = "";
-    renderBrainSources();
-    renderBrainFileReader();
-    $("brain-results").replaceChildren();
-    $("brain-status").textContent = "Saved research library removed from this browser. Decision notes remain available.";
-  } catch { $("brain-status").textContent = "Could not remove the saved library from this browser."; }
+    if (generation === brainImportGeneration)
+      $("brain-status").textContent = "Saved research library removed from this browser. Decision notes remain available.";
+  } catch {
+    if (generation === brainImportGeneration)
+      $("brain-status").textContent = "In-memory library removed; saved browser copy could not be removed.";
+  }
 });
 forgetBrainLibrary.classList.add("brain-remove-library");
 $("brain-import").closest(".brain-heading").append(forgetBrainLibrary);
@@ -543,11 +553,6 @@ brainLibraryStore("readonly", store => store.get("current")).then(async saved =>
       "Saved on this browser; use Remove saved library to clear it.");
   loadBrainDocuments(index);
   renderBrainSearch();
-  if (index.coverage?.source === "private-kae" &&
-      index.passages.length < saved.index.passages.length) {
-    await brainLibraryStore("readwrite", store =>
-      store.put({index, name:saved.name || "saved index"}, "current"));
-  }
 }).catch(() => {});
 $("brain-files-filter").oninput = renderBrainSources;
 renderBrainFileReader();

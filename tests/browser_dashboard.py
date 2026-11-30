@@ -481,6 +481,25 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert 'Hosted AI disabled' in library_page.locator('#brain-market-answer').inner_text()
  assert not outbound
 
+ # KAE snapshots must have matching reviewed versions, be same-day and tab-only.
+ today=library_page.evaluate('brainReviewToday()')
+ version='a'*64
+ doc={'document_id':'kae-fixture','title':'Reviewed fixture','source_path':'https://example.org/fixture','version_sha256':version,'review_until':today}
+ good={**doc,'chunk_id':'kae-fixture:'+version+':0','text':'Verified capital fixture.'}
+ wrong={**good,'version_sha256':'b'*64,'chunk_id':'kae-fixture:'+'b'*64+':1','text':'Wrong version capital fixture.'}
+ kae={'format':'yelsky-brain-pilot-v1','coverage':{'source':'private-kae','generated_on':today},'documents':[doc],'passages':[good,wrong]}
+ library_page.locator('#brain-import').set_input_files({'name':'kae.json','mimeType':'application/json','buffer':json.dumps(kae).encode()})
+ library_page.get_by_text('Tab only; re-export daily',exact=False).wait_for()
+ library_page.locator('#brain-query').fill('capital')
+ assert 'Verified capital fixture.' in library_page.locator('#brain-results').inner_text()
+ assert 'Wrong version' not in library_page.locator('#brain-results').inner_text()
+ library_page.evaluate("brainSnapshotDate='2000-01-01'; enforceBrainEligibility()")
+ assert 'Verified capital fixture.' not in library_page.locator('#brain-results').inner_text()
+ assert library_page.locator('#brain-file-count').inner_text()=='0 / 0 files shown'
+ library_page.reload();library_page.wait_for_function('window.yelskyReportReady===true')
+ library_page.locator('#brain-query').fill('capital')
+ assert 'Verified capital fixture.' not in library_page.locator('#brain-results').inner_text()
+
  full_brain=os.environ.get('YELSKY_PRIVATE_BRAIN_INDEX')
  if full_brain:
   library_page.locator('#brain-import').set_input_files(full_brain)
