@@ -22,6 +22,7 @@ function marketQuestionPassages(question, passages, limit = 8) {
   return selected;
 }
 function marketQuestionReview() {
+  enforceBrainEligibility();
   const question = $('brain-market-question').value.trim();
   const host = $('brain-market-evidence'), status = $('brain-market-status');
   host.replaceChildren();
@@ -34,7 +35,7 @@ function marketQuestionReview() {
   host.append(tn('h4', 'What the evidence can support'));
   if (/crash|sell.?off|bear market|recession/i.test(question))
     host.append(tn('p', 'Insufficient evidence to decide whether a market crash is beginning. A single dated ETF close is not a trend. Review credit and economic changes below, then obtain verified multi-day index returns, breadth, volatility and current primary releases before making a stronger claim.', 'val-alert'));
-  else host.append(tn('p', 'These are dated observations and historical research leads. The optional AI draft can synthesize them after private model access is configured; verify its claims before using them.', 'val-note'));
+  else host.append(tn('p', 'These are dated observations and historical research leads. Hosted AI is disabled; verify these observations against original sources.', 'val-note'));
   host.append(tn('p', 'Macro feed: ' + (packet.macro_status || 'unavailable') +
     ' · News feed: ' + (packet.news_status || 'unavailable') +
     ' · Financial cutoff: ' + (packet.as_of || report.as_of), 'val-note'));
@@ -89,39 +90,9 @@ $('brain-market-sample').onclick = () => {
   marketQuestionReview();
 };
 $('brain-market-review').onclick = marketQuestionReview;
-async function marketAIRequest(payload) {
-  let response;
-  try {
-    response = await fetch('/api/ai/market', { method: 'POST', credentials: 'same-origin',
-      redirect: 'error', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload) });
-  } catch { throw Error('Sign in to private research to request an AI draft.'); }
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(result.error ||
-    (response.status === 401 ? 'Sign in to private research first.' :
-      'AI draft failed (HTTP ' + response.status + ').'));
-  return result;
-}
-$('brain-market-ai').onclick = async () => {
+$('brain-market-ai').onclick = () => {
   if (!marketQuestionReview()) return;
-  const status = $('brain-market-status'), host = $('brain-market-answer');
-  host.replaceChildren();
-  status.textContent = 'Preparing a cited broad-market draft…';
-  try {
-    const result = await marketAIRequest({ question: $('brain-market-question').value.trim(),
-        snapshot_id: report.snapshot_id,
-        sources: marketQuestionSources.map(source => ({ citation: brainCitation(source),
-          text: source.text.slice(0, 900) })) });
-    if (typeof result.memo !== 'string') throw Error('AI draft unavailable.');
-    host.append(tn('p', result.memo, 'brain-passage'));
-    if (Array.isArray(result.references)) {
-      const refs = tn('details'); refs.append(tn('summary', 'Sources supplied to this answer'));
-      for (const ref of result.references) refs.append(tn('p', ref.id + ' · ' +
-        (ref.citation || ref.label || ref.title || 'Dated source'), 'val-note'));
-      host.append(refs);
-    }
-    status.textContent = 'AI draft · snapshot ' + result.as_of + ' · verify every claim and original source.';
-  } catch (error) {
-    status.textContent = error.message + ' The evidence review above remains available without an AI provider.';
-  }
+  $('brain-market-answer').replaceChildren(tn('p',
+    'Hosted AI disabled. The local evidence review above remains available; no question or private passage was sent.', 'val-note'));
+  $('brain-market-status').textContent = 'Local evidence review only; no AI-generated conclusion.';
 };
