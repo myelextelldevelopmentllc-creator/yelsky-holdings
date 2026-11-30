@@ -5,6 +5,8 @@ All inputs are synthetic or explicitly reviewed by the caller.
 """
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from datetime import date, datetime, timezone
 from fractions import Fraction
 import hashlib
@@ -70,18 +72,23 @@ def _quantile(sorted_values, p):
     return sorted_values[lo] + (sorted_values[hi] - sorted_values[lo]) * (index - lo)
 
 
-def _rank(value, peers, direction, clip):
+def _prepare_peers(values, clip):
+    ordered = sorted(values)
     bounds = None
     if clip:
-        ordered = sorted(peers)
         lo = _quantile(ordered, Fraction(1, 100))
         hi = _quantile(ordered, Fraction(99, 100))
-        bounds = [str(lo), str(hi)]
-        value = min(hi, max(lo, value))
-        peers = [min(hi, max(lo, x)) for x in peers]
-    rank = Fraction(100 * sum(x < value for x in peers) +
-                    50 * sum(x == value for x in peers), len(peers))
-    return (rank if direction == "higher" else 100 - rank), bounds
+        bounds = (lo, hi)
+        ordered = [min(hi, max(lo, x)) for x in ordered]
+    return ordered, bounds
+
+
+def _rank(value, peers, direction, bounds):
+    if bounds is not None:
+        value = min(bounds[1], max(bounds[0], value))
+    left, right = bisect_left(peers, value), bisect_right(peers, value)
+    rank = Fraction(50 * (left + right), len(peers))
+    return rank if direction == "higher" else 100 - rank
 
 
 def _select(records, as_of, public, known, max_age, method):
@@ -118,16 +125,17 @@ def _select(records, as_of, public, known, max_age, method):
     return (value, revision), None
 
 
-def _same_peer(a, b, scope):
-    if a["category"] != b["category"]:
-        return False
+def _cohort_key(row, scope):
+    key = [row["category"]]
     if scope in ("sector", "sector_country"):
-        if not a["sector"] or a["sector"] != b["sector"]:
-            return False
+        if not row["sector"]:
+            return None
+        key.append(row["sector"])
     if scope in ("country", "sector_country"):
-        if not a["country"] or a["country"] != b["country"]:
-            return False
-    return True
+        if not row["country"]:
+            return None
+        key.append(row["country"])
+    return tuple(key)
 
 
 def score_snapshot(snapshot, strategy):
@@ -206,6 +214,20 @@ def score_snapshot(snapshot, strategy):
                 values[issuer][name] = _select(records, as_of, public, known,
                                                spec["max_age_days"], spec["method"])
 
+    # Precompute each factor's observed peer population once. This avoids
+    # quadratic rescans while keeping the cohort denominator factor-specific.
+    groups = defaultdict(list)
+    for issuer, observations in values.items():
+        for name, (observation, _) in observations.items():
+            if observation is None:
+                continue
+            for scope in scopes:
+                key = _cohort_key(rows[issuer], scope)
+                if key is not None:
+                    groups[(name, scope, key)].append(observation[0])
+    prepared = {key: _prepare_peers(group, clip)
+                for key, group in groups.items() if len(group) >= min_peers}
+
     results = {}
     for issuer, row in sorted(rows.items()):
         components, missing = {}, {}
@@ -219,22 +241,23 @@ def score_snapshot(snapshot, strategy):
                     continue
                 value, revision = observation
                 for scope in scopes:
-                    peers = [other[name][0][0] for peer, other in values.items()
-                             if other[name][0] is not None and
-                             _same_peer(row, rows[peer], scope)]
-                    if len(peers) >= min_peers:
+                    key = _cohort_key(row, scope)
+                    group = prepared.get((name, scope, key))
+                    if group is not None:
+                        peers, bounds = group
                         break
                 else:
                     missing[name] = "insufficient_valid_peers"
                     continue
-                percentile, bounds = _rank(value, peers, spec["direction"], clip)
+                percentile = _rank(value, peers, spec["direction"], bounds)
                 weight = weights[name]
                 covered += weight
                 total += weight * percentile
                 components[name] = {"value": str(value), "revision": revision,
                                     "percentile": str(percentile), "weight": str(weight),
                                     "peer_count": len(peers), "cohort": scope,
-                                    "clip_bounds": bounds}
+                                    "cohort_key": list(key),
+                                    "clip_bounds": [str(x) for x in bounds] if bounds else None}
             if covered < coverage:
                 reason = "insufficient_factor_coverage"
         results[issuer] = {"score": str(total / covered) if reason is None else None,
