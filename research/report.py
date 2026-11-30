@@ -232,8 +232,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     (output.parent / "filing-index.json").write_text(
         json.dumps({"snapshot_id": snapshot["snapshot_id"], "filings": filing_index}, separators=(",", ":")),
         encoding="utf-8")
-    from .providers import read_snapshot
-    macro = read_snapshot(output.parent.parent / "raw" / "macro" / "fred.json", hours=36)
+    from .fred import read_fred_snapshot
+    macro = read_fred_snapshot(output.parent.parent / "raw" / "macro" / "fred.json", hours=36)
     from .news import attach_authorized_articles, read_news
     news_dir = output.parent.parent / "raw" / "market"
     news = read_news(news_dir / "news.json" if (news_dir / "news.json").exists() else news_dir / "massive-news.json")

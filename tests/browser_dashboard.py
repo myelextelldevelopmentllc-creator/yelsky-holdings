@@ -5,6 +5,7 @@ from functools import partial
 from threading import Thread
 from contextlib import contextmanager
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 REPO=Path(__file__).resolve().parents[1]
 os.chdir(REPO)
 sys.path.insert(0,str(REPO))
@@ -474,6 +475,59 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert 'Insufficient evidence to decide whether a market crash is beginning' in library_page.locator('#brain-market-evidence').inner_text()
  assert '1 relevant Brain passages selected' in library_page.locator('#brain-market-status').inner_text()
  assert 'Fictional research' in library_page.locator('#brain-market-evidence').inner_text()
+ # Hosted AI button must not transmit the question or imported passages.
+ outbound=[]
+ library_page.on('request',lambda request: outbound.append(request.url) if '/api/ai/' in request.url else None)
+ library_page.locator('#brain-market-ai').click()
+ assert 'Hosted AI disabled' in library_page.locator('#brain-market-answer').inner_text()
+ assert not outbound
+
+ # Use the browser clock and public UI: Brain state is private to the dashboard closure.
+ fixed_time=datetime(2026,11,29,17,0,tzinfo=timezone.utc)
+ library_page.clock.set_fixed_time(fixed_time)
+ today='2026-11-29'
+ version='a'*64
+ doc={'document_id':'kae-fixture','title':'Reviewed fixture','source_path':'https://example.org/fixture','version_sha256':version,'review_until':today}
+ good={**doc,'chunk_id':'kae-fixture:'+version+':0','text':'Verified capital fixture.'}
+ wrong={**good,'version_sha256':'b'*64,'chunk_id':'kae-fixture:'+'b'*64+':1','text':'Wrong version capital fixture.'}
+ kae={'format':'yelsky-brain-pilot-v1','coverage':{'source':'private-kae','generated_on':today},'documents':[doc],'passages':[good,wrong]}
+ upload={'name':'kae.json','mimeType':'application/json','buffer':json.dumps(kae).encode()}
+ library_page.locator('#brain-import').set_input_files(upload)
+ library_page.get_by_text('Tab only; re-export daily',exact=False).wait_for()
+ library_page.locator('#brain-query').fill('capital')
+ expect(library_page.locator('#brain-results')).to_contain_text('Verified capital fixture.')
+ expect(library_page.locator('#brain-results')).not_to_contain_text('Wrong version')
+ # Wait for the asynchronous deletion of the previous saved library using the
+ # browser storage API, then verify no private snapshot can be restored.
+ library_page.wait_for_function("""() => new Promise((resolve, reject) => {
+   const open = indexedDB.open('yelsky-brain-library', 1);
+   open.onerror = () => reject(open.error);
+   open.onsuccess = () => {
+     const db = open.result;
+     const tx = db.transaction('indexes', 'readonly');
+     const get = tx.objectStore('indexes').get('current');
+     tx.oncomplete = () => { db.close(); resolve(get.result === undefined); };
+     tx.onerror = () => { db.close(); reject(tx.error); };
+   };
+ })""")
+ library_page.reload();library_page.wait_for_function('window.yelskyReportReady===true')
+ library_page.locator('#brain-query').fill('capital')
+ library_page.locator('#brain-files-filter').fill('fixture')
+ expect(library_page.locator('#brain-file-count')).to_have_text('0 / 0 files shown')
+ library_page.locator('#brain-files-filter').fill('')
+ expect(library_page.locator('#brain-results')).not_to_contain_text('Verified capital fixture.')
+ # Reimport on the same day and advance the actual browser clock one day.
+ library_page.locator('#brain-import').set_input_files(upload)
+ library_page.get_by_text('Tab only; re-export daily',exact=False).wait_for()
+ expect(library_page.locator('#brain-results')).to_contain_text('Verified capital fixture.')
+ library_page.clock.set_fixed_time(fixed_time+timedelta(days=1))
+ library_page.locator('#brain-query').fill('capital fixture')
+ expect(library_page.locator('#brain-results')).not_to_contain_text('Verified capital fixture.')
+ expect(library_page.locator('#brain-file-count')).to_have_text('0 / 0 files shown')
+ expect(library_page.locator('#brain-status')).to_contain_text('Expired snapshot evidence removed')
+ # Restore the clock date for the optional legacy-library smoke test.
+ library_page.clock.set_fixed_time(datetime.now(timezone.utc))
+
  full_brain=os.environ.get('YELSKY_PRIVATE_BRAIN_INDEX')
  if full_brain:
   library_page.locator('#brain-import').set_input_files(full_brain)
