@@ -123,7 +123,7 @@ def _amount(value):
 class Account:
     receipt: str
     stock_code: str
-    corporation: str
+    snapshot_corporation: str
     year: str
     report: str
     scope: str
@@ -135,32 +135,54 @@ class Account:
     cumulative_amount: Decimal | None
     retrieved_at: datetime
     digest: str
+    receipt_prefix_day: date
+    master_digest: str
+    master_retrieved_at: datetime
+    request_scope: tuple[tuple[str, str], ...]
+
+    @property
+    def corporation(self):
+        """Verified receipt-time filer is unknown; never promote the snapshot candidate."""
+        return None
+
+    @property
+    def binding_status(self):
+        return "snapshot_candidate_unverified"
 
     @property
     def source_key(self):
-        return (self.corporation,self.receipt,self.year,self.report,self.scope,
+        return (self.stock_code,self.receipt,self.year,self.report,self.scope,
                 self.statement,self.source_account,self.period_text,self.currency)
 
 
-def parse_accounts_fixture(raw, master, *, year, report, stocks, retrieved_at,
+def parse_accounts_fixture(raw, master, *, year, report, stocks, corporations, retrieved_at,
                            rights="synthetic_only"):
     """Validate a bounded major-accounts response against an explicit snapshot scope.
 
     The returned rows have no canonical concepts, historical publication times,
     unit-scale conversion or quarter derivation. Raw period labels are not parsed
-    as fiscal dates; no cross-row arithmetic is authorized.
+    as fiscal dates; no cross-row arithmetic is authorized. Corporations are
+    the explicit request codes paired with expected stock codes, not proof of
+    historical identity. Require at least one row for every requested pair;
+    this is response-scope coverage, not financial-statement completeness.
     """
     digest = _raw(raw,rights)
     known = _clock(retrieved_at)
     if (not isinstance(master,MasterSnapshot) or master.retrieved_at > known
             or known-master.retrieved_at > timedelta(hours=24)
             or not _match(year,r"[0-9]{4}") or not 2015<=int(year)<=known.astimezone(KST).year
-            or report not in CODES or type(stocks) is not tuple or not 1<=len(stocks)<=100
-            or any(not _match(s,r"[0-9]{6}") for s in stocks) or len(set(stocks))!=len(stocks)):
+            or not isinstance(report,str) or report not in CODES
+            or type(stocks) is not tuple or not 1<=len(stocks)<=100
+            or any(not _match(s,r"[0-9]{6}") for s in stocks) or len(set(stocks))!=len(stocks)
+            or type(corporations) is not tuple or len(corporations)!=len(stocks)
+            or any(not _match(c,r"[0-9]{8}") for c in corporations)
+            or len(set(corporations))!=len(corporations)):
         raise ValueError("invalid fixture scope")
     associations = {s:master.lookup(s,as_of_public=known,as_of_known=known) for s in stocks}
-    if any(v is None for v in associations.values()):
-        raise ValueError("ambiguous or absent snapshot association")
+    request_scope = tuple(sorted(zip(stocks, corporations)))
+    if any(associations[stock] is None or associations[stock].corp_code != corp
+           for stock,corp in request_scope):
+        raise ValueError("ambiguous, absent or mismatched request association")
     try:
         obj=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique,parse_constant=_constant)
     except (UnicodeError,RecursionError,ValueError) as error:
@@ -171,6 +193,8 @@ def parse_accounts_fixture(raw, master, *, year, report, stocks, retrieved_at,
     if type(batch) is not list or not 1<=len(batch)<=MAX_ROWS:
         raise ValueError("invalid result size")
     out={}
+    receipt_stocks={}
+    observed_stocks=set()
     for row in batch:
         if not isinstance(row,dict):
             raise ValueError("invalid account row")
@@ -184,6 +208,12 @@ def parse_accounts_fixture(raw, master, *, year, report, stocks, retrieved_at,
                 or not isinstance(period,str) or not period.strip() or len(period)>128
                 or "thstrm_amount" not in row):
             raise ValueError("invalid source context")
+        candidate=associations[stock].corp_code
+        if "corp_code" in row and row["corp_code"] != candidate:
+            raise ValueError("response corporation contradicts request scope")
+        if receipt_stocks.setdefault(receipt,stock)!=stock:
+            raise ValueError("receipt attributed to multiple stock codes")
+        observed_stocks.add(stock)
         receipt_day=_date(receipt[:8],r"[0-9]{8}","%Y%m%d")
         if receipt_day>known.astimezone(KST).date():
             raise ValueError("future receipt")
@@ -191,11 +221,14 @@ def parse_accounts_fixture(raw, master, *, year, report, stocks, retrieved_at,
         cumulative=_amount(row.get("thstrm_add_amount",""))
         if statement=="BS" and cumulative is not None:
             raise ValueError("cumulative balance-sheet amount")
-        fact=Account(receipt,stock,associations[stock].corp_code,year,report,scope,
-                     statement,label,period,currency,current,cumulative,known,digest)
+        fact=Account(receipt,stock,candidate,year,report,scope,
+                     statement,label,period,currency,current,cumulative,known,digest,
+                     receipt_day,master.digest,master.retrieved_at,request_scope)
         if fact.source_key in out:
             raise ValueError("ambiguous duplicate source account")
         out[fact.source_key]=fact
+    if observed_stocks != set(stocks):
+        raise ValueError("incomplete requested corporation coverage")
     return tuple(out[k] for k in sorted(out))
 
 

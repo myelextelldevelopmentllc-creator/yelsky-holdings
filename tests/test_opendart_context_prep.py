@@ -1,4 +1,4 @@
-from datetime import datetime,timezone,timedelta
+from datetime import date,datetime,timezone,timedelta
 from decimal import Decimal
 from hashlib import sha256
 import json
@@ -27,7 +27,7 @@ class ContextTests(unittest.TestCase):
         self.m=parse_master_fixture(master(master_row()),retrieved_at=NOW)
     def parse(self,*rows,**kw):
         return parse_accounts_fixture(payload(*rows),self.m,**(dict(
-            year="2023",report="11014",stocks=("012340",),retrieved_at=NOW)|kw))
+            year="2023",report="11014",stocks=("012340",),corporations=("00000001",),retrieved_at=NOW)|kw))
     def test_snapshot_and_cutoffs(self):
         r=self.m.lookup("012340",as_of_public=NOW,as_of_known=NOW)
         self.assertEqual((r.corp_code,r.stock_code),("00000001","012340"))
@@ -44,7 +44,7 @@ class ContextTests(unittest.TestCase):
                 parse_master_fixture(raw,retrieved_at=NOW)
     def test_scope_and_amount_roles(self):
         raw=payload(row(),row(fs_div="OFS",thstrm_amount="0",thstrm_add_amount="-"))
-        a,b=parse_accounts_fixture(raw,self.m,year="2023",report="11014",stocks=("012340",),retrieved_at=NOW)
+        a,b=parse_accounts_fixture(raw,self.m,year="2023",report="11014",stocks=("012340",),corporations=("00000001",),retrieved_at=NOW)
         self.assertEqual((a.scope,b.scope),("CFS","OFS"))
         self.assertEqual((a.current_amount,a.cumulative_amount),(Decimal("1200"),Decimal("3500")))
         self.assertEqual(b.current_amount,Decimal(0))
@@ -67,3 +67,66 @@ class ContextTests(unittest.TestCase):
             with self.subTest(kw=kw),self.assertRaises(ValueError):
                 self.parse(row(),**kw)
         self.assertFalse(production_enabled())
+
+    def test_candidate_never_verified_even_with_matching_response_code(self):
+        a,=self.parse(row(corp_code="00000001"))
+        self.assertIsNone(a.corporation)
+        self.assertEqual(a.snapshot_corporation,"00000001")
+        self.assertEqual(a.binding_status,"snapshot_candidate_unverified")
+        self.assertEqual(a.receipt_prefix_day,date(2024,4,1))
+        self.assertEqual((a.master_digest,a.master_retrieved_at),(self.m.digest,NOW))
+        self.assertEqual(a.request_scope,(("012340","00000001"),))
+
+    def test_explicit_corporation_scope_required_and_validated(self):
+        with self.assertRaises(TypeError):
+            parse_accounts_fixture(payload(row()),self.m,year="2023",report="11014",
+                                   stocks=("012340",),retrieved_at=NOW)
+        for kw in (dict(corporations=("00000002",)),dict(corporations=()),
+                   dict(corporations=["00000001"]),dict(corporations=("bad",)),
+                   dict(report=[])):
+            with self.subTest(kw=kw),self.assertRaises(ValueError):
+                self.parse(row(),**kw)
+
+    def test_conflicting_response_corporation(self):
+        for corp in ("00000002",None,1,""):
+            with self.subTest(corp=corp),self.assertRaises(ValueError):
+                self.parse(row(corp_code=corp))
+
+    def multi(self,*rows,**kw):
+        m=parse_master_fixture(master(master_row(),master_row("00000002","012341")),
+                               retrieved_at=NOW)
+        return parse_accounts_fixture(payload(*rows),m,**(dict(year="2023",
+            report="11014",stocks=("012340","012341"),
+            corporations=("00000001","00000002"),retrieved_at=NOW)|kw))
+
+    def test_complete_multi_corporation_scope_order_independent(self):
+        a=row()
+        b=row(stock_code="012341",rcept_no="20240401000002")
+        result=self.multi(a,b)
+        self.assertEqual(result,self.multi(a,b))
+        reversed_result=self.multi(b,a,stocks=("012341","012340"),
+                                  corporations=("00000002","00000001"))
+        self.assertEqual([x.source_key for x in result],[x.source_key for x in reversed_result])
+        self.assertEqual([x.request_scope for x in result],[x.request_scope for x in reversed_result])
+        self.assertEqual({x.snapshot_corporation for x in result},{"00000001","00000002"})
+        self.assertTrue(all(x.corporation is None for x in result))
+
+    def test_partial_or_extra_corporation_scope(self):
+        for rows in ((row(),),(row(stock_code="012341"),),
+                     (row(),row(stock_code="012342",rcept_no="20240401000003"))):
+            with self.subTest(rows=rows),self.assertRaises(ValueError):
+                self.multi(*rows)
+        with self.assertRaises(ValueError):
+            self.multi(row(),corporations=("00000001","00000001"))
+
+    def test_cross_stock_receipt_conflict(self):
+        with self.assertRaises(ValueError):
+            self.multi(row(),row(stock_code="012341"))
+
+    def test_receipt_prefix_is_not_public_availability_or_fiscal_date(self):
+        a,=self.parse(row(rcept_no="20240403000001"))
+        self.assertEqual(a.receipt_prefix_day,date(2024,4,3))
+        self.assertFalse(hasattr(a,"public_at"))
+        self.assertIsNone(a.corporation)
+        with self.assertRaises(ValueError):
+            self.parse(row(rcept_no="20240230000001"))
