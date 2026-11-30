@@ -512,7 +512,9 @@ with local_server(root) as base_url, sync_playwright() as p:
  })""")
  library_page.reload();library_page.wait_for_function('window.yelskyReportReady===true')
  library_page.locator('#brain-query').fill('capital')
+ library_page.locator('#brain-files-filter').fill('fixture')
  expect(library_page.locator('#brain-file-count')).to_have_text('0 / 0 files shown')
+ library_page.locator('#brain-files-filter').fill('')
  expect(library_page.locator('#brain-results')).not_to_contain_text('Verified capital fixture.')
  # Reimport on the same day and advance the actual browser clock one day.
  library_page.locator('#brain-import').set_input_files(upload)
