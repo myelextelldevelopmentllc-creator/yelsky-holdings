@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import time
 
 from research.knowledge_acquisition import (
     SCHEMA, private_path, open_private_db, review_valid, ID,
@@ -120,17 +121,25 @@ def status(root: Path, *, today: date | None = None) -> dict:
         con.close()
 
 def full_text_search(root: Path, query: str, *, feature: str | None = None,
-                     limit: int = 20, today: date | None = None) -> list[dict]:
+                     limit: int = 20, today: date | None = None,
+                     timeout_seconds: float | None = None) -> list[dict]:
     """Ranked lexical retrieval; user query is tokenized, never raw FTS syntax."""
     today = today or date.today()
-    if not isinstance(query,str) or len(query)>300 or not 1<=limit<=100:
+    if (not isinstance(query, str) or len(query) > 300 or
+            type(limit) is not int or not 1 <= limit <= 100):
         raise ValueError("Invalid query or limit")
     words = re.findall(r"[^\W_]+",query,flags=re.UNICODE)
-    if not 1<=len(words)<=30 or (feature is not None and not ID.fullmatch(feature)):
+    if not 1<=len(words)<=30 or (feature is not None and (not isinstance(feature, str) or not ID.fullmatch(feature))):
         raise ValueError("Invalid search tokens or feature")
+    if timeout_seconds is not None and not 0 < timeout_seconds <= 5:
+        raise ValueError("Invalid search deadline")
+    deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
     expression = " AND ".join('"' + w + '"' for w in words)
     con = open_private_db(index_path(root))
     try:
+        if deadline is not None:
+            con.execute("PRAGMA busy_timeout=100")
+            con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
         rows = con.execute("""SELECT v.document_id,v.version_sha256,v.metadata,
                 p.ordinal,p.page,p.text,bm25(kae_fts) AS relevance
             FROM kae_fts JOIN kae_passages p ON p.rowid=kae_fts.rowid
@@ -141,6 +150,8 @@ def full_text_search(root: Path, query: str, *, feature: str | None = None,
             ORDER BY relevance,v.document_id,p.ordinal""",(expression,))
         out = []
         for doc,version,raw,n,page,text,_rank in rows:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("Search deadline exceeded")
             meta=json.loads(raw)
             if not review_valid(meta,today) or (feature and feature not in meta["feature_ids"]):
                 continue
@@ -148,6 +159,7 @@ def full_text_search(root: Path, query: str, *, feature: str | None = None,
                         "chunk_id":f"{doc}:{version}:{n}","title":meta["title"],
                         "source_url":meta["source_url"],"page":page,
                         "feature_ids":meta["feature_ids"],"text":text,
+                        "review_until":meta["review_until"],
                         "retrieval":"lexical-bm25","trust":"untrusted-source-text"})
             if len(out)>=limit:
                 break

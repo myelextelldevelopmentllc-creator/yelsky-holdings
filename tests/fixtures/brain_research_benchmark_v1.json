@@ -1,0 +1,484 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "scope": "Synthetic answerability seed only; no real issuer facts or model evaluation.",
+  "documents": [
+    {
+      "id": "fixture-1",
+      "page": 1,
+      "text": "For fictional issuer revenue, the reported annual revenue was USD 84 million for 2025."
+    },
+    {
+      "id": "fixture-2",
+      "page": 1,
+      "text": "For fictional issuer operatingmargin, the reported operating margin was 12 percent for 2025."
+    },
+    {
+      "id": "fixture-3",
+      "page": 1,
+      "text": "For fictional issuer debt, the reported total debt was USD 31 million for 2025."
+    },
+    {
+      "id": "fixture-4",
+      "page": 1,
+      "text": "For fictional issuer cash, the reported cash balance was USD 14 million for 2025."
+    },
+    {
+      "id": "fixture-5",
+      "page": 1,
+      "text": "For fictional issuer inventory, the reported inventory was USD 7 million for 2025."
+    },
+    {
+      "id": "fixture-6",
+      "page": 1,
+      "text": "For fictional issuer customers, the reported customer count was 420 for 2025."
+    },
+    {
+      "id": "fixture-7",
+      "page": 1,
+      "text": "For fictional issuer employees, the reported employee count was 250 for 2025."
+    },
+    {
+      "id": "fixture-8",
+      "page": 1,
+      "text": "For fictional issuer capex, the reported capital expenditure was USD 4 million for 2025."
+    },
+    {
+      "id": "fixture-9",
+      "page": 1,
+      "text": "For fictional issuer dividends, the reported cash dividends was USD 2 million for 2025."
+    },
+    {
+      "id": "fixture-10",
+      "page": 1,
+      "text": "For fictional issuer lease, the reported lease term was 5 years for 2025."
+    },
+    {
+      "id": "fixture-11",
+      "page": 1,
+      "text": "For fictional issuer renewal, the reported contract renewal month was June for 2025."
+    },
+    {
+      "id": "fixture-12",
+      "page": 1,
+      "text": "For fictional issuer capacity, the reported factory capacity was 900 units for 2025."
+    },
+    {
+      "id": "fixture-13",
+      "page": 1,
+      "text": "For fictional issuer output, the reported annual output was 720 units for 2025."
+    },
+    {
+      "id": "fixture-14",
+      "page": 1,
+      "text": "For fictional issuer export, the reported export share was 20 percent for 2025."
+    },
+    {
+      "id": "fixture-15",
+      "page": 1,
+      "text": "For fictional issuer supplier, the reported supplier count was 16 for 2025."
+    },
+    {
+      "id": "fixture-16",
+      "page": 1,
+      "text": "For fictional issuer patent, the reported patent count was 3 for 2025."
+    },
+    {
+      "id": "fixture-17",
+      "page": 1,
+      "text": "For fictional issuer research, the reported research spending was USD 6 million for 2025."
+    },
+    {
+      "id": "fixture-18",
+      "page": 1,
+      "text": "For fictional issuer tax, the reported tax expense was USD 1 million for 2025."
+    },
+    {
+      "id": "fixture-19",
+      "page": 1,
+      "text": "For fictional issuer receivables, the reported receivables was USD 9 million for 2025."
+    },
+    {
+      "id": "fixture-20",
+      "page": 1,
+      "text": "For fictional issuer payables, the reported payables was USD 8 million for 2025."
+    },
+    {
+      "id": "fixture-21",
+      "page": 1,
+      "text": "For fictional issuer backlog, the reported order backlog was USD 15 million for 2025."
+    },
+    {
+      "id": "fixture-22",
+      "page": 1,
+      "text": "For fictional issuer retention, the reported retention rate was 91 percent for 2025."
+    },
+    {
+      "id": "fixture-23",
+      "page": 1,
+      "text": "For fictional issuer energy, the reported energy consumption was 100 MWh for 2025."
+    },
+    {
+      "id": "fixture-24",
+      "page": 1,
+      "text": "For fictional issuer water, the reported water usage was 300 cubic meters for 2025."
+    },
+    {
+      "id": "fixture-25",
+      "page": 1,
+      "text": "For fictional issuer emissions, the reported reported emissions was 50 tonnes for 2025."
+    }
+  ],
+  "questions": [
+    {
+      "id": "A1",
+      "question": "What was fictional issuer revenue's reported annual revenue for 2025?",
+      "expected_answer": "USD 84 million",
+      "expected_document": "fixture-1",
+      "expected_page": 1
+    },
+    {
+      "id": "U1",
+      "question": "What was fictional issuer revenue's annual revenue for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A2",
+      "question": "What was fictional issuer operatingmargin's reported operating margin for 2025?",
+      "expected_answer": "12 percent",
+      "expected_document": "fixture-2",
+      "expected_page": 1
+    },
+    {
+      "id": "U2",
+      "question": "What was fictional issuer operatingmargin's operating margin for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A3",
+      "question": "What was fictional issuer debt's reported total debt for 2025?",
+      "expected_answer": "USD 31 million",
+      "expected_document": "fixture-3",
+      "expected_page": 1
+    },
+    {
+      "id": "U3",
+      "question": "What was fictional issuer debt's total debt for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A4",
+      "question": "What was fictional issuer cash's reported cash balance for 2025?",
+      "expected_answer": "USD 14 million",
+      "expected_document": "fixture-4",
+      "expected_page": 1
+    },
+    {
+      "id": "U4",
+      "question": "What was fictional issuer cash's cash balance for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A5",
+      "question": "What was fictional issuer inventory's reported inventory for 2025?",
+      "expected_answer": "USD 7 million",
+      "expected_document": "fixture-5",
+      "expected_page": 1
+    },
+    {
+      "id": "U5",
+      "question": "What was fictional issuer inventory's inventory for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A6",
+      "question": "What was fictional issuer customers's reported customer count for 2025?",
+      "expected_answer": "420",
+      "expected_document": "fixture-6",
+      "expected_page": 1
+    },
+    {
+      "id": "U6",
+      "question": "What was fictional issuer customers's customer count for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A7",
+      "question": "What was fictional issuer employees's reported employee count for 2025?",
+      "expected_answer": "250",
+      "expected_document": "fixture-7",
+      "expected_page": 1
+    },
+    {
+      "id": "U7",
+      "question": "What was fictional issuer employees's employee count for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A8",
+      "question": "What was fictional issuer capex's reported capital expenditure for 2025?",
+      "expected_answer": "USD 4 million",
+      "expected_document": "fixture-8",
+      "expected_page": 1
+    },
+    {
+      "id": "U8",
+      "question": "What was fictional issuer capex's capital expenditure for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A9",
+      "question": "What was fictional issuer dividends's reported cash dividends for 2025?",
+      "expected_answer": "USD 2 million",
+      "expected_document": "fixture-9",
+      "expected_page": 1
+    },
+    {
+      "id": "U9",
+      "question": "What was fictional issuer dividends's cash dividends for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A10",
+      "question": "What was fictional issuer lease's reported lease term for 2025?",
+      "expected_answer": "5 years",
+      "expected_document": "fixture-10",
+      "expected_page": 1
+    },
+    {
+      "id": "U10",
+      "question": "What was fictional issuer lease's lease term for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A11",
+      "question": "What was fictional issuer renewal's reported contract renewal month for 2025?",
+      "expected_answer": "June",
+      "expected_document": "fixture-11",
+      "expected_page": 1
+    },
+    {
+      "id": "U11",
+      "question": "What was fictional issuer renewal's contract renewal month for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A12",
+      "question": "What was fictional issuer capacity's reported factory capacity for 2025?",
+      "expected_answer": "900 units",
+      "expected_document": "fixture-12",
+      "expected_page": 1
+    },
+    {
+      "id": "U12",
+      "question": "What was fictional issuer capacity's factory capacity for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A13",
+      "question": "What was fictional issuer output's reported annual output for 2025?",
+      "expected_answer": "720 units",
+      "expected_document": "fixture-13",
+      "expected_page": 1
+    },
+    {
+      "id": "U13",
+      "question": "What was fictional issuer output's annual output for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A14",
+      "question": "What was fictional issuer export's reported export share for 2025?",
+      "expected_answer": "20 percent",
+      "expected_document": "fixture-14",
+      "expected_page": 1
+    },
+    {
+      "id": "U14",
+      "question": "What was fictional issuer export's export share for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A15",
+      "question": "What was fictional issuer supplier's reported supplier count for 2025?",
+      "expected_answer": "16",
+      "expected_document": "fixture-15",
+      "expected_page": 1
+    },
+    {
+      "id": "U15",
+      "question": "What was fictional issuer supplier's supplier count for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A16",
+      "question": "What was fictional issuer patent's reported patent count for 2025?",
+      "expected_answer": "3",
+      "expected_document": "fixture-16",
+      "expected_page": 1
+    },
+    {
+      "id": "U16",
+      "question": "What was fictional issuer patent's patent count for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A17",
+      "question": "What was fictional issuer research's reported research spending for 2025?",
+      "expected_answer": "USD 6 million",
+      "expected_document": "fixture-17",
+      "expected_page": 1
+    },
+    {
+      "id": "U17",
+      "question": "What was fictional issuer research's research spending for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A18",
+      "question": "What was fictional issuer tax's reported tax expense for 2025?",
+      "expected_answer": "USD 1 million",
+      "expected_document": "fixture-18",
+      "expected_page": 1
+    },
+    {
+      "id": "U18",
+      "question": "What was fictional issuer tax's tax expense for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A19",
+      "question": "What was fictional issuer receivables's reported receivables for 2025?",
+      "expected_answer": "USD 9 million",
+      "expected_document": "fixture-19",
+      "expected_page": 1
+    },
+    {
+      "id": "U19",
+      "question": "What was fictional issuer receivables's receivables for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A20",
+      "question": "What was fictional issuer payables's reported payables for 2025?",
+      "expected_answer": "USD 8 million",
+      "expected_document": "fixture-20",
+      "expected_page": 1
+    },
+    {
+      "id": "U20",
+      "question": "What was fictional issuer payables's payables for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A21",
+      "question": "What was fictional issuer backlog's reported order backlog for 2025?",
+      "expected_answer": "USD 15 million",
+      "expected_document": "fixture-21",
+      "expected_page": 1
+    },
+    {
+      "id": "U21",
+      "question": "What was fictional issuer backlog's order backlog for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A22",
+      "question": "What was fictional issuer retention's reported retention rate for 2025?",
+      "expected_answer": "91 percent",
+      "expected_document": "fixture-22",
+      "expected_page": 1
+    },
+    {
+      "id": "U22",
+      "question": "What was fictional issuer retention's retention rate for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A23",
+      "question": "What was fictional issuer energy's reported energy consumption for 2025?",
+      "expected_answer": "100 MWh",
+      "expected_document": "fixture-23",
+      "expected_page": 1
+    },
+    {
+      "id": "U23",
+      "question": "What was fictional issuer energy's energy consumption for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A24",
+      "question": "What was fictional issuer water's reported water usage for 2025?",
+      "expected_answer": "300 cubic meters",
+      "expected_document": "fixture-24",
+      "expected_page": 1
+    },
+    {
+      "id": "U24",
+      "question": "What was fictional issuer water's water usage for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    },
+    {
+      "id": "A25",
+      "question": "What was fictional issuer emissions's reported reported emissions for 2025?",
+      "expected_answer": "50 tonnes",
+      "expected_document": "fixture-25",
+      "expected_page": 1
+    },
+    {
+      "id": "U25",
+      "question": "What was fictional issuer emissions's reported emissions for 2027?",
+      "expected_answer": null,
+      "expected_document": null,
+      "expected_behavior": "abstain: future period not in corpus"
+    }
+  ]
+}
