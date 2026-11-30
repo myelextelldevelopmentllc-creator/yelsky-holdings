@@ -3,6 +3,8 @@
 This module is opt-in and cannot change the SEC refresh or existing snapshots.
 """
 import json
+import math
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -28,12 +30,19 @@ QUERY = {'format': 'json', 'per_page': '10', 'page': '1'}
 
 def normalize(payload, *, retrieved_at):
     """Require exact country, indicator and annual period; preserve missing data."""
-    data = payload['data']
+    data = payload.get('data') if isinstance(payload, dict) else None
     if (not isinstance(data, list) or len(data) != 2
             or not isinstance(data[0], dict) or not isinstance(data[1], list)):
         raise ValueError('schema_mismatch')
     meta, records = data
-    if (int(meta.get('page', 0)) != 1 or int(meta.get('pages', 0)) < 1
+    def count(field):
+        raw = meta.get(field)
+        if type(raw) is int and 0 < raw <= 100000:
+            return raw
+        if isinstance(raw, str) and re.fullmatch(r'[0-9]{1,6}', raw) and 0 < int(raw) <= 100000:
+            return int(raw)
+        raise ValueError('incomplete_page')
+    if (count('page') != 1 or count('pages') < 1 or not records
             or len(records) > 10):
         raise ValueError('incomplete_page')
     output = []
@@ -42,11 +51,12 @@ def normalize(payload, *, retrieved_at):
                 or not isinstance(row.get('indicator'), dict)
                 or row['indicator'].get('id') != 'SP.POP.TOTL'
                 or not isinstance(row.get('date'), str)
-                or len(row['date']) != 4 or not row['date'].isdigit()):
+                or not re.fullmatch(r'[0-9]{4}', row['date'])
+                or row['date'] == '0000' or 'value' not in row):
             raise ValueError('schema_mismatch')
         value = row.get('value')
         if value is not None and (type(value) not in (int, float) or
-                                  value < 0 or value != value):
+                                  value < 0 or (type(value) is float and not math.isfinite(value))):
             raise ValueError('invalid_value')
         output.append({'country': 'USA', 'indicator': 'SP.POP.TOTL',
                        'period': row['date'], 'value': value, 'unit': 'persons',
@@ -76,7 +86,8 @@ def run_pilot(db, *, policy=POLICY, opener=None, clock=None):
                             opener=opener, clock=clock)
         rows = normalize(result, retrieved_at=result['retrieved_at'])
         return {'status': 'available', 'source': 'World Bank', 'rows': rows,
-                'retrieved_at': result['retrieved_at'], 'review_version': result['review_version']}
+                'retrieved_at': result['retrieved_at'], 'review_version': result['review_version'],
+                'pages_total': int(result['data'][0]['pages'])}
     except ProviderBlocked as error:
         return {'status': 'blocked', 'reason': str(error), 'source': 'World Bank'}
     except (TransportFailure, ValueError):
@@ -107,7 +118,6 @@ def refresh_pilot(db, cache_path, *, policy=POLICY, opener=None, clock=None):
                        (row['source'], row['indicator'], row['period'], row['value'], row['unit'],
                         row['source_url'], row['retrieved_at'], row['source_last_updated'],
                         row['attribution'], row['license'], row['license_url'], row['status']))
-    result['pages_total'] = 7
     target = Path(cache_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(target.suffix + '.tmp')
