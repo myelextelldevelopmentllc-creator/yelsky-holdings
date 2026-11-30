@@ -1,4 +1,6 @@
 """Synthetic exact total-return acceptance; no provider requests."""
+import hashlib
+import json
 import sqlite3
 import unittest
 from research.database import SCHEMA
@@ -133,6 +135,70 @@ class TotalReturnTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"coverage_review_precedes_action_review"):
             self.calculate([split])
         self.assertEqual(self.counts(),(0,0))
+
+    def test_parent_envelope_tampering_fails_read_and_retry(self):
+        run = self.calculate()
+        parent_id = run["reconstruction_run_id"]
+        self.db.execute("UPDATE price_reconstruction_runs SET method='invalid' WHERE run_id=?", (parent_id,))
+        with self.assertRaisesRegex(ValueError, "run_envelope_integrity_failure"):
+            price_reconstruction.get_run(self.db, parent_id)
+        with self.assertRaisesRegex(ValueError, "run_envelope_integrity_failure"):
+            total_returns.get_run(self.db, run["run_id"])
+        with self.assertRaisesRegex(ValueError, "run_envelope_integrity_failure"):
+            self.calculate()
+        self.assertEqual(self.counts(), (1, 1))
+
+    def test_child_envelope_tampering_fails_read_and_retry(self):
+        run = self.calculate()
+        self.db.execute("UPDATE total_return_runs SET method='invalid' WHERE run_id=?", (run["run_id"],))
+        with self.assertRaisesRegex(ValueError, "total_return_envelope_integrity_failure"):
+            total_returns.get_run(self.db, run["run_id"])
+        with self.assertRaisesRegex(ValueError, "total_return_envelope_integrity_failure"):
+            self.calculate()
+        self.assertEqual(self.counts(), (1, 1))
+
+    def test_child_foreign_key_redirect_to_valid_parent_fails(self):
+        first = self.calculate()
+        second = self.calculate(as_of_known="2026-01-12T00:00:00Z")
+        self.db.execute("UPDATE total_return_runs SET reconstruction_run_id=? WHERE run_id=?",
+                        (second["reconstruction_run_id"], first["run_id"]))
+        with self.assertRaisesRegex(ValueError, "total_return_envelope_integrity_failure"):
+            total_returns.get_run(self.db, first["run_id"])
+        self.assertEqual(second, total_returns.get_run(self.db, second["run_id"]))
+
+    def test_rehashed_child_with_wrong_parent_fails_lineage(self):
+        first = self.calculate()
+        second = self.calculate(as_of_known="2026-01-12T00:00:00Z")
+        payload = {key: value for key, value in first.items() if key != "run_id"}
+        payload["reconstruction_run_id"] = second["reconstruction_run_id"]
+        serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        forged_id = hashlib.sha256(serialized.encode()).hexdigest()
+        self.db.execute("INSERT INTO total_return_runs VALUES (?,?,?,?,?)",
+                        (forged_id, second["reconstruction_run_id"], self.security,
+                         total_returns.METHOD, serialized))
+        with self.assertRaisesRegex(ValueError, "total_return_parent_lineage_mismatch"):
+            total_returns.get_run(self.db, forged_id)
+
+    def test_missing_parent_with_foreign_keys_disabled_fails(self):
+        run = self.calculate()
+        self.db.commit()
+        self.db.execute("PRAGMA foreign_keys=OFF")
+        self.db.execute("DELETE FROM price_reconstruction_runs WHERE run_id=?",
+                        (run["reconstruction_run_id"],))
+        self.assertIsNone(price_reconstruction.get_run(self.db, run["reconstruction_run_id"]))
+        with self.assertRaisesRegex(ValueError, "total_return_parent_missing"):
+            total_returns.get_run(self.db, run["run_id"])
+
+    def test_payload_corruption_fails_and_unknown_run_is_missing(self):
+        run = self.calculate()
+        self.assertIsNone(total_returns.get_run(self.db, "unknown"))
+        self.db.execute("UPDATE price_reconstruction_runs SET payload_json='{}' WHERE run_id=?",
+                        (run["reconstruction_run_id"],))
+        with self.assertRaisesRegex(ValueError, "run_integrity_failure"):
+            total_returns.get_run(self.db, run["run_id"])
+        self.db.execute("UPDATE total_return_runs SET payload_json='{}' WHERE run_id=?", (run["run_id"],))
+        with self.assertRaisesRegex(ValueError, "total_return_run_integrity_failure"):
+            total_returns.get_run(self.db, run["run_id"])
 
     def test_scoped_rollback_and_reapply(self):
         self.calculate()

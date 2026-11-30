@@ -178,13 +178,45 @@ def reconstruct_total_return(db: sqlite3.Connection, *, security_id: int,
         saved = db.execute("SELECT payload_json FROM total_return_runs WHERE run_id=?", (run_id,)).fetchone()
         if saved is None or saved[0] != serialized:
             raise ValueError("total_return_run_conflict")
+        get_run(db, run_id)
         return {"run_id":run_id, **payload}
 
 
 def get_run(db: sqlite3.Connection, run_id: str) -> dict | None:
-    row = db.execute("SELECT payload_json FROM total_return_runs WHERE run_id=?", (run_id,)).fetchone()
+    row = db.execute("""SELECT reconstruction_run_id, security_id, method, payload_json
+        FROM total_return_runs WHERE run_id=?""", (run_id,)).fetchone()
     if row is None:
         return None
-    if hashlib.sha256(row[0].encode()).hexdigest() != run_id:
+    parent_id, security_id, method, serialized = row
+    if not isinstance(serialized, str) or hashlib.sha256(serialized.encode()).hexdigest() != run_id:
         raise ValueError("total_return_run_integrity_failure")
-    return {"run_id":run_id, **json.loads(row[0])}
+    try:
+        payload = json.loads(serialized)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("total_return_run_integrity_failure") from exc
+    if (not isinstance(payload, dict) or "run_id" in payload
+            or type(payload.get("security_id")) is not int
+            or payload["security_id"] != security_id
+            or not isinstance(parent_id, str)
+            or payload.get("reconstruction_run_id") != parent_id
+            or payload.get("method") != METHOD or method != METHOD):
+        raise ValueError("total_return_envelope_integrity_failure")
+    parent = reconstruction.get_run(db, parent_id)
+    if parent is None:
+        raise ValueError("total_return_parent_missing")
+    shared = ("security_id", "as_of_public", "as_of_known", "coverage",
+              "split_adjusted_price_return", "cash_inclusive_holding_period_return")
+    if (any(key not in payload or key not in parent or payload[key] != parent[key] for key in shared)
+            or "actions" not in parent or "action_observations" not in payload
+            or payload["action_observations"] != parent["actions"]):
+        raise ValueError("total_return_parent_lineage_mismatch")
+    try:
+        prices = payload["price_observations"]
+        if not isinstance(prices, list) or len(prices) < 2:
+            raise ValueError("total_return_parent_lineage_mismatch")
+        if (vintages.reconstruction_price(prices[0]) != parent["start_price"]
+                or vintages.reconstruction_price(prices[-1]) != parent["end_price"]):
+            raise ValueError("total_return_parent_lineage_mismatch")
+    except (KeyError, TypeError, IndexError) as exc:
+        raise ValueError("total_return_parent_lineage_mismatch") from exc
+    return {"run_id":run_id, **payload}

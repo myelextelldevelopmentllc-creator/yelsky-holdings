@@ -230,13 +230,24 @@ def reconstruct(db: sqlite3.Connection, *, security_id: int, start_price: dict,
         saved = db.execute("SELECT payload_json FROM price_reconstruction_runs WHERE run_id=?", (run_id,)).fetchone()
         if saved is None or saved[0] != serialized:
             raise ValueError("run_conflict")
+        get_run(db, run_id)
     return {"run_id": run_id, **payload}
 
 
 def get_run(db: sqlite3.Connection, run_id: str) -> dict | None:
-    row = db.execute("SELECT payload_json FROM price_reconstruction_runs WHERE run_id=?", (run_id,)).fetchone()
+    row = db.execute("SELECT security_id, method, payload_json FROM price_reconstruction_runs WHERE run_id=?", (run_id,)).fetchone()
     if row is None:
         return None
-    if hashlib.sha256(row[0].encode()).hexdigest() != run_id:
+    security_id, method, serialized = row
+    if not isinstance(serialized, str) or hashlib.sha256(serialized.encode()).hexdigest() != run_id:
         raise ValueError("run_integrity_failure")
-    return {"run_id": run_id, **json.loads(row[0])}
+    try:
+        payload = json.loads(serialized)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("run_integrity_failure") from exc
+    if (not isinstance(payload, dict) or "run_id" in payload
+            or type(payload.get("security_id")) is not int
+            or payload["security_id"] != security_id
+            or payload.get("method") != METHOD or method != METHOD):
+        raise ValueError("run_envelope_integrity_failure")
+    return {"run_id": run_id, **payload}
