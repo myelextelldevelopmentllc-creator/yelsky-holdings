@@ -70,10 +70,13 @@ def decision_results(run):
     """
     checked = replay_annual_comparison(run)
     roster = checked["manifest"]["left"]["manifest"]["roster"]
-    return {"method": METHOD, "run_id": checked["run_id"],
+    # Do not expose the audit run hash: it changes when ineligible evidence
+    # changes and would itself be a historical decision-time side channel.
+    view = {"method": METHOD,
             "as_of": roster["as_of"], "as_of_public": roster["as_of_public"],
             "as_of_known": roster["as_of_known"],
             "left_strategy_version": checked["manifest"]["left"]["manifest"]["strategy"]["version"],
             "right_strategy_version": checked["manifest"]["right"]["manifest"]["strategy"]["version"],
             "comparison": checked["comparison"],
             "research_shortlists": checked["research_shortlists"]}
+    return dict(view, decision_id=_hash(view))
