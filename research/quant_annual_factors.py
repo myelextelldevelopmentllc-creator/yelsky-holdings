@@ -139,6 +139,11 @@ def _window(selected, year, length):
     return rows, None
 
 
+def factor_method(basis, history_years):
+    """Separate incomparable normalization bases and history windows."""
+    return METHOD + ":" + _hash({"basis": _label(basis), "history_years": history_years})
+
+
 def calculate_reviewed_factors(bundle, history_years=5):
     """Calculate dated, versioned factor observations and exact-input replay.
 
@@ -176,7 +181,7 @@ def calculate_reviewed_factors(bundle, history_years=5):
         revision = _hash({"method": METHOD, "factor": name, "issuer": bundle["issuer_id"],
                           "basis": bundle["basis"], "currency": bundle["currency"],
                           "history_years": history_years, "records": rows})
-        output[name] = {"value": _format(value), "revision": revision, "method": METHOD,
+        output[name] = {"value": _format(value), "revision": revision, "method": factor_method(bundle["basis"], history_years),
                         "period_end": rows[0]["period_end"],
                         "public_at": max((row["public_at"] for row in rows), key=_time),
                         "known_at": max((row["known_at"] for row in rows), key=_time),
