@@ -151,3 +151,24 @@ no overlap. Recreated the correction from main
 A second concurrent change merged #109; compared six additional commits and
 four accounting paths. No overlap. Final base at reconciliation:
 1e7abc46851810366c704d35c19f0e25ecd360c7.
+
+## Revocation safeguard (same PR, pre-acceptance)
+
+A closed interval alone cannot express withdrawal of an entire erroneous logical
+classification. V2 now accepts an optional status of active (default for prior
+inputs) or revoked on each classification revision. A reviewed revocation is a
+whole-lineage withdrawal, not a delisting or a statement about the issuer's
+actual business. It follows identical public, local knowledge and review gates
+and latest-release selection. Retain valid interval metadata for schema audit;
+the revoked revision never supplies a classification, irrespective of that
+interval. Do not resurrect superseded records. Another independently active
+lineage may supply classification; explicit later reviewed active revision may
+reinstate the withdrawn lineage. Equally timed active/revoked revisions remain
+ambiguous. Unknown statuses fail closed. V1 remains legacy replay only; v2
+inputs without status retain their existing outputs and replay behavior.
+Four additional synthetic regressions cover revocation, delayed review,
+lineage isolation/reinstatement, equal-release disputes and invalid status.
+No canonical classification or exposure-store changes, no live activation.
+Reconcile the existing #129 PR (not a duplicate PR) against pinned main
+48e888cde84ed9f845aea18325b6e66f4e22c895; previous combined #134 CI passed on prior exact heads, but its
+result is not fresh evidence for this changed head. Revalidate before merging.

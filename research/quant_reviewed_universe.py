@@ -87,6 +87,8 @@ def _classification_revision_first(records, decision, public, known, scheme):
         _label(row["evidence"])
         _label(row["scheme"])
         lineage = _label(row.get("classification_id"))
+        if row.get("status", "active") not in ("active", "revoked"):
+            raise ValueError("invalid classification revision status")
         _interval(row, decision)  # validate dates even on inactive records
         reason, released, reviewed = _temporal(row, public, known)
         if row["scheme"] != scheme:
@@ -106,13 +108,17 @@ def _classification_revision_first(records, decision, public, known, scheme):
             return None, "ambiguous_classification_revision", {
                 key: value for key, value in rejected.items() if value}
         selected = matching[0]
-        if _interval(selected[2], decision):
+        if selected[2].get("status", "active") == "revoked":
+            rejected["revoked_classification_lineage"] += 1
+        elif _interval(selected[2], decision):
             active.append(selected)
         else:
             rejected["outside_classification_interval"] += 1
     rejected = {key: value for key, value in rejected.items() if value}
     if not active:
-        return None, "no_eligible_classification", rejected
+        reason = ("classification_revoked" if rejected.get("revoked_classification_lineage")
+                  else "no_eligible_classification")
+        return None, reason, rejected
     if len(active) != 1:
         # Separate logical intervals must not overlap at the decision date.
         # Never use latest release to arbitrate different logical histories.

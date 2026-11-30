@@ -114,6 +114,63 @@ class ClassificationRevisionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             score_reviewed_universe(snapshot, strategy, method="unknown")
 
+    def test_reviewed_revocation_withdraws_lineage_without_resurrection(self):
+        snapshot, strategy = v2_fixture()
+        snapshot["issuers"][0]["classifications"].append(correction(status="revoked"))
+        run = run_v2(snapshot, strategy)
+        self.assertEqual(run["roster_count"], 6)
+        self.assertEqual(run["scored_count"], 5)
+        self.assertEqual(run["evidence_audit"]["1"]["classification_reason"],
+                         "classification_revoked")
+        self.assertEqual(run["evidence_audit"]["1"]["classification_rejections"],
+                         {"superseded_classification_revision": 1,
+                          "revoked_classification_lineage": 1})
+        self.assertEqual(results(run)["2"]["components"]["quality"]["peer_count"], 5)
+        self.assertEqual(replay_reviewed_universe(run), run)
+
+    def test_late_revocation_review_preserves_prior_decision(self):
+        snapshot, strategy = v2_fixture()
+        baseline = run_v2(snapshot, strategy)
+        snapshot["issuers"][0]["classifications"].append(
+            correction(status="revoked", reviewed_at=LATE))
+        before = run_v2(snapshot, strategy)
+        self.assertEqual(results(before), results(baseline))
+        snapshot.update(as_of="2020-06-03", as_of_known="2020-06-03T12:00:00+00:00")
+        after = run_v2(snapshot, strategy)
+        self.assertEqual(after["evidence_audit"]["1"]["classification_reason"],
+                         "classification_revoked")
+        self.assertEqual(after["scored_count"], 5)
+        self.assertEqual(replay_reviewed_universe(before), before)
+
+    def test_revocation_scoped_to_lineage_and_explicit_reinstatement(self):
+        snapshot, strategy = v2_fixture()
+        records = snapshot["issuers"][0]["classifications"]
+        records.append(correction(status="revoked"))
+        replacement = correction(revision="new-lineage", classification_id="interval-b")
+        records.append(replacement)
+        run = run_v2(snapshot, strategy)
+        self.assertEqual(run["scored_count"], 6)
+        self.assertEqual(run["evidence_audit"]["1"]["classification_id"], "interval-b")
+        records.pop()
+        records.append(correction(revision="reinstated", status="active",
+                                  public_at="2020-05-25T12:00:00+00:00",
+                                  known_at="2020-05-26T12:00:00+00:00",
+                                  reviewed_at="2020-05-27T12:00:00+00:00"))
+        run = run_v2(snapshot, strategy)
+        self.assertEqual(run["scored_count"], 6)
+        self.assertEqual(run["evidence_audit"]["1"]["classification_revision"], "reinstated")
+
+    def test_revocation_conflict_and_invalid_status_fail_closed(self):
+        snapshot, strategy = v2_fixture()
+        records = snapshot["issuers"][0]["classifications"]
+        records.extend([correction(status="revoked"), correction(revision="competing")])
+        run = run_v2(snapshot, strategy)
+        self.assertEqual(run["evidence_audit"]["1"]["classification_reason"],
+                         "ambiguous_classification_revision")
+        records[-1]["status"] = "unknown"
+        with self.assertRaises(ValueError):
+            run_v2(snapshot, strategy)
+
     def test_legacy_replay_and_v2_permutation_stability(self):
         snapshot, strategy = fixture()
         legacy = score_reviewed_universe(snapshot, strategy)
