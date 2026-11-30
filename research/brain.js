@@ -6,6 +6,8 @@ let brainSource = "";
 let brainFilePage = 0;
 let brainFileSheet = "";
 let brainImportGeneration = 0;
+let brainPrivateSnapshot = false;
+let brainSnapshotDate = null;
 function brainLibraryStore(mode, operation) {
   return new Promise((resolve, reject) => {
     if (!globalThis.indexedDB) { reject(Error("Local library storage is unavailable.")); return; }
@@ -55,9 +57,13 @@ function brainReviewToday() {
 function currentBrainIndex(index) {
   if (index?.coverage?.source !== "private-kae") return index;
   const today = brainReviewToday();
-  const documents = index.documents.filter(d => d.review_until >= today);
-  const currentIds = new Set(documents.map(d => d.document_id));
-  const passages = index.passages.filter(p => currentIds.has(p.document_id));
+  const documents = index.documents.filter(d => index.coverage.generated_on === today && d.review_until >= today);
+  const current = new Map(documents.map(d => [d.document_id, d]));
+  const passages = index.passages.filter(p => {
+    const d = current.get(p.document_id);
+    return d && d.version_sha256 === p.version_sha256 && d.review_until === p.review_until &&
+      d.source_path === p.source_path && d.title === p.title;
+  });
   const expired = (Number.isInteger(index.coverage.expired_documents) ?
     index.coverage.expired_documents : 0) + index.documents.length - documents.length;
   return {...index, documents, passages, coverage:{...index.coverage,
@@ -67,10 +73,11 @@ function currentBrainIndex(index) {
 function validBrainIndex(index) {
   const privateKae = index?.coverage?.source === "private-kae";
   const documentsValid = privateKae
-    ? Array.isArray(index.documents) && index.documents.length <= 1000 &&
+    ? validBrainReviewDate(index.coverage.generated_on) && Array.isArray(index.documents) && index.documents.length <= 1000 &&
       index.documents.every(d => typeof d.document_id === "string" &&
         typeof d.title === "string" && typeof d.source_path === "string" &&
-        validBrainReviewDate(d.review_until))
+        validBrainReviewDate(d.review_until) && /^[a-f0-9]{64}$/.test(d.version_sha256)) &&
+      new Set(index.documents.map(d => d.document_id)).size === index.documents.length
     : !index.documents || (Array.isArray(index.documents) && index.documents.length <= 1000 &&
       index.documents.every(d => typeof d.document_id === "string" &&
         typeof d.title === "string" && typeof d.source_path === "string"));
@@ -79,7 +86,34 @@ function validBrainIndex(index) {
     index.passages.every(p =>
       typeof p.text === "string" && p.text.length <= 3000 &&
       typeof p.title === "string" && typeof p.source_path === "string" &&
-      typeof p.document_id === "string" && typeof p.chunk_id === "string");
+      typeof p.document_id === "string" && typeof p.chunk_id === "string" &&
+      (!privateKae || (validBrainReviewDate(p.review_until) &&
+        /^[a-f0-9]{64}$/.test(p.version_sha256) &&
+        p.chunk_id.startsWith(p.document_id + ":" + p.version_sha256 + ":")))) &&
+    (!privateKae || new Set(index.passages.map(p => p.chunk_id)).size === index.passages.length);
+}
+// Offline snapshots cannot prove subsequent revocation. Keep KAE snapshots in
+// memory, expire them at the next review day, and never restore them silently.
+function enforceBrainEligibility() {
+  if (!brainPrivateSnapshot) return false;
+  const today = brainReviewToday();
+  const valid = new Set(brainDocuments.filter(d => brainSnapshotDate === today &&
+    d.review_until >= today).map(d => d.document_id));
+  const previous = brainPassages.length;
+  brainDocuments = brainDocuments.filter(d => valid.has(d.document_id));
+  brainPassages = brainPassages.filter(p => valid.has(p.document_id) && p.review_until >= today);
+  const eligible = new Set(brainPassages.map(p => p.chunk_id));
+  for (const id of brainCitations) if (!eligible.has(id)) brainCitations.delete(id);
+  if (!valid.has(brainSource)) brainSource = "";
+  if (brainPassages.length !== previous) {
+    lastBrainDecision = null;
+    for (const id of ["brain-results", "brain-file-reader", "brain-sources", "brain-market-evidence",
+      "brain-market-answer", "brain-ai-result"]) $(id)?.replaceChildren();
+    $("brain-file-count").textContent = brainDocuments.length + " / " + brainDocuments.length + " files shown";
+    $("brain-status").textContent = "Expired snapshot evidence removed. Re-export from the reviewed local library.";
+    return true;
+  }
+  return false;
 }
 const brainStopWords = new Set(["the", "and", "for", "with", "from", "this", "that"]);
 function brainTokens(value) {
@@ -117,6 +151,7 @@ function loadBrainDocuments(index) {
   renderBrainFileReader();
 }
 function renderBrainSources() {
+  enforceBrainEligibility();
   const host = $("brain-sources");
   host.replaceChildren();
   const query = $("brain-files-filter").value.trim().toLowerCase();
@@ -137,6 +172,7 @@ function renderBrainSources() {
   }
 }
 function renderBrainFileReader() {
+  enforceBrainEligibility();
   const host = $("brain-file-reader");
   host.replaceChildren();
   const doc = brainDocuments.find(item => item.document_id === brainSource);
@@ -186,6 +222,8 @@ function renderBrainFileReader() {
   for (const passage of passages.slice(brainFilePage * 8, brainFilePage * 8 + 8)) {
     const card = tn("article", undefined, "brain-result");
     const cite = tb("Cite this section", () => {
+      enforceBrainEligibility();
+      if (!brainPassages.includes(passage)) return;
       brainCitations.add(passage.chunk_id);
       lastBrainDecision = null;
       cite.textContent = "Section cited";
@@ -198,6 +236,7 @@ function renderBrainFileReader() {
   }
 }
 function renderBrainSearch() {
+  enforceBrainEligibility();
   const host = $("brain-results");
   host.replaceChildren();
   const query = $("brain-query").value.trim();
@@ -215,6 +254,8 @@ function renderBrainSearch() {
     pin.checked = brainCitations.has(passage.chunk_id);
     pin.setAttribute("aria-label", "Cite " + brainCitation(passage));
     pin.onchange = () => {
+      enforceBrainEligibility();
+      if (!brainPassages.includes(passage)) return;
       lastBrainDecision = null;
       if (pin.checked) brainCitations.add(passage.chunk_id);
       else brainCitations.delete(passage.chunk_id);
@@ -424,7 +465,9 @@ function renderBrainNotes() {
 $("brain-import").onchange = async event => {
   const file = event.target.files[0];
   if (!file) return;
-  brainImportGeneration++;
+  const generation = ++brainImportGeneration;
+  brainPrivateSnapshot = false;
+  brainSnapshotDate = null;
   brainPassages = [];
   brainDocuments = [];
   lastBrainDecision = null;
@@ -436,15 +479,26 @@ $("brain-import").onchange = async event => {
   try {
     if (file.size > 20_000_000) throw Error("Research index exceeds 20 MB.");
     const imported = JSON.parse(await file.text());
+    if (generation !== brainImportGeneration) return;
     if (!validBrainIndex(imported))
       throw Error("Unsupported research index.");
     const index = currentBrainIndex(imported);
+    brainPrivateSnapshot = index.coverage?.source === "private-kae";
+    brainSnapshotDate = brainPrivateSnapshot ? index.coverage.generated_on : null;
     brainPassages = index.passages;
     $("brain-status").textContent = brainLibraryStatus(index, file.name, "Saving privately on this browser.");
     loadBrainDocuments(index);
     renderBrainSearch();
+    if (brainPrivateSnapshot) {
+      $("brain-status").textContent = brainLibraryStatus(index, file.name,
+        "Tab only; re-export daily and after revocation. Offline revocations cannot be verified.");
+      try { await brainLibraryStore("readwrite", store => store.delete("current")); }
+      catch { if (generation === brainImportGeneration) $("brain-status").textContent += " Old saved copy could not be cleared."; }
+      return;
+    }
     try {
       await brainLibraryStore("readwrite", store => store.put({ index, name: file.name }, "current"));
+      if (generation !== brainImportGeneration) return;
       $("brain-status").textContent = brainLibraryStatus(index, file.name, "Saved on this browser; use Remove saved library to clear it.");
     } catch {
       $("brain-status").textContent = brainLibraryStatus(index, file.name, "Available in this tab only; browser storage failed.");
@@ -457,6 +511,8 @@ const forgetBrainLibrary = tb("Remove saved library", async () => {
   try {
     await brainLibraryStore("readwrite", store => store.delete("current"));
     brainImportGeneration++;
+    brainPrivateSnapshot = false;
+    brainSnapshotDate = null;
     brainPassages = [];
     brainDocuments = [];
     brainCitations.clear();
@@ -476,6 +532,10 @@ $("brain-import").closest(".brain-heading").append(researchPlaybook);
 const restoreGeneration = brainImportGeneration;
 brainLibraryStore("readonly", store => store.get("current")).then(async saved => {
   if (brainImportGeneration !== restoreGeneration || !saved?.index || !validBrainIndex(saved.index)) return;
+  if (saved.index.coverage?.source === "private-kae") {
+    $("brain-status").textContent = "Saved KAE snapshot is not restored automatically. Import a fresh reviewed export.";
+    return;
+  }
   const index = currentBrainIndex(saved.index);
   brainPassages = index.passages;
   $("brain-status").textContent = brainLibraryStatus(index, saved.name || "saved index",
@@ -497,6 +557,7 @@ $("brain-query").onkeydown = event => {
   if (event.key === "Enter") renderBrainSearch();
 };
 $("brain-save").onclick = async () => {
+  enforceBrainEligibility();
   const thesis = $("brain-thesis").value.trim();
   const missing = $("brain-missing").value.trim();
   if (!thesis || !missing) {
@@ -543,50 +604,21 @@ $("brain-save").onclick = async () => {
     $("brain-note-status").textContent = "Browser storage is unavailable. Copy your note before leaving.";
   }
 };
-$("brain-ai-draft").onclick = async () => {
-  const row = terminalState.selected;
-  const status = $("brain-ai-status");
-  const host = $("brain-ai-result");
+$("brain-ai-draft").onclick = () => {
+  enforceBrainEligibility();
+  const status = $("brain-ai-status"), host = $("brain-ai-result");
   host.replaceChildren();
+  const row = terminalState.selected;
   if (!row || !$("brain-ai-question").value.trim()) {
     status.textContent = "Select a company and enter a research question.";
     return;
   }
-  const sources = brainPassages.filter(p => brainCitations.has(p.chunk_id)).slice(0, 8)
-    .map(p => ({ citation: brainCitation(p), text: p.text.slice(0, 1000) }));
-  if (!sources.length) { status.textContent = "Cite at least one research passage."; return; }
-  status.textContent = "Preparing research draft…";
-  try {
-    const result = await privateRequest("ai/research", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ticker: row.ticker, question: $("brain-ai-question").value.trim(),
-        snapshot: { as_of: report.as_of, annual_period: row.period_end,
-          close: row.market_price, trailing: row.trailing, filing: row.quarterly_filing?.accession,
-          filing_period: row.quarterly_filing?.period_end,
-          filing_facts: (row.quarterly_filing?.facts || []).slice(0, 12).map(fact => ({
-            key: fact.key, value: fact.value, unit: fact.unit, end: fact.end, basis: fact.basis })),
-          annual: { revenue: row.metrics?.revenue, operating_income: row.metrics?.operating_income,
-            free_cash_flow: row.metrics?.free_cash_flow }, model_type: row.model?.model_type },
-        assumptions: { base: Number($("brain-base-value").value) || null,
-          bear: Number($("brain-bear-value").value) || null },
-        thesis: $("brain-thesis").value.trim().slice(0, 2000),
-        news: relevantBrainNews(row, report).map(item => ({ title: item.title,
-          summary: item.summary, published_at_utc: item.published_at_utc, url: safeArticleLink(item) })),
-        sources }),
-    });
-    if (typeof result.memo !== "string") throw Error("AI draft unavailable.");
-    host.append(tn("p", result.memo, "brain-passage"));
-    if (result.calculations && Object.keys(result.calculations).length)
-      host.append(tn("p", "Checked arithmetic · base margin " +
-        (result.calculations.base_margin_pct ?? "unavailable") + "% · bear change " +
-        (result.calculations.bear_change_pct ?? "unavailable") + "%", "val-note"));
-    if (Array.isArray(result.references)) {
-      const refs = tn("details");
-      refs.append(tn("summary", "Evidence IDs supplied to the draft"));
-      for (const ref of result.references) refs.append(tn("p", ref.id + " · " + ref.type +
-        " · " + (ref.citation || ref.title || ref.accession || "Source details unavailable"), "val-note"));
-      host.append(refs);
-    }
-    status.textContent = "Draft from " + result.model + " · verify against original sources.";
-  } catch (error) { status.textContent = error.message; }
+  const selected = brainPassages.filter(p => brainCitations.has(p.chunk_id)).slice(0, 8);
+  status.textContent = "Hosted AI disabled. Local evidence checklist only; no question or passage was sent.";
+  host.append(tn("p", "This is not an AI-generated answer. Verify the original source, dates, assumptions and contrary evidence before drawing a conclusion.", "val-note"));
+  for (const passage of selected) host.append(tn("p", brainCitation(passage) + " · " + passage.text, "brain-passage"));
+  if (!selected.length) host.append(tn("p", "Cite a reviewed research passage to add it to this checklist.", "val-note"));
 };
+window.addEventListener("focus", enforceBrainEligibility);
+document.addEventListener("visibilitychange", enforceBrainEligibility);
+setInterval(enforceBrainEligibility, 30_000);

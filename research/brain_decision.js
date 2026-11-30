@@ -253,6 +253,7 @@ function brainEvaluationInputs() {
   const row = terminalState.selected;
   const requested = $("brain-margin").value.trim() ? Number($("brain-margin").value) / 100 : NaN;
   const learned = learnedBrainMargin(readBrainNotes(), requested);
+  enforceBrainEligibility();
   const citations = brainPassages.filter(p => brainCitations.has(p.chunk_id)).map(brainCitation);
   return {
     today: new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York" }).format(new Date()),

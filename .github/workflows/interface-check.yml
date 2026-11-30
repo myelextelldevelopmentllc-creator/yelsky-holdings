@@ -15,6 +15,7 @@ on:
       - 'tests/test_openfigi_worker.mjs'
       - 'tests/test_private_sync.cjs'
       - 'tests/test_ai_research.mjs'
+      - 'tests/test_market_ai.mjs'
       - 'tests/test_brain_decision.cjs'
       - 'tests/test_fmp_transcript.mjs'
       - 'tests/test_fmp_expansion.py'
@@ -57,6 +58,7 @@ on:
       - 'tests/test_openfigi_worker.mjs'
       - 'tests/test_private_sync.cjs'
       - 'tests/test_ai_research.mjs'
+      - 'tests/test_market_ai.mjs'
       - 'tests/test_brain_decision.cjs'
       - 'tests/test_fmp_transcript.mjs'
       - 'tests/test_fmp_expansion.py'
@@ -116,6 +118,7 @@ jobs:
           node tests/test_openfigi_worker.mjs
           node tests/test_private_sync.cjs
           node tests/test_ai_research.mjs
+          node tests/test_market_ai.mjs
           node tests/test_brain_decision.cjs
           node tests/test_fmp_transcript.mjs
           node tests/test_market_views.cjs

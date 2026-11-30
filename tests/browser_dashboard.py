@@ -474,6 +474,13 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert 'Insufficient evidence to decide whether a market crash is beginning' in library_page.locator('#brain-market-evidence').inner_text()
  assert '1 relevant Brain passages selected' in library_page.locator('#brain-market-status').inner_text()
  assert 'Fictional research' in library_page.locator('#brain-market-evidence').inner_text()
+ # Hosted AI button must not transmit the question or imported passages.
+ outbound=[]
+ library_page.on('request',lambda request: outbound.append(request.url) if '/api/ai/' in request.url else None)
+ library_page.locator('#brain-market-ai').click()
+ assert 'Hosted AI disabled' in library_page.locator('#brain-market-answer').inner_text()
+ assert not outbound
+
  full_brain=os.environ.get('YELSKY_PRIVATE_BRAIN_INDEX')
  if full_brain:
   library_page.locator('#brain-import').set_input_files(full_brain)
