@@ -125,11 +125,13 @@ class RevisionBook:
         def unresolved():
             return Decision("unresolved",None,rows)
         # A document assigned to two eligible families cannot establish identity.
-        docs={e.document for e in rows}
-        if any(e.family.provider==family.provider and e.family!=family
-               and e.document in docs and e.public_at<=public and e.known_at<=known
-               for e in self.events):
-            return unresolved()
+        docs={d for e in rows for d in (e.document,e.parent) if d is not None}
+        conflicts=tuple(e for e in self.events if e.family.provider==family.provider
+                        and e.family!=family and (e.document in docs or e.parent in docs)
+                        and e.public_at<=public and e.known_at<=known)
+        if conflicts:
+            return Decision("unresolved",None,tuple(sorted(rows+conflicts,
+                            key=lambda e:(e.public_at,e.event_id))))
         current=None
         seen=set()
         last=None

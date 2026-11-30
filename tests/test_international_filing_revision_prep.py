@@ -80,3 +80,14 @@ class RevisionEvidenceTests(unittest.TestCase):
         self.assertEqual(self.resolve([self.a,self.b,cycle],5,5).status,"unresolved")
         w=event("w",C,"withdrawal",C,4)
         self.assertEqual(self.resolve([self.a,w],5,5).status,"unresolved")
+
+    def test_conflicting_parent_references_are_visible_only_after_both_cutoffs(self):
+        other=Family("opendart","00000002","fixture-other")
+        foreign=event("foreign",B,"amendment",A,2,2,family=other)
+        self.assertEqual(self.resolve([self.a,foreign],3,5).status,"unresolved")
+        self.assertEqual(self.resolve([self.a,foreign],5,3).document,A)
+        self.assertEqual(self.resolve([self.a,foreign],1,5).document,A)
+        d=self.resolve([self.a,foreign],5,5)
+        self.assertEqual(d.status,"unresolved")
+        self.assertEqual(d.evidence,(self.a,foreign))
+        self.assertEqual(self.resolve([self.a,foreign],5,5,other).evidence,(self.a,foreign))

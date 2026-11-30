@@ -7,3 +7,5 @@ Synthetic-only in-memory Japanese EDINET and Korean Open DART filing revision ev
 
 ## Remaining gates
 Provider-specific explicit amendment linkage and status evidence, dated identity reconciliation, actual public release time or conservative bounds, document-specific rights and live schema conformance. EDINET and Open DART adapters remain separate; no production integration, APIs, new credentials or paid services. UK annotation and associated-filing semantics not assumed equivalent. Eight synthetic test methods; comprehensive CI on current base required. No automatic merge.
+
+Audit follow-up: conflicting cross-family document or parent references now return all eligible conflicting evidence, rather than hiding the reason for abstention. Both cutoffs apply to conflicts. One added regression test.
