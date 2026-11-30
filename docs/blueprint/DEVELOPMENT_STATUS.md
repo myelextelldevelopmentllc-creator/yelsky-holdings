@@ -1,18 +1,12 @@
-# Development checkpoint — 29 November 2026 ET
+# Development checkpoint
 
-**Current GitHub main:** `4f33d95bb4bcbe0f8e7fd582a88e1572937394a3`. It includes merged PRs #100–#106: relationship-review integrity, typed instrument identities, the corporate-action ledger, terminal design baseline, listing lifecycle events, the customer-disclosure pilot, and the listing-symbol audit.
+Last verified baseline: `d79c9645be65d7f84904daf9d0eec82ab5895aff`. The browser and refresh/deploy workflows passed on that commit.
 
-**Integration queue:** PRs #92 and #98 were closed as superseded by #100. PRs #93 and #94 were superseded and closed after their current-main replacements #105 and #106 passed exact-head CI; #105 and #106 are merged. FX PR #107 is based on the pre-merge main and is being replaced with current-main PR #108.
+## Current development stage
 
-The registry contains 528 feature/coverage rows and 224 source/access rows. These counts are not completion measures.
+The deployed baseline is the US equity workbench. FX (#108), accounting normalization (#109), price vintages (#111), and reviewed time cutoffs (#115) are merged foundations. Later merges include annual research and signal replay (#147, #152, #154), economic coverage and discrepancy review (#151, #153), filing relationship extraction (#145), and private evidence receipts (#155).
 
-The original stale checkout at `a48ba1a` remains preserved with a named safety stash and backup branch. All six stashed source/test files match current GitHub main byte-for-byte; no restore or cherry-pick is needed. The clean local `yelsky-holdings-main` mirror remains at prior main `57a445f1ea8ced04b6b7b9703e1d863aad14a8ed`; PR #108 is based directly on current GitHub main `4f33d95bb4bcbe0f8e7fd582a88e1572937394a3`. The two PR-revalidation worktrees still show one local modified file each, and both file blobs match the files already merged on GitHub main; they were left intact.
-
-## Current project stage
-
-YELSKY remains an existing US equity research workbench expanding toward the 35-chapter global blueprint. Stage 1 P0 identity and provenance work remains in progress. Main now contains issuer/listing and typed-instrument identity pilots, separate public/first-known/valid-time cutoffs, reviewed listing lifecycle events, the corporate-action ledger, and the revalidated disclosure and listing-symbol pilots. FX normalization is the current next feature in PR #108; global coverage and GAAP/IFRS mapping remain incomplete.
-
-The listing-lifecycle, temporal-validity, customer-disclosure, and listing-symbol increments are integrated. PR #108 adds the offline FX ledger on current main; provider integration remains disabled pending dataset rights, endpoint policy, retention, and quota controls. Snapshot gaps remain non-evidence of delisting; corporate-action observations do not adjust raw prices.
+These increments remain subject to their individual runtime and release gates. Draft PRs are tracked in GitHub. The chapter inventory below is a historical qualitative inventory and does not certify current production coverage.
 
 ## Whole-blueprint implementation map
 
