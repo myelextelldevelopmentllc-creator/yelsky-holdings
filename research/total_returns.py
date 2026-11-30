@@ -214,9 +214,27 @@ def get_run(db: sqlite3.Connection, run_id: str) -> dict | None:
         prices = payload["price_observations"]
         if not isinstance(prices, list) or len(prices) < 2:
             raise ValueError("total_return_parent_lineage_mismatch")
+        scope = {"security_id": security_id, "source": payload["price_source"],
+                 "series_key": payload["series_key"], "currency": payload["currency"]}
+        if (any(not isinstance(scope[key], str) or not scope[key]
+                for key in ("source", "series_key", "currency"))
+                or any(not isinstance(price, dict)
+                       or type(price.get("security_id")) is not int
+                       or any(key not in price or price[key] != value
+                              for key, value in scope.items())
+                       for price in prices)):
+            raise ValueError("total_return_price_scope_mismatch")
         if (vintages.reconstruction_price(prices[0]) != parent["start_price"]
                 or vintages.reconstruction_price(prices[-1]) != parent["end_price"]):
             raise ValueError("total_return_parent_lineage_mismatch")
+        # The embedded price observation IDs bind the full immutable row,
+        # including series and revision metadata omitted by the parent adapter.
+        for price in prices:
+            observation_id = price.get("observation_id")
+            original = {key: value for key, value in price.items() if key != "observation_id"}
+            expected_id, _ = _hash(original)
+            if observation_id != expected_id:
+                raise ValueError("total_return_price_observation_integrity_failure")
     except (KeyError, TypeError, IndexError) as exc:
         raise ValueError("total_return_parent_lineage_mismatch") from exc
     return {"run_id":run_id, **payload}
