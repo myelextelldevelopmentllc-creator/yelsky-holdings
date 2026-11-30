@@ -141,3 +141,14 @@ class BrainIndexTests(unittest.TestCase):
                 object_rows(path, limit=100, max_rows=1)
             with self.assertRaisesRegex(ValueError, 'byte budget'):
                 object_rows(path, limit=1, max_rows=2)
+
+    def test_final_index_rejects_duplicate_identity(self):
+        from research.brain_ingestion import checked_index
+        doc = {'document_id': 'd'}
+        passage = {'document_id': 'd', 'chunk_id': 'p'}
+        with self.assertRaisesRegex(ValueError, 'Duplicate indexed document'):
+            checked_index({'documents': [doc, doc], 'passages': []})
+        with self.assertRaisesRegex(ValueError, 'duplicate indexed passage'):
+            checked_index({'documents': [doc], 'passages': [passage, passage]})
+        with self.assertRaisesRegex(ValueError, 'Unknown document'):
+            checked_index({'documents': [], 'passages': [passage]})

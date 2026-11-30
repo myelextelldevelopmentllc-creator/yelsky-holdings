@@ -130,6 +130,15 @@ class BoundedPassages(list):
 def checked_index(index):
     if len(index["documents"]) > MAX_DOCUMENTS:
         raise ValueError("Index document budget exceeded")
+    ids = [doc["document_id"] for doc in index["documents"]]
+    known = set(ids)
+    if len(known) != len(ids):
+        raise ValueError("Duplicate indexed document ID")
+    passage_ids = set()
+    for passage in index["passages"]:
+        if passage["document_id"] not in known or passage["chunk_id"] in passage_ids:
+            raise ValueError("Unknown document or duplicate indexed passage ID")
+        passage_ids.add(passage["chunk_id"])
     if len(json.dumps(index, ensure_ascii=False).encode("utf-8")) > MAX_INDEX_BYTES:
         raise ValueError("Index byte budget exceeded")
     return index
