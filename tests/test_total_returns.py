@@ -347,6 +347,27 @@ class TotalReturnTests(unittest.TestCase):
                 price_pins=self.pins | {"2026-01-07": imported["observation_id"]})
         self.assertEqual(run, total_returns.get_run(self.db, run["run_id"]))
 
+    def test_corrupted_action_identity_rejected_on_write_and_replay(self):
+        run = self._dividend_run()
+        split = run["action_observations"][0]
+        for key, changed in (("ratio_numerator", "3"), ("effective_date", "2026-01-01"),
+                             ("source_record_id", "wrong"), ("revision_key", "wrong"),
+                             ("action_id", "wrong"), ("review_note", "changed")):
+            with self.subTest(key=key):
+                self.db.execute("SAVEPOINT corrupt_action")
+                try:
+                    self.db.execute("UPDATE corporate_action_observations SET " + key +
+                                    "=? WHERE observation_id=?", (changed, split["observation_id"]))
+                    with self.assertRaisesRegex(ValueError, "action_observation_integrity_failure"):
+                        self.calculate([a["observation_id"] for a in run["action_observations"]])
+                    with self.assertRaisesRegex(ValueError, "run_replay_integrity_failure"):
+                        total_returns.get_run(self.db, run["run_id"])
+                finally:
+                    self.db.execute("ROLLBACK TO corrupt_action")
+                    self.db.execute("RELEASE corrupt_action")
+        self.assertEqual(run, total_returns.get_run(self.db, run["run_id"]))
+        self.assertEqual(self.counts(), (1, 1))
+
     def test_parent_replay_rejects_rehashed_arithmetic(self):
         run = self._dividend_run()
         parent = price_reconstruction.get_run(self.db, run["reconstruction_run_id"])

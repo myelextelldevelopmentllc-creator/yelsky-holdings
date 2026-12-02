@@ -14,6 +14,7 @@ import json
 import re
 import sqlite3
 from urllib.parse import urlsplit
+from uuid import NAMESPACE_URL, uuid5
 
 METHOD = "listing-close-split-cash-entitlement-v1"
 
@@ -126,6 +127,32 @@ def _price(record, security_id, public, known):
     return _number(record["raw_close"], "raw_close")
 
 
+def _verify_action_identity(row):
+    """Verify the retained row against the existing corporate-action ID contract.
+
+    This detects inconsistent ledger rows, not authenticity of source evidence.
+    Keep the existing writer's canonical field order and UUID namespace.
+    """
+    source_fields = ("source", "source_record_id", "reviewer", "review_note")
+    if any(not isinstance(row[key], str) or not row[key] or row[key] != row[key].strip()
+           for key in source_fields):
+        raise ValueError("action_observation_integrity_failure")
+    seed = json.dumps([row["security_id"], row["source"], row["source_record_id"]],
+                      separators=(",", ":"))
+    action_id = str(uuid5(NAMESPACE_URL, "https://yelsky.local/corporate-action/" + seed))
+    fields = ("action_type", "announcement_date", "ex_date", "record_date", "pay_date",
+              "effective_date", "ratio_numerator", "ratio_denominator", "cash_amount",
+              "currency", "public_available_at", "first_known_at", "observed_at",
+              "evidence_url", "reviewer", "reviewed_at", "review_note")
+    revision = hashlib.sha256(json.dumps([row[key] for key in fields],
+        separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+    observation_id = str(uuid5(NAMESPACE_URL,
+        f"https://yelsky.local/corporate-action-observation/{action_id}/{revision}"))
+    if (row["action_id"], row["revision_key"], row["observation_id"]) != (
+            action_id, revision, observation_id):
+        raise ValueError("action_observation_integrity_failure")
+
+
 def _calculate(db: sqlite3.Connection, *, security_id: int, start_price: dict,
                 end_price: dict, coverage: dict, as_of_public: str, as_of_known: str) -> dict:
     """Calculate one reviewed close-to-close interval without writing.
@@ -170,6 +197,7 @@ def _calculate(db: sqlite3.Connection, *, security_id: int, start_price: dict,
         # Compare actual timestamps rather than variable-precision ISO strings.
         if not _timely(row, public, known, review=True):
             continue
+        _verify_action_identity(row)
         grouped.setdefault(row["action_id"], []).append(row)
 
     events = []
