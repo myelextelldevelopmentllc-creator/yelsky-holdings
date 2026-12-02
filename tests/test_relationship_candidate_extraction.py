@@ -98,3 +98,14 @@ class CandidateTests(unittest.TestCase):
         aliases=self.aliases+[dict(alias="Synthetic Beta Corp",node_id="a",review_reference="conflicting")]
         result=self.run_sentence("Synthetic Alpha Inc. supplies Synthetic Beta Corp.",aliases=aliases)
         self.assertIsNone(prediction(result))
+
+
+    def test_raw_source_url_normalization_rejected(self):
+        url=self.meta["url"]
+        for bad in (url.replace("sec.gov","sec.\ngov"),url.replace("sec.gov","sec.\tgov"),
+                    "\x00"+url," "+url,url+"\x7f"):
+            with self.subTest(url=bad),self.assertRaisesRegex(ValueError,"invalid_metadata_text"):
+                self.run_sentence("Synthetic Alpha Inc. supplies Synthetic Beta Corp.",
+                    metadata=dict(self.meta,url=bad),permission=dict(self.permission,url=bad))
+        self.assertEqual(prediction(self.run_sentence("Synthetic Alpha Inc. supplies Synthetic Beta Corp.")),
+                         [["a","b","supplies"]])
