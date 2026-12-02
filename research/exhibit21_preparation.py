@@ -8,9 +8,8 @@ from datetime import date,datetime,timezone
 from hashlib import sha256
 import json
 import re
-from urllib.parse import urlsplit
 from .relationship_evidence import instant, required
-from .exhibit21_html import parse, row_fingerprint
+from .exhibit21_html import archive_issuer, parse, row_fingerprint
 
 
 def prepare(*,issuer_node,issuer_cik,url,public_at,as_of_date,rights_reference,
@@ -18,9 +17,7 @@ def prepare(*,issuer_node,issuer_cik,url,public_at,as_of_date,rights_reference,
     required(issuer_node,issuer_cik,url,rights_reference)
     if not re.fullmatch(r"[0-9]{10}",issuer_cik):
         raise ValueError("invalid_issuer_cik")
-    p=urlsplit(url)
-    m=re.fullmatch(r"/Archives/edgar/data/([0-9]{1,10})/[0-9]{18}/[A-Za-z0-9_.-]+\.(?:htm|html|txt)",p.path)
-    if p.scheme!="https" or p.netloc!="www.sec.gov" or p.query or p.fragment or not m or m.group(1).zfill(10)!=issuer_cik:
+    if archive_issuer(url)!=issuer_cik:
         raise ValueError("filing_issuer_mismatch")
     public=instant(public_at)
     if public>datetime.now(timezone.utc):

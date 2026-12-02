@@ -139,3 +139,16 @@ class ExhibitHTMLTests(unittest.TestCase):
                     run(changed)
         with self.assertRaisesRegex(ValueError,"duplicate_or_invalid_locator"):
             run([rows[0],rows[0]])
+
+
+    def test_raw_url_not_normalized_before_source_review(self):
+        for url in (self.url.replace("sec.gov","sec.\ngov"),
+                    self.url.replace("sec.gov","sec.\tgov"),
+                    "\x00"+self.url," "+self.url,self.url+"\x7f",
+                    self.url.replace("www.sec.gov","example.invalid")):
+            approval=dict(url=url,rights_reference="synthetic",document_sha256=sha256(self.html).hexdigest(),
+                          table_index=1,local_analysis_permitted=True,
+                          derived_metadata_permitted=True,exhibit_scope_reviewed=True)
+            with self.subTest(url=url),self.assertRaisesRegex(ValueError,"invalid_sec_archive_url"):
+                parse(self.html,url=url,rights_reference="synthetic",table_index=1,permission=approval)
+        self.assertEqual(len(self.parse()["rows"]),1)

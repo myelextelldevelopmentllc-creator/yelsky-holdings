@@ -5,6 +5,8 @@ Output is an ephemeral name/jurisdiction review queue, not resolved identities.
 """
 from hashlib import sha256
 import json
+import re
+from urllib.parse import urlsplit
 from html.parser import HTMLParser
 from .relationship_evidence import required
 
@@ -148,6 +150,18 @@ class _Table(HTMLParser):
                 raise ValueError("unexpected_table_text")
 
 
+def archive_issuer(url):
+    """Validate raw SEC URL before urlsplit can normalize whitespace/C0."""
+    required(url)
+    if any(c.isspace() or ord(c)<32 or ord(c)==127 for c in url):
+        raise ValueError("invalid_sec_archive_url")
+    p=urlsplit(url)
+    m=re.fullmatch(r"/Archives/edgar/data/([0-9]{1,10})/[0-9]{18}/[A-Za-z0-9_.-]+\.(?:htm|html|txt)",p.path)
+    if p.scheme!="https" or p.netloc!="www.sec.gov" or p.query or p.fragment or not m:
+        raise ValueError("invalid_sec_archive_url")
+    return m.group(1).zfill(10)
+
+
 def parse(html,*,url,rights_reference,table_index,permission):
     """Exact-byte approval, 1-based table index, strict UTF-8 input.
 
@@ -155,6 +169,7 @@ def parse(html,*,url,rights_reference,table_index,permission):
     verify document type, table scope and rights; do not persist raw HTML.
     """
     required(url,rights_reference)
+    archive_issuer(url)
     if type(html) is not bytes or not 0<len(html)<=MAX_BYTES:
         raise ValueError("invalid_html_size")
     if type(table_index) is not int or not 1<=table_index<=100:

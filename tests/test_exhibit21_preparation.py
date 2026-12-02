@@ -41,3 +41,12 @@ class ExhibitTests(unittest.TestCase):
             prepare(**dict(self.args,permission=dict(self.args["permission"],exhibit_scope_reviewed=False)))
         with self.assertRaisesRegex(ValueError,"self_subsidiary"):
             prepare(**dict(self.args,rows=[self.row("row 1","a")]))
+
+
+    def test_manual_source_url_raw_whitespace_and_controls(self):
+        url=self.args["url"]
+        for bad in (url.replace("sec.gov","sec.\ngov"),url.replace("sec.gov","sec.\tgov"),
+                    "\x00"+url," "+url,url+"\x7f"):
+            with self.subTest(url=bad),self.assertRaisesRegex(ValueError,"invalid_sec_archive_url"):
+                prepare(**dict(self.args,url=bad,permission=dict(self.args["permission"],url=bad)))
+        self.assertEqual(prepare(**self.args)["candidates"],[])
