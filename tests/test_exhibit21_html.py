@@ -152,3 +152,49 @@ class ExhibitHTMLTests(unittest.TestCase):
             with self.subTest(url=url),self.assertRaisesRegex(ValueError,"invalid_sec_archive_url"):
                 parse(self.html,url=url,rights_reference="synthetic",table_index=1,permission=approval)
         self.assertEqual(len(self.parse()["rows"]),1)
+
+    def test_presentation_dependent_markup_abstains(self):
+        for html in (
+                b"<div style='font-size:0'>"+self.html+b"</div>",
+                self.html.replace(b"<td>Alpha",b"<td style='font-size:0px'>Alpha"),
+                self.html.replace(b"<td>Alpha",b"<td style='clip-path:inset(100%)'>Alpha"),
+                self.html.replace(b"<td>Alpha",b"<td class='hidden-text'>Alpha"),
+                self.html.replace(b"<td>Alpha",b"<td width='0'>Alpha"),
+                self.html.replace(b"Alpha &amp; Beta LLC",b"<font size='0'>Alpha &amp; Beta LLC</font>"),
+                self.html.replace(b"<td>Alpha",b"<td style='color:black'>Alpha")):
+            with self.subTest(html=html),self.assertRaisesRegex(ValueError,"ambiguous_table_ancestor|unsupported_table_markup"):
+                self.parse(html)
+        # Semantic inline markup remains supported; no visual equivalence claim.
+        plain=self.html.replace(b"Alpha &amp; Beta LLC",b"<b>Alpha &amp; Beta LLC</b>")
+        self.assertEqual(self.parse(plain)["rows"][0]["legal_name"],"Alpha & Beta LLC")
+
+    def test_document_wide_presentation_requires_manual_review(self):
+        for html in (b"<style>td {font-size:0}</style>"+self.html,
+                     self.html+b"<style>td {font-size:0}</style>",
+                     b"<link rel='alternate StyleSheet' href='fixture.css'>"+self.html,
+                     b"<link rel='stylesheet' rel='alternate'>"+self.html,
+                     self.html+b"<script>/* synthetic */</script>",
+                     self.html+b"<div onclick='fixture()'></div>",
+                     b"<?xml-stylesheet href='fixture.css'?>"+self.html):
+            with self.subTest(html=html),self.assertRaisesRegex(ValueError,"document_visibility_requires_manual_review"):
+                self.parse(html)
+        # Inline styles on an unrelated sibling do not define a stylesheet.
+        self.assertEqual(len(self.parse(b"<div style='color:red'>note</div>"+self.html)["rows"]),1)
+
+    def test_exact_preparation_cannot_bypass_visibility_abstention(self):
+        html=b"<div style='font-size:0'>"+self.html+b"</div>"
+        permission=dict(url=self.url,rights_reference="synthetic",local_analysis_permitted=True,
+                        derived_metadata_permitted=True,exhibit_scope_reviewed=True,
+                        document_sha256=sha256(html).hexdigest(),table_index=1)
+        with self.assertRaisesRegex(ValueError,"ambiguous_table_ancestor"):
+            prepare(issuer_node="a",issuer_cik="0000000001",url=self.url,
+                    public_at="2025-02-01T00:00:00Z",as_of_date="2024-12-31",
+                    rights_reference="synthetic",permission=permission,rows=[],document_bytes=html)
+        # Previously permitted, manually structured route remains explicitly pending.
+        manual={k:v for k,v in permission.items() if k not in ("document_sha256","table_index")}
+        result=prepare(issuer_node="a",issuer_cik="0000000001",url=self.url,
+            public_at="2025-02-01T00:00:00Z",as_of_date="2024-12-31",rights_reference="synthetic",
+            permission=manual,rows=[dict(locator="manual review",node_id="b",identity_review_reference="fixture",jurisdiction="Delaware")])
+        self.assertEqual(result["provenance_mode"],"manual_structured_unverified_bytes")
+        self.assertEqual(result["candidates"][0]["review_status"],"pending")
+        self.assertIsNone(result["complete_group"])

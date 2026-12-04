@@ -22,11 +22,12 @@ VOID={"area","base","br","col","embed","hr","img","input","link","meta","param",
 
 def _ambiguous(tag, attrs):
     attributes = dict(attrs)
-    style = (attributes.get("style") or "").lower()
+    # No CSS interpreter: defer styled or presentation-dependent selected
+    # markup to manual review, including inherited zero-font/clipping rules.
+    presentation = {"style", "class", "size", "color", "bgcolor", "width", "height"}
     return (len(attributes) != len(attrs) or tag in FORBIDDEN or
-            "hidden" in attributes or "aria-hidden" in attributes or
-            "inert" in attributes or "content-visibility" in style or
-            any(k in style for k in ("display","visibility","opacity","/*","\\")))
+            bool(presentation & attributes.keys()) or
+            any(k in attributes for k in ("hidden", "aria-hidden", "inert")))
 
 
 def row_fingerprint(binding):
@@ -54,6 +55,15 @@ class _Table(HTMLParser):
         self.stack=[]
 
     def handle_starttag(self,tag,attrs):
+        # Document-wide CSS or executable markup can affect the selected table
+        # even when it occurs after the closing tag. Do not render or interpret it.
+        attributes = dict(attrs)
+        stylesheet = any(k == "rel" and "stylesheet" in (v or "").casefold().split()
+                         for k, v in attrs)
+        if (tag in ("style", "script") or
+                (tag == "link" and stylesheet) or
+                any(k.startswith("on") for k in attributes)):
+            raise ValueError("document_visibility_requires_manual_review")
         if self.closed:
             return
         if tag=="table" and self.count+1==self.index:
@@ -83,11 +93,6 @@ class _Table(HTMLParser):
         if not self.active:
             return
         attributes=dict(attrs)
-        # Reject hidden or styled cells/rows when visibility cannot be determined.
-        if (tag in FORBIDDEN or "hidden" in attributes or "aria-hidden" in attributes
-                or "style" in attributes and any(k in (attributes["style"] or "").lower()
-                                               for k in ("display","visibility","opacity"))):
-            raise ValueError("unsupported_table_markup")
         if tag=="tr":
             if self.row is not None:
                 raise ValueError("invalid_table_structure")
@@ -104,6 +109,10 @@ class _Table(HTMLParser):
                 self.cell.append(" ")
         elif tag not in ("table","thead","tbody","tfoot","colgroup","col"):
             raise ValueError("unsupported_table_markup")
+
+    def handle_pi(self, data):
+        if data.lstrip().casefold().startswith("xml-stylesheet"):
+            raise ValueError("document_visibility_requires_manual_review")
 
     def handle_startendtag(self,tag,attrs):
         self.handle_starttag(tag,attrs)
