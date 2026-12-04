@@ -347,6 +347,67 @@ class TotalReturnTests(unittest.TestCase):
                 price_pins=self.pins | {"2026-01-07": imported["observation_id"]})
         self.assertEqual(run, total_returns.get_run(self.db, run["run_id"]))
 
+    def test_imported_close_metadata_must_match_writer_contract(self):
+        run = self._dividend_run()
+        actions = [a["observation_id"] for a in run["action_observations"]]
+        a, b, c = run["price_observations"]
+        changes = ({"revision_key": " "}, {"revision_key": "r\n3"},
+                   {"revision_key": "bad-digest", "source_payload_sha256": "not-a-sha256"},
+                   {"revision_key": "uppercase", "source_payload_sha256": "A" * 64},
+                   {"revision_key": "empty-digest", "source_payload_sha256": ""})
+        for change in changes:
+            with self.subTest(change=change):
+                with self.assertRaises(ValueError):
+                    self.close("2026-01-07", "50", **change)
+                imported = {key: value for key, value in b.items() if key != "observation_id"}
+                imported.update(change)
+                imported["observation_id"] = hashlib.sha256(json.dumps(imported, sort_keys=True,
+                    separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+                self.db.execute("INSERT INTO raw_close_observations (" + ",".join(imported)
+                    + ") VALUES (" + ",".join("?" for _ in imported) + ")", tuple(imported.values()))
+                before = self.counts()
+                with self.assertRaisesRegex(ValueError, "pinned_close_metadata_integrity_failure"):
+                    self.calculate(actions, price_pins=self.pins | {"2026-01-07": imported["observation_id"]})
+                self.assertEqual(self.counts(), before)
+                steps = [run["steps"][0], run["steps"][1] | {
+                    "reinvestment_price_observation_id": imported["observation_id"]}]
+                forged = self._insert_rehashed_child(run,
+                    {"price_observations": [a, imported, c], "steps": steps})
+                with self.assertRaisesRegex(ValueError, "total_return_replay_integrity_failure"):
+                    total_returns.get_run(self.db, forged)
+                self.assertEqual(run, total_returns.get_run(self.db, run["run_id"]))
+
+    def test_imported_close_observation_id_checked_before_persistence(self):
+        run = self._dividend_run()
+        a, b, c = run["price_observations"]
+        imported = b | {"observation_id": "f" * 64, "revision_key": "unbound-id"}
+        self.db.execute("INSERT INTO raw_close_observations (" + ",".join(imported)
+            + ") VALUES (" + ",".join("?" for _ in imported) + ")", tuple(imported.values()))
+        actions = [a["observation_id"] for a in run["action_observations"]]
+        statements = []
+        self.db.set_trace_callback(statements.append)
+        try:
+            with self.assertRaisesRegex(ValueError, "total_return_price_observation_integrity_failure"):
+                self.calculate(actions, price_pins=self.pins | {"2026-01-07": imported["observation_id"]})
+        finally:
+            self.db.set_trace_callback(None)
+        self.assertFalse(any("INSERT INTO price_reconstruction_runs" in sql or
+                             "INSERT INTO total_return_runs" in sql for sql in statements))
+        self.assertEqual(self.counts(), (1, 1))
+        self.assertEqual(run, total_returns.get_run(self.db, run["run_id"]))
+
+    def test_valid_optional_source_digest_preserves_replay(self):
+        run = self._dividend_run()
+        actions = [a["observation_id"] for a in run["action_observations"]]
+        self.assertIsNone(run["price_observations"][1]["source_payload_sha256"])
+        revised_pin = self.close("2026-01-07", "50", revision_key="r2", source_payload_sha256="a" * 64)
+        revised = self.calculate(actions, price_pins=self.pins | {"2026-01-07": revised_pin})
+        self.assertEqual(revised["price_observations"][1]["source_payload_sha256"], "a" * 64)
+        self.assertEqual(revised["gross_reinvested_total_return"], run["gross_reinvested_total_return"])
+        self.assertNotEqual(revised["run_id"], run["run_id"])
+        self.assertEqual(revised, total_returns.get_run(self.db, revised["run_id"]))
+        self.assertEqual(run, total_returns.get_run(self.db, run["run_id"]))
+
     def test_corrupted_action_identity_rejected_on_write_and_replay(self):
         run = self._dividend_run()
         split = run["action_observations"][0]

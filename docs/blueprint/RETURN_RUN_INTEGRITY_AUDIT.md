@@ -31,3 +31,7 @@ The deterministic replay uses retained action rows. Their writer derives action 
 | CORE-013 | action ledger and split/cash/reinvestment pilots; #162 | action identity and revision adjudication, source completeness, dated sessions, real fixtures |
 
 Next integration fixture reservation requested through Issue #132 for tests/test_stage_one_integration.py only; Chief coordination required before editing additional paths. No runtime integration, new feature IDs or executable backtests until gates pass. Existing source licenses and production holds unchanged.
+
+## Parallel continuation — retained close provenance syntax
+
+Native packaged replay on the complete legacy schema exposed a directly imported close with a blank revision key or malformed source-payload SHA-256 that was accepted despite a self-consistent observation hash. The gross-return calculator now checks the existing raw-close writer's revision/value/optional digest syntax and row digest before using every pinned close. Both new creation and saved replay reject malformed retained metadata, with no persisted partial run. Valid missing (null) source digest and valid lowercase SHA-256 remain supported; legacy formulas, valid identifiers and stored values are unchanged. Three regression methods exercise writer/replay parity, inconsistent observation identity, valid optional digest and old-run replay. A syntactically valid source digest is not independent authentication of source bytes or permission. This is a local proposed correction only, pending independent review and full-checkout integration.

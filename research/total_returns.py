@@ -10,6 +10,7 @@ from datetime import date, datetime
 from fractions import Fraction
 import hashlib
 import json
+import re
 import sqlite3
 
 from . import price_reconstruction as reconstruction
@@ -107,6 +108,20 @@ def _calculate(db: sqlite3.Connection, *, security_id: int,
         if result["status"] != "resolved":
             raise ValueError("pinned_close_unavailable")
         row = result["observation"]
+        # Apply the raw-close writer's provenance syntax to retained imports too.
+        # A self-consistent row hash alone cannot make malformed metadata valid.
+        try:
+            vintages._text(row["revision_key"], "revision_key")
+            vintages._number(row["raw_close"])
+            source_digest = row["source_payload_sha256"]
+            if source_digest is not None and (not isinstance(source_digest, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", source_digest)):
+                raise ValueError("source_payload_sha256_invalid")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError("pinned_close_metadata_integrity_failure") from exc
+        original = {key: value for key, value in row.items() if key != "observation_id"}
+        if _hash(original)[0] != row["observation_id"]:
+            raise ValueError("total_return_price_observation_integrity_failure")
         # Recheck raw instants and value, not only the indexed UTC eligibility keys.
         # An inconsistent imported row must not authorize a late dividend close.
         for raw, indexed in (("public_available_at", "public_utc"),
