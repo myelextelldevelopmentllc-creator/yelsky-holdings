@@ -251,3 +251,79 @@ class BrainIndexTests(unittest.TestCase):
         from research.brain_ingestion import pdf_extract_pages
         with self.assertRaisesRegex(ValueError, "page inventory"):
             pdf_extract_pages("## Page 1\nSample", 10**100)
+
+    def test_finite_json_rejects_overflow_and_preserves_numeric_types(self):
+        import math
+        from research.brain_ingestion import unique_json
+        for token in ("1e309", "-1e309", "1e999999", "NaN", "Infinity", "-Infinity"):
+            for raw in (token, '[' + token + ']', '{"ignored":{"nested":[' + token + ']}}'):
+                with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "Non-finite JSON number"):
+                    unique_json(raw)
+        for raw in ('{"x":1,"x":2}', '{"nested":{"x":1,"x":2}}'):
+            with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+                unique_json(raw)
+        values = unique_json(b'[1, true, null, 1e3, -1e3, 1.7976931348623157e308, -0.0, 1e-999, "1e309"]')
+        self.assertEqual(values, [1, True, None, 1000.0, -1000.0, 1.7976931348623157e308, -0.0, 0.0, "1e309"])
+        self.assertEqual([type(x) for x in values], [int, bool, type(None), float, float, float, float, float, str])
+        self.assertEqual(math.copysign(1, values[6]), -1)
+
+    def test_archive_manifest_overflow_rejected_even_in_ignored_metadata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "brain.zip"
+            def write(token):
+                with ZipFile(archive, "w") as output:
+                    output.writestr("BRAIN_MANIFEST.json", '{"version":"1","corpus_manifest":{"stats":{"pdfs":0,"md":0,"chunks":1},"ignored":[' + token + ']}}')
+                    output.writestr("01_SYSTEM_INSTRUCTIONS.md", "# Synthetic source\n\nA sufficiently long synthetic research paragraph.")
+            write("1e3")
+            self.assertEqual(build_index(archive)["coverage"]["status"], "complete")
+            for token in ("1e309", "-1e309", "NaN", "Infinity", "-Infinity"):
+                with self.subTest(token=token):
+                    write(token)
+                    with self.assertRaisesRegex(ValueError, "Non-finite JSON number"):
+                        build_index(archive)
+
+    def test_export_manifest_and_jsonl_overflow_preserves_existing_output(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from research.brain import main
+        from research.brain_ingestion import object_rows
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            docs, chunks, manifest, out = (root / n for n in ("docs.jsonl", "chunks.jsonl", "manifest.json", "index.json"))
+            source = "original/sample.md"
+            doc = {"id":"sample", "title":"Synthetic", "source_path":source, "file_type":".md", "sha256": "a"*64}
+            chunk = {"document_id":"sample", "source_path":source, "chunk_id":"sample-1", "text":"A synthetic research passage."}
+            base = {docs:json.dumps(doc), chunks:json.dumps(chunk), manifest:json.dumps({"stats":{"pdfs":0,"md":1,"chunks":1,"pdf_pages":0}})}
+            def write(token, target=None):
+                for path, raw in base.items():
+                    path.write_text((raw[:-1] + ',"ignored":{"value":' + token + '}}' if path == target else raw) + "\n", encoding="utf-8")
+            args = ["brain", "--documents", str(docs), "--chunks", str(chunks), "--extracts-root", str(root), "--manifest", str(manifest), "--out", str(out)]
+            write("1e3", docs)
+            with patch("sys.argv", args), contextlib.redirect_stdout(io.StringIO()):
+                main()
+            before = out.read_bytes()
+            self.assertEqual(json.loads(before)["coverage"]["status"], "complete")
+            for target in (manifest, docs, chunks):
+                for token in ("1e309", "-1e309"):
+                    with self.subTest(target=target.name, token=token):
+                        write(token, target)
+                        with patch("sys.argv", args), contextlib.redirect_stdout(io.StringIO()) as log:
+                            with self.assertRaisesRegex(ValueError, "Non-finite JSON number"):
+                                main()
+                        self.assertEqual(log.getvalue(), "")
+                        self.assertEqual(out.read_bytes(), before)
+                        self.assertEqual(list(root.glob(".brain-*.tmp")), [])
+            docs.write_text('{"ok":1e3}\n{"ignored":[-1e309]}\n')
+            with self.assertRaisesRegex(ValueError, "Non-finite JSON number"):
+                object_rows(docs, limit=1000, max_rows=2)
+
+    def test_worker_output_rejects_overflow_before_schema_validation(self):
+        from research.brain_parser_worker import _validated_output
+        self.assertEqual(_validated_output(b'{"text":"Research","audit":{"format":".txt","warnings":[]}}', ".txt"), ("Research", {"format":".txt", "warnings":[]}))
+        for token in ("1e309", "-1e309", "NaN", "Infinity", "-Infinity"):
+            for raw in (token, '{"text":"Research","audit":{"format":".txt","warnings":[' + token + ']}}', '{"text":"Research","audit":{"format":".txt","warnings":[],"ignored":{"n":' + token + '}}}'):
+                with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "Non-finite JSON number"):
+                    _validated_output(raw.encode(), ".txt")
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+            _validated_output(b'{"text":"a","text":"b","audit":{}}', ".txt")
