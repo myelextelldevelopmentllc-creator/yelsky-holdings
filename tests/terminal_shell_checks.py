@@ -41,7 +41,7 @@ def check_empty_link_group(browser, url):
                       "Public availability timestamp", "First known locally timestamp"):
             field(label, "Unavailable")
         field("Report cutoff (date only)", "2026-11-15")
-        field("Eligibility rule", "Published daily close; not an intraday or execution quote")
+        field("Eligibility rule", "Unadjusted USD daily close, 1–7 calendar days before report cutoff; not an intraday or execution quote")
         fresh.locator("#shell-metric").select_option("revenue")
         field("Units", "USD")
         shell_snapshot = fresh.locator("#terminal-snapshot").inner_text()
