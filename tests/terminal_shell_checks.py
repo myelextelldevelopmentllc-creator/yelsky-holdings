@@ -80,6 +80,16 @@ def check_inspector_provenance(browser, url):
         *[({}, {"period": day}, "revenue", unavailable, unavailable, unavailable, None, period_error)
           for day in ("2026-11-16", "2026-02-30", None)],
         ({}, {"filed": "2026-11-14"}, "revenue", "$120.00", "USD", "SEC companyfacts", None, "Reported annual value with filing evidence"),
+        *[({}, {"accession": value}, "revenue", "$120.00", "USD", unavailable, None,
+           "Reported annual value; filing evidence incomplete")
+          for value in ("NOT-AN-ACCESSION", "000032019326000001", "0000320193-26-00001",
+                        "0000000000-26-000001", "0000320193-26-000000", " 0000320193-26-000001", None)],
+        ({}, {"accession": "0001193125-26-000001"}, "revenue", "$120.00", "USD", "SEC companyfacts", None,
+         "Reported annual value with filing evidence"),
+        *[({}, {"tag": value}, "revenue", "$120.00", "USD", unavailable, None,
+           "Reported annual value; filing evidence incomplete") for value in ("Assets", "Revenues ", None)],
+        ({}, {"tag": "SalesRevenueNet"}, "revenue", "$120.00", "USD", "SEC companyfacts", None,
+         "Reported annual value with filing evidence"),
     ]
     for quote_patch, annual_patch, metric, observation, units, source, basis, status in cases:
         quote = {**base_quote, **quote_patch}
@@ -92,6 +102,13 @@ def check_inspector_provenance(browser, url):
                 data, consumed = json.JSONDecoder().raw_decode(html[start:])
                 row = next(item for item in data["rows"] if item["ticker"] == "AAPL")
                 row["market_price"] = quote
+                # The shared research fixture intentionally uses placeholder accession IDs.
+                # Supply canonical synthetic metadata for this test only; never relabel
+                # the original fixture's placeholder as complete evidence.
+                row["evidence"]["revenue"]["accession"] = "0000320193-26-000001"
+                for key in ("accession", "tag"):
+                    if key in annual_patch:
+                        row["evidence"]["revenue"][key] = annual_patch[key]
                 if "cutoff" in annual_patch:
                     data["as_of"] = annual_patch["cutoff"]
                 if "period" in annual_patch:
@@ -131,8 +148,17 @@ def check_inspector_provenance(browser, url):
             elif observation == unavailable or "proof" in annual_patch:
                 for label in ("SEC tag", "Filed (date only)", "Accession"):
                     field(label, unavailable)
-            elif "filed" in annual_patch:
-                field("Filed (date only)", annual_patch["filed"] or unavailable)
+            else:
+                if "filed" in annual_patch:
+                    field("Filed (date only)", annual_patch["filed"] or unavailable)
+                if "accession" in annual_patch:
+                    field("Accession", annual_patch["accession"] if source == "SEC companyfacts" else unavailable)
+                if "tag" in annual_patch:
+                    field("SEC tag", annual_patch["tag"] if source == "SEC companyfacts" else unavailable)
+                if source == "SEC companyfacts":
+                    field("Filing verification", "Supplied metadata passes validation; original filing and issuer binding not independently verified")
+                else:
+                    field("Filing verification", "Incomplete or invalid filing metadata; original filing not independently verified")
         finally:
             fresh.close()
 
@@ -214,6 +240,8 @@ def check_terminal_shell(page, contract, screenshots):
     expect(evidence).to_contain_text("$120.00")
     expect(evidence).to_contain_text("Revenues")
     expect(evidence).to_contain_text("2026-11-01")
+    expect(evidence).to_contain_text("Reported annual value; filing evidence incomplete")
+    expect(evidence).to_contain_text("original filing not independently verified")
     command("MSFT DES")
     expect(evidence).to_contain_text("AAPL")
     page.locator("#shell-inspector-group").select_option("A")
@@ -290,7 +318,7 @@ def check_terminal_shell(page, contract, screenshots):
     command("AAPL DES")
     page.locator("#shell-metric").select_option("revenue")
     expect(page.locator("#terminal-snapshot")).to_contain_text("AAPL")
-    for width in (1440, 390):
+    for width in (1440, 320, 390):
         page.set_viewport_size({"width": width, "height": 900})
         expect(evidence).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")

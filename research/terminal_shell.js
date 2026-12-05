@@ -173,8 +173,20 @@ function initTerminalShell() {
       (!price || (value > 0 && quote?.currency === "USD"));
     const basis = price && Object.hasOwn(priceAdjustmentLabels, quote?.adjustment_policy)
       ? priceAdjustmentLabels[quote.adjustment_policy] : null;
-    const filingEvidence = Boolean(periodEligible && !filingConflict && filed &&
-      textFact(proof?.tag) && textFact(proof?.accession));
+    // The legacy annual producer binds facts to the issuer CIK in its query.
+    // An accession prefix identifies the submitter, not necessarily that issuer.
+    // These checks validate the supplied metadata, not the original filing bytes.
+    const cik = typeof row.cik === "string" || Number.isSafeInteger(row.cik) ? String(row.cik) : "";
+    const validIssuer = /^[0-9]{1,10}$/.test(cik) && /[1-9]/.test(cik);
+    const accession = typeof proof?.accession === "string" &&
+      /^[0-9]{10}-[0-9]{2}-[0-9]{6}$/.test(proof.accession) &&
+      /[1-9]/.test(proof.accession.slice(0, 10)) &&
+      /[1-9]/.test(proof.accession.slice(-6)) ? proof.accession : null;
+    // The three annual inspector choices mirror research/metrics.py TAGS.
+    const tags = {revenue: ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"],
+      operating_income: ["OperatingIncomeLoss"], assets: ["Assets"]};
+    const tag = Object.hasOwn(tags, metric) && tags[metric].includes(proof?.tag) ? proof.tag : null;
+    const filingEvidence = Boolean(periodEligible && !filingConflict && filed && validIssuer && tag && accession);
     const quoteEvidence = Boolean(periodEligible && textFact(quote?.source) && basis);
     const observationStatus = !Number.isFinite(value) ? "No value in this report"
       : price && quote?.currency !== "USD" ? "Unsupported or missing quote currency; USD-only inspector"
@@ -201,8 +213,12 @@ function initTerminalShell() {
       fields.push(["Price basis", observed ? basis : null],
         ["Eligibility rule", "Published daily close; not an intraday or execution quote"]);
     } else {
-      fields.push(["SEC tag", observed ? textFact(proof?.tag) : null], ["Filed (date only)", observed ? filed : null],
-        ["Accession", observed ? textFact(proof?.accession) : null],
+      fields.push(["Issuer CIK", observed && validIssuer ? cik : null],
+        ["SEC tag", observed ? tag : null], ["Filed (date only)", observed ? filed : null],
+        ["Accession", observed ? accession : null],
+        ["Filing verification", filingEvidence && observed
+          ? "Supplied metadata passes validation; original filing and issuer binding not independently verified"
+          : "Incomplete or invalid filing metadata; original filing not independently verified"],
         ["Eligibility rule", "Legacy annual US-GAAP facts: eligible from the calendar day after filing"]);
     }
     fields.push(["Public availability timestamp", null], ["First known locally timestamp", null],
