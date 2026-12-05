@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 
 FIXTURE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "brain_research_benchmark_v1.json"
@@ -34,7 +35,14 @@ def _json(raw):
     def constant(_):
         raise ValueError("non-finite number")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=constant)
+    def finite_float(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("non-finite number")
+        return value
+
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=constant,
+                      parse_float=finite_float)
 
 
 def _fixture():
