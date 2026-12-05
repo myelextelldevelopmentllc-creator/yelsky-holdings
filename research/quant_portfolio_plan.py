@@ -6,7 +6,7 @@ from datetime import timezone
 from fractions import Fraction
 import json
 
-from .quant_annual_comparison import decision_results
+from .quant_annual_comparison import decision_results, replay_annual_comparison
 from .quant_reliability import _hash, _json, _label, _number, _time
 from .quant_signal_schedule import validate_schedule
 
@@ -28,8 +28,18 @@ def _policy(view, long_budget, short_budget):
             "long_budget": str(a), "short_budget": str(b)}
 
 
+def _validated_decision(comparison_run):
+    # Legacy replay compares Python values, where True == 1 and 0 == 0.0.
+    # Require the exact canonical JSON envelope at this newer boundary;
+    # never embed an altered derived result in a reviewed target manifest.
+    rebuilt = replay_annual_comparison(comparison_run)
+    if _json(rebuilt) != _json(comparison_run):
+        raise ValueError("annual comparison canonical replay mismatch")
+    return decision_results(rebuilt)
+
+
 def allocation_config_id(comparison_run, *, long_budget, short_budget):
-    return _hash(_policy(decision_results(comparison_run), long_budget, short_budget))
+    return _hash(_policy(_validated_decision(comparison_run), long_budget, short_budget))
 
 
 def plan_targets(calendar, approval, decisions, *, long_budget, short_budget):
@@ -52,7 +62,7 @@ def plan_targets(calendar, approval, decisions, *, long_budget, short_budget):
         if not isinstance(item, dict) or set(item) != {
                 "comparison_run", "decision_at", "execution_at"}:
             raise ValueError("decision must contain comparison run and timing only")
-        view = decision_results(item["comparison_run"])
+        view = _validated_decision(item["comparison_run"])
         policy = _policy(view, long_budget, short_budget)
         config_id = _hash(policy)
         if approval["config_id"] != config_id:
@@ -107,8 +117,8 @@ def replay_targets(run):
         raise ValueError("target plan manifest integrity failure")
     rebuilt = plan_targets(manifest["calendar"], manifest["approval"], manifest["decisions"],
                            long_budget=manifest["long_budget"], short_budget=manifest["short_budget"])
-    if rebuilt != run:
-        raise ValueError("target plan replay mismatch")
+    if _json(rebuilt) != _json(run):
+        raise ValueError("target plan canonical replay mismatch")
     return rebuilt
 
 
