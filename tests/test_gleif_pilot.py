@@ -127,8 +127,9 @@ class GleifPilotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'gleif.json'
             save_snapshot(result, path)
-            self.assertEqual(read_status(path)['status'], 'available')
-            self.assertNotIn('query', read_status(path))
+            status = read_status(path, now=NOW)
+            self.assertEqual(status['status'], 'available')
+            self.assertNotIn('query', status)
 
 
 if __name__ == '__main__':
