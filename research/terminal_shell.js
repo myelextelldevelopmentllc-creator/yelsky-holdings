@@ -165,14 +165,19 @@ function initTerminalShell() {
     const period = isoDate(price ? quote?.as_of : row.period_end);
     const filed = isoDate(proof?.filed);
     const periodEligible = Boolean(cutoff && period && period <= cutoff);
+    // report.py publishes only massive.read_eod quotes: prior 1–7 calendar days,
+    // positive raw USD closes. Adjusted chart series are not daily report quotes.
+    const quoteAge = price && periodEligible
+      ? (Date.parse(cutoff + "T00:00:00Z") - Date.parse(period + "T00:00:00Z")) / 86400000 : null;
+    const quoteFresh = quoteAge !== null && quoteAge >= 1 && quoteAge <= 7;
+    const rawQuote = quote?.adjustment_policy === "unadjusted";
     const filingConflict = !price && proof?.filed != null &&
       (!filed || !periodEligible || filed < period || filed >= cutoff);
     // Missing receipts may leave a reported value visible with a warning.
     // Contradictory dates must not appear as eligible observations.
     const observed = Number.isFinite(value) && periodEligible && !filingConflict &&
-      (!price || (value > 0 && quote?.currency === "USD"));
-    const basis = price && Object.hasOwn(priceAdjustmentLabels, quote?.adjustment_policy)
-      ? priceAdjustmentLabels[quote.adjustment_policy] : null;
+      (!price || (value > 0 && quote?.currency === "USD" && quoteFresh && rawQuote));
+    const basis = price && rawQuote ? priceAdjustmentLabels.unadjusted : null;
     // The legacy annual producer binds facts to the issuer CIK in its query.
     // An accession prefix identifies the submitter, not necessarily that issuer.
     // These checks validate the supplied metadata, not the original filing bytes.
@@ -187,13 +192,15 @@ function initTerminalShell() {
       operating_income: ["OperatingIncomeLoss"], assets: ["Assets"]};
     const tag = Object.hasOwn(tags, metric) && tags[metric].includes(proof?.tag) ? proof.tag : null;
     const filingEvidence = Boolean(periodEligible && !filingConflict && filed && validIssuer && tag && accession);
-    const quoteEvidence = Boolean(periodEligible && textFact(quote?.source) && basis);
+    const quoteEvidence = Boolean(quoteFresh && rawQuote && textFact(quote?.source) && basis);
     const observationStatus = !Number.isFinite(value) ? "No value in this report"
       : price && quote?.currency !== "USD" ? "Unsupported or missing quote currency; USD-only inspector"
       : price && value <= 0 ? "Invalid daily close"
       : !cutoff ? "Invalid or missing report cutoff; observation unavailable"
       : !periodEligible ? (price ? "Invalid, missing or future quote date; observation unavailable"
         : "Invalid, missing or future financial period; observation unavailable")
+      : price && !quoteFresh ? "Daily close must be 1–7 calendar days before report cutoff; observation unavailable"
+      : price && !rawQuote ? "Unsupported or missing quote adjustment; unadjusted daily close required"
       : filingConflict ? "Filing date conflicts with annual eligibility; observation unavailable"
       : price ? (quoteEvidence ? "Published USD close" : "USD close; quote evidence incomplete")
       : filingEvidence ? "Reported annual value with filing evidence" : "Reported annual value; filing evidence incomplete";
@@ -211,7 +218,7 @@ function initTerminalShell() {
     ];
     if (price) {
       fields.push(["Price basis", observed ? basis : null],
-        ["Eligibility rule", "Published daily close; not an intraday or execution quote"]);
+        ["Eligibility rule", "Unadjusted USD daily close, 1–7 calendar days before report cutoff; not an intraday or execution quote"]);
     } else {
       fields.push(["Issuer CIK", observed && validIssuer ? cik : null],
         ["SEC tag", observed ? tag : null], ["Filed (date only)", observed ? filed : null],

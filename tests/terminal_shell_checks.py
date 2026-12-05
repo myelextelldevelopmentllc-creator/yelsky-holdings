@@ -59,6 +59,8 @@ def check_inspector_provenance(browser, url):
     unavailable = "Unavailable"
     currency_error = "Unsupported or missing quote currency; USD-only inspector"
     quote_date_error = "Invalid, missing or future quote date; observation unavailable"
+    quote_age_error = "Daily close must be 1–7 calendar days before report cutoff; observation unavailable"
+    quote_basis_error = "Unsupported or missing quote adjustment; unadjusted daily close required"
     filing_error = "Filing date conflicts with annual eligibility; observation unavailable"
     period_error = "Invalid, missing or future financial period; observation unavailable"
     cutoff_error = "Invalid or missing report cutoff; observation unavailable"
@@ -66,12 +68,24 @@ def check_inspector_provenance(browser, url):
         ({}, {}, "close", "$12.50", "USD per share", "Synthetic fixture", "Unadjusted close", "Published USD close"),
         ({"currency": "EUR"}, {}, "close", unavailable, unavailable, unavailable, unavailable, currency_error),
         ({"currency": None}, {}, "close", unavailable, unavailable, unavailable, unavailable, currency_error),
-        ({"adjustment_policy": "unknown"}, {}, "close", "$12.50", "USD per share", "Synthetic fixture", unavailable, "USD close; quote evidence incomplete"),
+        *[({"adjustment_policy": policy}, {}, "close", unavailable, unavailable, unavailable, unavailable, quote_basis_error)
+          for policy in ("unknown", "split", "total_return", "constructor", None, "UNADJUSTED", "unadjusted ")],
         ({"source": None}, {}, "close", "$12.50", "USD per share", unavailable, "Unadjusted close", "USD close; quote evidence incomplete"),
         *[({"as_of": day}, {}, "close", unavailable, unavailable, unavailable, unavailable, quote_date_error)
           for day in ("not-a-date", "2026-02-30", "2026-11-16", "2026-11-1", "0000-01-01", None)],
-        ({"as_of": "2024-02-29"}, {}, "close", "$12.50", "USD per share", "Synthetic fixture", "Unadjusted close", "Published USD close"),
-        ({"as_of": "2026-11-15"}, {}, "close", "$12.50", "USD per share", "Synthetic fixture", "Unadjusted close", "Published USD close"),
+        *[({"as_of": day}, {}, "close", unavailable, unavailable, unavailable, unavailable, quote_age_error)
+          for day in ("2026-11-15", "2026-11-07", "2024-02-29")],
+        ({"as_of": "2026-11-08"}, {}, "close", "$12.50", "USD per share", "Synthetic fixture", "Unadjusted close", "Published USD close"),
+        ({"as_of": "2024-02-29"}, {"cutoff": "2024-03-01"}, "close", "$12.50", "USD per share", "Synthetic fixture", "Unadjusted close", "Published USD close"),
+        ({"as_of": "2025-12-31"}, {"cutoff": "2026-01-01"}, "close", "$12.50", "USD per share", "Synthetic fixture", "Unadjusted close", "Published USD close"),
+        *[({"as_of": day}, {"cutoff": "2026-02-06"}, "close", unavailable, unavailable, unavailable, unavailable, quote_age_error)
+          for day in ("2026-02-06", "2026-01-28")],
+        ({"as_of": "2026-02-05", "adjustment_policy": "total_return"}, {"cutoff": "2026-02-06"}, "close",
+         unavailable, unavailable, unavailable, unavailable, quote_basis_error),
+        *[({"close": amount}, {}, "close", unavailable, unavailable, unavailable, unavailable, "Invalid daily close")
+          for amount in (0, -12.5)],
+        *[({"close": amount}, {}, "close", unavailable, unavailable, unavailable, unavailable, "No value in this report")
+          for amount in (None, True, "12.5")],
         ({}, {"cutoff": "2026-02-30"}, "close", unavailable, unavailable, unavailable, unavailable, cutoff_error),
         ({}, {"proof": None}, "revenue", "$120.00", "USD", unavailable, None, "Reported annual value; filing evidence incomplete"),
         ({}, {"filed": None}, "revenue", "$120.00", "USD", unavailable, None, "Reported annual value; filing evidence incomplete"),
@@ -139,12 +153,14 @@ def check_inspector_provenance(browser, url):
             field("Observation status", status)
             field("Units", units)
             field("Source", source)
-            field("Report cutoff (date only)", unavailable if "cutoff" in annual_patch else "2026-11-15")
+            cutoff = annual_patch.get("cutoff", "2026-11-15")
+            field("Report cutoff (date only)", unavailable if cutoff == "2026-02-30" else cutoff)
             field("Public availability timestamp", "Unavailable")
             field("First known locally timestamp", "Unavailable")
             if metric == "close":
                 field("Price date", quote["as_of"] if observation == "$12.50" else unavailable)
                 field("Price basis", basis)
+                field("Eligibility rule", "Unadjusted USD daily close, 1–7 calendar days before report cutoff; not an intraday or execution quote")
             elif observation == unavailable or "proof" in annual_patch:
                 for label in ("SEC tag", "Filed (date only)", "Accession"):
                     field(label, unavailable)
