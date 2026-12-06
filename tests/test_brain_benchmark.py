@@ -2,6 +2,7 @@
 import json
 import hashlib
 from pathlib import Path
+from importlib import resources
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -79,17 +80,28 @@ class BenchmarkTests(unittest.TestCase):
     def test_fixture_fingerprint_is_pinned_and_same_shape_label_change_denied(self):
         fixture, fingerprint = _fixture()
         self.assertEqual(fingerprint, "ba31286198c0887c02d0288a2fc7866145f314bc2858243adf6a0fe51e71d6b7")
-        self.assertEqual(hashlib.sha256(benchmark.FIXTURE.read_bytes()).hexdigest(), fingerprint)
+        resource = resources.files("research").joinpath(benchmark.FIXTURE)
+        self.assertEqual(hashlib.sha256(resource.read_bytes()).hexdigest(), fingerprint)
+        original = Path(__file__).resolve().parent / "fixtures" / benchmark.FIXTURE
+        if original.is_file():
+            self.assertEqual(resource.read_bytes(), original.read_bytes())
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "changed.json"
-            raw = benchmark.FIXTURE.read_bytes()
+            raw = resource.read_bytes()
             for altered in (raw.replace(b'USD 84 million', b'USD 85 million'), raw + b" ", b"x" * (benchmark.MAX_FILE + 1)):
                 path.write_bytes(altered)
-                with patch.object(benchmark, "FIXTURE", path):
+                with patch.object(benchmark.resources, "files", return_value=path.parent), patch.object(benchmark, "FIXTURE", path.name):
                     with self.assertRaisesRegex(ValueError, "fixture digest mismatch"):
                         candidate_inputs()
                     with self.assertRaisesRegex(ValueError, "fixture digest mismatch"):
                         score({})
+
+    def test_missing_resource_fails_closed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(benchmark.resources, "files", return_value=Path(folder)):
+                for action in (candidate_inputs, lambda: score({})):
+                    with self.assertRaisesRegex(ValueError, "^benchmark fixture unavailable$"):
+                        action()
 
     def test_projection_removes_direct_label_and_order_cues(self):
         public = candidate_inputs()

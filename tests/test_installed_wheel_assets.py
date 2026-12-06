@@ -24,6 +24,7 @@ REPORT_ASSETS = frozenset({
     "brain_decision.js", "market_questions.js", "investments.js",
 })
 REVIEW_ASSETS = frozenset({"openfigi-review.html", "openfigi-review.js"})
+BENCHMARK_ASSETS = frozenset({"brain_research_benchmark_v1.json"})
 INSTALLED_ROOT = None
 
 
@@ -44,7 +45,7 @@ def required_assets(package):
                 for arg in node.left.value.args)
         and node.right.value.endswith((".html", ".css", ".js"))
     }
-    return discovered, discovered | REPORT_ASSETS | REVIEW_ASSETS
+    return discovered, discovered | REPORT_ASSETS | REVIEW_ASSETS | BENCHMARK_ASSETS
 
 
 class InstalledWheelAssetTests(unittest.TestCase):
@@ -58,6 +59,12 @@ class InstalledWheelAssetTests(unittest.TestCase):
                 entry = package.joinpath(name)
                 self.assertTrue(entry.is_file(), name)
                 self.assertTrue(entry.read_bytes(), name)
+        raw = package.joinpath("brain_research_benchmark_v1.json").read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         "ba31286198c0887c02d0288a2fc7866145f314bc2858243adf6a0fe51e71d6b7")
+        if INSTALLED_ROOT is None:
+            original = Path(__file__).resolve().parent / "fixtures" / "brain_research_benchmark_v1.json"
+            self.assertEqual(raw, original.read_bytes())
         self.assertIn("openfigi-review.js",
                       package.joinpath("openfigi-review.html").read_text(encoding="utf-8"))
 

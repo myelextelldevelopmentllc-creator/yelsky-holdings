@@ -10,8 +10,9 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from importlib import resources
 
-FIXTURE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "brain_research_benchmark_v1.json"
+FIXTURE = "brain_research_benchmark_v1.json"
 # Freeze the exact existing public seed bytes, including labels and ordering.
 # Any intentional fixture revision requires an independent review and new pin.
 FIXTURE_SHA256 = "ba31286198c0887c02d0288a2fc7866145f314bc2858243adf6a0fe51e71d6b7"
@@ -46,8 +47,11 @@ def _json(raw):
 
 
 def _fixture():
-    with FIXTURE.open("rb") as stream:
-        raw = stream.read(MAX_FILE + 1)
+    try:
+        with resources.files("research").joinpath(FIXTURE).open("rb") as stream:
+            raw = stream.read(MAX_FILE + 1)
+    except OSError:
+        raise ValueError("benchmark fixture unavailable") from None
     if len(raw) > MAX_FILE or hashlib.sha256(raw).hexdigest() != FIXTURE_SHA256:
         raise ValueError("benchmark fixture digest mismatch")
     obj = _json(raw)
