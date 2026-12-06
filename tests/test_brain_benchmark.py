@@ -143,3 +143,55 @@ class BenchmarkTests(unittest.TestCase):
         value["citations"][0]["quote"] += "\x00"
         data["A2"] = json.dumps(value)
         self.assertEqual(score(data)["counts"]["invalid_outputs"], 2)
+
+    def test_finite_json_rejects_overflow_and_preserves_numeric_types(self):
+        import math
+        for token in ("1e309", "-1e309", "1e999999", "NaN", "Infinity", "-Infinity"):
+            for raw in (token, '[' + token + ']', '{"ignored":{"nested":[' + token + ']}}'):
+                with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "non-finite number"):
+                    benchmark._json(raw)
+        for raw in ('{"x":1,"x":2}', '{"nested":{"x":1,"x":2}}'):
+            with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+                benchmark._json(raw)
+        values = benchmark._json(b'[1, true, null, 1e3, -1e3, 1.7976931348623157e308, -0.0, 1e-999, "1e309"]')
+        self.assertEqual(values, [1, True, None, 1000.0, -1000.0, 1.7976931348623157e308, -0.0, 0.0, "1e309"])
+        self.assertEqual([type(x) for x in values], [int, bool, type(None), float, float, float, float, float, str])
+        self.assertEqual(math.copysign(1, values[6]), -1)
+
+    def test_candidate_overflow_rejected_before_schema_and_never_scores(self):
+        for token in ("1e309", "-1e309", "NaN", "Infinity", "-Infinity"):
+            for raw in (token, '{"decision":"abstain","answer":null,"citations":[],"ignored":{"n":' + token + '}}', '{"decision":"answer","answer":"USD 84 million","citations":[{"document_id":"fixture-1","page":' + token + ',"quote":"USD 84 million"}]}'):
+                with self.subTest(raw=raw):
+                    with self.assertRaisesRegex(ValueError, "non-finite number"):
+                        benchmark._parse(raw)
+                    result = score({"A1":raw})
+                    self.assertEqual(result["counts"]["invalid_outputs"], 1)
+                    self.assertEqual(result["counts"]["answer_attempts"], 0)
+                    self.assertEqual(result["counts"]["supported_answers"], 0)
+                    self.assertFalse(result["meets_proposed_numeric_thresholds"])
+        with self.assertRaisesRegex(ValueError, "citation values"):
+            benchmark._parse('{"decision":"answer","answer":"USD 84 million","citations":[{"document_id":"fixture-1","page":1e0,"quote":"USD 84 million"}]}')
+        self.assertEqual(score(self.oracle())["counts"]["supported_answers"], 25)
+
+    def test_response_file_cli_rejects_overflow_without_partial_output(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "responses.json"
+            args = ["benchmark", "--responses", str(path)]
+            for token in ("1e309", "-1e309", "NaN", "Infinity", "-Infinity"):
+                for raw in (token, '{"A1":{"ignored":[' + token + ']}}'):
+                    path.write_text(raw)
+                    with self.subTest(raw=raw), patch("sys.argv", args), contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()) as error:
+                        with self.assertRaises(SystemExit) as caught:
+                            benchmark.main()
+                        self.assertEqual(caught.exception.code, 2)
+                        self.assertEqual(output.getvalue(), "")
+                        self.assertEqual(error.getvalue(), "Invalid synthetic benchmark input.\n")
+                        self.assertEqual(path.read_text(), raw)
+            path.write_text(json.dumps(self.oracle()))
+            before = path.read_bytes()
+            with patch("sys.argv", args), contextlib.redirect_stdout(io.StringIO()) as output:
+                benchmark.main()
+            self.assertEqual(json.loads(output.getvalue()), score(self.oracle()))
+            self.assertEqual(path.read_bytes(), before)

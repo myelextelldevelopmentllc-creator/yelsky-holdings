@@ -3,6 +3,7 @@
 Not a parser sandbox or proof of source rights. No extraction to filesystem.
 """
 import json
+import math
 import re
 import stat
 import unicodedata
@@ -86,7 +87,13 @@ def unique_json(raw):
         return result
     def invalid_constant(_):
         raise ValueError("Non-finite JSON number")
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid_constant)
+    def finite_float(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("Non-finite JSON number")
+        return value
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid_constant,
+                      parse_float=finite_float)
 
 
 def object_rows(path, *, limit, max_rows):
