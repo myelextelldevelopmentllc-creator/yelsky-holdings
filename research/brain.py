@@ -258,7 +258,7 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
     if len(supplemental_pdfs or []) > 50 or len(supplemental_texts or []) > 100:
         raise ValueError("Supplemental input count exceeded")
     if supplemental_pdfs:
-        from pypdf import PdfReader
+        from research.brain_parser_worker import parse_legacy
         for path in supplemental_pdfs:
             if not path.is_file() or path.stat().st_size > 25_000_000:
                 raise ValueError("Missing or oversized supplemental PDF: " + str(path))
@@ -270,18 +270,14 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
             source_path = "user_uploads/" + path.name
             if any(item["source_path"] == source_path for item in sources):
                 raise ValueError("Duplicate supplemental PDF: " + source_path)
-            import io
-            reader = PdfReader(io.BytesIO(raw), strict=True)
-            if reader.is_encrypted or len(reader.pages) > 300:
-                raise ValueError("Supplemental PDF exceeds 300 pages: " + str(path))
+            pages = parse_legacy(raw, ".pdf")["pages"]
             document_id = "supp-" + digest[:16]
             sources.append({"document_id": document_id, "title": path.stem,
                             "source_path": source_path, "version_sha256": digest,
-                            "file_type": ".pdf", "pages": len(reader.pages)})
+                            "file_type": ".pdf", "pages": len(pages)})
             supplemental.append({"path": source_path, "sha256": digest,
-                                 "bytes": path.stat().st_size, "pages": len(reader.pages)})
-            for page_number, page_obj in enumerate(reader.pages, 1):
-                page_text = " ".join((page_obj.extract_text() or "").split())
+                                 "bytes": len(raw), "pages": len(pages)})
+            for page_number, page_text in enumerate(pages, 1):
                 for offset in range(0, len(page_text), 1500):
                     passage = page_text[offset:offset + 1500].strip()
                     if len(passage) < 30:
@@ -308,7 +304,7 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
             if hashlib.sha256(raw).hexdigest() != item.get("sha256"):
                 raise ValueError("Data file hash mismatch: " + item["source_path"])
 
-            def add_rows(sheet_name, sheet_number, rows):
+            def add_rows(sheet_name, sheet_number, rows, *, encoded=False):
                 buffer, first, last, chunk_number = "", None, None, 0
 
                 def flush():
@@ -326,10 +322,14 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
                     buffer, first, last = "", None, None
 
                 for row_number, row in enumerate(rows, 1):
-                    if row_number > 100_000 or len(row) > 200:
+                    width = row["width"] if encoded else len(row)
+                    if row_number > 100_000 or width > 200:
                         raise ValueError("Data file exceeds supported sheet dimensions: " + str(path))
-                    cells = [f"{column + 1}={json.dumps(value, ensure_ascii=False, default=str)}"
-                             for column, value in enumerate(row) if value is not None and value != ""]
+                    if encoded:
+                        cells = [f"{column}={value}" for column, value in row["cells"]]
+                    else:
+                        cells = [f"{column + 1}={json.dumps(value, ensure_ascii=False, default=str)}"
+                                 for column, value in enumerate(row) if value is not None and value != ""]
                     if not cells:
                         continue
                     line = f"Row {row_number}: " + " | ".join(cells)
@@ -346,26 +346,11 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
             if item["file_type"] == ".csv":
                 import io
                 add_rows("CSV", 0, csv.reader(io.StringIO(raw.decode("utf-8-sig")), strict=True))
-            elif item["file_type"] == ".xlsx":
-                from openpyxl import load_workbook
-                import io
-                with ZipFile(io.BytesIO(raw)) as archive:
-                    check_archive(archive, max_entries=1000, max_expanded=75_000_000, max_file=50_000_000)
-                workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=True, keep_links=False)
-                try:
-                    for number, sheet in enumerate(workbook.worksheets):
-                        add_rows(sheet.title, number, sheet.iter_rows(values_only=True))
-                finally:
-                    workbook.close()
             else:
-                import xlrd
-                workbook = xlrd.open_workbook(file_contents=raw, on_demand=True)
-                try:
-                    for number, sheet in enumerate(workbook.sheets()):
-                        add_rows(sheet.name, number,
-                                 (sheet.row_values(row) for row in range(sheet.nrows)))
-                finally:
-                    workbook.release_resources()
+                from research.brain_parser_worker import parse_legacy
+                result = parse_legacy(raw, item["file_type"])
+                for number, sheet in enumerate(result["sheets"]):
+                    add_rows(sheet["name"], number, sheet["rows"], encoded=True)
             indexed_data_files += 1
     coverage["expected_data_files"] = len(data_files)
     coverage["indexed_data_files"] = indexed_data_files

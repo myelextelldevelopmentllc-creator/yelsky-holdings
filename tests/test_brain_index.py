@@ -327,3 +327,213 @@ class BrainIndexTests(unittest.TestCase):
                     _validated_output(raw.encode(), ".txt")
         with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
             _validated_output(b'{"text":"a","text":"b","audit":{}}', ".txt")
+
+
+class LegacyExportContainmentTests(unittest.TestCase):
+    @staticmethod
+    def pdf(*texts):
+        import io
+        from pypdf import PdfWriter
+        from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
+        writer = PdfWriter()
+        for text in texts:
+            page = writer.add_blank_page(width=612, height=792)
+            if text is not None:
+                font = DictionaryObject({NameObject("/Type"): NameObject("/Font"),
+                    NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica")})
+                page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
+                stream = DecodedStreamObject()
+                stream.set_data(b"BT /F1 12 Tf 40 700 Td (" + text.encode("ascii") + b") Tj ET")
+                page[NameObject("/Contents")] = writer._add_object(stream)
+        out = io.BytesIO()
+        writer.write(out)
+        return out.getvalue()
+
+    @staticmethod
+    def xlsx():
+        import io
+        from datetime import datetime
+        from openpyxl import Workbook
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Original"
+        sheet.append(["cached", 2, "=B1+3", "=1+2", datetime(2025, 1, 2), True, 0, "#DIV/0!"])
+        sheet.append([None, None])
+        sheet.append(["A" * 1600])
+        book.create_sheet("Empty")
+        book.create_sheet("Second").append(["data", False])
+        out = io.BytesIO()
+        book.save(out)
+        book.close()
+        changed = io.BytesIO()
+        with ZipFile(out) as src, ZipFile(changed, "w") as dst:
+            for member in src.infolist():
+                data = src.read(member)
+                if member.filename == "xl/worksheets/sheet1.xml":
+                    marker = b"<f>B1+3</f><v></v>"
+                    assert data.count(marker) == 1
+                    data = data.replace(marker, b"<f>B1+3</f><v>5</v>")
+                dst.writestr(member.filename, data)
+        return changed.getvalue()
+
+    @staticmethod
+    def xls():
+        # Minimal synthetic raw BIFF8 stream, no xlwt or external fixtures.
+        # Cached numeric formula, date format 14 / 1904 date mode, bool/error,
+        # Unicode label and interior blank row; two explicitly ordered sheets.
+        import struct
+        def rec(kind, data=b""):
+            return struct.pack("<HH", kind, len(data)) + data
+        def bof(kind):
+            return rec(0x0809, struct.pack("<HHHHII", 0x0600, kind, 0x0DBB, 0x07CC, 0, 6))
+        def number(row, col, xf, value):
+            return rec(0x0203, struct.pack("<HHHd", row, col, xf, value))
+        def label(row, col, value):
+            return rec(0x0204, struct.pack("<HHHHB", row, col, 0, len(value), 1) + value.encode("utf-16le"))
+        def sheet(rows, cols, cells):
+            return bof(0x0010) + rec(0x0200, struct.pack("<IIHHH", 0, rows, 0, cols, 0)) + cells + rec(0x000A)
+        token = b"\x1e\x05\x00"
+        formula = rec(0x0006, struct.pack("<HHHdHIH", 0, 1, 0, 5.0, 0, 0, len(token)) + token)
+        first = sheet(3, 6, number(0, 0, 0, 0.0) + formula + number(0, 2, 1, 45000.0)
+                      + rec(0x0205, struct.pack("<HHHBB", 0, 3, 0, 1, 0))
+                      + rec(0x0205, struct.pack("<HHHBB", 0, 4, 0, 7, 1)) + label(0, 5, "Text") + label(2, 0, "Later"))
+        second = sheet(1, 1, number(0, 0, 0, 2.5))
+        def globals_(positions):
+            data = bof(0x0005) + rec(0x0042, struct.pack("<H", 1200)) + rec(0x0022, struct.pack("<H", 1))
+            for fmt in (0, 14):
+                data += rec(0x00E0, struct.pack("<HHHBBBBIIH", 0, fmt, 0, 0, 0, 0, 0, 0, 0, 0))
+            for name, position in zip(("Legacy", "Second"), positions):
+                data += rec(0x0085, struct.pack("<IBBBB", position, 0, 0, len(name), 0) + name.encode("ascii"))
+            return data + rec(0x000A)
+        length = len(globals_((0, 0)))
+        return globals_((length, length + len(first))) + first + second
+
+    @staticmethod
+    def inputs(root, data=()):
+        docs, chunks, manifest = (root / name for name in ("docs.jsonl", "chunks.jsonl", "manifest.json"))
+        rows = []
+        for name, raw in data:
+            path = root / name
+            path.write_bytes(raw)
+            rows.append({"id": path.stem, "source_path": "original/" + name, "file_type": path.suffix,
+                         "title": path.stem, "sha256": hashlib.sha256(raw).hexdigest()})
+        docs.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        chunks.write_text("", encoding="utf-8")
+        manifest.write_text(json.dumps({"stats": {"pdfs": 0, "md": 0, "chunks": 0, "pdf_pages": 0}}), encoding="utf-8")
+        return docs, chunks, root, manifest
+
+    def test_legacy_pdf_export_keeps_blank_pages_ids_and_digest(self):
+        from unittest.mock import patch
+        from research import brain_parser_worker as worker
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = self.inputs(root)
+            raw = self.pdf("A long first page statement retained with exact provenance.", None,
+                           "short", "A fourth page statement retained with exact provenance.")
+            path = root / "four.pdf"
+            path.write_bytes(raw)
+            blank = root / "blank.pdf"
+            blank.write_bytes(self.pdf(None))
+            digest = hashlib.sha256(raw).hexdigest()
+            with patch("pypdf.PdfReader", side_effect=AssertionError("parent parser forbidden")) as parent, \
+                    patch.object(worker, "parse_legacy", wraps=worker.parse_legacy) as child:
+                result = build_export_index(*args, supplemental_pdfs=[path, blank])
+                parent.assert_not_called()
+                self.assertEqual(child.call_count, 2)
+            self.assertEqual(result["coverage"]["supplemental_pages"], 5)
+            self.assertEqual(result["supplemental_pdfs"][0], {"path": "user_uploads/four.pdf", "sha256": digest, "bytes": len(raw), "pages": 4})
+            self.assertEqual([p["page"] for p in result["passages"]], [1, 4])
+            self.assertEqual([p["chunk_id"] for p in result["passages"]], [f"supp-{digest[:16]}-p1-c0", f"supp-{digest[:16]}-p4-c0"])
+            self.assertEqual(path.read_bytes(), raw)
+
+    def test_legacy_xlsx_export_keeps_cached_values_and_chunk_identity(self):
+        from unittest.mock import patch
+        from research import brain_parser_worker as worker
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            raw = self.xlsx()
+            args = self.inputs(root, [("book.xlsx", raw)])
+            with patch("openpyxl.load_workbook", side_effect=AssertionError("parent parser forbidden")) as parent, \
+                    patch.object(worker, "parse_legacy", wraps=worker.parse_legacy) as child:
+                result = build_export_index(*args, data_root=root)
+                parent.assert_not_called()
+                child.assert_called_once_with(raw, ".xlsx")
+            self.assertEqual(result["coverage"]["indexed_data_files"], 1)
+            self.assertEqual(result["coverage"]["status"], "complete")
+            passages = result["passages"]
+            self.assertEqual([p["chunk_id"] for p in passages], ["data-book-0-0", "data-book-0-1", "data-book-2-0"])
+            self.assertEqual([(p["sheet"], p["row_start"], p["row_end"]) for p in passages],
+                             [("Original", 1, 3), ("Original", 3, 3), ("Second", 1, 1)])
+            self.assertIn('Row 1: 1="cached" | 2=2 | 3=5 | 5="2025-01-02 00:00:00" | 6=true | 7=0 | 8="#DIV/0!"', passages[0]["text"])
+            self.assertIn('Row 1: 1="data" | 2=false', passages[-1]["text"])
+            self.assertTrue(all(p["version_sha256"] == hashlib.sha256(raw).hexdigest() for p in passages))
+            self.assertEqual((root / "book.xlsx").read_bytes(), raw)
+
+    def test_legacy_xls_export_matches_actual_xlrd_cached_row_values(self):
+        import xlrd
+        from unittest.mock import patch
+        from research import brain_parser_worker as worker
+        raw = self.xls()
+        book = xlrd.open_workbook(file_contents=raw, on_demand=True)
+        try:
+            self.assertEqual(book.datemode, 1)
+            self.assertEqual(book.sheet_names(), ["Legacy", "Second"])
+            sheet = book.sheet_by_index(0)
+            self.assertEqual(sheet.cell_value(0, 1), 5.0)
+            self.assertEqual(sheet.cell_value(0, 2), 45000.0)
+            self.assertEqual(sheet.cell_type(0, 2), xlrd.XL_CELL_DATE)
+            self.assertEqual(sheet.cell_type(0, 3), xlrd.XL_CELL_BOOLEAN)
+            self.assertEqual(sheet.cell_type(0, 4), xlrd.XL_CELL_ERROR)
+            expected = []
+            for number, sheet in enumerate(book.sheets()):
+                lines = []
+                for row_number in range(sheet.nrows):
+                    cells = [f"{col + 1}={json.dumps(value, ensure_ascii=False, default=str)}"
+                             for col, value in enumerate(sheet.row_values(row_number)) if value is not None and value != ""]
+                    if cells:
+                        lines.append((row_number + 1, f"Row {row_number + 1}: " + " | ".join(cells)))
+                if lines:
+                    expected.append((f"data-old-{number}-0", sheet.name, lines[0][0], lines[-1][0],
+                                     f"Sheet {sheet.name} · rows {lines[0][0]}–{lines[-1][0]}\n" + "\n".join(text for _, text in lines)))
+        finally:
+            book.release_resources()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = self.inputs(root, [("old.xls", raw)])
+            with patch("xlrd.open_workbook", side_effect=AssertionError("parent parser forbidden")) as parent, \
+                    patch.object(worker, "parse_legacy", wraps=worker.parse_legacy) as child:
+                result = build_export_index(*args, data_root=root)
+                parent.assert_not_called()
+                child.assert_called_once_with(raw, ".xls")
+            actual = [(p["chunk_id"], p["sheet"], p["row_start"], p["row_end"], p["text"]) for p in result["passages"]]
+            self.assertEqual(actual, expected)
+            self.assertEqual(result["coverage"]["indexed_data_files"], 1)
+            self.assertEqual((root / "old.xls").read_bytes(), raw)
+
+    def test_legacy_binary_failure_does_not_replace_private_output(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from research.brain import main
+        from research.brain_ingestion import private_atomic_index
+        from research import brain_parser_worker as worker
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            valid = self.xlsx()
+            args = self.inputs(root, [("good.xlsx", valid), ("bad.xlsx", b"malformed workbook")])
+            out = root / "index.json"
+            private_atomic_index(out, {"documents": [], "passages": [], "coverage": {"status": "prior"}})
+            before = out.read_bytes()
+            argv = ["brain", "--documents", str(args[0]), "--chunks", str(args[1]), "--extracts-root", str(args[2]),
+                    "--manifest", str(args[3]), "--data-root", str(root), "--out", str(out)]
+            with patch("sys.argv", argv), patch("openpyxl.load_workbook", side_effect=AssertionError("parent parser forbidden")) as parent, \
+                    patch.object(worker, "parse_legacy", wraps=worker.parse_legacy) as child, contextlib.redirect_stdout(io.StringIO()) as log:
+                with self.assertRaises(worker.ParserError):
+                    main()
+                parent.assert_not_called()
+                self.assertEqual(child.call_count, 2)
+            self.assertEqual(log.getvalue(), "")
+            self.assertEqual(out.read_bytes(), before)
+            self.assertEqual(list(root.glob(".brain-*.tmp")), [])
+            self.assertEqual((root / "good.xlsx").read_bytes(), valid)
+            self.assertEqual((root / "bad.xlsx").read_bytes(), b"malformed workbook")

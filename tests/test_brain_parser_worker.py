@@ -201,3 +201,107 @@ class ParserIntegrationTests(unittest.TestCase):
             self.assertEqual({file.name: file.read_bytes() for file in output.iterdir()}, prior)
             for source in (good, sheet, csv_row, bad):
                 self.assertEqual(hashlib.sha256((originals / source["path"]).read_bytes()).hexdigest(), source["original_sha256"])
+
+
+class LegacyParserBoundaryTests(unittest.TestCase):
+    def test_legacy_pdf_inventory_and_limits(self):
+        raw = ParserIntegrationTests.pdf("Text from page one.", None, "## Page 99 is content.")
+        result = worker.parse_legacy(raw, ".pdf")
+        self.assertEqual(result, {"format": ".pdf", "pages": ["Text from page one.", "", "## Page 99 is content."]})
+        self.assertEqual(worker.parse_legacy(ParserIntegrationTests.pdf(None), ".pdf")["pages"], [""])
+        for invalid in (b"not a PDF", ParserIntegrationTests.pdf("Encrypted", encrypted=True),
+                        ParserIntegrationTests.pdf(*([None] * 301))):
+            with self.assertRaisesRegex(worker.ParserError, "^parser_rejected_or_resource_limit$"):
+                worker.parse_legacy(invalid, ".pdf")
+
+    def test_legacy_xlsx_alias_crc_and_dimension_denial(self):
+        from zipfile import ZIP_STORED
+        from openpyxl import Workbook
+        original = ParserIntegrationTests.workbook()
+        for name in ("xl/workbook.xml", "XL/WORKBOOK.XML", "xl", "../unsafe.xml"):
+            changed = io.BytesIO(original)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                with ZipFile(changed, "a") as archive:
+                    archive.writestr(name, b"synthetic")
+            with self.subTest(name=name), self.assertRaises(worker.ParserError):
+                worker.parse_legacy(changed.getvalue(), ".xlsx")
+        stored = io.BytesIO()
+        with ZipFile(io.BytesIO(original)) as src, ZipFile(stored, "w", compression=ZIP_STORED) as dst:
+            for name in src.namelist():
+                dst.writestr(name, src.read(name))
+        raw = stored.getvalue()
+        marker = b"<t>Capital</t>"
+        self.assertIn(marker, raw)
+        damaged = raw.replace(marker, b"<t>Changed</t>", 1)
+        with self.assertRaises(worker.ParserError):
+            worker.parse_legacy(damaged, ".xlsx")
+        book = Workbook()
+        book.active.cell(1, 201, "beyond columns")
+        wide = io.BytesIO()
+        book.save(wide)
+        book.close()
+        for invalid in (wide.getvalue(), b"not XLSX"):
+            with self.assertRaises(worker.ParserError):
+                worker.parse_legacy(invalid, ".xlsx")
+
+    def test_legacy_parent_strict_typed_output(self):
+        def parse(value, suffix=".xlsx"):
+            return worker._validated_legacy_output(json.dumps(value).encode(), suffix)
+        valid = {"format": ".xlsx", "sheets": [{"name": "S", "rows": [
+            {"width": 3, "cells": [[1, "0"], [3, "true"]]}, {"width": 0, "cells": []}]}]}
+        self.assertEqual(parse(valid), valid)
+        for row in ({"width": True, "cells": []}, {"width": 201, "cells": []},
+                    {"width": 2, "cells": [[2, "0"], [1, "true"]]}, {"width": 1, "cells": [[2, "1"]]},
+                    {"width": 1, "cells": [[1, "1e309"]]}, {"width": 1, "cells": [[1, "null"]]},
+                    {"width": 1, "cells": [[True, "1"]]}, {"width": 1, "cells": [[1, "{}"]]},
+                    {"width": 1, "cells": [[1, "1\n"]]}, {"width": 1, "cells": [[1, '""']]},
+                    {"width": 1, "cells": [], "row": 99}):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                parse({"format": ".xlsx", "sheets": [{"name": "S", "rows": [row]}]})
+        with self.assertRaises(ValueError):
+            parse({"format": ".xlsx", "sheets": [{"name": "S", "rows": []}, {"name": "s", "rows": []}]})
+        for value in ({"format": ".pdf", "pages": []}, {"format": ".pdf", "pages": ["a\nb"]},
+                      {"format": ".pdf", "pages": [{"page": 99, "text": "fake"}]},
+                      {"format": ".pdf", "pages": ["a"], "source_sha256": "forged"}):
+            with self.assertRaises(ValueError):
+                parse(value, ".pdf")
+        with self.assertRaises(ValueError):
+            worker._validated_legacy_output(b'{"format":".pdf","pages":["a"],"pages":["b"]}', ".pdf")
+        with patch.object(worker, "MAX_LEGACY_CELLS", 2), self.assertRaises(worker.ParserError):
+            parse(valid)
+        with patch.object(worker, "MAX_OUTPUT", 5), self.assertRaises(worker.ParserError):
+            parse(valid)
+        with patch.object(worker, "MAX_LEGACY_ROWS", 1), self.assertRaises(worker.ParserError):
+            parse(valid)
+        with patch.object(worker, "MAX_TEXT", 3), self.assertRaises(worker.ParserError):
+            parse(valid)
+
+    def test_legacy_process_contract_deadline_and_no_fallback(self):
+        raw = ParserIntegrationTests.pdf("Synthetic source.")
+        with patch.dict(os.environ, {"SYNTHETIC_PRIVATE_TOKEN": "not-for-child"}):
+            with patch.object(worker.subprocess, "Popen", wraps=subprocess.Popen) as spawn:
+                self.assertEqual(worker.parse_legacy(raw, ".pdf")["pages"], ["Synthetic source."])
+                self.assertEqual(spawn.call_args.args[0][-2:], ["--legacy-worker", ".pdf"])
+                self.assertIn("-I", spawn.call_args.args[0])
+                self.assertNotIn("SYNTHETIC_PRIVATE_TOKEN", spawn.call_args.kwargs["env"])
+                self.assertTrue(spawn.call_args.kwargs["close_fds"])
+                self.assertTrue(spawn.call_args.kwargs["start_new_session"])
+        with patch.object(worker, "WALL_SECONDS", 0), self.assertRaisesRegex(worker.ParserError, "deadline"):
+            worker.parse_legacy(raw, ".pdf")
+        with patch.object(worker, "_supported", return_value=False), self.assertRaisesRegex(worker.ParserError, "use_reviewed_extracts"):
+            worker.parse_legacy(raw, ".pdf")
+        for data, suffix in ((b"", ".pdf"), (b"raw", ".txt"), (b"x" * 10_000_001, ".xls")):
+            with self.assertRaises(worker.ParserError):
+                worker.parse_legacy(data, suffix)
+        # Existing reviewed mode must still deny .xls (legacy mode is explicit).
+        with self.assertRaisesRegex(worker.ParserError, "parser_format_unsupported"):
+            worker.parse_original(b"synthetic", ".xls")
+
+    def test_legacy_missing_xlrd_is_explicit(self):
+        # Simulate the isolated child's documented unavailable-dependency exit,
+        # not a successful XLS parse. Real XLS parity is in the index suite.
+        with patch.object(worker.subprocess, "Popen") as spawn:
+            spawn.return_value.wait.return_value = 3
+            with self.assertRaisesRegex(worker.ParserError, "legacy_xls_unavailable_reviewed_conversion_required"):
+                worker.parse_legacy(b"synthetic", ".xls")
