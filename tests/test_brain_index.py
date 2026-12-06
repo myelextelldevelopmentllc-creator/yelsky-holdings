@@ -370,10 +370,35 @@ class LegacyExportContainmentTests(unittest.TestCase):
             for member in src.infolist():
                 data = src.read(member)
                 if member.filename == "xl/worksheets/sheet1.xml":
-                    marker = b"<f>B1+3</f><v></v>"
-                    assert data.count(marker) == 1
-                    data = data.replace(marker, b"<f>B1+3</f><v>5</v>")
+                    from xml.etree import ElementTree as ET
+
+                    ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+                    root = ET.fromstring(data)
+                    def formula_cache(address, formula):
+                        cells = root.findall(f".//s:c[@r='{address}']", ns)
+                        assert len(cells) == 1
+                        formulas = cells[0].findall("s:f", ns)
+                        values = cells[0].findall("s:v", ns)
+                        assert len(formulas) == len(values) == 1
+                        assert formulas[0].text == formula
+                        assert not list(values[0]) and values[0].text in (None, "")
+                        return values[0]
+
+                    cache = formula_cache("C1", "B1+3")
+                    untouched = formula_cache("D1", "1+2")
+                    before = ET.tostring(root)
+                    original = cache.text
+                    cache.text = "5"
+                    data = ET.tostring(root, encoding="utf-8")
+                    assert untouched.text in (None, "")
+                    cache.text = original
+                    assert ET.tostring(root) == before
                 dst.writestr(member.filename, data)
+        with ZipFile(out) as src, ZipFile(changed) as dst:
+            assert src.namelist() == dst.namelist()
+            for name in src.namelist():
+                if name != "xl/worksheets/sheet1.xml":
+                    assert src.read(name) == dst.read(name)
         return changed.getvalue()
 
     @staticmethod
