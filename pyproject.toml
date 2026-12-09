@@ -21,7 +21,7 @@ erl = "research.cli:main"
 include = ["research*"]
 
 [tool.setuptools.package-data]
-research = ["dashboard.html", "workbench.js", "valuation.js", "design.css", "interface.js", "scan.js", "desk.js", "funnel.js", "model_suite.js", "private_sync.js", "fmp_research.js", "market_views.js", "terminal_math.js", "terminal.js", "terminal_shell.js", "brain.js", "brain_decision.js", "market_questions.js", "investments.js"]
+research = ["dashboard.html", "workbench.js", "valuation.js", "design.css", "interface.js", "scan.js", "desk.js", "funnel.js", "model_suite.js", "private_sync.js", "fmp_research.js", "market_views.js", "terminal_math.js", "terminal.js", "terminal_shell.js", "brain.js", "brain_decision.js", "market_questions.js", "investments.js", "identity_review.js", "relationship_review.js", "global_economy.js", "openfigi-review.html", "openfigi-review.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

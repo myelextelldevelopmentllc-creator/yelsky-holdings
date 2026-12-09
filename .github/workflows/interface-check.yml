@@ -1,6 +1,7 @@
 name: Check research interface
 on:
   pull_request:
+    branches: [main]
     paths:
       - 'research/**'
       - 'tests/**'
@@ -76,7 +77,7 @@ jobs:
                       "repository mismatch")
               ref = env["GITHUB_REF"]
               if kind == "workflow_dispatch":
-                  require(ref == "refs/heads/intake/interface-ci-v2-replacement-20261208",
+                  require(ref == "refs/heads/intake/interface-ci-v2-shared-prerequisites-20261208",
                           "unexpected dispatch ref")
               elif kind == "push":
                   require(ref == "refs/heads/main" and event["ref"] == ref
@@ -96,6 +97,8 @@ jobs:
               require(env["GITHUB_RUN_ATTEMPT"] == "1" and env["GITHUB_RUN_ID"].isdigit(), "invalid run")
               require(env["GITHUB_WORKFLOW_REF"] == repository + "/.github/workflows/interface-check.yml@" + ref,
                       "workflow path mismatch")
+              require(grant["base"] == "e67cb82f6e6a9f5304a4357bc8ec0fb923a06639",
+                      "grant baseline mismatch")
               for key in ("tested_sha", "workflow_sha", "base", "tree"):
                   require(hex_pin(grant[key], 40), "invalid Git identity")
               for key in ("workflow_sha256", "authority_sha256", "quota_sha256", "trigger_sha256"):
@@ -306,7 +309,11 @@ jobs:
         run: exit 1
 
   full:
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'full')
+    if: >-
+      github.event_name == 'push' || (github.event_name == 'pull_request' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'full')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -327,9 +334,14 @@ jobs:
           from pathlib import Path, PurePosixPath
 
           REPOSITORY = "myelextelldevelopmentllc-creator/yelsky-holdings"
-          BASE = "7c003a519f9456896093466f5dfc9191b41206bb"
-          BASE_TREE = "a859688b65ed4a2feacef001fbbd41cf6aef7325"
-          BASE_PARTITION = "8cb624ae409f0b9f1b0f5ac85294c69e8a899a3f2d371f44443f16599e94449d"
+          BASE = "e67cb82f6e6a9f5304a4357bc8ec0fb923a06639"
+          BASE_TREE = "5c8237330b957115615e73d2f7947a9e8326c677"
+          BASE_PARTITION = "57ebb62ee9022e69ae19083209bd692c7ab6ccb37915713b696ecc3748eabf2d"
+          CHECKPOINT = "9615ecc4873635070394ca32746c8dac1176d5be"
+          BASE_ELIGIBLE = 456
+          CANDIDATE_ELIGIBLE = 460
+          METADATA_CALLS = 4  # Rate limit, tested commit, base tree and candidate tree.
+          API_CALLS = METADATA_CALLS + CANDIDATE_ELIGIBLE
           DENY = {
               "data/raw/sec/listings/nasdaq-63efe1fdb9decf98.txt": ("eff753b016c470fa0da1c09f1fec327a57af5e8b", 342390),
               "data/raw/sec/listings/other-526336f6ed1a8e0d.txt": ("0843efe4c8bcb0d3fbb2dcb8d96f4c7c047e4811", 536860),
@@ -337,7 +349,8 @@ jobs:
           DELTA = {
               ".github/workflows/interface-check.yml", "pyproject.toml", "tests/test_interface_ci_contract.py",
               "requirements/ci-linux-py312.txt", "scripts/run_strict_unittest.py",
-              "tests/test_strict_unittest_runner.py",
+              "tests/test_strict_unittest_runner.py", "tests/test_installed_wheel_assets.py",
+              "tests/test_gleif_pilot.py",
           }
 
           def require(ok, message):
@@ -379,9 +392,9 @@ jobs:
                              for path, (oid, size) in sorted(leaves.items())).encode("ascii")
 
           def reviewed_partition(baseline, candidate, grant):
-              require(len(baseline) == 453 and hashlib.sha256(inventory(baseline)).hexdigest() == BASE_PARTITION,
+              require(len(baseline) == BASE_ELIGIBLE and hashlib.sha256(inventory(baseline)).hexdigest() == BASE_PARTITION,
                       "base filtered partition mismatch")
-              require(len(candidate) == 456 and baseline.keys() <= candidate.keys(), "candidate membership mismatch")
+              require(len(candidate) == CANDIDATE_ELIGIBLE and baseline.keys() <= candidate.keys(), "candidate membership mismatch")
               changed = {name for name, entry in candidate.items() if baseline.get(name) != entry}
               require(changed == DELTA and set(grant["delta"]) == changed, "unreviewed tree changes")
               require(all(grant["delta"][name] == list(candidate[name]) for name in changed), "delta approval mismatch")
@@ -394,7 +407,7 @@ jobs:
 
           def api_client(token):
               opener = urllib.request.build_opener(NoRedirect())
-              remaining_calls = 460
+              remaining_calls = API_CALLS
 
               def get(route, cap):
                   nonlocal remaining_calls
@@ -451,13 +464,15 @@ jobs:
               signal.alarm(240)
               get = api_client(token)
               quota = get("rate_limit", 32_768)["resources"]["core"]["remaining"]
-              require(quota >= 461, "insufficient Git API request budget")
+              require(quota >= API_CALLS - 1, "insufficient Git API request budget")
               tested = get("git/commits/" + grant["tested_sha"], 128_000)
               require(tested["sha"] == grant["tested_sha"] and tested["tree"]["sha"] == grant["tree"],
                       "tested commit/tree mismatch")
               parents = [parent["sha"] for parent in tested["parents"]]
               if grant["event"] == "pull_request":
                   require(parents == [BASE, grant["head"]], "PR merge parents mismatch")
+              elif grant["event"] == "workflow_dispatch":
+                  require(parents == [CHECKPOINT], "successor checkpoint parent mismatch")
               else:
                   require(parents == [BASE], "tested commit parent mismatch")
               base_tree = get("git/trees/" + BASE_TREE + "?recursive=1", 256_000)
@@ -671,9 +686,18 @@ jobs:
           config = tomllib.loads((source / "pyproject.toml").read_text())
           modules = {path.relative_to(source).as_posix() for path in (source / "research").rglob("*.py")}
           assets = {"research/" + item for item in config["tool"]["setuptools"]["package-data"]["research"]}
-          require(len(modules) == 93 and len(assets) == 19, "project package inventory changed")
+          def inventory_digest(paths):
+              return hashlib.sha256("".join(path + "\n" for path in sorted(paths)).encode("ascii")).hexdigest()
+
+          require(len(modules) == 94 and inventory_digest(modules) ==
+                  "34d4c8f5745e5bdb6c090befdf37405c7f99a51223e775d5cbb37cbc9a6e1f24",
+                  "project module inventory changed")
+          require(len(assets) == 24 and inventory_digest(assets) ==
+                  "df183565c0de9bf056e7fbc9428fc74ffd7890e61dbfd3c9b356cbdd086481bf",
+                  "project asset inventory changed")
           expected = modules | assets | {dist + name for name in
               ("METADATA", "WHEEL", "RECORD", "entry_points.txt", "top_level.txt")}
+          require(len(expected) == 123, "project wheel record inventory changed")
           with zipfile.ZipFile(wheels[0]) as wheel:
               names = wheel.namelist()
               require(len(names) == len(expected) and set(names) == expected, "project wheel member mismatch")
@@ -713,6 +737,15 @@ jobs:
           if version("pypdf") != "7.3.0" or version("playwright") != "1.65.3":
               raise SystemExit("installed runtime version mismatch")
           PY
+      - name: Verify installed wheel assets outside the checkout
+        run: |
+          set -euo pipefail
+          python="$RUNNER_TEMP/ci-v2-venv/bin/python"
+          scratch="$(mktemp -d "$RUNNER_TEMP/ci-v2-installed.XXXXXX")"
+          cp "$RUNNER_TEMP/ci-v2-source/tests/test_installed_wheel_assets.py" "$scratch/"
+          cd "$scratch"
+          installed_root="$("$python" -I -B -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          "$python" -I -B test_installed_wheel_assets.py --installed-root "$installed_root"
       - name: Verify browser runtime and both synthetic launch routes
         run: |
           set -euo pipefail
@@ -774,6 +807,16 @@ jobs:
           export PATH="$PLAYWRIGHT_BROWSERS_PATH/chromium-1255/chrome-linux64:$PATH"
           export PYTHONPATH="$PWD"
           "$python" -B -m research.registry_validation
+          "$python" -I -B - <<'PY'
+          import hashlib
+          from pathlib import Path
+
+          paths = sorted(path.as_posix() for path in Path("tests").rglob("test_*.py"))
+          digest = hashlib.sha256("".join(path + "\n" for path in paths).encode("ascii")).hexdigest()
+          if len(paths) != 88 or digest != "5287314034fbde5ac9b2412785105a8c4693730df10df76152b2ed7693d1bc35":
+              raise SystemExit("strict test module inventory changed")
+          print(f"Strict test module inventory: {len(paths)} modules; SHA256 {digest}")
+          PY
           "$python" -B scripts/run_strict_unittest.py -s tests
           "$python" -B scripts/run_strict_unittest.py -s tests -p test_sec_market_caps.py
           "$python" -B scripts/run_strict_unittest.py -s tests -p test_price_refresh_recovery.py

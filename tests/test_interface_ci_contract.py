@@ -27,7 +27,7 @@ REQUIRED_PATHS = {
 }
 
 
-def event_paths(source, event):
+def event_block(source, event):
     match = re.search(
         r"^  " + re.escape(event) + r":\s*\n"
         r"((?:^ {4,}[^\n]*\n|^\n)*)",
@@ -35,23 +35,28 @@ def event_paths(source, event):
     )
     if not match:
         raise ValueError("missing or changed event layout: " + event)
-    block = match.group(1)
+    return match.group(1)
+
+
+def event_paths(block):
     paths = re.search(r"^    paths:\n((?:^      - [^\n]+\n)+)",
                       block, flags=re.MULTILINE)
     if not paths:
-        raise ValueError("missing event path list: " + event)
+        raise ValueError("missing event path list")
     return {line.strip()[2:].strip().strip("'\"")
             for line in paths.group(1).splitlines()}
 
 
 def assert_trigger_contract(source):
     for event in ("pull_request", "push"):
-        missing = REQUIRED_PATHS - event_paths(source, event)
+        block = event_block(source, event)
+        if re.findall(r"(?m)^    branches:[^\n]*$", block) != ["    branches: [main]"]:
+            raise ValueError(event + " must filter exactly main before job allocation")
+        paths = event_paths(block)
+        missing = REQUIRED_PATHS - paths
         if missing:
             raise ValueError(event + " missing required paths: " + ", ".join(sorted(missing)))
-    # A later negated pattern could undo the broad tests/** coverage.
-    for event in ("pull_request", "push"):
-        if any(path.startswith("!") for path in event_paths(source, event)):
+        if any(path.startswith("!") for path in paths):
             raise ValueError(event + " has unreviewed negative path filters")
 
 
@@ -59,8 +64,17 @@ class InterfaceCIContractTests(unittest.TestCase):
     def test_every_test_path_is_covered_on_pr_and_main_push(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         assert_trigger_contract(source)
-        self.assertRegex(source, r"(?m)^    branches: \[main\]$")
+        self.assertIn("github.event.pull_request.base.ref == 'main'", source)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", source)
         self.assertIn('scripts/run_strict_unittest.py -s tests', source)
+
+    def test_pr_filter_rejects_missing_or_expanded_main_boundary(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        marker = "  pull_request:\n    branches: [main]\n"
+        self.assertIn(marker, source)
+        for replacement in ("  pull_request:\n", "  pull_request:\n    branches: [main, release]\n"):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "pull_request"):
+                assert_trigger_contract(source.replace(marker, replacement, 1))
 
     def test_missing_glob_on_either_event_is_detected(self):
         source = WORKFLOW.read_text(encoding="utf-8")
@@ -125,17 +139,41 @@ class TrustedWorkflowTests(unittest.TestCase):
         self.assertLess(source.index("project wheel member mismatch"),
                         source.index('-m pip install --no-index --no-deps'))
 
+    def test_successor_inventory_and_bounded_api_requests(self):
+        code = inline_program("def partition")
+        self.assertEqual(code["BASE_ELIGIBLE"], 456)
+        self.assertEqual(code["CANDIDATE_ELIGIBLE"], 460)
+        self.assertEqual(code["API_CALLS"], code["CANDIDATE_ELIGIBLE"] + 4)
+        self.assertIn("tests/test_gleif_pilot.py", code["DELTA"])
+        self.assertIn("tests/test_installed_wheel_assets.py", code["DELTA"])
+        self.assertEqual(len(code["DELTA"]), 8)
+        with patch.object(code["urllib"].request, "build_opener") as factory:
+            get = code["api_client"]("fixture")
+            with self.assertRaisesRegex(SystemExit, "unexpected Git API request"):
+                get("git/refs/heads/main", 16)
+            factory.return_value.open.assert_not_called()
+
+    def test_installed_gate_runs_after_verified_wheel_and_before_browser(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        gate = source.index("Verify installed wheel assets outside the checkout")
+        self.assertLess(source.index("project wheel member mismatch"), gate)
+        self.assertLess(gate, source.index("Verify browser runtime and both synthetic launch routes"))
+        self.assertIn('-I -B test_installed_wheel_assets.py --installed-root "$installed_root"', source)
+        self.assertIn("project wheel record inventory changed", source)
+        self.assertIn("strict test module inventory changed", source)
+
     def test_prospective_grant_rejects_identity_attempt_expiry_and_ambient_token(self):
         parse = inline_program("def grant_for")["grant_for"]
         repo = "myelextelldevelopmentllc-creator/yelsky-holdings"
-        ref = "refs/heads/intake/interface-ci-v2-replacement-20261208"
+        ref = "refs/heads/intake/interface-ci-v2-shared-prerequisites-20261208"
         wf = repo + "/.github/workflows/interface-check.yml@" + ref
         env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": repo,
                "GITHUB_REF": ref, "GITHUB_SHA": "a" * 40, "GITHUB_WORKFLOW_SHA": "a" * 40,
                "GITHUB_WORKFLOW_REF": wf, "GITHUB_RUN_ID": "23", "GITHUB_RUN_ATTEMPT": "1"}
         grant = {"event": "workflow_dispatch", "mode": "observe", "ref": ref, "repository": repo,
                  "tested_sha": "a" * 40, "workflow_sha": "a" * 40, "workflow_ref": wf,
-                 "attempt": 1, "max_minutes": 5, "incremental_cost": 0, "base": "b" * 40,
+                 "attempt": 1, "max_minutes": 5, "incremental_cost": 0,
+                 "base": inline_program("def partition")["BASE"],
                  "tree": "c" * 40, "python": "3.12.14", "expires_at": "2026-12-09T00:10:00+00:00"}
         for key in ("workflow_sha256", "authority_sha256", "quota_sha256", "trigger_sha256"):
             grant[key] = "d" * 64
@@ -143,6 +181,8 @@ class TrustedWorkflowTests(unittest.TestCase):
         event = {"repository": {"full_name": repo}, "inputs": {"mode": "observe"}}
         now = datetime(2026, 12, 9, tzinfo=timezone.utc)
         self.assertEqual(parse(env, event, now), grant)
+        with self.assertRaisesRegex(SystemExit, "grant baseline mismatch"):
+            parse({**env, "CI_V2_GRANT": json.dumps({**grant, "base": "b" * 40})}, event, now)
         for key, value in (("GITHUB_RUN_ATTEMPT", "2"), ("GH_TOKEN", "fixture"),
                            ("GITHUB_WORKFLOW_SHA", "0" * 40), ("GITHUB_REF", "refs/heads/main")):
             with self.subTest(key=key), self.assertRaises(SystemExit):
