@@ -5,6 +5,8 @@ on:
       - 'research/**'
       - 'tests/**'
       - 'scripts/check_javascript.py'
+      - 'scripts/run_strict_unittest.py'
+      - 'requirements/ci-linux-py312.txt'
       - 'docs/blueprint/*.csv'
       - 'cloudflare/**'
       - 'docs/blueprint/legacy_parity_contract.json'
@@ -16,50 +18,769 @@ on:
       - 'research/**'
       - 'tests/**'
       - 'scripts/check_javascript.py'
+      - 'scripts/run_strict_unittest.py'
+      - 'requirements/ci-linux-py312.txt'
       - 'docs/blueprint/*.csv'
       - 'cloudflare/**'
       - 'docs/blueprint/legacy_parity_contract.json'
       - 'pyproject.toml'
       - '.github/workflows/interface-check.yml'
   workflow_dispatch:
-permissions:
-  contents: read
+    inputs:
+      mode:
+        type: choice
+        required: true
+        default: observe
+        options: [observe, browser-provenance, full]
+permissions: {}
+defaults:
+  run:
+    shell: bash
 jobs:
-  browser:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+  observe:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'observe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Install interface test dependencies
-        run: python3 -m pip install '.[modeling,ui]'
-      - name: Install test browser
-        run: python3 -m playwright install --with-deps chromium
-      - name: Validate blueprint registry consistency
-        run: python3 -m research.registry_validation
-      - name: Check legacy preservation contract and Python baseline
-        run: python3 -m unittest discover -s tests -v
-      - name: Check conservative market-cap estimates
-        run: |
-          python3 -m unittest discover -s tests -p test_sec_market_caps.py -v
-          python3 -m unittest discover -s tests -p test_price_refresh_recovery.py -v
-      - name: Check scan engine
-        run: |
-          python3 scripts/check_javascript.py
-      - name: Check desktop and mobile research flows
-        run: |
-          python3 tests/browser_dashboard.py --screenshots data/interface-preview
-          python3 tests/browser_openfigi_review.py
-          python3 tests/browser_market_views.py --screenshots data/interface-preview
-          python3 tests/browser_terminal.py --screenshots data/interface-preview
-      - name: Save interface previews
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: interface-previews-synthetic-data
-          path: data/interface-preview/
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: Hold draft pending exact activation
+        run: exit 1
+      - name: Verify prospective grant
+        env: &grant_env
+          CI_V2_GRANT: ${{ vars.CI_V2_GRANT }}
+        run: &verify_grant |
+          python3 -I -B - <<'PY'
+          import hashlib, json, os, platform, re, subprocess, sys
+          from datetime import datetime, timezone
+          from pathlib import Path
 
+          def require(ok, message):
+              if not ok:
+                  raise SystemExit(message)
+
+          def digest(value):
+              return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+          def hex_pin(value, length):
+              return isinstance(value, str) and re.fullmatch(f"[a-f0-9]{{{length}}}", value)
+
+          def grant_for(env, event, now):
+              grant = json.loads(env["CI_V2_GRANT"])
+              kind = env["GITHUB_EVENT_NAME"]
+              mode = event["inputs"]["mode"] if kind == "workflow_dispatch" else "full"
+              require(mode in {"observe", "browser-provenance", "full"}, "unknown CI mode")
+              require(kind in {"workflow_dispatch", "push", "pull_request"}, "untrusted event")
+              require(mode == "full" or kind == "workflow_dispatch", "manual mode required")
+              repository = "myelextelldevelopmentllc-creator/yelsky-holdings"
+              require(event["repository"]["full_name"] == env["GITHUB_REPOSITORY"] == repository,
+                      "repository mismatch")
+              ref = env["GITHUB_REF"]
+              if kind == "workflow_dispatch":
+                  require(ref == "refs/heads/intake/interface-ci-v2-replacement-20261208",
+                          "unexpected dispatch ref")
+              elif kind == "push":
+                  require(ref == "refs/heads/main" and event["ref"] == ref
+                          and event["after"] == env["GITHUB_SHA"]
+                          and event["before"] == grant["base"], "push mismatch")
+              else:
+                  pr = event["pull_request"]
+                  require(pr["head"]["repo"]["full_name"] == pr["base"]["repo"]["full_name"] == repository
+                          and pr["base"]["ref"] == "main" and pr["head"]["sha"] == grant["head"]
+                          and pr["base"]["sha"] == grant["base"]
+                          and ref == f"refs/pull/{event['number']}/merge", "PR mismatch")
+              expected = {"event": kind, "mode": mode, "ref": ref, "repository": repository,
+                          "tested_sha": env["GITHUB_SHA"], "workflow_sha": env["GITHUB_WORKFLOW_SHA"],
+                          "workflow_ref": env["GITHUB_WORKFLOW_REF"], "attempt": 1,
+                          "max_minutes": 5 if mode == "observe" else 15, "incremental_cost": 0}
+              require(all(grant[key] == value for key, value in expected.items()), "grant scope mismatch")
+              require(env["GITHUB_RUN_ATTEMPT"] == "1" and env["GITHUB_RUN_ID"].isdigit(), "invalid run")
+              require(env["GITHUB_WORKFLOW_REF"] == repository + "/.github/workflows/interface-check.yml@" + ref,
+                      "workflow path mismatch")
+              for key in ("tested_sha", "workflow_sha", "base", "tree"):
+                  require(hex_pin(grant[key], 40), "invalid Git identity")
+              for key in ("workflow_sha256", "authority_sha256", "quota_sha256", "trigger_sha256"):
+                  require(hex_pin(grant[key], 64), "invalid approval identity")
+              expiry = datetime.fromisoformat(grant["expires_at"])
+              require(expiry.tzinfo is not None and expiry > now,
+                      "grant expired or outside observation window")
+              require(not any(env.get(key) for key in ("GH_TOKEN", "GITHUB_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")),
+                      "ambient credential")
+              require(grant["python"] in {"3.12.14", "3.12.16"}, "Python patch outside approval")
+              if mode != "observe":
+                  for key in ("observation_sha256", "native_sha256", "python_sha256", "bootstrap_pip_sha256"):
+                      require(hex_pin(grant[key], 64), "runtime approval missing")
+                  require(str(grant["observation_run_id"]).isdigit()
+                          and str(grant["observation_run_id"]) != env["GITHUB_RUN_ID"], "observation run invalid")
+              if mode == "full":
+                  for key in ("manifest_sha256", "security_sha256", "qa_sha256", "pdf_sha256", "browser_review_sha256"):
+                      require(hex_pin(grant[key], 64), "full approval missing")
+              return grant
+
+          def runner_profile(env, grant):
+              require(platform.system() == "Linux" and platform.machine() == "x86_64"
+                      and platform.freedesktop_os_release().get("VERSION_ID") == "24.04"
+                      and env.get("ImageOS") == "ubuntu24" and env.get("ImageVersion"), "runner image mismatch")
+              packages = subprocess.check_output(["dpkg-query", "-W", "-f=${Package}\t${Version}\n"], timeout=15)
+              python = Path(env["RUNNER_TOOL_CACHE"]) / "Python" / grant["python"] / "x64/bin/python3"
+              python_hash = pip_hash = pip_version = None
+              if python.is_file():
+                  python_hash = hashlib.sha256(python.read_bytes()).hexdigest()
+                  version = subprocess.check_output([python, "-I", "-B", "-c",
+                      "import platform; print(platform.python_version())"], text=True, timeout=10).strip()
+                  require(version == grant["python"], "selected Python version mismatch")
+                  pip_info = subprocess.run([python, "-I", "-B", "-c",
+                      "import hashlib,pip; from pathlib import Path; print(pip.__version__); "
+                      "print(hashlib.sha256(Path(pip.__file__).read_bytes()).hexdigest())"],
+                      capture_output=True, text=True, timeout=10)
+                  if pip_info.returncode == 0:
+                      pip_version, pip_hash = pip_info.stdout.splitlines()
+              return {
+                  "image": env["ImageVersion"], "architecture": platform.machine(),
+                  "native_sha256": hashlib.sha256(packages).hexdigest(),
+                  "node": subprocess.check_output(["node", "--version"], text=True, timeout=10).strip(),
+                  "python": grant["python"], "python_sha256": python_hash,
+                  "bootstrap_pip": pip_version, "bootstrap_pip_sha256": pip_hash,
+              }
+
+          def main():
+              event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+              grant = grant_for(os.environ, event, datetime.now(timezone.utc))
+              profile = runner_profile(os.environ, grant)
+              observation = {"profile": profile, **{key: grant[key] for key in (
+                  "repository", "base", "tree", "workflow_sha256", "python")}}
+              observation_sha = digest(observation)
+              if grant["mode"] != "observe":
+                  require(grant["observation_sha256"] == observation_sha
+                          and all(profile[key] == grant[key] for key in (
+                              "native_sha256", "python_sha256", "bootstrap_pip_sha256")),
+                          "runner differs from approved observation")
+              print(json.dumps({"run": os.environ["GITHUB_RUN_ID"], "mode": grant["mode"],
+                                "observation": observation, "sha256": observation_sha}, sort_keys=True))
+
+          if __name__ == "__main__":
+              main()
+          PY
+      - name: Stop after observation
+        run: exit 1
+
+  browser-provenance:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'browser-provenance'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Hold draft pending exact activation
+        run: exit 1
+      - name: Verify prospective grant and observed runtime
+        env: *grant_env
+        run: *verify_grant
+      - name: Quarantine official browser archives and report provenance
+        env: *grant_env
+        run: &browser_acquisition |
+          python3 -I -B - <<'PY'
+          import hashlib, http.client, json, os, shutil, signal, stat, tempfile, time, urllib.error, urllib.request, zipfile
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          VERSION = "159.0.8154.6"
+          CFT = f"https://cdn.playwright.dev/builds/cft/{VERSION}/linux64/"
+          STORAGE = f"https://storage.googleapis.com/chrome-for-testing-public/{VERSION}/linux64/"
+          ROUTES = {
+              "chrome-linux64.zip": (CFT + "chrome-linux64.zip", STORAGE + "chrome-linux64.zip"),
+              "chrome-headless-shell-linux64.zip": (CFT + "chrome-headless-shell-linux64.zip",
+                                                     STORAGE + "chrome-headless-shell-linux64.zip"),
+              "ffmpeg-linux.zip": ("https://cdn.playwright.dev/builds/ffmpeg/1013/ffmpeg-linux.zip", None),
+          }
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          def require(ok, message):
+              if not ok:
+                  raise SystemExit(message)
+
+          def deadline(_signal, _frame):
+              raise SystemExit("browser archive acquisition exceeded its deadline")
+
+          def acquire(directory, pins=None):
+              require(pins is None or set(pins) == set(ROUTES), "browser archive pin set mismatch")
+              require(shutil.disk_usage(directory).free >= 600_000_000, "insufficient private quarantine space")
+              opener = urllib.request.build_opener(NoRedirect())
+              total = 0
+              end = time.monotonic() + 600
+              signal.signal(signal.SIGALRM, deadline)
+              for name, (initial, allowed_redirect) in ROUTES.items():
+                  signal.setitimer(signal.ITIMER_REAL, min(180, max(0.001, end - time.monotonic())))
+                  final = initial
+                  redirect_status = None
+                  try:
+                      response = opener.open(initial, timeout=30)
+                  except urllib.error.HTTPError as exc:
+                      location = exc.headers.get("Location")
+                      redirect_status = exc.code
+                      exc.close()
+                      require(redirect_status in {301, 302, 303, 307, 308} and allowed_redirect
+                              and location == allowed_redirect, "official route or redirect rejected")
+                      final = allowed_redirect
+                      response = opener.open(final, timeout=30)
+                  file = directory / name
+                  received = 0
+                  target = hashlib.sha256()
+                  with response:
+                      require(response.status == 200 and response.geturl() == final
+                              and not response.headers.get("Content-Range"), "unexpected archive response")
+                      require(response.headers.get("Content-Encoding", "identity") == "identity",
+                              "unexpected archive encoding")
+                      sizes = response.headers.get_all("Content-Length") or []
+                      require(len(sizes) <= 1, "ambiguous archive length")
+                      size = int(sizes[0]) if sizes else None
+                      cap = min(300_000_000, 600_000_000 - total)
+                      require(size is None or 0 < size <= cap, "archive length exceeds remaining cap")
+                      with file.open("xb") as stream:
+                          limit = size if size is not None else cap
+                          while received < limit:
+                              block = response.read(min(1024 * 1024, limit - received))
+                              if not block:
+                                  break
+                              received += len(block)
+                              target.update(block)
+                              stream.write(block)
+                          require(size is not None or received < cap, "unframed archive reached byte cap")
+                      metadata = {key: response.headers[key] for key in ("ETag", "x-goog-generation", "x-goog-hash")
+                                  if key in response.headers}
+                  require(received > 0 and (size is None or size == received), "archive length mismatch")
+                  total += received
+                  sha = target.hexdigest()
+                  with file.open("rb") as stream:
+                      require(hashlib.file_digest(stream, "sha256").hexdigest() == sha
+                              and file.stat().st_size == received, "archive readback mismatch")
+                  require(zipfile.is_zipfile(file), "non-ZIP archive")
+                  with zipfile.ZipFile(file) as archive:
+                      members = archive.infolist()
+                      require(0 < len(members) <= 5000
+                              and sum(member.file_size for member in members) <= 1_000_000_000,
+                              "ZIP entry or expansion cap")
+                      names = set()
+                      for member in members:
+                          path = member.filename.removesuffix("/")
+                          parts = path.split("/")
+                          mode = stat.S_IFMT(member.external_attr >> 16)
+                          require(path.casefold() not in names and member.orig_filename == member.filename
+                                  and all(part and part.isascii() and part.casefold() not in {".", "..", ".git"}
+                                          and not any(ord(c) < 32 or c in "\\:" for c in part) for part in parts)
+                                  and mode in ({0, stat.S_IFDIR} if member.is_dir() else {0, stat.S_IFREG}),
+                                  "unsafe browser ZIP metadata")
+                          names.add(path.casefold())
+                  if pins is not None:
+                      require(pins[name] == {"sha256": sha, "bytes": received}, "reviewed browser pin mismatch")
+                  print(json.dumps({"archive": name, "initial": initial, "final": final,
+                                    "redirect_status": redirect_status, "bytes": received, "sha256": sha,
+                                    "content_length": size, "headers": metadata,
+                                    "registry_commit": "be480cb5adbb37990e8c7042025ae2dedfdc330a",
+                                    "chromium_version": VERSION, "chromium_revision": "1255",
+                                    "ffmpeg_revision": "1013", "utc": datetime.now(timezone.utc).isoformat()},
+                                   sort_keys=True))
+              signal.setitimer(signal.ITIMER_REAL, 0)
+
+          def main():
+              os.umask(0o077)
+              grant = json.loads(os.environ["CI_V2_GRANT"])
+              try:
+                  if grant["mode"] == "browser-provenance":
+                      with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as directory:
+                          acquire(Path(directory))
+                  elif grant["mode"] == "full":
+                      directory = Path(os.environ["RUNNER_TEMP"]) / "ci-v2-browser"
+                      directory.mkdir(mode=0o700)
+                      acquire(directory, grant["browser_archives"])
+                  else:
+                      raise SystemExit("browser acquisition mode rejected")
+              except (OSError, ValueError, http.client.HTTPException, zipfile.BadZipFile):
+                  raise SystemExit("official browser acquisition or archive verification failed") from None
+
+          if __name__ == "__main__":
+              main()
+          PY
+      - name: Stop before extraction or execution
+        run: exit 1
+
+  full:
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'full')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Hold draft pending exact activation
+        run: exit 1
+      - name: Verify full grant and observed runtime
+        env: *grant_env
+        run: *verify_grant
+      - name: Stage only the reviewed filtered tree
+        env:
+          CI_V2_GRANT: ${{ vars.CI_V2_GRANT }}
+          STAGING_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I -B - <<'PY'
+          import base64, hashlib, json, os, re, signal, urllib.request
+          from pathlib import Path, PurePosixPath
+
+          REPOSITORY = "myelextelldevelopmentllc-creator/yelsky-holdings"
+          BASE = "7c003a519f9456896093466f5dfc9191b41206bb"
+          BASE_TREE = "a859688b65ed4a2feacef001fbbd41cf6aef7325"
+          BASE_PARTITION = "8cb624ae409f0b9f1b0f5ac85294c69e8a899a3f2d371f44443f16599e94449d"
+          DENY = {
+              "data/raw/sec/listings/nasdaq-63efe1fdb9decf98.txt": ("eff753b016c470fa0da1c09f1fec327a57af5e8b", 342390),
+              "data/raw/sec/listings/other-526336f6ed1a8e0d.txt": ("0843efe4c8bcb0d3fbb2dcb8d96f4c7c047e4811", 536860),
+          }
+          DELTA = {
+              ".github/workflows/interface-check.yml", "pyproject.toml", "tests/test_interface_ci_contract.py",
+              "requirements/ci-linux-py312.txt", "scripts/run_strict_unittest.py",
+              "tests/test_strict_unittest_runner.py",
+          }
+
+          def require(ok, message):
+              if not ok:
+                  raise SystemExit(message)
+
+          def safe_path(path):
+              parts = path.split("/")
+              return all(re.fullmatch(r"[A-Za-z0-9_. -]+", part) and part == part.strip()
+                         and part.casefold() not in {".", "..", ".git"} for part in parts)
+
+          def partition(response):
+              require(response.get("truncated") is False, "incomplete Git tree")
+              leaves, folders, seen = {}, set(), set()
+              banned = {oid for oid, _ in DENY.values()}
+              for entry in response["tree"]:
+                  path = entry["path"]
+                  require(safe_path(path) and path.casefold() not in seen, "unsafe or duplicate Git path")
+                  seen.add(path.casefold())
+                  if entry["type"] == "tree":
+                      require(entry["mode"] == "040000", "unexpected directory mode")
+                      folders.add(path)
+                      continue
+                  oid, size = entry["sha"], entry["size"]
+                  require(entry["type"] == "blob" and entry["mode"] == "100644"
+                          and re.fullmatch(r"[0-9a-f]{40}", oid)
+                          and type(size) is int and 0 <= size <= 1_000_000, "unexpected Git leaf")
+                  if path in DENY:
+                      require(DENY[path] == (oid, size), "restricted path changed")
+                  else:
+                      require(oid not in banned and not path.casefold().startswith("data/"), "restricted or unknown leaf")
+                  leaves[path] = (oid, size)
+              expected = {str(parent) for path in leaves for parent in PurePosixPath(path).parents if str(parent) != "."}
+              require(folders == expected and DENY.keys() <= leaves.keys(), "unexpected Git tree membership")
+              return {path: record for path, record in leaves.items() if path not in DENY}
+
+          def inventory(leaves):
+              return "".join(f"{path}\t100644\t{size}\t{oid}\n"
+                             for path, (oid, size) in sorted(leaves.items())).encode("ascii")
+
+          def reviewed_partition(baseline, candidate, grant):
+              require(len(baseline) == 453 and hashlib.sha256(inventory(baseline)).hexdigest() == BASE_PARTITION,
+                      "base filtered partition mismatch")
+              require(len(candidate) == 456 and baseline.keys() <= candidate.keys(), "candidate membership mismatch")
+              changed = {name for name, entry in candidate.items() if baseline.get(name) != entry}
+              require(changed == DELTA and set(grant["delta"]) == changed, "unreviewed tree changes")
+              require(all(grant["delta"][name] == list(candidate[name]) for name in changed), "delta approval mismatch")
+              require(hashlib.sha256(inventory(candidate)).hexdigest() == grant["manifest_sha256"],
+                      "candidate manifest mismatch")
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          def api_client(token):
+              opener = urllib.request.build_opener(NoRedirect())
+              remaining_calls = 460
+
+              def get(route, cap):
+                  nonlocal remaining_calls
+                  approved = route == "rate_limit" or re.fullmatch(
+                      r"git/(?:(?:commits|blobs)/[0-9a-f]{40}|trees/[0-9a-f]{40}\?recursive=1)", route)
+                  require(remaining_calls > 0 and approved, "unexpected Git API request")
+                  remaining_calls -= 1
+                  url = ("https://api.github.com/rate_limit" if route == "rate_limit"
+                         else f"https://api.github.com/repos/{REPOSITORY}/{route}")
+                  request = urllib.request.Request(url, headers={
+                      "Authorization": "Bearer " + token,
+                      "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+                  })
+                  with opener.open(request, timeout=8) as response:
+                      require(response.status == 200 and response.geturl() == url, "Git API response rejected")
+                      body = response.read(cap + 1)
+                      require(len(body) <= cap, "oversized Git API response")
+                      if route != "rate_limit":
+                          require(int(response.headers.get("X-RateLimit-Remaining", "-1")) >= 0,
+                                  "Git API quota unavailable")
+                  return json.loads(body)
+
+              return get
+
+          def git_blob(data):
+              return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+
+          def verify_staged(root, leaves):
+              expected_folders = {str(parent) for path in leaves for parent in PurePosixPath(path).parents
+                                  if str(parent) != "."}
+              paths, folders = set(), set()
+              for item in root.rglob("*"):
+                  name = item.relative_to(root).as_posix()
+                  require(safe_path(name) and not item.is_symlink(), "unsafe staged path")
+                  if item.is_dir():
+                      folders.add(name)
+                      continue
+                  require(item.is_file() and name in leaves and item.stat().st_mode & 0o777 == 0o644,
+                          "unexpected staged file")
+                  data = item.read_bytes()
+                  require((git_blob(data), len(data)) == leaves[name], "staged blob mismatch")
+                  paths.add(name)
+              require(paths == leaves.keys() and folders == expected_folders, "staged inventory mismatch")
+
+          def main():
+              grant = json.loads(os.environ["CI_V2_GRANT"])
+              require(grant["mode"] == "full" and grant["base"] == BASE, "unapproved baseline")
+              token = os.environ.pop("STAGING_TOKEN")
+              require(token and not os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN"), "invalid staging credential")
+              def deadline(_signal, _frame):
+                  raise SystemExit("staging time cap exceeded")
+
+              signal.signal(signal.SIGALRM, deadline)
+              signal.alarm(240)
+              get = api_client(token)
+              quota = get("rate_limit", 32_768)["resources"]["core"]["remaining"]
+              require(quota >= 461, "insufficient Git API request budget")
+              tested = get("git/commits/" + grant["tested_sha"], 128_000)
+              require(tested["sha"] == grant["tested_sha"] and tested["tree"]["sha"] == grant["tree"],
+                      "tested commit/tree mismatch")
+              parents = [parent["sha"] for parent in tested["parents"]]
+              if grant["event"] == "pull_request":
+                  require(parents == [BASE, grant["head"]], "PR merge parents mismatch")
+              else:
+                  require(parents == [BASE], "tested commit parent mismatch")
+              base_tree = get("git/trees/" + BASE_TREE + "?recursive=1", 256_000)
+              tree = get("git/trees/" + grant["tree"] + "?recursive=1", 256_000)
+              require(base_tree["sha"] == BASE_TREE and tree["sha"] == grant["tree"], "wrong tree response")
+              candidate = partition(tree)
+              reviewed_partition(partition(base_tree), candidate, grant)
+              require(sum(size for _, size in candidate.values()) <= 6_000_000, "staging byte budget exceeded")
+              root = Path(os.environ["RUNNER_TEMP"]) / "ci-v2-source"
+              root.mkdir(mode=0o700)
+              for path, (oid, size) in sorted(candidate.items()):
+                  blob = get("git/blobs/" + oid, 2 * size + 2048)
+                  require(blob["sha"] == oid and blob["size"] == size and blob["encoding"] == "base64",
+                          "Git blob response mismatch")
+                  data = base64.b64decode(blob["content"].replace("\n", ""), validate=True)
+                  require(len(data) == size and git_blob(data) == oid, "Git blob payload mismatch")
+                  file = root / path
+                  file.parent.mkdir(parents=True, exist_ok=True)
+                  temp = file.with_name(file.name + ".staging")
+                  with temp.open("xb") as stream:
+                      stream.write(data)
+                  temp.chmod(0o644)
+                  temp.rename(file)
+              verify_staged(root, candidate)
+              require(hashlib.sha256((root / ".github/workflows/interface-check.yml").read_bytes()).hexdigest()
+                      == grant["workflow_sha256"], "staged workflow digest mismatch")
+              signal.alarm(0)
+              print(json.dumps({"tested": tested["sha"], "tree": tree["sha"], "paths": len(candidate),
+                                "manifest_sha256": grant["manifest_sha256"]}, sort_keys=True))
+
+          if __name__ == "__main__":
+              main()
+          PY
+      - name: Acquire exact independently reviewed browser bytes
+        env: *grant_env
+        run: *browser_acquisition
+      - name: Verify approved archive members and install browser runtime
+        env: *grant_env
+        run: |
+          python3 -I -B - <<'PY'
+          import hashlib, json, os, re, shutil, stat, zipfile
+          from pathlib import Path, PurePosixPath
+
+          def require(ok, message):
+              if not ok:
+                  raise SystemExit(message)
+
+          grant = json.loads(os.environ["CI_V2_GRANT"])
+          temp = Path(os.environ["RUNNER_TEMP"])
+          cache = temp / "ci-v2-browser-cache"
+          cache.mkdir(mode=0o700)
+          layouts = {
+              "chrome-linux64.zip": ("chromium-1255", "chrome-linux64", "chrome-linux64/chrome"),
+              "chrome-headless-shell-linux64.zip": ("chromium_headless_shell-1255",
+                  "chrome-headless-shell-linux64", "chrome-headless-shell-linux64/chrome-headless-shell"),
+              "ffmpeg-linux.zip": ("ffmpeg-1013", None, "ffmpeg-linux"),
+          }
+          for name, (directory, prefix, executable) in layouts.items():
+              source = temp / "ci-v2-browser" / name
+              with source.open("rb") as stream:
+                  require({"bytes": source.stat().st_size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
+                          == grant["browser_archives"][name], "browser archive readback mismatch")
+              root = cache / directory
+              root.mkdir()
+              members = {}
+              seen = set()
+              with zipfile.ZipFile(source) as archive:
+                  entries = archive.infolist()
+                  require(0 < len(entries) <= 5000 and sum(i.file_size for i in entries) <= 1_000_000_000,
+                          "browser extraction cap")
+                  for info in entries:
+                      path = info.filename.removesuffix("/")
+                      parts = path.split("/")
+                      mode = info.external_attr >> 16
+                      require(all(re.fullmatch(r"[A-Za-z0-9_.+-]+", p)
+                                  and p.casefold() not in {".", "..", ".git"} for p in parts)
+                              and path.casefold() not in seen and info.orig_filename == info.filename
+                              and (prefix is None or parts[0] == prefix), "unsafe browser member")
+                      require(stat.S_IFMT(mode) in ({0, stat.S_IFDIR} if info.is_dir() else {0, stat.S_IFREG}),
+                              "special browser member")
+                      seen.add(path.casefold())
+                      members[path] = info
+                  require(executable in members and not members[executable].is_dir(), "browser executable missing")
+                  require(all(str(parent) not in members or members[str(parent)].is_dir()
+                              for path in members for parent in PurePosixPath(path).parents),
+                          "browser member directory collision")
+                  notices = {}
+                  for path, info in members.items():
+                      target = root / path
+                      if info.is_dir():
+                          target.mkdir(parents=True, exist_ok=True)
+                          continue
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with archive.open(info) as incoming, target.open("xb") as outgoing:
+                          shutil.copyfileobj(incoming, outgoing)
+                      target.chmod(0o700 if info.external_attr >> 16 & 0o111 or path == executable else 0o600)
+                      if re.search(r"licen[cs]e|notice|copying|credits", target.name, re.I):
+                          with target.open("rb") as stream:
+                              notices[path] = hashlib.file_digest(stream, "sha256").hexdigest()
+                  require(notices == grant["browser_notices"][name], "browser notice disposition mismatch")
+          PY
+      - name: Acquire and inspect exact official wheels
+        env: *grant_env
+        run: |
+          python3 -I -B - <<'PY'
+          import email, hashlib, json, os, re, signal, urllib.parse, urllib.request, zipfile
+          from pathlib import Path
+
+          def require(ok, message):
+              if not ok:
+                  raise SystemExit(message)
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          grant = json.loads(os.environ["CI_V2_GRANT"])
+          temp = Path(os.environ["RUNNER_TEMP"])
+          lock = (temp / "ci-v2-source/requirements/ci-linux-py312.txt").read_bytes()
+          require(hashlib.sha256(lock).hexdigest() == "369439b1adeb4c17e16b26c17328106c3443d968ee848f1e3c3985f8fca344d9",
+                  "dependency lock mismatch")
+          expected = {}
+          for row in lock.decode("ascii").replace("\\\n", "").splitlines():
+              if row and not row.startswith("#"):
+                  name, version, hashes = re.fullmatch(r"([a-z-]+)==([0-9.]+)(.*)", row).groups()
+                  expected[name] = version, re.findall(r"--hash=sha256:([a-f0-9]{64})", hashes)
+          require(set(grant["wheels"]) == set(expected) and len(expected) == 8, "wheel profile mismatch")
+          root = temp / "ci-v2-wheels"
+          root.mkdir(mode=0o700)
+          opener = urllib.request.build_opener(NoRedirect())
+          total = 0
+          def deadline(_signal, _frame):
+              raise SystemExit("wheel acquisition deadline")
+
+          signal.signal(signal.SIGALRM, deadline)
+          signal.alarm(120)
+          for name, (version, hashes) in expected.items():
+              pin = grant["wheels"][name]
+              url = urllib.parse.urlsplit(pin["url"])
+              filename = url.path.rsplit("/", 1)[-1]
+              stem = name.replace("-", "_") + "-" + version + "-"
+              require(url.scheme == "https" and url.netloc == "files.pythonhosted.org"
+                      and not url.query and not url.fragment
+                      and re.fullmatch(r"/packages/[a-f0-9/]+/[A-Za-z0-9_.-]+\.whl", url.path)
+                      and filename.startswith(stem) and pin["sha256"] in hashes, "unapproved wheel route")
+              size = pin["bytes"]
+              require(type(size) is int and 0 < size <= 70_000_000 - total, "wheel byte budget exceeded")
+              target = root / filename
+              with opener.open(pin["url"], timeout=20) as response, target.open("xb") as out:
+                  require(response.status == 200 and response.geturl() == pin["url"], "wheel route mismatch")
+                  received = 0
+                  require(response.headers.get_all("Content-Length") == [str(size)]
+                          and response.headers.get("Content-Encoding", "identity") == "identity"
+                          and not response.headers.get("Content-Range"), "wheel HTTP framing mismatch")
+                  while received < size:
+                      chunk = response.read(min(1024 * 1024, size - received))
+                      if not chunk:
+                          break
+                      received += len(chunk)
+                      out.write(chunk)
+              with target.open("rb") as stream:
+                  require(received == size and hashlib.file_digest(stream, "sha256").hexdigest() == pin["sha256"],
+                          "wheel digest mismatch")
+              total += size
+              with zipfile.ZipFile(target) as wheel:
+                  entries = wheel.namelist()
+                  metadata_names = [entry for entry in entries
+                                    if entry.count("/") == 1 and entry.endswith(".dist-info/METADATA")]
+                  require(len(entries) == len(set(entries)) and len(metadata_names) == 1, "wheel metadata paths")
+                  metadata = email.message_from_bytes(wheel.read(metadata_names[0]))
+                  require(metadata["Name"].lower().replace("_", "-") == name and metadata["Version"] == version
+                          and sorted(metadata.get_all("Requires-Dist", [])) == pin["requires_dist"],
+                          "wheel dependency closure mismatch")
+                  notices = {}
+                  for entry in wheel.infolist():
+                      if not entry.is_dir() and re.search(r"licen[cs]e|notice|copying", entry.filename, re.I):
+                          require(entry.file_size <= 4_000_000, "oversized wheel notice")
+                          notices[entry.filename] = hashlib.sha256(wheel.read(entry)).hexdigest()
+                  require(notices and notices == pin["notices"], "wheel notice disposition mismatch")
+              print(json.dumps({"wheel": filename, "sha256": pin["sha256"], "bytes": received,
+                                "notices": len(notices)}, sort_keys=True))
+          signal.alarm(0)
+          PY
+      - name: Build and verify the project wheel before installing it
+        env: *grant_env
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/ci-v2-source"
+          version="$(python3 -I -B -c 'import json,os; print(json.loads(os.environ["CI_V2_GRANT"])["python"])')"
+          python="$RUNNER_TOOL_CACHE/Python/$version/x64/bin/python3"
+          "$python" -I -B -m venv "$RUNNER_TEMP/ci-v2-venv"
+          python="$RUNNER_TEMP/ci-v2-venv/bin/python"
+          export PIP_CONFIG_FILE=/dev/null PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INDEX=1
+          "$python" -I -B -m pip install --no-index --find-links "$RUNNER_TEMP/ci-v2-wheels" \
+            --require-hashes --only-binary=:all: -r "$src/requirements/ci-linux-py312.txt"
+          "$python" -I -B -m pip wheel --no-index --no-build-isolation --no-deps \
+            --wheel-dir "$RUNNER_TEMP/ci-v2-project-wheel" "$src"
+          "$python" -I -B - "$src" "$RUNNER_TEMP/ci-v2-project-wheel" <<'PY'
+          import base64, csv, email, hashlib, io, sys, tomllib, zipfile
+          from pathlib import Path
+
+          def require(ok, message):
+              if not ok:
+                  raise SystemExit(message)
+
+          source, output = map(Path, sys.argv[1:])
+          wheels = list(output.iterdir())
+          require([p.name for p in wheels] == ["equity_research_lab-0.2.0-py3-none-any.whl"],
+                  "unexpected project wheel")
+          dist = "equity_research_lab-0.2.0.dist-info/"
+          config = tomllib.loads((source / "pyproject.toml").read_text())
+          modules = {path.relative_to(source).as_posix() for path in (source / "research").rglob("*.py")}
+          assets = {"research/" + item for item in config["tool"]["setuptools"]["package-data"]["research"]}
+          require(len(modules) == 93 and len(assets) == 19, "project package inventory changed")
+          expected = modules | assets | {dist + name for name in
+              ("METADATA", "WHEEL", "RECORD", "entry_points.txt", "top_level.txt")}
+          with zipfile.ZipFile(wheels[0]) as wheel:
+              names = wheel.namelist()
+              require(len(names) == len(expected) and set(names) == expected, "project wheel member mismatch")
+              rows = list(csv.reader(io.StringIO(wheel.read(dist + "RECORD").decode("utf-8"))))
+              require(len(rows) == len(expected) and {row[0] for row in rows} == expected, "RECORD member mismatch")
+              for name, digest, size in rows:
+                  if name == dist + "RECORD":
+                      require(not digest and not size, "RECORD self-entry mismatch")
+                      continue
+                  data = wheel.read(name)
+                  sha = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+                  require(digest == "sha256=" + sha and size == str(len(data)), "RECORD digest mismatch")
+                  if name in modules | assets:
+                      require(data == (source / name).read_bytes(), "package source bytes mismatch")
+              metadata = email.message_from_bytes(wheel.read(dist + "METADATA"))
+              from pip._vendor.packaging.requirements import Requirement
+              expected_requirements = {Requirement(f"{item}; extra == '{extra}'")
+                  for extra, items in config["project"]["optional-dependencies"].items() for item in items}
+              require({Requirement(item) for item in metadata.get_all("Requires-Dist", [])}
+                      == expected_requirements, "project package requirements mismatch")
+              require(Requirement("pypdf>=7.2,<8; extra == 'brain'") in expected_requirements,
+                      "project PDF requirement mismatch")
+          with wheels[0].open("rb") as stream:
+              print("Project wheel SHA256", hashlib.file_digest(stream, "sha256").hexdigest())
+          PY
+          "$python" -I -B -m pip install --no-index --no-deps "$RUNNER_TEMP"/ci-v2-project-wheel/*.whl
+          "$python" -I -B -m pip check
+          cd "$RUNNER_TEMP"
+          "$python" -I -B - <<'PY'
+          from importlib.metadata import version
+          from pathlib import Path
+          import sys
+          import research.brain, pypdf
+          for module in (research.brain, pypdf):
+              if not Path(module.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
+                  raise SystemExit("installed module origin mismatch")
+          if version("pypdf") != "7.3.0" or version("playwright") != "1.65.3":
+              raise SystemExit("installed runtime version mismatch")
+          PY
+      - name: Verify browser runtime and both synthetic launch routes
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ci-v2-browser-cache"
+          export PATH="$PLAYWRIGHT_BROWSERS_PATH/chromium-1255/chrome-linux64:$PATH"
+          bin="$PLAYWRIGHT_BROWSERS_PATH/chromium-1255/chrome-linux64"
+          ln -s "$bin/chrome" "$bin/chromium"
+          "$RUNNER_TEMP/ci-v2-venv/bin/python" -I -B - <<'PY'
+          import json, os, shutil, subprocess
+          from pathlib import Path
+          import playwright
+          from playwright.sync_api import sync_playwright
+
+          def require(ok, message):
+              if not ok:
+                  raise SystemExit(message)
+
+          root = Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"])
+          chrome = root / "chromium-1255/chrome-linux64/chrome"
+          shell = root / "chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell"
+          ffmpeg = root / "ffmpeg-1013/ffmpeg-linux"
+          driver = Path(playwright.__file__).parent / "driver"
+          browsers = {r["name"]: r for r in json.loads((driver / "package/browsers.json").read_bytes())["browsers"]}
+          for browser in ("chromium", "chromium-headless-shell"):
+              require(browsers[browser]["revision"] == "1255" and
+                      browsers[browser]["browserVersion"] == "159.0.8154.6", "Playwright browser manifest mismatch")
+          require(browsers["ffmpeg"]["revision"] == "1013", "Playwright FFmpeg revision mismatch")
+          require(subprocess.check_output([driver / "node", "--version"], text=True, timeout=10).strip()
+                  == "v26.14.0", "Playwright Node version mismatch")
+          for browser in (chrome, shell):
+              report = subprocess.run(["ldd", browser], capture_output=True, text=True, timeout=10)
+              require(report.returncode == 0 and "not found" not in report.stdout + report.stderr,
+                      "browser native dependencies missing")
+          for browser in (chrome, shell):
+              version = subprocess.check_output([browser, "--version"], text=True, timeout=10).strip()
+              require(version.split()[-1] == "159.0.8154.6", "native browser version mismatch")
+          subprocess.run([ffmpeg, "-version"], check=True, timeout=10)
+          resolved = shutil.which("chromium")
+          require(resolved and Path(resolved).resolve() == chrome.resolve(), "explicit Chromium path mismatch")
+          with sync_playwright() as playwright_runtime:
+              require(Path(playwright_runtime.chromium.executable_path).resolve() == chrome.resolve(),
+                      "Playwright Chromium path mismatch")
+              for options in ({}, {"executable_path": resolved}):
+                  browser = playwright_runtime.chromium.launch(timeout=15000, **options)
+                  try:
+                      page = browser.new_page()
+                      page.set_content("<title>CI-V2</title><p>synthetic</p>")
+                      require(page.title() == "CI-V2" and page.locator("p").text_content() == "synthetic",
+                              "synthetic browser assertion failed")
+                  finally:
+                      browser.close()
+          PY
+      - name: Run approved filtered comprehensive CI
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ci-v2-source"
+          python="$RUNNER_TEMP/ci-v2-venv/bin/python"
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ci-v2-browser-cache"
+          export PATH="$PLAYWRIGHT_BROWSERS_PATH/chromium-1255/chrome-linux64:$PATH"
+          export PYTHONPATH="$PWD"
+          "$python" -B -m research.registry_validation
+          "$python" -B scripts/run_strict_unittest.py -s tests
+          "$python" -B scripts/run_strict_unittest.py -s tests -p test_sec_market_caps.py
+          "$python" -B scripts/run_strict_unittest.py -s tests -p test_price_refresh_recovery.py
+          "$python" -B scripts/check_javascript.py
+          "$python" -B tests/browser_dashboard.py --screenshots "$RUNNER_TEMP/ci-v2-preview/dashboard"
+          "$python" -B tests/browser_openfigi_review.py
+          "$python" -B tests/browser_market_views.py --screenshots "$RUNNER_TEMP/ci-v2-preview/markets"
+          "$python" -B tests/browser_terminal.py --screenshots "$RUNNER_TEMP/ci-v2-preview/terminal"
+      - name: Stop before accepting draft execution as CI
+        run: exit 1
