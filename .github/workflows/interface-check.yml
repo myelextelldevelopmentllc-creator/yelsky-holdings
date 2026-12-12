@@ -1,31 +1,5 @@
 name: Check research interface
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'research/**'
-      - 'tests/**'
-      - 'scripts/check_javascript.py'
-      - 'scripts/run_strict_unittest.py'
-      - 'requirements/ci-linux-py312.txt'
-      - 'docs/blueprint/*.csv'
-      - 'cloudflare/**'
-      - 'docs/blueprint/legacy_parity_contract.json'
-      - 'pyproject.toml'
-      - '.github/workflows/interface-check.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'research/**'
-      - 'tests/**'
-      - 'scripts/check_javascript.py'
-      - 'scripts/run_strict_unittest.py'
-      - 'requirements/ci-linux-py312.txt'
-      - 'docs/blueprint/*.csv'
-      - 'cloudflare/**'
-      - 'docs/blueprint/legacy_parity_contract.json'
-      - 'pyproject.toml'
-      - '.github/workflows/interface-check.yml'
   workflow_dispatch:
     inputs:
       mode:
@@ -39,13 +13,11 @@ defaults:
     shell: bash
 jobs:
   observe:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'observe'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'myelextelldevelopmentllc-creator/yelsky-holdings' && github.ref == 'refs/heads/intake/interface-ci-v2-activation-20261209' && inputs.mode == 'observe'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Hold draft pending exact activation
-        run: exit 1
       - name: Verify prospective grant
         env: &grant_env
           CI_V2_GRANT: ${{ vars.CI_V2_GRANT }}
@@ -68,27 +40,15 @@ jobs:
           def grant_for(env, event, now):
               grant = json.loads(env["CI_V2_GRANT"])
               kind = env["GITHUB_EVENT_NAME"]
-              mode = event["inputs"]["mode"] if kind == "workflow_dispatch" else "full"
+              require(kind == "workflow_dispatch", "manual dispatch required")
+              mode = event["inputs"]["mode"]
               require(mode in {"observe", "browser-provenance", "full"}, "unknown CI mode")
-              require(kind in {"workflow_dispatch", "push", "pull_request"}, "untrusted event")
-              require(mode == "full" or kind == "workflow_dispatch", "manual mode required")
               repository = "myelextelldevelopmentllc-creator/yelsky-holdings"
               require(event["repository"]["full_name"] == env["GITHUB_REPOSITORY"] == repository,
                       "repository mismatch")
               ref = env["GITHUB_REF"]
-              if kind == "workflow_dispatch":
-                  require(ref == "refs/heads/intake/interface-ci-v2-shared-prerequisites-20261208",
-                          "unexpected dispatch ref")
-              elif kind == "push":
-                  require(ref == "refs/heads/main" and event["ref"] == ref
-                          and event["after"] == env["GITHUB_SHA"]
-                          and event["before"] == grant["base"], "push mismatch")
-              else:
-                  pr = event["pull_request"]
-                  require(pr["head"]["repo"]["full_name"] == pr["base"]["repo"]["full_name"] == repository
-                          and pr["base"]["ref"] == "main" and pr["head"]["sha"] == grant["head"]
-                          and pr["base"]["sha"] == grant["base"]
-                          and ref == f"refs/pull/{event['number']}/merge", "PR mismatch")
+              require(ref == "refs/heads/intake/interface-ci-v2-activation-20261209"
+                      and event["ref"] in {ref, ref.removeprefix("refs/heads/")}, "unexpected dispatch ref")
               expected = {"event": kind, "mode": mode, "ref": ref, "repository": repository,
                           "tested_sha": env["GITHUB_SHA"], "workflow_sha": env["GITHUB_WORKFLOW_SHA"],
                           "workflow_ref": env["GITHUB_WORKFLOW_REF"], "attempt": 1,
@@ -167,13 +127,11 @@ jobs:
         run: exit 1
 
   browser-provenance:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'browser-provenance'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'myelextelldevelopmentllc-creator/yelsky-holdings' && github.ref == 'refs/heads/intake/interface-ci-v2-activation-20261209' && inputs.mode == 'browser-provenance'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions: {}
     steps:
-      - name: Hold draft pending exact activation
-        run: exit 1
       - name: Verify prospective grant and observed runtime
         env: *grant_env
         run: *verify_grant
@@ -309,18 +267,12 @@ jobs:
         run: exit 1
 
   full:
-    if: >-
-      github.event_name == 'push' || (github.event_name == 'pull_request' &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'workflow_dispatch' && inputs.mode == 'full')
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'myelextelldevelopmentllc-creator/yelsky-holdings' && github.ref == 'refs/heads/intake/interface-ci-v2-activation-20261209' && inputs.mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
     steps:
-      - name: Hold draft pending exact activation
-        run: exit 1
       - name: Verify full grant and observed runtime
         env: *grant_env
         run: *verify_grant
@@ -340,7 +292,11 @@ jobs:
           CHECKPOINT = "9615ecc4873635070394ca32746c8dac1176d5be"
           BASE_ELIGIBLE = 456
           CANDIDATE_ELIGIBLE = 460
-          METADATA_CALLS = 4  # Rate limit, tested commit, base tree and candidate tree.
+          SUCCESSOR = "83fc5f879afff402a9606faaf4258273d10ea747"
+          SUCCESSOR_TREE = "2a99a7a9963367350e4b4ed0291e2da12cdad1ae"
+          CHECKPOINT_TREE = "e22652dcebaad7424eb314ffd9e9d5b3897b3480"
+          ACTIVATION_PATHS = {".github/workflows/interface-check.yml", "tests/test_interface_ci_contract.py"}
+          METADATA_CALLS = 7  # Quota, three commits, and base/successor/candidate trees.
           API_CALLS = METADATA_CALLS + CANDIDATE_ELIGIBLE
           DENY = {
               "data/raw/sec/listings/nasdaq-63efe1fdb9decf98.txt": ("eff753b016c470fa0da1c09f1fec327a57af5e8b", 342390),
@@ -400,6 +356,15 @@ jobs:
               require(all(grant["delta"][name] == list(candidate[name]) for name in changed), "delta approval mismatch")
               require(hashlib.sha256(inventory(candidate)).hexdigest() == grant["manifest_sha256"],
                       "candidate manifest mismatch")
+
+          def verify_ancestry(tested, successor, checkpoint):
+              require([p["sha"] for p in tested["parents"]] == [SUCCESSOR], "activation parent mismatch")
+              require(successor["sha"] == SUCCESSOR and successor["tree"]["sha"] == SUCCESSOR_TREE
+                      and [p["sha"] for p in successor["parents"]] == [CHECKPOINT],
+                      "inert successor ancestry mismatch")
+              require(checkpoint["sha"] == CHECKPOINT and checkpoint["tree"]["sha"] == CHECKPOINT_TREE
+                      and [p["sha"] for p in checkpoint["parents"]] == [BASE],
+                      "immutable checkpoint ancestry mismatch")
 
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -468,18 +433,21 @@ jobs:
               tested = get("git/commits/" + grant["tested_sha"], 128_000)
               require(tested["sha"] == grant["tested_sha"] and tested["tree"]["sha"] == grant["tree"],
                       "tested commit/tree mismatch")
-              parents = [parent["sha"] for parent in tested["parents"]]
-              if grant["event"] == "pull_request":
-                  require(parents == [BASE, grant["head"]], "PR merge parents mismatch")
-              elif grant["event"] == "workflow_dispatch":
-                  require(parents == [CHECKPOINT], "successor checkpoint parent mismatch")
-              else:
-                  require(parents == [BASE], "tested commit parent mismatch")
+              require(grant["event"] == "workflow_dispatch", "manual dispatch required")
+              successor = get("git/commits/" + SUCCESSOR, 128_000)
+              checkpoint = get("git/commits/" + CHECKPOINT, 128_000)
+              verify_ancestry(tested, successor, checkpoint)
               base_tree = get("git/trees/" + BASE_TREE + "?recursive=1", 256_000)
               tree = get("git/trees/" + grant["tree"] + "?recursive=1", 256_000)
-              require(base_tree["sha"] == BASE_TREE and tree["sha"] == grant["tree"], "wrong tree response")
+              prior = get("git/trees/" + SUCCESSOR_TREE + "?recursive=1", 256_000)
+              require(base_tree["sha"] == BASE_TREE and tree["sha"] == grant["tree"]
+                      and prior["sha"] == SUCCESSOR_TREE, "wrong tree response")
               candidate = partition(tree)
               reviewed_partition(partition(base_tree), candidate, grant)
+              prior_files = partition(prior)
+              require(prior_files.keys() == candidate.keys()
+                      and {p for p in candidate if candidate[p] != prior_files[p]} == ACTIVATION_PATHS,
+                      "activation path scope mismatch")
               require(sum(size for _, size in candidate.values()) <= 6_000_000, "staging byte budget exceeded")
               root = Path(os.environ["RUNNER_TEMP"]) / "ci-v2-source"
               root.mkdir(mode=0o700)
@@ -821,9 +789,157 @@ jobs:
           "$python" -B scripts/run_strict_unittest.py -s tests -p test_sec_market_caps.py
           "$python" -B scripts/run_strict_unittest.py -s tests -p test_price_refresh_recovery.py
           "$python" -B scripts/check_javascript.py
-          "$python" -B tests/browser_dashboard.py --screenshots "$RUNNER_TEMP/ci-v2-preview/dashboard"
-          "$python" -B tests/browser_openfigi_review.py
-          "$python" -B tests/browser_market_views.py --screenshots "$RUNNER_TEMP/ci-v2-preview/markets"
-          "$python" -B tests/browser_terminal.py --screenshots "$RUNNER_TEMP/ci-v2-preview/terminal"
-      - name: Stop before accepting draft execution as CI
-        run: exit 1
+          run_checkout_flow() {
+            local flow="$1" driver="$2" status=0
+            shift 2
+            local evidence="$RUNNER_TEMP/ci-v2-checkout-browser/$flow"
+            mkdir -p "$evidence"
+            if "$python" -B "$driver" "$@" >"$evidence/browser.log" 2>&1; then
+              status=0
+            else
+              status=$?
+            fi
+            printf 'checkout flow=%s exit=%s\n' "$flow" "$status"
+            (cd "$evidence" && sha256sum browser.log)
+            if [[ -d "$evidence/screenshots" ]]; then
+              (cd "$evidence" && find screenshots -type f -name '*.png' -print0 | sort -z | xargs -0 -r sha256sum)
+            fi
+            return "$status"
+          }
+          checkout="$RUNNER_TEMP/ci-v2-checkout-browser"
+          run_checkout_flow dashboard tests/browser_dashboard.py --screenshots "$checkout/dashboard/screenshots"
+          run_checkout_flow openfigi-review tests/browser_openfigi_review.py
+          run_checkout_flow market-views tests/browser_market_views.py --screenshots "$checkout/market-views/screenshots"
+          run_checkout_flow terminal tests/browser_terminal.py --screenshots "$checkout/terminal/screenshots"
+      - name: Run four external installed-wheel browser flows
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ci-v2-browser-cache"
+          export PATH="$PLAYWRIGHT_BROWSERS_PATH/chromium-1255/chrome-linux64:$PATH"
+          python="$RUNNER_TEMP/ci-v2-venv/bin/python"
+          "$python" -I -B - "$RUNNER_TEMP/ci-v2-source" "$RUNNER_TEMP/ci-v2-installed-browser" <<'PY'
+          import hashlib, json, os, shutil, subprocess, sys, sysconfig
+          from pathlib import Path
+
+          FLOWS = {'dashboard': ('tests/browser_dashboard.py', 'tests/test_research.py', 'tests/test_pipeline.py', 'config/screens.json'), 'openfigi-review': ('tests/browser_openfigi_review.py',), 'market-views': ('tests/browser_market_views.py', 'tests/test_research.py', 'tests/test_pipeline.py'), 'terminal': ('tests/browser_terminal.py', 'tests/test_research.py', 'tests/test_pipeline.py', 'tests/terminal_shell_checks.py', 'docs/blueprint/legacy_parity_contract.json')}
+          FIXTURE_SHA256 = {'tests/browser_dashboard.py': '7644de88688dcb0d18d780d5ad376fa304918c0b504ec508286ad559e2942eaa', 'tests/test_research.py': 'c7f9f8c051a91d9e659febccd15e027b15cccc03fbf345dd76f9eb37b1071cce', 'tests/test_pipeline.py': '46d77786b6e73d8942cb44dfdcbf72075c19b9180bfbfd86281cb4b3dcc1ba3b', 'config/screens.json': 'ea66fcad155806b1971023cc9ad16b4c01fd2f214426df149864d95951f1e87c', 'tests/browser_openfigi_review.py': '4a05fafe1631b003503deaa7f77045cc847bac07855774a3a687664b2670104c', 'tests/browser_market_views.py': '0635db8cbde74a7d75560880ced056ab60b4d2ebf1f87b5a4a55afccc51eb309', 'tests/browser_terminal.py': 'b8ca58cd4d4c62f29bd60efd990d971b2613317977e8fd190a1c899f6bde4a86', 'tests/terminal_shell_checks.py': '2672dce0a1d01491e291c2f7128cd90d8b75e04f9fcff1776e316a73711ce47a', 'docs/blueprint/legacy_parity_contract.json': '7177d69236699ae7ac99fc4783594a8976f6bc52a1ff427eb86a7c3d051edf48'}
+
+          WRAPPER = r"""
+          import importlib.machinery, json, os, runpy, sys, sysconfig
+          from pathlib import Path
+
+          fixture = Path.cwd().resolve()
+          checkout, script, *args = sys.argv[1:]
+          checkout = Path(checkout).resolve()
+          site = Path(sysconfig.get_path("purelib")).resolve() / "research"
+          if not site.is_dir() or site.is_symlink() or site.is_relative_to(checkout):
+              raise SystemExit("installed research package unavailable")
+          if not sys.flags.isolated or os.environ.get("PYTHONPATH") or fixture.is_relative_to(checkout):
+              raise SystemExit("external isolation required")
+
+          def checkout_path(value):
+              return isinstance(value, (str, bytes, os.PathLike)) and Path(os.fsdecode(value)).resolve().is_relative_to(checkout)
+
+          def protect_checkout(event, args):
+              if event in {"open", "os.chdir", "os.listdir", "os.scandir"} and args and checkout_path(args[0]):
+                  raise RuntimeError("checkout access rejected")
+              if event == "subprocess.Popen" and (checkout_path(args[0]) or checkout_path(args[2])):
+                  raise RuntimeError("checkout subprocess rejected")
+
+          class InstalledResearchFinder:
+              def find_spec(self, fullname, path=None, target=None):
+                  if fullname != "research" and not fullname.startswith("research."):
+                      return None
+                  spec = importlib.machinery.PathFinder.find_spec(fullname, path)
+                  if not spec or not spec.origin or not Path(spec.origin).resolve().is_relative_to(site):
+                      raise ImportError(f"non-installed research import rejected: {fullname}")
+                  return spec
+
+          def verify_origin():
+              if any(checkout_path(path) for path in sys.path):
+                  raise SystemExit("checkout is on sys.path")
+              for name, module in tuple(sys.modules.items()):
+                  if name == "research" or name.startswith("research."):
+                      origin = getattr(module, "__file__", None)
+                      if not origin or not Path(origin).resolve().is_relative_to(site):
+                          raise SystemExit(f"installed import origin mismatch: {name}")
+
+          sys.addaudithook(protect_checkout)
+          sys.meta_path.insert(0, InstalledResearchFinder())
+          import research
+          verify_origin()
+          if script == "tests/browser_openfigi_review.py":
+              (fixture / "research").symlink_to(site, target_is_directory=True)
+          driver = (fixture / script).resolve()
+          if not driver.is_relative_to(fixture):
+              raise SystemExit("external driver escaped fixture root")
+          sys.argv = [str(driver), *args]
+          try:
+              runpy.run_path(str(driver), run_name="__main__")
+          finally:
+              verify_origin()
+          print(json.dumps({"isolated": bool(sys.flags.isolated), "research_origin": str(site),
+                            "driver": script}, sort_keys=True))
+          """
+
+          def require(ok, message):
+              if not ok:
+                  raise SystemExit(message)
+
+          def execute_flows(source, scratch):
+              require(source.is_dir() and not scratch.is_relative_to(source), "fixture root is not external")
+              require(set(FLOWS) == {"dashboard", "openfigi-review", "market-views", "terminal"},
+                      "external browser flow inventory mismatch")
+              require({item for files in FLOWS.values() for item in files} == set(FIXTURE_SHA256),
+                      "fixture inventory mismatch")
+              site = Path(sysconfig.get_path("purelib")).resolve()
+              require((site / "research/__init__.py").is_file() and not site.is_relative_to(source),
+                      "isolated installed wheel missing")
+              env = os.environ.copy()
+              env.pop("PYTHONPATH", None)
+              env.pop("PYTHONHOME", None)
+              require(not any(env.get(k) for k in ("GH_TOKEN", "GITHUB_TOKEN", "STAGING_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")),
+                      "ambient browser credential")
+              scratch.mkdir(mode=0o700)
+              wrapper = scratch / "run_installed_browser.py"
+              wrapper.write_text(WRAPPER, encoding="utf-8")
+              for name, files in FLOWS.items():
+                  fixture = scratch / name / "fixture"
+                  evidence = fixture.parent / "evidence"
+                  evidence.mkdir(parents=True)
+                  fixture.mkdir()
+                  for path in files:
+                      incoming = source / path
+                      require(incoming.is_file() and not incoming.is_symlink(), "unsafe external fixture")
+                      data = incoming.read_bytes()
+                      require(hashlib.sha256(data).hexdigest() == FIXTURE_SHA256[path], f"fixture identity mismatch: {path}")
+                      outgoing = fixture / path
+                      outgoing.parent.mkdir(parents=True, exist_ok=True)
+                      outgoing.write_bytes(data)
+                  command = [sys.executable, "-I", "-B", str(wrapper), str(source), files[0]]
+                  screenshots = evidence / "screenshots"
+                  if name != "openfigi-review":
+                      command += ["--screenshots", str(screenshots)]
+                  log = evidence / "browser.log"
+                  try:
+                      with log.open("xb") as output:
+                          result = subprocess.run(command, cwd=fixture, env=env, stdout=output,
+                                                  stderr=subprocess.STDOUT, timeout=120)
+                      status = result.returncode
+                  except subprocess.TimeoutExpired:
+                      status = 124
+                  raw = log.read_bytes()
+                  shots = [{"name": x.relative_to(evidence).as_posix(), "sha256": hashlib.sha256(x.read_bytes()).hexdigest()}
+                           for x in sorted(screenshots.rglob("*.png"))]
+                  print(json.dumps({"flow": name, "mode": "installed-wheel", "exit": status,
+                                    "log_bytes": len(raw), "log_sha256": hashlib.sha256(raw).hexdigest(),
+                                    "screenshots": shots}, sort_keys=True), flush=True)
+                  if status:
+                      raise SystemExit(f"external installed-wheel browser flow failed: {name} ({status})")
+              print("All four external installed-wheel browser flows passed.", flush=True)
+
+          if __name__ == "__main__":
+              execute_flows(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+          PY
+      - name: Record successful full acceptance
+        run: printf '%s\n' 'All required exact-tree full acceptance steps completed.'

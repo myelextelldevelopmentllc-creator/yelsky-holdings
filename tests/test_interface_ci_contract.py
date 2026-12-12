@@ -5,6 +5,11 @@ or any network request. A layout change fails closed until this guard is reviewe
 """
 from datetime import datetime, timezone
 from pathlib import Path
+import hashlib
+import os
+import subprocess
+import sys
+import venv
 import io
 import json
 import tempfile
@@ -14,82 +19,33 @@ import unittest
 
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/interface-check.yml"
-REQUIRED_PATHS = {
-    "research/**",
-    "tests/**",
-    "cloudflare/**",
-    "docs/blueprint/*.csv",
-    "docs/blueprint/legacy_parity_contract.json",
-    "pyproject.toml",
-    ".github/workflows/interface-check.yml",
-    "requirements/ci-linux-py312.txt",
-    "scripts/run_strict_unittest.py",
-}
-
-
-def event_block(source, event):
-    match = re.search(
-        r"^  " + re.escape(event) + r":\s*\n"
-        r"((?:^ {4,}[^\n]*\n|^\n)*)",
-        source, flags=re.MULTILINE,
-    )
-    if not match:
-        raise ValueError("missing or changed event layout: " + event)
-    return match.group(1)
-
-
-def event_paths(block):
-    paths = re.search(r"^    paths:\n((?:^      - [^\n]+\n)+)",
-                      block, flags=re.MULTILINE)
-    if not paths:
-        raise ValueError("missing event path list")
-    return {line.strip()[2:].strip().strip("'\"")
-            for line in paths.group(1).splitlines()}
+ACTIVATION_REF = "refs/heads/intake/interface-ci-v2-activation-20261209"
+REPOSITORY = "myelextelldevelopmentllc-creator/yelsky-holdings"
 
 
 def assert_trigger_contract(source):
-    for event in ("pull_request", "push"):
-        block = event_block(source, event)
-        if re.findall(r"(?m)^    branches:[^\n]*$", block) != ["    branches: [main]"]:
-            raise ValueError(event + " must filter exactly main before job allocation")
-        paths = event_paths(block)
-        missing = REQUIRED_PATHS - paths
-        if missing:
-            raise ValueError(event + " missing required paths: " + ", ".join(sorted(missing)))
-        if any(path.startswith("!") for path in paths):
-            raise ValueError(event + " has unreviewed negative path filters")
+    event = re.search(r"(?ms)^on:\n(.*?)^(?:permissions|jobs):", source)
+    if not event or re.findall(r"(?m)^  (\w+):", event[1]) != ["workflow_dispatch"]:
+        raise ValueError("activation requires a manual-only trigger")
+    if "options: [observe, browser-provenance, full]" not in event[1]:
+        raise ValueError("activation modes changed")
+    for mode in ("observe", "browser-provenance", "full"):
+        guard = (f"    if: github.event_name == 'workflow_dispatch' && "
+                 f"github.repository == '{REPOSITORY}' && github.ref == '{ACTIVATION_REF}' "
+                 f"&& inputs.mode == '{mode}'")
+        if source.count(guard) != 1:
+            raise ValueError(f"exact activation job guard missing for {mode}")
 
 
 class InterfaceCIContractTests(unittest.TestCase):
-    def test_every_test_path_is_covered_on_pr_and_main_push(self):
+    def test_manual_exact_ref_and_mode_only(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         assert_trigger_contract(source)
-        self.assertIn("github.event.pull_request.base.ref == 'main'", source)
-        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", source)
-        self.assertIn('scripts/run_strict_unittest.py -s tests', source)
-
-    def test_pr_filter_rejects_missing_or_expanded_main_boundary(self):
-        source = WORKFLOW.read_text(encoding="utf-8")
-        marker = "  pull_request:\n    branches: [main]\n"
-        self.assertIn(marker, source)
-        for replacement in ("  pull_request:\n", "  pull_request:\n    branches: [main, release]\n"):
-            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "pull_request"):
-                assert_trigger_contract(source.replace(marker, replacement, 1))
-
-    def test_missing_glob_on_either_event_is_detected(self):
-        source = WORKFLOW.read_text(encoding="utf-8")
-        glob = "      - 'tests/**'\n"
-        self.assertEqual(source.count(glob), 2)
-        for index in (source.index(glob), source.rindex(glob)):
-            with self.subTest(index=index), self.assertRaises(ValueError):
-                assert_trigger_contract(source[:index] + source[index + len(glob):])
-
-    def test_negated_path_filter_is_detected(self):
-        source = WORKFLOW.read_text(encoding="utf-8")
-        changed = source.replace("      - 'tests/**'\n",
-                                 "      - 'tests/**'\n      - '!tests/test_quant_*'\n", 1)
-        with self.assertRaises(ValueError):
-            assert_trigger_contract(changed)
+        for event in ("push", "pull_request", "pull_request_target", "workflow_run"):
+            with self.subTest(event=event), self.assertRaisesRegex(ValueError, "manual-only"):
+                assert_trigger_contract(source.replace("on:\n", f"on:\n  {event}:\n", 1))
+        with self.assertRaisesRegex(ValueError, "exact activation job guard"):
+            assert_trigger_contract(source.replace(ACTIVATION_REF, "refs/heads/main", 1))
 
 
 def inline_program(marker):
@@ -115,11 +71,15 @@ class TrustedWorkflowTests(unittest.TestCase):
             self.assertIn("permissions: {}", section)
             self.assertIn(f"timeout-minutes: {timeout}", section)
             self.assertNotIn("github.token", section)
-            self.assertEqual(section.count("run: exit 1"), 2)
+            self.assertEqual(section.count("run: exit 1"), 1)
         self.assertIn("permissions:\n      contents: read", source[full:])
         self.assertEqual(source.count("${{ github.token }}"), 1)
         self.assertLess(source.index("Verify full grant"), source.index("STAGING_TOKEN:"))
-        self.assertEqual(source[full:].count("run: exit 1"), 2)
+        self.assertNotIn("run: exit 1", source[full:])
+        self.assertNotIn("continue-on-error:", source)
+        self.assertNotIn("if: always()", source)
+        for section in (source[observe:provenance], source[provenance:full], source[full:]):
+            self.assertRegex(section, r"steps:\n      - name: Verify prospective grant|steps:\n      - name: Verify full grant")
         for forbidden in ("actions/checkout", "actions/setup-python", "actions/upload-artifact",
                           "playwright install", "id-token:", "pull_request_target:", "secrets."):
             self.assertNotIn(forbidden, source)
@@ -143,7 +103,7 @@ class TrustedWorkflowTests(unittest.TestCase):
         code = inline_program("def partition")
         self.assertEqual(code["BASE_ELIGIBLE"], 456)
         self.assertEqual(code["CANDIDATE_ELIGIBLE"], 460)
-        self.assertEqual(code["API_CALLS"], code["CANDIDATE_ELIGIBLE"] + 4)
+        self.assertEqual(code["API_CALLS"], code["CANDIDATE_ELIGIBLE"] + 7)
         self.assertIn("tests/test_gleif_pilot.py", code["DELTA"])
         self.assertIn("tests/test_installed_wheel_assets.py", code["DELTA"])
         self.assertEqual(len(code["DELTA"]), 8)
@@ -152,6 +112,96 @@ class TrustedWorkflowTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "unexpected Git API request"):
                 get("git/refs/heads/main", 16)
             factory.return_value.open.assert_not_called()
+
+    def test_exact_activation_ancestry_and_path_scope(self):
+        code = inline_program("def partition")
+        tested = {"parents": [{"sha": code["SUCCESSOR"]}]}
+        successor = {"sha": code["SUCCESSOR"], "parents": [{"sha": code["CHECKPOINT"]}],
+                     "tree": {"sha": code["SUCCESSOR_TREE"]}}
+        checkpoint = {"sha": code["CHECKPOINT"], "parents": [{"sha": code["BASE"]}],
+                      "tree": {"sha": code["CHECKPOINT_TREE"]}}
+        code["verify_ancestry"](tested, successor, checkpoint)
+        for arguments in (
+            ({"parents": [{"sha": code["CHECKPOINT"]}]}, successor, checkpoint),
+            (tested, {**successor, "tree": {"sha": "a" * 40}}, checkpoint),
+            (tested, successor, {**checkpoint, "parents": [{"sha": "a" * 40}]}),
+        ):
+            with self.subTest(arguments=arguments), self.assertRaisesRegex(SystemExit, "mismatch"):
+                code["verify_ancestry"](*arguments)
+        self.assertEqual(code["ACTIVATION_PATHS"], {
+            ".github/workflows/interface-check.yml", "tests/test_interface_ci_contract.py",
+        })
+
+    def test_full_success_depends_on_all_checkout_and_external_flows(self):
+        source = WORKFLOW.read_text()
+        checkout = source.index("Run approved filtered comprehensive CI")
+        external = source.index("Run four external installed-wheel browser flows")
+        success = source.index("Record successful full acceptance")
+        self.assertLess(checkout, external)
+        self.assertLess(external, success)
+        code = inline_program("def execute_flows")
+        self.assertEqual(set(code["FLOWS"]), {"dashboard", "openfigi-review", "market-views", "terminal"})
+        for files in code["FLOWS"].values():
+            self.assertIn(files[0], source[checkout:external])
+        for path, digest in code["FIXTURE_SHA256"].items():
+            self.assertEqual(hashlib.sha256((WORKFLOW.parents[2] / path).read_bytes()).hexdigest(), digest)
+
+    def test_external_dispatch_rejects_missing_flow_and_propagates_exit(self):
+        code = inline_program("def execute_flows")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            checkout = WORKFLOW.parents[2]
+            site = root / "site"
+            (site / "research").mkdir(parents=True)
+            (site / "research/__init__.py").touch()
+            with patch.object(code["sysconfig"], "get_path", return_value=str(site)), \
+                 patch.object(code["subprocess"], "run", return_value=subprocess.CompletedProcess([], 9)) as invoke, \
+                 patch.dict(os.environ, {}, clear=True):
+                with patch.dict(code["FLOWS"], {"dashboard": code["FLOWS"]["dashboard"]}, clear=True):
+                    with self.assertRaisesRegex(SystemExit, "flow inventory mismatch"):
+                        code["execute_flows"](checkout, root / "missing")
+                invoke.assert_not_called()
+                with self.assertRaisesRegex(SystemExit, "failed: dashboard"):
+                    code["execute_flows"](checkout, root / "failed")
+                invoke.assert_called_once()
+                self.assertEqual(invoke.call_args.args[0][1:3], ["-I", "-B"])
+
+    def test_external_wrapper_pins_import_origin_and_denies_checkout_access(self):
+        code = inline_program("def execute_flows")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            checkout = root / "checkout"
+            checkout.mkdir()
+            sensitive = checkout / "forbidden.txt"
+            sensitive.write_text("sentinel")
+            fixture = root / "fixtures"
+            fixture.mkdir()
+            environment = root / "venv"
+            venv.EnvBuilder(with_pip=False).create(environment)
+            python = environment / "bin/python"
+            site = Path(subprocess.check_output(
+                [python, "-I", "-B", "-c", 'import sysconfig; print(sysconfig.get_path("purelib"))'],
+                text=True).strip())
+            (site / "research").mkdir()
+            (site / "research/__init__.py").write_text("VALUE = 42\n")
+            wrapper = root / "wrapper.py"
+            wrapper.write_text(code["WRAPPER"])
+            driver = fixture / "driver.py"
+            command = [python, "-I", "-B", wrapper, checkout, driver.name]
+            env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+            for script, expected in (
+                ("import research; assert research.VALUE == 42", None),
+                (f"open({str(sensitive)!r}).read()", "checkout access rejected"),
+                (f"import sys; sys.path.insert(0, {str(checkout)!r})", "checkout is on sys.path"),
+            ):
+                with self.subTest(expected=expected):
+                    driver.write_text(script)
+                    result = subprocess.run(command, cwd=fixture, env=env, text=True, capture_output=True, timeout=10)
+                    if expected is None:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(expected, result.stderr)
 
     def test_installed_gate_runs_after_verified_wheel_and_before_browser(self):
         source = WORKFLOW.read_text(encoding="utf-8")
@@ -165,7 +215,7 @@ class TrustedWorkflowTests(unittest.TestCase):
     def test_prospective_grant_rejects_identity_attempt_expiry_and_ambient_token(self):
         parse = inline_program("def grant_for")["grant_for"]
         repo = "myelextelldevelopmentllc-creator/yelsky-holdings"
-        ref = "refs/heads/intake/interface-ci-v2-shared-prerequisites-20261208"
+        ref = ACTIVATION_REF
         wf = repo + "/.github/workflows/interface-check.yml@" + ref
         env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": repo,
                "GITHUB_REF": ref, "GITHUB_SHA": "a" * 40, "GITHUB_WORKFLOW_SHA": "a" * 40,
@@ -178,9 +228,20 @@ class TrustedWorkflowTests(unittest.TestCase):
         for key in ("workflow_sha256", "authority_sha256", "quota_sha256", "trigger_sha256"):
             grant[key] = "d" * 64
         env["CI_V2_GRANT"] = json.dumps(grant)
-        event = {"repository": {"full_name": repo}, "inputs": {"mode": "observe"}}
+        event = {"repository": {"full_name": repo}, "inputs": {"mode": "observe"},
+                 "ref": ref.removeprefix("refs/heads/")}
         now = datetime(2026, 12, 9, tzinfo=timezone.utc)
         self.assertEqual(parse(env, event, now), grant)
+        for kind in ("push", "pull_request", "pull_request_target"):
+            with self.subTest(kind=kind), self.assertRaisesRegex(SystemExit, "manual dispatch required"):
+                parse({**env, "GITHUB_EVENT_NAME": kind}, event, now)
+        with self.assertRaisesRegex(SystemExit, "unexpected dispatch ref"):
+            parse(env, {**event, "ref": "main"}, now)
+        for untrusted_mode in ("delete", "push"):
+            with self.subTest(mode=untrusted_mode), self.assertRaisesRegex(SystemExit, "unknown CI mode"):
+                parse(env, {**event, "inputs": {"mode": untrusted_mode}}, now)
+        with self.assertRaisesRegex(SystemExit, "invalid approval identity"):
+            parse({**env, "CI_V2_GRANT": json.dumps({**grant, "quota_sha256": ""})}, event, now)
         with self.assertRaisesRegex(SystemExit, "grant baseline mismatch"):
             parse({**env, "CI_V2_GRANT": json.dumps({**grant, "base": "b" * 40})}, event, now)
         for key, value in (("GITHUB_RUN_ATTEMPT", "2"), ("GH_TOKEN", "fixture"),
