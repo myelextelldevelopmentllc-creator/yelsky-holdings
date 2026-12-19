@@ -290,7 +290,131 @@ function mountCreditReview() {
     tn("p","Debt gap measures the current portion of long-term debt above reported cash. Profit with cash burn requires positive net and operating income with negative operating cash flow. Missing evidence is shown as a dash. No loan terms, default probability, borrow availability or trade recommendation is implied.","val-note"));
   panel.ontoggle=()=>draw(true);
   $("scan-form").before(panel);
+  mountOperatingScreens(panel);
 }
 
 if(typeof report!=="undefined" && report.sec_issuers && typeof document!=="undefined")
   queueMicrotask(mountCreditReview);
+
+// Operating company screens use a reviewed, common-date universe. No default zeroes.
+function operatingScreens(data,cutoff) {
+  const day=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  const cite=s=>typeof s==="string" && s.trim().length>0 && s.length<=150;
+  const amount=n=>Number.isFinite(n) && Math.abs(n)<=Number.MAX_SAFE_INTEGER;
+  const positive=n=>amount(n) && n>0;
+  const days=(b,a)=>(Date.parse(b)-Date.parse(a))/86400000;
+  if (!day(cutoff) || !day(data?.asOf) || data.asOf>cutoff || !cite(data.universe) ||
+      data.unit!=="USD" || !Array.isArray(data.rows) || !data.rows.length || data.rows.length>5000)
+    throw Error("Use a dated USD universe up to the report date with 1–5,000 issuers.");
+  const valid=f=>day(f?.end) && day(f.filed) && f.end<=f.filed && f.filed<data.asOf && cite(f.source);
+  const seen=new Set(), ranks=[], scores=[], exclusions=[];
+  function inputs(f) {
+    if (![f.sales,f.assets,f.sga].every(positive) ||
+        ![f.receivables,f.cogs,f.currentAssets,f.ppe,f.depreciation,f.currentLiabilities,f.longDebt]
+          .every(v=>amount(v) && v>=0) || f.currentAssets+f.ppe>f.assets ||
+        f.receivables>f.currentAssets || !positive(f.depreciation+f.ppe)) return null;
+    return [f.receivables/f.sales,(f.sales-f.cogs)/f.sales,1-(f.currentAssets+f.ppe)/f.assets,
+      f.sales,f.depreciation/(f.depreciation+f.ppe),f.sga/f.sales,(f.currentLiabilities+f.longDebt)/f.assets];
+  }
+  for (const row of data.rows) {
+    const id=row?.cik;
+    if (typeof id!=="string" || !/^\d{10}$/.test(id) || !Number(id) || seen.has(id))
+      throw Error("Use one unique ten-digit CIK per issuer.");
+    seen.add(id);
+    const {current:f,prior:p}=row;
+    if (row.sector!=="operating" || typeof row.sic!=="string" || !/^[1-9]\d{3}$|^0[1-9]\d{2}$/.test(row.sic) ||
+        [49,60,61,62,63,64,65,66,67].includes(Number(row.sic.slice(0,2))) || Number(row.sic)>=9000) {
+      exclusions.push([id,"Both","Sector or classification"]);continue;
+    }
+    if (!valid(f) || days(data.asOf,f.end)>550) {
+      exclusions.push([id,"Both","Stale, undated or unavailable annual filing"]);continue;
+    }
+    const capital=f.operatingNwc+f.ppe;
+    if (positive(f.ebit) && amount(f.operatingNwc) && amount(f.ppe) && f.ppe>=0 && positive(capital) &&
+        positive(row.ev) && row.evDate===data.asOf && cite(row.evSource) &&
+        Number.isFinite(f.ebit/row.ev) && Number.isFinite(f.ebit/capital))
+      ranks.push({id,end:f.end,yieldRate:f.ebit/row.ev,roc:f.ebit/capital,capital,filing:f.source,evSource:row.evSource});
+    else exclusions.push([id,"Magic Formula","Check EBIT, capital, EV and same-date pricing evidence"]);
+    if (!valid(p) || days(f.end,p.end)<350 || days(f.end,p.end)>380 || !amount(f.continuingIncome) || !amount(f.cfo)) {
+      exclusions.push([id,"M-score","Check consecutive periods, filing dates, income and CFO"]);continue;
+    }
+    const now=inputs(f), prior=inputs(p);
+    if (!now || !prior || prior.some(n=>n<=0) || now[1]<=0 || now[4]<=0) {
+      exclusions.push([id,"M-score","Incomplete inputs or invalid ratio base"]);continue;
+    }
+    const parts=now.map((v,i)=>[1,4].includes(i)?prior[i]/v:v/prior[i]);
+    parts.push((f.continuingIncome-f.cfo)/f.assets);
+    const weights=[.920,.528,.404,.892,.115,-.172,-.327,4.679];
+    const score=parts.reduce((s,v,i)=>s+v*weights[i],-4.84);
+    if (Number.isFinite(score)) scores.push({id,score,parts,prior:p.source,current:f.source});
+    else exclusions.push([id,"M-score","Unstable ratios"]);
+  }
+  for (const metric of ["yieldRate","roc"]) {
+    ranks.sort((a,b)=>b[metric]-a[metric]);
+    let rank=0;
+    ranks.forEach((r,i)=>{
+      if (!i || r[metric]!==ranks[i-1][metric]) rank=i+1;
+      r[metric+"Rank"]=rank;
+      r.sum=(r.sum||0)+rank;
+    });
+  }
+  ranks.sort((a,b)=>a.sum-b.sum || a.id.localeCompare(b.id));
+  scores.sort((a,b)=>b.score-a.score || a.id.localeCompare(b.id));
+  return {ranks,scores,exclusions};
+}
+
+function mountOperatingScreens(host) {
+  const panel=tn("details",undefined,"health-section"), file=tn("input"), mode=tn("select"), query=tn("input");
+  panel.id="operating-screens";
+  file.type="file";file.accept=".json";file.setAttribute("aria-label","Operating company JSON");
+  query.type="search";query.placeholder="Filter CIK";query.setAttribute("aria-label","Filter CIK");
+  for(const option of ["Magic Formula","Beneish M-score","Exclusions"]) mode.add(new Option(option));
+  mode.setAttribute("aria-label","Operating model");
+  const controls=tn("div",undefined,"monitor-controls"), status=tn("p","","val-note"), table=tn("div");
+  status.setAttribute("role","status");
+  let result, summary, offset=0, version=0;
+  const pct=n=>(n*100).toFixed(2)+"%";
+  const fixed=n=>n.toFixed(3);
+  function draw() {
+    table.replaceChildren();status.textContent="";
+    if (!result) return;
+    const {ranks,scores,exclusions}=result;
+    const index=mode.selectedIndex;
+    const rows=[ranks,scores,exclusions][index].filter(r=>(r.id||r[0]).includes(query.value.trim()));
+    status.textContent=summary+" · "+ranks.length+" ranked · "+scores.length+" scored · "+rows.length+" matching rows";
+    if (!rows.length) return;
+    const slice=rows.slice(offset,offset+15);
+    if (index===0) table.append(terminalTable(["CIK","Fiscal end","Rank sum","EBIT / EV","Yield rank","EBIT / capital","Return rank","Capital USD","Filing","EV source"],
+      slice.map(r=>[r.id,r.end,r.sum,pct(r.yieldRate),r.yieldRateRank,pct(r.roc),r.rocRank,r.capital.toLocaleString("en-US"),r.filing,r.evSource])));
+    if (index===1) table.append(terminalTable(["CIK","M-score","DSRI","GMI","AQI","SGI","DEPI","SGAI","LVGI","TATA","Prior","Current"],
+      slice.map(r=>[r.id,fixed(r.score),...r.parts.map(fixed),r.prior,r.current])));
+    if (index===2) table.append(terminalTable(["CIK","Screen","Excluded because"],slice));
+    if (offset) table.append(tb("Previous results",()=>{offset-=15;draw();}));
+    if (offset+15<rows.length) table.append(tb("More results",()=>{offset+=15;draw();}));
+  }
+  function reset() {version++;result=null;offset=0;query.value="";draw();}
+  query.oninput=mode.onchange=()=>{offset=0;draw();};
+  file.onchange=async()=>{
+    reset();
+    const item=file.files[0], token=version;
+    if (!item) return;
+    try {
+      if (item.size>8000000) throw Error("Use a file up to 8 MB.");
+      const text=await item.text();
+      if (token!==version) return;
+      const data=JSON.parse(text);
+      result=operatingScreens(data,report.as_of);
+      summary=data.universe+" · "+data.asOf+" · "+data.rows.length+" issuers";
+      draw();
+    } catch(e) {if(token===version) status.textContent=e instanceof SyntaxError?"Invalid issuer JSON.":e.message;}
+  };
+  controls.append(file,mode,query,tb("Clear companies",()=>{file.value="";reset();}));
+  const help=tn("details");
+  help.append(tn("summary","Operating company fields"),
+    tn("p","One local extract with universe, asOf, unit (USD) and rows. Include cik, sector (operating), sic, ev, evDate, evSource, current and prior annual records. Both records require end, filed and source. Use ISO dates and whole USD basis. Current needs ebit, operatingNwc, ppe, continuingIncome and cfo. Both years need sales, receivables, cogs, currentAssets, ppe, assets, depreciation, sga, currentLiabilities and longDebt.","val-note"));
+  panel.append(tn("summary","Operating companies · Magic Formula and Beneish M-score"),controls,
+    tn("p","Local dated universe · lower rank sums favor higher EBIT yield and return on tangible capital. Eight-variable M-score is a screening statistic. It cannot establish misconduct. Financials and utilities excluded.","val-note"),
+    status,table,help);
+  host.after(panel);
+}
