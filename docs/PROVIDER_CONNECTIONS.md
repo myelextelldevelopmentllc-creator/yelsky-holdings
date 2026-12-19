@@ -10,6 +10,12 @@ The [registered configuration check](https://github.com/myelextelldevelopmentllc
 
 The [first public refresh](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50450314260) verified seven posted series and anonymous denial of the diagnostics. The [OpenFIGI release](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50450761511) exercised the Worker handler with a real ticker before deployment and verified denial for an unauthorized quote request after deployment. The test did not enroll a new owner device.
 
+### Expanded labor and housing coverage
+
+The [expanded refresh](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50451301464) on 4fcb75d matched all 16 published series. The first [staging verification](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50451322938) displayed all 16 on desktop and mobile. Nine BLS series cover CPI, PPI, unemployment, nonfarm payrolls, private hourly earnings, job openings, hires, quits and layoffs. Five Census series cover population, income, housing units, owner-occupied home values and gross rent. BEA supplies real GDP growth and NASA supplies the event count. Residential electricity remains unavailable.
+
+The first expanded BLS request failed as a group. #215 removes unused catalog metadata, isolates unavailable supplemental series and blocks publication if the three core labor and consumer-price measures disappear. The previous successful report stays in place when publication is blocked. The live EIA request received an HTTP 403 gateway page. WTO returned HTTP 500. The other 36 provider operations passed their specific checks.
+
 ## What the checks measure
 
 | Result in the first public refresh | Specific scope |

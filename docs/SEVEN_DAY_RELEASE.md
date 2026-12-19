@@ -106,4 +106,4 @@ The [interface suite](https://github.com/myelextelldevelopmentllc-creator/yelsky
 
 ### Provider and release checks, December 19
 
-See [Graphite provider connections](PROVIDER_CONNECTIONS.md) for endpoint coverage, the deployment boundary and ongoing checks. PRs #207–213 add the registered settings inventory, normalization, public US indicators, owner-only diagnostics and on-demand FIGI lookup. These changes update twelve previously pending rows. The matrix now has 35 entries with limited evidence and 493 pending feature-level verification. A connection or a successful historical sample does not close a full feature.
+See [Graphite provider connections](PROVIDER_CONNECTIONS.md) for endpoint coverage, the deployment boundary and ongoing checks. PRs #207–213 and #215 add the registered settings inventory, normalization, public US indicators, owner-only diagnostics and on-demand FIGI lookup. These changes update twelve previously pending rows. The matrix now has 35 entries with limited evidence and 493 pending feature-level verification. A connection or a successful historical sample does not close a full feature.
