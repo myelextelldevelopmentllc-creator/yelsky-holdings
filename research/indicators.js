@@ -29,6 +29,14 @@ function initSourceDesk() {
     income:["Median household income","2024 USD · 5-year estimate","Census · ACS B19013","https://data.census.gov/table/ACSDT5Y2024.B19013"],
     cme:["Solar activity","coronal mass ejections · 7 days ending above","NASA · DONKI","https://kauai.ccmc.gsfc.nasa.gov/DONKI/"]
   };
+  // EIA Electric Power Monthly, Table 5.3, Residential column. Retain the source
+  // vintage separately from the automated API check and from BLS city averages.
+  const monthlyPower={
+    release:"2026-11-24",next:"2026-12-23",
+    source:"https://www.eia.gov/electricity/monthly/epm_table_grapher.php?t=epmt_5_03",
+    points:[["2026-04",18.86],["2026-05",18.44],["2026-06",18.35],
+      ["2026-07",18.31],["2026-08",18.16],["2026-09",18.17]]
+  };
   const wrap=tn("section",undefined,"health-section"), grid=tn("div",undefined,"health-grid");
   wrap.id="official-series";
   const filter=tn("select");
@@ -85,16 +93,24 @@ function initSourceDesk() {
         referrerPolicy:"no-referrer",signal:AbortSignal.timeout(12000)});
       if(!res.ok) throw Error();
       const {checked,series}=await res.json(), stamp=when(checked);
+      const today=new Date().toISOString().slice(0,10);
+      const usePublishedTable=today>=monthlyPower.release&&
+        (!Array.isArray(series.power)||!series.power.length||series.power.at(-1)[0]<monthlyPower.points.at(-1)[0]);
       let count=0;
       for(const [id,[title,unit,label,href]] of Object.entries(metrics)) {
-        const rows=series[id], card=tn("article",undefined,"health-card");
-        const link=connectedLink(label+" ↗",href);
+        const reference=id==="power"&&usePublishedTable;
+        const rows=reference?monthlyPower.points:series[id], card=tn("article",undefined,"health-card");
+        const link=reference?connectedLink("EIA · Table 5.3 ↗",monthlyPower.source):connectedLink(label+" ↗",href);
         card.dataset.metric=id;
         card.append(tn("span",title));
         if(Array.isArray(rows)&&rows.length&&rows.length<=6&&rows.every(row=>
           Array.isArray(row)&&row.length===2&&/^20\d\d(?:Q[1-4]|-\d\d(?:-\d\d)?)?$/.test(row[0])&&Number.isFinite(row[1]))) {
           const [period,value]=rows.at(-1);
-          card.dataset.series=id;
+          if(reference) {
+            card.dataset.reference="power";
+            card.append(tn("p","Published table · "+monthlyPower.release+" · preliminary · "+
+              (today>=monthlyPower.next?"check for a newer issue":"next release scheduled "+monthlyPower.next)));
+          } else card.dataset.series=id;
           card.append(tn("strong",number.format(value)),tn("p",period+" · "+unit));
           if(rows.length>1) {
             const history=tn("details");
@@ -106,7 +122,7 @@ function initSourceDesk() {
             }
             card.append(history);
           }
-          count++;
+          if(!reference) count++;
         } else card.append(tn("p","Unavailable in this refresh"));
         card.append(link);
         grid.append(card);
@@ -114,7 +130,8 @@ function initSourceDesk() {
       renderCurve(series);
       filter.hidden=false;
       filter.onchange();
-      status.textContent=count+" of "+Object.keys(metrics).length+" series · checked "+stamp+
+      status.textContent=count+" of "+Object.keys(metrics).length+" automated series · checked "+stamp+
+        (usePublishedTable?". Residential electricity uses a separately dated EIA table":"")+
         ". SA means seasonally adjusted. Periods may differ. Revised values are excluded from dated equity screens.";
     } catch {
       grid.replaceChildren();
@@ -176,7 +193,12 @@ function initSourceDesk() {
         const row=tn("div",undefined,"source-line");
         if(["sample","series","metadata"].includes(result)) passed++;
         const note=/^[345]\d{2}$/.test(result)?"HTTP "+result:labels[result]||"Review required";
-        row.append(tn("strong",names[name]||name),tn("span",note));
+        const recovery=result==="series"||result==="sample"||result==="metadata"?"":({
+          EIA:" · Macro has EIA energy via FRED and the dated residential table",
+          WTO:" · Macro → Load world indicators for WTO trade via World Bank",
+          AISStream:" · Map → Live transport for independent AIS coverage"
+        })[name]||"";
+        row.append(tn("strong",names[name]||name),tn("span",note+recovery));
         lines.append(row);
       }
       info.textContent=passed+" of "+list.length+" passed their listed check · "+when(checked);
