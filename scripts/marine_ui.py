@@ -32,6 +32,15 @@ with sync_playwright() as pw:
         panel.locator("#ais-open-port").click()
         expect(panel.locator("iframe")).to_have_attribute("src","https://yelsky-connected.myel-extelldevelopmentllc.workers.dev/maritime?lat=1.2928&lon=103.7221")
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        # Keep the independent live aircraft test. Here also verify outage behavior.
+        panel.locator("#world-flights").press("Enter")
+        expect(panel.locator("#flight-map-alternative, svg circle").first).to_be_attached(timeout=30000)
+        if panel.locator("#flight-map-alternative").count():
+            print(width,panel.locator("[role=status]").inner_text(),flush=True)
+            expect(panel.locator("#flight-map-alternative")).to_have_attribute("href","https://adsb.lol/?lat=40.6&lon=-73.8&zoom=7")
+            expect(panel.locator("svg")).to_have_count(0)
+        else:
+            print(width,"New York area aircraft",panel.locator("svg circle").count()-1,flush=True)
         page.evaluate("location.hash='identity'")
         expect(panel.locator("iframe")).to_have_count(0)
         page.locator("#uk-query").fill("Tesco")
