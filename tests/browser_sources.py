@@ -29,7 +29,7 @@ def fixture(route):
     if route.request.url == host+"series":
         assert "authorization" not in route.request.headers
         return route.fulfill(json={"checked":stamp, "series":{"gdp":[["2025Q1",0],["2025Q2",2.4]],
-            "CPI":[["2025-01",345.2]],"payroll":[["2025-09",0]],"other":"excluded",
+            "CPI":[["2025-01",345.2]],"payroll":[["2025-09",0]],"openings":[["2025-09",8]],"other":"excluded",
             "t3m":[["2025-01-02",4]],"t2y":[["2025-01-02",4.3],["2025-01-03",5]],
             "t10y":[["2025-01-02",4.1]],"t30y":[["2025-01-02",4.6]]}},headers=headers)
     assert route.request.url == host+"availability"
@@ -119,6 +119,19 @@ def check(browser,width):
     expect(area.locator("[data-series]").first).to_be_visible(timeout=20000)
     rows=area.locator("[data-series]").count()
     assert 3<=rows<=27,rows
+    # The six JOLTS rows cite level and rate series separately from the cards.
+    cards = area.locator("[data-metric]")
+    expect(cards).to_have_count(27)
+    assert cards.evaluate_all("""cards => cards.every(card =>
+        card.querySelectorAll('a').length === 1 && card.querySelector('a').protocol === 'https:')""")
+    labor = area.locator("#published-labor")
+    expect(labor.locator("tbody tr")).to_have_count(6)
+    links = labor.locator("tbody a").evaluate_all("items => items.map(a => a.href)")
+    assert links == [
+        f"https://data.bls.gov/timeseries/JTS000000000000000{measure}{unit}"
+        for measure in ("JO", "HI", "TS", "QU", "LD", "OS") for unit in ("L", "R")
+    ], links
+    print(width, "27 card citations and 12 JOLTS links verified", flush=True)
     select=area.get_by_label("Indicator group")
     select.select_option(label="Jobs and wages")
     expect(area.locator('[data-metric="gdp"]')).to_be_hidden()
@@ -152,7 +165,6 @@ def check(browser,width):
         expect(area).to_contain_text("Indicator refresh unavailable")
         expect(area.locator("[data-series]")).to_have_count(0)
     else:
-        assert area.locator("a").count()==27
         for key in ("wti","brent","gas","cityPower","m2","fedFunds"):
             expect(area.locator('[data-series="'+key+'"]')).to_be_visible()
         expect(page.locator("#treasury-curve")).to_be_visible()
