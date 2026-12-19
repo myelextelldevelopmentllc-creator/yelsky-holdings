@@ -186,6 +186,7 @@ function renderValuationStudio(){
   fill();search.oninput=fill;select.onchange=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};const open=valElement('button','Open model','val-button');open.type='button';open.onclick=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};controls.append(open);
   bondWorkbench(root);
   if(!valuationCompany){root.append(valElement('div','Search for a company and choose Open model. Historical figures remain available even when valuation inputs are incomplete.','val-body'));return;}
+  if(report.sec_issuers) mountAnnualReceipts(root,valuationCompany,report.as_of);
   const linkedDraft={};
   const row=valuationCompany,body=valElement('div',undefined,'val-body');root.append(body);
   const sectionsHost=document.createElement('div'),tabs=valElement('div',undefined,'val-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Financial model sections');body.append(tabs);
@@ -595,4 +596,108 @@ function debtDirectoryPanel() {
     tn("p","Private sample · Competitive cover uses comparable competitive bids only. High yield is an auction result. Calendar dates do not confirm redemption.","val-note"),
     controls,help,status,out);
   return panel;
+}
+
+// Read the already published SEC snapshot without changing the model or source defaults.
+function annualReceipts(row,cutoff) {
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().slice(0,10)===s;
+  if(!day(cutoff) || !/^\d{1,10}$/.test(row.cik) || !Number(row.cik)) throw Error("Invalid issuer or cutoff.");
+  const series=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence}])
+    .filter(h=>day(h?.period_end) && h.period_end<cutoff).sort((a,b)=>b.period_end.localeCompare(a.period_end));
+  if(new Set(series.map(h=>h.period_end)).size!==series.length) throw Error("Duplicate fiscal years. Check filing versions.");
+  const groups={
+    Income:"revenue cost_of_revenue gross_profit research_development selling_general_administrative operating_income interest_expense pretax_income tax_expense net_income",
+    Balance:"cash current_assets property_plant_equipment assets debt_current debt_noncurrent current_liabilities liabilities retained_earnings equity",
+    Cash:"operating_cash capex depreciation_amortization investing_cash financing_cash"
+  };
+  const periods=series.map(h=>{
+    const period=h.period_end, lines=[], values={};
+    for(const [section,items] of Object.entries(groups)) for(const key of items.split(" ")) {
+      const receipt=h.evidence?.[key], value=h.values?.[key];
+      const ok=Number.isFinite(value) && day(receipt?.filed) && receipt.filed>=period && receipt.filed<cutoff &&
+        typeof receipt.tag==="string" && /^[a-zA-Z][a-zA-Z0-9]*$/.test(receipt.tag) &&
+        typeof receipt.accession==="string" && /^\d{10}-\d\d-\d{6}$/.test(receipt.accession) &&
+        Number(receipt.accession.slice(0,10))>0 && Number(receipt.accession.slice(-6))>0;
+      if(!ok) {
+        lines.push({section,key,value:null});
+        continue;
+      }
+      values[key]=value;
+      const {tag,filed,accession}=receipt;
+      const url="https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm";
+      lines.push({section,key,value,tag,filed,accession,url});
+    }
+    return {period,lines,values};
+  });
+  const divide=(a,b)=>Number.isFinite(a) && Number.isFinite(b) && b>0 && Number.isFinite(a/b)?a/b:null;
+  const multiply=(n,f)=>n===null?null:n*f;
+  const debt=v=>v.debt_current+v.debt_noncurrent;
+  const capital=v=>debt(v)+v.equity-v.cash;
+  return periods.map(({period,lines,values:v},index)=>{
+    const prior=periods[index+1];
+    const gap=prior?(Date.parse(period)-Date.parse(prior.period))/86400000:0;
+    const p=gap>=350 && gap<=380?prior:null;
+    const average=fn=>{
+      const start=p && fn(p.values), end=fn(v);
+      return start>0 && end>0?(start+end)/2:null;
+    };
+    const tax=divide(v.tax_expense,v.pretax_income);
+    const nopat=tax!==null && tax>=0 && tax<=1?v.operating_income*(1-tax):null;
+    const calculations=[
+      ["Free cash flow","USD",v.operating_cash-v.capex,"Operating cash − PP&E payments"],
+      ["ROA","%",multiply(divide(v.net_income,average(x=>x.assets)),100),"Net income / mean assets"],
+      ["ROE","%",multiply(divide(v.net_income,average(x=>x.equity)),100),"Net income / mean equity"],
+      ["Estimated ROIC","%",multiply(divide(nopat,average(capital)),100),"Operating income × (1 − effective tax) / mean invested capital"],
+      ["Long-term debt / equity","×",divide(debt(v),v.equity),"Current + noncurrent long-term debt, divided by equity"],
+      ["Liabilities / assets","%",multiply(divide(v.liabilities,v.assets),100),"Total liabilities / total assets"],
+      ["Interest coverage","×",divide(v.operating_income,v.interest_expense),"Operating income / interest expense"]
+    ].map(([name,unit,value,formula])=>({name,unit,value:Number.isFinite(value)?value:null,formula}));
+    return {period,prior:p?.period??null,lines,calculations};
+  });
+}
+
+function mountAnnualReceipts(root,row,cutoff) {
+  const panel=valElement("details",undefined,"val-body");
+  panel.id="annual-receipts";
+  panel.append(valElement("summary","Annual statements · Filing receipts and ratios"));
+  root.append(panel);
+  const period=valElement("select"), section=valElement("select"), output=valElement("div");
+  const bar=valElement("div",undefined,"val-controls");
+  for(const [title,input] of [["Fiscal year end",period],["Statement view",section]]) {
+    const label=valElement("label",title);
+    label.append(input);bar.append(label);
+  }
+  for(const [key,name] of [["Income","Income statement"],["Balance","Balance sheet"],["Cash","Cash flow"],["Ratios","Returns and leverage"]])
+    section.add(new Option(name,key));
+  let years;
+  try {years=annualReceipts(row,cutoff);} catch(e) {panel.append(valElement("p",e.message));return;}
+  if(!years.length) {panel.append(valElement("p","No published annual periods before this cutoff."));return;}
+  for(const {period:end} of years) period.add(new Option(end,end));
+  panel.append(bar,output);
+  function update() {
+    output.replaceChildren();
+    if(!panel.open) return;
+    const current=years[period.selectedIndex];
+    const format=n=>n===null?"—":n.toLocaleString("en-US",{maximumFractionDigits:2});
+    output.append(valElement("p",row.ticker+" · SEC annual USD · filed before "+cutoff+
+      " · Selected lines only. Missing values or incomplete filing receipts are withheld.","val-note"));
+    if(section.value==="Ratios") {
+      output.append(terminalTable(["Calculation","Value","Unit","Basis"],current.calculations.map(c=>
+        [c.name,format(c.value),c.unit,c.formula])),
+        valElement("p","Opening balances · "+(current.prior??"unavailable")+
+        ". Returns require two positive balances 350–380 days apart. Invested capital uses current and noncurrent long-term debt plus equity less cash. Effective tax requires positive pretax income and a rate of 0–100%.","val-note"));
+      return;
+    }
+    output.append(terminalTable(["Line","USD","Filed","US-GAAP tag","SEC index"],
+      current.lines.filter(r=>r.section===section.value).map(r=>{
+        let link=null;
+        if(r.url) {
+          link=valElement("a",r.accession);
+          link.href=r.url;link.target="_blank";link.rel="noopener noreferrer";
+        }
+        return [r.key.replaceAll("_"," "),format(r.value),r.filed??null,r.tag??null,link];
+      })));
+  }
+  panel.ontoggle=period.onchange=section.onchange=update;
 }
