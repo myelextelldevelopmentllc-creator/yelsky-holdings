@@ -65,6 +65,37 @@ def test_atlas_and_risk(page):
     functions = page.locator("#graphite-functions")
     functions.get_by_text("Map", exact=True).click()
     assert page.locator("#atlas-map path").count() > 160
+    layer = page.locator("#atlas-layer")
+    assert layer.locator("option").count() == 10
+    for view,total in [("Maritime",1081),("Aviation",893),("Terrain",15),("Asset ledger",1989)]:
+        layer.select_option(view)
+        expect(page.locator("#atlas-coverage")).to_contain_text(str(total)+" records")
+        assert page.locator("#atlas-map circle").count() == total
+    layer.select_option("Globe")
+    assert 0 < page.locator("#atlas-map circle").count() < 1989
+    page.locator("#atlas-query").fill("unmatched-asset")
+    expect(page.locator("#atlas-coverage")).to_contain_text("0 records")
+    page.locator("#atlas-query").fill("")
+    observations = ("kind,name,longitude,latitude,date,known,destination_lon,destination_lat\n"
+                    "trade,route,170,2,2026-11-01,2026-11-15,-170,6\n"
+                    "commodity,site,33,2,2026-11-02,2026-11-03,,\n"
+                    "commodity,site,34,3,2026-11-05,2026-11-07,,")
+    page.locator("#atlas-input").set_input_files({"name":"fixture.csv","mimeType":"text/csv","buffer":observations.encode()})
+    expect(page.locator("#atlas-import-result")).to_contain_text("3 observations")
+    layer.select_option("Commodities")
+    assert page.locator("#atlas-map circle").count() == 1
+    layer.select_option("History")
+    assert page.locator("#atlas-map circle").count() == 3
+    layer.select_option("Trade flows")
+    assert page.locator("#atlas-map rect").count() == 1
+    page.locator("#atlas-through").fill("2026-11-14")
+    expect(page.locator("#atlas-coverage")).to_contain_text("0 records")
+    layer.select_option("History")
+    with page.expect_download() as export:
+        page.locator("#atlas-export").click()
+    with open(export.value.path()) as file:
+        assert [r["name"] for r in csv.DictReader(file)] == ["site", "site"]
+    layer.select_option("World")
     page.locator("#atlas-place").select_option("CAN")
     expect(page.locator("#atlas-detail")).to_contain_text("Canada")
     page.locator("#atlas-macro").click()
@@ -79,6 +110,9 @@ def test_atlas_and_risk(page):
     expect(page.locator("#economy-status")).to_contain_text("Imported 2")
     page.locator("#economy-country-a").select_option("CAN")
     functions.get_by_text("Map", exact=True).click()
+    layer.select_option("Choropleth")
+    expect(page.locator("#atlas-coverage")).to_contain_text("WDI linear scale")
+    assert page.locator("#atlas-map path.reported").count() == 1
     expect(page.locator("#atlas-detail")).to_contain_text(" · 0 · ")
     page.locator("#atlas-place").select_option("USA")
     expect(page.locator("#atlas-detail")).to_contain_text("Missing")
