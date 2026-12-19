@@ -29,7 +29,8 @@ Open **Map → Live transport**. Choose vessels, flights or rail, then search an
 1. Go to **Private storage** or append `#storage` to the app URL. On the first device select **Create code**. Keep a copy in a trusted password manager. Anyone with this code controls the snapshot. A lost code cannot be recovered.
 2. Choose **Save snapshot** and confirm. The browser encrypts the eligible records before upload. This saves one version of up to 670 KB. It includes notes, reviews, journal entries, model drafts, scan presets, watchlists, Brain decisions and the paper ledger. Imported source files stay local.
 3. On the second device enter the same code, select **Restore**, review the number of differing records and confirm. Save any unsynced changes first. Matching records will be replaced. Other local records remain. Reload to apply research to open screens.
-4. Save again to transfer later edits. If another device changed the snapshot, a stale upload is rejected. Back up local work before restoring the newer copy. **Lock** clears the code from the form. It leaves browser records in place. **Delete snapshot** removes the remote copy after confirmation.
+4. Select **Enable automatic sync** on each trusted device. It remembers access locally in IndexedDB and checks for updates while Graphite is visible. Edits on separate records merge, including additions and removals on the watchlist. When both devices change the same note, open **Review conflict** and choose a version. Reopen active editors to see incoming changes.
+5. A disconnected device retries when it reconnects. Let the status reach the next version before closing after an edit. Closing the app stops polling. **Lock** or **Pause automatic sync** forgets access on this browser and keeps its local records. Restore with the code to reconnect. **Delete snapshot** removes the remote copy after confirmation. Never reuse a code that another person has obtained.
 
 ## A complete research session
 
