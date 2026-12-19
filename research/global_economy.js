@@ -1785,6 +1785,13 @@ function globalRelease(packet,through,countries) {
       }),[period,edition,observed+"/"+needed+" cells",complete?"RCA ≥ 1 · supplied cohort only":"Incomplete matrix · indicators withheld"].join(" · "));
   }
   if(mode==="Climate") {
+    const noaa=source==="NOAA NCEI Daily Summaries";
+    if(noaa) {
+      check(/^USW\\d{8}$/.test(packet.station) && text(packet.stationName) &&
+        text(packet.dataUrl) && packet.dataUrl.startsWith("https://www.ncei.noaa.gov/access/services/data/v1?") &&
+        day(packet.availabilityCutoff) && packet.availabilityCutoff<=through,
+        "NOAA station releases need a station ID, NCEI data URL and availability cutoff.");
+    }
     check(["Station","Grid"].includes(packet.kind) && text(packet.location) && text(packet.variable) &&
       text(packet.level) && text(packet.reference) && text(packet.history) &&
       day(packet.start) && day(packet.end) && packet.start<=packet.end,"Check the series location, history and normals reference.");
@@ -1804,7 +1811,9 @@ function globalRelease(packet,through,countries) {
         return [r.date,r.quality,v,r.normal,v!==null && r.normal!==null?v-r.normal:null,
           v!==null && v===peak?"Sample maximum":null,r.revision,cite(r)];
       }),[packet.kind,packet.location,packet.variable,packet.level,packet.history,"Normal "+packet.reference,
-        good.length+"/"+days+" accepted days","Provided historical sample only"].join(" · "));
+        good.length+"/"+days+" accepted days",
+        noaa ? "NOAA NCEI station "+packet.station+" · availability cutoff "+packet.availabilityCutoff+" · "+packet.stationName :
+          "Provided historical sample only"].join(" · "));
   }
   check(["Electricity","Storage","Exchange","Reserves"].includes(mode),"Choose a supported release mode.");
   const {market,location,minutes,start,end}=packet;
@@ -1924,7 +1933,29 @@ function initGlobalReleases(countries) {
   query.oninput=()=>{offset=0;draw();};
   $("atlas-clear").addEventListener("click",clear);
   window.addEventListener("pagehide",clear);
-  bar.append(file,query,tb("Clear release",clear));
+  const noaa=tb("Load NOAA station sample",async()=>{
+    clear();
+    try {
+      const station="USW00094728", start="2024-01-01", end="2024-01-03", availabilityCutoff=cutoff.value;
+      const dataUrl="https://www.ncei.noaa.gov/access/services/data/v1?dataset=daily-summaries&stations="+station+
+        "&startDate="+start+"&endDate="+end+"&format=json&units=standard&dataTypes=TAVG";
+      const response=await fetch(dataUrl,{mode:"cors"});
+      if(!response.ok) throw Error("NOAA NCEI returned HTTP "+response.status+".");
+      const raw=await response.json();
+      if(!Array.isArray(raw) || !raw.length) throw Error("NOAA NCEI returned no daily observations.");
+      const rows=raw.map(r=>{ const value=r.TAVG===""||r.TAVG==null?null:Number(r.TAVG);
+        return {date:r.DATE,value:Number.isFinite(value)?value:null,normal:null,
+          quality:value===null?"Missing":(r.M_FLAG?"Flagged":"Accepted"),
+          revision:"NCEI daily-summaries"+(r.M_FLAG?" · flag "+r.M_FLAG:""),
+          published:r.DATE,known:availabilityCutoff,citation:dataUrl}; });
+      packet={mode:"Climate",source:"NOAA NCEI Daily Summaries",basis:"Daily Summaries API",
+        unit:"°F",kind:"Station",station,stationName:"New York City Central Park, NY",
+        location:"USW00094728 · New York City Central Park, NY",variable:"TAVG",level:"daily mean",
+        reference:"No normal supplied",history:"NCEI station record; relocation/measurement history not inferred",
+        start,end,availabilityCutoff,dataUrl,rows}; update();
+    } catch(e) { status.textContent=e.message||"NOAA NCEI request failed."; }
+  });
+  bar.append(file,query,noaa,tb("Clear release",clear));
   help.append(tn("summary","File fields and methods"));
   for(const line of [
     "Supply mode, source, basis, unit and rows. Each row needs published, known and citation. Dates YYYY-MM-DD. Use null for unavailable numbers.",
