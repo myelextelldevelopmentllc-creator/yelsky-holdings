@@ -67,6 +67,19 @@ with sync_playwright() as pw:
             mode.select_option(option)
             expect(box).to_contain_text(label)
         expect(first.locator("td").nth(1)).to_have_text("66,987,000,000" if real else "16")
+        if real:
+            field.fill("SAH")
+            field.press("Enter")
+            expect(box).to_contain_text("SAH · 0001043509")
+            expect(first.locator("td").nth(2)).to_have_text("—")
+            expect(box).to_contain_text("Free cash flow requires a nonnegative PP&E payment")
+            mode.select_option("Cash")
+            capex = box.locator("tbody tr").filter(has_text="capex")
+            expect(capex.locator("td").nth(2)).to_have_text("-149,900,000")
+            capex.locator("summary").last.click()
+            expect(capex.locator("details").last.locator("a").first).to_have_attribute(
+                "href", "https://www.sec.gov/Archives/edgar/data/1043509/000162828026010570/0001628280-26-010570-index.htm")
+            box.get_by_text("Clear peer", exact=True).click()
         mode.select_option("TTM and EPS")
         if real:
             expect(box).to_contain_text("59,957,000,000")

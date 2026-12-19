@@ -77,3 +77,18 @@ test("ratio inputs use retained years and positive denominators",()=>{
   copy.history[0].values.assets=0;
   assert.equal(ratio(copy,"ROA"),null);
 });
+test("FCF requires a nonnegative PP&E payment without changing the tagged amount",()=>{
+  for (const [payment,expected] of [[-149900000,null],[0,567400000],[149900000,417500000],[undefined,null]]) {
+    const year=sample(2025);
+    const receipt=year.evidence.revenue;
+    year.values.operating_cash=567400000;
+    year.evidence.operating_cash={...receipt,tag:"NetCashProvidedByUsedInOperatingActivities"};
+    year.values.capex=payment;
+    year.evidence.capex={...receipt,tag:"PaymentsToAcquirePropertyPlantAndEquipment"};
+    const result=run({...packet,history:[year]}).years[0];
+    assert.equal(result.calculations.find(c=>c.name==="Free cash flow").value,expected);
+    const line=result.lines.find(r=>r.key==="capex");
+    assert.equal(line.value,payment??null);
+    if (payment!==undefined) assert.equal(line.accession,receipt.accession);
+  }
+});

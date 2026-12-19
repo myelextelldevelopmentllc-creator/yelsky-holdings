@@ -1857,6 +1857,13 @@ function issuerAccounts(row, packet, before) {
   });
   const years=history.length?annualReceipts({cik:row.cik,history},before)
     .filter(y=>y.lines.some(r=>r.url)):[];
+  // PP&E payments are subtracted as positive outlays. Keep the reported
+  // sign and receipt in Cash, but never turn a negative payment into inflow.
+  for (const year of years) {
+    const payment=year.lines.find(r=>r.key==="capex")?.value;
+    if (!Number.isFinite(payment) || payment<0)
+      year.calculations.find(c=>c.name==="Free cash flow").value=null;
+  }
   let ttm=null, eps=null;
   const q=row.quarterly_filing;
   if (q?.filed<before) eps=quarterlyShareBridge(q);
@@ -1981,7 +1988,7 @@ function issuerAccountsPanel(row) {
       output.append(inputs);
     }
     output.append(tn("p",ratios?
-      "Returns use mean positive opening and closing balances. Invested capital uses long-term debt including its current portion, plus equity less cash. Effective tax is tax expense over positive pretax income, limited to 0–100%. See annual inputs for dates.":
+      "Free cash flow requires a nonnegative PP&E payment. Cash preserves the signed amount. Returns use mean positive opening and closing balances. Invested capital uses long-term debt including its current portion, plus equity less cash. Effective tax is tax expense over positive pretax income, limited to 0–100%. See annual inputs for dates.":
       "Open SEC history for amounts, original tags, filing dates and accessions by fiscal end. Balance entries are period-end values. Income and cash flows are annual. Matching tags alone do not establish comparability.","val-note"));
   }
   function interim(accounts) {
