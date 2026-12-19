@@ -43,3 +43,9 @@ YEL-MACRO-048 and YEL-MACRO-012. Open Annual trade baseline and errors beneath m
 These nominal USD observations are current revisions. They cannot establish real volume, monthly supply pressure, shipping activity or a contemporaneous nowcast. Independent pressure and transport feeds, review of use rights and timestamped historical vintages remain open.
 
 Run tests/test_trade_baseline.cjs and tests/browser_trade_baseline.py with a loopback URL. Use --archive for the 2016–25 WDI snapshot.
+
+## Published multi-economy changes
+
+In Macro, choose a profile year. Compare published indicators uses the profile countries by default or up to 80 ISO3 codes. No file or index subscription is required. Changes use adjacent years in the same WDI edition and preserve missing observations. The universe cutoff limits source update dates. Earlier editions cannot be recovered from the current snapshot.
+
+YEL-MACRO-002, YEL-MACRO-004, YEL-MACRO-005, YEL-MACRO-006, YEL-MACRO-015, YEL-MACRO-018 and YEL-MACRO-026 cover this comparison of real GDP growth, consumer inflation, modeled unemployment, population and the current account share of GDP. Coverage excludes PPI, payrolls, the full balance of payments and proprietary emerging market membership. The separate investment score still uses an optional permitted file for five different measures.

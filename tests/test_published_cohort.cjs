@@ -1,0 +1,16 @@
+const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
+const src=fs.readFileSync("research/global_economy.js","utf8");
+const calculate=vm.runInNewContext(src.slice(0,src.indexOf(";(() =>"))+";publishedCohort");
+const sample=(period,value,updated="2026-01-05")=>({code:"BRA",id:"BN.CAB.XOKA.GD.ZS",period,value,updated});
+const data=[sample("2024",-4),sample("2025",0)];
+const study=(rows,codes=["BRA"],known="2026-01-06")=>calculate(rows,codes,"2025",known,"2026-01-06",new Set(["BRA","IND"]));
+assert.equal(study(data).at(-1).difference,4);
+assert.equal(study(data,["BRA","IND"]).length,10);
+assert.equal(study(data,["IND"]).at(-1).current,null);
+assert.equal(study([data[0],sample("2025",null)]).at(-1).difference,null);
+assert.equal(study([data[0],sample("2025",2,"2026-01-06")]).at(-1).difference,null);
+assert.equal(study(data,["BRA"],"2026-01-04").at(-1).current,null);
+assert.throws(()=>study(data,["BRA"],"2026-01-07"));
+assert.throws(()=>study(data,["BRA","BRA"]));
+assert.throws(()=>study([...data,...data]));
+assert.throws(()=>study(data,["WLD"]));
