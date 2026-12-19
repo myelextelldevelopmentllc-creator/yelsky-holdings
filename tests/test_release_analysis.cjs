@@ -1,0 +1,41 @@
+const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
+const {run,names}=vm.runInNewContext(["economic_accounts","release_analysis"].map(n=>fs.readFileSync("research/"+n+".js","utf8")).join("\n")+
+  ";({run:releaseAnalysis,names:Object.keys(releaseGuide)})");
+const row={known:"2025-06-01",period:"2025-01",source:"Synthetic",area:"US",category:"Synthetic"};
+const view=(i,...rows)=>run({analysis:names[i],definition:"Synthetic",adjustment:"NSA",targetYear:2025,
+  rows:rows.map(r=>({...row,...r}))},"2025-12-31").rows;
+const first=(...args)=>view(...args)[0];
+const q={period:"2025-Q1"},day={period:"2025-01-15"};
+assert.equal(first(0,{permits:20,starts:30},{period:"2024-01",permits:10,starts:15})[5],100);
+assert.equal(first(1,{index:90},{period:"2024-12",index:93},{index:99,known:"2026-01-01"})[4],-3);
+const sector=Array.from({length:12},(_,i)=>({period:"2024-"+String(i+1).padStart(2,"0"),marketReturn:i,sectorReturn:2*i+1}));
+assert.equal(first(2,...sector)[6],2);
+assert.equal(first(2,...sector.slice(1))[6],null);
+assert.equal(first(3,{...day,rate:4.5,volume:20},{period:"2025-01-10",rate:4,volume:21})[6],50);
+assert.equal(first(4,{...day,net:-5},{period:"2025-01-08",net:1})[5],-6);
+assert.equal(first(4,{...day,net:-5},{period:"2025-01-07",net:1})[5],null);
+const credit={...q,lendingGrowth:-1,spreadBp:200,delinquency:2};
+assert.equal(first(5,credit,{...credit,period:"2024-Q4",spreadBp:150,delinquency:1})[6],"Watch");
+assert.equal(first(5,credit,{...credit,period:"2024-Q4",spreadBp:150})[6],"Criteria unmet");
+assert.equal(first(6,{factoryMwh:310,coveredDays:30})[4],null);
+assert.equal(first(6,{factoryMwh:310,coveredDays:31})[4],10);
+assert.equal(first(7,{...q,weeklyWage:900,employment:99},{period:"2024-Q1",weeklyWage:1000,employment:100})[5].toFixed(1),"-10.0");
+assert.equal(first(8,{...q,loans:100,assets:200,deposits:150,noncurrent:5})[6],5);
+assert.equal(first(9,{...q,startingCet1:12,minimumCet1:9})[5],300);
+assert.equal(first(10,{period:"2024",production:0,harvestedArea:5})[5],0);
+assert.equal(first(10,{period:"2024",production:null,harvestedArea:5})[5],null);
+assert.equal(first(11,{...day,loadMwh:10,generationMwh:15,observedHours:23,expectedHours:24})[6],null);
+assert.equal(first(11,{...day,loadMwh:10,generationMwh:15,observedHours:23,expectedHours:23})[6],5);
+assert.equal(first(12,{...day,lossLow:5,lossHigh:10,deaths:0})[5],0);
+assert.throws(()=>first(12,{...day,lossLow:10,lossHigh:5,deaths:null}));
+assert.throws(()=>first(5,{...credit,period:"2025-Q2"}));
+const records=["A","B","C","D"].flatMap((area,j)=>[2020,2021,2022,2023,2024].map(period=>({
+  area,period,known:period+"-12-30",yield:j?10:400})));
+const actual={area:"A",period:2025,known:"2025-12-29",yield:12};
+const revised={...records[5],known:"2025-01-02",yield:500};
+const forecast=first(13,...records,actual,revised);
+assert.equal(forecast[2],15);assert.equal(forecast[3],10);assert.equal(forecast[7],-2);
+assert.equal(first(13,...records.slice(0,15),actual)[3],null);
+assert.equal(first(13,...records,{...actual,known:"2026-01-01"})[6],undefined);
+assert.equal(first(13,...records,...records.slice(5).map(r=>({...r,known:"2025-01-01",yield:600})))[3],10);
+console.log("14 release analyses passed, including cohort isolation, vintage replay, dated changes and incomplete coverage.");

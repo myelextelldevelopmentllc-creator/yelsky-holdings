@@ -1,0 +1,188 @@
+const releaseGuide={
+  "Construction":"Monthly · permits and starts, thousands of units on the same annualization basis. Compare year-over-year changes.",
+  "Consumer sentiment":"Monthly · index in source points. Motion is measured in points, not percent.",
+  "Sector sensitivity":"Monthly · sectorReturn and marketReturn in percent. Trailing 12 consecutive observations. Exposure is descriptive.",
+  "Repo market":"Daily · desk, instrument and tenor in category. rate in %, volume in USD billions. Compare consecutive supplied dates.",
+  "Dealer positioning":"Weekly · desk, instrument and tenor in category. net in USD millions. Compare same weekday seven days apart.",
+  "Credit cycle":"Quarterly · lendingGrowth %, spreadBp, delinquency %, all on comparable bases. Watch requires three simultaneous signs.",
+  "Industrial activity":"Monthly · factoryMwh and coveredDays. Only complete calendar months enter the power use proxy.",
+  "Regional wages":"Quarterly · weeklyWage in USD and employment count. Compare wages year over year.",
+  "Bank health":"Quarterly · loans, noncurrent, deposits and assets in USD millions. Use bank identifier in category.",
+  "Bank stress tests":"Quarterly · startingCet1 and minimumCet1 in %, same scenario, exercise, methodology and horizon in definition. Category identifies bank.",
+  "Crops":"Annual · production and harvestedArea. Specify crop, quantity and area units in definition. Suppression must use null.",
+  "Grid energy":"Daily · generationMwh, loadMwh, observedHours and expectedHours. Use one time zone. Incomplete days are withheld.",
+  "Disaster impacts":"Daily · identify event in category. lossLow and lossHigh in USD millions, deaths as counts. Use cumulative estimates. No aggregation across events.",
+  "Yield validation":"Annual · one official crop and yield unit. Use area as region, category as crop and yield as the observed quantity per harvested area. Include target year in targetYear."
+};
+
+function validateYields(packet,cutoff) {
+  const {number,check,latest,text}=aggregateTools;
+  const target=packet.targetYear;
+  check(Number.isInteger(target) && target>=1950 && target<=Number(cutoff.slice(0,4))+1,"Choose a target year through next season.");
+  const rows=latest(packet.rows,cutoff,r=>{
+    check(text(r.area) && text(r.category) && Number.isInteger(r.period) && r.period>=1900 &&
+      r.period<=Number(r.known.slice(0,4)) && (r.yield===null || number(r.yield)&&r.yield>=0),"Check season, crop, region and official yield.");
+    return [r.area,r.category,r.period];
+  });
+  check(new Set(rows.map(r=>r.category)).size<=1,"Use one crop.");
+  // Reconstruct the training vintage independently. Later revisions must not delete old labels.
+  const train=latest(packet.rows,cutoff<target+"-01-01"?cutoff:(target-1)+"-12-31",r=>[r.area,r.category,r.period])
+    .filter(r=>r.period<target && r.period>=target-5 && r.yield!==null);
+  const universe=[...new Set(train.map(r=>r.area))].sort();
+  check(universe.length<=300,"Use at most 300 areas.");
+  const errors=[];
+  let inside=0;
+  const output=universe.map(area=>{
+    const peers=train.filter(r=>r.area!==area), values=peers.map(r=>r.yield).sort((a,b)=>a-b);
+    const actual=rows.find(r=>r.area===area && r.period===target);
+    const n=values.length, valid=n>=10 && new Set(peers.map(r=>r.area)).size>=3 && new Set(peers.map(r=>r.period)).size>=3;
+    const quantile=p=>values[Math.ceil(n*p)-1];
+    const estimate=valid?(values[Math.floor((n-1)/2)]+values[Math.floor(n/2)])/2:null;
+    const error=valid && actual?.yield!=null?estimate-actual.yield:null;
+    if (error!==null) {errors.push(error);if (actual.yield>=quantile(.1) && actual.yield<=quantile(.9)) inside++;}
+    return [area,target,n,estimate,valid?quantile(.1):null,valid?quantile(.9):null,actual?.yield,error,actual?.known,actual?.source];
+  });
+  const n=errors.length;
+  const metrics=n?"MAE "+(errors.reduce((s,v)=>s+Math.abs(v),0)/n).toFixed(3)+" · RMSE "+
+    Math.sqrt(errors.reduce((s,v)=>s+v*v,0)/n).toFixed(3)+" · in peer band "+inside+"/"+n:"No matched outcomes";
+  return {note:[packet.definition,"Prior five seasons · region held out · empirical peer band",metrics].join(" · "),
+    headers:["Region","Season","Training n","Median forecast","P10","P90","Observed","Error","Released","Actual source"],rows:output};
+}
+
+function releaseAnalysis(packet,cutoff) {
+  const {number,check,fields,latest,text,day}=aggregateTools;
+  const {analysis,definition,adjustment}=packet;
+  check(Object.hasOwn(releaseGuide,analysis) && text(definition) && text(adjustment),"Supply definition, seasonal adjustment and analysis.");
+  if (analysis==="Yield validation") return validateYields(packet,cutoff);
+  const freq=releaseGuide[analysis].split(" ")[0];
+  const stamp=s=>Date.parse(s)/86400000;
+  function time(r) {
+    const p=r.period;
+    check(text(p),"Use period strings.");
+    if (freq==="Monthly" && day(p+"-01") && p<r.known.slice(0,7)) return +p.slice(0,4)*12 + +p.slice(-2);
+    if (freq==="Quarterly" && /^\d{4}-Q[1-4]$/.test(p)) {
+      const n=+p.slice(0,4)*4 + +p.at(-1);
+      if (n<=+r.known.slice(0,4)*4+Math.floor((+r.known.slice(5,7)-1)/3)) return n;
+    }
+    if (freq==="Annual" && /^\d{4}$/.test(p) && p<r.known.slice(0,4)) return +p;
+    if (["Daily","Weekly"].includes(freq) && day(p) && p<=r.known) return stamp(p);
+    throw Error("Check "+freq.toLowerCase()+" observation and release date.");
+  }
+  const observations=latest(packet.rows,cutoff,r=>{
+    fields(r,"area category",text);
+    return [r.area,r.category,time(r)];
+  });
+  const groups=new Map();
+  for(const r of observations) {
+    const key=JSON.stringify([r.area,r.category]);
+    if (!groups.has(key)) groups.set(key,new Map());
+    groups.get(key).set(time(r),r);
+  }
+  const output=[];
+  const nn=v=>number(v) && v>=0;
+  const natural=v=>nn(v) && Number.isSafeInteger(v);
+  const ratio=(a,b)=>b>0?100*a/b:null;
+  const growth=(a,b)=>b>0 && a!=null?100*(a/b-1):null;
+  let columns=[];
+  for (const series of groups.values()) {
+    let last;
+    for (const [t,r] of [...series].sort((a,b)=>a[0]-b[0])) {
+      const prev=series.get(t-1),year=series.get(t-(freq==="Quarterly"?4:12));
+      let values;
+      switch(analysis) {
+        case "Construction":
+          fields(r,"starts permits",nn);
+          columns=["Permits","Starts","Permits YoY %","Starts YoY %"];
+          values=[r.permits,r.starts,growth(r.permits,year?.permits),growth(r.starts,year?.starts)];
+          break;
+        case "Consumer sentiment":
+          fields(r,"index",nn);
+          columns=["Index","Monthly Δ points","Annual Δ points"];
+          values=[r.index,prev?r.index-prev.index:null,year?r.index-year.index:null];
+          break;
+        case "Sector sensitivity": {
+          fields(r,"marketReturn sectorReturn",v=>number(v) && v>=-100 && v<=10000);
+          const history=Array.from({length:12},(_,i)=>series.get(t-i)).filter(Boolean);
+          const mean=k=>history.reduce((s,v)=>s+v[k],0)/history.length;
+          const x=mean("marketReturn"),y=mean("sectorReturn");
+          const variance=history.reduce((s,v)=>s+(v.marketReturn-x)**2,0);
+          const cov=history.reduce((s,v)=>s+(v.marketReturn-x)*(v.sectorReturn-y),0);
+          const beta=history.length===12 && variance>1e-12?cov/variance:null;
+          columns=["Sector %","Market %","Months / 12","Beta","Intercept pp"];
+          values=[r.sectorReturn,r.marketReturn,history.length,beta,beta===null?null:y-beta*x];
+          break;
+        }
+        case "Repo market":
+          fields(r,"rate");fields(r,"volume",nn);
+          columns=["Rate %","Volume USD bn","Previous date","Δ bp","Δ USD bn"];
+          values=[r.rate,r.volume,last?.period,last?(r.rate-last.rate)*100:null,last?r.volume-last.volume:null];
+          break;
+        case "Dealer positioning": {
+          fields(r,"net");
+          const base=series.get(t-7);
+          columns=["Net USD m","Prior week","Δ USD m"];
+          values=[r.net,base?.net,base?r.net-base.net:null];
+          break;
+        }
+        case "Credit cycle":
+          fields(r,"lendingGrowth spreadBp");fields(r,"delinquency",v=>nn(v)&&v<=100);
+          columns=["Lending growth %","Spread bp","Delinquency %","Joint pressure"];
+          values=[r.lendingGrowth,r.spreadBp,r.delinquency,!prev?"Missing prior quarter":
+            r.lendingGrowth<0 && r.spreadBp>prev.spreadBp && r.delinquency>prev.delinquency?"Watch":"Criteria unmet"];
+          break;
+        case "Industrial activity": {
+          fields(r,"factoryMwh",nn);fields(r,"coveredDays",natural);
+          const daily=v=>v && v.coveredDays===new Date(Date.UTC(+v.period.slice(0,4),+v.period.slice(-2),0)).getUTCDate()?v.factoryMwh/v.coveredDays:null;
+          columns=["Days","Factory MWh/day","Proxy YoY %"];
+          values=[r.coveredDays,daily(r),growth(daily(r),daily(year))];
+          break;
+        }
+        case "Regional wages":
+          fields(r,"weeklyWage",nn);fields(r,"employment",natural);
+          columns=["Weekly USD","Employment","Wage YoY %","Jobs YoY %"];
+          values=[r.weeklyWage,r.employment,growth(r.weeklyWage,year?.weeklyWage),growth(r.employment,year?.employment)];
+          break;
+        case "Bank health":
+          fields(r,"loans noncurrent deposits assets",nn);
+          check(r.noncurrent<=r.loans && r.loans<=r.assets,"Check loan balances.");
+          columns=["Loans","Deposits","Assets","Noncurrent / loans %","Loans / deposits %","Deposits YoY %"];
+          values=[r.loans,r.deposits,r.assets,ratio(r.noncurrent,r.loans),ratio(r.loans,r.deposits),growth(r.deposits,year?.deposits)];
+          break;
+        case "Bank stress tests":
+          fields(r,"startingCet1 minimumCet1",v=>number(v) && Math.abs(v)<=100);
+          columns=["Starting CET1 %","Minimum CET1 %","Start less minimum bp"];
+          values=[r.startingCet1,r.minimumCet1,(r.startingCet1-r.minimumCet1)*100];
+          break;
+        case "Crops":
+          fields(r,"production harvestedArea",v=>v===null || nn(v));
+          columns=["Production","Harvested area","Yield","Production YoY %"];
+          values=[r.production,r.harvestedArea,r.production!=null && r.harvestedArea>0?r.production/r.harvestedArea:null,growth(r.production,prev?.production)];
+          break;
+        case "Grid energy": {
+          fields(r,"generationMwh loadMwh",nn);
+          check([23,24,25].includes(r.expectedHours) && natural(r.observedHours) && r.observedHours<=r.expectedHours,"Check hours and time zone.");
+          const full=r.observedHours===r.expectedHours;
+          columns=["Hours","Generation MWh","Load MWh","Generation less load MWh"];
+          values=[r.observedHours+"/"+r.expectedHours,full?r.generationMwh:null,full?r.loadMwh:null,full?r.generationMwh-r.loadMwh:null];
+          break;
+        }
+        case "Disaster impacts":
+          fields(r,"lossLow lossHigh",v=>v===null || nn(v));
+          check((r.deaths===null || natural(r.deaths)) && ((r.lossLow===null && r.lossHigh===null) ||
+            (r.lossLow!==null && r.lossHigh!==null && r.lossLow<=r.lossHigh)),"Check casualty counts and loss range.");
+          columns=["Loss low USD m","Loss high USD m","Deaths","Prior update","Change in deaths"];
+          values=[r.lossLow,r.lossHigh,r.deaths,last?.period,last?.deaths!=null && r.deaths!=null?r.deaths-last.deaths:null];
+          break;
+      }
+      check(values.every(v=>typeof v!=="number" || Number.isFinite(v)),"Calculation exceeds numeric limits.");
+      output.push([r.area,r.category,r.period,...values,r.known,r.source]);
+      last=r;
+    }
+  }
+  output.sort((a,b)=>b[2].localeCompare(a[2]) || a[0].localeCompare(b[0]));
+  return {note:definition+" · "+adjustment,headers:["Area","Category","Period",...columns,"Known","Source"],rows:output};
+}
+
+if (typeof document!=="undefined" && typeof report!=="undefined") queueMicrotask(()=>
+  aggregateTools.mount("release-analysis","Markets, banking, sector exposure and physical activity",releaseGuide,releaseAnalysis,
+    "Supply analysis (menu label), definition (source series, units and scope), adjustment and rows. Each row needs area, category and period (YYYY, YYYY-Q1, YYYY-MM or ISO date). Yield validation uses numeric years."));
