@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import worker, {positions,market,GraphiteStore} from "../cloudflare/connected.mjs";
+import worker, {positions,market,GraphiteStore,trafficRetryUntil} from "../cloudflare/connected.mjs";
 const now=Date.now();
 const ship={geometry:{coordinates:[25,60]},properties:{mmsi:230123456,timestampExternal:now}};
 const vessels=(...features)=>positions("vessels",{features},now);
@@ -96,7 +96,54 @@ assert.match(busyFlight.headers.get("Access-Control-Expose-Headers"),/Retry-Afte
 const elsewhere=await store.fetch(new Request("https://example.org/flights?lat=0&lon=1"));
 assert.equal(elsewhere.headers.get("X-Feed-Status"),"flight-quota");
 assert.ok(+elsewhere.headers.get("Retry-After")>220);
+const received=Date.parse("2026-12-19T19:00:00.000Z");
+const hour=new Date(received+3600000).toUTCString();
+assert.equal(trafficRetryUntil(hour,200,received),received+3600000);
+assert.equal(trafficRetryUntil("0250",200,received),received+250000);
+assert.equal(trafficRetryUntil("10",200,received),received+200000);
+for (const value of [null,"0","-1","1e6","Infinity","not a date","2028-12-01","9".repeat(40),
+                      new Date(received-1000).toUTCString()])
+  assert.equal(trafficRetryUntil(value,200,received),received+900000);
+
+// Two in-flight areas can encounter different deadlines. Replay both orders.
+for (const longFirst of [true,false]) {
+  db.clear();
+  const pending=[];
+  globalThis.fetch=()=>{
+    if (pending.length>=2) {
+      pending.push(null);
+      throw Error("Unexpected provider call during hold");
+    }
+    return new Promise(resolve=>pending.push(resolve));
+  };
+  const flightAt=lon=>store.fetch(new Request("https://example.org/flights?lat=1&lon="+lon));
+  // The Map mock does not serialize transactions like Durable Objects.
+  // Allow each budget reservation to finish while both HTTP calls stay pending.
+  const first=flightAt(5);
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(pending.length,1);
+  const second=flightAt(6);
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(pending.length,2);
+  const through=Math.floor(Date.now()/1000)*1000+3600000;
+  const long=new Date(through).toUTCString();
+  const busy=value=>new Response(null,{status:429,headers:{"Retry-After":value}});
+  pending[0](busy(longFirst?long:"260"));
+  await first;
+  pending[1](busy(longFirst?"260":long));
+  await second;
+  assert.equal(db.get("flightBudget").until,through);
+  assert.equal(db.get("flightBudget").used,2);
+  for (const lon of [5,6,7]) {
+    const held=await flightAt(lon);
+    assert.equal(held.status,503);
+    assert.ok(Number(held.headers.get("Retry-After"))>=3590);
+  }
+  assert.equal(pending.length,2);
+}
+db.clear();
 globalThis.fetch=upstream;
+console.log("Provider dates, numeric waits and simultaneous flight limits passed");
 console.log("Worldwide flight bounds, date line, provider host, area isolation and shared quota passed");
 const {board}=await import("../cloudflare/connected.mjs");
 const panel=query=>board(new URL("https://example.test/board?"+query));

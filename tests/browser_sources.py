@@ -173,6 +173,34 @@ def check(browser,width):
         print(width,"EIA reference or direct feed, energy, rates, Treasury curve and M2 verified",flush=True)
         expect(area).not_to_contain_text("overdue")
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    if not online and width >= 1280:
+        def go(command):
+            page.keyboard.press("Control+k")
+            field=page.locator("#terminal-command-query")
+            field.fill(command)
+            expect(page.locator("#terminal-command-results [aria-selected=true]")).to_have_count(1)
+            field.press("Enter")
+            expect(page.locator("#terminal-command")).to_be_hidden()
+
+        go("AAPL DES")
+        for command, target in [
+            ("? coverage issuer", "coverage-desk"),
+            ("? GDP forecast", "growth-forecast"),
+            ("? batch validation", "issuer-checks"),
+            ("? extract SEC", "evidence-tables"),
+            ("? financial question", "research-screen"),
+            ("? balance digest", "brain-filing-digest"),
+            ("? filing alerts", "filing-monitor"),
+            ("? airport distance", "port-distance"),
+            ("? listing crosswalk", "entity-crosswalk"),
+        ]:
+            go(command)
+            dest=page.locator("#"+target)
+            expect(dest).to_be_visible()
+            assert dest.evaluate("""el => (el.tagName !== 'DETAILS' || el.open) &&
+                (el === document.activeElement || el.contains(document.activeElement))"""), target
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), target
+        print(width,"Nine desktop commands reached the corresponding public research panel",flush=True)
     assert not errors,errors
     print(width,rows,"official series, Macro navigation and provider privacy passed",flush=True)
     page.close()
