@@ -19,6 +19,7 @@ function renderInvestmentJournal() {
   host.replaceChildren();select.replaceChildren();
   if (terminalState.selected) $('investment-security').value=securityKey(terminalState.selected);
   $('proxy-review')?.syncIssuer();
+  $('grant-review')?.syncIssuer();
   let records;
   try { records=investmentRecords(); }
   catch (error) { host.append(tn('p',error.message,'val-alert'));return; }
@@ -55,6 +56,7 @@ function renderInvestmentJournal() {
 function initInvestmentJournal() {
   terminalSecurityOptions($('investment-security'));
   initProxyReview();
+  initGrantReview();
   $('investment-from-brain').onclick=()=>{
     const status=$('investment-status'),row=terminalState.selected;
     if (!row) { status.textContent='Select a company in Research terminal first.';return; }
@@ -66,6 +68,7 @@ function initInvestmentJournal() {
       base:note.evaluation?.assumptions?.base ?? null,bear:note.evaluation?.assumptions?.bear ?? null};
     $('investment-security').value=securityKey(row);
     $('proxy-review').syncIssuer();
+    $('grant-review').syncIssuer();
     $('investment-choice').value='watch';
     $('investment-thesis').value=note.thesis || '';
     $('investment-trigger').value=note.missing || '';
@@ -339,6 +342,136 @@ function initProxyReview() {
   }
   panel.append(tn("summary","Proxy review · board, executive compensation and governance"),caption,inputs,
     tb("Read definitive proxies",read),tb("Clear proxy files",reset),message,output);
+  $("investment-from-brain").before(panel);
+  panel.syncIssuer();
+}
+
+// Identify the corporate assignee at grant time, not the present patent owner.
+function issuerGrants(packet, cik, through) {
+  const date = s => typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
+  const validCik = s => typeof s==="string" && /^\d{10}$/.test(s) && Number(s)>0;
+  const text = s => typeof s==="string" && s.length<=500 && s.trim() && s===s.trim();
+  const bounded = rows => Array.isArray(rows) && rows.length<=5000;
+  if (!validCik(cik) || !date(through) || !bounded(packet?.patents) || !bounded(packet?.links))
+    throw Error("Check the issuer, filing cutoff and two arrays of at most 5,000 entries.");
+  const index=new Map();
+  for (const link of packet.links) {
+    if (!text(link?.assignee_id) || !validCik(link.cik) || !text(link.reviewer) ||
+        link.decision!=="confirmed" || !date(link.known) || !date(link.start) ||
+        (link.end!==null && (!date(link.end) || link.end<=link.start)) || !text(link.url))
+      throw Error("Use confirmed, dated organization links with a reviewer and source.");
+    const url = new URL(link.url);
+    if (url.protocol!=="https:" || url.username || url.password) throw Error("Use HTTPS links without credentials.");
+    if (link.known>through) continue;
+    if (!index.has(link.assignee_id)) index.set(link.assignee_id,[]);
+    const history=index.get(link.assignee_id);
+    if (history.length>=50) throw Error("Limit each assignee to 50 resolved intervals.");
+    if (history.some(h=>(!h.end || link.start<h.end) && (!link.end || h.start<link.end)))
+      throw Error("Overlapping assignee links. Resolve the issuer and effective dates first.");
+    history.push(link);
+  }
+  const seen=new Set(), rows=[];
+  let eligible=0, unresolved=0;
+  for (const grant of packet.patents) {
+    const id=grant?.patent_id;
+    if (typeof id!=="string" || !/^[1-9]\d{5,7}$/.test(id) ||
+        !date(grant.patent_date) || !date(grant.known) || grant.known<grant.patent_date)
+      throw Error("Use US utility grant numbers and valid grant and evidence dates.");
+    if (grant.known>through) continue;
+    if (seen.has(id)) throw Error("Duplicate grant number. Reconcile versions first.");
+    seen.add(id); eligible++;
+    if (!text(grant.patent_title) || !Array.isArray(grant.assignees) || grant.assignees.length>50)
+      throw Error("Supply a title and a list of corporate assignees.");
+    const matches=[], ids=new Set();
+    let unknown=!grant.assignees.length;
+    for (const a of grant.assignees) {
+      if (!text(a?.assignee_id) || !text(a.assignee_organization) || ids.has(a.assignee_id))
+        throw Error("Require distinct assignee IDs and organization names.");
+      ids.add(a.assignee_id);
+      const link=index.get(a.assignee_id)?.find(l=>l.start<=grant.patent_date && (!l.end || grant.patent_date<l.end));
+      if (!link) unknown=true;
+      if (link?.cik===cik) matches.push({name:a.assignee_organization,link});
+    }
+    if (unknown) unresolved++;
+    if (matches.length) rows.push({id,title:grant.patent_title,issued:grant.patent_date,
+      known:grant.known,matches,assignees:grant.assignees.length,unknown});
+  }
+  rows.sort((a,b)=>b.issued.localeCompare(a.issued) || a.id.localeCompare(b.id));
+  return {eligible,unresolved,rows};
+}
+
+function initGrantReview() {
+  const panel=tn("details"), issuer=$("investment-security"), grid=tn("div",undefined,"scan-grid");
+  const caption=tn("p","","val-note"), file=tn("input"), cutoff=tn("input"), results=tn("div");
+  panel.id="grant-review";
+  file.type="file"; file.accept=".json";
+  cutoff.type="date";
+  cutoff.max=cutoff.value=new Date(Date.parse(report.as_of)-(report.sec_issuers?86400000:0)).toISOString().slice(0,10);
+  for (const [name,control] of [["Utility grants JSON",file],["Evidence through",cutoff]]) {
+    const label=tn("label",name);
+    control.setAttribute("aria-label",name);
+    label.append(control); grid.append(label);
+  }
+  let key=null, version=0;
+  function clear() { version++; results.replaceChildren(); }
+  function reset() { clear(); file.value=""; }
+  panel.syncIssuer=()=>{
+    if (issuer.value===key) return;
+    reset(); key=issuer.value;
+    const row=report.rows.find(r=>securityKey(r)===key);
+    caption.textContent=row ? row.ticker+" · CIK "+row.cik+" · US utility grants by documented assignee at issue. Current ownership may differ." : "Select a company.";
+  };
+  issuer.addEventListener("change",panel.syncIssuer);
+  file.onchange=cutoff.oninput=clear;
+  async function read() {
+    panel.syncIssuer();
+    clear();
+    const current=version, item=file.files[0], row=report.rows.find(r=>securityKey(r)===key);
+    try {
+      if (!row || !item || item.size>5000000 || !cutoff.value || cutoff.value>cutoff.max)
+        throw Error("Select a company, local JSON up to 5 MB and a date through "+cutoff.max+".");
+      const source=await item.text();
+      if (current!==version || key!==issuer.value) return;
+      const review=issuerGrants(JSON.parse(source),String(row.cik).padStart(10,"0"),cutoff.value);
+      const search=tn("input"), table=tn("div"), summary=tn("p","","val-note");
+      search.type="search"; search.placeholder="Number, title or linked organization";
+      search.setAttribute("aria-label","Filter patents");
+      let offset=0;
+      function draw() {
+        const q=search.value.trim().toLowerCase();
+        const rows=review.rows.filter(r=>[r.id,r.title,...r.matches.map(a=>a.name)].some(s=>s.toLowerCase().includes(q)));
+        summary.textContent=rows.length+" filtered · "+review.rows.length+" issuer grants of "+review.eligible+
+          " eligible records · "+review.unresolved+" with unresolved assignees in file · "+cutoff.value;
+        table.replaceChildren();
+        if (!rows.length) { table.append(tn("p","No matching grant in the supplied evidence.","val-note")); return; }
+        const cells=rows.slice(offset,offset+15).map(r=>{
+          const evidence=tn("div");
+          for (const {name,link} of r.matches) {
+            const line=tn("p");
+            line.append(connectedLink(name+" · "+link.assignee_id,link.url),
+              document.createTextNode(" · "+link.reviewer+" · known "+link.known));
+            evidence.append(line);
+          }
+          return [connectedLink("US "+r.id,"https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/"+r.id),
+            r.issued,r.known,r.title,evidence,r.matches.length+" / "+r.assignees+(r.unknown?" · incomplete":"")];
+        });
+        table.append(terminalTable(["Grant","Issued","Known","Title","Organization · evidence","Linked / listed"],cells));
+        if (offset) table.append(tb("Previous grants",()=>{offset-=15;draw();}));
+        if (offset+15<rows.length) table.append(tb("Next grants",()=>{offset+=15;draw();}));
+      }
+      search.oninput=()=>{offset=0;draw();};
+      results.append(search,summary,table);
+      draw();
+    } catch (e) {
+      if (version===current) results.replaceChildren(tn("p",e instanceof SyntaxError?"Invalid JSON. Check the grant packet.":e.message,"val-alert"));
+    }
+  }
+  const fields=tn("details");
+  fields.append(tn("summary","Required fields"),
+    tn("p","Provide patents with patent_id, patent_date, known, patent_title and assignees (assignee_id, assignee_organization). Include links with assignee_id, cik, start, end (exclusive or null), known, decision (confirmed), reviewer and url. ISO dates and text IDs. Organization evidence only. Files stay local.","val-note"));
+  panel.append(tn("summary","Patents · issuer and assignee evidence"),caption,grid,fields,
+    tb("Review grants",read),tb("Clear grant file",reset),results);
   $("investment-from-brain").before(panel);
   panel.syncIssuer();
 }
