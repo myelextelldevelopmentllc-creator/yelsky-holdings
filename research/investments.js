@@ -556,6 +556,7 @@ function issuerDisclosures(data,cik,through,history=false) {
     for(const name of names.split(" ")) check(test(r[name]),"Check "+name+" in the disclosure.");
   }
   const types={
+    "Holdings":["As of","Public","Lag days","Type","Portfolio","Instrument","Weight %","Shares","Evidence basis"],
     "Audit fees":["Auditor","Period start","Period end","Currency","Audit","Audit related","Tax","Other","Non-audit %¹","Engagement"],
     "Funding":["Type","Agency","Recipient ID","Recipient","Program","Award date","Currency","Current total","Status"],
     "Restructuring":["Action","Counterparty","Stage","Stage date","Terms","Change from prior"],
@@ -576,7 +577,8 @@ function issuerDisclosures(data,cik,through,history=false) {
     if(!groups.has(r.id)) groups.set(r.id,[]);
     groups.get(r.id).push(r);
   }
-  const results=[], totals=new Map();
+  const results=[], totals=new Map(), portfolios=new Map(), overlaps=[];
+  let count=0;
   for(const versions of groups.values()) {
     versions.sort((a,b)=>a.sequence-b.sequence);
     const seen=new Set();
@@ -588,7 +590,37 @@ function issuerDisclosures(data,cik,through,history=false) {
         "Ambiguous or incomplete history. Include prior versions in sequence with explicit replacements.");
       seen.add(r.version);
       let values;
-      if(analysis==="Audit fees") {
+      if(analysis==="Holdings") {
+        fields(r,"portfolio classification basis instrument");
+        check(["Index","Institution","Hedge fund","ETF"].includes(r.kind) && r.public===true &&
+          day(r.period) && r.period<=r.filed && day(r.released) && r.filed<=r.released && r.released<=r.known &&
+          day(r.mapped) && r.mapped<=r.known && r.mapped>=data.linkKnown &&
+          (!prev || prev.portfolio===r.portfolio && prev.kind===r.kind && prev.period===r.period &&
+            prev.instrument===r.instrument && prev.known<=r.known && prev.released<=r.released),
+          "Check public release, mapping date and portfolio identity.");
+        check(typeof r.complete==="boolean" && Array.isArray(r.positions) && r.positions.length,
+          "Supply positions and a completeness flag.");
+        const weights=new Map();
+        let sum=0,shares=null;
+        for(const h of r.positions) {
+          check(++count<=25000 && text(h?.security) && !weights.has(h.security) &&
+            Number.isFinite(h.weightPct) && h.weightPct>=0 && h.weightPct<=100 && money(h.shares),
+            "Use at most 25,000 positions with unique security IDs, long weights and shares or null.");
+          weights.set(h.security,h.weightPct);
+          sum+=h.weightPct;
+          if(h.security===r.instrument) shares=h.shares;
+        }
+        check(sum<=100.0001 && (!r.complete || Math.abs(100-sum)<=0.0001),
+          "Check weight coverage. Complete samples must total 100%.");
+        const lag=(Date.parse(r.released)-Date.parse(r.period))/86400000;
+        values=[r.period,r.released,lag,r.kind,r.portfolio,r.instrument,weights.get(r.instrument)??null,shares,
+          [r.classification,r.basis,r.currency,"Mapped "+r.mapped,r.complete?"Complete per input":"Partial"].join(" · ")];
+        if(current) {
+          const key=JSON.stringify([r.portfolio,r.period]);
+          check(!portfolios.has(key) && portfolios.size<30,"Supply at most 30 distinct portfolio and period pairs.");
+          portfolios.set(key,{r,weights});
+        }
+      } else if(analysis==="Audit fees") {
         fields(r,"auditor engagement");
         fields(r,"audit related tax other",money);
         check(day(r.start) && day(r.end) && r.start<=r.end && r.end<=r.filed,"Verify the fee reporting period.");
@@ -627,9 +659,23 @@ function issuerDisclosures(data,cik,through,history=false) {
       prev=r;
     }
   }
+  const samples=[...portfolios.values()];
+  for(let i=0;i<samples.length;i++) for(const b of samples.slice(i+1)) {
+    const a=samples[i],x=a.r,y=b.r;
+    if(x.period!==y.period || x.kind==="Index" || y.kind==="Index") continue;
+    const comparable=x.complete && y.complete && x.currency===y.currency && x.basis===y.basis &&
+      x.instrument===y.instrument;
+    let common=0,share=0;
+    if(comparable) for(const [key,w] of a.weights) {
+      const other=b.weights.get(key);
+      if(w>0 && other>0) {common++;share+=Math.min(w,other);}
+    }
+    overlaps.push([x.period,x.portfolio,y.portfolio,comparable?common:null,comparable?Math.min(100,share):null,
+      comparable?x.basis+" · "+x.currency:"Withheld · verify basis or coverage"]);
+  }
   results.sort((a,b)=>b.at(-3).localeCompare(a.at(-3)) || a[0].localeCompare(b[0]));
   return {headers:["Record","Version","View",...types[analysis],"Filed","Known","Source"],rows:results,
-    link:data.linkKnown<=through?[data.entity,data.linkSource,data.linkKnown].join(" · "):null,
+    overlaps,link:data.linkKnown<=through?[data.entity,data.linkSource,data.linkKnown].join(" · "):null,
     totals:[...totals.values()].map(g=>[...g.terms,g.reported+"/"+g.count,
       g.count===g.reported && g.total<=Number.MAX_SAFE_INTEGER?g.total:null])};
 }
@@ -673,6 +719,21 @@ function initIssuerDisclosures() {
         });
         results.append(terminalTable([...report.headers.slice(0,-3),"Evidence"],cells));
       }
+      if(data.analysis==="Holdings") {
+        results.append(tn("p","Reported long weights only. Blank weight means absent from supplied lines. Partial reports cannot establish absence or portfolio overlap. Verify effective dates, mapping and classification evidence.","val-note"));
+        const pairs=report.overlaps.filter(includes);
+        if(pairs.length) {
+          const box=tn("div");
+          function page(i) {
+            box.replaceChildren(tn("h4","Latest comparable reports · portfolio overlap"),
+              terminalTable(["As of","Portfolio A","Portfolio B","Common securities","Overlap %","Basis"],
+                pairs.slice(i,i+10).map(format)));
+            if(i) box.append(tb("Previous pairs",()=>page(i-10)));
+            if(i+10<pairs.length) box.append(tb("More pairs",()=>page(i+10)));
+          }
+          page(0);results.append(box);
+        }
+      }
       if(data.analysis==="Audit fees") results.append(tn("p","¹ Tax and other fees / all four reported categories. Review the source classification. No independence determination.","val-note"));
       if(data.analysis==="Capital") results.append(tn("p","Contract language only. Trigger activation and conversion are unverified.","val-note"));
       if(totals.length) results.append(tn("h4","Award totals · latest versions by award year · group filter"),
@@ -712,10 +773,11 @@ function initIssuerDisclosures() {
   const help=tn("details");
   help.append(tn("summary","Extract fields"),
     tn("p","Use analysis, cik, entity, linkKnown, linkSource and rows. Each row needs entity, id, sequence from 1, version, replaces (prior version or null), filed, known and source. Dates use YYYY-MM-DD. Use full replacements and currency codes for amounts.","val-note"),
+    tn("p","Holdings · public true, portfolio, period, released, mapped, instrument, kind (Index, Institution, Hedge fund or ETF), classification source, basis, currency, complete flag and positions (security, weightPct, shares or null). Supply a stable security ID matching the selected issuer for instrument. Use full long-only reports for overlap.","val-note"),
     tn("p","Audit fees · auditor, engagement, start, end, audit, related, tax, other. Funding · kind (Grant or Contract), agency, recipientId, recipient, program, awarded, amount, status (Active, Completed or Cancelled).","val-note"),
     tn("p","Restructuring · action, counterparty, stage, stageDate, terms. Capital · instrument, balanceDate, issued, outstanding, trigger, absorption. Use null for missing amounts.","val-note"));
   grid.append(tb("Clear disclosures",clear));
-  panel.append(tn("summary","Issuer disclosures · fees, funding, restructuring and capital"),caption,grid,
+  panel.append(tn("summary","Issuer disclosures · holdings, fees, funding, restructuring and capital"),caption,grid,
     help,status,results);
   $("investment-from-brain").before(panel);
   panel.syncIssuer();
