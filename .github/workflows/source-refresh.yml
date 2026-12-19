@@ -1,5 +1,11 @@
 name: Check provider connections and refresh public indicators
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      recovery:
+        description: Check only the six previously unsuccessful providers, without publishing
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency: graphite-source-refresh
@@ -14,6 +20,7 @@ jobs:
           persist-credentials: false
       - name: Check provider responses and normalize public time series
         env:
+          RECOVERY: ${{ inputs.recovery }}
           ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
           ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
           ALPHA_VANTAGE_API_KEY: ${{ secrets.ALPHA_VANTAGE_API_KEY }}
