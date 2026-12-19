@@ -205,6 +205,15 @@ class Reconciliation(unittest.TestCase):
                     self.assertIn("scripts/audits/test_online_labor.py", row["Tests"].split())
                     self.assertIn("tests/test_online_labor.mjs", row["Tests"].split())
 
+    def test_wdi_view_evidence(self):
+        for fid, pr, check in (("YEL-MACRO-001", "#250", "atlas_sources"),
+                               ("YEL-MACRO-002", "#241", "economic_series")):
+            row = next(r for r in self.rows if r["ID"] == fid)
+            self.assertEqual(row["Implementation"], "Partial")
+            self.assertTrue({pr, "#247"}.issubset(row["OpenPRs"].split()))
+            for test in ("world_views", check):
+                self.assertIn(f"tests/browser_{test}.py", row["Tests"].split())
+
     def test_public_workflow_coverage_and_limits(self):
         cases = {
             "filed_comparison": ("#242", "TERMINAL-014 TERMINAL-015 TERMINAL-016 TERMINAL-022 TERMINAL-023 UI-008 UI-014"),
