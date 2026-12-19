@@ -107,6 +107,7 @@ const GraphitePlots = (() => {
 let refreshGraphitePlots = () => {};
 function initGraphitePlots() {
   mountConstituents();
+  mountIntradaySample();
   $("gp").hidden = false;
   const mode = $("gp-mode"), interval = $("gp-interval"), range = $("gp-window");
   const host = $("gp-plot"), output = $("gp-output"), status = $("gp-source");
@@ -614,6 +615,134 @@ function mountConstituents() {
     tn("p","Include universe, unit (USD), basis (total return), membershipKnown, formation, skip, previous, asOf and rows. Each row needs id, sector, source, start and end (exclusive or null). Each observation requires date, known and value. Use formationIndex, skipIndex, priorIndex, endIndex, trailingCash, close and marketCap. Omit unavailable observations.","val-note"));
   panel.append(tn("summary","Market breadth and constituent ranks"),controls,
     tn("p","Local universe independent of selected issuer. Supply consecutive market sessions, adjusted return indexes, matching trailing 12-month per-share cash and historical capitalization. Smallest first is a ranking, without a fixed microcap threshold.","val-note"),status,table,guide);
+  $("gp-history").after(panel);
+  new MutationObserver(()=>{panel.hidden=$("gp").classList.contains("expanded");}).observe($("gp"),{attributes:true,attributeFilter:["class"]});
+}
+
+function intradaySample(p,at,minutes) {
+  const text=s=>typeof s==="string" && s.trim()!=="" && s.length<=180;
+  const stamp=s=>text(s) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().replace(".000","")===s;
+  function check(ok,msg){if(!ok) throw Error(msg);}
+  check([p?.instrument,p?.venue,p?.source,p?.session,p?.eligibility].every(text) &&
+    typeof p.currency==="string" && /^[A-Z]{3}$/.test(p.currency) && p.unit==="shares" &&
+    Array.isArray(p.rows) && p.rows.length && p.rows.length<=25000,"Supply a single sourced venue sample with 1–25,000 observations.");
+  check([p.start,p.end,at].every(stamp) && p.start<p.end && p.end<=at &&
+    Date.parse(p.end)-Date.parse(p.start)<=86400000 && [1,5,15,30,60].includes(minutes),
+    "Choose a completed UTC window up to one day within the cutoff.");
+  const start=Date.parse(p.start),end=Date.parse(p.end),step=minutes*60000;
+  const iso=t=>new Date(t).toISOString().replace(".000","");
+  const bins=Array.from({length:Math.ceil((end-start)/step)},(_,i)=>({
+    start:iso(start+i*step),end:iso(Math.min(end,start+(i+1)*step)),volume:0,turnover:0,trades:0,quotes:0
+  }));
+  const versions=new Map();
+  let excluded=0,cancelled=0,corrected=0;
+  for(const r of p.rows) {
+    check(stamp(r?.known),"Use UTC timestamps with seconds and Z.");
+    if(r.known>at) continue;
+    check(text(r.id) && Number.isSafeInteger(r.version) && r.version>0 && ["trade","quote"].includes(r.type) &&
+      stamp(r.time) && r.time>=p.start && r.time<p.end && r.time<=r.known &&
+      r.instrument===p.instrument && r.venue===p.venue && typeof r.cancelled==="boolean",
+      "Check observation time, venue, instrument, version and cancellation flag.");
+    if(!versions.has(r.id)) versions.set(r.id,[]);
+    versions.get(r.id).push(r);
+  }
+  const price=x=>Number.isFinite(x) && x>=0.000001 && x<=1e9;
+  const size=x=>Number.isSafeInteger(x) && x>0 && x<=1e11;
+  const seqs=new Set();
+  for(const group of versions.values()) {
+    group.sort((a,b)=>a.version-b.version);
+    group.forEach((r,i)=>check(r.version===i+1 && r.type===group[0].type && (!i || group[i-1].known<=r.known),
+      "Resolve duplicate or incomplete version history."));
+    const r=group[group.length-1];
+    corrected+=group.length-1;
+    if(r.cancelled){cancelled++;continue;}
+    const b=bins[Math.floor((Date.parse(r.time)-start)/step)];
+    if(r.type==="trade") {
+      check(typeof r.eligible==="boolean","Classify trade eligibility.");
+      if(!r.eligible){excluded++;continue;}
+      check(price(r.price) && size(r.shares),"Invalid trade price or shares.");
+      b.volume+=r.shares;b.turnover+=r.price*r.shares;b.trades++;
+    } else {
+      check(price(r.bid) && price(r.ask) && r.ask>=r.bid && size(r.bidShares) && size(r.askShares) &&
+        Number.isSafeInteger(r.sequence) && r.sequence>=0 && !seqs.has(r.sequence),
+        "Check positive quote sizes, uncrossed prices and unique quote sequence.");
+      seqs.add(r.sequence);b.quotes++;
+      if(!b.last || r.time>b.last.time || r.time===b.last.time && r.sequence>b.last.sequence) b.last=r;
+    }
+  }
+  let volume=0,turnover=0,spreads=0,observed=0,traded=0;
+  for(const b of bins) {
+    b.vwap=b.volume?b.turnover/b.volume:null;
+    if(b.volume) traded++;
+    turnover+=b.turnover;volume+=b.volume;
+    if(b.last) {
+      b.spread=b.last.ask-b.last.bid;
+      b.bps=20000*b.spread/(b.last.ask+b.last.bid);
+      spreads+=b.bps;observed++;
+    }
+  }
+  return {bins,volume,vwap:volume?turnover/volume:null,meanBps:observed?spreads/observed:null,
+    observed,traded,excluded,cancelled,corrected};
+}
+
+function mountIntradaySample() {
+  const panel=tn("details"),controls=tn("div"),file=tn("input"),cut=tn("input"),interval=tn("select");
+  const status=tn("p","","val-note"),output=tn("div");
+  panel.id="intraday-sample";panel.style.flexBasis="100%";panel.style.minWidth="0";
+  Object.assign(controls.style,{display:"flex",flexWrap:"wrap",gap:"6px",alignItems:"center"});
+  status.setAttribute("role","status");
+  file.type="file";file.accept=".json";cut.type="datetime-local";cut.step="1";cut.value=cut.max=report.as_of+"T23:59:59";
+  for(const n of [1,5,15,30,60]) interval.add(new Option(n+" min",String(n)));
+  for(const [name,el] of [["Observations JSON",file],["Known by UTC",cut],["Sample interval",interval]]) {
+    const label=tn("label",name+" ");el.setAttribute("aria-label",name);label.append(el);controls.append(label);
+  }
+  let token=0,sample;
+  function draw() {
+    output.replaceChildren();status.textContent="";
+    if(!sample) return;
+    try {
+      if(!cut.validity.valid) throw Error("Choose a cutoff through "+report.as_of+".");
+      const p=sample,at=cut.value+(cut.value.length===16?":00Z":"Z");
+      const s=intradaySample(p,at,Number(interval.value)),n=s.bins.length;
+      const fmt=x=>x==null?"—":x.toLocaleString("en-US",{maximumFractionDigits:7});
+      status.textContent=[p.instrument,p.venue,p.session,p.currency,p.source,"Known by "+at,"Trade rule · "+p.eligibility].join(" · ");
+      const box=tn("div");
+      function page(i) {
+        const utc=t=>t.slice(0,10)+" "+t.slice(11,19);
+        const rows=s.bins.slice(i,i+12).map(b=>[utc(b.start),utc(b.end),b.last?utc(b.last.time):null,b.quotes,fmt(b.last?.bid),fmt(b.last?.ask),
+          fmt(b.last?.bidShares),fmt(b.last?.askShares),fmt(b.spread),fmt(b.bps),b.trades,fmt(b.volume||null),fmt(b.vwap)]);
+        box.replaceChildren(terminalTable(["Start UTC","End excl.","Quote UTC","Quotes","Bid","Ask","Bid sh","Ask sh","Spread","bp","Trades","Trade sh","VWAP"],rows));
+        if(i) box.append(tb("Previous",()=>page(i-12)));
+        if(i+12<n) box.append(tb("Next",()=>page(i+12)));
+      }
+      page(0);
+      output.append(tn("p","Quoted intervals "+s.observed+"/"+n+" · Mean spread "+fmt(s.meanBps)+" bp · Traded intervals "+
+        s.traded+"/"+n+" · Observed volume "+fmt(s.volume||null)+" shares · Sample VWAP "+fmt(s.vwap)+" "+p.currency),
+        tn("p","Excluded trades "+s.excluded+" · Cancelled "+s.cancelled+" · Replaced versions "+s.corrected+
+          " · Missing intervals may reflect gaps or inactivity. No carry-forward.","val-note"),box);
+    } catch(e) {output.replaceChildren();status.textContent=e.message;}
+  }
+  function clear(){token++;file.value="";sample=null;draw();}
+  file.onchange=async()=>{
+    const item=file.files[0];clear();const seq=token;
+    if(!item) return;
+    try {
+      if(item.size>8000000) throw Error();
+      const data=JSON.parse(await item.text());
+      if(seq!==token) return;
+      if(!data || typeof data!=="object") throw Error();
+      sample=data;draw();
+    } catch {if(seq===token) status.textContent="Use an intraday JSON object up to 8 MB.";}
+  };
+  cut.oninput=interval.onchange=draw;controls.append(tb("Clear observations",clear));
+  const help=tn("details");
+  help.append(tn("summary","Observation fields"),
+    tn("p","Supply instrument, venue, session, source, eligibility, currency, unit (shares), start, end and rows. Use UTC timestamps with seconds and Z. Rows need instrument, venue, id, type, time, known, version from 1 and cancelled flag.","val-note"),
+    tn("p","quote · sequence, bid, ask, bidShares, askShares. trade · eligible flag, price and shares. Use full replacements.","val-note"));
+  panel.append(tn("summary","Intraday research · spreads, depth and VWAP"),
+    tn("p","Private instrument independent of chart selection. Last quote per interval, equally weighted across observed intervals. VWAP uses eligible trades only. Research use only.","val-note"),
+    controls,help,status,output);
   $("gp-history").after(panel);
   new MutationObserver(()=>{panel.hidden=$("gp").classList.contains("expanded");}).observe($("gp"),{attributes:true,attributeFilter:["class"]});
 }
