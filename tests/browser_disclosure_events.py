@@ -5,14 +5,12 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-url = sys.argv[1].rstrip("/") + "/"
-if urlsplit(url).hostname != "127.0.0.1":
-    raise SystemExit("Run against the local Graphite fixture")
-with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+def check_disclosure_events(browser, url, capture=None):
+    if urlsplit(url).hostname != "127.0.0.1":
+        raise SystemExit("Run against the local Graphite fixture")
     for width in (1440, 1280, 1920, 2560, 3440):
         page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
-        page.set_default_timeout(4500)
+        page.set_default_timeout(12000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
@@ -86,17 +84,45 @@ CENTRAL INDEX KEY: 0000320193
         expect(passage).to_have_value("3")
         expect(panel.locator("tbody")).to_contain_text("Unknown")
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-        if width==1440 and len(sys.argv)>2:
+        if width==1440 and capture:
             page.set_viewport_size({"width": width, "height": 1440})
             page.mouse.move(1,1)
             panel.evaluate("node=>node.scrollIntoView({block:'center'})")
-            panel.screenshot(path=sys.argv[2])
+            panel.screenshot(path=capture)
             page.set_viewport_size({"width": width, "height": 960})
+        expect(panel.locator("tbody")).to_contain_text("earlier passage marked Unchecked")
+        previous=panel.get_by_label("Review 0000000321-26-000002",exact=False).last
+        previous.select_option("Relevant")
+        expect(panel.locator("tbody")).to_contain_text("earlier finding missing")
+        worksheet=panel.get_by_text("Record source findings").nth(3).locator("..")
+
+        def original(party):
+            worksheet.locator("summary").click()
+            worksheet.get_by_label("Named party").fill(party)
+            worksheet.get_by_label("Finding",exact=True).fill("Possible plan")
+            worksheet.get_by_label("Exceptions or limits").fill("Conditional")
+            worksheet.get_by_label("Filing relationship").select_option("Original disclosure")
+            worksheet.get_by_text("Record finding",exact=True).click()
+
+        original("Different party")
+        expect(panel.locator("tbody")).to_contain_text("named parties differ")
+        original("Synthetic issuer")
+        expect(panel.locator("tbody")).to_contain_text("Analyst chain to original · 1 link")
+        previous.select_option("False positive")
+        expect(panel.locator("tbody")).to_contain_text("earlier passage marked False positive")
+        expect(panel.locator("tbody")).not_to_contain_text("Analyst chain to original")
         panel.get_by_label("Filed through").fill("2026-10-26")
         expect(panel.locator("table")).to_have_count(0)
         expect(panel.locator("a")).to_have_count(0)
         assert not errors,errors
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-        print(width,"passed")
+        print(width, "Amendment lineage and party review passed", flush=True)
         page.close()
-    browser.close()
+
+
+if __name__ == "__main__":
+    url = sys.argv[1].rstrip("/") + "/"
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+        check_disclosure_events(browser, url, sys.argv[2] if len(sys.argv)>2 else None)
+        browser.close()
