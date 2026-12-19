@@ -98,6 +98,8 @@ function renderEarningsCalendar() {
   );
 }
 function renderExtendedResearch(host, row, onSections) {
+  if(report.sec_issuers) mountPublicFilings(host,row,report.as_of);
+  renderSecComparison(host, row, report.as_of);
   host.append(
     valElement("h3", "FMP fundamentals, estimates & transcripts"),
     valElement(
@@ -301,4 +303,809 @@ function renderExtendedResearch(host, row, onSections) {
     ],
   });
   onSections(sections);
+}
+
+// SEC complete submissions are untrusted local text. Never mount their HTML.
+function secSubmissionReview(source, issuer, cutoff, notesOnly = false) {
+  if (typeof source !== "string" || source.length > 25000000)
+    throw Error("Use a complete EDGAR submission up to 25 MB.");
+  const header = source.match(/<SEC-HEADER>([\s\S]*?)<\/SEC-HEADER>/i)?.[1];
+  if (!header) throw Error("Missing SEC header. Use the complete submission text file.");
+  function field(label) {
+    const lines = header.split(/\r?\n/).map(s => s.trim()).filter(s => s.startsWith(label + ":"));
+    if (lines.length !== 1) throw Error("Missing or ambiguous " + label + ".");
+    return lines[0].slice(label.length + 1).trim();
+  }
+  function date(s) {
+    const iso = s.replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || !Number.isFinite(Date.parse(iso)) ||
+        new Date(iso).toISOString().slice(0,10) !== iso) throw Error("Invalid filing date.");
+    return iso;
+  }
+  const cik = field("CENTRAL INDEX KEY"), accession = field("ACCESSION NUMBER");
+  if (!/^\d{10}$/.test(cik) || cik !== String(issuer).padStart(10,"0") || !Number(cik))
+    throw Error("This submission does not identify the selected issuer.");
+  if (!/^\d{10}-\d{2}-\d{6}$/.test(accession)) throw Error("Invalid accession.");
+  const form = field("CONFORMED SUBMISSION TYPE");
+  if (!/^(10-K|10-Q|8-K)(\/A)?$/.test(form)) throw Error("Use a 10-K, 10-Q, 8-K or amendment.");
+  const filed = date(field("FILED AS OF DATE")), period = date(field("CONFORMED PERIOD OF REPORT"));
+  if (filed > date(cutoff) || period > filed) throw Error("Outside the filing cutoff or inconsistent period.");
+  const url = "https://www.sec.gov/Archives/edgar/data/" + Number(cik) + "/" +
+    accession.replaceAll("-", "") + "/" + accession + "-index.htm";
+  const documents = source.split(/<DOCUMENT>/i).slice(1);
+  const primary = documents.filter(doc => doc.match(/^\s*<TYPE>([^\r\n]+)/im)?.[1].trim() === form &&
+    /^\s*<SEQUENCE>1\s*$/im.test(doc));
+  if (primary.length !== 1) throw Error("Expected one matching primary filing document.");
+  const raw = primary[0].match(/<TEXT>([\s\S]*?)<\/TEXT>/i)?.[1];
+  if (!raw) throw Error("Primary document has no text.");
+  if (notesOnly===true || notesOnly==="auditors") {
+    if (!form.startsWith("10-K")) throw Error(notesOnly==="auditors"?"Auditor history requires a 10-K or 10-K/A.":"Annual notes require a 10-K or 10-K/A.");
+    if (notesOnly==="auditors")
+      return {cik,accession,form,period,filed,url,auditor:annualSecNotes(raw,cik,period,true)};
+    return {cik, accession, form, period, filed, url, notes:annualSecNotes(raw,cik,period)};
+  }
+  function readLines(raw) {
+  const clean = raw.replace(/<(script|style|ix:header|ix:hidden)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<\/?(?:p|div|li|br|h[1-6]|tr|table)\b[^>]*>/gi, "\n")
+    .replace(/<[^<>]+>/g, " ").replace(/&(?:nbsp|#160|#xa0);/gi, " ")
+    .replace(/&(?:#8217|rsquo);/gi, "'").replace(/&amp;/gi, "&");
+  const lines = clean.split(/\r?\n/).map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+  if (lines.length > 150000) throw Error("Too many document lines for this view.");
+  return lines;
+  }
+  const lines=readLines(raw);
+  if (notesOnly==="passages") {
+    const matches=filingPassages(lines,form);
+    for (const doc of documents) {
+      const type=doc.match(/^\s*<TYPE>(EX-10(?:[.\-]\d+)?)\s*$/im)?.[1];
+      const sequence=doc.match(/^\s*<SEQUENCE>(\d+)\s*$/im)?.[1];
+      if (!type || !sequence || sequence==="1") continue;
+      const contract=doc.match(/<TEXT>([\s\S]*?)<\/TEXT>/i)?.[1];
+      if (!contract) continue;
+      matches.push(...filingPassages(readLines(contract),type+" #"+sequence,true));
+      if (matches.length>2000) throw Error("Too many passage candidates. Review individual contracts.");
+    }
+    return {cik,accession,form,period,filed,url,matches};
+  }
+  const kinds = form.startsWith("8-K") ? {
+    "1.03": ["Bankruptcy or receivership", /bankruptcy|receivership/i],
+    "4.01": ["Auditor changes", /accountant|auditor/i],
+    "5.02": ["Directors and officers", /director|officer|compensatory/i],
+  } : {
+    "1A": ["Risk factors", /risk factors/i],
+    [form.startsWith("10-K") ? "3" : "1"]: ["Legal proceedings", /legal proceedings/i],
+    ...(form.startsWith("10-K") ? {"9": ["Auditor changes", /accountant/i]} : {}),
+  };
+  const sections = [];
+  let current;
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i].match(/^item\s+(\d{1,2}(?:\.\d{2}|[a-z])?)(?=[\s.\-:–—]|$)/i);
+    if (match || /^(?:part [ivx]+\b|signatures?$|exhibit index$)/i.test(lines[i])) {
+      current = null;
+      if (!match) continue;
+      const item = match[1].toUpperCase(), spec = kinds[item];
+      if (!spec || !spec[1].test((lines[i] + " " + (lines[i+1] || "")).slice(0,250))) continue;
+      current = { item, topic:spec[0], line:i+1, paragraphs:[] };
+      sections.push(current);
+    }
+    if (current) current.paragraphs.push(lines[i]);
+  }
+  // Index entries often duplicate headings. Keep the longest matching body and
+  // show the candidate count so an analyst can check the filing for omissions.
+  const items = [];
+  for (const item of Object.keys(kinds)) {
+    const matches = sections.filter(s => s.item === item)
+      .map(s => ({...s, length:s.paragraphs.join(" ").length})).sort((a,b) => b.length-a.length);
+    if (matches[0]?.length >= 60 && matches[0].paragraphs.length >= 2)
+      items.push({...matches[0], candidates:matches.length});
+  }
+  if (!items.length) throw Error("No supported section with a readable body. Check the original filing.");
+  items.sort((a, b) => a.line - b.line);
+  return { cik, accession, form, period, filed, url, items };
+}
+
+function secSectionChanges(earlier, later) {
+  const count = rows => {
+    const map = new Map();
+    for (const row of rows) map.set(row, (map.get(row) || 0) + 1);
+    return map;
+  };
+  function unmatched(rows, other) {
+    const left = count(other);
+    return rows.filter(row => {
+      if (!left.get(row)) return true;
+      left.set(row, left.get(row) - 1);
+      return false;
+    });
+  }
+  return { removed:unmatched(earlier, later), added:unmatched(later, earlier) };
+}
+
+function renderSecComparison(host, row, cutoff) {
+  const box = valElement("details"), grid = valElement("div", undefined, "scan-grid");
+  box.id = "sec-compare";
+  host.append(box);
+  const files = valElement("input"), through = valElement("input"), output = valElement("div");
+  files.type = "file"; files.multiple = true; files.accept = ".txt";
+  through.type = "date"; through.max = through.value = cutoff;
+  output.setAttribute("aria-live","polite");
+  for (const [name,input] of [["EDGAR submissions",files],["Filed through",through]]) {
+    const label = valElement("label", name);
+    input.setAttribute("aria-label",name);
+    label.append(input); grid.append(label);
+  }
+  let generation = 0;
+  function clear() { generation++; output.replaceChildren(); }
+  files.onchange = through.oninput = clear;
+  async function read(notesOnly) {
+    clear();
+    const ticket = generation;
+    try {
+      const selected = [...files.files];
+      if (!selected.length || selected.length > 8 || selected.some(f => f.size > 25000000) ||
+          selected.reduce((n,f) => n+f.size,0) > 50000000)
+        throw Error("Choose 1–8 submissions up to 25 MB each and 50 MB total.");
+      if (!through.value || through.value > cutoff) throw Error("Use a date within the report cutoff.");
+      const reports = [];
+      for (const file of selected) {
+        const text = await file.text();
+        if (ticket !== generation) return;
+        const r = secSubmissionReview(text, row.cik, through.value, notesOnly);
+        if (reports.some(s => s.accession === r.accession)) throw Error("Duplicate accession.");
+        reports.push(r);
+      }
+      reports.sort((a,b) => a.filed.localeCompare(b.filed) || a.accession.localeCompare(b.accession));
+      if (notesOnly==="passages") {renderFilingPassages(output,reports);return;}
+      if (notesOnly==="auditors") {renderAuditorHistory(output,reports);return;}
+      if (notesOnly) {
+        output.append(valElement("p","Reported USD facts only. Check members for overlap, omissions and eliminations. Maturity buckets may be incomplete. Each filing stands alone.","val-note"),
+          ...reports.map(renderNoteTables));
+        return;
+      }
+      const topics = new Set(reports.flatMap(r => r.items.map(s => s.topic)));
+      const select = valElement("select"), result = valElement("div");
+      select.setAttribute("aria-label", "Disclosure topic");
+      for (const topic of topics) select.append(valElement("option",topic));
+      output.append(select,result);
+      function show() {
+        result.replaceChildren();
+        let prev = null;
+        for (const r of reports) {
+          const item = r.items.find(s => s.topic === select.value);
+          const link = valElement("a",r.accession);
+          link.href = r.url; link.target = "_blank"; link.rel = "noopener noreferrer";
+          const title = valElement("p", r.form + " · filed " + r.filed + " · report " + r.period + " · ");
+          title.append(link);
+          result.append(title);
+          if (!item) {
+            result.append(valElement("p","No matching section extracted. The event status is unknown.","val-note"));
+            prev = null;
+            continue;
+          }
+          result.append(valElement("p","Item " + item.item + " · normalized line " + item.line +
+            " · " + item.candidates + " heading(s) · longest match shown","val-note"));
+          function excerpts(name, paragraphs, expanded) {
+            const group = valElement("details");
+            group.open = expanded;
+            group.append(valElement("summary",name + " · " + paragraphs.length + " lines"));
+            let index = 0;
+            function more() {
+              button.remove();
+              for (const p of paragraphs.slice(index,index+12)) {
+                const line = valElement("p",p);
+                line.style.overflowWrap = "anywhere";
+                group.append(line);
+              }
+              index += 12;
+              if (index < paragraphs.length) group.append(button);
+            }
+            const button = action("Next 12 lines",more);
+            more();
+            result.append(group);
+          }
+          if (prev && prev.filed < r.filed && prev.family === r.form.split("/")[0]) {
+            const diff = secSectionChanges(prev.paragraphs,item.paragraphs);
+            excerpts("Removed from " + prev.accession,diff.removed,true);
+            excerpts("Added in " + r.accession,diff.added,true);
+          } else if (prev) {
+            result.append(valElement("p","Different form families or same filing date. Compare manually.","val-note"));
+          }
+          excerpts("Extracted text",item.paragraphs,reports.length === 1);
+          prev = { ...item, filed:r.filed, accession:r.accession, family:r.form.split("/")[0] };
+        }
+      }
+      select.onchange = show;
+      show();
+    } catch (e) {
+      if (ticket === generation) output.replaceChildren(valElement("p",e.message,"val-alert"));
+    }
+  }
+  box.append(valElement("summary","SEC filing comparison · optional private documents for risks, legal proceedings, auditors and 8-K items"),
+    valElement("p",row.ticker+" · Select local complete submission .txt files for one issuer. Review extracted passages at the source. Heading matches are leads only. Formatting changes can produce differences. No uploads or exports.","val-note"),
+    grid,action("Read filing sections",() => read(false)),
+    action("Review events and covenants",()=>read("passages")),
+    action("Annual XBRL notes",() => read(true)),action("Auditor history",()=>read("auditors")),
+    valElement("p","10-K inline XHTML · segment and geographic revenue, debt maturities and stock compensation · USD","val-note"),output);
+}
+// Parse only the primary XML-compatible annual inline document. Never create a
+// browsing context for a filing or import any of its nodes into the dashboard.
+function annualSecNotes(raw, cik, period, auditorsOnly=false) {
+  if (raw.length > 12000000 || /<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(raw))
+    throw Error("Use an XML-compatible primary document under 12 MB without DTDs.");
+  const doc = new DOMParser().parseFromString(raw.trim(), "application/xml");
+  if (doc.getElementsByTagName("parsererror").length || doc.getElementsByTagName("*").length > 180000)
+    throw Error("Unsupported annual XML document. Review the original notes.");
+  const instance = "http://www.xbrl.org/2003/instance";
+  const ix = "http://www.xbrl.org/2013/inlineXBRL";
+  const dim = "http://xbrl.org/2006/xbrldi";
+  const nodes = (root,ns,key) => [...root.getElementsByTagNameNS(ns,key)];
+  function single(root,ns,key) {
+    const list = nodes(root,ns,key);
+    return list.length===1 ? list[0].textContent.trim() : null;
+  }
+  function resolve(el,name) {
+    const match = /^([\w.-]+):([\w.-]+)$/.exec(name || "");
+    return match ? [el.lookupNamespaceURI(match[1]),match[2]] : [null,null];
+  }
+  const gaap = /^https?:\/\/fasb\.org\/us-gaap\/20\d\d(?:-\d\d-\d\d)?$/;
+  const axisNS = /^https?:\/\/fasb\.org\/(?:us-gaap|srt)\/20\d\d(?:-\d\d-\d\d)?$/;
+  const ids = new Set(), dollars = new Set(), contexts = new Map();
+  function unique(el) {
+    const id = el.getAttribute("id");
+    if (!id || ids.has(id)) throw Error("Missing or duplicated XBRL context or unit.");
+    ids.add(id);
+    return id;
+  }
+  for (const unit of nodes(doc,instance,"unit")) {
+    const id = unique(unit), measures = nodes(unit,instance,"measure");
+    if (measures.length !== 1 || unit.children.length !== 1 || measures[0].parentNode !== unit) continue;
+    const [ns,code] = resolve(measures[0],measures[0].textContent.trim());
+    if (ns === "http://www.xbrl.org/2003/iso4217" && code === "USD") dollars.add(id);
+  }
+  for (const ctx of nodes(doc,instance,"context")) {
+    const id = unique(ctx), ident = nodes(ctx,instance,"identifier");
+    if (ident.length !== 1 || !/^https?:\/\/www\.sec\.gov\/CIK$/.test(ident[0].getAttribute("scheme")) ||
+        ident[0].textContent.trim() !== cik || nodes(ctx,instance,"scenario").length ||
+        nodes(ctx,dim,"typedMember").length) continue;
+    const start = single(ctx,instance,"startDate"), end = single(ctx,instance,"endDate");
+    const instant = single(ctx,instance,"instant");
+    const days = (Date.parse(period)-Date.parse(start))/86400000+1;
+    if (auditorsOnly && (nodes(ctx,instance,"period").length!==1 ||
+        nodes(ctx,instance,"startDate").length!==1 || nodes(ctx,instance,"endDate").length!==1 ||
+        nodes(ctx,instance,"instant").length || nodes(ctx,instance,"segment").length)) continue;
+    const annual = end === period && /^\d{4}-\d\d-\d\d$/.test(start) && days >= 350 && days <= 380 &&
+      new Date(start).toISOString().slice(0,10) === start && !instant;
+    if (!annual && (instant !== period || start || end)) continue;
+    const members = nodes(ctx,dim,"explicitMember"), segments = nodes(ctx,instance,"segment");
+    if (members.length > 1 || segments.length !== members.length ||
+        segments.some(s => s.children.length !== 1 || members[0].parentNode !== s)) continue;
+    let group = "Consolidated", member = "", namespace = "";
+    if (members.length) {
+      const m = members[0], [ns,axis] = resolve(m,m.getAttribute("dimension"));
+      if (!axisNS.test(ns) || !["StatementBusinessSegmentsAxis","StatementGeographicalAxis"].includes(axis)) continue;
+      group = axis === "StatementBusinessSegmentsAxis" ? "Business segments" : "Geographic revenue";
+      [namespace,member] = resolve(m,m.textContent.trim());
+      if (!namespace || !member) continue;
+    }
+    contexts.set(id,{annual,start,group,member,namespace});
+  }
+  if (auditorsOnly) {
+    const entries=[];
+    for (const el of nodes(doc,ix,"nonNumeric")) {
+      const [ns,tag]=resolve(el,el.getAttribute("name"));
+      if (!/^https?:\/\/xbrl\.sec\.gov\/dei\/20\d\d(?:-\d\d-\d\d)?$/.test(ns) ||
+          !["AuditorName","AuditorLocation","AuditorFirmId"].includes(tag)) continue;
+      const ref=el.getAttribute("contextRef"), ctx=contexts.get(ref);
+      if (!ctx?.annual || ctx.member) continue;
+      if (el.children.length || ["format","continuedAt","target"].some(key=>el.hasAttribute(key)) ||
+          el.hasAttributeNS("http://www.w3.org/2001/XMLSchema-instance","nil"))
+        return {reason:"Unsupported auditor tag"};
+      entries.push({ns,ref,start:ctx.start,tag,value:el.textContent.trim().replace(/\s+/g," ")});
+    }
+    return auditorIdentity(entries);
+  }
+  const revenue = ["RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"];
+  const debt = ["NextTwelveMonths","YearTwo","YearThree","YearFour","YearFive","AfterYearFive"]
+    .map(s => "LongTermDebtMaturitiesRepaymentsOfPrincipalIn" + s);
+  debt[5] = "LongTermDebtMaturitiesRepaymentsOfPrincipalAfterYearFive";
+  const facts = new Map();
+  for (const f of nodes(doc,ix,"nonFraction")) {
+    const [ns,tag] = resolve(f,f.getAttribute("name"));
+    const context = f.getAttribute("contextRef"), c = contexts.get(context);
+    if (!gaap.test(ns) || !c || !dollars.has(f.getAttribute("unitRef"))) continue;
+    const turnover = revenue.includes(tag), comp = tag === "ShareBasedCompensation";
+    if (turnover ? !c.annual : c.member || (comp ? !c.annual : !debt.includes(tag) || c.annual)) continue;
+    const format = f.getAttribute("format"), scale = f.getAttribute("scale") ?? "0";
+    const [registry,style] = resolve(f,format);
+    const text = f.textContent.trim(), sign = f.getAttribute("sign");
+    if (f.hasAttributeNS("http://www.w3.org/2001/XMLSchema-instance","nil") ||
+        f.hasAttribute("continuedAt") || f.children.length ||
+        (format && (!/^https?:\/\/www\.xbrl\.org\/inlineXBRL\/transformation\//.test(registry) ||
+          !["num-dot-decimal","numdotdecimal"].includes(style))) ||
+        !/^-?\d{1,2}$/.test(scale) || Math.abs(Number(scale)) > 12 ||
+        !/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(text) ||
+        (sign !== null && sign !== "-")) continue;
+    const value = Number(text.replaceAll(",","")) * 10 ** Number(scale) * (sign === "-" ? -1 : 1);
+    if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) continue;
+    const key = JSON.stringify([tag,c.start,c.group,c.namespace,c.member]);
+    if (facts.has(key) && facts.get(key).value !== value)
+      throw Error("Conflicting values for a disclosure. Inspect the source.");
+    facts.set(key,{...c,context,tag,value});
+  }
+  const rows = [...facts.values()];
+  if (!rows.length || rows.length > 400) throw Error("No supported annual USD notes or too many values. Check the filing.");
+  const bridges = [];
+  for (const tag of revenue) {
+    const entries = rows.filter(f => f.tag === tag);
+    for (const start of new Set(entries.map(f => f.start))) {
+      const same = entries.filter(f => f.start === start);
+      const total = same.find(f => !f.member)?.value;
+      for (const group of ["Business segments","Geographic revenue"]) {
+        const parts = same.filter(f => f.group === group);
+        if (!parts.length) continue;
+        const sum = parts.reduce((n,f) => n+f.value,0);
+        if (Math.abs(sum)>Number.MAX_SAFE_INTEGER) throw Error("Component sum exceeds the supported range.");
+        bridges.push({tag,start,group,sum,total,gap:total === undefined ? null : total-sum});
+      }
+    }
+  }
+  return {rows,bridges};
+}
+
+// Keep the three DEI facts in one consolidated duration context. Never fill
+// missing fields from a prior filing, amended period or similarly named firm.
+function auditorIdentity(entries) {
+  if (!entries.length) return {reason:"No eligible auditor facts"};
+  const {ref,start,ns}=entries[0], fields=new Map();
+  for (const fact of entries) {
+    if (fact.ns!==ns || fact.ref!==ref || fact.start!==start)
+      return {reason:"Multiple auditor contexts"};
+    if (fields.has(fact.tag) && fields.get(fact.tag)!==fact.value)
+      return {reason:"Conflicting auditor facts"};
+    fields.set(fact.tag,fact.value);
+  }
+  const id=fields.get("AuditorFirmId"), name=fields.get("AuditorName"), location=fields.get("AuditorLocation");
+  if (!id || !name || !location) return {reason:"Incomplete auditor facts"};
+  if (!/^[1-9]\d*$/.test(id) || id.length>20 ||
+      ![name,location].every(v=>/^[\p{L}\p{N}].{0,149}$/u.test(v)))
+    return {reason:"Invalid auditor facts"};
+  return {ref,start,id,name,location};
+}
+
+function auditorHistory(reports) {
+  const rows=[...reports].sort((a,b)=>a.period.localeCompare(b.period) || a.filed.localeCompare(b.filed));
+  return rows.map((r,i)=>{
+    const prev=rows[i-1], a=r.auditor;
+    const revision=row=>row.form.endsWith("/A") || rows.some(other=>other!==row && other.period===row.period);
+    let status=a.reason;
+    if (!status) {
+      if (revision(r)) status="Review filing versions";
+      else if (!prev) status="First supplied period";
+      else if (prev.cik!==r.cik || prev.auditor.reason || revision(prev) || prev.filed>=r.filed ||
+               Date.parse(a.start)-Date.parse(prev.period)!==86400000) status="No comparable prior period";
+      else if (a.id!==prev.auditor.id) status="Different firm ID";
+      else if (a.name!==prev.auditor.name || a.location!==prev.auditor.location) status="Same ID · details differ";
+      else status="Same firm ID";
+    }
+    return {report:r,status};
+  });
+}
+
+function renderAuditorHistory(host,reports) {
+  const rows=auditorHistory(reports).map(({report:r,status})=>{
+    const a=r.auditor, link=valElement("a",r.accession);
+    link.href=r.url;link.target="_blank";link.rel="noopener noreferrer";
+    return [r.period,a.name||"—",a.id||"—",a.location||"—",status,r.form,r.filed,link,a.start||"—",a.ref||"—"];
+  });
+  host.append(valElement("p","Auditor history · SEC DEI · supplied filings only. Compare adjacent annual periods by reported PCAOB firm ID. Check appointment and resignation dates in Items 9 and 4.01. No tenure inferred.","val-note"),
+    terminalTable(["Period end","Auditor","PCAOB ID","Location","Comparison","Form","Filed","SEC index","Period start","Context"],rows));
+}
+
+function renderNoteTables(r) {
+  const box = valElement("div");
+  const money = v => v == null ? "Unavailable" : v.toLocaleString("en-US",{maximumFractionDigits:4});
+  const link = valElement("a", r.accession);
+  link.href=r.url; link.target="_blank"; link.rel="noopener noreferrer";
+  const title = valElement("p",r.form + " · filed " + r.filed + " · period ended " + r.period + " · ");
+  title.append(link);
+  box.append(title);
+  for (const b of r.notes.bridges)
+    box.append(valElement("p", b.group+" · "+b.tag+" · from "+b.start+" · disclosed sum USD "+money(b.sum)+
+      " · consolidated "+money(b.total)+" · residual "+money(b.gap),"val-note"));
+  box.append(renderFinancialTable({title:"Annual USD notes · unreported buckets remain unknown",
+    headers:["Disclosure","Member / scope","Start","USD","XBRL context"],
+    rows:r.notes.rows.map(f => [f.tag, f.member ? f.group+" · "+f.member : "Consolidated",
+      f.start ?? "At period end", money(f.value), "ID · " + f.context])}));
+  return box;
+}
+
+// Candidate lines are never promoted to facts. Preserve conflicting amendments.
+function passageDate(line) {
+  const months="january february march april may june july august september october november december".split(" ");
+  const dates=[...line.matchAll(/\beffective(?: as of| on)?\s+(?:(\d{4}-\d\d-\d\d)|([a-z]+)\s+(\d{1,2}),\s+(\d{4}))\b/gi)];
+  if (dates.length!==1) return null;
+  const [,iso,month,day,year]=dates[0];
+  const value=iso || [year,String(months.indexOf(month.toLowerCase())+1).padStart(2,"0"),day.padStart(2,"0")].join("-");
+  return Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value ? value : null;
+}
+
+// Language cues apply only to a quoted line. Never infer the employer or legal result.
+function disclosureCue(line,topic) {
+  const possible=/\b(may|might|could|would|if|potential|proposed|expects? to|plans? to|intends? to|seeks? to|pending)\b/i.test(line);
+  const denied=/\b(not|never|no|neither|without|denied)\b/i.test(line);
+  if(topic==="Regulatory") {
+    const ended=/\b(terminat(?:e|ed|ing|ion)|rescind(?:ed)?|lifted|withdrawn|dismissed|vacated)\b/i.test(line);
+    const opened=/\b(issued|issuance|entered into|initiated|commenced|imposed|opened)\b/i.test(line);
+    const conditionalEnd=/\b(?:until|unless|subject to|request(?:ed|ing)?|seeking|seek)\b/i.test(line);
+    if(denied || possible || ended && (opened || conditionalEnd)) return "Disposition uncertain";
+    return ended?"Termination language":opened?"Initiation language":"Disposition unspecified";
+  }
+  if(topic==="Workforce") {
+    const third=/\b(?:suppliers?|customers?|clients?|competitors?|contractors?|subsidiar(?:y|ies)|vendors?)\b/i.test(line);
+    const self=/\b(we|our|the company|the registrant)\b/i.test(line);
+    const who=third?"Other party mentioned":self?"Issuer wording":"Party unresolved";
+    const status=denied || possible?"Check qualification":/\b(implemented|completed|laid off|eliminated)\b/i.test(line)?
+      "Implementation wording":/\bapproved\b/i.test(line)?"Approval wording":"Status unresolved";
+    const pct=line.match(/\b(?:100(?:\.0+)?|\d{1,2}(?:\.\d+)?)\s*%/g) || [];
+    const percentage=pct.length===1?"Percentage mentioned "+pct[0]:pct.length?"Multiple percentages":"";
+    const timing=/\beffective immediately\b/i.test(line)?"Relative date only":"";
+    return [who,status,percentage,timing].filter(Boolean).join(" · ");
+  }
+  if(topic==="Tone" && /\bmaterial weakness(?:es)?\b/i.test(line)) {
+    if (/\bno material weakness(?:es)?\b/i.test(line) && /\b(previously|prior years?|historically)\b/i.test(line))
+      return "Mixed periods · check dates";
+    if (/\bunremediated\b/i.test(line)) return "Unremediated wording";
+    if (/\bremediated\b/i.test(line))
+      return denied || possible?"Remediation uncertain":"Remediation wording";
+  }
+  return "";
+}
+
+function earlierDisclosures(item,reports) {
+  const r=item.report;
+  return reports.filter(p=>p.cik===r.cik && p.filed<r.filed && p.accession!==r.accession &&
+    (!r.form.endsWith("/A") || (p.form.replace(/\/A$/,"")===r.form.slice(0,-2) && p.period===r.period)) &&
+    p.matches.some(m=>m.topic===item.m.topic));
+}
+
+function passageWorksheet(item,redraw,reports) {
+  const {m,report:r}=item, form=valElement("details"), grid=valElement("div",undefined,"scan-grid");
+  form.append(valElement("summary","Record source findings"));
+  if (m.context) {
+    const text=valElement("p","Following text · "+m.context,"val-note");
+    text.style.overflowWrap="anywhere";
+    form.append(text);
+  }
+  const inputs={};
+  const fields={party:"Named party",effective:"Effective date",finding:m.topic==="Covenants"?"Term and measurement basis":"Finding",exception:"Exceptions or limits"};
+  for(const [key,title] of Object.entries(fields)) {
+    const label=valElement("label",title),input=valElement("input");
+    input.type=key==="effective"?"date":"text";
+    input.setAttribute("aria-label",title);input.maxLength=300;
+    input.value=item.entry?.[key]??(key==="effective"?m.effective||"":"");
+    inputs[key]=input;label.append(input);grid.append(label);
+  }
+  const outcome=valElement("select"), note=valElement("p","","val-note");
+  outcome.setAttribute("aria-label","Filing relationship");
+  for(const choice of ["Choose relationship","Original disclosure","Updates earlier terms","Reaffirms earlier terms","Withdraws earlier terms","Scope unresolved"])
+    outcome.add(new Option(choice));
+  if (item.entry) outcome.value=item.entry.outcome;
+  const prior=valElement("select"), preview=valElement("p","","val-note");
+  prior.setAttribute("aria-label","Prior filing");
+  prior.add(new Option("No prior filing linked",""));
+  const eligible=earlierDisclosures(item,reports);
+  for(const p of eligible) prior.add(new Option([p.filed,p.form,p.accession].join(" · "),p.accession));
+  prior.value=item.entry?.prior||"";
+  const passage=valElement("select"), excerpt=valElement("p","","val-note");
+  passage.style.maxWidth="100%";
+  passage.setAttribute("aria-label","Prior passage");
+  excerpt.style.overflowWrap="anywhere";
+  let hits=[];
+  function showPassage() {
+    const hit=hits[passage.selectedIndex-1];
+    excerpt.textContent=hit?[hit.section,hit.signal,hit.cue,hit.text].filter(Boolean).join(" · "):"";
+  }
+  function compare() {
+    preview.replaceChildren();
+    passage.replaceChildren(new Option("Select earlier passage",""));
+    passage.hidden=true;
+    hits=[];
+    showPassage();
+    const p=eligible.find(s=>s.accession===prior.value);
+    if(!p) return;
+    hits=p.matches.filter(h=>h.topic===m.topic);
+    const link=valElement("a","Earlier SEC index · "+p.accession);
+    link.href=p.url; link.target="_blank"; link.rel="noopener noreferrer";
+    preview.append(link,document.createTextNode(" · "+hits.length+" same-topic candidates · verify the event and party"));
+    preview.style.overflowWrap="anywhere";
+    passage.hidden=false;
+    hits.forEach((hit,i)=>passage.add(new Option(hit.documentName+" line "+hit.line+" · "+hit.text.slice(0,80),String(i))));
+    if(item.entry?.prior===p.accession) passage.value=item.entry.passageIndex;
+    showPassage();
+  }
+  passage.onchange=showPassage;
+  prior.onchange=compare;compare();
+  const save=action("Record finding",()=>{
+    const row=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));
+    if (item.review!=="Relevant" || !row.party || !row.finding || !row.exception || !outcome.selectedIndex ||
+        (r.form.endsWith("/A") && outcome.value==="Original disclosure")) {
+      note.textContent="Mark relevant and supply the named party, finding, limitations and relationship. Review amendments separately.";
+      return;
+    }
+    if(prior.value && !["Updates earlier terms","Reaffirms earlier terms","Withdraws earlier terms"].includes(outcome.value)) {
+      note.textContent="Choose an update, reaffirmation or withdrawal before linking a prior filing.";
+      return;
+    }
+    const hit=hits[passage.selectedIndex-1];
+    if(prior.value && !hit) {
+      note.textContent="Select the earlier passage that supports this link.";
+      return;
+    }
+    item.entry={...row,outcome:outcome.value,prior:prior.value,passageIndex:passage.value,
+      locator:hit?[hit.documentName,hit.section,"line "+hit.line].join(" · "):""};
+    redraw();
+  });
+  form.append(grid,outcome,prior,preview,passage,excerpt,save,action("Remove finding",()=>{item.entry=null;redraw();}),note);
+  return form;
+}
+
+function filingPassages(lines,documentName,contract=false) {
+  const matches=[];
+  let section="Unidentified section";
+  const positive=/\b(?:improved|outperformed|exceeded expectations|raised guidance|record profit)\b/i;
+  const negative=/\b(?:deteriorated|underperformed|missed expectations|lowered guidance|material weakness(?:es)?)\b/i;
+  for (const [index,line] of lines.entries()) {
+    const heading=line.match(/^(?:item|section|article)\s+[\dA-Z.()\-]+\b/i);
+    if (heading) section=heading[0];
+    const uncertain=/\b(?:may|might|could|would|if|possible|hypothetical|potential|risk of)\b/i.test(line);
+    const negated=/\b(?:not|no|never|denied|without|neither|withdrawn|rescinded)\b/i.test(line);
+    const actor=line.match(/\b(?:SEC|DOJ|FTC|FDA|EPA|CFPB|OCC|Federal Reserve|Department of Justice|Securities and Exchange Commission)\b/i)?.[0];
+    const effective=passageDate(line);
+    const context=[];
+    for(let i=index+1;i<=index+2 && i<lines.length;i++) {
+      if (/^(?:section|item|article)\s+[A-Z0-9]/i.test(lines[i])) break;
+      context.push(lines[i].slice(0,1200));
+    }
+    function add(topic,signal,detail) {
+      if (matches.length>=2000 || line.length>12000) throw Error("Passage limit exceeded. Review the source directly.");
+      const cue=disclosureCue(line,topic);
+      if (topic==="Tone") {
+        if (cue==="Remediation wording") signal="Review remediation";
+        if (cue==="Remediation uncertain" || cue==="Mixed periods · check dates") signal="Check qualification";
+      }
+      matches.push({topic,documentName,section,line:index+1,signal,detail,effective,cue,context:context.join(" "),text:line});
+    }
+    const caveat=negated?"Negation or withdrawal":uncertain?"Conditional":"Review";
+    if (!contract) {
+      if (/\b(?:layoffs?|laid off|work[ -]?force reductions?|reductions? in (?:work[ -]?)?force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i.test(line))
+      {
+        const counts=line.match(/(?<![\d.,-])\b(?:\d{1,3}(?:,\d{3})+|\d+) (?:positions|employees|jobs|workers|members of (?:its|our) workforce)\b/gi)||[];
+        const detail=counts.length===1?counts[0]:counts.length?"Multiple counts · review":"Count not extracted";
+        add("Workforce",caveat,detail);
+      }
+      if (actor && /\b(?:investigations?|enforcement actions?|consent orders?|subpoenas?|settlements?|notices? of violation|final rules?|approvals?)\b/i.test(line))
+        add("Regulatory",caveat,actor);
+      const up=line.match(positive)?.[0], down=line.match(negative)?.[0];
+      if (up || down) add("Tone",negated||uncertain?caveat:up&&down?"Mixed":up?"Positive wording":"Negative wording",
+        [up,down].filter(Boolean).join(" · "));
+    }
+    if (/\b(?:covenants?|leverage ratio|interest coverage ratio|debt service coverage|restricted payments?|minimum liquidity)\b/i.test(line)) {
+      const clause=[line,...context].join(" ");
+      const limit=clause.match(/(?:not (?:exceed|less than|greater than)|at (?:most|least)|no (?:more|less) than|less than|greater than|[<>]=?)\s*\$?[\d,.]+(?:\s*(?::\s*1(?:\.0+)?|to 1(?:\.0+)?|%|x|million|billion))?/i)?.[0];
+      const exception=/\b(?:except|unless|provided that|subject to|waiv\w*|carve.out|notwithstanding)\b/i.test(clause);
+      add("Covenants",exception?"Exception or waiver":"Check definitions",limit||"Read clause");
+    }
+  }
+  return matches;
+}
+
+function renderFilingPassages(host,reports) {
+  const select=valElement("select"), result=valElement("div");
+  select.setAttribute("aria-label","Passage type");
+  for(const name of ["Workforce","Regulatory","Tone","Covenants"]) select.add(new Option(name));
+  const candidates=reports.flatMap(report=>report.matches.map(m=>({m,report,review:"Unchecked"})));
+  let offset=0;
+  function earlierSource(entry) {
+    if (!entry.prior) return entry.outcome==="Original disclosure"?"—":"Unlinked";
+    const source=reports.find(report=>report.accession===entry.prior);
+    const link=valElement("a",entry.prior+" · "+entry.locator);
+    link.href=source.url;
+    link.target="_blank";
+    link.rel="noopener noreferrer";
+    link.title="Earlier SEC index · filed "+source.filed;
+    return link;
+  }
+  function draw() {
+    const rows=candidates.filter(r=>r.m.topic===select.value);
+    result.replaceChildren(valElement("p",rows.length+" candidate lines in "+reports.length+" filings · "+
+      rows.filter(r=>r.review==="Relevant").length+" marked relevant. Review state stays in this result only.","val-note"));
+    const reviewed=rows.filter(r=>r.entry && r.review==="Relevant");
+    if (reviewed.length) result.append(terminalTable(["Analyst party","Effective","Finding","Limits","Relationship","Prior filing","Filed","Accession","Locator"],
+      reviewed.map(({entry:e,report:r,m})=>[e.party,e.effective||"Unknown",e.finding,e.exception,e.outcome,earlierSource(e),r.filed,r.accession,
+        m.documentName+" · "+m.section+" · "+m.line])));
+    for (const item of rows.slice(offset,offset+10)) {
+      const {m,report:r}=item, link=valElement("a",r.accession), status=valElement("select");
+      link.href=r.url;link.target="_blank";link.rel="noopener noreferrer";
+      status.setAttribute("aria-label","Review "+r.accession+" "+m.documentName+" line "+m.line);
+      for (const value of ["Unchecked","Relevant","False positive","Needs context"]) status.add(new Option(value));
+      status.value=item.review;
+      status.onchange=()=>{item.review=status.value;if (item.review!=="Relevant") item.entry=null;draw();};
+      const title=valElement("p",[r.cik,r.form,r.filed,m.documentName,m.section,"Line "+m.line].join(" · ")+" · ");
+      title.append(link);
+      const quote=valElement("p",m.text);
+      quote.style.overflowWrap="anywhere";
+      result.append(title,valElement("strong",[m.signal,m.detail,m.cue,"Effective "+(m.effective||"unknown")].filter(Boolean).join(" · ")),quote,status,passageWorksheet(item,draw,reports));
+    }
+    if(offset) result.append(action("Previous passages",()=>{offset-=10;draw();}));
+    if(offset+10<rows.length) result.append(action("More passages",()=>{offset+=10;draw();}));
+  }
+  select.onchange=()=>{offset=0;draw();};
+  host.append(valElement("p","Unverified lexical matches in primary filings. Covenants also include EX-10 text. Check parties, exceptions, amendments and adjacent lines. Tone describes wording only. No match does not rule out an event.","val-note"),select,result);
+  draw();
+}
+
+function publicFilingDay(s) {
+  return typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().slice(0,10)===s;
+}
+
+function publishedIndex(cik,accession,filed,cutoff) {
+  if(!/^\d{10}$/.test(cik) || !Number(cik) || typeof accession!=="string" ||
+    !/^\d{10}-\d\d-\d{6}$/.test(accession) || !Number(accession.slice(0,10)) || !Number(accession.slice(-6)) ||
+    !publicFilingDay(filed) || !publicFilingDay(cutoff) || filed>=cutoff) return null;
+  return "https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm";
+}
+
+function publishedAnnualFacts(history,cik,cutoff) {
+  const facts=new Map(),periods=new Set();
+  if(!Array.isArray(history) || history.length>30) throw Error("Annual history unavailable.");
+  for(const h of history) {
+    const end=h?.period_end;
+    if(!publicFilingDay(end) || periods.has(end)) throw Error("Invalid or repeated fiscal period.");
+    periods.add(end);
+    if(end>=cutoff) continue;
+    for(const [key,receipt] of Object.entries(h.evidence||{})) {
+      const value=h.values?.[key];
+      const url=publishedIndex(cik,receipt?.accession,receipt?.filed,cutoff);
+      if(!url || receipt.filed<end || !/^[a-z][a-z_]{0,64}$/.test(key) ||
+          typeof receipt.tag!=="string" || !/^[A-Za-z][A-Za-z0-9]{0,199}$/.test(receipt.tag) ||
+          !Number.isFinite(value)) continue;
+      facts.set(end+"/"+key,{end,key,value,url,filed:receipt.filed,tag:receipt.tag,accession:receipt.accession});
+    }
+  }
+  return facts;
+}
+
+function comparePublishedFacts(before,after) {
+  const changes=[];
+  let matched=0,onlyBefore=0;
+  for(const [id,a] of before) {
+    const b=after.get(id);
+    if(!b) {onlyBefore++;continue;}
+    matched++;
+    const reason=a.tag!==b.tag?"Tag changed":a.value!==b.value?"Value changed":
+      a.accession!==b.accession || a.filed!==b.filed?"Source changed":null;
+    if(reason) changes.push({a,b,reason});
+  }
+  return {changes,matched,onlyBefore,onlyAfter:after.size-matched};
+}
+
+// Read the public example as a document lead only. No graph or ownership writes.
+function publishedExhibits(packet,cik,cutoff) {
+  if(!publicFilingDay(cutoff) || !/^\d{10}$/.test(cik) || !Number(cik) ||
+     packet?.format!=="yelsky-disclosed-relationships-v1" ||
+     !Array.isArray(packet.candidates) || packet.candidates.length>250) throw Error("Invalid exhibit list.");
+  const iso=s=>typeof s==="string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString()===s.slice(0,-1)+".000Z";
+  return packet.candidates.filter(r=>{
+    const target=r?.target;
+    const path=typeof r?.evidence_url==="string" &&
+      /^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/([1-9]\d{0,9})\/(\d{18})\/[a-zA-Z0-9_-]{1,160}\.html?$/.exec(r.evidence_url);
+    return r?.kind==="owns" && r.source?.kind==="issuer" && r.source.cik===cik &&
+      target?.kind==="legal_entity" && target.identity_evidence_url===r.evidence_url &&
+      typeof target.legal_name==="string" && target.legal_name.trim() && target.legal_name.length<=200 &&
+      typeof target.jurisdiction==="string" && /^[A-Z]{2}(-[A-Z0-9]{1,3})?$/.test(target.jurisdiction) &&
+      path && path[1]===String(Number(cik)) && typeof r.evidence_label==="string" &&
+      /^Exhibit 21(?:\.\d+)?\b/i.test(r.evidence_label) && iso(r.valid_from) && iso(r.observed_at) &&
+      r.valid_from<=r.observed_at && r.observed_at.slice(0,10)<cutoff &&
+      (r.valid_until==null || (iso(r.valid_until) && r.valid_until.slice(0,10)>=cutoff));
+  });
+}
+
+function mountPublicFilings(host,row,cutoff) {
+  const box=valElement("section"), form=valElement("div",undefined,"monitor-controls");
+  box.id="public-filing-desk";
+  const date=valElement("input"), timeline=valElement("div");
+  const tag=valElement("label","Filed before ");
+  date.type="date";date.max=date.value=cutoff;tag.append(date);
+  const review=valElement("div"), exhibits=valElement("div");
+  review.setAttribute("role","status");exhibits.setAttribute("role","status");
+  function link(label,url) {
+    const a=valElement("a",label);
+    a.href=url;a.target="_blank";a.rel="noopener noreferrer";
+    return a;
+  }
+  let version=0, baseline;
+  const cik=row.cik;
+  function draw() {
+    version++;baseline=null;
+    for(const area of [timeline,review,exhibits]) area.replaceChildren();
+    compare.disabled=read.disabled=true;
+    if(!date.validity.valid || !publicFilingDay(date.value) || date.value>cutoff) {
+      timeline.textContent="Select a valid date through "+cutoff+".";
+      return;
+    }
+    const through=date.value, indexes=new Map();
+    function include(form,accession,filed,period) {
+      const url=publishedIndex(cik,accession,filed,through);
+      if(!url || (period && (!publicFilingDay(period) || period>filed))) return;
+      if(!indexes.has(accession)) indexes.set(accession,{form,accession,filed,url,periods:new Set()});
+      if(period) indexes.get(accession).periods.add(period);
+    }
+    const interim=row.quarterly_filing;
+    if(interim?.status==="available" && ["10-Q","10-Q/A"].includes(interim.form) && publicFilingDay(interim.period_end))
+      include(interim.form,interim.accession,interim.filed,interim.period_end);
+    for(const event of row.event_evidence||[]) if(["8-K","8-K/A"].includes(event?.form))
+      include(event.form,event.accession,event.filing_date);
+    try {
+      baseline=publishedAnnualFacts(row.history,cik,through);
+      for(const r of baseline.values()) include("Annual facts",r.accession,r.filed,r.end);
+    } catch {review.textContent="Annual receipts unavailable in this tab.";}
+    const rows=[...indexes.values()].sort((a,b)=>b.filed.localeCompare(a.filed)||b.accession.localeCompare(a.accession));
+    timeline.append(valElement("p",row.ticker+" · SEC snapshot "+cutoff+" · "+rows.length+
+      " distinct filing indexes. Includes comparative periods. This is a selection of filings.","val-note"));
+    if(rows.length) timeline.append(terminalTable(["Filed","Evidence","Fiscal periods","SEC filing index"],
+      rows.map(r=>[r.filed,r.form,[...r.periods].sort().join(", ")||"—",link(r.accession,r.url)])));
+    read.disabled=!/^\d{10}$/.test(cik)||!Number(cik);
+    compare.disabled=!baseline?.size || row.history_path!=="index-financials/"+cik+".json";
+  }
+  async function request(button,output,path,render) {
+    const id=version;
+    button.disabled=true;
+    output.textContent="Checking published evidence…";
+    try {
+      const response=await fetch("./"+path,{credentials:"omit",redirect:"error",cache:"no-store",
+        mode:"same-origin",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(12000)});
+      if(!response.ok || !response.headers.get("content-type")?.startsWith("application/json")) throw Error();
+      const text=await response.text();
+      if(id!==version || !box.isConnected) return;
+      if(text.length>1000000) throw Error();
+      output.replaceChildren();
+      render(JSON.parse(text));
+    } catch {
+      if(id===version) output.textContent="Published evidence unavailable or invalid. No records changed.";
+    } finally {if(id===version) button.disabled=false;}
+  }
+  const compare=tb("Compare with published annual data",()=>request(compare,review,"index-financials/"+cik+".json",data=>{
+    if(!publicFilingDay(data?.as_of) || data.as_of<cutoff || data.as_of>new Date().toISOString().slice(0,10) ||
+       typeof data.snapshot_id!=="string" || !/^[a-f0-9]{64}$/.test(data.snapshot_id)) throw Error();
+    const latest=publishedAnnualFacts(data.history,cik,date.value);
+    if(!latest.size) throw Error();
+    const {matched,onlyBefore,onlyAfter,changes}=comparePublishedFacts(baseline,latest);
+    review.append(valElement("p","Tab "+cutoff+" vs site "+data.as_of+" · "+matched+" matched · "+
+      onlyBefore+" tab only · "+onlyAfter+" site only · "+changes.length+" differences. Filed before "+date.value+
+      ". A revision or a new source alone cannot establish a restatement.","val-note"));
+    const cell=f=>{
+      const div=valElement("div",f.value.toLocaleString("en-US",{maximumFractionDigits:10}));
+      div.append(valElement("br"),link(f.filed+" ↗",f.url),valElement("br"),valElement("small",f.tag));
+      div.style.overflowWrap="anywhere";
+      return div;
+    };
+    if(changes.length) review.append(terminalTable(["Period","Metric","Tab USD","Site USD","Review"],
+      changes.map(({a,b,reason})=>[a.end,a.key.replaceAll("_"," "),cell(a),cell(b),reason])));
+  }));
+  const read=tb("Check subsidiary exhibits",()=>request(read,exhibits,"relationship-candidates.json",data=>{
+    const rows=publishedExhibits(data,cik,date.value);
+    exhibits.append(valElement("p",rows.length?
+      "Published example · Unreviewed subsidiary candidates. No control, ownership percentage or joint venture established.":
+      "No matching Exhibit 21 candidate in this limited example. Subsidiary coverage is unknown.","val-note"));
+    if(rows.length) exhibits.append(terminalTable(["Candidate","Jurisdiction","As of","Observed","Source"],
+      rows.map(r=>[r.target.legal_name,r.target.jurisdiction,r.valid_from.slice(0,10),r.observed_at.slice(0,10),
+        link("Exhibit 21 ↗",r.evidence_url)])));
+  }));
+  date.oninput=draw;
+  form.append(tag,compare,read);
+  box.append(valElement("h3","Published SEC evidence"),form,timeline,review,exhibits);
+  host.append(box);
+  draw();
 }

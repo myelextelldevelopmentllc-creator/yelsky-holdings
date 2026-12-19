@@ -73,6 +73,8 @@ function initConnected() {
   initTraffic();
   initVault();
   initSourceDesk();
+  queueMicrotask(initCountryCycle);
+  queueMicrotask(initMacroEvidence);
 }
 function initTraffic() {
   const panel=tn("details",undefined,"connected-panel"), controls=tn("div",undefined,"monitor-controls");
@@ -603,4 +605,661 @@ function pricePanel(symbol,openPublic) {
   card.append(toggle,lookup,status,ids);
   card.disconnect=stop;
   return card;
+}
+
+// Public annual WDI snapshot, independent of the private file-import workspace.
+function countryCycle(pages, year, cutoff) {
+  const peers = "ARG AUS BRA CAN CHN DEU FRA GBR IDN IND ITA JPN KOR MEX RUS SAU TUR USA ZAF".split(" ");
+  const fields = ["NY.GDP.MKTP.KD.ZG", "FP.CPI.TOTL.ZG", "SL.UEM.TOTL.ZS", "BN.CAB.XOKA.GD.ZS"];
+  if (!Array.isArray(pages) || !pages.length || pages.length > 10 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(cutoff) || !Number.isFinite(Date.parse(cutoff)) ||
+      new Date(cutoff).toISOString().slice(0,10) !== cutoff ||
+      !Number.isInteger(year) || year < 1961 || year >= Number(cutoff.slice(0,4)))
+    throw Error("Use a completed calendar year and valid report date.");
+  const updates = new Map(), data = new Map();
+  for (const page of pages) {
+    if (!Array.isArray(page) || page.length !== 2 || !Array.isArray(page[1])) throw Error("Invalid WDI page.");
+    const [meta,records] = page, id = records[0]?.indicator?.id;
+    if (!fields.includes(id)) continue;
+    const updated = meta?.lastupdated;
+    if (String(meta?.sourceid) !== "2" || meta.page !== 1 || meta.pages !== 1 ||
+        records.length !== meta.total || records.length > 5000 || updates.has(id) ||
+        typeof updated !== "string" || !/^\d{4}-\d\d-\d\d$/.test(updated) ||
+        !Number.isFinite(Date.parse(updated)) || new Date(updated).toISOString().slice(0,10) !== updated ||
+        updated > cutoff) throw Error("Invalid, duplicate or future WDI page.");
+    updates.set(id,updated);
+    for (const r of records) {
+      if (r?.indicator?.id !== id) throw Error("Mixed indicator identities.");
+      if (!peers.includes(r.countryiso3code)) continue;
+      const key = [r.countryiso3code,id,r.date].join("/");
+      if (typeof r.date !== "string" || !/^\d{4}$/.test(r.date) ||
+          r.date >= updated.slice(0,4) || data.has(key) ||
+          (r.value !== null && (!Number.isFinite(r.value) || Math.abs(r.value) > 1e6 ||
+            (id === fields[2] && (r.value < 0 || r.value > 100)))))
+        throw Error("Invalid or duplicate WDI observation.");
+      data.set(key, r.value);
+    }
+  }
+  if (!updates.has(fields[0])) throw Error("No real GDP growth series in this snapshot.");
+  const rows = peers.map(code => {
+    const value = (i, y = year) => data.get([code,fields[i],y].join("/")) ?? null;
+    const growth = value(0), prior = value(0,year-1), inflation = value(1);
+    const unemployment = value(2), balance = value(3);
+    const phase = growth === null ? "Unknown" : prior === null ? "No prior" :
+      growth === 0 ? "Flat" : growth < 0 ? (prior < 0 ? "Continued decline" : "Turned negative") :
+      prior < 0 ? "Rebound" : growth > prior ? "Accelerating" : growth < prior ? "Slowing" : "Steady";
+    // Descriptive thresholds only. Never infer an official recession or crisis.
+    const pressure = [growth, inflation, balance].includes(null) ? null :
+      Number(growth < 0) + Number(inflation >= 10) + Number(balance <= -5);
+    const factors = [growth,inflation,unemployment,balance].includes(null) ? null :
+      [growth,-Math.abs(inflation-2),-unemployment,balance];
+    return {code, growth, prior, inflation, unemployment, balance, phase, pressure, factors, score:null};
+  });
+  const eligible = rows.filter(r => r.factors);
+  const matched = updates.size === fields.length && new Set(updates.values()).size === 1;
+  if (matched && eligible.length >= 3) {
+    for (const row of eligible) {
+      const ranks = row.factors.map((v,i) => {
+        const lower = eligible.filter(r => r.factors[i] < v).length;
+        const ties = eligible.filter(r => r.factors[i] === v).length;
+        return 100 * (lower + (ties-1)/2) / (eligible.length-1);
+      });
+      row.score = ranks.reduce((sum,n) => sum+n,0) / ranks.length;
+    }
+  }
+  for (const row of rows) if (!matched) row.pressure = null;
+  rows.sort((a,b) => (b.score ?? -1) - (a.score ?? -1) || a.code.localeCompare(b.code));
+  return {rows, complete:eligible.length, matched, dates:fields.map(id => id+" "+(updates.get(id) ?? "unavailable"))};
+}
+
+function initCountryCycle() {
+  const root = tn("section"), panel = tn("details"), year = tn("input");
+  root.id = "country-cycle";
+  root.append(panel);
+  root.className = "health-section";
+  root.style.gridColumn = "1 / -1";
+  root.style.minWidth = "0";
+  const macro = $("global-economy").closest(".macro-workspace");
+  (macro || $("global-economy")).prepend(root);
+  year.type = "number";
+  year.min = "1961";
+  year.max = year.value = String(Number(report.as_of.slice(0,4))-1);
+  year.setAttribute("aria-label","Cycle observation year");
+  const label = tn("label","Observation year"), result = tn("div");
+  label.append(year);
+  result.setAttribute("role","status");
+  let version = 0;
+  year.oninput = () => { version++; result.replaceChildren(); };
+  const run = tb("Compare annual cycles",async () => {
+    const token = ++version;
+    result.replaceChildren(tn("p","Reading published WDI observations…"));
+    try {
+      if (!year.validity.valid || !year.value) throw Error("Choose a completed calendar year.");
+      const response = await fetch("./world-indicators.json",{credentials:"omit",redirect:"error",
+        referrerPolicy:"no-referrer",mode:"same-origin",signal:AbortSignal.timeout(30000)});
+      if (!response.ok || !response.headers.get("Content-Type")?.startsWith("application/json"))
+        throw Error("Published World Bank data unavailable.");
+      const text = await response.text();
+      if (token !== version) return;
+      if (text.length > 10000000) throw Error("Snapshot exceeds size limit.");
+      const study = countryCycle(JSON.parse(text), Number(year.value),report.as_of);
+      const pct = v => v === null ? "Unavailable" : v.toFixed(2)+"%";
+      const summary = study.complete + "/19 complete · " + (study.matched ?
+        "Common WDI update · minimum three complete economies for scores" : "Missing or mixed updates. Composite measures withheld.");
+      result.replaceChildren(tn("p",summary,"val-note"),
+        tn("p","World Bank WDI · " + study.dates.join(" · "),"val-note"),
+        renderFinancialTable({title:year.value+" · annual conditions · 19 national G20 economies",
+          headers:["Economy","Prior growth","GDP growth","Annual phase","CPI","Unemployment","Current acct / GDP","Pressure","Score / 100"],
+          rows:study.rows.map(r => [r.code,pct(r.prior),pct(r.growth),r.phase,pct(r.inflation),
+            pct(r.unemployment),pct(r.balance),r.pressure === null ? "Unavailable" : r.pressure + " / 3",
+            r.score === null ? "Unavailable" : r.score.toFixed(1)])}));
+    } catch (e) {
+      if (token === version) result.replaceChildren(tn("p",e instanceof SyntaxError ?
+        "Invalid WDI snapshot." : e.message,"val-alert"));
+    }
+  });
+  panel.append(tn("summary","Annual economic cycles and country scores"),
+    tn("p","Published WDI only · latest revisions through " + report.as_of +
+      ". Observation year is not a historical release cutoff. Annual contraction and pressure flags do not determine official recessions or crises.","val-note"),
+    tn("p","Pressure counts GDP growth below zero, CPI inflation ≥10% and current account ≤−5% of GDP. Score averages peer percentile ranks for higher growth and current balance, lower unemployment and inflation closer to 2%. Analyst conventions, not forecasts.","val-note"),
+    label,run,result);
+}
+
+// A file contains one published series family. No mixing frequencies or averaging medians.
+function activityExtract(packet,cutoff,helpers) {
+  const {label,day,num,requireRow}=helpers;
+  const {source,series,unit,scope,adjustment,rows}=packet;
+  const choices={
+    "Census":["Retail sales","Wholesale sales","Wholesale inventories"],
+    "UN Comtrade":["Exports","Imports"],
+    "WFE":["Domestic market capitalization","Domestic listings","Foreign listings","Trading value"]
+  };
+  const listed=series==="Domestic listings"||series==="Foreign listings";
+  requireRow(choices[source].includes(series) && label(scope) && label(adjustment) &&
+    (listed?unit==="count":label(unit) && /^[A-Z]{3} millions$/.test(unit)),"Check activity series, coverage, currency scale and seasonal adjustment.");
+  const byPeriod=new Map(), seen=new Set();
+  for (const r of rows) {
+    requireRow(day(r?.release)&&day(r.vintage)&&r.release<=r.vintage,"Check release and vintage dates.");
+    if (r.vintage>cutoff) continue;
+    requireRow(label(r.region)&&label(r.citation)&&label(r.period)&&day(r.period+"-01")&&r.period<r.release.slice(0,7)
+      && (r.value===null || Number.isFinite(r.value)&&r.value>=0&&r.value<=1e15&&(!listed||Number.isInteger(r.value)))
+      && (source!=="Census"||r.region==="USA"),"Check completed month, region, citation and nonnegative value.");
+    const stamp=Number(r.period.slice(0,4))*12+Number(r.period.slice(-2));
+    const key=JSON.stringify([r.region,stamp]), version=key+r.vintage;
+    requireRow(!seen.has(version),"Duplicate activity vintage.");seen.add(version);
+    if (!byPeriod.has(key)) byPeriod.set(key,[]);
+    byPeriod.get(key).push({...r,stamp});
+  }
+  for (const group of byPeriod.values()) group.sort((a,b)=>b.vintage.localeCompare(a.vintage));
+  const list=[];
+  for (const [r,prior] of byPeriod.values()) {
+    const earlier=n=>byPeriod.get(JSON.stringify([r.region,r.stamp-n]))?.[0];
+    const change=n=>{
+      const base=earlier(n);
+      const delta=base?.value>0 && r.value!==null?100*(r.value/base.value-1):null;
+      return Number.isFinite(delta)?num(delta):"—";
+    };
+    list.push([r.region,r.period,num(r.value),change(1),change(12),prior?.vintage||"—",
+      prior?.value!=null && r.value!==null?num(r.value-prior.value):"—",r.release,r.vintage,r.citation]);
+  }
+  list.sort((a,b)=>b[1].localeCompare(a[1]) || a[0].localeCompare(b[0]));
+  return {note:[source,series,"Monthly",scope,adjustment,"Aggregates only"].join(" · "),
+    headers:["Region / exchange","Period",unit,"MoM %","YoY %","Prior vintage","Revision","Release","Vintage","Source"],rows:list};
+}
+
+function macroEvidence(packet, cutoff) {
+  const day = d => typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  const label = s => typeof s==="string" && s===s.trim() && s.length>0 && s.length<=160;
+  const requireRow = (ok, hint) => { if (!ok) throw Error(hint); };
+  const num = v => v===null ? "Withheld" : v.toLocaleString("en-US",{maximumFractionDigits:4});
+  const count = v => v===null || (Number.isSafeInteger(v) && v>=0);
+  const {source,rows} = packet || {};
+  requireRow(day(cutoff) && Array.isArray(rows) && rows.length && rows.length<=20000,
+    "Check cutoff and provide 1–20,000 dated observations.");
+  if (["Image catalog","Surface observations","Regional events","Ocean grid","Land cover","Capacity","Power mix",
+    "Climate ensemble","Energy sensitivity","Activity validation"].includes(source))
+    return regionalEvidence(packet,cutoff,{day,label,requireRow});
+  if (["Census","UN Comtrade","WFE"].includes(source)) return activityExtract(packet,cutoff,{label,day,num,requireRow});
+  const cli=source==="OECD CLI", weekly=source==="Dallas Fed WEI";
+  const area=["CBP","ZBP"].includes(source);
+  let headers, note;
+  if (cli || weekly) {
+    requireRow(label(packet.adjustment),"Specify seasonal treatment.");
+    note=(cli?"Monthly · amplitude-adjusted · trend = 100 · change in index points":
+      "Weekly · US activity scaled to four-quarter real GDP growth · change in percentage points")+" · "+packet.adjustment;
+    headers=["Region","Period",cli?"Index":"Growth scale %","Previous","Change","Earlier vintage","Revision"];
+  } else if (area) {
+    requireRow(label(packet.naicsEdition) && label(packet.geographyVintage) && label(packet.coverage),
+      "Supply geography vintage, NAICS edition and coverage.");
+    note=packet.coverage+" · NAICS "+packet.naicsEdition+" · boundaries "+packet.geographyVintage+
+      (source==="ZBP"?" · postal ZIP, not ZCTA":" · state or county FIPS")+" · March employment";
+    headers=["Area","Year","NAICS","Establishments","Employees","Payroll USD thousands","Employees / est."];
+  } else {
+    requireRow(source==="PSEO" && Number.isInteger(packet.dollarYear) && packet.dollarYear>=1990 &&
+      packet.dollarYear<=Number(cutoff.slice(0,4)) && label(packet.coverage),
+      "Choose OECD CLI, Dallas Fed WEI, CBP, ZBP or PSEO with base dollar year and coverage.");
+    note=packet.coverage+" · earnings and flows have separate published populations. No pooling or inferred employment rates.";
+    headers=["Institution","Cohort","CIP","Degree","Years out","Median USD "+packet.dollarYear,"Employed graduates"];
+  }
+  const lookup=new Map();
+  if (area) {
+    const concordance=packet.concordance??[];
+    requireRow(Array.isArray(concordance) && concordance.length<=20000,"Use a bounded area reference table.");
+    for (const c of concordance) {
+      requireRow(day(c?.known),"Each geographic mapping needs a known date.");
+      if (c.known>cutoff) continue;
+      requireRow(label(c.area) && (source==="ZBP"?/^\d{5}$/:/^(\d{2}|\d{5})$/).test(c.area) &&
+        c.system===(source==="ZBP"?"ZIP":"FIPS") && c.vintage===packet.geographyVintage &&
+        label(c.name) && label(c.source) && !lookup.has(c.area),
+        "Require unique geographic references in the same system and vintage.");
+      lookup.set(c.area,c);
+    }
+    headers.push("Prior employees","Employee Δ","Area label","Reference","Reference known");
+  }
+  const series=new Map();
+  for (const input of rows) {
+    const r={...input};
+    requireRow(day(r?.release) && day(r.vintage) && r.release<=r.vintage,"Check release and known vintage dates.");
+    if (r.vintage>cutoff) continue;
+    requireRow(label(r.citation),"Include each source reference.");
+    if (area || source==="PSEO") {
+      const measures=area?["establishments","employment","payroll"]:["employed","median"];
+      requireRow(Array.isArray(r.withheld) && r.withheld.every(m=>measures.includes(m)),
+        "Declare withheld measures for each Census row, even if empty.");
+      for (const field of r.withheld) r[field]=null;
+    }
+    let keys, cells, stamp;
+    const year=Number(r.release.slice(0,4));
+    if (cli || weekly) {
+      requireRow(label(r.region) && (cli || r.region==="USA") &&
+        (r.value===null || (Number.isFinite(r.value) && Math.abs(r.value)<1e6 && (!cli || r.value>0))),
+        "Check region and index level. WEI is US only.");
+      requireRow(cli ? label(r.period) && day(r.period+"-01") && r.period<r.release.slice(0,7) :
+        day(r.period) && r.period<=r.release && new Date(r.period).getUTCDay()===6,
+        "Use a completed month or a Saturday week ending before release.");
+      stamp=cli?Number(r.period.slice(0,4))*12+Number(r.period.slice(-2)):Date.parse(r.period)/604800000;
+      keys=[r.region,r.period];
+      cells=[...keys,num(r.value)];
+    } else if (area) {
+      const format=source==="ZBP"?/^\d{5}$/:/^(\d{2}|\d{5})$/;
+      requireRow(label(r.area) && format.test(r.area) && label(r.naics) && /^(all|\d{2,6}|31-33|44-45|48-49)$/.test(r.naics)
+        && Number.isInteger(r.year) && r.year>=1960 && r.year<year &&
+        [r.establishments,r.employment,r.payroll].every(count),"Check area, industry, year, counts or suppressed nulls.");
+      keys=[r.area,r.year,r.naics];
+      cells=[...keys,num(r.establishments),num(r.employment),num(r.payroll),
+        r.establishments && r.employment!==null ? (r.employment/r.establishments).toFixed(2) : "—"];
+    } else {
+      requireRow([r.institution,r.cip,r.degree,r.cohort].every(label) &&
+        /^\d{4}-\d{4}$/.test(r.cohort) && r.cohort.slice(0,4)<=r.cohort.slice(-4) &&
+        [1,5,10].includes(r.horizon) && Number(r.cohort.slice(-4))+r.horizon<=year &&
+        count(r.median) && count(r.employed),"Check institution, CIP, degree, cohort, horizon and published amounts.");
+      keys=[r.institution,r.cohort,r.cip,r.degree,r.horizon];
+      cells=[...keys,num(r.median),num(r.employed)];
+    }
+    const key=JSON.stringify(keys);
+    if (!series.has(key)) series.set(key,[]);
+    series.get(key).push({r,cells,stamp});
+  }
+  const out=[];
+  for (const bucket of series.values()) {
+    bucket.sort((a,b)=>b.r.vintage.localeCompare(a.r.vintage));
+    requireRow(!bucket.some((v,i)=>i && v.r.vintage===bucket[i-1].r.vintage),"Duplicate observation vintage.");
+    out.push({...bucket[0],earlier:bucket[1]?.r});
+  }
+  if (cli || weekly) {
+    const byTime=new Map(out.map(v=>[JSON.stringify([v.r.region,v.stamp]),v.r]));
+    for (const {r,cells,stamp,earlier} of out) {
+      const prev=byTime.get(JSON.stringify([r.region,stamp-1]));
+      const diff=ref=>ref?.value==null || r.value===null?"—":num(r.value-ref.value);
+      cells.push(prev?num(prev.value):"Gap",diff(prev),earlier?.vintage || "—",diff(earlier));
+    }
+  }
+  if (area) {
+    const years=new Map(out.map(v=>[JSON.stringify([v.r.area,v.r.naics,v.r.year]),v.r]));
+    for (const {r,cells} of out) {
+      const prev=years.get(JSON.stringify([r.area,r.naics,r.year-1])), ref=lookup.get(r.area);
+      cells.push(prev?num(prev.employment):"Gap",prev?.employment!=null && r.employment!==null?num(r.employment-prev.employment):"—",
+        ref?.name||"No mapping",ref?.source||"—",ref?.known||"—");
+    }
+    if (label(packet.methodology)) note+=" · "+packet.methodology;
+    if (label(packet.uncertainty)) note+=" · "+packet.uncertainty;
+  }
+  out.sort((a,b)=>b.r.vintage.localeCompare(a.r.vintage) || a.cells[0].localeCompare(b.cells[0]));
+  return {note:source+" · "+note,headers:[...headers,"Release","Vintage","Source"],
+    rows:out.map(({r,cells})=>[...cells,r.release,r.vintage,r.citation])};
+}
+
+// Manual review only. Day-level cutoff is inclusive through end of UTC day.
+// First recorded in b345b2b86e7cf6c024061ae82d3d74e4f5bd5fed.
+function sensorNotice(day, through) {
+  const valid=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  if (!valid(day) || !valid(through) || day>through) throw Error("Choose a date through the report date.");
+  const published="2026-11-17", recorded="2026-11-27", planned="2026-12-01";
+  if (day<published || day<recorded) return null;
+  return {
+    published,recorded,planned,
+    source:"https://science.nasa.gov/blogs/science-news/2026/11/17/nasas-terra-mission-to-end/",
+    phase:day<planned?"Upcoming":day===planned?"Scheduled today":"Scheduled date passed"
+  };
+}
+
+function sensorNoticePanel(through) {
+  const panel=tn("details"), label=tn("label","Notice through (UTC) "), date=tn("input");
+  panel.id="sensor-notice";
+  date.type="date";
+  date.value=date.max=through;
+  const status=tn("p","","val-note"), body=tn("div");
+  status.setAttribute("role","status");
+  label.append(date);
+  panel.append(tn("summary","Satellite mission notices · Manual review"),label,status,body);
+  function draw() {
+    body.replaceChildren();
+    let notice;
+    try {notice=sensorNotice(date.value,through);}
+    catch(e) {status.textContent=e.message;return;}
+    if (!notice) {status.textContent="No notices recorded through this date.";return;}
+    status.textContent="Terra · "+notice.phase+" · Observed end unconfirmed";
+    body.append(terminalTable(["Platform","NASA announcement","Recorded (UTC)","FIRMS planned cutoff","Last observation","Archive coverage"],
+        [["Terra",notice.published,notice.recorded,notice.planned,"Unknown","Unverified"]]),
+      connectedLink("NASA · Terra mission announcement",notice.source),
+      tn("p","The scheduled cutoff comes from an owner-supplied FIRMS notice. Verify the date, product version and archive before changing operations.","val-note"),
+      tn("p","Fire product candidates · NOAA-20 and NOAA-21 VIIRS. Availability and calibration unverified. No automatic substitution.","val-note"),
+      connectedLink("Check NASA Earthdata alerts","https://www.earthdata.nasa.gov/data/alerts-outages"));
+  }
+  date.oninput=draw;
+  draw();
+  return panel;
+}
+
+function initMacroEvidence() {
+  const host=$("country-cycle");
+  if (!host) return;
+  const root=tn("section",undefined,"health-section"), panel=tn("details"), controls=tn("div",undefined,"scan-grid");
+  root.id="macro-evidence";
+  root.style.gridColumn="1 / -1";
+  root.style.minWidth="0";
+  root.append(panel,sensorNoticePanel(report.as_of));
+  host.after(root);
+  function field(name,type) {
+    const label=tn("label",name), input=tn("input");
+    input.type=type; input.setAttribute("aria-label",name);
+    label.append(input); controls.append(label);
+    return input;
+  }
+  const file=field("Published extract JSON","file"), cutoff=field("Vintage through","date"), query=field("Filter rows","search");
+  cutoff.value=cutoff.max=report.as_of;
+  file.accept=".json";
+  const status=tn("p","","val-note"), table=tn("div");
+  status.setAttribute("role","status");
+  let packet, result, offset=0, version=0;
+  function draw() {
+    table.replaceChildren(); status.textContent="";
+    if (!result) return;
+    const term=query.value.trim().toLowerCase();
+    const rows=result.rows.filter(row=>row.some(v=>String(v).toLowerCase().includes(term)));
+    status.textContent=result.note+" · "+rows.length+" / "+result.rows.length+" observations through "+cutoff.value;
+    if (!rows.length) return;
+    table.append(terminalTable(result.headers,rows.slice(offset,offset+20)));
+    if (offset) table.append(tb("Previous observations",()=>{offset-=20;draw();}));
+    if (offset+20<rows.length) table.append(tb("More observations",()=>{offset+=20;draw();}));
+  }
+  function rebuild() {
+    offset=0; result=null; draw();
+    if (!packet) return;
+    try {
+      if (!cutoff.value || !cutoff.validity.valid) throw Error("Check vintage through date.");
+      result=macroEvidence(packet,cutoff.value);
+      draw();
+    } catch(e) {status.textContent=e.message;}
+  }
+  function reset() {version++; packet=null; query.value=""; rebuild();}
+  file.onchange=async()=>{
+    reset();
+    const token=version, item=file.files[0];
+    if (!item) return;
+    try {
+      if (item.size>5000000) throw Error("Use a file up to 5 MB.");
+      const text=await item.text();
+      if (token!==version) return;
+      packet=JSON.parse(text);
+      if (!packet) throw Error("Missing extract.");
+      rebuild();
+    } catch(e) { if (token===version) status.textContent=e instanceof SyntaxError?"Invalid extract JSON.":e.message; }
+  };
+  cutoff.oninput=rebuild;
+  query.oninput=()=>{offset=0;draw();};
+  const help=tn("details");
+  help.append(tn("summary","Extract fields"),
+    tn("p","Supply source and rows. Every row requires release, vintage (first known date for this version) and citation. Use ISO dates and null for withheld figures. Translate Census suppression flags into a withheld array of measure names on each row. Use [] only when clear. Local files only.","val-note"),
+    tn("p","Regional products require permitted true, product, edition, unit, method, and id and region per row. Image catalog · collection, platform, variable, acquired, resolutionM, access, doi, cloudPct. Regional events · threshold and at, sensor, kind, state, signal, confidence, coveragePct, resolutionM.","val-note"),
+    tn("p","Surface observations · kind, basis, variable, date, value, quality, uncertainty, coveragePct, resolutionM, applicable masks. Ocean grid and Land cover · region, grid, baseline, resolutionM, minimumCoverage, start and end. Use cell, date, kind, grid, areaKm2 and accepted per cell.","val-note"),
+    tn("p","Power mix · fuels including Imports, then start, minutes, fuel, meanMW, factor, factorBasis. Capacity · date, kind, gw, weatherModel, factorPct, hours, resolutionKm, observedMWh. Climate ensemble · skillMetric then model, scenario, member, kind, issued, valid, calibration, skill, value.","val-note"),
+    tn("p","Energy sensitivity · temperatureChange, priceChangePct and issuer, date, filing, disclosed, energy, tariff, currency, perDegree. Activity validation · driver, baseline, region, outputUnit, trainThrough and minimumCoverage. Monthly rows use month, value, normal, inputKnown, normalKnown, coveragePct, masked and output.","val-note"),
+    tn("p","Census (Retail sales, Wholesale sales or Wholesale inventories), UN Comtrade (Exports or Imports) or WFE (Domestic market capitalization, Trading value, Domestic listings or Foreign listings) · include series, scope, unit (USD millions or currency equivalent, count for listings) and adjustment. Rows need region (USA for Census), period (YYYY-MM) and value.","val-note"),
+    tn("p","CBP and ZBP accept optional methodology, uncertainty and concordance rows with area, name, system (FIPS or ZIP), vintage, known and source. No ZIP to ZCTA conversion.","val-note"),
+    tn("p","OECD CLI or Dallas Fed WEI · include adjustment, then region (USA for WEI), period (YYYY-MM or Saturday date) and value. CBP or ZBP · include naicsEdition, geographyVintage and coverage, then area, year, naics, establishments, employment and payroll (thousands). PSEO · include dollarYear and coverage, then institution, cohort (YYYY-YYYY), cip, degree, horizon (1, 5 or 10), median and employed.","val-note"));
+  panel.append(tn("summary","Leading indicators and activity · Regional data, climate and graduate outcomes"),
+    controls,tb("Clear extract",()=>{file.value="";reset();}),status,table,help);
+}
+
+// Local regional observations. No new network or imagery requests.
+function regionalEvidence(p,cutoff,{day,label,requireRow:check}) {
+  const {source}=p;
+  const finite=n=>Number.isFinite(n) && Math.abs(n)<=1e14;
+  const positive=n=>finite(n) && n>0;
+  const amount=n=>finite(n) && n>=0;
+  const percent=n=>amount(n) && n<=100;
+  const integer=n=>Number.isSafeInteger(n) && amount(n);
+  const time=s=>label(s) && /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString()===s.slice(0,-1)+":00.000Z";
+  check(p.permitted===true && [p.product,p.edition,p.unit,p.method].every(label),
+    "Supply permitted observations with product, edition, unit and method.");
+  const groups=new Map(), seen=new Set();
+  for(const r of p.rows) {
+    check(day(r?.vintage),"Check first-known date.");
+    if(r.vintage>cutoff) continue;
+    check(day(r.release) && r.release<=r.vintage && [r.citation,r.id,r.region].every(label) &&
+      ["edition","unit","product","method"].every(k=>!Object.hasOwn(r,k) || r[k]===p[k]),
+      "Verify region, record ID, release, metadata consistency and citation.");
+    const key=JSON.stringify([r.id,r.vintage]);
+    check(!seen.has(key),"Duplicate record vintage.");
+    seen.add(key);
+    const prior=groups.get(r.id);
+    if(!prior || r.release>prior.release || r.release===prior.release && r.vintage>prior.vintage) groups.set(r.id,r);
+  }
+  const rows=[...groups.values()];
+  const evidence="ID · release / known · source";
+  const cite=r=>r.id+" · "+r.release+" / "+r.vintage+" · "+r.citation;
+  const fmt=v=>v===null?"—":typeof v==="number"?v.toLocaleString("en-US",{maximumSignificantDigits:8}):v;
+  const table=(headers,data,note)=>({headers,rows:data.map(r=>r.map(fmt)),
+    note:[source,p.product,p.edition,p.method,p.unit,note].join(" · ")});
+  const unique=new Set();
+  function once(...parts) {
+    const key=JSON.stringify(parts);
+    check(!unique.has(key),"Duplicate observation for the same interval.");
+    unique.add(key);
+  }
+  if(source==="Image catalog") {
+    return table(["Acquired","Region","Collection","Granule","Platform","Variable","Resolution m","Access","DOI","Cloud %",evidence],
+      rows.map(r=>{
+        check([r.collection,r.platform,r.variable,r.access].every(label) && day(r.acquired) &&
+          r.acquired<=r.release && positive(r.resolutionM) && (r.doi===null || label(r.doi)) &&
+          (r.cloudPct===null || percent(r.cloudPct)) && ["Sentinel-1","Sentinel-2","Aerial","Other"].includes(r.platform) &&
+          (r.platform!=="Sentinel-1" || r.cloudPct===null),"Check acquisition, platform, resolution and access constraints.");
+        return [r.acquired,r.region,r.collection,r.id,r.platform,r.variable,r.resolutionM,r.access,r.doi,r.cloudPct,cite(r)];
+      }).sort((a,b)=>b[0].localeCompare(a[0])),"Metadata only. Inspect collection rights before retrieval.");
+  }
+  if(source==="Surface observations") {
+    const valid={
+      Weather:r=>["Temperature","Precipitation","Wind"].includes(r.variable) &&
+        p.unit===({Temperature:"°C",Precipitation:"mm",Wind:"m/s"})[r.variable] && (r.variable==="Temperature" || r.value>=0),
+      Soil:r=>["Surface","Root zone"].includes(r.variable) && p.unit==="m³/m³" &&
+        r.value>=0 && r.value<=1 && typeof r.frozen==="boolean",
+      Vegetation:r=>["NDVI","EVI"].includes(r.variable) && p.unit==="index" && Math.abs(r.value)<=1 &&
+        label(r.season) && label(r.mask) && finite(r.normal) && Math.abs(r.normal)<=1 && label(r.baseline),
+      Pollution:r=>["NO2","SO2","O3"].includes(r.variable) && ["mol/m²","molecules/cm²"].includes(p.unit) &&
+        r.basis==="Column" && (p.product!=="TEMPO" || r.daylight===true && r.domain==="North America"),
+      Atmosphere:r=>p.unit===({Inventory:"t CO₂e",Concentration:"ppm","Modeled flux":"g C/m²/day"})[r.basis],
+      Coastal:r=>label(r.mask) && ["Chlorophyll","Reflectance"].includes(r.variable) &&
+        (r.variable==="Chlorophyll"?p.unit==="mg/m³" && r.value>=0:p.unit==="sr⁻¹"),
+      Productivity:r=>["GPP","NPP"].includes(r.variable) && p.unit==="g C/m²/day" && r.basis==="Modeled",
+      Lake:r=>label(r.mask) && label(r.season) && ["Temperature","Chlorophyll"].includes(r.variable) &&
+        (r.variable==="Temperature"?p.unit==="°C":p.unit==="mg/m³" && r.value>=0),
+      Snow:r=>label(r.season) && ["Cover","Water equivalent","Ice day"].includes(r.variable) &&
+        (r.variable==="Cover"?p.unit==="%" && percent(r.value):r.variable==="Water equivalent"?
+          p.unit==="mm" && r.value>=0:p.unit==="day of season" && integer(r.value) && r.value>0 && r.value<=366),
+      Cryosphere:r=>["Sea ice area","Glacier area","Ocean heat"].includes(r.variable) &&
+        (r.variable==="Ocean heat"?p.unit==="ZJ":p.unit==="km²" && r.value>=0)
+    };
+    const prior=new Map();
+    const data=rows.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date))).map(r=>{
+      check(label(r.kind) && Object.hasOwn(valid,r.kind) && day(r.date) && r.date<=r.release &&
+        [r.basis,r.variable,r.quality].every(label) && ["Accepted","Flagged","Missing"].includes(r.quality) &&
+        positive(r.resolutionM) && percent(r.coveragePct) && (r.uncertainty===null || amount(r.uncertainty)) &&
+        (r.quality==="Missing"?r.value===null:finite(r.value)) && valid[r.kind]({...r,value:r.value??1}),
+        "Check type, native units, quality, resolution, period, retrieval flags and source domain.");
+      const group=JSON.stringify([r.region,r.kind,r.variable,r.basis,r.resolutionM,r.season,r.mask,r.baseline]);
+      once(group,r.date);
+      const old=prior.get(group);
+      const reason=r.quality!=="Accepted"?r.quality:!r.coveragePct?"No coverage":
+        r.kind==="Soil" && r.frozen?"Frozen":"Accepted";
+      const value=reason==="Accepted"?r.value:null;
+      const delta=value!==null && old?.value!=null?value-old.value:null;
+      prior.set(group,{value,r});
+      return [r.date,r.region,r.kind,r.variable,r.basis,value,reason,r.coveragePct,r.resolutionM,r.uncertainty,
+        r.kind==="Vegetation" && value!==null?value-r.normal:null,
+        [r.mask,r.season,r.baseline].filter(label).join(" · ")||null,cite(r),delta,delta!==null?cite(old.r):null];
+    });
+    return table(["Date","Region","Type","Variable","Basis","Value","QA","Coverage %","Grid m","±","Anomaly","Mask / season / baseline",evidence,"Δ prior","Prior evidence"],
+      data.reverse(),"Previous supplied observation within the same series. Columns do not measure surface exposure. No health, emissions attribution or offset claim.");
+  }
+  if(source==="Regional events") {
+    return table(["Region","Time UTC","Type","State","Signal","Confidence %","Coverage %","Resolution m","Review",evidence],rows.map(r=>{
+      check(time(r.at) && ["Drought","Flood","Water stress","Thermal","Change"].includes(r.kind) &&
+        ["Forecast","Observed","Modeled"].includes(r.state) &&
+        (r.state==="Forecast"?r.at.slice(0,10)>=r.release:r.at.slice(0,10)<=r.release) &&
+        finite(r.signal) && percent(r.confidence) && percent(r.coveragePct) && positive(r.resolutionM) &&
+        finite(p.threshold) && label(r.sensor) && (r.kind!=="Thermal" || r.state==="Observed"),
+        "Check event time, state, signal, threshold and sensor support.");
+      return [r.region,r.at,r.kind,r.state,r.signal,r.confidence,r.coveragePct,r.resolutionM,
+        !r.coveragePct?"Withheld":r.signal>=p.threshold?"At or above threshold":"Below threshold",r.sensor+" · "+cite(r)];
+    }),"Review threshold "+p.threshold+". Confidence is supplied. No confirmed fire, loss or facility impact.");
+  }
+  if(source==="Ocean grid" || source==="Land cover") {
+    const ocean=source==="Ocean grid";
+    check(label(p.grid) && label(p.baseline) && p.unit===(ocean?"°C":"km²") && positive(p.resolutionM) &&
+      percent(p.minimumCoverage) && p.minimumCoverage>0 && day(p.start) && day(p.end) && p.start<=p.end &&
+      label(p.region),"Specify grid, baseline, resolution, date range, region and coverage threshold.");
+    const dates=new Map();
+    for(const r of rows) {
+      check(day(r.date) && r.date<=r.release && label(r.cell) && r.grid===p.grid &&
+        positive(r.areaKm2) && typeof r.accepted==="boolean","Check aligned observation date, grid, area and mask.");
+      if(r.region!==p.region || r.date<p.start || r.date>p.end) continue;
+      check(ocean?["Observation","Analysis"].includes(r.kind):["Forest","Urban"].includes(r.kind),
+        "Choose observation or analysis, or one land-cover class.");
+      once(r.kind,r.cell,r.date);
+      const id=JSON.stringify([r.kind,r.date]);
+      const g=dates.get(id)??{kind:r.kind,date:r.date,total:0,used:0,sum:0,base:0,n:0,refs:new Set(),quality:100};
+      g.total+=r.areaKm2;
+      g.refs.add(cite(r));
+      if(r.accepted) {
+        if(ocean) {
+          check(finite(r.value) && finite(r.normal),"Supply temperature and climatology.");
+          g.sum+=r.value*r.areaKm2; g.base+=r.normal*r.areaKm2;
+        } else {
+          check(label(p.season) && r.season===p.season && r.cloudFree===true && percent(r.accuracy) &&
+            percent(r.currentPct) && percent(r.baselinePct) && label(p.classification),
+            "Use cloud-free matched seasons, classification, accuracy and shares.");
+          g.sum+=r.currentPct*r.areaKm2/100; g.base+=r.baselinePct*r.areaKm2/100;
+          g.quality=Math.min(g.quality,r.accuracy);
+        }
+        g.n++;g.used+=r.areaKm2;
+      }
+      dates.set(id,g);
+    }
+    return table(["Date","Region","Basis","Valid cells","Area km²","Coverage %","Current","Baseline","Change","Min accuracy %","First source","Sources"],
+      [...dates.values()].map(g=>{
+        const coverage=100*g.used/g.total, ok=g.used>0 && coverage>=p.minimumCoverage;
+        const divisor=ocean?g.used:1;
+        return [g.date,p.region,g.kind,g.n,g.used,coverage,ok?g.sum/divisor:null,ok?g.base/divisor:null,
+          ok?(g.sum-g.base)/divisor:null,!ocean && g.n?g.quality:null,g.refs.values().next().value,g.refs.size];
+      }),[p.grid,p.resolutionM+" m",p.baseline,p.classification,p.season,"Coverage within submitted cells. Compare aligned masks only."].filter(Boolean).join(" · "));
+  }
+  if(source==="Capacity") {
+    return table(["Region","Date","Source","Installed GW","Factor %","Window h","Potential MWh","Observed MWh",evidence],rows.map(r=>{
+      check(p.unit==="GW" && day(r.date) && r.date<=r.release && ["Wind","Solar"].includes(r.kind) &&
+        amount(r.gw) && (r.observedMWh===null || amount(r.observedMWh)) &&
+        positive(r.hours) && r.hours<=8784 && (r.factorPct===null || percent(r.factorPct)) && label(r.weatherModel) &&
+        positive(r.resolutionKm),"Check technology, capacity, weather model, duration and factor.");
+      once(r.region,r.date,r.kind);
+      return [r.region,r.date,r.kind,r.gw,r.factorPct,r.hours,r.factorPct===null?null:r.gw*1000*r.hours*r.factorPct/100,
+        r.observedMWh,r.weatherModel+" · "+r.resolutionKm+" km · "+cite(r)];
+    }),"Scenario potential uses declared capacity factors. Installed power and measured generation remain separate.");
+  }
+  if(source==="Power mix") {
+    check(p.unit==="MW" && Array.isArray(p.fuels) && p.fuels.length>0 && p.fuels.length<=40 &&
+      p.fuels.every(label) && new Set(p.fuels).size===p.fuels.length && p.fuels.includes("Imports"),
+      "List the full fuel universe including Imports.");
+    const intervals=new Map();
+    for(const r of rows) {
+      check(time(r.start) && integer(r.minutes) && r.minutes>=1 && r.minutes<=1440 &&
+        new Date(Date.parse(r.start)+r.minutes*60000-1).toISOString().slice(0,10)<=r.release &&
+        p.fuels.includes(r.fuel) && amount(r.meanMW) && (r.factor===null || amount(r.factor)) && label(r.factorBasis),
+        "Check UTC interval means and documented gCO₂e/kWh factors.");
+      once(r.region,r.start,r.fuel);
+      const key=JSON.stringify([r.region,r.start]);
+      const group=intervals.get(key)??{items:[],total:0,weighted:0,minutes:r.minutes,complete:true};
+      check(group.minutes===r.minutes,"Mixed interval lengths.");
+      group.items.push(r);
+      group.total+=r.meanMW;
+      if(r.meanMW && r.factor===null) group.complete=false;
+      else group.weighted+=r.meanMW*r.factor;
+      intervals.set(key,group);
+    }
+    const values=[];
+    for(const g of intervals.values()) {
+      const full=g.items.length===p.fuels.length && g.total>0;
+      for(const r of g.items) values.push([r.region,r.start,r.fuel,r.minutes,r.meanMW,r.meanMW*r.minutes/60,
+        full?100*r.meanMW/g.total:null,r.factor,full && g.complete?g.weighted/g.total:null,
+        g.items.length+"/"+p.fuels.length,r.factorBasis,cite(r)]);
+    }
+    return table(["Zone","UTC","Fuel","Minutes","Mean MW","MWh","Share %","Factor","Zone gCO₂e/kWh","Fuels","Factor basis",evidence],
+      values,"Gross generation plus imports. Missing fuels withhold shares. Missing factors on positive output withhold intensity.");
+  }
+  if(source==="Climate ensemble") {
+    const sets=new Map();
+    for(const r of rows) {
+      check(["Forecast","Hindcast","Scenario"].includes(r.kind) && [r.model,r.scenario,r.member,r.calibration].every(label) &&
+        day(r.issued) && r.issued<=r.release && day(r.valid) && r.valid>=r.issued && finite(r.value) &&
+        (r.skill===null || finite(r.skill)) && label(p.skillMetric),"Check ensemble labels, issue date, validity and calibration.");
+      const key=JSON.stringify([r.region,r.model,r.kind,r.scenario,r.issued,r.valid,r.calibration]);
+      once(key,r.member);
+      const g=sets.get(key)??{r,values:[]};
+      check(g.r.skill===r.skill,"Use a consistent skill estimate per ensemble.");
+      g.values.push(r.value);sets.set(key,g);
+    }
+    return table(["Region","Type","Model","Scenario","Issued","Valid","Lead d","Members","P10","Median","P90","Skill","Calibration","First source"],
+      [...sets.values()].map(({r,values})=>{
+        values.sort((a,b)=>a-b);
+        function q(pct) {
+          const pos=(values.length-1)*pct;
+          return values.length<2?null:values[Math.floor(pos)]+(values[Math.ceil(pos)]-values[Math.floor(pos)])*(pos%1);
+        }
+        return [r.region,r.kind,r.model,r.scenario,r.issued,r.valid,(Date.parse(r.valid)-Date.parse(r.issued))/86400000,
+          values.length,q(.1),q(.5),q(.9),r.skill,r.calibration,cite(r)];
+      }),"Equal member weights · linear quantiles · "+p.skillMetric+" supplied. No deterministic impact.");
+  }
+  if(source==="Energy sensitivity") {
+    check(finite(p.temperatureChange) && finite(p.priceChangePct) && p.priceChangePct>=-100 && p.unit==="MWh",
+      "Supply change in °C and tariff change in percent.");
+    return table(["Issuer","Region","Period","Base MWh","Scenario MWh","Tariff","Currency","Cost Δ","Filing",evidence],rows.map(r=>{
+      check(label(r.issuer) && label(r.filing) && day(r.disclosed) && r.disclosed<=r.release &&
+        day(r.date) && r.date<=r.disclosed && amount(r.energy) && finite(r.perDegree) &&
+        amount(r.tariff) && label(r.currency) && /^[A-Z]{3}$/.test(r.currency),"Check disclosed regional energy use, tariff and assumption.");
+      once(r.issuer,r.region,r.date);
+      const energy=r.energy+r.perDegree*p.temperatureChange;
+      return [r.issuer,r.region,r.date,r.energy,energy>=0?energy:null,r.tariff,r.currency,
+        energy>=0?energy*r.tariff*(1+p.priceChangePct/100)-r.energy*r.tariff:null,r.filing,cite(r)];
+    }),p.temperatureChange+" °C · price "+p.priceChangePct+"% · Assumed linear response. Negative demand scenarios withheld.");
+  }
+  check(source==="Activity validation" && ["Weather","Night lights"].includes(p.driver) &&
+    label(p.region) && label(p.outputUnit) && label(p.baseline) && day(p.trainThrough) && p.trainThrough<cutoff &&
+    percent(p.minimumCoverage) && p.minimumCoverage>0,"Specify driver, stable region, seasonal baseline, coverage and training cutoff.");
+  const training=[], held=[];
+  for(const r of rows) {
+    check(r.region===p.region && label(r.month) && day(r.month+"-01") && r.month<r.release.slice(0,7) &&
+      day(r.inputKnown) && r.inputKnown<=r.release && r.month<r.inputKnown.slice(0,7) &&
+      finite(r.value) && finite(r.normal) && finite(r.output) && percent(r.coveragePct) &&
+      day(r.normalKnown) && r.normalKnown<=p.trainThrough && r.normalKnown<=r.inputKnown &&
+      (p.driver!=="Night lights" || r.masked===true && r.normal>0 && r.value>=0),
+      "Supply dated output, driver, prior seasonal normal and accepted coverage. Mask night lights.");
+    once(r.month);
+    if(r.coveragePct<p.minimumCoverage) continue;
+    const x=p.driver==="Weather"?r.value-r.normal:100*(r.value/r.normal-1);
+    check(finite(x),"Invalid driver anomaly.");
+    if(r.vintage<=p.trainThrough) training.push({x,r});
+    else if(r.month>p.trainThrough.slice(0,7) && r.inputKnown<r.release) held.push({x,r});
+  }
+  check(training.length>=3 && held.length,"Require three eligible training months and a later held-out month with earlier driver data.");
+  const mean=fn=>training.reduce((sum,t)=>sum+fn(t),0)/training.length;
+  const mx=mean(t=>t.x), my=mean(t=>t.r.output);
+  const variance=mean(t=>(t.x-mx)**2);
+  check(variance>0,"Driver needs variation in the training window.");
+  const beta=mean(t=>(t.x-mx)*(t.r.output-my))/variance;
+  const intercept=my-beta*mx;
+  let error=0, naive=0;
+  const data=held.sort((a,b)=>a.r.month.localeCompare(b.r.month)).map(({x,r})=>{
+    const predicted=intercept+x*beta;
+    check(finite(predicted),"Model exceeds supported precision.");
+    error+=Math.abs(predicted-r.output);
+    naive+=Math.abs(my-r.output);
+    return [r.month,r.value,r.normal,x,r.coveragePct,r.inputKnown,r.output,predicted,predicted-r.output,
+      p.driver==="Weather"?r.output-beta*x:null,cite(r)];
+  });
+  return table(["Month","Driver","Normal","Anomaly","Coverage %","Input known","Actual","Fit","Error","Weather adjusted",evidence],
+    data,[p.region,p.driver,p.baseline,p.outputUnit,"OLS training n="+training.length+" through "+p.trainThrough,
+      "Intercept "+fmt(intercept),"Slope "+fmt(beta),"Held-out MAE "+fmt(error/held.length),
+      "Training-mean MAE "+fmt(naive/held.length),"Radiance anomaly in %. Association only."].join(" · "));
 }

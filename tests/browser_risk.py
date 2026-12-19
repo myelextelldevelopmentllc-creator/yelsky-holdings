@@ -78,10 +78,14 @@ def check(browser, url, out, width, height, before):
             slider=panel.get_by_role("slider",name="Inspect portfolio drawdown")
             slider.press("Home")
             page.set_viewport_size({"width":390,"height":900})
-            page.wait_for_function("document.querySelector('#risk-drawdown svg').viewBox.baseVal.width<390")
+            expected_width = max(260, page.locator("#risk-drawdown").evaluate("el => el.clientWidth"))
+            assert expected_width < 390
+            expect(panel.locator("#risk-drawdown svg")).to_have_attribute("viewBox", f"0 0 {expected_width} 245")
             expect(slider).to_have_value("0")
             page.set_viewport_size({"width":width,"height":height})
-            page.wait_for_function("document.querySelector('#risk-drawdown svg').viewBox.baseVal.width>390")
+            expected_width = max(260, page.locator("#risk-drawdown").evaluate("el => el.clientWidth"))
+            assert expected_width > 390
+            expect(panel.locator("#risk-drawdown svg")).to_have_attribute("viewBox", f"0 0 {expected_width} 245")
             expect(slider).to_have_value("0")
         page.locator("#risk-hurdle").fill("-100")
         expect(panel).to_contain_text("Use an annual hurdle")

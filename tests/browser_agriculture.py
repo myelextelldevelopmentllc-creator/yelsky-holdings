@@ -1,0 +1,56 @@
+"""Desktop integration check against the local synthetic SEC report."""
+import shutil
+import sys
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+url = sys.argv[1].rstrip("/") + "/"
+if urlsplit(url).hostname != "127.0.0.1":
+    raise SystemExit("Run against the local Graphite fixture")
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+    for width in (1440, 1280, 1920, 2560, 3440):
+        page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
+        page.set_default_timeout(4500)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
+        import json
+        page.goto(url+"#desk")
+        page.get_by_role("button",name="MACRO · Economy",exact=True).click()
+        panel=page.locator("#release-analysis")
+        panel.locator("summary").first.click()
+        def load(mode,rows,**kwargs):
+            packet=dict(analysis=mode,definition="Synthetic",adjustment="NSA",rows=rows,**kwargs)
+            panel.get_by_label("Aggregate JSON").set_input_files(
+                dict(name="synthetic.json",mimeType="application/json",buffer=json.dumps(packet).encode()))
+        base=dict(area="Zone A",category="Synthetic",known="2025-05-15",source="Fixture")
+        rows=[dict(base,area=region,period=year,known=f"{year+1}-01-10",**{"yield":year-1900})
+              for year in range(2018,2026) for region in "ABCDE"]
+        load("Yield seasons",rows,targetYears=[2023,2024,2025])
+        expect(panel.locator("tbody tr")).to_have_count(3)
+        expect(panel.locator("tbody tr").last.locator("td").nth(3)).to_have_text("5")
+        panel.get_by_label("Known through").fill("2025-12-31")
+        expect(panel.locator("tbody tr").last.locator("td").nth(3)).to_have_text("0")
+        row=dict(base,seasonStart="2025-02-01",seasonEnd="2025-11-30",period="2025-05-02",
+                 stage="Planted",cropClass="Cereal",confidencePct=85,coveragePct=88,progressPct=36,ndvi=.56)
+        load("Crop progress",[row,dict(row,period="2025-05-09",progressPct=57,ndvi=.59)])
+        expect(panel.locator("tbody tr").last.locator("td").nth(5)).to_have_text("21")
+        if width==1440 and len(sys.argv)>2:
+            panel.evaluate("node=>node.scrollIntoView({block:'center'})")
+            panel.screenshot(path=sys.argv[2])
+        load("Crop progress",[dict(row,coveragePct=0)])
+        expect(panel).to_contain_text("positive coverage")
+        expect(panel.locator("table")).to_have_count(0)
+        cell=dict(base,period="2024",landClass="Pasture",valuePerAcre=1500,rentPerAcre=30,weight=3,stratum="A",uncertainty="CV 4%")
+        load("Farmland",[cell,dict(cell,stratum="B",weight=1,valuePerAcre=2500)],expectedStrata=["A","B"])
+        expect(panel.locator("tbody")).to_contain_text("1,750")
+        panel.get_by_label("Known through").fill("2025-05-14")
+        expect(panel.locator("table")).to_have_count(0)
+        panel.get_by_text("Clear extract",exact=True).click()
+        assert not errors,errors
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        print(width,"passed")
+        page.close()
+    browser.close()

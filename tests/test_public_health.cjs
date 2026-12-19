@@ -1,0 +1,20 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const src=fs.readFileSync("research/market_views.js","utf8");
+const run=vm.runInNewContext(src.slice(src.indexOf("function publicationReview("))+";"+ "publicationReview");
+const row={id:"A",issued:"2025-03-01",known:"2025-03-03",source:"Synthetic",version:1};
+const batch=(mode,rows,extra={},day="2025-05-01")=>run({permitted:true,publicOnly:true,publisher:"Test",mode,rows,...extra},day).rows;
+const edit={version:2,issued:"2025-04-01",known:"2025-04-02"};
+const p={...row,organization:"X",product:"Test",authority:"Agency",status:"Filed",date:"2025-02-01"};
+assert.throws(()=>batch("Trials",[p]),/registration/);
+assert.equal(batch("Trials",[{...p,phase:"Reported"}])[0][3],"Reported");
+assert.equal(batch("Approvals",[{...p,pathway:"Record"}])[0][3],"Record");
+const a={...row,kind:"Device",product:"Class",month:"2025-01",eventClass:"Reported",aggregate:true,
+  submitted:500,duplicates:100,suppressed:false};
+const b={...a,...edit,submitted:800,duplicates:150};
+assert.equal(batch("Signals",[b,a])[0][8],250);
+assert.equal(batch("Signals",[b,a],{},"2025-03-31")[0][7],400);
+assert.throws(()=>batch("Signals",[{...a,aggregate:false}]),/aggregate/);
+assert.throws(()=>batch("Signals",[{...a,duplicates:501}]),/aggregate/);
+assert.throws(()=>batch("Signals",[{...a,suppressed:true}]),/aggregate/);
+assert.equal(batch("Signals",[{...a,kind:"Drug",suppressed:true,submitted:null,duplicates:null}])[0][7],"Suppressed");
+console.log("Trial and regulatory metadata, report reconciliation, revisions, nulls and suppression passed.");

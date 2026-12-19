@@ -1,0 +1,22 @@
+const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
+const {interestTimeline:calc,interestReceipts:read}=vm.runInNewContext(fs.readFileSync("research/investments.js","utf8")+";({interestTimeline,interestReceipts})");
+const a="0000000001",b="0000000002",early="2025-01-15",late="2025-02-01";
+const event=(day,n)=>({filing_date:day,accession:"0000000001-25-00000"+n});
+const items=[{cik:a,event_evidence:[event(early,1),event(late,2)]},{cik:b,event_evidence:[event(early,3)]}];
+const list=read(items,[a,b],late);
+assert.equal(list.length,3);
+assert.equal(read(items,[a],early).length,1);
+assert.equal(read([...items,{cik:a,event_evidence:[event(late,1)]}],[a],late).length,1);
+const make=(from,to,n)=>({from,to,percent:"3.75",scope:"Direct equity",date:"2024-12-31",
+  key:list.find(r=>r.acc.endsWith(String(n))).key,locator:"Test page 1"});
+const x=make(a,b,1),y=make(b,a,3),z={...make(a,b,2),percent:"0"};
+assert(calc([x,y,z],list,early).every(p=>p.reciprocal));
+assert(calc([z,x,y],list,late).every(p=>!p.reciprocal));
+assert(calc([x,{...y,scope:"Direct voting"}],list,early).every(p=>!p.reciprocal));
+assert(calc([x,{...y,date:"2024-12-30"}],list,early).every(p=>!p.reciprocal));
+assert.throws(()=>calc([z,x,x],list,late),/duplicate/);
+assert.throws(()=>calc([{...x,scope:"Control obtained"}],list,late),/percentage/);
+assert.throws(()=>calc([{...x,percent:"101"}],list,late),/percentage/);
+assert.throws(()=>calc([{...x,date:late}],list,late),/observation/);
+assert.equal(calc([x],list,"2025-01-14").length,0);
+console.log("Dated directions, control separation, conflicts, cutoff and same-day positive reciprocal evidence passed");

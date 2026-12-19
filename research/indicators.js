@@ -1,4 +1,114 @@
+// Published levels and rates share an observation month, not a release vintage.
+// Never turn a snapshot receipt into a historical revision or backtest input.
+const publicLaborMeasures=[
+  ["openings","Job openings","JO"],["hires","Hires","HI"],["separations","Total separations","TS"],
+  ["quits","Quits","QU"],["layoffs","Layoffs and discharges","LD"],["otherSeparations","Other separations","OS"]
+];
+
+function publicLaborSnapshot(series,checked) {
+  const month=new Date(checked).toISOString().slice(0,7);
+  const byKey=new Map(), periods=new Set();
+  for (const [key] of publicLaborMeasures) for (const field of [key,key+"Rate"]) {
+    const rows=series[field];
+    if (!Array.isArray(rows) || !rows.length || rows.length>6 || !rows.every((r,i)=>
+      Array.isArray(r) && r.length===2 && typeof r[0]==="string" && /^20\d\d-(?:0[1-9]|1[012])$/.test(r[0]) &&
+      r[0]<month && (!i || rows[i-1][0]<r[0]) && Number.isFinite(r[1]) && r[1]>=0 && r[1]<=1e12 &&
+      (field!=="openingsRate" || r[1]<=100))) continue;
+    byKey.set(field,new Map(rows));
+    for (const [date] of rows) periods.add(date);
+  }
+  return {byKey,months:[...periods].sort().reverse()};
+}
+
+function showPublicLabor(panel,series,checked,stamp) {
+  const {byKey,months}=publicLaborSnapshot(series,checked);
+  panel.replaceChildren();
+  const selector=tn("select"), result=tn("div");
+  selector.setAttribute("aria-label","Published JOLTS month");
+  panel.append(tn("summary","US job openings and turnover · "+(months[0]||"no observations")));
+  if (!months.length) {
+    panel.append(tn("p","No eligible BLS job turnover observations in this snapshot."));
+    return;
+  }
+  for (const date of months) selector.add(new Option(date,date));
+  const levelFormat=new Intl.NumberFormat("en-US",{maximumFractionDigits:3});
+  const rateFormat=new Intl.NumberFormat("en-US",{minimumFractionDigits:1,maximumFractionDigits:3});
+  function render() {
+    const date=selector.value;
+    const preceding=new Date(date+"-01T00:00:00Z");
+    preceding.setUTCMonth(preceding.getUTCMonth()-1);
+    const previous=preceding.toISOString().slice(0,7);
+    let count=0;
+    const rows=publicLaborMeasures.map(([key,name,code])=>{
+      const line=[name];
+      for (const [field,suffix,fmt] of [[key,"L",levelFormat],[key+"Rate","R",rateFormat]]) {
+        const values=byKey.get(field);
+        const now=values?.get(date), prior=values?.get(previous);
+        const available=now!==undefined;
+        if (available) count++;
+        const change=available && prior!==undefined ? +(now-prior).toFixed(6) : null;
+        line.push(available?fmt.format(now):"Unavailable",
+          change===null?"—":(change>0?"+":"")+fmt.format(change),
+          connectedLink(code+suffix+" ↗","https://data.bls.gov/timeseries/JTS000000000000000"+code+suffix));
+      }
+      return line;
+    });
+    result.replaceChildren(tn("p",count+" of 12 fields · "+date+" vs "+previous+
+      " · BLS total nonfarm, seasonally adjusted · checked "+stamp,"val-note"),
+      terminalTable(["Measure","Level (000s)","Δ (000s)","BLS","Rate (%)","Δ (pp)","BLS"],rows),
+      tn("p","Openings are a last-business-day stock. Other levels are monthly flows. Changes require both months. Rates are published by BLS. This snapshot cannot establish revisions.","val-note"));
+  }
+  selector.onchange=render;
+  panel.append(selector,result);
+  render();
+}
+
 // Current public releases are separate from historical equity screens.
+// Keep each published observation on its actual date, including unmatched dates.
+const dailyRateKeys=["t3m","t2y","t10y","t30y","fedFunds"];
+const dailyEnergyKeys=["wti","brent","gas"];
+
+function checkedDailySeries(series,checked) {
+  const clean={...series}, through=new Date(checked).toISOString().slice(0,10);
+  for (const key of [...dailyRateKeys,...dailyEnergyKeys]) {
+    const rows=series[key];
+    if (!Array.isArray(rows) || !rows.length || rows.length>6 || !rows.every((r,i)=>{
+      if (!Array.isArray(r) || r.length!==2 || !Number.isFinite(r[1]) || Math.abs(r[1])>1e12) return false;
+      const date=r[0];
+      return typeof date==="string" && /^20\d\d-\d\d-\d\d$/.test(date) && date<=through &&
+        Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date) &&
+        (!i || date>rows[i-1][0]);
+    })) delete clean[key];
+  }
+  return clean;
+}
+
+function showDailySpreads(panel,series,rates,stamp) {
+  const keys=rates?dailyRateKeys:dailyEnergyKeys;
+  const columns=keys.map(key=>new Map(series[key]));
+  const dates=[...new Set(columns.flatMap(column=>[...column.keys()]))].sort().reverse();
+  if (!dates.length) return;
+  const price=n=>n==null?"—":n.toFixed(2);
+  const spread=(a,b)=>{
+    if (a==null || b==null) return "—";
+    // FRED observations here have two decimals. Subtract integer bp or cents.
+    const delta=Math.round(a*100)-Math.round(b*100);
+    return (delta>0?"+":"")+(rates?delta.toString():(delta/100).toFixed(2));
+  };
+  const rows=dates.map(day=>{
+    const values=columns.map(column=>column.get(day));
+    return [day,...values.map(price),...(rates?
+      [spread(values[2],values[1]),spread(values[2],values[0]),spread(values[3],values[2])]:
+      [spread(values[1],values[0])])];
+  });
+  panel.append(tn("summary",rates?"Treasury spreads and effective federal funds":"Crude spreads and Henry Hub gas"),
+    tn("p",(rates?"Federal Reserve via FRED · Annual yields and effective rate in percent. Spreads in basis points.":
+      "EIA via FRED · Crude and spread in USD per barrel. Natural gas in USD per million Btu.")+
+      " Same-date observations only. — means unavailable. Checked "+stamp+".","val-note"),
+    terminalTable(rates?["Observation","3M %","2Y %","10Y %","30Y %","Fed funds %","10Y − 2Y bp","10Y − 3M bp","30Y − 10Y bp"]:
+      ["Observation","WTI","Brent","Henry Hub","Brent − WTI"],rows));
+}
+
 function initSourceDesk() {
   initUkRegister();
   const metrics={
@@ -50,6 +160,13 @@ function initSourceDesk() {
     "Rates and money":["t3m","t2y","t10y","t30y","fedFunds","m2"],
     "Environment":["power","cme"]};
   for(const group of Object.keys(groups)) filter.append(tn("option",group));
+  const rates=tn("details"), energy=tn("details");
+  rates.id="published-rates";
+  energy.id="published-energy";
+  rates.hidden=energy.hidden=true;
+  const labor=tn("details");
+  labor.id="published-labor";
+  labor.hidden=true;
   const curve=tn("article",undefined,"health-card");
   curve.id="treasury-curve";
   curve.hidden=true;
@@ -95,6 +212,9 @@ function initSourceDesk() {
     chart.append(svg);
   }
   filter.onchange=()=>{
+    rates.hidden=!rates.childElementCount||!groups[filter.value].includes("t10y");
+    energy.hidden=!energy.childElementCount||!groups[filter.value].includes("wti");
+    labor.hidden=!labor.childElementCount||!groups[filter.value].includes("openings");
     curve.hidden=!curve.childElementCount||!groups[filter.value].includes("t10y");
     for(const card of grid.children) card.hidden=!groups[filter.value].includes(card.dataset.metric);
   };
@@ -114,11 +234,17 @@ function initSourceDesk() {
     curve.hidden=true;
     status.textContent="Checking US economic and environmental releases…";
     grid.replaceChildren();
+    for (const panel of [labor,rates,energy,curve]) {
+      panel.hidden=true;
+      panel.replaceChildren();
+    }
     try {
       const res=await fetch(priceHost+"/series",{credentials:"omit",redirect:"error",cache:"no-store",
         referrerPolicy:"no-referrer",signal:AbortSignal.timeout(12000)});
       if(!res.ok) throw Error();
-      const {checked,series}=await res.json(), stamp=when(checked);
+      const {checked,series:raw}=await res.json(), stamp=when(checked);
+      if (!raw || Array.isArray(raw) || typeof raw!=="object") throw Error();
+      const series=checkedDailySeries(raw,checked);
       const today=new Date().toISOString().slice(0,10);
       const usePublishedTable=today>=monthlyPower.release&&
         (!Array.isArray(series.power)||!series.power.length||series.power.at(-1)[0]<monthlyPower.points.at(-1)[0]);
@@ -157,6 +283,9 @@ function initSourceDesk() {
         grid.append(card);
       }
       renderCurve(series);
+      showDailySpreads(rates,series,true,stamp);
+      showDailySpreads(energy,series,false,stamp);
+      showPublicLabor(labor,series,checked,stamp);
       // Associate only the displayed source rows with their latest release.
       grid.setAttribute("aria-label","Latest releases by indicator");
       filter.hidden=false;
@@ -175,8 +304,16 @@ function initSourceDesk() {
   load.id="load-series";
   wrap.append(tn("div","MACRO / UNITED STATES","eyebrow"),tn("h2","Economic and environmental indicators"),load,filter,status,
     tn("p","This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.","val-note"),
-    curve,grid);
+    labor,rates,energy,curve,grid);
+  wrap.addEventListener("published-labor",()=>{
+    filter.value="Jobs and wages";
+    filter.onchange();
+    labor.open=true;
+    if (!labor.childElementCount && !load.disabled) load.click();
+    wrap.scrollIntoView({block:"start"});
+  });
   $("global-economy").before(wrap);
+  mountForecastReview(wrap);
   const panel=tn("details",undefined,"connected-panel");
   panel.id="provider-status";
   const info=tn("p",undefined,"val-note"), lines=tn("div");
@@ -213,11 +350,20 @@ function initSourceDesk() {
         if(!published.ok) throw Error();
         const {checked,series}=await published.json();
         if(request.signal.aborted) return;
-        for(const [id,[title,,source,url]] of Object.entries(metrics)) {
+        const visible={...metrics};
+        const {byKey}=publicLaborSnapshot(series,checked);
+        for (const [key,title,code] of publicLaborMeasures) {
+          for (const [field,suffix] of [[key,"L"],[key+"Rate","R"]]) {
+            if (!byKey.has(field)) {delete visible[field];continue;}
+            visible[field]=[title+(suffix==="L"?" · thousands":" · rate %"),"",
+              "BLS · JOLTS","https://data.bls.gov/timeseries/JTS000000000000000"+code+suffix];
+          }
+        }
+        for(const [id,[title,,source,url]] of Object.entries(visible)) {
           const last=series[id]?.at(-1);
           if(!Array.isArray(last)||!Number.isFinite(last[1])) continue;
           const row=tn("div",undefined,"source-line");
-          row.append(connectedLink(title+" ↗",url),tn("span",source+" · "+last[0]));
+          row.append(connectedLink(title+" ↗",url),tn("span",source+" · "+last[0]+" · "+number.format(last[1])+" "+(visible[id][1]||"")));
           lines.append(row);
         }
         info.textContent=lines.childElementCount+" published series · "+when(checked)+" · Public coverage only";
@@ -239,7 +385,9 @@ function initSourceDesk() {
         row.append(tn("strong",names[name]||name),tn("span",note+recovery));
         lines.append(row);
       }
-      info.textContent=passed+" of "+list.length+" passed their listed check · "+when(checked);
+      const totals=["series","sample","metadata"].map(kind=>list.filter(([,value])=>value===kind).length);
+      info.textContent=passed+" of "+list.length+" passed their listed check · "+totals[0]+" publishers · "+
+        totals[1]+" samples · "+totals[2]+" metadata checks · "+when(checked);
     } catch {
       if(!request.signal.aborted) {lines.replaceChildren();info.textContent="Provider report unavailable.";}
     }
@@ -248,7 +396,10 @@ function initSourceDesk() {
     tn("p","These checks cover individual requests. Access to a sample does not establish a live feed or publishing rights."),
     inspect,info,lines,privateFeedSettings(clear));
   $("private-storage").append(panel);
-  panel.ontoggle=()=>{if(!panel.open) {clear();$("private-feed-settings").open=false;}};
+  panel.ontoggle=()=>{
+    if(!panel.open) {clear();$("private-feed-settings").open=false;}
+    else if (!marketDevice() && !info.textContent) inspect.click();
+  };
   new MutationObserver(()=>{if($("view-data").hidden){panel.open=false;clear();}})
     .observe($("view-data"),{attributes:true,attributeFilter:["hidden"]});
   window.addEventListener("pagehide",clear);
@@ -266,6 +417,7 @@ function initUkRegister() {
   message.setAttribute("role","status");
   let current;
   const base="https://find-and-update.company-information.service.gov.uk/";
+  const screener=createUKScreen(base);
   function clear(reset=true) {
     current?.abort();message.textContent="";detail.replaceChildren();
     if(reset) matches.replaceChildren();
@@ -319,10 +471,23 @@ function initUkRegister() {
         message.textContent=c.id+stamp;
         detail.append(tn("h3",c.name),row("Registration number",c.id),row("Company status",c.status),
           row("Legal form",c.type),row("Jurisdiction",c.jurisdiction),row("Incorporated",c.formed),
-          row("SIC codes",c.sic.join(", ")),row("Last accounts made up to",c.lastAccounts),
-          row("Next accounts due",c.nextAccounts));
+          row("SIC codes",c.sic.join(", ")),row("Last accounts made up to",c.lastAccounts));
+        const asOf=UKScreen.registerDate(data.checked);
+        const deadlines=UKScreen.deadlines(c,asOf);
+        const end=c.accountsTo||c.lastAccounts;
+        const conflict=(c.accountsTo && c.lastAccounts && c.accountsTo!==c.lastAccounts) ||
+          (end && (end>asOf || (c.accountsFrom && c.accountsFrom>end)));
+        detail.append(tn("h3","Accounts coverage · "+c.id),
+          row("Reported period",conflict?"Conflicting dates · check register":end?(c.accountsFrom||"Start unavailable")+" – "+end:"Unavailable"),
+          row("Accounts type",c.accountsType),
+          tn("p","Companies House profile checked "+asOf+" UK. Period dates describe coverage only. Verify filing dates and statement values in the accounts. No market valuation is supplied.","val-note"));
+        detail.append(tn("h3","Filing deadlines · "+asOf+" UK"),
+          terminalTable(["Return","Due","Register flag","Date check"],deadlines.map(d=>[d.label,d.due||"Unknown",d.source,d.state])),
+          tn("p","Review exceptions, extensions and recent filings at Companies House. Dates alone do not establish noncompliance.","val-note"));
         if(c.dissolved) detail.append(row("Ceased",c.dissolved));
-        detail.append(tb("Registered charges",()=>request("charges",c.id))," · ",
+        detail.append(tb("Add to screener",()=>screener.add(c,data.checked))," · ",
+          tb("Add and view formations",()=>screener.add(c,data.checked,true))," · ",
+          tb("Registered charges",()=>request("charges",c.id))," · ",
           connectedLink("Company record ↗",base+"company/"+c.id)," · ",
           connectedLink("Filing history ↗",base+"company/"+c.id+"/filing-history"));
       } else {
@@ -331,11 +496,7 @@ function initUkRegister() {
         detail.append(tb("Company profile",()=>request("profile",value))," · ",
           connectedLink("All charges ↗",base+"company/"+value+"/charges"),
           tn("p","A registered charge indicates security over assets. It does not give the amount currently owed.","val-note"));
-        for(const c of data.charges) {
-          const title=["Charge",c.number,c.status,c.type].filter(Boolean).join(" · ");
-          detail.append(row(title,["Created "+(c.created||"unknown"),"Delivered "+(c.filed||"unknown"),
-            c.satisfied&&"Satisfied "+c.satisfied].filter(Boolean).join(" · ")));
-        }
+        detail.append(chargeReview(data,base));
       }
     } catch {
       if(!controller.signal.aborted) {clear();message.textContent="Register unavailable. Try the official site.";}
@@ -345,15 +506,186 @@ function initUkRegister() {
   const direct=tb("Look up number",()=>{clear();request("profile",entry.value.trim().toUpperCase());});
   const reset=()=>{entry.value="";clear();};
   entry.oninput=()=>clear();
-  entry.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();search.click();}};
+  entry.onkeydown=e=>{
+    if(e.key!=="Enter" || e.isComposing || e.repeat) return;
+    e.preventDefault();
+    const number=/^(?:[0-9]{8}|[a-z]{2}[0-9]{6})$/i.test(entry.value.trim());
+    (number?direct:search).click();
+  };
   controls.append(entry,search,direct,tb("Clear search",reset));
   host.append(tn("div","UK / COMPANY REGISTRY","eyebrow"),tn("h2","Companies House"),
     tn("p","Open the official register, or use a connected private feed for results here. Verify the number and filings before linking an issuer.","val-note"),
     controls,message,matches,detail,tn("p","Contains public sector information licensed under the Open Government Licence v3.0.","val-note"),
     connectedLink("Official register ↗",base)," · ",connectedLink("Licence ↗","https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"));
   const parent=$("view-identity");
-  parent.querySelector(".page-heading").after(host);
-  new MutationObserver(()=>{if(parent.hidden) reset();}).observe(parent,{attributes:true,attributeFilter:["hidden"]});
-  window.addEventListener("storage",e=>{if(!e.key||e.key==="yelsky.quote.device") reset();});
-  window.addEventListener("pagehide",reset);
+  parent.querySelector(".page-heading").after(host,screener.panel);
+  const leave=()=>{reset();screener.clear();};
+  new MutationObserver(()=>{if(parent.hidden) leave();}).observe(parent,{attributes:true,attributeFilter:["hidden"]});
+  window.addEventListener("storage",e=>{if(!e.key||e.key==="yelsky.quote.device") leave();});
+  window.addEventListener("pagehide",leave);
+}
+
+// One definition, region, unit, scenario and origin per extract. Calendar-month leads.
+function forecastReview(packet,cutoff,actualPolicy) {
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  const text=s=>typeof s==="string" && s.trim() && s.length<=150;
+  const month=s=>Number(s.slice(0,4))*12+Number(s.slice(5,7));
+  const ok=v=>Number.isFinite(v) && Math.abs(v)<=1e15;
+  const {origin,series,unit,region,scenario,forecasts,actuals}=packet||{};
+  if (![origin,series,unit,region,scenario].every(text) || !day(cutoff) ||
+      !["First release","Latest known"].includes(actualPolicy) ||
+      !Array.isArray(forecasts) || !forecasts.length || !Array.isArray(actuals) || forecasts.length+actuals.length>20000)
+    throw Error("Provide one monthly series, unit, origin, region and scenario, with forecasts and actuals.");
+  const targets=new Map(),observations=new Map(),seen=new Set();
+  for(const [rows,isForecast] of [[forecasts,true],[actuals,false]]) {
+    for(const r of rows) {
+      if (!day(r?.issued)) throw Error("Invalid issue date.");
+      if (r.issued>cutoff) continue;
+      if (!text(r.target) || !day(r.target+"-01") || !text(r.source) || !ok(r.value) ||
+          (isForecast ? !text(r.edition) || r.target<=r.issued.slice(0,7) : r.target>=r.issued.slice(0,7)))
+        throw Error("Check month, edition, source and value. Forecast before target, actual after month end.");
+      for (const k of ["series","unit","region","scenario","origin"])
+        if (Object.hasOwn(r,k) && r[k]!==packet[k]) throw Error("Mixed series definitions.");
+      const key=r.target+"/"+r.issued;
+      if (seen.has(key)) throw Error("Duplicate target and issue date.");
+      seen.add(key);
+      const map=isForecast?targets:observations;
+      if (!map.has(r.target)) map.set(r.target,[]);
+      map.get(r.target).push(r);
+    }
+  }
+  const rows=[],groups=new Map();
+  const byDate=(a,b)=>a.issued.localeCompare(b.issued);
+  for(const [target,history] of targets) {
+    const actual=observations.get(target)?.sort(byDate).at(actualPolicy==="First release"?0:-1);
+    history.sort(byDate);
+    history.forEach((r,i)=>{
+      const horizon=month(target)-month(r.issued);
+      const revision=i?r.value-history[i-1].value:null;
+      const error=actual?r.value-actual.value:null;
+      const counted=!history[i+1] || history[i+1].issued.slice(0,7)!==r.issued.slice(0,7);
+      rows.push({...r,horizon,revision,actual,error,counted});
+      if (!counted) return;
+      if (!groups.has(horizon)) groups.set(horizon,{horizon,total:0,n:0,sum:0,squares:0,absolute:0});
+      const g=groups.get(horizon);
+      g.total++;
+      if (actual) {g.n++;g.sum+=error;g.squares+=error*error;g.absolute+=Math.abs(error);}
+    });
+  }
+  const metrics=[...groups.values()].sort((a,b)=>a.horizon-b.horizon).map(g=>({
+    horizon:g.horizon,n:g.n,total:g.total,mae:g.n?g.absolute/g.n:null,rmse:g.n?Math.sqrt(g.squares/g.n):null,
+    bias:g.n?g.sum/g.n:null
+  }));
+  rows.sort((a,b)=>b.target.localeCompare(a.target) || b.issued.localeCompare(a.issued));
+  return {metrics,rows};
+}
+
+function mountForecastReview(host) {
+  const panel=tn("details"), form=tn("div",undefined,"monitor-controls"), file=tn("input"), date=tn("input"),
+    policy=tn("select"), status=tn("p","","val-note"), table=tn("div");
+  panel.id="forecast-review";
+  file.type="file";file.accept=".json";date.type="date";date.value=date.max=report.as_of;
+  status.setAttribute("role","status");
+  for(const p of ["First release","Latest known"]) policy.add(new Option(p));
+  for(const [name,el] of [["Forecast JSON",file],["Known through",date],["Actual vintage",policy]]) {
+    const label=tn("label",name+" ");el.setAttribute("aria-label",name);label.append(el);form.append(label);
+  }
+  let token=0,packet,offset=0;
+  const fmt=v=>v==null?"—":v.toLocaleString("en-US",{maximumFractionDigits:4});
+  function draw() {
+    table.replaceChildren();status.textContent="";
+    if (!packet) return;
+    try {
+      if (!date.validity.valid) throw Error("Use a date through "+report.as_of);
+      const {rows,metrics}=forecastReview(packet,date.value,policy.value);
+      if (!rows.length) throw Error("No eligible forecasts at this date.");
+      status.textContent=[packet.origin,packet.series,packet.region,packet.unit,packet.scenario,policy.value].join(" · ");
+      table.append(terminalTable(["Lead months","Matched / targets","MAE","RMSE","Bias"],
+        metrics.map(g=>[g.horizon,g.n+" / "+g.total,fmt(g.mae),fmt(g.rmse),fmt(g.bias)])),
+        terminalTable(["Target","Issued","Edition","Lead","Forecast","Revision","Actual","Released","Error","Evaluation","Source","Actual source"],
+          rows.slice(offset,offset+15).map(r=>[r.target,r.issued,r.edition,r.horizon,fmt(r.value),fmt(r.revision),fmt(r.actual?.value),
+            r.actual?.issued,fmt(r.error),!r.counted?"Superseded":r.actual?"Matched":"Awaiting actual",r.source,r.actual?.source])));
+      if (offset) table.append(tb("Earlier page",()=>{offset-=15;draw();}));
+      if (offset+15<rows.length) table.append(tb("More forecasts",()=>{offset+=15;draw();}));
+    } catch(e) {status.textContent=e.message;}
+  }
+  function reset(){offset=0;draw();}
+  date.oninput=policy.onchange=reset;
+  file.onchange=async()=>{
+    const seq=++token, item=file.files[0];
+    packet=null;reset();
+    if (!item) return;
+    try {
+      if (item.size>5000000) throw Error("Use a file up to 5 MB.");
+      const raw=await item.text();
+      if (seq!==token) return;
+      packet=JSON.parse(raw);
+      if (!packet) throw Error("Empty forecast extract.");
+      reset();
+    } catch(e){if(seq===token) status.textContent=e instanceof SyntaxError?"Invalid forecast JSON.":e.message;}
+  };
+  form.append(tb("Clear forecasts",()=>{token++;packet=null;file.value="";reset();}));
+  const help=tn("details");
+  help.append(tn("summary","Monthly forecast fields"),tn("p","Include origin, region, series, unit, scenario, forecasts and actuals. In both arrays use issued (YYYY-MM-DD), target (YYYY-MM), value and source. Include edition in each forecast. Use only comparable series and complete histories. Local files stay in this tab.","val-note"));
+  panel.append(tn("summary","Energy and economic forecasts · revisions and accuracy"),form,
+    tn("p","Forecast minus actual. Last issue per target and lead month enters accuracy. Revisions compare consecutive issues. Scenarios do not imply probabilities.","val-note"),
+    status,table,help);
+  host.append(panel);
+}
+
+
+// Review only the returned company-level slice. Filtering does not trigger another request.
+function chargeReview(data,base) {
+  if (!Number.isSafeInteger(data.total) || data.total<0 || !Array.isArray(data.charges) ||
+      data.charges.length>Math.min(20,data.total) || (data.total && !data.charges.length)) throw Error();
+  const area=tn("section"), controls=tn("div",undefined,"monitor-controls"), output=tn("div");
+  area.id="uk-charge-review";
+  const status=tn("p",undefined,"val-note"), scope=tn("select"), kind=tn("select");
+  status.setAttribute("role","status");
+  const list=data.charges;
+  const kinds=[["fixed","Fixed"],["floating","Floating"],["allAssets","Floating covers all"],
+    ["negativePledge","Negative pledge"]];
+  function picker(field,title,choices) {
+    const label=tn("label",title+" ");
+    field.setAttribute("aria-label",title);
+    label.append(field);
+    field.add(new Option("All",""));
+    for (const [key,label] of choices) field.add(new Option(label,key));
+    controls.append(label);
+  }
+  picker(scope,"Charge status",Array.from(new Set(list.map(r=>r.status||"Unknown")),s=>[s,s]));
+  picker(kind,"Reported provision",kinds);
+  const previous=tb("Previous",()=>{page--;draw();}), next=tb("Next",()=>{page++;draw();});
+  const step=5;
+  let page=0;
+  function draw() {
+    const visible=list.filter(r=>(!scope.value || (r.status||"Unknown")===scope.value) &&
+      (!kind.value || r[kind.value]===true));
+    const count=visible.length;
+    previous.disabled=page===0;
+    next.disabled=(page+1)*step>=count;
+    const offset=page*step;
+    status.textContent=(count?"Showing "+(offset+1)+"–"+Math.min(offset+step,count)+" of "+count+" matching":
+      "No matching charges in this response")+" · "+list.length+" returned of "+data.total+" registered"+
+      (list.length<data.total?" · Partial coverage. See the register for remaining entries.":"");
+    output.replaceChildren();
+    if (!count) return;
+    const lines=visible.slice(offset,offset+step).map(r=>{
+      const label=["Charge",r.number,r.status,r.type].filter(Boolean).join(" · ");
+      const fields=kinds.filter(([key])=>r[key]===true).map(([,label])=>label);
+      const review=(r.created && r.filed && r.created>r.filed) ||
+        (r.created && r.satisfied && r.satisfied<r.created) || (r.status==="outstanding" && r.satisfied);
+      return [label,r.created||null,r.filed||null,r.satisfied||null,
+        fields.join(" · ")||"None indicated",review?"Check dates / status":null];
+    });
+    output.append(terminalTable(["Register status","Created","Delivered","Satisfied","Reported provisions","Review"],lines));
+  }
+  scope.onchange=kind.onchange=()=>{page=0;draw();};
+  controls.append(previous,next);
+  area.append(tn("h3","Registered charges · "+data.id),controls,status,output,
+    tn("p","Delivery is the filing submission date. Unreported provisions remain unknown. Check the original instrument for entitled parties and collateral. No balance or priority is inferred.","val-note"),
+    connectedLink("Parties and particulars at Companies House ↗",base+"company/"+data.id+"/charges"));
+  draw();
+  return area;
 }

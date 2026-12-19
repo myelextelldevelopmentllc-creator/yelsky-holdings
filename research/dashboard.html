@@ -210,6 +210,29 @@
 </section>
 <section class="workspace-view" id="view-exposure" data-workspace="exposure" hidden>
   <div class="page-heading"><div class="eyebrow">EXPOSURE / DISCLOSED RELATIONSHIPS</div><h1>Follow the cited relationships.</h1><p>Review source-backed supplier, customer, subsidiary, and competitor links. Each edge keeps its direction, evidence date, and source.</p></div>
+  <details id="contract-scope" class="health-section">
+    <summary>Contract screener · concentration and single-source exposure</summary>
+    <p class="val-note">Separate local review file. Full contract amounts, not annual spend. Shares use filtered known values within each currency. Missing classifications stay unclassified. No graph updates.</p>
+    <div class="scan-grid">
+      <label>Reviewed contracts JSON<input id="contract-file" type="file" accept=".json"></label>
+      <label>Issuer CIK<input id="contract-cik" type="text" maxlength="10" placeholder="Ten digits"></label>
+      <label>Known and active on<input id="contract-through" type="date"></label>
+      <label>Direction<select id="contract-direction"><option value="purchase">Purchases</option><option value="sale">Sales</option></select></label>
+      <label>Group by<select id="contract-dimension"><option value="country">Country</option><option value="commodity">Commodity</option><option value="currency">Currency</option><option value="transport">Transport</option><option value="government">Government</option><option value="regulation">Regulation</option><option value="party">Counterparty</option><option value="sourcing">Sourcing</option></select></label>
+      <label>Party, ID or classification<input id="contract-query" type="search"></label>
+    </div>
+    <div class="scan-checks"><label><input type="checkbox" id="contract-sole"> Disclosed sole source only</label></div>
+    <div class="scan-grid">
+      <label>Comparison CIK (optional)<input id="contract-peer" maxlength="10" placeholder="Ten digits"></label>
+      <label>Supplier shock CIK (optional)<input id="contract-shock" maxlength="10" placeholder="Purchases only"></label>
+      <label>Disruption %<input id="contract-percent" type="number" min="0" max="100" step="any" placeholder="0–100"></label>
+    </div>
+    <p class="val-note">For comparisons supply a common basis and complete flag per contract. Scenarios need a reviewed partyCik and linkCitation per contract, including suppliers. Results are hypothetical shares of contract values. No earnings forecast.</p>
+    <button type="button" id="contract-run" class="btn">Screen contracts</button>
+    <button type="button" id="contract-clear" class="btn secondary">Clear contracts</button>
+    <details><summary>Review file fields</summary><p class="val-note">Supply a JSON array. Include id, cik, party, direction (purchase or sale), start, end (exclusive), known, reviewed (ISO dates), reviewer, status (confirmed), citation, url (HTTPS), currency (three letters) and value (number or null). Optional fields are country (two letters), commodity, transport, government, regulation and sourcing (sole or multiple). Use null for unknown. Reconcile amendments to one record per contract first.</p></details>
+    <div id="contract-results" role="status"></div>
+  </details>
   <section class="health-section exposure-workspace">
     <div class="panel-toolbar"><div><h2>Private evidence ledger</h2><p class="val-note">Import a candidate relationship file. It stays in this browser until you export or clear it. <a href="../docs/blueprint/examples/lucid-relationship-candidates.json" download>Download the filing-backed Lucid example</a>; it is a review queue, not a confirmed graph.</p></div><label class="btn secondary identity-import-label">Import relationship JSON<input id="exposure-import" type="file" accept=".json,application/json"></label></div>
     <p id="exposure-status" role="status">Import a candidate file to begin.</p>
@@ -340,6 +363,98 @@ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))clo
 /*INVESTMENTS_CODE*/
 /*GRAPHITE_CODE*/
 /*INTERFACE_CODE*/
+;(() => {
+  const panel = document.getElementById("contract-scope");
+  const input = id => panel.querySelector("#contract-" + id);
+  const result = input("results");
+  input("through").value = input("through").max = report.as_of;
+  let version = 0;
+  function clear() { version++; result.replaceChildren(); }
+  panel.addEventListener("input", clear);
+  panel.addEventListener("change", clear);
+  document.getElementById("exposure-clear").addEventListener("click", () => input("clear").click());
+  input("clear").onclick = () => {
+    clear();
+    for (const id of ["file","cik","query","peer","shock","percent"]) input(id).value = "";
+    input("sole").checked = false;
+    input("through").value = report.as_of;
+  };
+  input("run").onclick = async () => {
+    clear();
+    const ticket = version;
+    try {
+      const file = input("file").files?.[0];
+      if (!file || file.size > 2000000) throw Error("Choose a reviewed JSON file up to 2 MB.");
+      const data = await file.text();
+      if (ticket !== version) return;
+      const through = input("through").value;
+      if (!through || through > report.as_of) throw Error("Choose a date within the report cutoff.");
+      const dimension = input("dimension").value, direction = input("direction").value;
+      const packet=JSON.parse(data), filters={
+        through, direction, dimension, cik:input("cik").value.trim(),
+        query:input("query").value, sole:input("sole").checked,
+      };
+      const {selected,groups}=TerminalMath.contractScope(packet,filters);
+      const peer=input("peer").value.trim(), shock=input("shock").value.trim();
+      if(input("percent").value && !shock) throw Error("Choose the supplier for this disruption.");
+      const study=peer || shock?TerminalMath.contractComparison(packet,filters,peer,shock,input("percent").valueAsNumber):null;
+      if (!selected.length) throw Error("No matching reviewed contracts at this cutoff.");
+      const money = v => v === null ? "Unknown" : v.toLocaleString("en-US",{maximumFractionDigits:4});
+      const unknown = selected.filter(r => r.value === null).length;
+      result.append(valElement("p", selected.length + " matching contracts · " + unknown + " undisclosed values · " +
+        through + " · " + direction + " · " + selected.filter(r => r.sourcing === "sole").length +
+        " explicitly sole-source · " + selected.filter(r => r.sourcing == null).length + " unknown sourcing", "val-note"));
+      function pages(title, headers, rows) {
+        const host = valElement("div");
+        result.append(host);
+        function show(start) {
+          const end = Math.min(start + 40, rows.length);
+          const table = renderFinancialTable({title,headers,rows:rows.slice(start,end)});
+          host.replaceChildren(table);
+          if (start) host.append(action("Previous 40", () => show(start - 40)));
+          if (end < rows.length) host.append(action("Next 40", () => show(end)));
+          if (rows.length > 40) host.append(valElement("span", " Rows " + (start+1) + "–" + end + " of " + rows.length));
+          return table;
+        }
+        show(0);
+      }
+      if(study) {
+        const pct=v=>v==null?"Unavailable":v.toFixed(2)+"%";
+        const share=g=>g?.share!=null?pct(100*g.share):"Unavailable";
+        pages("Known shares by "+dimension+" · "+study.basis,["Group","Currency",filters.cik,peer,"First less second · pp"],
+          study.comparisons.map(c=>["Group · "+(c.name??"Unclassified"),c.currency,share(c.left),share(c.right),
+            c.deltaPp==null?"Unavailable":c.deltaPp.toFixed(2)]));
+        if(shock) pages("Hypothetical supplier disruption · "+shock+" · "+input("percent").value+"%",
+          ["Company","Currency","Direct","Via suppliers","Combined","Coverage"],
+          study.scenarios.map(r=>[r.company,r.currency,pct(r.direct),pct(r.indirect),pct(r.total),r.reason]));
+      }
+      pages("Full contract value by " + dimension, ["Group","Currency","Known / contracts","Known value","Share of known in currency"],
+        groups.map(g => ["Group · " + (g.key ?? "Unclassified"), g.currency, g.known + " / " + g.count, money(g.value),
+          g.share === null ? "Unavailable" : (100*g.share).toFixed(2)+"%"]));
+      pages("Contract terms · end exclusive",["Party / ID","Group","Full value","Start","End","Days / left","Sourcing","Known / reviewed","Evidence"],
+        selected.map(r => ["Party · " + r.party + " / " + r.id, "Group · " + (r[dimension] ?? "Unclassified"),
+          r.currency+" "+money(r.value),r.start,r.end,r.duration+" / "+r.remaining,r.sourcing ?? "Unknown",
+          r.known+" / "+r.reviewed,"Citation · " + r.citation]));
+      const links = valElement("details");
+      links.append(valElement("summary","Review sources and analyst attribution"));
+      for (const r of [...selected,...(study?.sources||[])]) {
+        const link = valElement("a",r.cik+" · "+r.id+" · "+r.citation+
+          (study && shock && r.partyCik && r.linkCitation?" · "+r.partyCik+" · "+r.linkCitation:""));
+        link.href = r.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        const line = valElement("p", r.reviewer + " · " + r.reviewed + " · ");
+        line.append(link);
+        links.append(line);
+      }
+      result.append(links);
+    } catch (error) {
+      if (ticket === version) result.replaceChildren(valElement("p",error instanceof SyntaxError ?
+        "Invalid JSON. Check the reviewed contract array." : error.message, "val-alert"));
+    }
+  };
+})();
+
 if(report.sec_issuers) initIssuerMonitor();
 delete document.documentElement.dataset.preparing;
 window.yelskyReportReady=true;

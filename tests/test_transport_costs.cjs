@@ -1,0 +1,18 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const src=fs.readFileSync("research/global_economy.js","utf8");
+const run=vm.runInNewContext(src.slice(src.indexOf("function globalRelease("))+";"+ "globalRelease");
+const p={permitted:true,aggregate:true,source:"Fixture",basis:"Reported",edition:"v1"};
+const row={month:"2025-01",published:"2025-02-02",known:"2025-02-03",citation:"Test"};
+const batch=(mode,unit,rows,through="2025-03-01",extra={})=>run({...p,mode,unit,rows,...extra},through,new Set());
+const a={...row,carrier:"X",scope:"Group",asm:100,rpm:80,passenger:60,revenue:70,cost:65,fuel:20,labor:30};
+const report=batch("Airline costs","USD",[a]).rows[0];
+assert.equal(report.slice(6).join("/"),"0.75/0.7/0.65/20/30/15");
+assert.throws(()=>batch("Airline costs","USD",[{...a,labor:60}]),/bounds/);
+const b={...row,route:"North",routeClass:"Ocean",container:"TEU",pricing:"Spot",rate:125};
+const prev={...b,month:"2024-12",rate:100};
+assert.equal(batch("Freight rates","USD",[prev,b]).rows[0][8],25);
+assert.equal(batch("Freight rates","USD",[{...prev,pricing:"Contract"},b]).rows[0][8],null);
+const c={...row,route:"Test",fromMode:"Sea",toMode:"Rail",tonnes:100,fromPct:80,toPct:10,requestPct:50,freeTonnes:20,fromCost:30,toCost:50};
+assert.equal(batch("Mode shift","USD",[c]).rows[0].slice(5).join("/"),"40/20/20/60/30/400");
+assert.throws(()=>batch("Mode shift","USD",[{...c,toPct:30}]),/bounds/);
+console.log("Unit economics, cost residuals, freight basis, new year and constrained mode shifts passed.");

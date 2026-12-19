@@ -1,0 +1,22 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const src=fs.readFileSync("research/global_economy.js","utf8");
+const run=vm.runInNewContext(src.slice(src.indexOf("function globalRelease("))+";"+ "globalRelease");
+const start="2025-01-01T00:00Z",end="2025-01-01T01:00Z",known="2025-01-03";
+const p={mode:"Storage",market:"Example",source:"Test",basis:"Mean",unit:"MW",location:"A",start,end,minutes:30};
+const a={at:start,published:"2025-01-02",known,citation:"Test",version:"a",chargeMW:30,dischargeMW:0,energyMWh:70,availableMW:10};
+const b={...a,at:"2025-01-01T00:30Z",chargeMW:0,dischargeMW:10};
+const sample=(rows,options={})=>run({...p,...options,rows},known);
+assert.match(sample([b,a]).note,/Net export MWh -10 /);
+assert.match(sample([a]).note,/withheld/);
+assert.match(sample([a,{...b,chargeMW:null}]).note,/withheld/);
+assert.equal(sample([a,{...a,chargeMW:6,known:"2025-01-04"}]).rows[0][5],-15);
+const ex={mode:"Exchange",to:"B"},x={...a,from:"A",to:"B",scheduledMW:10,physicalMW:-4};
+assert.equal(sample([x],ex).rows[0][4],-14);
+assert.throws(()=>sample([x,{...x,from:"B",to:"A"}],ex));
+const res={mode:"Reserves",unit:"USD/MW-h",product:"Up"},y={...a,product:"Up",requiredMW:10,awardedMW:8,price:-4};
+assert.equal(sample([y],res).rows[0][4],-2);
+assert.throws(()=>sample([y],{...res,unit:"USD/MWh"}));
+assert.throws(()=>sample([{...y,product:"Down"}],res));
+for(const bad of [{...a,chargeMW:-1},{...b,at:end},{...a,at:"2025-01-01T00:02Z"},{...a,published:"2024-12-31"}])
+  assert.throws(()=>sample([bad]));
+console.log("Storage MW to MWh, partial windows, direction, revisions, reserve products and price units passed.");

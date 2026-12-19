@@ -1,7 +1,291 @@
-/* Annual WDI comparison. Private imports stay in memory. Public snapshots load on demand. */
+/* Annual WDI comparison. Private imports stay in memory. Open the published snapshot on first Macro use. */
 // The report builder inlines this module into a shared non-strict script.
 // A bare block can leak function declarations (Annex B) into the dashboard scope.
 let graphiteGeography;
+function energyAssets(packet,through) {
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  const text=s=>typeof s==="string" && s.trim()===s && s.length>0 && s.length<=160;
+  const point=p=>Array.isArray(p) && p.length===2 && p.every(Number.isFinite) && Math.abs(p[0])<=180 && Math.abs(p[1])<=90;
+  if (!day(through) || !Array.isArray(packet?.assets) || !Array.isArray(packet.links) ||
+      !packet.assets.length || packet.assets.length+packet.links.length>10000)
+    throw Error("Use a dated extract up to 10,000 asset and link versions.");
+  function snapshot(rows) {
+    const groups=new Map(),seen=new Set();
+    for(const r of rows) {
+      if (!day(r?.known)) throw Error("Check release dates.");
+      if (r.known>through) continue;
+      if (!text(r.id) || !text(r.source) || !day(r.start) || (r.end!==null && (!day(r.end)||r.end<=r.start)))
+        throw Error("Check identifier, effective interval and source.");
+      const key=JSON.stringify([r.id,r.known]);
+      if (seen.has(key)) throw Error("Duplicate record and release date.");
+      seen.add(key);
+      if (!groups.has(r.id)||groups.get(r.id).known<r.known) groups.set(r.id,r);
+    }
+    return [...groups.values()].filter(r=>r.start<=through && (!r.end || through<r.end));
+  }
+  const assets=new Map(),names=new Map();
+  for (const a of snapshot(packet.assets)) {
+    if (!["Refinery","Pipeline","Offshore"].includes(a.kind) || !text(a.name) ||
+        !Array.isArray(a.aliases) || a.aliases.length>20 || !a.aliases.every(text) ||
+        !Array.isArray(a.coordinates) || (a.kind==="Pipeline"?a.coordinates.length<2 || a.coordinates.length>2000:a.coordinates.length!==1) ||
+        !a.coordinates.every(point)) throw Error("Check asset name, aliases, type and WGS84 geometry.");
+    for (const alias of [a.name,...a.aliases]) {
+      const norm=alias.toLowerCase();
+      if (!names.has(norm)) names.set(norm,new Set());
+      names.get(norm).add(a.id);
+    }
+    assets.set(a.id,{...a,relationships:[]});
+  }
+  let unmatched=0;
+  const observed=new Set();
+  for (const r of snapshot(packet.links)) {
+    if (!text(r.asset) || !text(r.company) || !text(r.cik) || !/^\d{10}$/.test(r.cik) || !Number(r.cik) ||
+        !["Owner","Operator"].includes(r.role)) throw Error("Check stable asset ID, company, CIK and link role.");
+    const key=JSON.stringify([r.asset,r.cik,r.role]);
+    if (observed.has(key)) throw Error("Repeated active issuer relationship.");
+    observed.add(key);
+    if (!assets.has(r.asset)) {unmatched++;continue;}
+    assets.get(r.asset).relationships.push(r);
+  }
+  const list=[...assets.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+  for(const a of list) a.ambiguous=[a.name,...a.aliases].some(v=>names.get(v.toLowerCase()).size>1);
+  return {list,unmatched};
+}
+
+
+const countryFundamentals={
+  "GC.DOD.TOTL.GD.ZS":["Central government debt","% of GDP"],
+  "GC.BAL.CASH.GD.ZS":["Cash surplus or deficit","% of GDP"],
+  "BX.KLT.DINV.WD.GD.ZS":["Net inward FDI","% of GDP"],
+  "SL.GDP.PCAP.EM.KD":["GDP per employed person","constant 2021 PPP $"],
+  "FI.RES.TOTL.MO":["Total reserves","months of imports"]
+};
+
+const cohortDay=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+
+function checkCountryCohort(codes,year,known,cutoff,allowed) {
+  if (!cohortDay(known) || !cohortDay(cutoff) || known>cutoff || !/^\d{4}$/.test(year) || year>=known.slice(0,4))
+    throw Error("Use a completed year and cohort date no later than the report.");
+  if (!codes.length || codes.length>80 || new Set(codes).size!==codes.length || codes.some(c=>!allowed.has(c)))
+    throw Error("Choose 1–80 unique ISO3 economies.");
+}
+
+function publishedCohort(records,codes,year,known,cutoff,allowed) {
+  checkCountryCohort(codes,year,known,cutoff,allowed);
+  const ids=["NY.GDP.MKTP.KD.ZG","FP.CPI.TOTL.ZG","SL.UEM.TOTL.ZS","SP.POP.TOTL","BN.CAB.XOKA.GD.ZS"];
+  const previous=String(Number(year)-1), values=new Map();
+  for (const r of records) {
+    if (!codes.includes(r.code) || !ids.includes(r.id) || ![year,previous].includes(r.period)) continue;
+    // Input dates were validated by parseFiles. Never reconstruct a prior release.
+    if (!cohortDay(r.updated) || r.updated>known || r.updated.slice(0,4)<=r.period) continue;
+    const key=r.code+"/"+r.id+"/"+r.period;
+    if (values.has(key)) throw Error("Duplicate annual measure.");
+    values.set(key,r);
+  }
+  return codes.flatMap(code=>ids.map(id=>{
+    const cur=values.get(code+"/"+id+"/"+year), prior=values.get(code+"/"+id+"/"+previous);
+    const current=cur?.value??null, before=prior?.value??null;
+    const difference=Number.isFinite(current) && Number.isFinite(before) && cur.updated===prior.updated
+      ?current-before:null;
+    return {code,id,current,before,difference,updated:cur?.updated,priorUpdate:prior?.updated};
+  }));
+}
+
+function scoreCountryCohort(records,codes,year,known,cutoff,allowed) {
+  checkCountryCohort(codes,year,known,cutoff,allowed);
+  const ids=Object.keys(countryFundamentals), updates=new Set(), byKey=new Map();
+  for (const r of records) {
+    if (!codes.includes(r.code) || r.period!==year || !ids.includes(r.id)) continue;
+    if (!cohortDay(r.updated) || r.updated>known || r.updated.slice(0,4)<=year)
+      throw Error("Check WDI update and cohort dates.");
+    const key=r.code+"/"+r.id;
+    if (byKey.has(key)) throw Error("Duplicate annual measure.");
+    byKey.set(key,r.value);
+    updates.add(r.updated);
+  }
+  const rows=codes.map(code=>({code,values:ids.map(id=>byKey.get(code+"/"+id)??null),score:null}));
+  const complete=rows.filter(r=>r.values.every(Number.isFinite));
+  if (updates.size===1 && complete.length>=3) {
+    for (const r of complete) {
+      let total=0;
+      r.values.forEach((v,i)=>{
+        for (const other of complete) if (r!==other) {
+          const diff=(v-other.values[i])*(i===0?-1:1);
+          total+=diff>0?1:diff===0?.5:0;
+        }
+      });
+      r.score=100*total/(ids.length*(complete.length-1));
+    }
+  }
+  rows.sort((a,b)=>(b.score??-1)-(a.score??-1) || a.code.localeCompare(b.code));
+  return {rows,complete:complete.length,updates:[...updates].sort()};
+}
+
+function customsDistricts(packet, through, countries) {
+  const valid = s => typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  const text = s => typeof s==="string" && s.trim() && s.length<=200;
+  if (!valid(through) || packet?.source!=="USITC DataWeb" || packet.unit!=="USD" ||
+      !["general imports","imports for consumption","domestic exports","total exports"].includes(packet.flow) ||
+      !text(packet.basis) || !text(packet.edition) || !Array.isArray(packet.rows) ||
+      !packet.rows.length || packet.rows.length>20000)
+    throw Error("Check source, flow, valuation basis, product edition, USD and monthly rows.");
+  const latest=new Map(), seen=new Set();
+  for (const row of packet.rows) {
+    if (!valid(row?.known)) throw Error("Each observation requires a publication date.");
+    if (row.known>through) continue;
+    if (typeof row.month!=="string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month) ||
+        row.month>=row.known.slice(0,7) || typeof row.district!=="string" ||
+        !/^\d{2}$/.test(row.district) || ["00","99"].includes(row.district) ||
+        typeof row.product!=="string" || !/^\d{6}$/.test(row.product) ||
+        !countries.has(row.partner) || row.partner==="USA" || !text(row.citation) ||
+        !(row.value===null || (Number.isSafeInteger(row.value) && row.value>=0)))
+      throw Error("Check completed month, two-digit district, HS6, partner, citation and whole USD or null.");
+    const key=[row.month,row.district,row.product,row.partner].join("/");
+    const release=key+"/"+row.known;
+    if (seen.has(release)) throw Error("Duplicate observation at one publication date.");
+    seen.add(release);
+    if (!latest.has(key) || latest.get(key).known<row.known) latest.set(key,row);
+  }
+  return [...latest.values()];
+}
+
+function customsComparison(rows, first, last, filters) {
+  if (!first || !last || first>=last) throw Error("Choose an earlier and later month.");
+  const pairs = new Map();
+  for (const row of rows) {
+    if (![first,last].includes(row.month) ||
+        ["district","partner","product"].some(k=>filters[k] && filters[k]!==row[k])) continue;
+    const key=[row.district,row.product,row.partner].join("/");
+    if (!pairs.has(key)) pairs.set(key,{district:row.district,product:row.product,partner:row.partner});
+    pairs.get(key)[row.month===first?"earlier":"later"]=row;
+  }
+  const list=[...pairs.values()];
+  let before=0, after=0, complete=0;
+  for (const pair of list) {
+    const a=pair.earlier?.value,b=pair.later?.value;
+    if (a==null || b==null) continue;
+    pair.change=b-a;
+    pair.percent=a===0 ? null : 100*pair.change/a;
+    before+=a; after+=b; complete++;
+    if (!Number.isSafeInteger(before)||!Number.isSafeInteger(after))
+      throw Error("USD total exceeds exact integer range. Narrow the selection.");
+  }
+  list.sort((a,b)=>a.district.localeCompare(b.district) || a.product.localeCompare(b.product) ||
+    a.partner.localeCompare(b.partner));
+  return {list,complete,before:complete?before:null,after:complete?after:null};
+}
+
+// Country evidence only. Select one product edition, period and reporting basis per file.
+function countryEdges(batch,cutoff,countries) {
+  function check(ok) {if (!ok) throw Error("Check codes, dates, duplicate partners, units and reported totals.");}
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  const text=s=>typeof s==="string" && s.trim() && s.length<=180;
+  const usd=n=>Number.isSafeInteger(n) && n>=0;
+  check(day(cutoff) && countries.has(batch.reporter) && text(batch.product) && text(batch.edition)
+    && batch.unit==="USD" && day(batch.end) && day(batch.start) && batch.start<=batch.end
+    && ["import","export"].includes(batch.flow) && Array.isArray(batch.edges) && batch.edges.length<=250);
+  const edges=[], seen=new Set();
+  let sum=0;
+  for(const r of batch.edges) {
+    check(day(r.known) && r.known>=batch.end);
+    if (r.known>cutoff) continue;
+    check(countries.has(r.partner) && r.partner!==batch.reporter && !seen.has(r.partner) &&
+      usd(r.value) && text(r.evidence) && text(r.confidence) && text(r.basis));
+    seen.add(r.partner);
+    sum+=r.value;
+    check(usd(sum));
+    let mirror=null;
+    if (r.mirror!=null) {
+      const m=r.mirror;
+      check(day(m.known) && m.known>=batch.end);
+      if(m.known<=cutoff) {
+        check(text(m.basis) && text(m.evidence) && usd(m.value));
+        mirror=m;
+      }
+    }
+    const [from,to]=batch.flow==="export"?[batch.reporter,r.partner]:[r.partner,batch.reporter];
+    edges.push({from,to,partner:r.partner,known:r.known,value:r.value,basis:r.basis,
+      evidence:r.evidence,confidence:r.confidence,mirror,
+      difference:mirror ? (batch.flow==="export"?1:-1)*(r.value-mirror.value) : null});
+  }
+  let total=null;
+  if (batch.total!=null) {
+    check(day(batch.total.known) && batch.total.known>=batch.end);
+    if(batch.total.known<=cutoff) {
+      check(usd(batch.total.value) && batch.total.value>=sum && text(batch.total.evidence));
+      total=batch.total.value;
+    }
+  }
+  for(const edge of edges) edge.weight=total?100*edge.value/total:null;
+  edges.sort((a,b)=>b.value-a.value || a.partner.localeCompare(b.partner));
+  return {edges,sum,total,hhi:total && sum===total?edges.reduce((s,e)=>s+e.weight**2,0):null};
+}
+// Trade in goods only. Never infer the destination, origin or bilateral balance.
+function merchandiseComparison(index,code,year,through) {
+  const get=(id,y)=>{
+    const r=index.get(JSON.stringify([code,id,y]));
+    if (!r || r.code!==code || r.id!==id || r.period!==y ||
+        !/^20\d\d-\d\d-\d\d$/.test(r.updated) || !Number.isFinite(Date.parse(r.updated)) ||
+        !new Date(r.updated).toISOString().startsWith(r.updated) ||
+        r.updated>through || r.updated.slice(0,4)<=y ||
+        !Number.isFinite(r.value) || r.value<0) return null;
+    return r;
+  };
+  const at=y=>{
+    const x=get("TX.VAL.MRCH.CD.WT",y),m=get("TM.VAL.MRCH.CD.WT",y);
+    const paired=x && m && x.updated===m.updated;
+    return {exports:x?.value??null,imports:m?.value??null,balance:paired?x.value-m.value:null,
+      update:paired?x.updated:null,dates:[x?.updated,m?.updated]};
+  };
+  const now=at(year), prior=at(String(Number(year)-1));
+  const difference=now.balance!==null && prior.balance!==null && now.update===prior.update?
+    now.balance-prior.balance:null;
+  return {...now,change:Number.isFinite(difference)?difference:null};
+}
+
+// Compare only accepted WDI responses from this tab. A source update is
+// metadata about an edition, never a point-in-time release timestamp.
+function wdiUpdates(before,after,id,period,include) {
+  const rows=data=>new Map(data.filter(r=>r.id===id && r.period===period).map(r=>[r.code,r]));
+  const prior=rows(before), current=rows(after), changes=[];
+  let compared=0;
+  for(const code of [...new Set([...prior.keys(),...current.keys()])].sort()) {
+    const a=prior.get(code), b=current.get(code);
+    if(!include(b||a)) continue;
+    if(a && b && a.value!==null && b.value!==null) compared++;
+    if(a && b && a.value===b.value) continue;
+    const kind=!a?"Row added":!b?"Row absent":a.value===null?"Newly reported":
+      b.value===null?"Now unreported":a.updated===b.updated?"Same-date difference":"Value changed";
+    changes.push({code,a,b,kind});
+  }
+  return {changes,compared,from:prior.values().next().value?.updated,to:current.values().next().value?.updated};
+}
+
+function wdiMembership(rows,filters) {
+  if(rows.some(r=>r?.value==null)) return "Missing";
+  return filters.every((f,i)=>f.dir==="min"?rows[i].value>=f.value:rows[i].value<=f.value)?"Match":"Outside";
+}
+
+// An annual no-change baseline on reported nominal merchandise totals.
+// Each origin uses only its immediately preceding calendar year.
+function tradeBaseline(index,code,year,through) {
+  const rows=[];
+  for(let y=Number(year);y>=Math.max(1901,Number(year)-8);y--){
+    const actual=merchandiseComparison(index,code,String(y),through);
+    const previous=merchandiseComparison(index,code,String(y-1),through);
+    const sum=r=>r.update && Number.isFinite(r.exports+r.imports)?r.exports+r.imports:null;
+    const total=sum(actual), baseline=sum(previous);
+    if(total===null || baseline===null || actual.update!==previous.update) continue;
+    rows.push({year:y,total,baseline,error:total-baseline,updated:actual.update});
+  }
+  const mean=fn=>rows.length?rows.reduce((t,r)=>t+fn(r)/rows.length,0):null;
+  return {rows,mae:mean(r=>Math.abs(r.error)),bias:mean(r=>r.error)};
+}
+
 ;(() => {
   "use strict";
   const byId = id => document.getElementById(id);
@@ -15,7 +299,8 @@ let graphiteGeography;
     "SL.UEM.TOTL.ZS": ["Unemployment (modeled ILO estimate)", "% of labor force"],
     "SP.POP.TOTL": ["Population", "persons"],
     "NE.TRD.GNFS.ZS": ["Trade in goods and services", "% of GDP"],
-    "BN.CAB.XOKA.GD.ZS": ["Current account balance", "% of GDP"]
+    "BN.CAB.XOKA.GD.ZS": ["Current account balance", "% of GDP"],
+    ...countryFundamentals
   };
   // ISO 3166-1 alpha-3 country/territory codes and World Bank's XKX.
   // Exclude World Bank regional/income aggregates; no sovereignty inference.
@@ -26,14 +311,37 @@ let graphiteGeography;
   const search = byId("economy-search"), sort = byId("economy-sort");
   const input = byId("economy-import"), rights = byId("economy-rights");
   const official = byId("economy-official");
-  let published = false;
+  let published = false, attempted = false, automatic = false;
+  const guidance="Open the published World Bank snapshot to begin.";
   const status = byId("economy-status"), results = byId("economy-results");
   const coverage = byId("economy-coverage");
+  status.textContent="World Bank data loads when you open Macro. Private files are optional.";
   const node = (tag, text) => {
     const el = document.createElement(tag);
     if (text !== undefined) el.textContent = text;
     return el;
   };
+  const updates=node("section");
+  updates.id="economy-updates";
+  updates.style.overflowX="auto";
+  updates.hidden=true;
+  results.before(updates);
+  let previousPublic=null;
+  function renderUpdates(include) {
+    updates.replaceChildren();
+    updates.hidden=!previousPublic;
+    if(!previousPublic) return;
+    const {changes,compared,from,to}=wdiUpdates(previousPublic,records,indicator.value,year.value,include);
+    const note=node("p","World Bank WDI · "+indicatorLabel(indicator.value)+" · "+year.value+
+      " · source updates "+(from||"—")+" → "+(to||"—")+" · "+compared+" reported pair"+(compared===1?"":"s")+" · "+
+      changes.length+" difference"+(changes.length===1?"":"s")+" since the previous load in this tab. Update dates do not establish historical availability.");
+    note.className="val-note";
+    updates.append(note);
+    const display=row=>!row?"Absent":row.value===null?"Unreported":String(row.value);
+    if(changes.length) appendTable(updates,"WDI changes since previous load",
+      ["ISO3","Previous","Current","Observation"],changes.map(r=>[r.code,display(r.a),display(r.b),r.kind]));
+  }
+
   // Keep the extended research tools in the same private, strict module.
   const profile = node("section");
   profile.id = "economy-profile";
@@ -52,7 +360,7 @@ let graphiteGeography;
   const trendIndicator = profileControl("economy-trend-indicator","Historical indicator");
   const profileYear = profileControl("economy-profile-year","Profile year");
   graphiteGeography = {
-    current: () => ({code: countryA.value, year: year.value, id: indicator.value,
+    current: () => ({code: countryA.value, published, year: year.value, id: indicator.value,
       label: indicators[indicator.value]?.join(" · "), rows: records.filter(r => r.id === indicator.value && r.period === year.value)}),
     focus(code) {
       if (![...countryA.options].some(o => o.value === code)) return false;
@@ -67,10 +375,76 @@ let graphiteGeography;
   profileSummary.className = "val-note"; profileSummary.setAttribute("role","status");
   const profileTable = node("div"); profileTable.id = "economy-profile-table"; profileTable.style.overflowX = "auto";
   const trendHost = node("div"); trendHost.id = "economy-trend";
-  profile.append(profileSummary,profileTable,trendHost);
+  const trade=node("section");
+  trade.id="merchandise-balances";
+  trade.setAttribute("aria-label","Published merchandise balances");
+  trade.tabIndex=-1;
+  const baseline=node("div");
+  profile.append(profileSummary,trade,baseline,profileTable,trendHost);
   results.after(profile);
+  const cohort=node("section"), form=node("div"), date=node("input"), members=node("input"), ranking=node("div");
+  cohort.id="country-fundamentals";
+  cohort.style.minWidth="0";
+  Object.assign(form.style,{display:"flex",flexWrap:"wrap",gap:"6px",alignItems:"center",marginBlock:"4px"});
+  form.className="monitor-controls";
+  date.type="date"; date.max=date.value=report.as_of;
+  members.placeholder="ISO3 codes separated by spaces";members.maxLength=400;
+  const invalidate=()=>ranking.replaceChildren();
+  for (const [text,input] of [["Universe date",date],["Emerging markets list",members]]) {
+    const label=node("label",text+" ");
+    input.setAttribute("aria-label",text); label.append(input);form.append(label);
+    input.oninput=invalidate;
+  }
+  const compare=tb("Compare published indicators",()=>{
+    invalidate();
+    if (!published) return;
+    try {
+      const year=profileYear.value;
+      const codes=members.value.trim()?members.value.trim().toUpperCase().split(/[\s,]+/):
+        [...new Set([countryA.value,countryB.value].filter(Boolean))];
+      const rows=publishedCohort(records,codes,year,date.value,report.as_of,economies);
+      const matched=rows.filter(r=>r.difference!==null).length;
+      ranking.append(node("p","World Bank WDI · "+matched+"/"+rows.length+" comparable pairs · Source updates through "+
+        date.value+". Current edition only. Changes are percentage points (pp) or persons. — indicates missing data or unmatched editions."));
+      if (!rows.some(r=>r.updated || r.priorUpdate)) {
+        ranking.append(node("p","No eligible WDI observations. Check the year, economy codes and universe date."));
+        return;
+      }
+      const fmt=(v,delta=false)=>v===null?"—":v.toLocaleString("en-US",{maximumFractionDigits:3,signDisplay:delta?"exceptZero":"auto"});
+      const updates=[...new Set(rows.flatMap(r=>[r.updated,r.priorUpdate]).filter(Boolean))].sort();
+      const split=updates.length>1;
+      if (!split) ranking.firstChild.append(" WDI update "+updates[0]+".");
+      appendTable(ranking,"Annual WDI changes",["ISO3","Indicator","Unit",String(Number(year)-1),year,"Change",...(split?["WDI update"]:[])],
+        rows.map(r=>[r.code,indicators[r.id][0],indicators[r.id][1],fmt(r.before),fmt(r.current),
+          fmt(r.difference,true)+(r.difference===null?"":r.id==="SP.POP.TOTL"?" persons":" pp"),
+          ...(split?[[...new Set([r.priorUpdate,r.updated].filter(Boolean))].join(" / ")||"—"]:[])]));
+      for (const cell of ranking.querySelectorAll("th,td")) {
+        if (cell.cellIndex===1 || cell.cellIndex===2) cell.style.textAlign="left";
+        else cell.style.whiteSpace="nowrap";
+      }
+    } catch(e) {ranking.append(node("p",e.message));}
+  });
+  Object.assign(ranking.style,{overflow:"auto",maxHeight:"380px"});
+  form.append(compare);
+  const score=tb("Compare investment conditions",()=>{
+    invalidate();
+    try {
+      const study=scoreCountryCohort(records,members.value.trim().toUpperCase().split(/[\s,]+/),profileYear.value,date.value,report.as_of,economies);
+      ranking.append(node("p",profileYear.value+" · "+study.complete+"/"+study.rows.length+" complete · WDI updates "+
+        (study.updates.join(", ")||"unavailable")+(study.rows[0].score===null?" · Scores require one vintage and three complete economies.":"")));
+      const fmt=v=>v===null?"—":v.toLocaleString("en-US",{maximumFractionDigits:2});
+      ranking.append(terminalTable(["ISO3","Debt / GDP %","Cash balance / GDP %","FDI / GDP %","Output / worker PPP $","Import months","Score / 100"],
+        study.rows.map(r=>[r.code,...r.values.map(fmt),fmt(r.score)])));
+    } catch(e) {ranking.append(node("p",e.message));}
+  });
+  compare.disabled=true; score.hidden=true;
+  form.append(score);
+  for (const control of [profileYear,countryA,countryB]) control.addEventListener("change",invalidate);
+  const hint=node("p");
+  cohort.append(node("h3","Emerging markets · analyst universe"),hint,form,ranking);
+  profile.after(cohort);
   const screen = node("section"); screen.id = "economy-screen";
-  screen.append(node("h3","Economic threshold screen"),node("p","Filter the selected calendar year across imported economies. Every selected criterion must have a reported value. Results are research matches, not sovereign credit ratings."));
+  screen.append(node("h3","Economic threshold screen"),node("p","Filter the selected calendar year across loaded economies. Every selected criterion must have a reported value. Results are research matches, not sovereign credit ratings."));
   const screenControls = node("div"); screenControls.className = "economy-screen-controls";
   const screenFields = [];
   for (let i=0;i<2;i++) {
@@ -93,10 +467,25 @@ let graphiteGeography;
   const screenStatus = node("p"); screenStatus.id = "economy-screen-status"; screenStatus.setAttribute("role","status");
   const screenResults = node("div"); screenResults.id = "economy-screen-results"; screenResults.style.overflowX = "auto";
   screen.append(screenStatus,screenResults); profile.after(screen);
+  initCountryEdges(screen,economies,()=>{
+    if (published) {
+      trade.focus();
+      profile.scrollIntoView({block:"start"});
+    } else if (records.length || rights.checked) {
+      status.textContent="Private selection preserved. Use Load world indicators to replace it with published totals.";
+      official.focus();
+    } else {
+      if (!loading) official.click();
+      profile.scrollIntoView({block:"start"});
+    }
+  });
+  initCustomsDistricts(economies);
+  initEnergyAssets();
+  initGlobalReleases(economies);
   const formatter = new Intl.NumberFormat("en-US",{maximumFractionDigits:4});
   const valueText = row => row == null ? "Not imported" : row.value === null ? "Not reported" : formatter.format(row.value);
   const indicatorLabel = id => indicators[id][0] + " (" + indicators[id][1] + ")";
-  const observedIndex = () => new Map(records.map(r=>[JSON.stringify([r.code,r.id,r.period]),r]));
+  const observedIndex = (rows=records) => new Map(rows.map(r=>[JSON.stringify([r.code,r.id,r.period]),r]));
   const lookup = (index,code,id,period) => index.get(JSON.stringify([code,id,period]));
   function appendTable(host, title, headers, rows) {
     const table = node("table"), head = node("thead"), hr = node("tr"), body = node("tbody");
@@ -120,6 +509,13 @@ let graphiteGeography;
     screenStatus.textContent=message; screenResults.replaceChildren();
   }
   function syncResearchControls(reset=false) {
+    invalidate();
+    if (!records.length) members.value="";
+    compare.disabled=!published;
+    score.hidden=!records.some(r=>Object.hasOwn(countryFundamentals,r.id));
+    hint.textContent=score.hidden?
+      "Use the published WDI snapshot and profile year. Leave the list blank for the profile economies or enter ISO3 codes. No index membership implied. Investment scoring requires additional data.":
+      "Private WDI scoring uses "+Object.keys(countryFundamentals).join(", ")+". Equal-weight peer percentiles favor lower debt and higher fiscal balance, net FDI, labor productivity and reserves. No index membership, credit rating or investment recommendation.";
     const list=importedCountries(), ids=[...new Set(records.map(r=>r.id))].sort();
     const years=[...new Set(records.map(r=>r.period))].sort().reverse();
     const options=list.map(r=>[r.code,r.name+" ("+r.code+")"]);
@@ -135,7 +531,7 @@ let graphiteGeography;
       if (reset) { f.threshold.value=""; f.direction.value="min"; }
       for (const c of Object.values(f)) c.disabled=!records.length;
     }
-    renderCountryProfile(); clearScreen(records.length?"Choose criteria and run the screen.":"Import economic observations to begin.");
+    renderCountryProfile(); clearScreen(records.length?"Choose criteria and run the screen.":guidance);
   }
   function svgNode(tag, attrs, text) {
     const el=document.createElementNS("http://www.w3.org/2000/svg",tag);
@@ -144,18 +540,60 @@ let graphiteGeography;
     return el;
   }
   function renderCountryProfile() {
-    profileTable.replaceChildren(); trendHost.replaceChildren();
-    if (!records.length || !countryA.value) { profileSummary.textContent="Import economic observations to begin."; return; }
+    profileTable.replaceChildren(); trendHost.replaceChildren(); trade.replaceChildren(); baseline.replaceChildren();
+    if (!records.length || !countryA.value) { profileSummary.textContent=guidance; return; }
     const codes=[countryA.value,...(countryB.value && countryB.value!==countryA.value?[countryB.value]:[])];
     const names=new Map(importedCountries().map(r=>[r.code,r.name]));
-    const index=observedIndex(), ids=Object.keys(indicators);
+    const index=observedIndex(), ids=Object.keys(indicators).filter(id=>!(id in countryFundamentals)||records.some(r=>r.id===id));
     const rows=ids.map(id=>{
       const values=codes.map(code=>lookup(index,code,id,profileYear.value));
       const update=values.find(Boolean)?.updated||"Not imported";
       return [indicatorLabel(id),...values.map(valueText),update];
     });
     const available=codes.map(code=>ids.filter(id=>lookup(index,code,id,profileYear.value)?.value!=null).length);
-    profileSummary.textContent=profileYear.value+" · "+codes.map((c,i)=>c+": "+available[i]+"/"+ids.length+" reported indicators").join(" · ")+" · Imported coverage only.";
+    profileSummary.textContent=profileYear.value+" · "+codes.map((c,i)=>c+": "+available[i]+"/"+ids.length+" reported indicators").join(" · ")+(published?" · Published WDI snapshot.":" · Imported coverage only.");
+    if (published) {
+      const end=profileYear.value;
+      const balances=codes.map(code=>merchandiseComparison(index,code,end,report.as_of));
+      const number=value=>value===null?"—":formatter.format(value);
+      const signed=value=>value>0?"+"+number(value):number(value);
+      const title="Merchandise trade · "+end+" · current USD";
+      trade.append(node("h4",title));
+      const box=node("div");
+      box.style.overflowX="auto";
+      appendTable(box,title,["ISO3","Exports","Imports","Balance","Δ vs "+(Number(end)-1)],
+        balances.map((r,i)=>[codes[i],number(r.exports),number(r.imports),signed(r.balance),signed(r.change)]));
+      for (const cell of box.querySelectorAll("tr > :not(:first-child)")) cell.style.textAlign="right";
+      const update=balances.map((r,i)=>codes[i]+" "+(r.update||
+        "exports "+(r.dates[0]||"—")+" / imports "+(r.dates[1]||"—"))).join(" · ");
+      const note=node("p","WTO via World Bank WDI · "+update+
+        ". Balance = exports − imports to/from the world. Changes use adjacent years. — indicates missing or differently dated inputs.");
+      note.className="val-note";
+      for(const [id,label] of [["TX.VAL.MRCH.CD.WT","Exports"],["TM.VAL.MRCH.CD.WT","Imports"]]) {
+        const a=node("a",label+" ↗");
+        a.href="https://data.worldbank.org/indicator/"+id;
+        a.target="_blank";a.rel="noopener noreferrer";
+        note.append(" ",a);
+      }
+      trade.append(box,note);
+      const series=codes.map(code=>[code,tradeBaseline(index,code,end,report.as_of)]);
+      if(series.some(([,s])=>s.rows.length)) {
+        const review=node("details"), text=node("p","Annual merchandise exports + imports, current USD. Baseline = previous calendar year. Error = reported − baseline. Only adjacent years with the same WDI update qualify. Current revisions cannot establish historical forecasts, volumes or supply pressure.");
+        review.id="trade-baseline";
+        text.className="val-note";
+        review.append(node("summary","Annual trade baseline and errors"),text);
+        for(const [code,study] of series){
+          const area=node("div");
+          area.style.overflowX="auto";
+          area.append(node("p",code+" · "+study.rows.length+" paired years · mean absolute error "+number(study.mae)+" · mean signed error "+signed(study.bias)));
+          if(study.rows.length) appendTable(area,code+" annual trade baseline",
+            ["Year","Reported USD","Prior year baseline","Error USD","WDI update"],
+            study.rows.map(r=>[r.year,number(r.total),number(r.baseline),signed(r.error),r.updated]));
+          review.append(area);
+        }
+        baseline.append(review);
+      }
+    }
     appendTable(profileTable,"Same-year economy profiles",["Indicator",...codes.map(c=>names.get(c)),"Source update"],rows);
     const id=trendIndicator.value;
     if (!id) return;
@@ -211,11 +649,28 @@ let graphiteGeography;
     const matches=[]; let missing=0,failed=0;
     for (const c of list) {
       const rows=filters.map(f=>lookup(index,c.code,f.id,year.value));
-      if (rows.some(r=>r?.value==null)) { missing++; continue; }
-      if (!filters.every((f,i)=>f.dir==="min"?rows[i].value>=f.value:rows[i].value<=f.value)) { failed++; continue; }
+      const state=wdiMembership(rows,filters);
+      if (state==="Missing") { missing++; continue; }
+      if (state==="Outside") { failed++; continue; }
       matches.push([c.name,c.code,...rows.map(valueText)]);
     }
-    screenStatus.textContent=year.value+" · "+matches.length+" matches / "+list.length+" imported economies · "+missing+" missing required observations · "+failed+" below/above criteria.";
+    screenStatus.textContent=year.value+" · "+matches.length+" matches / "+list.length+(published?" published economies · ":" imported economies · ")+missing+" missing required observations · "+failed+" below/above criteria.";
+    if(previousPublic) {
+      const prior=observedIndex(previousPublic), changes=[];
+      const codes=new Set([...previousPublic,...records].map(r=>r.code));
+      for(const code of [...codes].sort()) {
+        const series=idx=>filters.map(f=>lookup(idx,code,f.id,year.value));
+        const a=series(prior), b=series(index);
+        const from=wdiMembership(a,filters), to=wdiMembership(b,filters);
+        if(from===to || (from!=="Match" && to!=="Match")) continue;
+        const cells=rows=>rows.map(r=>r?.value==null?"—":String(r.value)+" · "+r.updated).join(" / ");
+        changes.push([code,from,to,cells(a),cells(b)]);
+      }
+      screenStatus.textContent+=" "+changes.length+" changes in matches since the previous public load using these criteria.";
+      if(changes.length) appendTable(screenResults,"WDI threshold transitions",
+        ["ISO3","Previous","Current","Previous values · update","Current values · update"],changes);
+    }
+
     appendTable(screenResults,"Economic screen results",["Economy","Code",...filters.map(f=>indicatorLabel(f.id)+(f.dir==="min"?" ≥ ":" ≤ ")+f.value)],matches);
   }
   for (const c of [countryA,countryB,trendIndicator,profileYear]) c.addEventListener("change",renderCountryProfile);
@@ -244,7 +699,7 @@ let graphiteGeography;
       for (const raw of rows) {
         const code = raw?.countryiso3code, id = raw?.indicator?.id;
         if (!Object.prototype.hasOwnProperty.call(indicators, id))
-          throw Error("Unsupported indicator: use one of the ten documented series");
+          throw Error("Unsupported indicator: use a documented WDI series");
         if (!economies.has(code)) { skipped++; continue; }
         const name = raw.country?.value, period = raw.date, value = raw.value;
         if (typeof name !== "string" || !name.trim() || name.length > 200 ||
@@ -255,6 +710,10 @@ let graphiteGeography;
             (value !== null && ["TX.VAL.MRCH.CD.WT","TM.VAL.MRCH.CD.WT","NY.GDP.MKTP.CD","NY.GDP.PCAP.CD","SP.POP.TOTL","SL.UEM.TOTL.ZS"].includes(id) && value < 0) ||
             (value !== null && id === "SL.UEM.TOTL.ZS" && value > 100))
           throw Error("Invalid annual observation");
+        if (Object.hasOwn(countryFundamentals,id) && (meta.lastupdated>report.as_of ||
+            period>=meta.lastupdated.slice(0,4) || (value!==null && (Math.abs(value)>1e15 ||
+            (["GC.DOD.TOTL.GD.ZS","SL.GDP.PCAP.EM.KD","FI.RES.TOTL.MO"].includes(id) && value<0)))))
+          throw Error("Invalid fundamental measure or update date");
         if (vintages.has(id) && vintages.get(id) !== meta.lastupdated)
           throw Error("Mixed source update dates for one indicator; import a consistent batch");
         vintages.set(id, meta.lastupdated);
@@ -280,7 +739,10 @@ let graphiteGeography;
   function renderEconomyComparison() {
     const selected = records.filter(r => r.id === indicator.value && r.period === year.value);
     const query = search.value.trim().toLowerCase();
-    const visible = selected.filter(r => (r.code + " " + r.name).toLowerCase().includes(query));
+    const iso = query.toUpperCase();
+    const include = r => economies.has(iso) ? r.code===iso : (r.code+" "+r.name).toLowerCase().includes(query);
+    const visible = selected.filter(include);
+    renderUpdates(include);
     visible.sort((a,b) => {
       if (sort.value === "name") return a.name.localeCompare(b.name) || a.code.localeCompare(b.code);
       if (a.value === null || b.value === null)
@@ -309,45 +771,97 @@ let graphiteGeography;
       body.append(tr);
     }
     results.append(table);
-    if (!visible.length) results.append(node("p","No imported economies match this search."));
+    if (!visible.length) results.append(node("p","No loaded economies match this search."));
   }
   function clear() {
-    revision++; records = []; loading = false; published = false; official.disabled = false;
+    attempted=true; automatic=false; official.textContent="Load world indicators";
+    revision++; previousPublic=null; records = []; loading = false; published = false; official.disabled = false;
     input.value = ""; rights.checked = false; input.disabled = true;
     for (const control of [indicator,year,search,sort]) control.disabled = true;
     indicator.replaceChildren(); year.replaceChildren(); search.value = ""; sort.value = "desc";
-    status.textContent = "No data imported. The existing US macro dashboard is unchanged.";
+    status.textContent = guidance;
     renderEconomyComparison();
     syncResearchControls(true);
+    refreshCountryViews();
   }
-  rights.addEventListener("change",() => { if (!rights.checked) clear(); else input.disabled = loading; });
+  rights.addEventListener("change",() => {
+    if (!rights.checked) {clear();return;}
+    // Giving a local file precedence invalidates a slow automatic response.
+    attempted=true;
+    if (automatic) {
+      revision++; automatic=false; loading=false; official.disabled=false;
+      status.textContent="Select a permitted file or load the published snapshot.";
+    }
+    input.disabled=loading;
+  });
   byId("economy-clear").addEventListener("click",clear);
   indicator.addEventListener("change",() => { updateYears(); renderEconomyComparison(); clearScreen("Comparison changed. Run the screen."); });
   year.addEventListener("change",()=>{ renderEconomyComparison(); clearScreen("Year changed. Run the screen."); });
   search.addEventListener("input",renderEconomyComparison);
   sort.addEventListener("change",renderEconomyComparison);
   function applyBatch(parsed,publicData) {
+    previousPublic=published && publicData ? records : null;
     records = parsed.rows;
     published = publicData;
     const ids = [...new Set(records.map(r => r.id))].sort();
-    setOptions(indicator,ids.map(id => [id,indicators[id][0]]),publicData ? "TX.VAL.MRCH.CD.WT" : indicator.value);
-    if (publicData) { year.replaceChildren(); search.value = ""; sort.value = "desc"; }
+    setOptions(indicator,ids.map(id => [id,indicators[id][0]]),publicData && !previousPublic ? "TX.VAL.MRCH.CD.WT" : indicator.value);
+    if (publicData && !previousPublic) { year.replaceChildren(); search.value = ""; sort.value = "desc"; }
     updateYears();
     for (const control of [indicator,year,search,sort]) control.disabled = false;
-    const absent = Object.keys(indicators).filter(id => !ids.includes(id)).map(id=>indicators[id][0]);
+    const absent = Object.keys(indicators).filter(id => !ids.includes(id) && !(id in countryFundamentals)).map(id=>indicators[id][0]);
     status.textContent = (publicData ? "World Bank WDI · " : "Imported ") + records.length + " unique annual observations across " +
       new Set(records.map(r => r.code)).size + " economies and " + ids.length +
       " indicators. Excluded " + parsed.skipped + " aggregate or non-country rows." +
       (publicData ? (absent.length ? " Unavailable: " + absent.join(", ") : "") : " Local only.");
     renderEconomyComparison();
     syncResearchControls(true);
+    refreshCountryViews();
   }
-  official.addEventListener("click",async()=>{
+  // Reuse the same validated batch across direct Atlas and GP visits. A
+  // region picked during the request takes precedence over the default.
+  const atlasView=byId("view-atlas"), plotMode=byId("gp-mode");
+  function refreshCountryViews() {
+    if(atlasView && !atlasView.hidden) {
+      const place=byId("atlas-place").value;
+      if(place) graphiteGeography.focus(place);
+      renderAtlas();
+    }
+    if(plotMode?.value==="Economics") refreshGraphitePlots();
+  }
+  if(atlasView) {
+    new MutationObserver(()=>{
+      if(!atlasView.hidden) openPublished();
+    }).observe(atlasView,{attributes:true,attributeFilter:["hidden"]});
+  }
+  plotMode?.addEventListener("change",()=>{
+    if(plotMode.value==="Economics") openPublished();
+  });
+  function openPublished() {
+    if (attempted || loading || rights.checked || records.length || input.files.length) return;
+    loadPublished(true);
+  }
+  // The existing Macro action starts #load-series. Also cover keyboard and
+  // in-page navigation when the World Bank panel itself enters the viewport.
+  document.addEventListener("click",event=>{
+    if (event.target?.id==="load-series") openPublished();
+  });
+  if ("IntersectionObserver" in window) {
+    const observer=new IntersectionObserver(entries=>{
+      if (!entries.some(entry=>entry.isIntersecting)) return;
+      observer.disconnect();
+      openPublished();
+    });
+    observer.observe(official);
+  }
+  official.addEventListener("click",()=>loadPublished(false));
+  async function loadPublished(auto) {
+    if (loading) return;
+    attempted=true;automatic=auto;
     const token=++revision;
     loading = true; official.disabled = input.disabled = true;
     status.textContent = "Loading the published World Bank snapshot…";
     try {
-      const response=await fetch("./world-indicators.json",{credentials:"omit",redirect:"error",
+      const response=await fetch("./world-indicators.json",{cache:"no-cache",credentials:"omit",redirect:"error",
         referrerPolicy:"no-referrer",mode:"same-origin",signal:AbortSignal.timeout(30000)});
       if(!response.ok || !response.headers.get("Content-Type")?.startsWith("application/json")) throw Error();
       const body=await response.text();
@@ -355,14 +869,26 @@ let graphiteGeography;
       if (body.length>10000000) throw Error();
       const pages=JSON.parse(body);
       if(!Array.isArray(pages)||pages.length>Object.keys(indicators).length) throw Error();
-      applyBatch(parseFiles(pages),true);
+      const batch=parseFiles(pages);
+      if (!batch.rows.length || batch.rows.some(r=>Object.hasOwn(countryFundamentals,r.id) ||
+          r.updated>report.as_of || r.period>=r.updated.slice(0,4))) throw Error();
+      if (pages.some(([m,rows])=>Number(m.page)!==1 || Number(m.pages)!==1 ||
+          Number(m.total)!==rows.length)) throw Error();
+      if(published) {
+        const dates=new Map(records.map(r=>[r.id,r.updated]));
+        if(batch.rows.some(r=>dates.has(r.id) && r.updated<dates.get(r.id))) throw Error();
+      }
+      applyBatch(batch,true);
+      const dates=[...new Set(batch.rows.map(r=>r.updated))].sort();
+      status.textContent+=" Source updated "+dates.join(", ")+".";
+      official.textContent="Reload world indicators";
     } catch {
       if(token===revision) status.textContent = "World Bank snapshot unavailable." +
-        (records.length ? " Previous valid batch retained." : " Try again later or import permitted files.");
+        (records.length ? " Previous valid batch retained." : " Retry with Load world indicators.");
     } finally {
-      if(token===revision) { loading = false; official.disabled = false; input.disabled = !rights.checked; }
+      if(token===revision) { automatic=false; loading = false; official.disabled = false; input.disabled = !rights.checked; }
     }
-  });
+  }
   input.addEventListener("change",async () => {
     const files = [...input.files], token = ++revision;
     if (!files.length || !rights.checked) return;
@@ -373,6 +899,7 @@ let graphiteGeography;
       const parsed = parseFiles(await Promise.all(files.map(async f => JSON.parse(await f.text()))));
       if (token !== revision || !rights.checked) return;
       applyBatch(parsed,false);
+      official.textContent="Load world indicators";
     } catch (error) {
       if (token === revision) status.textContent = "Import rejected: " + error.message +
         (records.length ? ". Previous valid batch retained." : ".");
@@ -381,3 +908,816 @@ let graphiteGeography;
     }
   });
 })();
+
+function initCountryEdges(anchor,countries,viewTotals) {
+  const panel=tn("section",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="country-edges";
+  const file=tn("input"), day=tn("input"), status=tn("p"), host=tn("div");
+  status.setAttribute("role","status");
+  file.type="file";
+  file.accept=".json";
+  day.type="date";
+  day.max=day.value=report.as_of;
+  for(const [label,input] of [["Trade JSON ",file],["Known through ",day]]) {
+    const group=tn("label",label);
+    group.append(input);
+    controls.append(group);
+  }
+  const number=v=>Number.isFinite(v)?v.toLocaleString("en-US",{maximumFractionDigits:3}):"—";
+  let data=null,version=0;
+  function draw() {
+    host.replaceChildren();
+    status.textContent="";
+    if (!data) return;
+    try {
+      if (!day.validity.valid) throw Error("Choose a day through "+report.as_of+".");
+      const {edges,sum,total,hhi}=countryEdges(data,day.value,countries);
+      if (!edges.length) {status.textContent="No reported partners known by this date.";return;}
+      status.textContent=[data.reporter,data.flow,data.edition,data.product,data.start+" to "+data.end,
+        "USD "+number(sum)+" reported / "+number(total)+" total","Partner HHI "+number(hhi)].join(" · ");
+      if(total!==null) host.append(tn("p","Total source · "+data.total.evidence+" · "+data.total.known));
+      const route=e=>e.from+" → "+e.to;
+      const shown=edges.slice(0,8), height=shown.length*26, mid=height/2;
+      const graph=document.createElementNS("http://www.w3.org/2000/svg","svg");
+      graph.setAttribute("viewBox","0 0 460 "+height);
+      graph.setAttribute("width","460");
+      graph.setAttribute("height",height);
+      graph.setAttribute("role","img");
+      graph.setAttribute("aria-label","Largest "+shown.length+" reported country flows by value. Exact figures follow.");
+      function glyph(tag,attrs,text) {
+        const el=document.createElementNS(graph.namespaceURI,tag);
+        for (const [key,value] of Object.entries(attrs)) el.setAttribute(key,value);
+        if (text) el.textContent=text;
+        graph.append(el);
+      }
+      const incoming=data.flow==="import";
+      const label=(x,y,t)=>glyph("text",{x,y:y+4,fill:"currentColor","font-size":13},t);
+      label(incoming?410:4,mid,data.reporter);
+      for (const [i,e] of shown.entries()) {
+        const y=13+26*i, start=incoming?y:mid, end=incoming?mid:y;
+        const x=incoming?108:45;
+        label(incoming?4:346,y,e.partner+"  "+(e.weight===null?"—":number(e.weight)+"%"));
+        glyph("path",{d:"M"+x+" "+start+" C216 "+start+" 216 "+end+" "+(x+275)+" "+end,
+          stroke:"currentColor","stroke-width":1,fill:"none"});
+        if(!incoming || !i) glyph("path",{d:"M"+(x+275)+" "+(end-4)+" l8 4 -8 4Z",fill:"currentColor"});
+      }
+      host.append(graph);
+      const weights=edges.map(e=>[route(e),e.weight===null?"—":number(e.weight)+"%",
+        number(e.value),e.basis,e.confidence,e.evidence+" · "+e.known]);
+      host.append(terminalTable(["Country flow","Partner weight","USD","Basis","Confidence","Evidence · known"],weights));
+      const mirrors=edges.filter(e=>e.mirror).map(e=>[route(e),number(e.mirror.value),number(e.difference),
+        e.mirror.basis,e.mirror.evidence+" · "+e.mirror.known]);
+      if (mirrors.length) host.append(terminalTable(
+        ["Country flow","Mirror USD","Exports − imports","Basis","Mirror evidence · known"],mirrors));
+      else host.append(tn("p","No eligible mirror reports."));
+    } catch(e) {status.textContent=e.message;}
+  }
+  function clear() {
+    version++;
+    data=null;
+    file.value="";
+    draw();
+  }
+  file.onchange=async()=>{
+    const f=file.files[0];
+    clear();
+    const id=version;
+    if (!f) return;
+    try {
+      if(f.size>1048576) throw Error();
+      const parsed=JSON.parse(await f.text());
+      if (id!==version) return;
+      if (!parsed) throw Error();
+      data=parsed;
+      draw();
+    } catch { if (id===version) status.textContent="Choose a trade JSON file up to 1 MiB."; }
+  };
+  day.oninput=draw;
+  controls.append(tb("Clear trade",clear));
+  function disclosure(label,content) {
+    const toggle=tb(label,()=>{
+      content.hidden=!content.hidden;
+      toggle.setAttribute("aria-expanded",String(!content.hidden));
+    });
+    content.hidden=true;
+    toggle.setAttribute("aria-expanded","false");
+    return toggle;
+  }
+  const help=tn("div"), body=tn("div");
+  help.append(
+    tn("p","Local JSON fields are reporter (ISO3), flow (import or export), start and end (YYYY-MM-DD), product, edition, unit (USD) and edges (up to 250). Each edge needs partner (ISO3), value (whole USD), known (date), basis, confidence and evidence. Optional mirror requires value, known, basis and evidence for the opposite report of the same flow. Optional total requires value, known and evidence for the same universe."),
+    tn("p","Weights divide by the documented total. HHI sums squared percentage shares only when observed values reconcile to a positive total. Confidence comes from the file. Timing, CIF/FOB, reexports and classification can explain discrepancies. No inference about evasion, firms or domestic consumption."));
+  panel.append(disclosure("Trade dependencies · Partner weights and mirror reports",body),body);
+  const local=tn("div"), toggle=disclosure("Optional private partner evidence",local);
+  local.append(
+    tn("p","Open permitted local figures for one country, product, classification and period. Keep imports and exports separate.","val-note"),
+    controls,disclosure("Trade file fields and calculation basis",help),help,status,host);
+  file.addEventListener("change",()=>{if(local.hidden) toggle.click();});
+  body.append(tb("View published trade totals",viewTotals),
+    tn("p","Compare annual country totals without a file. Partner shares and mirror reports require bilateral evidence.","val-note"),toggle,local);
+  anchor.after(panel);
+}
+
+function initCustomsDistricts(countries) {
+  const panel=tn("details"), controls=tn("div",undefined,"scan-grid"), file=tn("input");
+  const cutoff=$("atlas-through"), body=tn("div"), message=tn("p","","val-note");
+  if (!cutoff || !$("atlas-detail")) return;
+  panel.id="customs-districts";
+  message.setAttribute("role","status");
+  file.type="file"; file.accept=".json";
+  const fields={};
+  function field(name, control) {
+    const label=tn("label",name);
+    control.setAttribute("aria-label",name);
+    label.append(control); controls.append(label);
+    return control;
+  }
+  field("District trade JSON",file);
+  for (const [key,name] of Object.entries({first:"Earlier month",last:"Later month",district:"Customs district",product:"HS6",partner:"Partner economy"}))
+    fields[key]=field(name,tn("select"));
+  let packet=null, rows=[], offset=0, generation=0;
+  const amount=n=>n==null?"Unavailable":n.toLocaleString("en-US");
+  const value=r=>!r?"Absent":r.value===null?"Withheld":amount(r.value);
+  const cite=r=>r?r.known+" · "+r.citation:"—";
+  function show() {
+    body.replaceChildren();
+    if (!packet || !rows.length) return;
+    try {
+      const f=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));
+      const {list,complete,before,after}=customsComparison(rows,f.first,f.last,f);
+      message.textContent=[packet.source,packet.flow,packet.basis,packet.edition,"Known through "+cutoff.value,
+        complete+" / "+list.length+" matched pairs","Matched USD "+amount(before)+" → "+amount(after)].join(" · ");
+      if (!list.length) return;
+      const cells=list.slice(offset,offset+20).map(p=>[p.district,p.product,p.partner,value(p.earlier),value(p.later),
+        amount(p.change),p.percent==null?"—":p.percent.toFixed(2)+"%",cite(p.earlier),cite(p.later)]);
+      body.append(terminalTable(["District","HS6","Partner",f.first+" USD",f.last+" USD","Change USD","Change %","Earlier source","Later source"],cells));
+      if (offset) body.append(tb("Previous districts",()=>{offset-=20;show();}));
+      if (offset+20<list.length) body.append(tb("Next districts",()=>{offset+=20;show();}));
+    } catch(e) { message.textContent=e.message; }
+  }
+  function rebuild() {
+    body.replaceChildren(); message.textContent=""; rows=[]; offset=0;
+    for (const menu of Object.values(fields)) { menu.replaceChildren(); menu.disabled=true; }
+    if (!packet) return;
+    try {
+      if (!cutoff.value || cutoff.value>report.as_of) throw Error("Check the Atlas Through date.");
+      rows=customsDistricts(packet,cutoff.value,countries);
+      if (!rows.length) throw Error("No observations published through the Atlas date.");
+      const months=[...new Set(rows.map(r=>r.month))].sort();
+      for (const [key,menu] of Object.entries(fields)) {
+        const period=["first","last"].includes(key);
+        const values=period?months:[...new Set(rows.map(r=>r[key]))].sort();
+        if (!period) menu.add(new Option("All",""));
+        for (const val of values) menu.add(new Option(val,val));
+        menu.disabled=false;
+      }
+      fields.first.value=months.at(-2)||months[0];
+      fields.last.value=months.at(-1);
+      show();
+    } catch(e) { message.textContent=e.message; }
+  }
+  for (const menu of Object.values(fields)) menu.onchange=()=>{offset=0;show();};
+  function clear() { generation++; file.value=""; packet=null; rebuild(); }
+  file.onchange=async()=>{
+    const current=++generation, item=file.files[0];
+    packet=null;rebuild();
+    if (!item) return;
+    try {
+      if (item.size>5000000) throw Error("Use a file up to 5 MB.");
+      const source=await item.text();
+      if (current!==generation) return;
+      packet=JSON.parse(source);
+      rebuild();
+    } catch(e) { if (current===generation) message.textContent=e instanceof SyntaxError?"Invalid trade JSON.":e.message; }
+  };
+  cutoff.addEventListener("input",rebuild);
+  $("atlas-clear").addEventListener("click",clear);
+  panel.append(tn("summary","US customs districts · monthly merchandise trade"),
+    tn("p","Local USITC DataWeb extracts. Atlas Through selects the latest known release per cell. Customs districts do not identify ports or vessels. Totals cover only pairs with both amounts reported.","val-note"),
+    controls,tb("Clear district trade",clear),message,body);
+  const help=tn("details");
+  help.append(tn("summary","District data fields"),tn("p","File fields are source (USITC DataWeb), flow (general imports, imports for consumption, domestic exports or total exports), edition, basis, unit (USD), and rows. Each row needs month (YYYY-MM), district (two digits), product (HS6), partner (ISO3), value (whole dollars or null), known (YYYY-MM-DD), and citation. Up to 20,000 rows. Use one basis and product edition.","val-note"));
+  panel.append(help);
+  $("atlas-detail").before(panel);
+  rebuild();
+}
+
+function initEnergyAssets() {
+  const map=$("atlas-map"), cutoff=$("atlas-through");
+  if (!map || !cutoff) return;
+  const panel=tn("details"), controls=tn("div",undefined,"monitor-controls"), file=tn("input"), query=tn("input");
+  panel.id="energy-assets";
+  const status=tn("p","","val-note"), results=tn("div"), detail=tn("div");
+  status.setAttribute("role","status");
+  file.type="file";file.accept=".json";query.type="search";
+  file.setAttribute("aria-label","Energy assets JSON");query.setAttribute("aria-label","Filter assets or CIK");
+  query.placeholder="Asset, alias, company or CIK";
+  let token=0, packet, selected, offset=0;
+  function overlay() {
+    const previous=$("atlas-energy-selection");
+    if (!selected || $("atlas-layer").value!=="World" || !panel.open) {previous?.remove();return;}
+    if (previous) return;
+    const node=(tag,attrs)=>{
+      const el=document.createElementNS(map.namespaceURI,tag);
+      for(const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
+      return el;
+    };
+    const group=node("g",{id:"atlas-energy-selection","pointer-events":"none"});
+    const label=node("title",{});label.textContent=selected.kind+" · "+selected.name;group.append(label);
+    let last;
+    for(const [lon,lat] of selected.coordinates) {
+      if (last) {
+        const delta=((lon-last[0]+540)%360)-180;
+        const shifts=Math.abs(lon-last[0])>180?[-360,0,360]:[0];
+        for(const shift of shifts) group.append(node("line",{x1:180+last[0]+shift,y1:90-last[1],
+          x2:180+last[0]+delta+shift,y2:90-lat,stroke:"var(--focus)","stroke-width":.55}));
+      } else group.append(node("circle",{cx:180+lon,cy:90-lat,r:1.3,fill:"var(--focus)"}));
+      last=[lon,lat];
+    }
+    map.append(group);
+  }
+  new MutationObserver(overlay).observe(map,{childList:true});
+  panel.ontoggle=overlay;
+  function inspect(a) {
+    selected=a;$("atlas-energy-selection")?.remove();overlay();
+    detail.replaceChildren(tn("p",[a.id,a.name,a.kind,a.start+" → "+(a.end||"open"),"Known "+a.known,a.source,
+      a.aliases.join(", "),a.ambiguous?"Shared name · check ID":"",a.coordinates.length+" vertices",
+      "First lon/lat "+a.coordinates[0].join(", ")].filter(Boolean).join(" · ")));
+    if (!a.relationships.length) detail.append(tn("p","No active sourced link."));
+    else detail.append(terminalTable(["Company","CIK","Role","From","Until exclusive","Known","Source"],
+      a.relationships.map(r=>[r.company,r.cik,r.role,r.start,r.end||"Open",r.known,r.source])));
+  }
+  function draw() {
+    selected=null;overlay();results.replaceChildren();detail.replaceChildren();status.textContent="";
+    if (!packet) return;
+    try {
+      if (!cutoff.value || cutoff.value>report.as_of) throw Error("Check Atlas Through date.");
+      const {list,unmatched}=energyAssets(packet,cutoff.value);
+      const term=query.value.toLowerCase().trim();
+      const visible=list.filter(a=>[a.name,a.kind,a.id,...a.aliases,...a.relationships.flatMap(r=>[r.company,r.cik])]
+        .some(s=>s.toLowerCase().includes(term)));
+      status.textContent=visible.length+" / "+list.length+" assets · "+unmatched+" unmatched relationships · Through "+cutoff.value;
+      if (!visible.length) return;
+      results.append(terminalTable(["Inspect","Asset ID","Type","Links","Known","Source"],
+        visible.slice(offset,offset+15).map(a=>[tb(a.name,()=>inspect(a)),a.id,a.kind,a.relationships.length,a.known,a.source])));
+      if (offset) results.append(tb("Previous assets",()=>{offset-=15;draw();}));
+      if (offset+15<visible.length) results.append(tb("More assets",()=>{offset+=15;draw();}));
+    } catch(e){status.textContent=e.message;}
+  }
+  function refresh(){offset=0;draw();}
+  function clear(){token++;packet=null;file.value=query.value="";refresh();}
+  file.onchange=async()=>{
+    const seq=++token,item=file.files[0];packet=null;query.value="";refresh();
+    if (!item) return;
+    try {
+      if (item.size>5000000) throw Error("Use an extract up to 5 MB.");
+      const raw=await item.text();
+      if (seq!==token) return;
+      packet=JSON.parse(raw);
+      if (!packet) throw Error("Empty extract.");
+      refresh();
+    } catch(e){if (seq===token) status.textContent=e instanceof SyntaxError?"Invalid energy asset JSON.":e.message;}
+  };
+  cutoff.addEventListener("input",refresh);query.oninput=refresh;
+  $("atlas-clear").addEventListener("click",clear);
+  controls.append(file,query,tb("Clear facilities",clear));
+  const help=tn("details");
+  help.append(tn("summary","Energy record fields"),tn("p","Local assets and links arrays. Both require id, known, start, end (exclusive or null) and source. Assets require kind (Refinery, Offshore or Pipeline), name, aliases and WGS84 coordinates as [longitude, latitude] pairs. Links require asset (ID), company, cik and role (Owner or Operator). Version the same record ID when correcting or closing a record.","val-note"));
+  panel.append(tn("summary","Energy facilities and issuer relationships"),controls,
+    tn("p","Select a facility to mark it on World. Shapes follow supplied coordinates. Names never establish ownership. Check individual sources and effective dates.","val-note"),
+    status,results,detail,help);
+  $("atlas-detail").before(panel);
+}
+
+// Private aggregate tables only. No implicit joins between geographic series.
+function globalRelease(packet,through,countries) {
+  const text=s=>typeof s==="string" && s.trim()===s && s.length>0 && s.length<=140;
+  const day=s=>text(s) && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().slice(0,10)===s;
+  const utc=s=>text(s) && /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString()===s.slice(0,-1)+":00.000Z";
+  const numeric=v=>Number.isFinite(v) && Math.abs(v)<=1e15;
+  const cell=v=>v===null || numeric(v);
+  const year=v=>typeof v==="string" && /^\d{4}$/.test(v);
+  function check(ok,msg) {if(!ok) throw Error(msg);}
+  check(packet && day(through) && text(packet.source) && text(packet.basis) && text(packet.unit) &&
+    Array.isArray(packet.rows) && packet.rows.length>0 && packet.rows.length<=20000,
+    "Supply source, basis, unit and 1–20,000 rows.");
+  const {mode,unit,basis,source}=packet;
+  const label=[mode,source,basis,unit].join(" · ");
+  function latest(key) {
+    const map=new Map(), seen=new Set();
+    for (const r of packet.rows) {
+      check(day(r?.known),"Check release knowledge dates.");
+      if (r.known>through) continue;
+      check(day(r.published) && r.published<=r.known && text(r.citation),"Supply publication date and citation.");
+      for(const name of ["unit","basis","source","edition","market","location","minutes","kind","variable","level","reference"]) {
+        if(Object.hasOwn(r,name)) check(r[name]===packet[name],"Mixed "+name+" in one release.");
+      }
+      const id=JSON.stringify(key(r)), rev=id+"/"+r.known;
+      check(!seen.has(rev),"Duplicate observation and knowledge date.");
+      seen.add(rev);
+      const before=map.get(id);
+      if(!before || r.published>before.published || r.published===before.published && r.known>before.known) map.set(id,r);
+    }
+    return [...map.values()];
+  }
+  const cite=r=>r?[r.published,r.known,r.citation].join(" / "):null;
+  function table(headers,rows,note) {return {headers,rows,note:label+" · "+note};}
+  if(mode==="Commercial fleet" || mode==="Flight archive") {
+    check(packet.permitted===true && packet.commercialOnly===true && text(packet.edition),
+      "Use permitted historical commercial-only records with a register edition.");
+    const imo=s=>text(s) && /^[1-9]\d{6}$/.test(s) &&
+      [...s.slice(0,6)].reduce((sum,v,i)=>sum+Number(v)*(7-i),0)%10===Number(s[6]);
+    const roles=["Registered owner","Disclosed beneficial owner","Operator","Manager","Charterer","Cargo party"];
+    const aviation=mode==="Flight archive";
+    const data=latest(r=>{
+      check(text(r.id) && day(r.date) && r.date<r.published && r.public===true,
+        "Use dated public commercial reports published after the observation day.");
+      if(aviation) {
+        check(text(r.registration) && text(r.aircraftType) && text(r.carrier) && utc(r.observed) &&
+          r.observed.startsWith(r.date+"T") && ["Barometric","Geometric"].includes(r.altitudeBasis) &&
+          unit==="ft / kt / deg" && cell(r.altitudeFt) && cell(r.speedKt) && cell(r.trackDeg) &&
+          (r.speedKt===null || r.speedKt>=0) && (r.trackDeg===null || r.trackDeg>=0 && r.trackDeg<360),
+          "Check commercial registration, observation, altitude basis, knots and true track.");
+        return [r.registration,r.observed];
+      }
+      check(imo(r.imo) && text(r.flag) && /^[A-Z]{2}$/.test(r.flag) && text(r.registry) &&
+        ["tonnes","TEU","m³"].includes(unit) && cell(r.capacity) && (r.capacity===null || r.capacity>=0) &&
+        text(r.capacityBasis) && Array.isArray(r.parties) && r.parties.length<=24 &&
+        r.parties.every(x=>roles.includes(x?.role) && x.organization===true && text(x.name) && text(x.evidence) &&
+          day(x.start) && x.start<=r.date && (x.end===null || day(x.end) && x.end>=r.date)),
+        "Check IMO checksum, flag, capacity basis and effective public organization roles.");
+      check((r.cargoClass===null || text(r.cargoClass)) && (r.low===null && r.high===null ||
+        r.cargoClass!==null && numeric(r.low) && numeric(r.high) && r.low>=0 && r.high>=r.low &&
+        ["tonnes","TEU","m³"].includes(r.cargoUnit) && text(r.cargoMethod)),
+        "Check disclosed cargo class, units and supplied quantity bounds.");
+      check(r.notice===null || r.notice.imo===r.imo && text(r.notice.authority) && text(r.notice.listVersion) &&
+        text(r.notice.reference) && text(r.notice.status) && day(r.notice.date) && r.notice.date<=r.date,
+        "Require a dated notice on the exact IMO number.");
+      return [r.imo,r.date];
+    });
+    if(aviation) return table(["Observed UTC","Registration","Aircraft type","Carrier","Altitude ft","Basis","Speed kt","Track ° true","Published / known / source"],
+      data.map(r=>[r.observed,r.registration,r.aircraftType,r.carrier,r.altitudeFt,r.altitudeBasis,r.speedKt,r.trackDeg,cite(r)]),
+      packet.edition+" · Historical commercial aircraft only. Ground track and heading differ. No locations or live trajectories.");
+    const entries=[];
+    for(const r of data) {
+      const n=r.notice;
+      for(const role of r.parties.length?r.parties:[null]) {
+        check(entries.length<30000,"Narrow the fleet sample.");
+        entries.push([r.date,r.imo,r.flag,r.registry,role?.role??null,role?.name??null,
+          role?[role.start,role.end??"open",role.evidence].join(" · "):null,cite(r),r.capacity,r.capacityBasis,
+          r.cargoClass,r.low,r.high,r.low===null?null:r.cargoUnit+" · "+r.cargoMethod,
+          n?[n.authority,n.reference,n.date,n.listVersion,n.status].join(" · "):"No evidence supplied"]);
+      }
+    }
+    return table(["As of","IMO","Flag","Registry","Role","Organization","Interval / evidence","Published / known / source",
+      "Capacity","Basis","Cargo","Low","High","Cargo unit / method","Notice evidence"],entries,
+      packet.edition+" · One row per role. Capacity repeats. No cargo inference, legal determination or clearance.");
+  }
+  if(["Ports","Corridors","Fleet","Liner","Air routes","Air operations","Visitors","Transport fuel",
+      "Airline costs","Freight rates","Mode shift","Fishing effort","Seafood","Sourcing"].includes(mode)) {
+    check(packet.permitted===true && packet.aggregate===true && text(packet.edition),
+      "Use permitted public aggregates and specify the method edition.");
+    const amount=v=>numeric(v) && v>=0;
+    const optional=v=>v===null || amount(v);
+    const count=v=>Number.isSafeInteger(v) && v>=0 && v<=1e12;
+    const ratio=(a,b)=>a!==null && b>0?100*a/b:null;
+    const bounds=r=>amount(r.low) && amount(r.estimate) && amount(r.high) && r.low<=r.estimate && r.estimate<=r.high;
+    const evidence="Published / known / source";
+    function monthly(fields,validate) {
+      return latest(r=>{
+        const keys=fields.split(" ").map(name=>r[name]);
+        check(keys.every(text) && text(r.month) && day(r.month+"-01") && r.month<r.published.slice(0,7),
+          "Check group identifiers and completed YYYY-MM before publication.");
+        check(validate(r),"Check "+mode+" units, bounds and coverage.");
+        return [r.month,...keys];
+      }).sort((a,b)=>b.month.localeCompare(a.month));
+    }
+    const note=packet.edition+" · Completed months · ";
+    const currency=s=>text(s) && /^[A-Z]{3}$/.test(s);
+    if(mode==="Airline costs") {
+      const data=monthly("carrier scope",r=>currency(unit) && amount(r.asm) && amount(r.rpm) && r.rpm<=r.asm &&
+        amount(r.revenue) && amount(r.passenger) && r.passenger<=r.revenue && amount(r.cost) &&
+        optional(r.fuel) && optional(r.labor) && (r.fuel??0)+(r.labor??0)<=r.cost);
+      return table(["Month","Carrier","Scope",evidence,"ASM","RPM","Yield / RPM","RASM","CASM","Fuel","Labor","Other"],
+        data.map(r=>[r.month,r.carrier,r.scope,cite(r),r.asm,r.rpm,r.rpm?r.passenger/r.rpm:null,
+          r.asm?r.revenue/r.asm:null,r.asm?r.cost/r.asm:null,r.fuel,r.labor,
+          r.fuel===null || r.labor===null?null:r.cost-r.fuel-r.labor]),
+        note+"Currency units per mile of passenger or seat capacity. Match accounts and service scope.");
+    }
+    if(mode==="Freight rates") {
+      const data=monthly("route routeClass container pricing",r=>currency(unit) &&
+        ["Spot","Contract"].includes(r.pricing) && ["TEU","FEU"].includes(r.container) && optional(r.rate));
+      const index=new Map();
+      const key=(r,m)=>JSON.stringify([r.route,r.routeClass,r.container,r.pricing,m]);
+      for(const r of data) index.set(key(r,r.month),r);
+      return table(["Month","Route","Class","Container","Pricing",evidence,"Rate","Prior rate","Change %","Prior evidence"],
+        data.map(r=>{
+          const month=new Date(Date.parse(r.month+"-01")-86400000).toISOString().slice(0,7);
+          const prior=index.get(key(r,month));
+          return [r.month,r.route,r.routeClass,r.container,r.pricing,cite(r),r.rate,prior?.rate??null,
+            prior?.rate>0 && r.rate!==null?100*(r.rate/prior.rate-1):null,cite(prior)];
+        }),note+"Month-on-month per container with identical route, class and pricing basis. No conversion.");
+    }
+    if(mode==="Mode shift") {
+      const modes=["Sea","Rail","Road","Air"];
+      const data=monthly("route fromMode toMode",r=>currency(unit) && modes.includes(r.fromMode) &&
+        modes.includes(r.toMode) && r.fromMode!==r.toMode && amount(r.tonnes) && amount(r.fromPct) &&
+        amount(r.toPct) && r.fromPct+r.toPct<=100 && amount(r.requestPct) && r.requestPct<=100 &&
+        amount(r.freeTonnes) && amount(r.fromCost) && amount(r.toCost));
+      return table(["Month","Route","From","To",evidence,"Requested t","Shift t","Unfilled t","New from %","New to %","Cost change"],
+        data.map(r=>{
+          const requested=r.tonnes*(r.fromPct/100)*(r.requestPct/100);
+          const moved=Math.min(requested,r.freeTonnes), share=ratio(moved,r.tonnes);
+          return [r.month,r.route,r.fromMode,r.toMode,cite(r),requested,moved,requested-moved,
+            share===null?null:Math.max(0,r.fromPct-share),share===null?null:r.toPct+share,moved*(r.toCost-r.fromCost)];
+        }),note+"Independent hypothetical shifts capped at spare tonnes, cost per tonne held fixed. No execution.");
+    }
+    if(mode==="Fishing effort") {
+      const data=monthly("jurisdiction zone zoneVersion flag gear",r=>unit==="hours" && r.coarse===true &&
+        text(r.method) && bounds(r) && amount(r.areaKm2) && r.areaKm2>0 && typeof r.protected==="boolean" &&
+        (r.authorizations===null || count(r.authorizations)) && text(r.authority));
+      const grouped=new Map(), key=r=>JSON.stringify([r.month,r.jurisdiction,r.zone,r.zoneVersion,r.flag]);
+      for(const r of data) {
+        const g=grouped.get(key(r))??{total:0,area:r.areaKm2,protected:r.protected,method:r.method};
+        check(g.area===r.areaKm2 && g.protected===r.protected && g.method===r.method,"Verify matching zone and effort method.");
+        g.total+=r.estimate;
+        grouped.set(key(r),g);
+      }
+      return table(["Month","Jurisdiction","Zone / edition","Flag","Gear",evidence,"Hours low","Model h","High","Gear %","Protected h/km²","Authority","Authorizations","Method"],
+        data.map(r=>[r.month,r.jurisdiction,r.zone+" / "+r.zoneVersion,r.flag,r.gear,cite(r),r.low,r.estimate,r.high,
+          ratio(r.estimate,grouped.get(key(r)).total),r.protected?r.estimate/r.areaKm2:null,r.authority,r.authorizations,r.method]),
+        note+"Modeled effort by zone and flag. Authority counts are separate aggregate statistics. No catch or violation inference.");
+    }
+    if(mode==="Seafood") {
+      const data=latest(r=>{
+        check(year(r.year) && r.year<r.published.slice(0,4) && countries.has(r.country) && text(r.species) &&
+          ["Capture","Aquaculture","Landings"].includes(r.series) && ["Live","Processed","Landed"].includes(r.weight) &&
+          (r.series==="Landings")===(r.weight==="Landed") && unit==="tonnes" && typeof r.suppressed==="boolean" &&
+          (r.suppressed?r.tonnes===null && r.value===null:amount(r.tonnes) && optional(r.value)) &&
+          (r.series==="Landings"?currency(r.currency):r.value===null),"Check species, annual production basis, value and suppression.");
+        return [r.year,r.country,r.species,r.series,r.weight];
+      });
+      return table(["Year","Country","Species","Series","Weight",evidence,"Tonnes","Currency","Ex-vessel value","Per tonne","Disclosure"],
+        data.map(r=>[r.year,r.country,r.species,r.series,r.weight,cite(r),r.tonnes,r.series==="Landings"?r.currency:null,r.value,
+          r.tonnes>0 && r.value!==null?r.value/r.tonnes:null,r.suppressed?"Suppressed":"Published"]),
+        packet.edition+" · Separate annual live, processed and landed weight. Suppression excludes both value and quantity.");
+    }
+    if(mode==="Sourcing") {
+      const data=monthly("issuer region species",r=>unit==="tonnes" && text(r.disclosure) &&
+        day(r.disclosed) && r.disclosed<=r.published && amount(r.regionTonnes) && amount(r.issuerTonnes) &&
+        r.regionTonnes<=r.issuerTonnes && optional(r.production) && text(r.productionBasis));
+      const series=new Map();
+      for(const r of data) {
+        const id=JSON.stringify([r.issuer,r.species,r.month]);
+        const group=series.get(id)??{total:r.issuerTonnes,sum:0};
+        group.sum+=r.regionTonnes;
+        check(group.total===r.issuerTonnes && group.sum<=group.total,"Reconcile supplier regions to disclosed total.");
+        series.set(id,group);
+      }
+      return table(["Month","Issuer","Region","Species",evidence,"Disclosed","Filing","Sourced t","Issuer share %","Regional production t","Basis"],
+        data.map(r=>[r.month,r.issuer,r.region,r.species,cite(r),r.disclosed,r.disclosure,r.regionTonnes,
+          ratio(r.regionTonnes,r.issuerTonnes),r.production,r.productionBasis]),
+        note+"Company share by disclosed region and species. Aggregate production is context only. No supplier or vessel attribution.");
+    }
+    if(mode==="Ports") {
+      const data=monthly("port terminal cargo",r=>["tonnes","TEU"].includes(unit) &&
+        ["Oil","LNG","Container","Bulk","Other"].includes(r.cargo) && (unit!=="TEU" || r.cargo==="Container") &&
+        text(r.infrastructure) && (r.owner===null || text(r.owner)) &&
+        count(r.arrivals) && count(r.departures) && count(r.sample) && r.sample<=r.arrivals &&
+        (r.sample?amount(r.waitHours) && count(r.queued) && r.queued<=r.sample:r.waitHours===null && r.queued===null) &&
+        optional(r.throughput) && optional(r.capacity) && optional(r.portTotal) &&
+        (r.portTotal===null || r.throughput===null || r.portTotal>=r.throughput));
+      const denominators=new Map();
+      for(const r of data) {
+        const key=JSON.stringify([r.port,r.cargo,r.month]);
+        const group=denominators.get(key)??{total:r.portTotal,sum:0};
+        group.sum+=r.throughput??0;
+        check(group.total===r.portTotal && (group.total===null || group.sum<=group.total),
+          "Reconcile terminal coverage to one port total per cargo and month.");
+        denominators.set(key,group);
+      }
+      return table(["Month","Port","Terminal","Cargo",evidence,"In","Out","Sample","Queued %","Mean wait h",
+        "Throughput","Port share %","Monthly capacity","Use %","Reported owner","Infrastructure"],
+        data.map(r=>[r.month,r.port,r.terminal,r.cargo,cite(r),r.arrivals,r.departures,r.sample,ratio(r.queued,r.sample),
+          r.sample?r.waitHours/r.sample:null,r.throughput,ratio(r.throughput,r.portTotal),r.capacity,
+          ratio(r.throughput,r.capacity),r.owner,r.infrastructure]),
+        note+"Queues and wait times use sampled arrivals only. Port share uses matching cargo. Capacity is monthly nameplate.");
+    }
+    if(mode==="Corridors" || mode==="Fleet") {
+      if(mode==="Corridors") {
+        const data=monthly("origin destination commodity",r=>unit==="tonnes" && r.origin!==r.destination &&
+          bounds(r) && text(r.method) && optional(r.observed));
+        return table(["Month","From","To","Commodity",evidence,"Reported","Low","Estimate","High","Method"],
+          data.map(r=>[r.month,r.origin,r.destination,r.commodity,cite(r),r.observed,r.low,r.estimate,r.high,r.method]),
+          note+"Directional intervals from supplied models. Keep estimates separate from reported flows.");
+      }
+      const data=monthly("region fleet commodity",r=>unit==="vessel-days" && count(r.available) && count(r.operating) &&
+        r.operating<=r.available && count(r.eligibleDays) && r.eligibleDays>0 && text(r.method) &&
+        bounds(r) && r.high<=r.available && count(r.covered) && r.covered<=r.available);
+      return table(["Month","Region","Fleet","Commodity",evidence,"Available","Operating","Use %","Covered %","Min days",
+        "Storage low","Estimate","High","Method"],
+        data.map(r=>[r.month,r.region,r.fleet,r.commodity,cite(r),r.available,r.operating,ratio(r.operating,r.available),
+          ratio(r.covered,r.available),r.eligibleDays,r.low,r.estimate,r.high,r.method]),
+        note+"Storage ranges in vessel-days are supplied estimates. Idle time alone cannot establish storage or cargo quantity.");
+    }
+    if(mode==="Liner") {
+      const data=monthly("scope origin partner",r=>unit==="index points" && optional(r.value) &&
+        (r.scope==="Bilateral"?r.partner!=="World" && r.origin!==r.partner:
+          ["Country","Port"].includes(r.scope) && r.partner==="World"));
+      const index=new Map();
+      const key=(r,m)=>JSON.stringify([r.scope,r.origin,r.partner,m]);
+      for(const r of data) index.set(key(r,r.month),r);
+      return table(["Month","Scope","From","Partner",evidence,"Index","Prior year","Change (pt)","Prior evidence"],
+        data.map(r=>{
+          const prior=index.get(key(r,(Number(r.month.slice(0,4))-1)+r.month.slice(4)));
+          const earlier=prior?.value??null;
+          return [r.month,r.scope,r.origin,r.partner,cite(r),r.value,earlier,
+            earlier!==null && r.value!==null?r.value-earlier:null,cite(prior)];
+        }),note+"Same month last year within the selected edition. Index points do not measure tonnage.");
+    }
+    if(mode==="Air routes") {
+      const data=monthly("origin destination carrier",r=>unit==="miles" && r.origin!==r.destination && count(r.flights) &&
+        count(r.cargoFlights) && r.cargoFlights<=r.flights && count(r.seats) &&
+        amount(r.asm) && amount(r.rpm) && r.rpm<=r.asm && (r.flights>0 || r.seats===0 && r.asm===0));
+      const groups=new Map(), unique=r=>JSON.stringify([r.month,r.origin]);
+      for(const r of data) {
+        const group=groups.get(unique(r))??{total:0,dest:new Map(),hhi:0};
+        group.total+=r.flights;
+        check(Number.isSafeInteger(group.total),"Service count exceeds supported precision.");
+        if(r.flights) group.dest.set(r.destination,(group.dest.get(r.destination)??0)+r.flights);
+        groups.set(unique(r),group);
+      }
+      for(const g of groups.values()) for(const flights of g.dest.values()) g.hhi+=10000*(flights/g.total)**2;
+      return table(["Month","From","To","Carrier",evidence,"Flights","Cargo flights","Seats","ASM","RPM","Load %","Destinations","Origin HHI"],
+        data.map(r=>{
+          const g=groups.get(unique(r));
+          return [r.month,r.origin,r.destination,r.carrier,cite(r),r.flights,r.cargoFlights,r.seats,r.asm,r.rpm,
+            ratio(r.rpm,r.asm),g.dest.size,g.total?g.hhi:null];
+        }),note+"RPM / available seat miles. HHI sums squared destination flight shares × 10,000 across supplied carriers for each origin and month.");
+    }
+    if(mode==="Air operations") {
+      const data=monthly("airport carrier",r=>unit==="flights" &&
+        ["scheduled","cancelled","diverted","late","weather","carrierDelay","other"].every(k=>count(r[k])) &&
+        r.cancelled+r.diverted+r.late<=r.scheduled && r.weather+r.carrierDelay+r.other===r.late);
+      return table(["Month","Airport","Carrier",evidence,"Scheduled","Cancelled %","Diverted %","On time %","Late","Weather","Carrier cause","Other"],
+        data.map(r=>{
+          const eligible=r.scheduled-r.cancelled-r.diverted;
+          return [r.month,r.airport,r.carrier,cite(r),r.scheduled,ratio(r.cancelled,r.scheduled),ratio(r.diverted,r.scheduled),
+            ratio(eligible-r.late,eligible),r.late,r.weather,r.carrierDelay,r.other];
+        }),note+"On time excludes cancellations and diversions. Late counts use one primary cause per flight and the supplied threshold.");
+    }
+    if(mode==="Visitors") {
+      const data=monthly("region origin",r=>unit==="visits" && count(r.visits) &&
+        count(r.overnight) && r.overnight<=r.visits && count(r.nights) && r.nights>=r.overnight &&
+        (r.overnight>0 || !r.nights));
+      return table(["Month","Region","Origin",evidence,"Visits","Overnight %","Nights","Mean stay (nights)"],
+        data.map(r=>[r.month,r.region,r.origin,cite(r),r.visits,ratio(r.overnight,r.visits),r.nights,
+          r.overnight?r.nights/r.overnight:null]),note+"Published visitor series only. Passenger traffic does not establish tourism.");
+    }
+    const data=monthly("transport region fuel boundary",r=>["tonne-km","passenger-km"].includes(unit) &&
+      ["Aviation","Shipping"].includes(r.transport) && amount(r.activity) && bounds(r) &&
+      text(r.factorSource) && day(r.factorPublished) && r.factorPublished<=r.published && amount(r.kgCO2ePerKg) &&
+      text(r.assumption) && text(r.interval));
+    return table(["Month","Mode","Region","Fuel",evidence,"Boundary","Activity","Low kg","Fuel kg","High kg",
+      "kg CO₂e/kg","g CO₂e/unit low","Estimate","High","Interval","Factor date and source","Assumption"],
+      data.map(r=>[r.month,r.transport,r.region,r.fuel,cite(r),r.boundary,r.activity,r.low,r.estimate,r.high,
+        r.kgCO2ePerKg,...[r.low,r.estimate,r.high].map(v=>r.activity?v*r.kgCO2ePerKg*1000/r.activity:null),
+        r.interval,r.factorPublished+" · "+r.factorSource,r.assumption]),
+      note+"Fuel in kg from the supplied demand model. Intensity range holds the emission factor fixed. No conversion between freight and passenger activity.");
+  }
+  if(mode==="Services") {
+    check(text(packet.edition) && Array.isArray(packet.classes) && packet.classes.length &&
+      packet.classes.length<=500 && packet.classes.every(text),"Supply the EBOPS edition and allowed classes.");
+    const data=latest(r=>{
+      check(countries.has(r.reporter) && (countries.has(r.partner) || r.partner==="World") &&
+        r.reporter!==r.partner && year(r.year) && r.year<r.published.slice(0,4) &&
+        ["Imports","Exports"].includes(r.flow) && packet.classes.includes(r.code) && cell(r.value),
+        "Check country pair, EBOPS class, flow, completed year and value.");
+      return [r.reporter,r.partner,r.flow,r.code,r.year];
+    });
+    const index=new Map(), key=(r,y)=>JSON.stringify([r.reporter,r.partner,r.flow,r.code,y]);
+    for(const r of data) index.set(key(r,+r.year),r);
+    return table(["Reporter","Partner","Flow","EBOPS","Year","Value","Previous","YoY change","Published / known / source","Previous source"],
+      data.map(r=>{
+        const prev=index.get(key(r,+r.year-1));
+        return [r.reporter,r.partner,r.flow,r.code,r.year,r.value,prev?.value,
+          prev?.value!=null && r.value!==null?r.value-prev.value:null,cite(r),cite(prev)];
+      }),packet.edition+" · levels only · missing values and nested classes are never added");
+  }
+  if(mode==="Facilitation") {
+    const data=latest(r=>{
+      check(countries.has(r.reporter) && text(r.article) && text(r.measure) && day(r.updated) &&
+        r.updated<=r.published && [r.implementation,r.singleWindow,r.enquiry].every(v=>v===null || text(v)),
+        "Check member, measure, update date and reported fields.");
+      return [r.reporter,r.article,r.measure,r.updated];
+    });
+    const last=new Map();
+    data.sort((a,b)=>a.updated.localeCompare(b.updated));
+    return table(["Member","Article","Measure","Updated","Reported implementation","Single window","Enquiry point","Days since prior","Published / known / source"],
+      data.map(r=>{
+        const id=JSON.stringify([r.reporter,r.article,r.measure]), prev=last.get(id);
+        last.set(id,r);
+        return [r.reporter,r.article,r.measure,r.updated,r.implementation,r.singleWindow,r.enquiry,
+          prev?(Date.parse(r.updated)-Date.parse(prev.updated))/86400000:null,cite(r)];
+      }),"Member reports only · no measured clearance times");
+  }
+  if(mode==="Export complexity") {
+    const {reporters,products,period,edition}=packet;
+    const list=x=>Array.isArray(x) && x.length>=2 && new Set(x).size===x.length;
+    check(list(reporters) && reporters.every(v=>countries.has(v)) && list(products) && products.every(text) &&
+      reporters.length*products.length<=20000 && year(period) && text(edition),
+      "Declare the year, edition and distinct reporter and product sets.");
+    const matrix=latest(r=>{
+      check(reporters.includes(r.reporter) && products.includes(r.product) && r.year===period &&
+        r.year<r.published.slice(0,4) && r.edition===edition && cell(r.exports) && (r.exports===null || r.exports>=0),
+        "Use one annual export classification, cohort, year and unit.");
+      return [r.reporter,r.product];
+    });
+    const needed=reporters.length*products.length;
+    const observed=matrix.filter(r=>r.exports!==null).length;
+    const complete=observed===needed;
+    const sum=new Map(), productSum=new Map(), diversity=new Map(), ubiquity=new Map(), complexity=new Map();
+    let total=0;
+    const add=(map,key,value)=>map.set(key,(map.get(key)||0)+value);
+    if(complete) for(const r of matrix) {
+      add(sum,r.reporter,r.exports); add(productSum,r.product,r.exports); total+=r.exports;
+    }
+    const cells=matrix.map(r=>{
+      const country=sum.get(r.reporter), product=productSum.get(r.product);
+      const rca=country>0 && product>0?(r.exports/country)/(product/total):null;
+      if(rca>=1) {add(diversity,r.reporter,1);add(ubiquity,r.product,1);}
+      return {r,rca};
+    });
+    // First method-of-reflections step. No spectral or global ECI ranking.
+    for (const {r,rca} of cells) if(rca>=1) add(complexity,r.reporter,ubiquity.get(r.product));
+    return table(["Reporter","Product","Exports","Cohort RCA","Diversity","Ubiquity","Mean ubiquity","Published / known / source"],
+      cells.map(({r,rca})=>{
+        const d=diversity.get(r.reporter);
+        return [r.reporter,r.product,r.exports,rca,sum.get(r.reporter)>0?d||0:null,
+          productSum.get(r.product)>0?ubiquity.get(r.product)||0:null,d?complexity.get(r.reporter)/d:null,cite(r)];
+      }),[period,edition,observed+"/"+needed+" cells",complete?"RCA ≥ 1 · supplied cohort only":"Incomplete matrix · indicators withheld"].join(" · "));
+  }
+  if(mode==="Climate") {
+    check(["Station","Grid"].includes(packet.kind) && text(packet.location) && text(packet.variable) &&
+      text(packet.level) && text(packet.reference) && text(packet.history) &&
+      day(packet.start) && day(packet.end) && packet.start<=packet.end,"Check the series location, history and normals reference.");
+    const data=latest(r=>{
+      check(day(r.date) && r.date>=packet.start && r.date<=packet.end && r.date<=r.published &&
+        cell(r.value) && cell(r.normal) && ["Accepted","Flagged","Missing"].includes(r.quality) &&
+        (r.quality!=="Missing" || r.value===null) && text(r.revision),"Check observation day, quality, revision and normal.");
+      return [r.date];
+    }).sort((a,b)=>a.date.localeCompare(b.date));
+    const end=packet.end<through?packet.end:through;
+    const days=Math.max(0,(Date.parse(end)-Date.parse(packet.start))/86400000+1);
+    const good=data.filter(r=>r.quality==="Accepted" && r.value!==null);
+    const peak=good.length?Math.max(...good.map(r=>r.value)):null;
+    return table(["Day","Quality","Accepted","Normal","Difference","Maximum day","Revision","Published / known / source"],
+      data.map(r=>{
+        const v=r.quality==="Accepted"?r.value:null;
+        return [r.date,r.quality,v,r.normal,v!==null && r.normal!==null?v-r.normal:null,
+          v!==null && v===peak?"Sample maximum":null,r.revision,cite(r)];
+      }),[packet.kind,packet.location,packet.variable,packet.level,packet.history,"Normal "+packet.reference,
+        good.length+"/"+days+" accepted days","Provided historical sample only"].join(" · "));
+  }
+  check(["Electricity","Storage","Exchange","Reserves"].includes(mode),"Choose a supported release mode.");
+  const {market,location,minutes,start,end}=packet;
+  const units=mode==="Reserves"?/^[A-Z]{3}\/MW-h$/.test(unit):
+    mode==="Electricity"?/^[A-Z]{3}\/MWh$/.test(unit):unit==="MW";
+  check(text(market) && text(location) && units &&
+    [5,10,15,30,60].includes(minutes) && utc(start) && utc(end) && end>start,"Check market, zone, product units, UTC bounds and resolution.");
+  const step=minutes*60000, expected=(Date.parse(end)-Date.parse(start))/step;
+  check(Number.isInteger(expected) && expected<=10000 && Date.parse(start)%step===0 &&
+    Date.parse(end)<=Date.parse(through)+86400000,
+    "Use up to 10,000 completed UTC intervals through the cutoff.");
+  if(mode!=="Electricity") {
+    const nonnegative=x=>x===null || numeric(x) && x>=0;
+    if(mode==="Exchange") check(text(packet.to) && location!==packet.to,"Use distinct origin and destination zones.");
+    if(mode==="Reserves") check(text(packet.product),"Supply one named reserve product.");
+    const data=latest(r=>{
+      check(utc(r.at) && r.at>=start && r.at<end && (Date.parse(r.at)-Date.parse(start))%step===0 &&
+        text(r.version) && Date.parse(r.at)+step<=Date.parse(r.published)+86400000,
+        "Check completed UTC interval, publication and version.");
+      if(mode==="Storage") check([r.chargeMW,r.dischargeMW,r.availableMW,r.energyMWh].every(nonnegative),
+        "Supply nonnegative charging, discharging, available power and stored energy or null.");
+      if(mode==="Exchange") check(r.from===location && r.to===packet.to && cell(r.scheduledMW) && cell(r.physicalMW),
+        "Use one directed pair and signed scheduled and physical MW.");
+      if(mode==="Reserves") check(r.product===packet.product && cell(r.price) && nonnegative(r.awardedMW) &&
+        nonnegative(r.requiredMW),"Check reserve product, hourly capacity price, award and requirement.");
+      return [r.at];
+    }).sort((a,b)=>a.at.localeCompare(b.at));
+    const headers=["Start UTC","Version"],coverage=market+" · "+location+" · "+minutes+" min · "+data.length+"/"+expected+" intervals";
+    const complete=fields=>data.length===expected && data.every(r=>fields.every(f=>numeric(r[f])));
+    const diff=(a,b)=>numeric(a) && numeric(b)?a-b:null;
+    const total=fn=>data.reduce((acc,r)=>acc+fn(r)*minutes/60,0).toLocaleString("en-US",{maximumFractionDigits:6});
+    if(mode==="Storage") {
+      const net=r=>diff(r.dischargeMW,r.chargeMW);
+      return table([...headers,"Charge MW","Discharge MW","Net MW","Net MWh","Available MW","Stored MWh","Published / known / source"],
+        data.map(r=>[r.at,r.version,r.chargeMW,r.dischargeMW,net(r),net(r)===null?null:net(r)*minutes/60,r.availableMW,r.energyMWh,cite(r)]),
+        coverage+" · Net export MWh "+(complete(["dischargeMW","chargeMW"])?total(net):"withheld")+" · Stored energy is a snapshot");
+    }
+    if(mode==="Exchange") {
+      const deviation=r=>diff(r.physicalMW,r.scheduledMW);
+      return table([...headers,"Schedule MW","Physical MW","Deviation MW","Physical MWh","Published / known / source"],
+        data.map(r=>[r.at,r.version,r.scheduledMW,r.physicalMW,deviation(r),r.physicalMW===null?null:r.physicalMW*minutes/60,cite(r)]),
+        coverage+" · Positive "+location+" → "+packet.to+" · Physical less scheduled MWh "+
+        (complete(["physicalMW","scheduledMW"])?total(deviation):"withheld"));
+    }
+    return table([...headers,"Required MW","Awarded MW","Award − need MW","Capacity price","Published / known / source"],
+      data.map(r=>[r.at,r.version,r.requiredMW,r.awardedMW,diff(r.awardedMW,r.requiredMW),r.price,cite(r)]),
+      coverage+" · "+packet.product+" · "+data.filter(r=>numeric(r.price)).length+" priced · Capacity per MW per hour");
+  }
+  const data=latest(r=>{
+    check(utc(r.at) && r.at>=start && r.at<end && (Date.parse(r.at)-Date.parse(start))%step===0 &&
+      ["Day ahead","Real time","Intraday"].includes(r.product) && text(r.version) &&
+      [r.price,r.energy,r.congestion,r.loss].every(cell),"Check interval, product, settlement version, price and components.");
+    return [r.product,r.at];
+  });
+  const dayAhead=new Map(data.filter(r=>r.product==="Day ahead").map(r=>[r.at,r]));
+  const stats=[];
+  for(const product of ["Day ahead","Real time","Intraday"]) {
+    const values=data.filter(r=>r.product===product && r.price!==null).map(r=>r.price);
+    if(!values.length) continue;
+    const n=values.length, mean=values.reduce((s,v)=>s+v,0)/n;
+    const sd=n>1 && n===expected?Math.sqrt(values.reduce((s,v)=>s+(v-mean)**2,0)/(n-1)).toFixed(3):"—";
+    stats.push(product+" "+n+"/"+expected+" · negative "+values.filter(v=>v<0).length+"/"+n+" · sample SD "+sd);
+  }
+  return table(["Start UTC","Product","Version","Price","Energy","Congestion","Loss","Residual","RT − DA","Published / known / source"],
+    data.sort((a,b)=>a.at.localeCompare(b.at)).map(r=>{
+      const da=dayAhead.get(r.at);
+      const residual=[r.price,r.energy,r.congestion,r.loss].every(numeric)?r.price-r.energy-r.congestion-r.loss:null;
+      return [r.at,r.product,r.version,r.price,r.energy,r.congestion,r.loss,residual,
+        r.product==="Real time" && r.price!==null && da?.price!=null?r.price-da.price:null,cite(r)];
+    }),[market,location,minutes+" min",start+" to "+end,...stats].join(" · "));
+}
+
+function initGlobalReleases(countries) {
+  const cutoff=$("atlas-through");
+  if(!cutoff || !$("atlas-detail")) return;
+  const panel=tn("details"), bar=tn("div",undefined,"monitor-controls"), help=tn("details");
+  const file=tn("input"), query=tn("input"), status=tn("p","","val-note"), output=tn("div");
+  panel.id="global-releases";
+  file.type="file"; file.accept=".json"; file.setAttribute("aria-label","Regional release JSON");
+  query.type="search"; query.setAttribute("aria-label","Find release rows"); query.placeholder="Search loaded rows";
+  status.setAttribute("role","status");
+  let packet=null, study=null, token=0, offset=0;
+  function draw() {
+    output.replaceChildren();
+    if(!study) return;
+    const q=query.value.trim().toLowerCase();
+    const rows=study.rows.filter(r=>r.some(v=>String(v??"").toLowerCase().includes(q)));
+    status.textContent=study.note+" · "+rows.length+" / "+study.rows.length+" rows through "+cutoff.value;
+    if(!rows.length) return;
+    const format=v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:6}):v;
+    output.append(terminalTable(study.headers,rows.slice(offset,offset+15).map(r=>r.map(format))));
+    if(offset) output.append(tb("Previous observations",()=>{offset-=15;draw();}));
+    if(offset+15<rows.length) output.append(tb("More observations",()=>{offset+=15;draw();}));
+  }
+  function update() {
+    study=null;offset=0;status.textContent="";output.replaceChildren();
+    if(!packet) return;
+    try {
+      if(!cutoff.value || !cutoff.validity.valid || cutoff.value>report.as_of) throw Error("Choose a valid Atlas date through "+report.as_of+".");
+      study=globalRelease(packet,cutoff.value,countries);
+      draw();
+    } catch(e) { status.textContent=e.message; }
+  }
+  function clear(){token++;packet=null;file.value=query.value="";update();}
+  file.onchange=async()=>{
+    const item=file.files[0];clear();const id=token;
+    if(!item) return;
+    try {
+      if(item.size>5000000) throw Error();
+      const data=JSON.parse(await item.text());
+      if(id!==token) return;
+      if(!data || typeof data!=="object") throw Error();
+      packet=data;update();
+    } catch { if(id===token) status.textContent="Use a release JSON object up to 5 MB."; }
+  };
+  cutoff.addEventListener("input",update);
+  query.oninput=()=>{offset=0;draw();};
+  $("atlas-clear").addEventListener("click",clear);
+  window.addEventListener("pagehide",clear);
+  bar.append(file,query,tb("Clear release",clear));
+  help.append(tn("summary","File fields and methods"));
+  for(const line of [
+    "Supply mode, source, basis, unit and rows. Each row needs published, known and citation. Dates YYYY-MM-DD. Use null for unavailable numbers.",
+    "Commercial fleet or Flight archive · permitted and commercialOnly true, edition. Rows require id, date, public true, published after date. Fleet · imo, flag, registry, capacity, capacityBasis, parties, cargoClass, low, high, cargoUnit, cargoMethod, notice. Flight · registration, aircraftType, carrier, observed UTC, altitudeFt, altitudeBasis, speedKt, trackDeg.",
+    "Monthly transport · permitted and aggregate true, edition, month YYYY-MM. Ports · port, terminal, infrastructure, owner, cargo, arrivals, departures, sample, queued, waitHours total, throughput, portTotal, capacity.",
+    "Corridors · origin, destination, commodity, observed, method, low, estimate, high. Fleet · region, fleet, commodity, available, operating, covered, eligibleDays, method, low, estimate, high. Liner · scope, origin, partner, value.",
+    "Air routes · origin, destination, carrier, flights, cargoFlights, seats, asm, rpm. Air operations · airport, carrier, scheduled, cancelled, diverted, late, weather, carrierDelay, other. Visitors · region, origin, visits, overnight, nights.",
+    "Transport fuel · transport, region, fuel, boundary, activity, low, estimate, high, kgCO2ePerKg, factorSource, factorPublished, assumption, interval.",
+    "Airline costs · carrier, scope, asm, rpm, passenger, revenue, cost, fuel, labor. Freight rates · route, routeClass, container, pricing, rate. Mode shift · route, fromMode, toMode, tonnes, fromPct, toPct, requestPct, freeTonnes, fromCost, toCost.",
+    "Fishing effort · jurisdiction, zone, zoneVersion, flag, gear, coarse, protected, areaKm2, method, low, estimate, high, authority, authorizations. Seafood · year, country, species, series, weight, suppressed, tonnes, currency, value. Sourcing · issuer, region, species, disclosed, disclosure, regionTonnes, issuerTonnes, production, productionBasis.",
+    "Services · edition, classes. Annual reporter, partner, year, code, flow (Imports or Exports) and value. Facilitation · reporter, article, measure, updated, implementation, singleWindow and enquiry.",
+    "Export complexity · period (year), edition, reporters, products. Rows need year, edition, reporter, product and exports. Diversity counts products with revealed comparative advantage ≥ 1. Ubiquity counts qualifying reporters. Mean ubiquity averages those product counts within each reporter.",
+    "Climate · daily start and end, kind (Station or Grid), location, variable, level, history and reference. Supply date, value, normal, quality (Accepted, Flagged or Missing) and revision.",
+    "Storage, Exchange and Reserves · market, location, minutes, start and exclusive end in UTC. Each row needs at (YYYY-MM-DDTHH:mmZ) and version. Storage (MW) · chargeMW, dischargeMW, availableMW and energyMWh. Exchange (MW) · add to in header, from (location), to, scheduledMW and physicalMW per row. Reserves (e.g. USD/MW-h) · product in header and row, price, requiredMW and awardedMW.",
+    "Electricity · one market, location, currency/MWh, resolution in minutes, start and exclusive end. Use YYYY-MM-DDTHH:mmZ. Supply at, product (Day ahead, Real time or Intraday), version, price, energy, congestion and loss. SD requires a complete window."
+  ]) help.append(tn("p",line,"val-note"));
+  panel.append(tn("summary","Regional releases · trade, climate, electricity and transport"),
+    tn("p","Private permitted files only. Atlas Through controls release eligibility. Filtering narrows the table and keeps the full calculation sample.","val-note"),
+    bar,help,status,output);
+  $("atlas-detail").before(panel);
+}

@@ -38,10 +38,18 @@ BATCHES = {1: ("USITC", "OpenAlex"), 2: ("CDSE", "CDS", "USGS", "Ember"),
 META = {"UKstream", "FIRMS", "WTO", "NOAA", "EDINET", "Earthdata", "OpenAI", "Twelve", "USITC", "GridStatus",
         "CourtListener", "CDS", "cmc", "cg", "tiingo"}
 TODAY = datetime.now(timezone.utc).date()
+# Total nonfarm, United States, seasonally adjusted. The final L or R
+# distinguishes reported levels (thousands) from published rates (%).
+JOLTS = {
+    "JTS000000000000000TSL": "separations", "JTS000000000000000OSL": "otherSeparations",
+    "JTS000000000000000JOR": "openingsRate", "JTS000000000000000HIR": "hiresRate",
+    "JTS000000000000000TSR": "separationsRate", "JTS000000000000000QUR": "quitsRate",
+    "JTS000000000000000LDR": "layoffsRate", "JTS000000000000000OSR": "otherSeparationsRate",
+}
 LABOR = {"CUUR0000SA0":"CPI", "CES0000000001":"payroll", "LNS14000000":"unemployment",
          "JTS000000000000000JOL":"openings", "JTS000000000000000HIL":"hires",
          "JTS000000000000000QUL":"quits", "JTS000000000000000LDL":"layoffs",
-         "CES0500000003":"earnings", "APU000072610":"cityPower", "WPU00000000":"PPI"}
+         **JOLTS, "CES0500000003":"earnings", "APU000072610":"cityPower", "WPU00000000":"PPI"}
 HOUSEHOLDS = {"B01003_001E":"population", "B19013_001E":"income", "B25077_001E":"home",
               "B25064_001E":"rent", "B25001_001E":"units"}
 # Public-domain EIA spot assessments and Federal Reserve H.15 / H.6 releases.
@@ -126,14 +134,23 @@ def public(name, key):
                     or re.search(r"key|registration|quota|limit|access",message,re.I)):
                 raise ValueError()
         values = {}
+        seen = set()
         for item in d["Results"]["series"]:
             key_id = LABOR.get(item.get("seriesID"))
-            if key_id is None or key_id in values:
+            if key_id is None or key_id in seen:
                 raise ValueError()
+            seen.add(key_id)
             try:
-                values[key_id] = sample((r["year"]+"-"+r["period"][1:],r["value"])
+                points = sample((r["year"]+"-"+r["period"][1:],r["value"])
                     for r in item["data"] if re.fullmatch(r"M(0[1-9]|1[012])",r["period"])
                     and r["value"] not in ("-", "", None))
+                if item["seriesID"].startswith("JTS") and any(
+                    month >= TODAY.isoformat()[:7] or value < 0 or
+                    (key_id == "openingsRate" and value > 100)
+                    for month, value in points
+                ):
+                    continue
+                values[key_id] = points
             except (ValueError,TypeError,LookupError):
                 continue
         missing = sorted(set(LABOR.values()) - values.keys())
@@ -346,8 +363,17 @@ def refresh(recovery=False):
     return {"checked":stamp, "sources":sources, "series":series}
 
 
-if __name__ == "__main__":
-    output = json.dumps(refresh(os.getenv("RECOVERY") == "true"), separators=(",",":"), allow_nan=False)
-    if len(output) > 4800:
-        raise SystemExit("Report size exceeded")
+def encode_report(data):
+    # Preserve all existing public series and the most recent additional
+    # observations. Never drop a field silently to fit the Worker binding.
+    for depth in range(6, 0, -1):
+        series = {k: v[-depth:] if k in JOLTS.values() else v for k, v in data["series"].items()}
+        output = json.dumps({**data, "series": series}, separators=(",", ":"), allow_nan=False)
+        if len(output) <= 4800:
+            return output
+    raise ValueError("Report size exceeded")
+
+
+if __name__=="__main__":
+    output = encode_report(refresh(os.getenv("RECOVERY") == "true"))
     Path("source-check.json").write_text(output)

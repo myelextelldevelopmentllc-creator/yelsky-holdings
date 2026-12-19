@@ -62,11 +62,53 @@ const GraphitePlots = (() => {
     const both = a.filter(p => other.has(p.date));
     return both.map(p => ({date:p.date, value:100*(p.close/both[0].close - other.get(p.date)/other.get(both[0].date))}));
   }
-  return {parse, resample, relative};
+  // The visible end day is the decision boundary. Warm-up can precede the viewport.
+  function dailyStudies(points, reference, through) {
+    const bars = points.filter(p => p.date <= through);
+    if (!bars.length) return null;
+    const end = bars.at(-1).date, start = new Date(Date.parse(end)-364*86400000).toISOString().slice(0,10);
+    const window = bars.filter(p => p.date > start);
+    const high = window.reduce((a,b)=>a.high>b.high?a:b);
+    const low = window.reduce((a,b)=>a.low<b.low?a:b);
+    const months = new Map(), pairs = [];
+    let atr = 0;
+    const market = new Map();
+    for (let i=1;i<reference.length && reference[i].date<=end;i++) {
+      const a=reference[i-1], b=reference[i];
+      market.set(a.date+"/"+b.date,b.close/a.close-1);
+    }
+    for (const [i,p] of bars.entries()) {
+      const prev = bars[i-1], close = prev?.close ?? p.close;
+      const tr = Math.max(p.high,close)-Math.min(p.low,close);
+      atr = i<14 ? atr+tr : (13*atr+tr)/14;
+      if (i===13) atr /= 14;
+      const r = prev && market.get(prev.date+"/"+p.date);
+      if (Number.isFinite(r)) pairs.push([r,p.close/close-1]);
+      const m = +p.date.slice(0,4)*12 + Number(p.date.slice(5,7))-1;
+      months.set(m,p);
+    }
+    const season = Array.from({length:12},()=>[]);
+    // Require adjacent month ends and a subsequent month. Exclude the terminal month.
+    for (const [m,p] of months) {
+      const before = months.get(m-1);
+      if (before && months.has(m+1)) season[m%12].push(100*(p.close/before.close-1));
+    }
+    const n = pairs.length;
+    const mx = pairs.reduce((s,p)=>s+p[0],0)/n, my = pairs.reduce((s,p)=>s+p[1],0)/n;
+    const variance = pairs.reduce((s,[x])=>s+(x-mx)**2,0);
+    const cov = pairs.reduce((s,[x,y])=>s+(x-mx)*(y-my),0);
+    const beta = n>=30 && variance>1e-15 ? cov/variance : null;
+    return {end, start, high, low, observations:window.length, short:bars[0].date>start,
+      atr:bars.length>=14?atr:null, beta, n, season};
+  }
+  return {parse, resample, relative, dailyStudies};
 })();
 
 let refreshGraphitePlots = () => {};
 function initGraphitePlots() {
+  mountConstituents();
+  mountIntradaySample();
+  mountSourceSpread();
   $("gp").hidden = false;
   const mode = $("gp-mode"), interval = $("gp-interval"), range = $("gp-window");
   const host = $("gp-plot"), output = $("gp-output"), status = $("gp-source");
@@ -124,6 +166,39 @@ function initGraphitePlots() {
       } finally { if (id === version) input.value = ""; }
     };
   }
+  let showSeason = false;
+  function displayStudies(source,through) {
+    const ref = inputs.get("benchmark");
+    const d = GraphitePlots.dailyStudies(source.points,ref?.points || [],through);
+    if (!d) return;
+    const block = tn("section");
+    block.id = "gp-daily";
+    const num = v => Number.isFinite(v) ? v.toLocaleString("en-US",{maximumFractionDigits:6}) : "—";
+    const extreme = (p,key) => num(p[key])+" · "+p.date;
+    block.append(tn("h3","Daily studies   /   USD · through "+d.end+" · "+source.name),
+      terminalTable(["Wilder ATR (14)", "52w high · date","52w low · date","Range coverage","Beta · daily","Paired intervals"],
+        [[num(d.atr),extreme(d.high,"high"),extreme(d.low,"low"),
+          d.observations+" bars"+(d.short?" · short history":""),num(d.beta),ref?d.n+" · "+ref.name:"Import reference"]]));
+    const detail = tn("details");
+    detail.open = showSeason;
+    detail.ontoggle = () => { if (detail.isConnected) showSeason = detail.open; };
+    detail.append(tn("summary","Monthly seasonality and calculation basis"));
+    const rows=[];
+    for (const [month,values] of d.season.entries()) {
+      if (!values.length) continue;
+      const mean = values.reduce((s,r)=>s+r,0)/values.length;
+      rows.push(["Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[month],values.length,
+        num(mean),values.filter(v=>v>0).length,num(Math.min(...values)),num(Math.max(...values))]);
+    }
+    detail.append(tn("p","Raw imported bars through the chart end, including earlier history. No split or dividend correction. "+
+      "Range uses observed highs and lows after "+d.start+". Gaps may bias results. ATR needs 14 bars. "+
+      "Beta uses at least 30 matching daily return intervals and a varying reference. "+
+      "Seasonality uses successive last observed closes with a following month present. Verify calendar coverage.","val-note"));
+    if (rows.length) detail.append(terminalTable(["Month","Samples","Mean %","Positive months","Min %","Max %"],rows));
+    else detail.append(tn("p","Need three consecutive calendar months."));
+    block.append(detail);
+    $("gp-history").prepend(block);
+  }
   function dataset(view, row) {
     const history = terminalState.historyRow === row ? terminalState.history : null;
     if (view === "Financials") {
@@ -135,10 +210,12 @@ function initGraphitePlots() {
         "Select a company and load financial history."];
     }
     if (view === "Economics") {
-      const {rows,label,year} = graphiteGeography.current();
-      return ["Local WDI · " + (label || "") + " · " + (year || "") + " · reported values only",
-        rows.filter(r => Number.isFinite(r.value)).sort((a,b)=>b.value-a.value)
-          .map(r => ({date:r.code,value:r.value})), "Import WDI observations in Macro."];
+      const {rows,label,year,published} = graphiteGeography.current();
+      const source=published===true?"Published WDI":published===false?"Private WDI":"WDI";
+      const receipt=rows.length ? [source,label,year,"source updated "+rows[0].updated,"reported values only"].join(" · ") : "World Bank WDI";
+      return [receipt,rows.filter(r => Number.isFinite(r.value)).sort((a,b)=>b.value-a.value)
+          .map(r => ({date:r.code,value:r.value})), rows.length ?
+          "No reported values for this year. Select another year in Macro." : "Open Macro to load world indicators."];
     }
     if (view === "Allocation") {
       const book = frozenRiskBook || TerminalMath.ledger(terminalStore("ledger", []),new Map());
@@ -192,6 +269,7 @@ function initGraphitePlots() {
         pair ? [{date:pair.observations+" paired intervals",value:pair.value}] : [],
         "Need 30 identical return intervals with nonzero variance."];
     }
+    if (series.length) displayStudies(source,series.at(-1).date);
     let peak = 0;
     return [unit + (view === "Volume" ? " · shares" : view === "Drawdown" ? " · security drawdown %" : " · USD"),
       series.map(p => {
@@ -433,4 +511,371 @@ function drawGraphitePlot(host, points, view, period, expanded) {
   });
   update();
   host.append(text,svg,slider,tn("p","Equal observation spacing · gaps omitted · inspect with pointer or arrow keys.","val-note"));
+}
+
+// Independent cross-section. Never read the currently selected issuer's bars.
+function constituentReview(packet,cutoff) {
+  const day=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  const text=s=>typeof s==="string" && s.trim()===s && s.length>0 && s.length<=160;
+  const positive=v=>Number.isFinite(v) && v>0 && v<=1e15;
+  const {universe,unit,basis,asOf,previous,formation,skip,membershipKnown,rows}=packet||{};
+  if (!day(cutoff) || !text(universe) || unit!=="USD" || basis!=="total return" ||
+      ![asOf,previous,formation,skip,membershipKnown].every(day) || asOf>cutoff ||
+      membershipKnown>previous || !(formation<skip && skip<previous && previous<asOf) ||
+      !Array.isArray(rows) || !rows.length || rows.length>10000)
+    throw Error("Check USD total return basis, ordered dates, prior membership and 1–10,000 rows.");
+  const names=new Set(),eligible=[],sectors=new Map();
+  let outside=0;
+  for(const r of rows) {
+    if (!text(r?.id) || names.has(r.id) || !text(r.sector) || !text(r.source) ||
+        !day(r.start) || !(r.end===null || day(r.end) && r.end>r.start))
+      throw Error("Check unique security ID, sector, source and membership interval.");
+    names.add(r.id);
+    if (r.start>previous || (r.end && r.end<=previous)) {outside++;continue;}
+    function read(key,date) {
+      const p=r[key];
+      if (p===null || p===undefined) return null;
+      if (!day(p.known) || !day(p.date) || p.known<p.date) throw Error("Check publication dates.");
+      if (p.date!==date || p.known>asOf) return null;
+      if (!Number.isFinite(p.value) || p.value<0 || p.value>1e15) throw Error("Check nonnegative values.");
+      return p.value;
+    }
+    const before=read("priorIndex",previous), after=read("endIndex",asOf);
+    const start=read("formationIndex",formation), end=read("skipIndex",skip);
+    const div=read("trailingCash",asOf),price=read("close",asOf),cap=read("marketCap",asOf);
+    const rate=(a,b)=>a!==null && positive(b)?100*(a/b-1):null;
+    const change=rate(after,before);
+    const item={id:r.id,sector:r.sector,source:r.source,change,momentum:rate(end,start),
+      yieldRate:div!==null && positive(price)?100*div/price:null,cap:positive(cap)?cap:null};
+    if ([change,item.momentum,item.yieldRate].some(v=>v!==null && !Number.isFinite(v))) throw Error("Invalid ratio.");
+    eligible.push(item);
+    if (!sectors.has(r.sector)) sectors.set(r.sector,[]);
+    sectors.get(r.sector).push(item);
+  }
+  function breadth(name,items) {
+    const values=items.map(r=>r.change).filter(Number.isFinite);
+    const up=values.filter(v=>v>0).length, down=values.filter(v=>v<0).length;
+    return [name,items.length,values.length,items.length-values.length,up,down,values.length-up-down,
+      values.length?100*up/values.length:null,values.length?values.reduce((a,b)=>a+b,0)/values.length:null];
+  }
+  const tables={};
+  for (const key of ["momentum","yieldRate","cap"]) {
+    const rows=eligible.filter(r=>r[key]!==null).sort((a,b)=>(a[key]-b[key])*(key==="cap"?1:-1)||a.id.localeCompare(b.id));
+    let rank;
+    tables[key]=rows.map((r,i)=>{
+      if (!i || r[key]!==rows[i-1][key]) rank=i+1;
+      return [rank,r.id,r.sector,r[key],r.change,r.source];
+    });
+  }
+  return {outside,eligible:eligible.length,tables,breadth:[breadth("All members",eligible),
+    ...[...sectors].sort(([a],[b])=>a.localeCompare(b)).map(([name,items])=>breadth(name,items))]};
+}
+
+function mountConstituents() {
+  const panel=tn("details"), controls=tn("div",undefined,"monitor-controls"), file=tn("input"), mode=tn("select");
+  panel.id="constituent-review";panel.style.flexBasis="100%";panel.style.minWidth="0";
+  const status=tn("p","","val-note"), table=tn("div");
+  status.setAttribute("role","status");
+  const choices={breadth:"Sector performance and breadth",momentum:"Momentum %",yieldRate:"Trailing cash yield %",cap:"Microcap · smallest first"};
+  for(const [value,label] of Object.entries(choices)) mode.add(new Option(label,value));
+  file.type="file"; file.accept=".json";file.setAttribute("aria-label","Constituent JSON");
+  mode.setAttribute("aria-label","Constituent analysis");
+  let token=0,study,summary,offset=0;
+  function draw(){
+    table.replaceChildren();status.textContent="";
+    if (!study) return;
+    const key=mode.value, overview=key==="breadth";
+    const rows=overview?study.breadth:study.tables[key];
+    status.textContent=summary+" · "+study.eligible+" members · "+study.outside+" outside universe"+
+      (overview?"":" · "+rows.length+" eligible for rank");
+    const headers=overview?["Sector","Members","Matched","Missing","Adv","Dec","Flat","Adv % matched","Equal weight %"]:
+      ["Rank","Security","Sector",key==="cap"?"Market cap USD":choices[key],"Session %","Source"];
+    const fmt=v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:4}):v;
+    if (rows.length) table.append(terminalTable(headers,rows.slice(offset,offset+15).map(row=>row.map(fmt))));
+    if (offset) table.append(tb("Previous constituents",()=>{offset-=15;draw();}));
+    if (offset+15<rows.length) table.append(tb("More constituents",()=>{offset+=15;draw();}));
+  }
+  function reset(){token++;study=null;offset=0;draw();}
+  file.onchange=async()=>{
+    reset();
+    const seq=token,item=file.files[0];
+    if (!item) return;
+    try {
+      if (item.size>8000000) throw Error("Use a file up to 8 MB.");
+      const raw=await item.text();
+      if (seq!==token) return;
+      const p=JSON.parse(raw);
+      study=constituentReview(p,report.as_of);
+      summary=p.universe+" · "+p.previous+" → "+p.asOf+" · Momentum "+p.formation+" → "+p.skip;
+      draw();
+    } catch(e){if (seq===token) status.textContent=e instanceof SyntaxError?"Invalid constituent JSON.":e.message;}
+  };
+  mode.onchange=()=>{offset=0;draw();};
+  controls.append(file,mode,tb("Clear universe",()=>{file.value="";reset();}));
+  const guide=tn("details");
+  guide.append(tn("summary","Constituent file fields"),
+    tn("p","Include universe, unit (USD), basis (total return), membershipKnown, formation, skip, previous, asOf and rows. Each row needs id, sector, source, start and end (exclusive or null). Each observation requires date, known and value. Use formationIndex, skipIndex, priorIndex, endIndex, trailingCash, close and marketCap. Omit unavailable observations.","val-note"));
+  panel.append(tn("summary","Market breadth and constituent ranks"),controls,
+    tn("p","Local universe independent of selected issuer. Supply consecutive market sessions, adjusted return indexes, matching trailing 12-month per-share cash and historical capitalization. Smallest first is a ranking, without a fixed microcap threshold.","val-note"),status,table,guide);
+  $("gp-history").after(panel);
+  new MutationObserver(()=>{panel.hidden=$("gp").classList.contains("expanded");}).observe($("gp"),{attributes:true,attributeFilter:["class"]});
+}
+
+function intradaySample(p,at,minutes) {
+  const text=s=>typeof s==="string" && s.trim()!=="" && s.length<=180;
+  const stamp=s=>text(s) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().replace(".000","")===s;
+  function check(ok,msg){if(!ok) throw Error(msg);}
+  check([p?.instrument,p?.venue,p?.source,p?.session,p?.eligibility].every(text) &&
+    typeof p.currency==="string" && /^[A-Z]{3}$/.test(p.currency) && p.unit==="shares" &&
+    Array.isArray(p.rows) && p.rows.length && p.rows.length<=25000,"Supply a single sourced venue sample with 1–25,000 observations.");
+  check([p.start,p.end,at].every(stamp) && p.start<p.end && p.end<=at &&
+    Date.parse(p.end)-Date.parse(p.start)<=86400000 && [1,5,15,30,60].includes(minutes),
+    "Choose a completed UTC window up to one day within the cutoff.");
+  const start=Date.parse(p.start),end=Date.parse(p.end),step=minutes*60000;
+  const iso=t=>new Date(t).toISOString().replace(".000","");
+  const bins=Array.from({length:Math.ceil((end-start)/step)},(_,i)=>({
+    start:iso(start+i*step),end:iso(Math.min(end,start+(i+1)*step)),volume:0,turnover:0,trades:0,quotes:0
+  }));
+  const versions=new Map();
+  let excluded=0,cancelled=0,corrected=0;
+  for(const r of p.rows) {
+    check(stamp(r?.known),"Use UTC timestamps with seconds and Z.");
+    if(r.known>at) continue;
+    check(text(r.id) && Number.isSafeInteger(r.version) && r.version>0 && ["trade","quote"].includes(r.type) &&
+      stamp(r.time) && r.time>=p.start && r.time<p.end && r.time<=r.known &&
+      r.instrument===p.instrument && r.venue===p.venue && typeof r.cancelled==="boolean",
+      "Check observation time, venue, instrument, version and cancellation flag.");
+    if(!versions.has(r.id)) versions.set(r.id,[]);
+    versions.get(r.id).push(r);
+  }
+  const price=x=>Number.isFinite(x) && x>=0.000001 && x<=1e9;
+  const size=x=>Number.isSafeInteger(x) && x>0 && x<=1e11;
+  const seqs=new Set();
+  for(const group of versions.values()) {
+    group.sort((a,b)=>a.version-b.version);
+    group.forEach((r,i)=>check(r.version===i+1 && r.type===group[0].type && (!i || group[i-1].known<=r.known),
+      "Resolve duplicate or incomplete version history."));
+    const r=group[group.length-1];
+    corrected+=group.length-1;
+    if(r.cancelled){cancelled++;continue;}
+    const b=bins[Math.floor((Date.parse(r.time)-start)/step)];
+    if(r.type==="trade") {
+      check(typeof r.eligible==="boolean","Classify trade eligibility.");
+      if(!r.eligible){excluded++;continue;}
+      check(price(r.price) && size(r.shares),"Invalid trade price or shares.");
+      b.volume+=r.shares;b.turnover+=r.price*r.shares;b.trades++;
+    } else {
+      check(price(r.bid) && price(r.ask) && r.ask>=r.bid && size(r.bidShares) && size(r.askShares) &&
+        Number.isSafeInteger(r.sequence) && r.sequence>=0 && !seqs.has(r.sequence),
+        "Check positive quote sizes, uncrossed prices and unique quote sequence.");
+      seqs.add(r.sequence);b.quotes++;
+      if(!b.last || r.time>b.last.time || r.time===b.last.time && r.sequence>b.last.sequence) b.last=r;
+    }
+  }
+  let volume=0,turnover=0,spreads=0,observed=0,traded=0;
+  for(const b of bins) {
+    b.vwap=b.volume?b.turnover/b.volume:null;
+    if(b.volume) traded++;
+    turnover+=b.turnover;volume+=b.volume;
+    if(b.last) {
+      b.spread=b.last.ask-b.last.bid;
+      b.bps=20000*b.spread/(b.last.ask+b.last.bid);
+      spreads+=b.bps;observed++;
+    }
+  }
+  return {bins,volume,vwap:volume?turnover/volume:null,meanBps:observed?spreads/observed:null,
+    observed,traded,excluded,cancelled,corrected};
+}
+
+function mountIntradaySample() {
+  const panel=tn("details"),controls=tn("div"),file=tn("input"),cut=tn("input"),interval=tn("select");
+  const status=tn("p","","val-note"),output=tn("div");
+  panel.id="intraday-sample";panel.style.flexBasis="100%";panel.style.minWidth="0";
+  Object.assign(controls.style,{display:"flex",flexWrap:"wrap",gap:"6px",alignItems:"center"});
+  status.setAttribute("role","status");
+  file.type="file";file.accept=".json";cut.type="datetime-local";cut.step="1";cut.value=cut.max=report.as_of+"T23:59:59";
+  for(const n of [1,5,15,30,60]) interval.add(new Option(n+" min",String(n)));
+  for(const [name,el] of [["Observations JSON",file],["Known by UTC",cut],["Sample interval",interval]]) {
+    const label=tn("label",name+" ");el.setAttribute("aria-label",name);label.append(el);controls.append(label);
+  }
+  let token=0,sample;
+  function draw() {
+    output.replaceChildren();status.textContent="";
+    if(!sample) return;
+    try {
+      if(!cut.validity.valid) throw Error("Choose a cutoff through "+report.as_of+".");
+      const p=sample,at=cut.value+(cut.value.length===16?":00Z":"Z");
+      const s=intradaySample(p,at,Number(interval.value)),n=s.bins.length;
+      const fmt=x=>x==null?"—":x.toLocaleString("en-US",{maximumFractionDigits:7});
+      status.textContent=[p.instrument,p.venue,p.session,p.currency,p.source,"Known by "+at,"Trade rule · "+p.eligibility].join(" · ");
+      const box=tn("div");
+      function page(i) {
+        const utc=t=>t.slice(0,10)+" "+t.slice(11,19);
+        const rows=s.bins.slice(i,i+12).map(b=>[utc(b.start),utc(b.end),b.last?utc(b.last.time):null,b.quotes,fmt(b.last?.bid),fmt(b.last?.ask),
+          fmt(b.last?.bidShares),fmt(b.last?.askShares),fmt(b.spread),fmt(b.bps),b.trades,fmt(b.volume||null),fmt(b.vwap)]);
+        box.replaceChildren(terminalTable(["Start UTC","End excl.","Quote UTC","Quotes","Bid","Ask","Bid sh","Ask sh","Spread","bp","Trades","Trade sh","VWAP"],rows));
+        if(i) box.append(tb("Previous",()=>page(i-12)));
+        if(i+12<n) box.append(tb("Next",()=>page(i+12)));
+      }
+      page(0);
+      output.append(tn("p","Quoted intervals "+s.observed+"/"+n+" · Mean spread "+fmt(s.meanBps)+" bp · Traded intervals "+
+        s.traded+"/"+n+" · Observed volume "+fmt(s.volume||null)+" shares · Sample VWAP "+fmt(s.vwap)+" "+p.currency),
+        tn("p","Excluded trades "+s.excluded+" · Cancelled "+s.cancelled+" · Replaced versions "+s.corrected+
+          " · Missing intervals may reflect gaps or inactivity. No carry-forward.","val-note"),box);
+    } catch(e) {output.replaceChildren();status.textContent=e.message;}
+  }
+  function clear(){token++;file.value="";sample=null;draw();}
+  file.onchange=async()=>{
+    const item=file.files[0];clear();const seq=token;
+    if(!item) return;
+    try {
+      if(item.size>8000000) throw Error();
+      const data=JSON.parse(await item.text());
+      if(seq!==token) return;
+      if(!data || typeof data!=="object") throw Error();
+      sample=data;draw();
+    } catch {if(seq===token) status.textContent="Use an intraday JSON object up to 8 MB.";}
+  };
+  cut.oninput=interval.onchange=draw;controls.append(tb("Clear observations",clear));
+  const help=tn("details");
+  help.append(tn("summary","Observation fields"),
+    tn("p","Supply instrument, venue, session, source, eligibility, currency, unit (shares), start, end and rows. Use UTC timestamps with seconds and Z. Rows need instrument, venue, id, type, time, known, version from 1 and cancelled flag.","val-note"),
+    tn("p","quote · sequence, bid, ask, bidShares, askShares. trade · eligible flag, price and shares. Use full replacements.","val-note"));
+  panel.append(tn("summary","Intraday research · spreads, depth and VWAP"),
+    tn("p","Private instrument independent of chart selection. Last quote per interval, equally weighted across observed intervals. VWAP uses eligible trades only. Research use only.","val-note"),
+    controls,help,status,output);
+  $("gp-history").after(panel);
+  new MutationObserver(()=>{panel.hidden=$("gp").classList.contains("expanded");}).observe($("gp"),{attributes:true,attributeFilter:["class"]});
+}
+
+// Compare two supplied close series to an explicit list of expected sessions.
+// No venue translation, currency conversion, carry-forward or inferred schedule.
+function sourceSpread(p,cutoff,delay) {
+  const utc=x=>typeof x==="string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(x) &&
+    Number.isFinite(Date.parse(x)) && new Date(x).toISOString().replace(".000Z","Z")===x;
+  const text=x=>typeof x==="string" && x.length>0 && x.length<=100 && x===x.trim() && !/[\x00-\x1f]/.test(x);
+  const requireField=(ok,msg)=>{if (!ok) throw Error(msg);};
+  requireField(utc(cutoff) && Number.isInteger(delay) && delay>=0 && delay<=1440,"Use UTC and a maximum delay from 0 to 1440 minutes.");
+  requireField(Array.isArray(p?.sources) && p.sources.length===2 && p.sources.every(text) &&
+    p.sources[0].toLowerCase()!==p.sources[1].toLowerCase() && p.permitted===true,
+    "Two distinct sources with private comparison permission are required.");
+  const basis=["instrument","venue","currency","adjustment","unit","closeType"];
+  requireField(basis.every(k=>text(p[k])) && /^[A-Z]{3}$/.test(p.currency) &&
+    ["raw","split","total_return"].includes(p.adjustment) &&
+    (p.adjustment==="raw" || text(p.factorSet)), "Check instrument, venue, currency, units, close type and adjustment basis.");
+  if (p.adjustment!=="raw") basis.push("factorSet");
+  requireField(Array.isArray(p.sessions) && p.sessions.length>0 && p.sessions.length<=2500 &&
+    Array.isArray(p.rows) && p.rows.length<=20000,"Use 1–2,500 sessions and at most 20,000 observations.");
+  const schedule=new Map();
+  for (const s of p.sessions) {
+    requireField(text(s?.id) && utc(s.close) && !schedule.has(s.id),"Invalid or duplicate session.");
+    schedule.set(s.id,{...s,feeds:[[],[]]});
+  }
+  for (const r of p.rows) {
+    const s=schedule.get(r?.session), i=p.sources.indexOf(r?.source);
+    requireField(s && i>=0 && utc(r.known) && utc(r.published) && r.known>=r.published &&
+      Number.isSafeInteger(r.version) && r.version>0,"Check session, source, revision and UTC clocks.");
+    if (r.known<=cutoff) s.feeds[i].push(r);
+  }
+  function latest(rows,s) {
+    if (!rows.length) return {state:"Missing"};
+    rows.sort((a,b)=>a.version-b.version);
+    for (const [i,r] of rows.entries()) {
+      requireField(r.version===i+1 && (!i || rows[i-1].known<r.known),"Revision order is incomplete or ambiguous.");
+    }
+    const r=rows.at(-1);
+    const state=name=>({state:name,version:r.version,known:r.known,published:r.published});
+    if (r.withdrawn===true) return state("Withdrawn");
+    const different=basis.filter(k=>p[k]!==r[k]);
+    if (r.close!==s.close) different.push("session close");
+    if (different.length) return state("Mismatch · "+different.join(", "));
+    if (r.published<s.close || !Number.isFinite(r.price) || r.price<=0 || r.price>1e12 ||
+        r.price<1e-10 || r.withdrawn!==false) return state("Invalid close");
+    if (Date.parse(r.known)-Date.parse(s.close)>delay*60000) return state("Late");
+    return {...state("Eligible"),value:r.price};
+  }
+  return [...schedule.values()].filter(s=>s.close<=cutoff).sort((a,b)=>b.close.localeCompare(a.close)).map(s=>{
+    const [a,b]=s.feeds.map(rows=>latest(rows,s));
+    const delta=a.value!=null && b.value!=null ? b.value-a.value : null;
+    return {session:s.id,close:s.close,a,b,delta,bps:delta===null?null:delta/a.value*10000};
+  });
+}
+
+function mountSourceSpread() {
+  const panel=tn("details"), controls=tn("div",undefined,"monitor-controls"), file=tn("input");
+  Object.assign(controls.style,{display:"flex",alignItems:"center",gap:"6px",flexWrap:"wrap"});
+  panel.id="source-spread";
+  panel.style.flexBasis="100%";
+  panel.style.minWidth="0";
+  const cutoff=tn("input"), delay=tn("input"), gaps=tn("input"), status=tn("p"), output=tn("div");
+  status.setAttribute("role","status");
+  file.type="file"; file.accept=".json";
+  cutoff.type="datetime-local"; cutoff.step="1"; cutoff.value=cutoff.max=report.as_of+"T23:59:59";
+  Object.assign(delay,{type:"number",min:"0",max:"1440",value:"60"});
+  gaps.type="checkbox";
+  for (const [label,el] of [["Permitted prices",file],["Known by UTC",cutoff],["Max delay (min)",delay],["Gaps only",gaps]]) {
+    const wrapper=tn("label",label+" ");
+    Object.assign(wrapper.style,{display:"flex",alignItems:"center",whiteSpace:"nowrap",gap:"4px"});
+    Object.assign(el.style,{height:"auto",width:el===delay?"5rem":"auto",padding:"3px",borderRadius:"2px"});
+    el.setAttribute("aria-label",label);
+    wrapper.append(el); controls.append(wrapper);
+  }
+  let token=0, packet, offset=0;
+  function draw() {
+    output.replaceChildren();
+    status.textContent="";
+    if (!packet) return;
+    try {
+      if (!cutoff.value || !cutoff.validity.valid || !delay.value) throw Error("Choose a UTC cutoff through the report date and a delay.");
+      const time=cutoff.value+(cutoff.value.length===16?":00Z":"Z");
+      const p=packet, all=sourceSpread(p,time,Number(delay.value));
+      const pairs=all.filter(r=>r.delta!==null);
+      const rows=gaps.checked?all.filter(r=>r.delta===null):all;
+      status.textContent=[p.instrument,p.venue,p.currency+" / "+p.unit,p.closeType,p.adjustment,
+        p.adjustment==="raw"?"":p.factorSet,"A · "+p.sources[0],"B · "+p.sources[1],"Known by "+time,
+        pairs.length+" of "+all.length+" comparable",pairs.filter(x=>x.delta!==0).length+" differing",
+        (all.length-pairs.length)+" gaps"].filter(Boolean).join(" · ");
+      const fmt=n=>n==null?"—":n.toLocaleString("en-US",{maximumSignificantDigits:15});
+      const signed=n=>n>0?"+"+fmt(n):fmt(n);
+      function detail(d) {
+        if (!d.known) return d.state;
+        const item=tn("details");
+        item.append(tn("summary",d.state+" · v"+d.version),tn("div","Published "+d.published),tn("div","Known "+d.known));
+        return item;
+      }
+      if (!rows.length) output.append(tn("p",all.length?"No gaps.":"No completed sessions by this cutoff."));
+      else output.append(terminalTable(["Session","Close UTC","A","A evidence","B","B evidence","B − A","Difference (bp)"],
+        rows.slice(offset,offset+20).map(r=>[r.session,r.close,fmt(r.a.value),detail(r.a),fmt(r.b.value),detail(r.b),
+          signed(r.delta),signed(r.bps)])));
+      if (offset) output.append(tb("Previous sessions",()=>{offset-=20;draw();}));
+      if (offset+20<rows.length) output.append(tb("More sessions",()=>{offset+=20;draw();}));
+    } catch (e) {status.textContent=e.message;}
+  }
+  const update=()=>{offset=0;draw();};
+  function clear(){token++;file.value="";packet=null;update();}
+  file.onchange=async()=>{
+    const f=file.files[0];clear();const id=token;
+    if (!f) return;
+    try {
+      if (f.size>8000000) throw Error();
+      const data=JSON.parse(await f.text());
+      if (token!==id) return;
+      if (!data || typeof data!=="object") throw Error();
+      packet=data;update();
+    } catch {if (id===token) status.textContent="Use a valid JSON file up to 8 MB.";}
+  };
+  cutoff.oninput=delay.oninput=gaps.onchange=update;
+  controls.append(tb("Clear prices",clear));
+  const help=tn("details");
+  help.append(tn("summary","File fields"),
+    tn("p","Supply permitted (true), sources [A, B], instrument, venue, currency, unit, closeType and adjustment (raw, split or total_return). Include factorSet for adjusted series. Sessions in sessions have id and close. Repeat the basis and close per observation in rows."),
+    tn("p","Rows include session, source, price, version starting at 1, withdrawn (boolean), published and known. Use UTC timestamps through seconds ending in Z. Supply all revisions and expected sessions, including missing days."));
+  panel.append(tn("summary","Price sources · differences and gaps"),
+    tn("p","Private file independent of the selected ticker. Difference = (B − A) / A × 10,000 bp. Late means known after the session close plus your tolerance. No carry-forward, source ranking or automated provider requests.","val-note"),
+    controls,help,status,output);
+  $("gp-history").after(panel);
+  new MutationObserver(()=>{panel.hidden=$("gp").classList.contains("expanded");}).observe($("gp"),{attributes:true,attributeFilter:["class"]});
+  window.addEventListener("pagehide",clear);
 }

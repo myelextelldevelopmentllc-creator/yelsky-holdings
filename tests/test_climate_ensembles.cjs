@@ -1,0 +1,18 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const src=fs.readFileSync("research/connected.js","utf8");
+const run=vm.runInNewContext(src+";"+ "macroEvidence");
+const p={permitted:true,product:"Fixture",edition:"v1",method:"Test",unit:"index"};
+const a={id:"A",region:"R",release:"2025-02-02",vintage:"2025-02-03",citation:"Fixture"};
+const batch=(source,rows,props={},day="2025-05-01")=>run({...p,source,rows,...props},day);
+const x={...a,model:"X",scenario:"S",kind:"Forecast",issued:"2025-02-01",valid:"2025-05-01",member:"A",skill:null,calibration:"Test",value:10};
+const y={...x,id:"B",member:"B",value:30};
+const calc=(...rows)=>batch("Climate ensemble",rows,{skillMetric:"Score"}).rows;
+assert.equal(calc(x,y)[0].slice(8,11).join("/"),"12/20/28");
+assert.equal(calc(x,{...y,kind:"Hindcast"})[0][9],"—");
+assert.equal(calc(x,{...y,scenario:"Other"}).length,2);
+assert.throws(()=>calc(x,{...y,member:"A"}),/Duplicate/);
+const s={...a,issuer:"X",filing:"Report",date:"2025-01-01",disclosed:"2025-02-01",energy:100,tariff:10,currency:"USD",perDegree:-5};
+const energy=t=>batch("Energy sensitivity",[s],{temperatureChange:t,priceChangePct:10,unit:"MWh"}).rows[0];
+assert.equal(energy(2)[7],"-10");
+assert.equal(energy(30)[7],"—");
+console.log("Ensemble quantiles, member isolation, scenario boundaries and negative demand checks passed.");

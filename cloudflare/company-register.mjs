@@ -34,18 +34,39 @@ export async function ukRegistry(req,env,headers,reject) {
     } else if(query.action==="profile") {
       out.profile=company(data);
       if(out.profile.id!==value) return reject(502);
-      Object.assign(out.profile,{sic:(data.sic_codes||[]).filter(s=>/^\d{4,5}$/.test(s)).slice(0,5),
+      const a=data.accounts, next=a?.next_accounts, statement=data.confirmation_statement;
+      const due=date(next?.due_on), legacy=date(a?.next_due);
+      const flag=v=>typeof v==="boolean" ? v : null;
+      const conflict=Boolean((due && legacy && due!==legacy) ||
+        (flag(next?.overdue)!==null && flag(a?.overdue)!==null && next.overdue!==a.overdue));
+      const last=a?.last_accounts;
+      const category=typeof last?.type==="string" && /^(full|small|medium|group|dormant|micro-entity|abridged|total-exemption-full|total-exemption-small|unaudited-abridged|audited-abridged)$/.test(last.type)?last.type:"";
+      Object.assign(out.profile,{accountsFrom:date(last?.period_start_on),accountsTo:date(last?.period_end_on),
+        accountsType:category,sic:(data.sic_codes||[]).filter(s=>/^\d{4,5}$/.test(s)).slice(0,5),
         jurisdiction:field(data.jurisdiction),lastAccounts:date(data.accounts?.last_accounts?.made_up_to),
-        nextAccounts:date(data.accounts?.next_due),dissolved:date(data.date_of_cessation)});
+        nextAccounts:due||legacy,accountsConflict:conflict,
+        accountsOverdue:flag(next?.overdue)??flag(a?.overdue),
+        nextConfirmation:date(statement?.next_due),confirmationOverdue:flag(statement?.overdue),
+        dissolved:date(data.date_of_cessation)});
     } else {
       if(!Number.isSafeInteger(data.total_count)||data.total_count<0||!Array.isArray(data.items)||
         data.items.length>data.total_count||data.total_count>0&&!data.items.length) throw Error();
       out.id=value;
       out.total=data.total_count;
-      out.charges=data.items.slice(0,20).map(r=>({
-        number:Number.isSafeInteger(r.charge_number)?r.charge_number:null,
-        status:field(r.status),created:date(r.created_on),filed:date(r.delivered_on),
-        satisfied:date(r.satisfied_on),type:field(r.classification?.type)}));
+      out.charges=data.items.slice(0,20).map(r=>{
+        const details=Array.isArray(r.particulars)?r.particulars:[r.particulars];
+        const flag=key=>details.some(item=>item?.[key]===true)?true:
+          details.length&&details.every(item=>item?.[key]===false)?false:null;
+        const classification=Array.isArray(r.classification)?r.classification[0]:r.classification;
+        return {
+          number:Number.isSafeInteger(r.charge_number)&&r.charge_number>0?r.charge_number:null,
+          status:["outstanding","satisfied","fully-satisfied","part-satisfied"].includes(r.status)?r.status:"",
+          created:date(r.created_on),filed:date(r.delivered_on),satisfied:date(r.satisfied_on),
+          type:["charge-description","nature-of-charge"].includes(classification?.type)?classification.type:"",
+          fixed:flag("contains_fixed_charge"),floating:flag("contains_floating_charge"),
+          allAssets:flag("floating_charge_covers_all"),negativePledge:flag("contains_negative_pledge")
+        };
+      });
     }
     return Response.json(out,{headers});
   } catch {return reject(502);}

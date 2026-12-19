@@ -582,6 +582,8 @@ function initIssuerMonitor() {
   initReturnAnalysis();
   initConnected();
   initMarketBoard();
+  initMarketActivity();
+  initVenueSessions();
   const monitor = $("issuer-monitor");
   const search = $("monitor-search"), sort = $("monitor-sort");
   const functions = $("graphite-functions");
@@ -784,4 +786,505 @@ function initInstitutionalShell(functions) {
     tabs.observe(item,{attributes:true,attributeFilter:["hidden"]});
   new MutationObserver(contextState).observe($("view-name"),{childList:true});
   contextState();
+}
+
+// Keep each delayed observation tied to its publisher, universe and period.
+function activityRows(rows,cutoff) {
+  const day=x=>typeof x==="string" && /^\d{4}-\d\d-\d\d$/.test(x) &&
+    Number.isFinite(Date.parse(x)) && new Date(x).toISOString().slice(0,10)===x;
+  const text=x=>typeof x==="string" && x.trim() && x.length<=120;
+  const count=x=>Number.isSafeInteger(x) && x>=0;
+  const number=x=>Number.isFinite(x)?x.toLocaleString("en-US",{maximumFractionDigits:4}):"—";
+  if(!day(cutoff) || !Array.isArray(rows) || !rows.length || rows.length>250)
+    throw Error("Use a cutoff and 1–250 JSON records.");
+  const result={ats:[],otc:[],short:[],debt:[],block:[],registrations:[],structured:[],shortSales:[],failures:[],positions:[]}, seen=new Set();
+  const published=new Map();
+  for(const [i,r] of rows.entries()) {
+    const check=ok=>{if (!ok) throw Error("Check dates, units, coverage or duplicates on row "+(i+1)+".");};
+    check(r && day(r.end) && day(r.published) && day(r.known) && r.end<=r.published && r.published<=r.known);
+    if (r.known>cutoff) continue;
+    check(Object.hasOwn(result,r.kind) && [r.kind,r.source,r.id,r.universe].every(text));
+    const key=JSON.stringify([r.kind,r.source,r.id,r.universe,r.end,r.known]);
+    check(!seen.has(key));
+    seen.add(key);
+    const base=[r.id,r.universe,r.end,r.published,r.known,r.source];
+    if (["block","registrations","structured","shortSales","failures","positions"].includes(r.kind)) {
+      // id is a stable source cell, independent of release or errata labels.
+      check(day(r.start) && r.start<=r.end && text(r.definition) && text(r.version) && text(r.citation));
+      const cell=JSON.stringify([r.kind,r.source,r.id,r.universe,r.start,r.end]);
+      if(!published.has(cell)) published.set(cell,[]);
+      published.get(cell).push(r);
+    } else if(r.kind==="ats") {
+      check(Array.isArray(r.facilities) && r.facilities.length && r.facilities.length<=100 &&
+        typeof r.complete==="boolean");
+      const ids=new Set();
+      let volume=0, trades=0, reportedShares=0, reportedTrades=0;
+      for(const f of r.facilities) {
+        check(text(f.name) && !ids.has(f.name.trim().toUpperCase()) &&
+          (f.shares===null || count(f.shares)) && (f.trades===null || count(f.trades)));
+        ids.add(f.name.trim().toUpperCase());
+        if (f.shares!==null) {volume+=f.shares; reportedShares++;}
+        if (f.trades!==null) {trades+=f.trades; reportedTrades++;}
+      }
+      check(count(volume) && count(trades));
+      const suppressed=reportedShares<ids.size || reportedTrades<ids.size;
+      const hhi=r.complete && !suppressed && volume?
+        r.facilities.reduce((sum,f)=>sum+(100*f.shares/volume)**2,0):null;
+      result.ats.push([...base,ids.size,number(reportedShares?volume:null),number(reportedTrades?trades:null),number(hhi),
+        suppressed?"Suppressed · partial":r.complete?"Complete per input":"Partial"]);
+    } else if(r.kind==="short") {
+      check(count(r.interest) && text(r.calendar) && text(r.basis) && day(r.start) && r.start<=r.end &&
+        count(r.sessions) && r.sessions>0 && r.sessions<=366 &&
+        Array.isArray(r.volumes) && r.volumes.length<=r.sessions && typeof r.comparable==="boolean");
+      let last="", sum=0, missing=false;
+      for(const v of r.volumes) {
+        check(day(v.date) && v.date>=r.start && v.date<=r.end && v.date>last && (v.shares===null || count(v.shares)));
+        last=v.date;
+        missing ||= v.shares===null;
+        sum+=v.shares??0;
+      }
+      check(count(sum));
+      const reason=!r.comparable?"Incompatible basis":missing || r.volumes.length!==r.sessions?
+        "Incomplete window":sum===0?"Zero volume":"Comparable per input";
+      const adv=reason==="Comparable per input"?sum/r.sessions:null;
+      result.short.push([...base,number(r.interest),r.start,r.volumes.length+"/"+r.sessions,r.calendar,r.basis,
+        number(adv),adv?number(r.interest/adv):"—",reason]);
+    } else if(r.kind==="otc") {
+      check(["OTC equity","Listed off-exchange"].includes(r.market) && text(r.venue) &&
+        (r.event===null || text(r.event)) && (r.shares===null || count(r.shares)));
+      result.otc.push([...base,r.market,r.venue,number(r.shares),r.event??"Unreported"]);
+    } else {
+      check([r.product,r.unit,r.category].every(text) && (r.sentiment===null || text(r.sentiment))
+        && (r.volume===null || (Number.isFinite(r.volume) && r.volume>=0)) &&
+        (r.issues===null || count(r.issues)));
+      result.debt.push([...base,r.product,r.category,number(r.issues),number(r.volume),r.unit,r.sentiment??"Unreported"]);
+    }
+  }
+  for (const versions of published.values()) {
+    versions.sort((a,b)=>a.published.localeCompare(b.published) || a.known.localeCompare(b.known));
+    if (new Set(versions.map(r=>r.version)).size!==versions.length)
+      throw Error("Duplicate publisher version. Check original and corrected cells.");
+    for (const r of versions) {
+      const base=[r.id,r.universe,r.end,r.published,r.known,r.source,r.start,r.version,
+        r===versions.at(-1)?"Latest":"Earlier",r.citation];
+      const optional=v=>v===null || count(v);
+      if(r.kind==="shortSales") {
+        if(r.start!==r.end || !text(r.venue) || ![r.shortShares,r.exemptShares,r.totalShares].every(optional) ||
+          (r.totalShares!==null && (r.shortShares>r.totalShares || r.exemptShares>r.totalShares ||
+            r.shortShares+r.exemptShares>r.totalShares)))
+          throw Error("Check separate short and exempt shares against reported venue volume.");
+        const shares=r.shortShares===null || r.exemptShares===null?null:r.shortShares+r.exemptShares;
+        result.shortSales.push([...base,r.venue,number(r.shortShares),number(r.exemptShares),number(r.totalShares),
+          number(r.totalShares && shares!==null?100*shares/r.totalShares:null),r.definition]);
+      } else if(r.kind==="failures") {
+        if(r.start!==r.end || !text(r.security) || !optional(r.balance) ||
+          (r.referenceUSD!==null && (!Number.isFinite(r.referenceUSD) || r.referenceUSD<=0 || r.referenceUSD>1e8)))
+          throw Error("Check settlement balance, security and USD reference price.");
+        result.failures.push([...base,r.security,number(r.balance),number(r.referenceUSD),
+          number(r.balance!==null && r.referenceUSD!==null?r.balance*r.referenceUSD:null),r.definition]);
+      } else if(r.kind==="positions") {
+        if(r.start!==r.end || ![r.contract,r.category].every(text) ||
+          !["Futures only","Futures and options"].includes(r.scope) ||
+          ![r.long,r.short,r.spreading,r.openInterest].every(optional) ||
+          (r.openInterest!==null && Math.max(r.long,r.short)+r.spreading>r.openInterest))
+          throw Error("Check position category, scope and contracts against open interest.");
+        const net=r.long===null || r.short===null?null:r.long-r.short;
+        result.positions.push([...base,r.contract,r.category,r.scope,number(r.long),number(r.short),number(r.spreading),
+          number(net),number(r.openInterest),number(r.openInterest && net!==null?100*net/r.openInterest:null),r.definition]);
+      } else if(r.kind==="block") {
+        if(![r.atsTrades,r.otherTrades,r.atsShares,r.otherShares].every(optional))
+          throw Error("Supply nonnegative ATS and non-ATS counts or null for suppressed cells.");
+        const pct=(a,b)=>a===null || b===null || !count(a+b) || a+b===0?null:100*a/(a+b);
+        result.block.push([...base,r.definition,number(r.atsTrades),number(r.otherTrades),number(pct(r.atsTrades,r.otherTrades)),
+          number(r.atsShares),number(r.otherShares),number(pct(r.atsShares,r.otherShares))]);
+      } else if(r.kind==="registrations") {
+        if(!text(r.registration) || !optional(r.firms) || !text(r.coverage))
+          throw Error("Supply an aggregate registration category, coverage and firm count or null.");
+        result.registrations.push([...base,r.registration,number(r.firms),r.coverage,r.definition]);
+      } else {
+        const products=["TBA","Specified pool","ARM","Hybrid ARM","CMO","CMBS","ABS","CBO","CDO","CLO"];
+        const label=v=>v===null || text(v);
+        const metric=v=>v===null || Number.isFinite(v) && v>=0 && v<=1e15;
+        if(!products.includes(r.product) || ![r.issuerClass,r.vintage,r.rating,r.term].every(label) ||
+           ![r.price,r.couponPct,r.volume].every(metric) || !text(r.volumeUnit) || !text(r.priceBasis) ||
+           !["Reported","Capped","Suppressed"].includes(r.volumeStatus) ||
+           (r.volumeStatus==="Suppressed")!==(r.volume===null) || !["Daily","Weekly","Monthly"].includes(r.frequency))
+          throw Error("Check structured category, characteristics, published units and volume suppression.");
+        result.structured.push([...base,r.product,r.issuerClass,r.vintage,r.rating,r.term,number(r.couponPct),
+          number(r.price),r.priceBasis,number(r.volume),r.volumeUnit,r.volumeStatus,r.frequency,r.definition]);
+      }
+    }
+  }
+  return result;
+}
+
+function initMarketActivity() {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="market-activity";
+  const file=tn("input"), day=tn("input"), status=tn("p"), host=tn("div");
+  status.setAttribute("role","status");
+  file.type="file";
+  file.accept=".json";
+  day.type="date";
+  day.max=day.value=report.as_of;
+  for(const [name,input] of [["Local aggregates ",file],["Known through ",day]]) {
+    const label=tn("label",name);
+    label.append(input);
+    controls.append(label);
+  }
+  let data=null, version=0;
+  function show() {
+    status.textContent="";
+    host.replaceChildren();
+    if (!data) return;
+    try {
+      if (!day.value || !day.validity.valid) throw Error("Choose a day through "+report.as_of+".");
+      if(!Array.isArray(data)) {
+        const result=digitalActivity(data,day.value);
+        status.textContent=result.note+" · "+result.values.length+" observations through "+day.value;
+        function page(at) {
+          host.replaceChildren();
+          if(!result.values.length) return;
+          host.append(terminalTable(result.head,result.values.slice(at,at+15).map(r=>r.map(v=>
+            typeof v==="number"?v.toLocaleString("en-US",{maximumSignificantDigits:10}):v))));
+          if(at) host.append(tb("Previous records",()=>page(at-15)));
+          if(at+15<result.values.length) host.append(tb("More records",()=>page(at+15)));
+        }
+        page(0);return;
+      }
+      const results=activityRows(data,day.value);
+      status.textContent=Object.values(results).flat().length+" dated records · local input · completeness supplied by analyst.";
+      function stack(...lines) {
+        const cell=tn("div");
+        for(const value of lines) cell.append(tn("div",value??"—"));
+        return cell;
+      }
+      for(const [kind,title,labels,format] of [
+        ["shortSales","Reported short-sale flow · venue sample, separate from short interest",
+          ["Venue","Short sh","Exempt sh","Total sh","Combined %","Basis"],r=>r.slice(10)],
+        ["failures","Failures to deliver · settlement balance, never summed across dates",
+          ["Security","Balance sh","Ref USD","Reference value USD","Basis"],r=>r.slice(10)],
+        ["positions","CFTC positioning · contracts by report category",
+          ["Contract","Category / scope","Long","Short","Spreading","Net","Open interest","Net % OI","Basis"],
+          r=>[r[10],stack(r[11],r[12]),...r.slice(13)]],
+        ["block","Published block comparisons · supplied ATS and non-ATS totals",
+          ["Block definition","ATS trades","Non-ATS trades","ATS % trades","ATS shares","Non-ATS shares","ATS % shares"],r=>r.slice(10)],
+        ["registrations","Broker-dealer registration categories · counts may overlap",
+          ["Type","Firms","Coverage","Definition"],r=>r.slice(10)],
+        ["structured","Securitized products · reported aggregates only",
+          ["Product / class","Vintage / rating","Term / coupon %","Price / basis","Volume / unit / status","Frequency","Definition"],
+          r=>[stack(r[10],r[11]),stack(r[12],r[13]),stack(r[14],r[15]),stack(r[16],r[17]),stack(r[18],r[19],r[20]),r[21],r[22]]]
+      ]) if(results[kind].length) host.append(tn("h3",title),terminalTable(
+        ["ID / universe","Start / end","Published / known","Source / citation","Version",...labels],
+        results[kind].map(r=>[stack(r[0],r[1]),stack(r[6],r[2]),stack(r[3],r[4]),stack(r[5],r[9]),stack(r[7],r[8]),...format(r)])));
+      for(const [kind,title,fields] of [
+        ["ats","ATS activity · reported totals only",["Facilities","Shares","Trades","Volume HHI","Coverage"]],
+        ["otc","OTC and listed activity",["Market","Venue","Shares","Reported event"]],
+        ["short","Short interest and liquidity",["Short shares","Start","Sessions","Calendar","Basis","ADV","Days to cover","Check"]],
+        ["debt","Debt breadth and volume",["Product","Category","Issues","Volume","Unit","Sentiment"]]
+      ]) if(results[kind].length) host.append(tn("h3",title),terminalTable(
+        ["ID","Universe","Period end","Published","Known","Source",...fields],results[kind]));
+    } catch(e) {status.textContent=e.message;}
+  }
+  function clear() {
+    version++;
+    data=null;
+    file.value="";
+    show();
+  }
+  file.onchange=async()=>{
+    const f=file.files[0];
+    clear();
+    const request=version;
+    if (!f) return;
+    try {
+      if (f.size>1048576) throw Error();
+      const parsed=JSON.parse(await f.text());
+      if (request!==version) return;
+      if (!Array.isArray(parsed) && !parsed?.digital) throw Error();
+      data=parsed;
+      show();
+    } catch {if (request===version) status.textContent="Use an activity array or digital extract up to 1 MiB.";}
+  };
+  day.oninput=show;
+  const help=tn("details");
+  help.append(tn("summary","File fields and methodology"));
+  for(const line of [
+    "Digital object · permitted true, universe, method, digital and rows. Each has id, end, published, known and source. All dates YYYY-MM-DD. No wallet data.",
+    "Supply · asset, chain, contract, kind (Native or Bridged), circulating, start, minted, burned. Dilution · asset, circulating, total, maximum, priceUSD, unlock, units, terms.",
+    "Markets · asset, wrapped, capUSD. Venues · asset, venue, market Spot, coverage, reportedUSD, adjustedUSD. Protocol · chain, start, protocol, deduplicated, tvlUSD, liquidUSD, feesUSD, revenueUSD, distributedUSD. Pools · chain, start, pool, base, quote, baseReserve, quoteReserve, tvlUSD, ohlc, basis.",
+    "Use an array with kind, source, id, universe, end, published and known. Dates use YYYY-MM-DD. Keep revisions separate. Use null for suppressed counts.",
+    "For block, registrations, structured, shortSales, failures and positions add start, version, definition and citation. Keep a stable id per source cell. Earlier revisions remain visible.",
+    "Set start equal to end for the following snapshots. shortSales · venue, shortShares (excluding exempt), exemptShares and totalShares. failures · security, balance and referenceUSD. positions · contract, category, scope (Futures only or Futures and options), long, short, spreading and openInterest. Supply directional positions net of separate spread counts.",
+    "block · atsTrades, otherTrades, atsShares and otherShares. Use other for non-ATS only. Use one threshold and universe per row. No inferred trades.",
+    "registrations · registration, firms and coverage. Aggregate counts only. Overlapping registrations are never added.",
+    "structured · product, issuerClass, vintage, rating, term, couponPct, price, priceBasis, volume, volumeUnit, volumeStatus (Reported, Capped or Suppressed), frequency (Daily, Weekly or Monthly). Keep missing values null.",
+    "ats · Supply complete (boolean) and facilities with name, shares and trades. Use comparable ATS only. HHI sums squared percentage volume shares across fully reported facilities. ATS designation alone does not identify dark pools.",
+    "otc · Include market (OTC equity or Listed off-exchange), venue, shares and event (text or null).",
+    "short · Include interest in shares, start, calendar, expected sessions (count), adjustment basis, comparable (boolean) and ordered volumes with date and shares. Use field names sessions and basis. Days to cover uses short interest divided by average daily volume. Verify sessions and splits. No borrow or squeeze forecast.",
+    "debt · Supply product, category, issues, volume, unit and sentiment. Use provider labels and null for absent measures. Keep 144A separate. No quotes or trade-level access."
+  ]) help.append(tn("p",line,"val-note"));
+  controls.append(tb("Clear activity",clear));
+  panel.append(tn("summary","Delayed market activity · off-exchange, short sales, settlement, CFTC, debt, registrations and digital assets"),
+    tn("p","Open authorized aggregate records for private review. Nothing is submitted, saved or matched to live prices.","val-note"),
+    controls,help,status,host);
+  $("market-board").after(panel);
+}
+
+// A venue's supplied calendar is authoritative only for this private extract.
+// Absolute bounds avoid guessing which occurrence of a repeated wall time is meant.
+function venueSessions(packet, through) {
+  function check(ok, reason) {
+    if (!ok) throw Error(reason || "Check venue, IANA zone, dates and calendar format.");
+  }
+  const text=v=>typeof v==="string" && v.trim()===v && v.length>0 && v.length<=120 && !/[\x00-\x1f]/.test(v);
+  const instant=v=>typeof v==="string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v) &&
+    Number.isFinite(Date.parse(v)) && new Date(v).toISOString()===v.slice(0,-1)+".000Z";
+  const day=v=>typeof v==="string" && v.length===10 && instant(v+"T00:00:00Z");
+  const iso=ms=>new Date(ms).toISOString().slice(0,10);
+  check(packet && instant(through));
+  const {venue,zone,from,to,sessions,prints=[]}=packet;
+  check(text(venue) && /^[A-Z0-9]{4}$/.test(venue) && text(zone) && (zone==="UTC" || zone.includes("/")));
+  check(day(from) && day(to) && from<=to && Date.parse(to)-Date.parse(from)<=365*86400000 &&
+    Array.isArray(sessions) && sessions.length<=1500 && Array.isArray(prints) && prints.length<=5000);
+  let clock;
+  try {
+    clock=new Intl.DateTimeFormat("en-GB",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit",
+      hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+  } catch { throw Error("Use a supported IANA venue time zone."); }
+  const local=t=>{
+    const f=Object.fromEntries(clock.formatToParts(Date.parse(t)).map(part=>[part.type,part.value]));
+    return f.year+"-"+f.month+"-"+f.day+" "+f.hour+":"+f.minute+":"+f.second;
+  };
+  const chosen=new Map(), versions=new Set(), intervals=[], dates=[];
+  const order=["Pre","Regular","Post"];
+  for (const r of sessions) {
+    check(r && day(r.date) && r.date>=from && r.date<=to && instant(r.published) &&
+      instant(r.known) && r.known>=r.published && text(r.source) && text(r.version),
+      "Check session date, publication, knowledge time, source and version.");
+    const key=r.date+"|"+r.known;
+    check(!versions.has(key),"Two schedules share a date and knowledge time.");
+    versions.add(key);
+    const old=chosen.get(r.date);
+    if (r.known<=through && (!old || old.published<r.published ||
+        (old.published===r.published && old.known<r.known))) chosen.set(r.date,r);
+  }
+  for(let ms=Date.parse(from);ms<=Date.parse(to);ms+=86400000) {
+    const date=iso(ms), r=chosen.get(date);
+    if(!r) {dates.push({date,kind:"Missing"}); continue;}
+    const closed=["Holiday","Weekend","Closed"].includes(r.kind);
+    check((closed || ["Full","Early close"].includes(r.kind)) && Array.isArray(r.windows) &&
+      r.windows.length<=12 && (closed?r.windows.length===0:r.windows.some(w=>w?.phase==="Regular")),
+      "Closed days need no windows. Open days need regular hours.");
+    dates.push(r);
+    let prior=-1;
+    for (const w of r.windows) {
+      check(w && order.includes(w.phase) && order.indexOf(w.phase)>=prior &&
+        instant(w.start) && instant(w.end) && w.start<w.end && Date.parse(w.end)-Date.parse(w.start)<=86400000,
+        "Use ordered Pre, Regular and Post windows with explicit UTC boundaries.");
+      const start=local(w.start), end=local(w.end);
+      check(start.slice(0,10)>=iso(ms-86400000) && start.slice(0,10)<=date &&
+        end.slice(0,10)<=iso(ms+86400000) && (w.phase==="Pre" || end.slice(0,10)>=date),
+        "Window does not belong to this venue date.");
+      check(!intervals.length || intervals.at(-1).end<=w.start,"Windows overlap or run backwards.");
+      prior=order.indexOf(w.phase);
+      intervals.push({...w,date,localStart:start,localEnd:end,complete:w.end<=through});
+    }
+  }
+  const seen=new Set(), totals=new Map();
+  for (const p of prints) {
+    check(p && text(p.id) && text(p.instrument) && text(p.condition) && text(p.unit) &&
+      text(p.source) && p.venue===venue && instant(p.at) && instant(p.known) && p.known>=p.at &&
+      Number.isSafeInteger(p.size) && p.size>0,"Check observation identity, volume, condition, venue and UTC times.");
+    if(p.known>through) continue;
+    check(!seen.has(p.id),"Duplicate observation ID.");
+    seen.add(p.id);
+    const w=intervals.find(i=>p.at>=i.start && p.at<i.end);
+    const phase=w?.phase??"Unassigned", date=w?.date??local(p.at).slice(0,10);
+    const key=JSON.stringify([date,phase,p.instrument,p.condition,p.unit,p.source]);
+    if(!totals.has(key)) totals.set(key,{date,phase,instrument:p.instrument,condition:p.condition,
+      source:p.source,unit:p.unit,size:0,count:0,last:p.at,known:p.known});
+    const agg=totals.get(key);
+    agg.count++;
+    agg.size+=p.size;
+    check(Number.isSafeInteger(agg.size),"Volume exceeds integer precision.");
+    if(p.at>agg.last) agg.last=p.at;
+    if(p.known>agg.known) agg.known=p.known;
+  }
+  return {dates,intervals,volumes:[...totals.values()]};
+}
+
+function initVenueSessions() {
+  const panel=tn("details",undefined,"health-section"), bar=tn("div",undefined,"monitor-controls");
+  const file=tn("input"), cutoff=tn("input"), filter=tn("select"), output=tn("div"), status=tn("p");
+  panel.id="venue-sessions";
+  file.type="file";
+  file.accept=".json";
+  cutoff.type="datetime-local";
+  cutoff.step="1";
+  cutoff.max=cutoff.value=report.as_of+"T23:59:59";
+  status.setAttribute("role","status");
+  for (const name of ["All dates","Exceptions","Missing"]) filter.add(new Option(name,name));
+  for (const [caption,input] of [["Venue JSON ",file],["Known by UTC ",cutoff],["Show days ",filter]]) {
+    const label=tn("label",caption);
+    label.append(input);
+    bar.append(label);
+  }
+  let data=null, request=0;
+  function render() {
+    output.replaceChildren();
+    status.textContent="";
+    if (!data) return;
+    try {
+      if (!cutoff.value || !cutoff.validity.valid) throw Error("Choose a valid UTC cutoff through "+report.as_of+".");
+      const t=cutoff.value+(cutoff.value.length===16?":00Z":"Z");
+      const {dates,intervals,volumes}=venueSessions(data,t);
+      const visible=dates.filter(r=>filter.value==="All dates" ||
+        (filter.value==="Missing"?r.kind==="Missing":r.kind!=="Full"));
+      const wanted=new Set(visible.map(r=>r.date));
+      status.textContent=data.venue+" · "+data.zone+" · "+visible.length+" of "+dates.length+
+        " days · "+dates.filter(r=>r.kind==="Missing").length+" missing · "+t;
+      if (visible.length) output.append(terminalTable(["Venue day","Schedule","Regular hours · local","Version","Published UTC","Known UTC","Source"],
+        visible.map(r=>[r.date,r.kind,intervals.filter(w=>w.date===r.date && w.phase==="Regular")
+          .map(w=>w.localStart+" – "+w.localEnd).join(" / ")||"—",r.version,r.published,r.known,r.source])));
+      const hours=intervals.filter(w=>wanted.has(w.date));
+      if (hours.length) output.append(tn("h3","Scheduled windows"),terminalTable(
+        ["Venue day","Phase","Local start","Local end","Start UTC","End UTC","At cutoff"],
+        hours.map(w=>[w.date,w.phase,w.localStart,w.localEnd,w.start,w.end,w.complete?"Ended":w.start>t?"Upcoming":"In window"])));
+      const rows=volumes.filter(v=>filter.value==="All dates" || wanted.has(v.date));
+      if(rows.length) output.append(tn("h3","Observed volume only · coverage unknown"),terminalTable(
+        ["Day","Instrument","Phase","Condition","Count","Size","Unit","Last UTC","Known UTC","Source"],
+        rows.map(v=>[v.date,v.instrument,v.phase,v.condition,v.count,v.size.toLocaleString("en-US"),v.unit,v.last,v.known,v.source])));
+    } catch(e) { output.replaceChildren(); status.textContent=e.message; }
+  }
+  function clear() {
+    request++;
+    file.value="";
+    data=null;
+    filter.selectedIndex=0;
+    render();
+  }
+  file.onchange=async()=>{
+    const f=file.files[0];
+    clear();
+    const id=request;
+    if(!f) return;
+    try {
+      if(f.size>2097152) throw Error();
+      const value=JSON.parse(await f.text());
+      if(id!==request) return;
+      if(!value || typeof value!=="object") throw Error();
+      data=value;
+      render();
+    } catch { if(id===request) status.textContent="Use a venue JSON object up to 2 MiB."; }
+  };
+  filter.onchange=cutoff.oninput=render;
+  window.addEventListener("pagehide",clear);
+  bar.append(tb("Clear calendar",clear));
+  const help=tn("details");
+  help.append(tn("summary","File fields and conventions"),
+    tn("p","Enter venue (MIC), zone (IANA), from and to (YYYY-MM-DD, up to 366 days), sessions and optional prints. Timestamps use YYYY-MM-DDTHH:mm:ssZ.","val-note"),
+    tn("p","Session fields are date, kind (Full, Early close, Holiday, Weekend or Closed), source, version, published, known and windows. Each window has phase (Pre, Regular or Post), start and exclusive end. Use [] on closed days.","val-note"),
+    tn("p","Optional observations need id, venue, instrument, source, condition, size, unit, at and known. Unassigned means outside supplied hours or missing coverage. No inferred closing prices.","val-note"));
+  panel.append(tn("summary","Venue sessions · hours, exceptions and volume"),
+    tn("p","Private schedule extract · latest known revision per day. Hours describe a schedule only. Confirm actual availability with the venue.","val-note"),bar,help,status,output);
+  $("market-activity").after(panel);
+}
+
+function digitalActivity(p,through) {
+  const text=v=>typeof v==="string" && v.length>0 && v.trim()===v && v.length<=150;
+  const day=d=>text(d) && /^\d{4}-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) &&
+    new Date(d).toISOString().slice(0,10)===d;
+  const amount=n=>Number.isFinite(n) && n>=0 && n<=1e21;
+  const check=(ok,msg)=>{if(!ok) throw Error(msg);};
+  check(p?.permitted===true && text(p.universe) && text(p.method) && text(p.digital) && day(through) &&
+    Array.isArray(p.rows) && p.rows.length && p.rows.length<=2000,"Supply permitted aggregate digital records and method.");
+  const latest=new Map(), seen=new Set();
+  for(const r of p.rows) {
+    check(day(r?.known),"Check release knowledge date.");
+    if(r.known>through) continue;
+    check(text(r.source) && text(r.id) && day(r.published) && day(r.end) && r.end<=r.published && r.published<=r.known,
+      "Verify date order and source.");
+    const version=JSON.stringify([r.id,r.known]);
+    check(!seen.has(version),"Duplicate version.");seen.add(version);
+    const old=latest.get(r.id);
+    if(!old || r.published>old.published || r.published===old.published && r.known>old.known) latest.set(r.id,r);
+  }
+  const rows=[...latest.values()],keys=new Set();
+  const once=(...parts)=>{
+    const k=JSON.stringify(parts);
+    check(!keys.has(k),"Duplicate economic exposure.");keys.add(k);
+  };
+  const table=(head,values,note)=>({head,values,note:[p.digital,p.universe,p.method,note].join(" · ")});
+  const receipt="Published / known · source", cite=r=>r.published+" / "+r.known+" · "+r.source;
+  if(p.digital==="Supply") {
+    const sums=new Map();
+    for(const r of rows) {
+      check([r.asset,r.chain,r.contract].every(text) && ["Native","Bridged"].includes(r.kind) &&
+        amount(r.circulating) && (r.kind==="Native"?amount(r.minted) && amount(r.burned) && day(r.start) && r.start<=r.end:
+          r.minted===null && r.burned===null),"Check chain, supply, issuance and bridge basis.");
+      once(r.end,r.chain,r.contract);
+      const key=JSON.stringify([r.asset,r.end]);
+      if(r.kind==="Native") sums.set(key,(sums.get(key)??0)+r.circulating);
+    }
+    return table(["Date","Asset","Chain","Contract","Type","Units","From","Minted","Burned","Net","Native total",receipt],
+      rows.map(r=>[r.end,r.asset,r.chain,r.contract,r.kind,r.circulating,r.kind==="Native"?r.start:null,
+        r.minted,r.burned,r.kind==="Native"?r.minted-r.burned:null,sums.get(JSON.stringify([r.asset,r.end]))??null,cite(r)]),
+      "Native units across supplied chains. Bridged units excluded from repeated native totals. Verify lock and release coverage.");
+  }
+  if(p.digital==="Dilution") {
+    return table(["Date","Asset","Circulating","Total","Maximum","USD per token","Max FDV USD","Unlock","Units","Terms",receipt],
+      rows.map(r=>{
+        check(text(r.asset) && amount(r.circulating) && amount(r.total) && r.total>=r.circulating &&
+          (r.maximum===null || amount(r.maximum) && r.maximum>=r.total) && (r.priceUSD===null || amount(r.priceUSD)) &&
+          (r.unlock===null?r.units===null:day(r.unlock) && r.unlock>r.end && amount(r.units) && text(r.terms)),
+          "Check supply bounds, price and dated unlock evidence.");
+        return [r.end,r.asset,r.circulating,r.total,r.maximum,r.priceUSD,
+          r.maximum!==null && r.priceUSD!==null?r.maximum*r.priceUSD:null,r.unlock,r.units,r.unlock?r.terms:null,cite(r)];
+      }),"Maximum supply × same-day supplied price. Scheduled releases are not realized supply.");
+  }
+  if(["Markets","Venues"].includes(p.digital)) {
+    const venue=p.digital==="Venues", groups=new Map();
+    for(const r of rows) {
+      check(text(r.asset) && (venue?text(r.venue) && r.market==="Spot" && amount(r.reportedUSD) &&
+        (r.adjustedUSD===null || amount(r.adjustedUSD)) && text(r.coverage):
+        typeof r.wrapped==="boolean" && amount(r.capUSD)),"Check market coverage, amounts and wrapper flags.");
+      once(r.end,r.asset,venue?r.venue:null);
+      const key=JSON.stringify([r.end,venue?r.asset:null]), group=groups.get(key)??[];
+      if(venue || !r.wrapped) group.push(r);
+      groups.set(key,group);
+    }
+    const values=[];
+    for(const group of groups.values()) {
+      const key=venue?"adjustedUSD":"capUSD";
+      const sum=group.every(r=>r[key]!==null)?group.reduce((s,r)=>s+r[key],0):null;
+      const hhi=sum?group.reduce((s,r)=>s+10000*(r[key]/sum)**2,0):null;
+      for(const r of group) values.push([r.end,r.asset,...venue?[r.venue,r.coverage,r.reportedUSD]:[],
+        r[key],sum?100*r[key]/sum:null,hhi,cite(r)]);
+    }
+    return table(["Date","Asset",...venue?["Spot venue","Coverage","Reported USD"]:[],venue?"Adjusted USD":"Cap USD","Share %","HHI",receipt],
+      values,venue?"Per asset and day. Missing adjusted volume withholds comparison.":"Per supplied market day. Wrapped assets excluded.");
+  }
+  if(p.digital==="Protocol") {
+    return table(["From","Through","Chain","Protocol","TVL USD","Liquid USD","Fees USD","Revenue USD","Distributed USD",receipt],
+      rows.map(r=>{
+        check(text(r.protocol) && text(r.chain) && day(r.start) && r.start<=r.end && r.deduplicated===true &&
+          [r.tvlUSD,r.liquidUSD,r.feesUSD,r.revenueUSD,r.distributedUSD].every(v=>v===null || amount(v)),
+          "Check interval, protocol, deduplication and USD measures.");
+        once(r.chain,r.protocol,r.start,r.end);
+        return [r.start,r.end,r.chain,r.protocol,r.tvlUSD,r.liquidUSD,r.feesUSD,r.revenueUSD,r.distributedUSD,cite(r)];
+      }),"End balances and interval flows are separate. Supplied deduplication only. No cross-chain totals.");
+  }
+  check(p.digital==="Pools","Choose Supply, Dilution, Protocol, Pools, Markets or Venues.");
+  return table(["From","Through","Chain","Pool","Base","Quote","Base reserve","Quote reserve","TVL USD","Open","High","Low","Close",receipt],
+    rows.map(r=>{
+      check([r.chain,r.pool,r.base,r.quote].every(text) && r.base!==r.quote && day(r.start) && r.start<=r.end &&
+        amount(r.baseReserve) && amount(r.quoteReserve) && (r.tvlUSD===null || amount(r.tvlUSD)) &&
+        (r.ohlc===null || Array.isArray(r.ohlc) && r.ohlc.length===4 && r.ohlc.every(amount) &&
+          Math.max(...r.ohlc)===r.ohlc[1] && Math.min(...r.ohlc)===r.ohlc[2] && r.basis==="Trades"),
+        "Check chain, ordered token IDs, balances and trade OHLC bounds.");
+      once(r.chain,r.pool,r.start,r.end);
+      return [r.start,r.end,r.chain,r.pool,r.base,r.quote,r.baseReserve,r.quoteReserve,r.tvlUSD,
+        ...(r.ohlc??[null,null,null,null]),cite(r)];
+    }),"Trade bars in quote per base. Reserve ratios are not executed prices.");
 }

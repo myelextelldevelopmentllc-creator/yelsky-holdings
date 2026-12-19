@@ -5,7 +5,7 @@ All writes use a savepoint so callers retain transaction ownership.
 """
 from __future__ import annotations
 
-from .reviewed_temporal import register_utc_key, utc_key
+from .reviewed_temporal import register_utc_key, reviewed_instant, utc_key
 
 import sqlite3
 from datetime import datetime, timezone
@@ -176,20 +176,16 @@ def resolve(db: sqlite3.Connection, scheme: str, value: str, *,
     The cutoff is a retrieval/observation timestamp, not legal validity or proof
     that a historical listing remains active. Use full ISO UTC timestamps.
     """
-    from datetime import datetime, timezone
-    if as_of is not None:
-        cutoff = datetime.fromisoformat(as_of.replace('Z', '+00:00'))
-        if cutoff.tzinfo is None:
-            raise ValueError('as_of requires an explicit timezone')
-        as_of = cutoff.astimezone(timezone.utc).isoformat()
     query = 'SELECT DISTINCT entity_id FROM entity_identifiers WHERE scheme=? AND value=?'
     params = [scheme, value]
     if scope is not None:
         query += ' AND scope=?'
         params.append(scope)
     if as_of is not None:
-        query += ' AND julianday(observed_at)<=julianday(?)'
-        params.append(as_of)
+        register_utc_key(db)
+        cutoff = reviewed_instant(as_of, invalid="invalid_timestamp", naive="as_of requires an explicit timezone")
+        query += ' AND yelsky_review_utc(observed_at)<=?'
+        params.append(cutoff.isoformat(timespec="microseconds"))
     return [row[0] for row in db.execute(query + ' ORDER BY entity_id', params)]
 
 
@@ -211,13 +207,7 @@ def _timestamp(value: str | None, *, required: bool = False) -> str | None:
         if required:
             raise ValueError('timestamp_required')
         return None
-    try:
-        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    except (AttributeError, TypeError, ValueError) as exc:
-        raise ValueError('invalid_timestamp') from exc
-    if parsed.tzinfo is None:
-        raise ValueError('timezone_required')
-    return parsed.astimezone(timezone.utc).isoformat()
+    return reviewed_instant(value, invalid="invalid_timestamp", naive="timezone_required").isoformat()
 
 
 def _evidence_metadata(*, source: str, evidence_url: str, reviewer: str,

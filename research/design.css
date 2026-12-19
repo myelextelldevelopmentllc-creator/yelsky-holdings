@@ -1,6 +1,11 @@
-/* Imperial Graphite v1. Both workspace layouts share the same visual system. */
+/* Imperial Graphite V8. Both workspace layouts share the same visual system. */
 :root {
   --toolbar: #382d48;
+  --descriptor: #cc8d76;
+  --cell-x: 7px;
+  --cell-y: 2px;
+  --indicator: 2px;
+  --corner: 1px;
   --carbon: #080809;
   --anthracite: #242429;
   --grid: #272729;
@@ -24,7 +29,7 @@
   --negative-scale: #211315, var(--negative), #48191f, var(--body-down), #702932;
   --control: 25px;
   --gap: 3px;
-  --figures: "Iosevka","DejaVu Sans Mono","Liberation Mono",monospace;
+  --figures: "DejaVu Sans Mono","Liberation Mono",monospace;
   --ui: "Iosevka Aile","Roboto Condensed","DejaVu Sans Condensed","Liberation Sans",sans-serif;
   --selected: #34516a;
   --field: #aa96c5;
@@ -3547,7 +3552,18 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 .source-line span {color:var(--text)}
 
 /* Imperial Graphite · institutional SEC workspace. Shared primitives. */
-:root[data-graphite] {font:13px/18px var(--ui);font-variant-numeric:tabular-nums}
+/* Preserve a compact proportional face for prose and constrained layouts. */
+:root[data-graphite] {
+  --reading:"DejaVu Sans Condensed","Liberation Sans",sans-serif;
+  font:13px/18px var(--ui);
+  font-variant-numeric:tabular-nums lining-nums;
+}
+@media (min-width:1200px) {
+  :root[data-graphite] {--ui:var(--figures)}
+  [data-graphite] .main :is(p.val-note,.methodology p,.guide p,article p) {
+    font-family:var(--reading);
+  }
+}
 :root[data-graphite][data-theme="dark"] {
   --bg:var(--carbon);--surface:var(--chrome);--surface-2:var(--anthracite);
   --border-strong:var(--border);--text:var(--ink);--muted:var(--pewter);
@@ -3579,7 +3595,7 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 [data-graphite] .main :is(button:not(:disabled),summary):hover {border-color:var(--accent);text-decoration:underline}
 [data-graphite] .main :is(button.btn,.terminal-tabs button)[aria-pressed=true],
 [data-graphite] #market-board button[aria-pressed=true] {background:var(--selected);color:var(--chrome-text);border-bottom:2px solid var(--chrome-text)}
-[data-graphite] .main :is(table td,table th) {padding:2px 7px;line-height:18px;font-size:13px;font-variant-numeric:tabular-nums}
+[data-graphite] .main :is(table td,table th) {padding:var(--cell-y) var(--cell-x);line-height:18px;font-size:13px;font-variant-numeric:tabular-nums}
 [data-graphite] .main :is(table th,.health-card h3) {font:600 13px/18px var(--ui);background:var(--surface-2);letter-spacing:0;text-transform:none;color:var(--ink)}
 [data-graphite] .main .tablewrap {border-radius:1px;max-width:100%;overflow:auto}
 [data-graphite] .main a:not(.identity,.btn,.active) {color:var(--accent)}
@@ -3853,4 +3869,103 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
     white-space:normal;overflow-wrap:anywhere;text-align:right;border:0;padding:1px 3px
   }
   [data-graphite] #issuer-coverage td::before {content:attr(data-heading);text-align:left;color:var(--muted);font:12px/18px var(--ui)}
+}
+
+/* V8 semantic states. Secondary chart ranges and filters retain selection blue. */
+:root[data-graphite][data-theme=dark] {
+  --label:var(--descriptor);
+  --selection-ink:var(--carbon);
+  --selection-fill:var(--field);
+}
+:root[data-graphite][data-theme=light] {
+  --label:var(--ink);
+  --selection-ink:var(--chrome-text);
+  --selection-fill:var(--toolbar);
+}
+[data-graphite] .main #graphite-functions button[aria-pressed=true],
+[data-graphite] .main .terminal-tabs button[aria-pressed=true] {
+  color:var(--selection-ink);
+  background:var(--selection-fill);
+  border-radius:var(--corner);
+  box-shadow:none;
+  border-bottom:var(--indicator) solid currentColor;
+  padding-bottom:1px;
+  font-weight:700;
+}
+[data-graphite] .main #graphite-functions [aria-pressed=true] small {color:inherit;font-weight:700}
+[data-graphite] .main #graphite-functions button {white-space:nowrap}
+[data-graphite] .main :is(#issuer-monitor,.terminal-table,#gp-history,.scan-grid) th,
+[data-graphite] .main :is(.kv>span:first-child,.val-controls>label,#gp .gp-tools label) {
+  color:var(--label);
+}
+[data-graphite] .main :is(#issuer-monitor,.terminal-table,#gp-history) th button {color:inherit}
+[data-graphite] .main #issuer-monitor td {padding-block:var(--cell-y)}
+[data-graphite] .main #issuer-monitor td button {min-height:20px;padding-block:0;line-height:16px}
+[data-graphite] .main #issuer-monitor tr:focus-within td:first-child {
+  box-shadow:inset var(--indicator) 0 var(--field);
+}
+[data-graphite] .main #issuer-monitor tr:is(:hover,:focus-within) td button {color:var(--chrome-text);background:var(--chrome)}
+[data-graphite] :is(#terminal-command-query,#global-search,#monitor-search):enabled {
+  caret-color:var(--focus);
+  border-color:var(--focus);
+}
+[data-graphite] #terminal-command {border-radius:var(--corner);border:1px solid var(--focus);box-shadow:none}
+/* Command options set their foreground inline via --chrome-text. */
+[data-graphite][data-theme=dark] #terminal-command-results button[aria-selected=true] {
+  --chrome-text:var(--selection-ink);
+}
+[data-graphite][data-theme=light] #terminal-command-results button:not([aria-selected=true]) {
+  --chrome-text:var(--ink);
+  color:var(--ink);
+}
+[data-graphite] #terminal-command #terminal-command-results button[aria-selected=true] {
+  color:var(--selection-ink);background:var(--selection-fill);
+  border-color:currentColor;text-decoration:underline;
+}
+[data-graphite] #terminal-command-results [aria-selected=true] :is(small,span,strong) {color:inherit}
+[data-graphite] .main :is(button,summary,a,input,select,textarea,[tabindex]):focus-visible,
+[data-graphite] #terminal-command :focus-visible {
+  outline:var(--indicator) solid var(--focus);
+  outline-offset:1px;
+}
+[data-graphite] .main :is(button,select,input):disabled {cursor:not-allowed;border-style:dashed}
+[data-graphite] .main .monitor-controls:not([hidden]) {
+  display:flex;align-items:center;flex-wrap:wrap;gap:var(--gap);
+}
+[data-graphite] .monitor-controls :is(input,select,button,label) {max-width:100%;min-width:0}
+[data-graphite] .main :is(.terminal-table,.tablewrap) {font-variant-numeric:tabular-nums}
+[data-graphite] .main :is(.table-wrap,.tablewrap,.monitor-scroll) {scroll-padding-block:var(--control)}
+@media (forced-colors:active) {
+  [data-graphite] .main #graphite-functions button[aria-pressed=true] {border:2px solid Highlight}
+}
+
+/* Private company filters use the common terminal controls and evidence table. */
+#uk-screen .uk-controls:not([hidden]) {
+  display:flex; align-items:end; flex-wrap:wrap; gap:5px 10px; margin:5px 0;
+}
+#uk-screen .uk-controls > * {max-width:100%; min-width:0}
+#uk-screen label {display:grid;gap:2px;color:var(--muted);font:13px/18px var(--ui)}
+#uk-screen label :is(input,select) {max-width:100%;min-width:0}
+#uk-screen label select {max-width:min(24ch,100%)}
+#uk-screen input[type=checkbox] {width:17px;height:17px}
+#uk-screen .terminal-table :is(th,td) {text-align:left;white-space:normal;overflow-wrap:anywhere}
+#uk-screen .terminal-table td:first-child {min-width:145px}
+#uk-screen .terminal-table td:is(:nth-child(2),:nth-child(7),:nth-child(8)) {white-space:nowrap;font-family:var(--figures)}
+#uk-screen .terminal-table td:nth-child(8) {text-align:right}
+
+/* Fit published comparisons inside the split Macro workspace. */
+:is(#published-rates, #published-energy, #published-labor) .terminal-table :is(th,td) {
+  min-width: 0;
+  text-align: right;
+  padding-inline: 4px;
+}
+:is(#published-rates, #published-energy, #published-labor) .terminal-table :is(th,td):first-child {
+  text-align: left;
+}
+:is(#published-rates, #published-energy, #published-labor) .terminal-table td:not(:first-child) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+:is(#published-rates, #published-energy) .terminal-table td:first-child {
+  white-space: nowrap;
 }

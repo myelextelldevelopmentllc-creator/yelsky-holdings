@@ -1,0 +1,40 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const fn=vm.runInNewContext(fs.readFileSync("research/investments.js","utf8")+";issuerDisclosures");
+const cik="0000320193", through="2025-05-01";
+const base={cik,entity:"TEST",linkSource:"Fixture",linkKnown:"2025-01-20"};
+const r={id:"1",entity:base.entity,sequence:1,version:"a",replaces:null,source:"Synthetic",
+  filed:"2025-02-01",known:"2025-02-03",currency:"USD"};
+const run=(analysis,rows,t=through,h=false)=>fn({...base,analysis,rows},cik,t,h);
+const fee={...r,start:"2024-01-01",end:"2024-12-31",engagement:"Audit",auditor:"Firm",audit:50,related:25,tax:20,other:5};
+assert.equal(run("Audit fees",[fee]).rows[0][11],25);
+assert.equal(run("Audit fees",[{...fee,tax:null}]).rows[0][11],null);
+assert.equal(run("Audit fees",[{...fee,tax:0,other:0,audit:0,related:0}]).rows[0][11],null);
+const award={...r,kind:"Grant",agency:"F",program:"P",recipientId:"X",recipient:"Test",awarded:"2025-01-01",amount:90,status:"Active"};
+const next={...award,sequence:2,version:"b",replaces:"a",amount:120,known:"2025-04-03",filed:"2025-04-02"};
+const second={...award,id:"2",amount:30};
+const batch=[next,award,second,{...second,id:"3",kind:"Contract"},{...second,id:"4",status:"Cancelled"}];
+const latest=run("Funding",batch);
+assert.equal(latest.rows.length,4);
+assert.equal(latest.totals.length,3);
+assert.equal(latest.totals[0].at(-1),150);
+assert.equal(run("Funding",batch,through,true).rows.length,5);
+assert.equal(run("Funding",batch,through,true).totals[0].at(-1),150);
+assert.equal(run("Funding",batch,"2025-04-02").totals[0].at(-1),120);
+assert.equal(run("Funding",[award,{...second,amount:null}]).totals[0].at(-1),null);
+assert.equal(run("Funding",batch,"2025-01-01").link,null);
+assert.equal(run("Funding",batch,"2025-02-02").rows.length,0);
+const action={...r,action:"Split-merger",counterparty:"Party",stage:"Announced",stageDate:"2025-01-01",terms:"Draft"};
+const changed={...action,terms:"Amended",stage:"Approved",version:"b",sequence:2,replaces:"a"};
+assert.equal(run("Restructuring",[changed,action]).rows[0][8],"Stage + Terms");
+assert.equal(run("Restructuring",[changed,action]).rows[0][5],"Approved");
+const capital={...r,instrument:"Hybrid",balanceDate:"2025-01-01",issued:50,outstanding:0,trigger:"As disclosed",absorption:null};
+assert.equal(run("Capital",[capital]).rows[0][7],0);
+assert.equal(run("Capital",[capital]).rows[0][9],null);
+for(const bad of [[next],[award,award],[award,{...next,replaces:"unknown"}],[award,{...next,version:"a"}],
+  [{...award,amount:-1}],[{...award,kind:"Loan"}],[{...award,entity:"Other"}],[{...award,known:"2025-01-01"}]])
+  assert.throws(()=>run("Funding",bad));
+assert.throws(()=>fn({...base,analysis:"Funding",rows:[award]},"0000789019",through));
+assert.throws(()=>run("Capital",[{...capital,balanceDate:"2025-05-01"}]));
+assert.throws(()=>run("Audit fees",[{...fee,other:-1}]));
+assert.throws(()=>run("Restructuring",[{...action,stage:"Completed",stageDate:"2025-09-01"}]));
+console.log("Issuer match, version chains, award totals, missing fees, stage changes, capital dates and cutoffs passed");

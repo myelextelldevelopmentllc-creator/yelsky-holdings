@@ -51,7 +51,7 @@ function storedZip(files){
   const dirSize=directory.reduce((n,a)=>n+a.length,0),end=block(22);end.v.setUint32(0,0x06054b50,true);end.v.setUint16(8,Object.keys(files).length,true);end.v.setUint16(10,Object.keys(files).length,true);end.v.setUint32(12,dirSize,true);end.v.setUint32(16,offset,true);
   const all=[...parts,...directory,end.a],output=new Uint8Array(offset+dirSize+22);let i=0;for(const a of all){output.set(a,i);i+=a.length;}return output;
 }
-function financialWorkbook(sections,company,asOf){
+function financialWorkbook(sections,company,asOf,filings=false){
   const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const files={'_rels/.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'};
   files['[Content_Types].xml']='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sections.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>';
@@ -59,10 +59,10 @@ function financialWorkbook(sections,company,asOf){
   files['xl/_rels/workbook.xml.rels']='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+sections.map((_,i)=>'<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join('')+'<Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
   files['xl/styles.xml']='<styleSheet xmlns="'+ns+'"><numFmts count="3"><numFmt numFmtId="164" formatCode="#,##0.0;[Red](#,##0.0);&quot;—&quot;"/><numFmt numFmtId="165" formatCode="0.0%"/><numFmt numFmtId="166" formatCode="0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/><color rgb="FF172B43"/></font><font><b/><sz val="11"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF173452"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf fontId="0" fillId="0" borderId="0" xfId="0"/><xf fontId="1" fillId="2" borderId="0" xfId="0" applyFill="1" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
   for(const [index,s] of sections.entries()){
-    const rows=[[company+' | YELSKY HOLDINGS'],['Decision cutoff',asOf],['USD in millions, except ratios and per-share amounts'],['Exported scenario snapshot; edit assumptions in the website to recalculate.'],[],s.headers,...s.rows.map(r=>r.cells||r)];
+    const rows=[[company+' | YELSKY HOLDINGS'],['Decision cutoff',asOf],[filings?'USD in dollars. Percentages and percentage points as displayed.':'USD in millions, except ratios and per-share amounts'],[filings?'SEC annual snapshot. Blank changes indicate unavailable comparisons.':'Exported scenario snapshot; edit assumptions in the website to recalculate.'],[],s.headers,...s.rows.map(r=>r.cells||r)];
     const cols=Math.max(...rows.map(r=>r.length));
     function column(n){let out='';for(n++;n>0;n=Math.floor((n-1)/26))out=String.fromCharCode(65+(n-1)%26)+out;return out;}
-    const content=rows.map((r,i)=>'<row r="'+(i+1)+'">'+r.map((c,j)=>{const ref=column(j)+(i+1);if(c&&typeof c==='object'){if(c.v===null)return '<c r="'+ref+'"/>';const val=c.fmt==='usd'||c.fmt==='shares'?c.v/1e6:c.v;return '<c r="'+ref+'" s="'+(c.fmt==='percent'?3:c.fmt==='price'?4:2)+'"><v>'+val+'</v></c>';}return '<c r="'+ref+'" s="'+(i===0||i===5?1:0)+'" t="inlineStr"><is><t xml:space="preserve">'+xmlEscape(c??'')+'</t></is></c>';}).join('')+'</row>').join('');
+    const content=rows.map((r,i)=>'<row r="'+(i+1)+'">'+r.map((c,j)=>{const ref=column(j)+(i+1);if(filings && Number.isFinite(c))return '<c r="'+ref+'"><v>'+c+'</v></c>';if(c&&typeof c==='object'){if(c.v===null)return '<c r="'+ref+'"/>';const val=c.fmt==='usd'||c.fmt==='shares'?c.v/1e6:c.v;return '<c r="'+ref+'" s="'+(c.fmt==='percent'?3:c.fmt==='price'?4:2)+'"><v>'+val+'</v></c>';}return '<c r="'+ref+'" s="'+(i===0||i===5?1:0)+'" t="inlineStr"><is><t xml:space="preserve">'+xmlEscape(c??'')+'</t></is></c>';}).join('')+'</row>').join('');
     files['xl/worksheets/sheet'+(index+1)+'.xml']='<worksheet xmlns="'+ns+'"><sheetViews><sheetView workbookViewId="0"><pane ySplit="6" topLeftCell="B7" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="46" customWidth="1"/><col min="2" max="'+Math.max(2,cols)+'" width="22" customWidth="1"/></cols><sheetData>'+content+'</sheetData><pageSetup orientation="landscape" paperSize="9"/></worksheet>';
   }
   return storedZip(files);
@@ -184,7 +184,12 @@ function renderValuationStudio(){
   const controls=valElement('div',undefined,'val-controls'),searchLabel=valElement('label','Find a company'),search=document.createElement('input'),selectLabel=valElement('label','Company'),select=document.createElement('select');search.type='search';search.placeholder='Ticker or company name';search.setAttribute('aria-label','Find company for financial model');select.setAttribute('aria-label','Select company for financial model');searchLabel.append(search);selectLabel.append(select);controls.append(searchLabel,selectLabel);top.append(controls);
   function fill(){const q=search.value.trim().toLowerCase();select.replaceChildren();const rows=report.rows.filter(r=>(r.ticker+' '+r.name).toLowerCase().includes(q));const visible=rows.slice(0,150);if(!q&&valuationCompany&&!visible.includes(valuationCompany))visible.unshift(valuationCompany);for(const r of visible){const opt=document.createElement('option');opt.value=String(report.rows.indexOf(r));opt.textContent=r.ticker+' · '+r.name+' / '+r.exchange;opt.selected=r===valuationCompany;select.append(opt);}if(!rows.length){const opt=valElement('option','No matching companies');opt.value='';select.append(opt);}}
   fill();search.oninput=fill;select.onchange=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};const open=valElement('button','Open model','val-button');open.type='button';open.onclick=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};controls.append(open);
+  bondWorkbench(root);
   if(!valuationCompany){root.append(valElement('div','Search for a company and choose Open model. Historical figures remain available even when valuation inputs are incomplete.','val-body'));return;}
+  if(report.sec_issuers) {
+    mountAnnualReceipts(root,valuationCompany,report.as_of);
+    mountPeriodBridge(root,valuationCompany,report.as_of);
+  }
   const linkedDraft={};
   const row=valuationCompany,body=valElement('div',undefined,'val-body');root.append(body);
   const sectionsHost=document.createElement('div'),tabs=valElement('div',undefined,'val-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Financial model sections');body.append(tabs);
@@ -361,3 +366,833 @@ function renderValuationStudio(){
   tab('Overview');root.append(valElement('div','Research scenario · No live market prices · No investment recommendation · Historical periods use each company’s fiscal calendar. Excel exports contain formatted numeric snapshots; change assumptions in the dashboard to recalculate.','val-footer'));
 }
 if(typeof document!=='undefined')renderValuationStudio();
+
+// Regular, non-callable bullets. Yield is a nominal annual decimal compounded
+// at the payment frequency. Differentiate the discounted flows with respect to it.
+function bulletBond({price,coupon,periods,frequency,remaining,shock}) {
+  if (![price,coupon,periods,frequency,remaining,shock].every(Number.isFinite)
+      || ![1,2,4,12].includes(frequency) || price<=0 || price>10000 || coupon<0 || coupon>100
+      || !Number.isInteger(periods) || periods<1 || periods>100*frequency
+      || remaining<=0 || remaining>1 || Math.abs(shock)>10000)
+    throw Error("Check price, coupon, payment count (up to 100 years), fraction and yield shock.");
+  const payment=coupon/frequency;
+  const accrued=payment*(1-remaining), dirty=price+accrued;
+  function pv(y) {
+    const rate=1+y/frequency;
+    let value=0, time=0, curvature=0;
+    for(let i=0;i<periods;i++) {
+      const t=i+remaining, flow=payment+(i===periods-1?100:0);
+      if (!flow) continue;
+      const present=flow/Math.pow(rate,t);
+      value+=present;
+      time+=present*t/frequency;
+      curvature+=present*t*(t+1)/(frequency*rate)**2;
+    }
+    return {value,time,curvature};
+  }
+  let lo=-frequency*(1-1e-10), hi=1;
+  while(hi<1024 && pv(hi).value>dirty) hi*=2;
+  if (pv(lo).value<dirty || pv(hi).value>dirty)
+    throw Error("Yield outside the supported numerical range.");
+  for(let i=0;i<90;i++) {
+    const mid=(hi+lo)/2;
+    if (pv(mid).value>dirty) lo=mid;
+    else hi=mid;
+  }
+  const ytm=(hi+lo)/2, result=pv(ytm);
+  const macaulay=result.time/dirty, modified=macaulay/(1+ytm/frequency);
+  const convexity=result.curvature/dirty;
+  if (!Number.isFinite(modified+convexity+result.value) || Math.abs(result.value-dirty)>1e-9*dirty)
+    throw Error("Yield could not be verified by repricing.");
+  const shift=shock/10000, stressed=ytm+shift;
+  const shifted=stressed>-frequency ? pv(stressed).value : NaN;
+  return {accrued,dirty,ytm,macaulay,modified,convexity,dv01:modified*dirty/10000,
+    shifted:Number.isFinite(shifted)?shifted:null,
+    estimate:dirty*(1-modified*shift+convexity*shift*shift/2)};
+}
+
+// Dated Treasury constant maturities from the public series response only.
+// A missing standard point must not silently widen an interpolation interval.
+function treasuryBenchmark(packet,cutoff,today) {
+  const day=d=>typeof d==="string" && /^20\d\d-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  const stamp=packet?.checked;
+  if(typeof stamp!=="string" || !/^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(stamp) ||
+     !day(stamp.slice(0,10)) || !Number.isFinite(Date.parse(stamp)) || Date.parse(stamp)>today ||
+     !day(cutoff) || !packet.series) throw Error();
+  const curves=new Map();
+  for(const [key,term] of [["t3m",0.25],["t2y",2],["t10y",10],["t30y",30]]) {
+    const rows=packet.series[key];
+    if(rows==null) continue;
+    if(!Array.isArray(rows) || rows.length>6) throw Error();
+    let previous="";
+    for(const row of rows) {
+      if(!Array.isArray(row) || row.length!==2 || !day(row[0]) || row[0]<=previous ||
+          row[0]>stamp.slice(0,10) || !Number.isFinite(row[1]) || Math.abs(row[1])>100) throw Error();
+      previous=row[0];
+      if(row[0]>cutoff) continue;
+      if(!curves.has(row[0])) curves.set(row[0],new Map());
+      curves.get(row[0]).set(term,row[1]);
+    }
+  }
+  if(!curves.size) throw Error();
+  return curves;
+}
+
+function indicativeSpread(curve,params,ytm) {
+  const years=(params.periods-1+params.remaining)/params.frequency;
+  const tenors=[0.25,2,10,30];
+  const high=tenors.find(t=>t>=years);
+  if(!high || years<tenors[0]) throw Error("Use a maturity from 3 months to 30 years. No extrapolation.");
+  const low=years===high?high:tenors[tenors.indexOf(high)-1];
+  if(!curve.has(low)||!curve.has(high)) throw Error("Required maturity unavailable on this date.");
+  const weight=low===high?0:(years-low)/(high-low);
+  const reference=curve.get(low)+(curve.get(high)-curve.get(low))*weight;
+  const rate=200*Math.expm1(params.frequency/2*Math.log1p(ytm/params.frequency));
+  const bp=100*(rate-reference);
+  if(!Number.isFinite(bp)) throw Error("Yield convention unavailable.");
+  return {years,low,high,reference,rate,bp};
+}
+
+function bondBenchmark(panel) {
+  const box=tn("section"), controls=tn("div",undefined,"monitor-controls"), day=tn("select");
+  box.id="treasury-benchmark";
+  const message=tn("p","","val-note"), result=tn("div");
+  result.setAttribute("role","status");
+  const label=tn("label","Observation date ");
+  label.append(day);
+  day.disabled=true;
+  let curves=null, scenario=null;
+  function draw() {
+    result.replaceChildren();
+    if(!curves || !day.value) return;
+    if(!scenario) {result.textContent="Enter valid USD bond terms for this observation date.";return;}
+    try {
+      const {params,ytm}=scenario, curve=curves.get(day.value);
+      const s=indicativeSpread(curve,params,ytm);
+      const format=t=>t===0.25?"3M":t+"Y";
+      const point=t=>format(t)+" "+curve.get(t).toFixed(2)+"%";
+      const basis=s.low===s.high?point(s.low):"Linear interpolation · "+point(s.low)+" to "+point(s.high);
+      result.append(terminalTable(["Date","Years left","Bond yield %","Treasury %","Spread bp"],
+        [[day.value,s.years.toFixed(3),s.rate.toFixed(4),s.reference.toFixed(4),(s.bp>=0.005?"+":"")+s.bp.toFixed(2)]]),
+        tn("p",basis+" · Semiannual-equivalent yield less Treasury. Indicative spread only.","val-note"));
+    } catch(e) { result.textContent=e.message; }
+  }
+  const load=tb("Load Treasury dates",async()=>{
+    load.disabled=day.disabled=true;
+    curves=null;result.replaceChildren();day.replaceChildren();
+    message.textContent="Loading public Treasury observations…";
+    try {
+      const response=await fetch(priceHost+"/series",{credentials:"omit",redirect:"error",cache:"no-store",
+        referrerPolicy:"no-referrer",signal:AbortSignal.timeout(12000)});
+      if(!response.ok) throw Error();
+      const packet=await response.json();
+      curves=treasuryBenchmark(packet,report.as_of,Date.now());
+      day.add(new Option("Choose date",""));
+      for(const d of [...curves.keys()].sort().reverse()) day.add(new Option(d,d));
+      day.disabled=false;
+      message.textContent="Federal Reserve H.15 via FRED · checked "+packet.checked+" · latest published vintage through "+report.as_of+".";
+      load.textContent="Refresh Treasury dates";
+    } catch { message.textContent="Treasury data unavailable. No benchmark applied."; }
+    finally {load.disabled=false;}
+  });
+  day.onchange=draw;
+  controls.append(load,label);
+  box.append(tn("h4","USD bond spread to Treasury"),
+    tn("p","Use a price and remaining term for the selected date. This scenario uses your inputs and published Treasury rates. It is neither a market quote nor an option-adjusted spread.","val-note"),
+    controls,message,result);
+  panel.append(box);
+  return value=>{scenario=value;draw();};
+}
+
+function bondWorkbench(root) {
+  const panel=valElement("details",undefined,"val-body");
+  panel.id="bond-study";
+  const fields=valElement("div",undefined,"val-inputs");
+  const output=valElement("div"), inputs={};
+  output.setAttribute("role","status");
+  panel.append(valElement("summary","Fixed income · Yield, duration and convexity"),
+    valElement("p","Standalone scenario per 100 face, independent of the company model. Regular fixed coupons, redemption at par, no options or default. Use the applicable day count to enter the fraction left until the next coupon (1 on a coupon date).","val-note"),
+    fields,output);
+  for(const [key,label,value] of [
+    ["price","Clean price per 100",""],["coupon","Annual coupon (%)",""],
+    ["frequency","Payments per year","2"],["periods","Payments remaining",""],
+    ["remaining","Period left (0–1, excluding 0)","1"],["shock","Yield shift (bp)","100"]
+  ]) {
+    const group=valElement("label",label);
+    const input=document.createElement(key==="frequency"?"select":"input");
+    if (key==="frequency") {
+      for(const n of [1,2,4,12]) input.add(new Option(String(n),String(n)));
+    } else {
+      input.type="number";
+      input.step=key==="periods"?"1":"any";
+    }
+    input.value=value;
+    input.oninput=calculate;
+    inputs[key]=input;
+    group.append(input);
+    fields.append(group);
+  }
+  const benchmark=report.sec_issuers?bondBenchmark(panel):()=>{};
+  function calculate() {
+    benchmark(null);
+    output.replaceChildren();
+    const params={};
+    for(const [key,input] of Object.entries(inputs)) {
+      if (!input.value.trim()) {
+        output.textContent="Enter all terms. Use 0 for a zero coupon.";
+        return;
+      }
+      params[key]=Number(input.value);
+    }
+    try {
+      const b=bulletBond(params);
+      benchmark({params,ytm:b.ytm});
+      const fmt=n=>n.toLocaleString("en-US",{minimumFractionDigits:4,maximumFractionDigits:6});
+      output.append(terminalTable(["Yield to maturity","Accrued","Dirty price","Macaulay (yr)","Modified (yr)",
+        "Convexity (yr²)","DV01 per 100"],[[fmt(100*b.ytm)+"%",fmt(b.accrued),fmt(b.dirty),
+          fmt(b.macaulay),fmt(b.modified),fmt(b.convexity),fmt(b.dv01)]]),
+        valElement("p",b.shifted===null?"Shift outside the supported pricing range.":
+          "Shift "+params.shock+" bp · Repriced dirty "+fmt(b.shifted)+" · Change "+fmt(b.shifted-b.dirty)+
+          " · Duration and convexity approximation "+fmt(b.estimate),"val-note"),
+        valElement("p","Source · Your inputs. Nominal annual yield compounded at coupon frequency. DV01 is the approximate loss for +1 bp. Local approximation can diverge for large shifts.","val-note"));
+    } catch (e) { output.textContent=e.message; }
+  }
+  calculate();
+  root.append(panel,debtDirectoryPanel());
+}
+
+function debtDirectory(rows,at,query="") {
+  function check(ok,msg) {if(!ok) throw Error(msg);}
+  const text=v=>typeof v==="string" && !!v.trim() && v.trim()===v && v.length<=200;
+  const day=d=>text(d) && /^\d{4}-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) &&
+    new Date(d).toISOString().startsWith(d);
+  const stamp=d=>text(d) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().replace(".000","")===d;
+  const money=x=>Number.isSafeInteger(x) && x>=0;
+  check(stamp(at) && Array.isArray(rows) && rows.length && rows.length<=3000,"Supply a valid UTC cutoff and 1–3,000 entries.");
+  const groups=new Map(), terms=new Map();
+  for(const r of rows) {
+    check(stamp(r?.known),"Use UTC timestamps with seconds and Z.");
+    if(r.known>at) continue;
+    check([r.id,r.instrument,r.version,r.issuer,r.source].every(text) && ["Bond","Municipal","Auction"].includes(r.type),
+      "Check instrument, issuer, source, record ID, type and version.");
+    if(!groups.has(r.id)) groups.set(r.id,[]);
+    groups.get(r.id).push(r);
+  }
+  const bonds=[],events=[],auctions=[],history=[];
+  const q=query.trim().toLowerCase();
+  for(const versions of groups.values()) {
+    versions.sort((a,b)=>a.known.localeCompare(b.known));
+    let prior;
+    const seen=new Set();
+    for(const v of versions) {
+      check(!seen.has(v.version) && (prior?v.replaces===prior.version && prior.known<v.known &&
+        prior.instrument===v.instrument && prior.type===v.type && prior.issuer===v.issuer:v.replaces===null),
+        "Check record version order and instrument identity.");
+      prior=v; seen.add(v.version);
+    }
+    const r=prior;
+    if(r.type==="Bond") {
+      check(!terms.has(r.instrument) && text(r.currency) && /^[A-Z]{3}$/.test(r.currency) && text(r.seniority) &&
+        day(r.issue) && day(r.maturity) && r.issue<r.maturity &&
+        (r.couponPct===null || Number.isFinite(r.couponPct) && r.couponPct>=0 && r.couponPct<=100),
+        "Check unique bond terms, coupon %, currency and dates.");
+      terms.set(r.instrument,r.issuer);
+    }
+    if(![r.id,r.instrument,r.issuer,r.type,r.category,r.seniority,r.currency].some(s=>text(s)&&s.toLowerCase().includes(q))) continue;
+    const common=[r.id,r.instrument,r.issuer];
+    history.push(...versions.map(v=>[v.id,v.version,v.replaces,v.known,v.source]));
+    if(r.type==="Bond") {
+      const d=at.slice(0,10);
+      bonds.push([...common,r.currency,r.seniority,r.issue,r.maturity,r.couponPct,
+        d<r.issue?"Pre-issue":d>=r.maturity?"At or past maturity":"Within term"]);
+    } else if(r.type==="Municipal") {
+      check(day(r.event) && text(r.category) && stamp(r.filed) && r.event<=r.filed.slice(0,10) && r.filed<=r.known,
+        "Check municipal event, disclosure type and filing timestamp.");
+      events.push([...common,r.category,r.event,r.filed,(Date.parse(r.filed.slice(0,10))-Date.parse(r.event))/86400000]);
+    } else {
+      check(stamp(r.announced) && r.announced<=r.known && typeof r.reopening==="boolean" && day(r.settlement),
+        "Check announcement, settlement and reopening flag.");
+      const identity=[...common,r.reopening?"Reopening":"New issue",r.settlement,r.announced];
+      if(r.results===null) {
+        check(["tendered","accepted","allocations","highYieldPct"].every(k=>r[k]==null),"Remove unpublished auction fields.");
+        auctions.push([...identity,"Pending",null,null,null,null,null,null,null]);
+        continue;
+      }
+      check(stamp(r.results) && r.announced<=r.results && r.results<=r.known &&
+        money(r.tendered) && money(r.accepted) && r.accepted>0 && r.tendered>=r.accepted &&
+        (r.highYieldPct===null || Number.isFinite(r.highYieldPct) && Math.abs(r.highYieldPct)<=100),
+        "Verify result time, comparable tendered and accepted dollars and auction high yield.");
+      const alloc=r.allocations;
+      if(alloc!==null) check(Array.isArray(alloc) && alloc.length===3 && alloc.every(money) &&
+        alloc.reduce((x,y)=>x+y,0)===r.accepted,"Competitive allocations must sum to competitive accepted dollars.");
+      auctions.push([...identity,r.results,r.tendered,r.accepted,r.tendered/r.accepted,r.highYieldPct,...(alloc??[null,null,null])]);
+    }
+  }
+  for(const row of [...events,...auctions]) check(!terms.has(row[1]) || terms.get(row[1])===row[2],"Resolve issuer mismatch.");
+  return {bonds,events,auctions,history};
+}
+
+function debtDirectoryPanel() {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="debt-directory";
+  Object.assign(controls.style,{display:"flex",flexWrap:"wrap",alignItems:"center",gap:"6px"});
+  const input=tn("input"),time=tn("input"),query=tn("input"),status=tn("p","","val-note"),out=tn("div");
+  input.type="file";input.accept=".json";query.type="search";
+  time.type="datetime-local";time.step="1";time.value=time.max=report.as_of+"T23:59:59";
+  status.setAttribute("role","status");
+  for(const [name,el] of [["Debt JSON",input],["Known by UTC",time],["Instrument or issuer",query]]) {
+    const label=tn("label",name+" ");el.setAttribute("aria-label",name);label.append(el);controls.append(label);
+  }
+  let token=0, rows;
+  function draw() {
+    status.textContent="";out.replaceChildren();
+    if(!rows) return;
+    try {
+      if(!time.validity.valid) throw Error("Choose a cutoff through "+report.as_of+".");
+      const at=time.value+(time.value.length===16?":00Z":"Z");
+      const {bonds,events,auctions,history}=debtDirectory(rows,at,query.value);
+      status.textContent=(bonds.length+events.length+auctions.length)+" records · "+at+" · local sample";
+      function table(title,headers,data) {
+        if(!data.length) return;
+        const box=tn("div");
+        function page(i) {
+          box.replaceChildren(tn("h4",title+" · "+data.length),terminalTable(headers,
+            data.slice(i,i+12).map(r=>r.map(v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:6}):v))));
+          if(i) box.append(tb("Previous",()=>page(i-12)));
+          if(i+12<data.length) box.append(tb("Next",()=>page(i+12)));
+        }
+        page(0);out.append(box);
+      }
+      const ids=["Record","Instrument","Issuer"];
+      table("Terms",[...ids,"CCY","Seniority","Issue","Maturity","Coupon %","Calendar"],bonds);
+      table("Municipal disclosures",[...ids,"Category","Event","Filed UTC","Calendar days"],events);
+      table("Treasury auctions",[...ids,"Issue","Settle","Announcement UTC","Result UTC"],auctions.map(r=>r.slice(0,7)));
+      table("Competitive bids · USD",["Record","Tendered","Accepted","Cover ×","Auction high yield %","Dealers","Direct","Indirect"],
+        auctions.filter(r=>r[7]!==null).map(r=>[r[0],...r.slice(7)]));
+      table("Sources",["Record","Version","Replaces","Known UTC","Source"],history);
+    } catch(e) {out.replaceChildren();status.textContent=e.message;}
+  }
+  function clear(){token++;input.value=query.value="";rows=null;draw();}
+  input.onchange=async()=>{
+    const file=input.files[0];clear();const id=token;
+    if(!file) return;
+    try {
+      if(file.size>5000000) throw Error();
+      const data=JSON.parse(await file.text());
+      if(id!==token) return;
+      if(!Array.isArray(data)) throw Error();
+      rows=data;draw();
+    } catch {if(id===token) status.textContent="Use a debt array up to 5 MB.";}
+  };
+  query.oninput=time.oninput=draw;
+  controls.append(tb("Clear debt",clear));
+  const help=tn("details");
+  help.append(tn("summary","Debt fields"),
+    tn("p","Array of full versions with id, version, replaces (first null), type, instrument, issuer, source and known UTC. Use YYYY-MM-DD and UTC timestamps ending in seconds and Z.","val-note"),
+    tn("p","Bond · issue, maturity, couponPct, seniority, currency. Municipal · category, event, filed UTC. Auction · announced UTC, reopening flag, settlement, results UTC (null pending), tendered, accepted, highYieldPct and allocations [dealers, direct, indirect] or null.","val-note"));
+  panel.append(tn("summary","Debt search · bonds, municipal disclosures and Treasury auctions"));
+  if(report.sec_issuers) publishedIssuerDebt(panel);
+  const local=tn("details");
+  local.append(tn("summary","Optional private instruments and auction results"),
+    tn("p","Private sample · Competitive cover uses comparable competitive bids only. High yield is an auction result. Calendar dates do not confirm redemption.","val-note"),
+    controls,help,status,out);
+  input.addEventListener("change",()=>{local.open=true;});
+  panel.append(local);
+  return panel;
+}
+
+// Read the already published SEC snapshot without changing the model or source defaults.
+function annualReceipts(row,cutoff) {
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().slice(0,10)===s;
+  if(!day(cutoff) || !/^\d{1,10}$/.test(row.cik) || !Number(row.cik)) throw Error("Invalid issuer or cutoff.");
+  const series=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence}])
+    .filter(h=>day(h?.period_end) && h.period_end<cutoff).sort((a,b)=>b.period_end.localeCompare(a.period_end));
+  if(new Set(series.map(h=>h.period_end)).size!==series.length) throw Error("Duplicate fiscal years. Check filing versions.");
+  const groups={
+    Income:"revenue cost_of_revenue gross_profit research_development selling_general_administrative operating_income interest_expense pretax_income tax_expense net_income",
+    Balance:"cash current_assets property_plant_equipment assets debt_current debt_noncurrent current_liabilities liabilities retained_earnings equity",
+    Cash:"operating_cash capex depreciation_amortization investing_cash financing_cash"
+  };
+  const periods=series.map(h=>{
+    const period=h.period_end, lines=[], values={};
+    for(const [section,items] of Object.entries(groups)) for(const key of items.split(" ")) {
+      const receipt=h.evidence?.[key], value=h.values?.[key];
+      const ok=Number.isFinite(value) && day(receipt?.filed) && receipt.filed>=period && receipt.filed<cutoff &&
+        typeof receipt.tag==="string" && /^[a-zA-Z][a-zA-Z0-9]*$/.test(receipt.tag) &&
+        typeof receipt.accession==="string" && /^\d{10}-\d\d-\d{6}$/.test(receipt.accession) &&
+        Number(receipt.accession.slice(0,10))>0 && Number(receipt.accession.slice(-6))>0;
+      if(!ok) {
+        lines.push({section,key,value:null});
+        continue;
+      }
+      values[key]=value;
+      const {tag,filed,accession}=receipt;
+      const url="https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm";
+      lines.push({section,key,value,tag,filed,accession,url});
+    }
+    return {period,lines,values};
+  });
+  const divide=(a,b)=>Number.isFinite(a) && Number.isFinite(b) && b>0 && Number.isFinite(a/b)?a/b:null;
+  const multiply=(n,f)=>n===null?null:n*f;
+  const debt=v=>v.debt_current+v.debt_noncurrent;
+  const capital=v=>debt(v)+v.equity-v.cash;
+  return periods.map(({period,lines,values:v},index)=>{
+    const prior=periods[index+1];
+    const gap=prior?(Date.parse(period)-Date.parse(prior.period))/86400000:0;
+    const p=gap>=350 && gap<=380?prior:null;
+    const average=fn=>{
+      const start=p && fn(p.values), end=fn(v);
+      return start>0 && end>0?(start+end)/2:null;
+    };
+    const tax=divide(v.tax_expense,v.pretax_income);
+    const nopat=tax!==null && tax>=0 && tax<=1?v.operating_income*(1-tax):null;
+    const calculations=[
+      ["Free cash flow","USD",v.operating_cash-v.capex,"Operating cash − PP&E payments"],
+      ["ROA","%",multiply(divide(v.net_income,average(x=>x.assets)),100),"Net income / mean assets"],
+      ["ROE","%",multiply(divide(v.net_income,average(x=>x.equity)),100),"Net income / mean equity"],
+      ["Estimated ROIC","%",multiply(divide(nopat,average(capital)),100),"Operating income × (1 − effective tax) / mean invested capital"],
+      ["Long-term debt / equity","×",divide(debt(v),v.equity),"Current + noncurrent long-term debt, divided by equity"],
+      ["Liabilities / assets","%",multiply(divide(v.liabilities,v.assets),100),"Total liabilities / total assets"],
+      ["Interest coverage","×",divide(v.operating_income,v.interest_expense),"Operating income / interest expense"]
+    ].map(([name,unit,value,formula])=>({name,unit,value:Number.isFinite(value)?value:null,formula}));
+    return {period,prior:p?.period??null,lines,calculations};
+  });
+}
+
+function filedComparison(years,index,section) {
+  const latest=years[index], prior=years[index+1];
+  if(!latest?.prior || latest.prior!==prior?.period) return null;
+  const line=(period,key)=>period?.lines.find(item=>item.key===key);
+  function compare(name,unit,a,b,pairs) {
+    const missing=!Number.isFinite(a)||!Number.isFinite(b)||
+      pairs.some(([x,y])=>!x?.url || !y?.url);
+    const different=!missing && pairs.some(([x,y])=>x.tag!==y.tag);
+    const delta=missing||different?null:a-b;
+    const growth=unit==="USD" && b>0 && delta!==null?100*delta/b:null;
+    return {name,unit,a,b,pairs,delta:Number.isFinite(delta)?delta:null,
+      growth:Number.isFinite(growth)?growth:null,
+      reason:missing?"Missing input":different?"Tag changed":!Number.isFinite(delta)?"Unavailable":""};
+  }
+  if(section!=="Ratios") return latest.lines.filter(r=>r.section===section).map(r=>{
+    const before=line(prior,r.key);
+    return compare(r.key.replaceAll("_"," "),"USD",r.value,before?.value,[[r,before]]);
+  });
+  const inputs={
+    "Free cash flow":[["operating_cash","capex"]],
+    "ROA":[["net_income"],["assets"]],
+    "ROE":[["net_income"],["equity"]],
+    "Estimated ROIC":[["operating_income","tax_expense","pretax_income"],["equity","debt_current","debt_noncurrent","cash"]],
+    "Long-term debt / equity":[["debt_current","debt_noncurrent","equity"]],
+    "Liabilities / assets":[["liabilities","assets"]],
+    "Interest coverage":[["operating_income","interest_expense"]]
+  };
+  return latest.calculations.map(c=>{
+    const [keys,balances=[]]=inputs[c.name];
+    const pairs=[...keys,...balances].map(key=>[line(latest,key),line(prior,key)]);
+    for(const key of balances) pairs.push([line(prior,key),line(years[index+2],key)]);
+    const before=prior.calculations.find(r=>r.name===c.name);
+    return compare(c.name,c.unit,c.value,before?.value,pairs);
+  });
+}
+
+function filedLink(r,label) {
+  if(!r?.url) return null;
+  const a=tn("a",label);
+  a.href=r.url;
+  a.target="_blank";
+  a.rel="noopener noreferrer";
+  a.title=r.tag+" · "+r.accession;
+  return a;
+}
+
+function filedSheets(years,index,data,cik,cutoff) {
+  const headers=["CIK","Filed before","Line","Unit",years[index].period,years[index+1].period,
+    "Change","Change unit","Growth %","Withheld reason"];
+  const rows=data.map(item=>[cik,cutoff,item.name,item.unit,item.a,item.b,item.delta,
+    item.unit==="%"?"pp":item.unit,item.growth,item.reason]);
+  const receipts=[];
+  for(const item of data) {
+    const seen=new Set();
+    for(const pair of item.pairs) for(const r of pair) {
+      if(!r?.url || seen.has(r)) continue;
+      seen.add(r);
+      receipts.push([cik,cutoff,item.name,years.find(y=>y.lines.includes(r)).period,r.key,r.value,r.tag,
+        r.filed,r.accession,r.url]);
+    }
+  }
+  return [{title:"Annual comparison",headers,rows},{title:"SEC receipts",
+    headers:["CIK","Filed before","Line","Period","Input","USD","US-GAAP tag","Filed","Accession","SEC index"],rows:receipts}];
+}
+
+function comparisonTable(years,index,view,format,cik,cutoff) {
+  const data=filedComparison(years,index,view);
+  if(!data) return tn("p","No adjacent annual period 350–380 days earlier in this snapshot.","val-note");
+  const signed=n=>n===null?"—":(n>0?"+":"")+format(n);
+  const box=tn("div");
+  const files=filedSheets(years,index,data,cik,cutoff);
+  const base=cik+"-"+years[index].period+"-"+view;
+  const exports=tn("div",undefined,"monitor-controls");
+  exports.append(tb("Comparison CSV",()=>{
+    const [figures,sources]=files;
+    terminalCSV([figures.headers,...figures.rows,[],sources.headers,...sources.rows],base+".csv");
+  }),tb("Comparison XLSX",()=>saveDownload(financialWorkbook(files,"SEC "+cik,cutoff,true),
+    base+".xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")));
+  box.append(exports);
+  box.append(tn("p","Change is selected year minus prior year. Percentage changes require a positive prior USD value. Rates change in percentage points. Expand sources for dates, tags and filings.","val-note"));
+  const table=terminalTable(["Line",years[index].period,years[index+1].period,"Change","Change %","Evidence"],
+    data.map(item=>{
+      const audit=tn("details");
+      audit.append(tn("summary",item.reason||"Sources"));
+      const seen=new Set();
+      for(const pair of item.pairs) pair.forEach(r=>{
+        if(!r?.url) return;
+        const end=years.find(y=>y.lines.includes(r)).period;
+        const key=end+r.key;
+        if(seen.has(key)) return;
+        seen.add(key);
+        const p=tn("p",end+" · "+r.tag+" · ");
+        p.style.overflowWrap="anywhere";
+        p.append(filedLink(r,"Filed "+r.filed+" ↗"));
+        audit.append(p);
+      });
+      const change=item.unit==="%"?" pp":item.unit==="×"?"×":"";
+      return [item.name+" ("+item.unit+")",format(item.a),format(item.b),
+        item.delta===null?"—":signed(item.delta)+change,signed(item.growth),audit];
+    }));
+  for(const cell of table.querySelectorAll("tr > :nth-child(n+2):nth-child(-n+5)")){
+    cell.style.textAlign="right";
+    cell.style.whiteSpace="nowrap";
+  }
+  box.append(table);
+  return box;
+}
+
+function publishedIssuerDebt(panel) {
+  const form=tn("form",undefined,"monitor-controls"), search=tn("input"), status=tn("p","","val-note"), out=tn("div");
+  form.id="filed-debt";
+  search.type="search";search.placeholder="Ticker or CIK";search.maxLength=16;
+  search.setAttribute("aria-label","SEC debt ticker or CIK");
+  status.setAttribute("role","status");
+  const submit=tn("button","Find filed debt","btn secondary");
+  submit.type="submit";
+  function reset(){
+    out.replaceChildren();
+    status.textContent="SEC annual long-term debt · USD · Filed before "+report.as_of+
+      ". Issuer balances only. Bond terms and auction results require separate evidence.";
+  }
+  function draw(){
+    reset();
+    const key=search.value.trim().toUpperCase();
+    if(!key) return;
+    const cik=/^\d{1,10}$/.test(key)&&Number(key)>0?key.padStart(10,"0"):null;
+    const matches=report.rows.filter(r=>cik?r.cik===cik:r.ticker===key);
+    if(!matches.length){status.textContent="No issuer found in the published snapshot.";return;}
+    if(new Set(matches.map(r=>r.cik)).size!==1){status.textContent="Multiple issuers. Search by CIK.";return;}
+    const row=matches[0];
+    let current;
+    try {
+      // Use only embedded snapshot values, independent of previously opened models.
+      [current]=annualReceipts({cik:row.cik,period_end:row.period_end,metrics:row.metrics,evidence:row.evidence},report.as_of);
+    } catch {status.textContent="Issuer evidence unavailable.";return;}
+    if(!current){status.textContent="No eligible annual filing period.";return;}
+    const fields=[["debt_current","Current portion","LongTermDebtCurrent"],
+      ["debt_noncurrent","Noncurrent portion","LongTermDebtNoncurrent"],["equity","Equity","StockholdersEquity"]];
+    const lines=fields.map(([key,,tag])=>current.lines.find(r=>r.key===key && r.tag===tag));
+    const number=n=>Number.isFinite(n)?n.toLocaleString("en-US",{maximumFractionDigits:2}):"—";
+    const total=lines[0]?.value+lines[1]?.value;
+    const equity=lines[2]?.value;
+    out.append(tn("p",row.name+" · CIK "+row.cik+" · "+current.period+" · Long-term debt USD "+number(total)+
+      " · Debt / equity "+(equity>0&&Number.isFinite(total/equity)?number(total/equity)+"×":"—")),
+      terminalTable(["Annual balance","USD","US-GAAP tag","SEC filing"],fields.map(([,label],i)=>{
+        const r=lines[i];
+        return [label,number(r?.value),r?.tag,filedLink(r,r?.filed+" ↗")];
+      })));
+  }
+  search.oninput=reset;
+  form.onsubmit=e=>{e.preventDefault();draw();};
+  form.append(search,submit,tb("Clear issuer",()=>{search.value="";reset();}));
+  panel.append(form,status,out);
+  search.value=valuationCompany?.ticker||"";
+  draw();
+}
+
+// Re-evaluate receipt eligibility using only the current archive's selected
+// observations. An earlier date cannot recover superseded versions.
+function annualFactorView(years,through,before) {
+  return years.filter(y=>y.period<=through && y.period<before).map((y,i,list)=>{
+    const prev=list[i+1];
+    const line=(year,key)=>year?.lines.find(r=>r.key===key && r.url && r.filed<before && Number.isFinite(r.value));
+    const rev=line(y,"revenue"), income=line(y,"operating_income"), cash=line(y,"operating_cash"),
+          capex=line(y,"capex"), net=line(y,"net_income"), assets=line(y,"assets"),
+          liabilities=line(y,"liabilities"), prior=y.prior===prev?.period?line(prev,"revenue"):null;
+    const inputs=[rev,income,cash,capex,net,assets,liabilities,prior].filter(Boolean);
+    const pct=(a,b)=>Number.isFinite(a) && b>0 && Number.isFinite(a/b*100)?a/b*100:null;
+    const growth=rev && prior && rev.tag===prior.tag ? pct(rev.value-prior.value,prior.value):null;
+    const fcf=cash&&capex?cash.value-capex.value:null;
+    return {period:y.period,inputs,growth,margin:pct(income?.value,rev?.value),fcf:pct(fcf,rev?.value),
+      conversion:pct(cash?.value,net?.value),leverage:pct(liabilities?.value,assets?.value),
+      latest:inputs.map(r=>r.filed).sort().at(-1)};
+  });
+}
+
+function showAnnualFactors(output,years,through,cutoff,selected,format) {
+  const host=valElement("div",undefined,"table-wrap"), date=valElement("input");
+  const label=valElement("label","Factor filings before ");
+  date.type="date";date.max=cutoff;date.value=selected.value;
+  label.append(date);
+  const note=valElement("p","Percentages use positive denominators. Growth requires adjacent years and the same revenue tag. Cash conversion uses operating cash / net income. These are the current archive’s surviving receipts, not a historical backtest.","val-note");
+  output.append(label,note,host);
+  function draw() {
+    host.replaceChildren();
+    selected.value=date.value;
+    if(!date.value || !date.validity.valid || date.value>cutoff) {
+      host.append(valElement("p","Choose a valid cutoff through "+cutoff+"."));return;
+    }
+    const data=annualFactorView(years,through,date.value);
+    if(!data.some(r=>r.inputs.length)){
+      host.append(valElement("p","No eligible receipts before "+date.value+"."));return;
+    }
+    host.append(terminalTable(["Fiscal end","Revenue growth %","Operating margin %","FCF margin %",
+      "Cash conversion %","Liabilities / assets %","Latest input filed","Evidence"],data.map(r=>{
+        const evidence=valElement("details");
+        evidence.append(valElement("summary",r.inputs.length+" inputs"));
+        for(const line of r.inputs) {
+          evidence.append(filedLink(line,line.tag+" · "+line.filed),valElement("br"));
+        }
+        return [r.period,...[r.growth,r.margin,r.fcf,r.conversion,r.leverage].map(format),r.latest||"—",r.inputs.length?evidence:"—"];
+      })));
+  }
+  date.oninput=draw;
+  draw();
+}
+
+function mountAnnualReceipts(root,row,cutoff) {
+  const factorDate={value:cutoff};
+  const panel=valElement("details",undefined,"val-body");
+  panel.id="annual-receipts";
+  panel.append(valElement("summary","Annual statements · Filing receipts and ratios"));
+  root.append(panel);
+  const period=valElement("select"), section=valElement("select"), output=valElement("div");
+  const bar=valElement("div",undefined,"val-controls");
+  for(const [title,input] of [["Fiscal year end",period],["Statement view",section]]) {
+    const label=valElement("label",title);
+    label.append(input);bar.append(label);
+  }
+  for(const [key,name] of [["Income","Income statement"],["Balance","Balance sheet"],["Cash","Cash flow"],["Ratios","Returns and leverage"],["Factors","Factor history"]])
+    section.add(new Option(name,key));
+  let years;
+  try {years=annualReceipts(row,cutoff);} catch(e) {panel.append(valElement("p",e.message));return;}
+  if(!years.length) {panel.append(valElement("p","No published annual periods before this cutoff."));return;}
+  for(const {period:end} of years) period.add(new Option(end,end));
+  const compare=tn("input"), compareLabel=tn("label","Compare prior year ");
+  compare.type="checkbox";
+  compareLabel.append(compare);
+  bar.append(compareLabel);
+  panel.append(bar,output);
+  function update() {
+    output.replaceChildren();
+    if(!panel.open) return;
+    const current=years[period.selectedIndex];
+    const format=n=>n===null?"—":n.toLocaleString("en-US",{maximumFractionDigits:2});
+    output.append(valElement("p",row.ticker+" · SEC annual USD · filed before "+cutoff+
+      " · Selected lines only. Missing values or incomplete filing receipts are withheld.","val-note"));
+    compareLabel.hidden=section.value==="Factors";
+    if(section.value==="Factors") {
+      showAnnualFactors(output,years,current.period,cutoff,factorDate,format);
+      return;
+    }
+    if(compare.checked){
+      output.append(comparisonTable(years,period.selectedIndex,section.value,format,row.cik,cutoff));
+      return;
+    }
+    if(section.value==="Ratios") {
+      output.append(terminalTable(["Calculation","Value","Unit","Basis"],current.calculations.map(c=>
+        [c.name,format(c.value),c.unit,c.formula])),
+        valElement("p","Opening balances · "+(current.prior??"unavailable")+
+        ". Returns require two positive balances 350–380 days apart. Invested capital uses current and noncurrent long-term debt plus equity less cash. Effective tax requires positive pretax income and a rate of 0–100%.","val-note"));
+      return;
+    }
+    output.append(terminalTable(["Line","USD","Filed","US-GAAP tag","SEC index"],
+      current.lines.filter(r=>r.section===section.value).map(r=>{
+        let link=null;
+        if(r.url) {
+          link=valElement("a",r.accession);
+          link.href=r.url;link.target="_blank";link.rel="noopener noreferrer";
+        }
+        return [r.key.replaceAll("_"," "),format(r.value),r.filed??null,r.tag??null,link];
+      })));
+  }
+  panel.ontoggle=period.onchange=section.onchange=compare.onchange=update;
+}
+
+// Same tag choices as the published SEC annual and interim producers.
+function periodBridge(row,cutoff) {
+  const tags={"revenue":["RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"],
+    "operating_income":["OperatingIncomeLoss"],
+    "net_income":["NetIncomeLoss"],
+    "operating_cash":["NetCashProvidedByUsedInOperatingActivities"],
+    "capex":["PaymentsToAcquirePropertyPlantAndEquipment"],
+    "depreciation_amortization":["DepreciationDepletionAndAmortization","DepreciationDepletionAndAmortizationPropertyPlantAndEquipment"],
+    "assets":["Assets"],
+    "liabilities":["Liabilities"],
+    "gross_profit":["GrossProfit"],
+    "cost_of_revenue":["CostOfRevenue","CostOfGoodsAndServicesSold"],
+    "research_development":["ResearchAndDevelopmentExpense"],
+    "selling_general_administrative":["SellingGeneralAndAdministrativeExpense"],
+    "interest_expense":["InterestExpenseNonOperating","InterestExpense"],
+    "current_assets":["AssetsCurrent"],
+    "current_liabilities":["LiabilitiesCurrent"],
+    "property_plant_equipment":["PropertyPlantAndEquipmentNet"],
+    "retained_earnings":["RetainedEarningsAccumulatedDeficit"],
+    "investing_cash":["NetCashProvidedByUsedInInvestingActivities"],
+    "financing_cash":["NetCashProvidedByUsedInFinancingActivities"],
+    "pretax_income":["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest","IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
+    "tax_expense":["IncomeTaxExpenseBenefit"],
+    "equity":["StockholdersEquity"],
+    "cash":["CashAndCashEquivalentsAtCarryingValue"],
+    "debt_current":["LongTermDebtCurrent"],
+    "debt_noncurrent":["LongTermDebtNoncurrent"]};
+  const date=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().startsWith(s);
+  const days=(a,b)=>(Date.parse(a)-Date.parse(b))/86400000;
+  const validAcc=a=>typeof a==="string" && /^\d{10}-\d\d-\d{6}$/.test(a) && +a.slice(0,10)>0 && +a.slice(-6)>0;
+  const q=row.quarterly_filing, year=annualReceipts(row,cutoff)[0];
+  if (!year || q?.status!=="available" || !["10-Q","10-Q/A"].includes(q.form) ||
+      !date(q.period_end) || !date(q.filed) || q.filed<q.period_end || q.filed>=cutoff ||
+      !validAcc(q.accession) || !Array.isArray(q.facts))
+    throw Error("Matching annual and interim filing records unavailable before this cutoff.");
+  const end=q.period_end, gap=days(year.period,end);
+  const quarterURL=a=>"https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+a.replaceAll("-","")+"/"+a+"-index.htm";
+  const facts=(key,basis)=>{
+    const matches=q.facts.filter(x=>x?.key===key && x.basis===basis);
+    if (matches.length!==1) return null;
+    const x=matches[0];
+    if (x.accession!==q.accession || x.filed!==q.filed || x.end!==end || x.unit!=="USD" ||
+        !tags[key]?.includes(x.tag) || !Number.isFinite(x.value)) return null;
+    if (basis==="point_in_time") return x.start==null?x:null;
+    if (!date(x.start)) return null;
+    const length=days(end,x.start)+1;
+    return (basis==="three_months"?length>=75 && length<=105:length>=165 && length<=285)?x:null;
+  };
+  const lines=year.lines.map(line=>{
+    const balance=line.section==="Balance", key=line.key;
+    const interim=facts(key,balance?"point_in_time":"three_months");
+    const ytd=balance?null:facts(key,"year_to_date");
+    const annual=tags[key]?.includes(line.tag)?line:null;
+    // Fiscal boundaries come from consecutive annual period ends. A residual
+    // quarter is never a balance-sheet change or a separately filed amount.
+    const coherent=annual && ytd && year.prior && gap>=75 && gap<=105 &&
+      days(ytd.start,year.prior)===1 && days(end,ytd.start)+1>=255 &&
+      annual.tag===ytd.tag && annual.filed>=q.filed && annual.accession!==q.accession;
+    const residual=coherent?annual.value-ytd.value:null;
+    return {key,section:line.section,annual,interim,ytd,
+      derived:Number.isFinite(residual) && !(key==="capex" && residual<0)?residual:null};
+  });
+  const t=row.trailing;
+  function trailing() {
+    if (t?.status!=="available" || t.period_end!==end || t.annual_end!==year.period ||
+        !date(t.comparable_end) || days(end,t.comparable_end)<350 || days(end,t.comparable_end)>380 ||
+        t.comparable_end>=year.period || gap>=0 || ![t.operating_cash,t.capex,t.free_cash_flow,
+        t.current_ytd_fcf,t.prior_ytd_fcf].every(Number.isFinite) || t.capex<0) return null;
+    const pair=["operating_cash","capex"].map(key=>lines.find(x=>x.key===key));
+    const current=pair.map(x=>gap>=-105?x.interim:x.ytd);
+    if (!pair.every(x=>x.annual) || !current.every(x=>x && days(x.start,year.period)===1) ||
+        current[1].value<0 || pair[1].annual.value<0) return null;
+    const links=[];
+    for (const role of ["current","prior"]) {
+      const sources=t.evidence?.[role];
+      if (!Array.isArray(sources) || sources.length!==2) return null;
+      for (const [i,s] of sources.entries()) {
+        if (s?.tag!==current[i].tag || !validAcc(s.accession) || !date(s.filed) || s.filed>=cutoff ||
+            (role==="current"?(s.filed!==q.filed || s.accession!==q.accession):s.filed<t.comparable_end)) return null;
+        links.push({role,key:pair[i].key,filed:s.filed,accession:s.accession,url:quarterURL(s.accession)});
+      }
+    }
+    const annual=pair[0].annual.value-pair[1].annual.value;
+    if (current[0].value-current[1].value!==t.current_ytd_fcf ||
+        annual+t.current_ytd_fcf-t.prior_ytd_fcf!==t.free_cash_flow ||
+        t.operating_cash-t.capex!==t.free_cash_flow) return null;
+    return {annual,current:t.current_ytd_fcf,prior:t.prior_ytd_fcf,comparable:t.comparable_end,
+      cash:t.operating_cash,capex:t.capex,fcf:t.free_cash_flow,links};
+  }
+  return {year:year.period,end,filed:q.filed,url:quarterURL(q.accession),accession:q.accession,lines,ttm:trailing()};
+}
+
+function mountPeriodBridge(root,row,cutoff) {
+  const panel=valElement("details",undefined,"val-body"), host=valElement("div");
+  panel.id="period-bridge";
+  panel.append(valElement("summary","Quarter, fiscal year and trailing cash flow"),host);
+  root.append(panel);
+  panel.ontoggle=()=>{
+    host.replaceChildren();
+    if (!panel.open) return;
+    let b;
+    try { b=periodBridge(row,cutoff); } catch(e) { host.append(valElement("p",e.message)); return; }
+    function link(source) {
+      if (!source) return null;
+      const a=valElement("a",source.accession);
+      a.href=source.url;a.rel="noopener noreferrer";a.target="_blank";
+      return a;
+    }
+    const fmt=x=>Number.isFinite(x)?x.toLocaleString("en-US",{maximumFractionDigits:2}):"—";
+    function amounts(headers,values,start,end) {
+      const wrap=terminalTable(headers,values);
+      for (const tr of wrap.querySelectorAll("tr")) {
+        for (let i=start;i<=end;i++) {
+          const style=tr.cells[i].style;
+          style.textAlign="right";
+          style.fontVariantNumeric="tabular-nums";
+          style.whiteSpace="nowrap";
+        }
+      }
+      for (const a of wrap.querySelectorAll("a")) a.style.whiteSpace="nowrap";
+      return wrap;
+    }
+    const intro=valElement("p",row.ticker+" · USD · FY "+b.year+" · Interim "+b.end+" · Filed "+b.filed+" · ","val-note");
+    intro.append(link(b)," · SEC filings before "+cutoff);
+    const view=valElement("select"), body=valElement("div");
+    view.setAttribute("aria-label","Period comparison");
+    for (const [id,title] of [["Income","Income"],["Balance","Balance sheet"],["Cash","Cash flow"],["TTM","Trailing cash flow"]])
+      view.add(new Option(title,id));
+    host.append(intro,view,body);
+    function draw() {
+      body.replaceChildren();
+      if (view.value==="TTM") {
+        const t=b.ttm;
+        if (!t) {body.append(valElement("p","No reconciled trailing cash flow for this interim period."));return;}
+        body.append(amounts(["FY FCF","Current YTD FCF","Prior YTD FCF","TTM operating cash","TTM capex","TTM FCF"],
+          [[t.annual,t.current,t.prior,t.cash,t.capex,t.fcf].map(fmt)],0,5),
+          valElement("p","FY + current YTD − comparable YTD through "+t.comparable+
+            ". This must also equal trailing operating cash less capex. See Cash flow for FY sources.","val-note"),
+          terminalTable(["Input","Line","Filed","SEC index"],t.links.map(s=>[s.role,s.key,s.filed,link(s)])));
+        return;
+      }
+      const balance=view.value==="Balance";
+      function evidence(x) {
+        if (!x.interim && !x.ytd && !x.annual) return null;
+        const info=valElement("details");
+        info.append(valElement("summary","Sources"));
+        for (const [name,item] of [["FY",x.annual],["Interim",x.interim],["YTD",x.ytd]]) {
+          if (!item) continue;
+          const text=valElement("div",name+" · "+item.tag+(item.start?" · "+item.start+" to "+item.end:""));
+          text.style.overflowWrap="anywhere";
+          info.append(text);
+        }
+        return info;
+      }
+      const rows=b.lines.filter(x=>x.section===view.value).map(x=>[
+        x.key.replaceAll("_"," "),fmt(x.annual?.value),fmt(x.interim?.value),
+        ...balance?[]:[fmt(x.ytd?.value),fmt(x.derived)],
+        x.annual?.filed,link(x.annual),evidence(x)]);
+      body.append(amounts(["Line","FY",balance?"Interim balance":"3 months",
+        ...balance?[]:["Filed YTD","Derived Q4"],"FY filed","FY index","US-GAAP"],rows,1,balance?2:4),
+        valElement("p",balance?"Balances are observations at the two dates. No subtraction.":
+          "Derived Q4 = annual less matching nine-month YTD. This residual can include annual revisions. A dash indicates missing or incompatible evidence.","val-note"));
+    }
+    view.onchange=draw;
+    draw();
+  };
+}
