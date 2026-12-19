@@ -658,7 +658,43 @@ function passageDate(line) {
   return Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value ? value : null;
 }
 
-function passageWorksheet(item,redraw) {
+// Language cues apply only to a quoted line. Never infer the employer or legal result.
+function disclosureCue(line,topic) {
+  const possible=/\b(may|might|could|would|if|potential|proposed|expects? to|plans? to|intends? to|seeks? to|pending)\b/i.test(line);
+  const denied=/\b(not|never|no|neither|without|denied)\b/i.test(line);
+  if(topic==="Regulatory") {
+    const ended=/\b(terminat(?:e|ed|ing|ion)|rescind(?:ed)?|lifted|withdrawn|dismissed|vacated)\b/i.test(line);
+    const opened=/\b(issued|entered into|initiated|commenced|imposed|opened)\b/i.test(line);
+    if(denied || possible || ended && opened) return "Disposition uncertain";
+    return ended?"Termination language":opened?"Initiation language":"Disposition unspecified";
+  }
+  if(topic==="Workforce") {
+    const third=/\b(?:suppliers?|customers?|clients?|competitors?|contractors?|subsidiar(?:y|ies)|vendors?)\b/i.test(line);
+    const self=/\b(we|our|the company|the registrant)\b/i.test(line);
+    const who=third?"Other party mentioned":self?"Issuer wording":"Party unresolved";
+    const status=denied || possible?"Check qualification":/\b(implemented|completed|laid off|eliminated)\b/i.test(line)?
+      "Implementation wording":/\bapproved\b/i.test(line)?"Approval wording":"Status unresolved";
+    const pct=line.match(/\b(?:100(?:\.0+)?|\d{1,2}(?:\.\d+)?)\s*%/g) || [];
+    const percentage=pct.length===1?"Percentage mentioned "+pct[0]:pct.length?"Multiple percentages":"";
+    const timing=/\beffective immediately\b/i.test(line)?"Relative date only":"";
+    return [who,status,percentage,timing].filter(Boolean).join(" · ");
+  }
+  if(topic==="Tone" && /\bmaterial weakness(?:es)?\b/i.test(line)) {
+    if (/\bunremediated\b/i.test(line)) return "Unremediated wording";
+    if (/\bremediated\b/i.test(line))
+      return denied || possible?"Remediation uncertain":"Remediation wording";
+  }
+  return "";
+}
+
+function earlierDisclosures(item,reports) {
+  const r=item.report;
+  return reports.filter(p=>p.cik===r.cik && p.filed<r.filed && p.accession!==r.accession &&
+    (!r.form.endsWith("/A") || (p.form.replace(/\/A$/,"")===r.form.slice(0,-2) && p.period===r.period)) &&
+    p.matches.some(m=>m.topic===item.m.topic));
+}
+
+function passageWorksheet(item,redraw,reports) {
   const {m,report:r}=item, form=valElement("details"), grid=valElement("div",undefined,"scan-grid");
   form.append(valElement("summary","Record source findings"));
   if (m.context) {
@@ -680,6 +716,24 @@ function passageWorksheet(item,redraw) {
   for(const choice of ["Choose relationship","Original disclosure","Updates earlier terms","Reaffirms earlier terms","Withdraws earlier terms","Scope unresolved"])
     outcome.add(new Option(choice));
   if (item.entry) outcome.value=item.entry.outcome;
+  const prior=valElement("select"), preview=valElement("p","","val-note");
+  prior.setAttribute("aria-label","Prior filing");
+  prior.add(new Option("No prior filing linked",""));
+  const eligible=earlierDisclosures(item,reports);
+  for(const p of eligible) prior.add(new Option([p.filed,p.form,p.accession].join(" · "),p.accession));
+  prior.value=item.entry?.prior||"";
+  function compare() {
+    preview.replaceChildren();
+    const p=eligible.find(s=>s.accession===prior.value);
+    if(!p) return;
+    const hits=p.matches.filter(h=>h.topic===m.topic);
+    const link=valElement("a","Earlier SEC index · "+p.accession);
+    link.href=p.url; link.target="_blank"; link.rel="noopener noreferrer";
+    preview.append(link,document.createTextNode(" · "+hits.length+" same-topic candidates · verify the event and party"));
+    for(const hit of hits.slice(0,3)) preview.append(valElement("span"," · "+hit.documentName+" line "+hit.line+" · "+hit.text.slice(0,280)));
+    preview.style.overflowWrap="anywhere";
+  }
+  prior.onchange=compare;compare();
   const save=action("Record finding",()=>{
     const row=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));
     if (item.review!=="Relevant" || !row.party || !row.finding || !row.exception || !outcome.selectedIndex ||
@@ -687,9 +741,13 @@ function passageWorksheet(item,redraw) {
       note.textContent="Mark relevant and supply the named party, finding, limitations and relationship. Review amendments separately.";
       return;
     }
-    item.entry={...row,outcome:outcome.value};redraw();
+    if(prior.value && !["Updates earlier terms","Reaffirms earlier terms","Withdraws earlier terms"].includes(outcome.value)) {
+      note.textContent="Choose an update, reaffirmation or withdrawal before linking a prior filing.";
+      return;
+    }
+    item.entry={...row,outcome:outcome.value,prior:prior.value};redraw();
   });
-  form.append(grid,outcome,save,action("Remove finding",()=>{item.entry=null;redraw();}),note);
+  form.append(grid,outcome,prior,preview,save,action("Remove finding",()=>{item.entry=null;redraw();}),note);
   return form;
 }
 
@@ -697,7 +755,7 @@ function filingPassages(lines,documentName,contract=false) {
   const matches=[];
   let section="Unidentified section";
   const positive=/\b(?:improved|outperformed|exceeded expectations|raised guidance|record profit)\b/i;
-  const negative=/\b(?:deteriorated|underperformed|missed expectations|lowered guidance|material weakness)\b/i;
+  const negative=/\b(?:deteriorated|underperformed|missed expectations|lowered guidance|material weakness(?:es)?)\b/i;
   for (const [index,line] of lines.entries()) {
     const heading=line.match(/^(?:item|section|article)\s+[\dA-Z.()\-]+\b/i);
     if (heading) section=heading[0];
@@ -712,12 +770,19 @@ function filingPassages(lines,documentName,contract=false) {
     }
     function add(topic,signal,detail) {
       if (matches.length>=2000 || line.length>12000) throw Error("Passage limit exceeded. Review the source directly.");
-      matches.push({topic,documentName,section,line:index+1,signal,detail,effective,context:context.join(" "),text:line});
+      const cue=disclosureCue(line,topic);
+      if(topic==="Tone" && cue) signal=cue==="Remediation wording"?"Review remediation":
+        cue==="Remediation uncertain"?"Check qualification":signal;
+      matches.push({topic,documentName,section,line:index+1,signal,detail,effective,cue,context:context.join(" "),text:line});
     }
     const caveat=negated?"Negation or withdrawal":uncertain?"Conditional":"Review";
     if (!contract) {
-      if (/\b(?:layoffs?|laid off|workforce reduction|reduction in force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i.test(line))
-        add("Workforce",caveat,line.match(/\b[\d,]+ (?:positions|employees|jobs|workers)\b/i)?.[0]||"Count not extracted");
+      if (/\b(?:layoffs?|laid off|workforce reduction|reduction in (?:work ?)?force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i.test(line))
+      {
+        const counts=line.match(/(?<![\d.,-])\b(?:\d{1,3}(?:,\d{3})+|\d+) (?:positions|employees|jobs|workers|members of (?:its|our) workforce)\b/gi)||[];
+        const detail=counts.length===1?counts[0]:counts.length?"Multiple counts · review":"Count not extracted";
+        add("Workforce",caveat,detail);
+      }
       if (actor && /\b(?:investigation|enforcement action|consent order|subpoena|settlement|notice of violation|final rule|approval)\b/i.test(line))
         add("Regulatory",caveat,actor);
       const up=line.match(positive)?.[0], down=line.match(negative)?.[0];
@@ -745,8 +810,8 @@ function renderFilingPassages(host,reports) {
     result.replaceChildren(valElement("p",rows.length+" candidate lines in "+reports.length+" filings · "+
       rows.filter(r=>r.review==="Relevant").length+" marked relevant. Review state stays in this result only.","val-note"));
     const reviewed=rows.filter(r=>r.entry && r.review==="Relevant");
-    if (reviewed.length) result.append(terminalTable(["Analyst party","Effective","Finding","Limits","Relationship","Filed","Accession","Locator"],
-      reviewed.map(({entry:e,report:r,m})=>[e.party,e.effective||"Unknown",e.finding,e.exception,e.outcome,r.filed,r.accession,
+    if (reviewed.length) result.append(terminalTable(["Analyst party","Effective","Finding","Limits","Relationship","Prior filing","Filed","Accession","Locator"],
+      reviewed.map(({entry:e,report:r,m})=>[e.party,e.effective||"Unknown",e.finding,e.exception,e.outcome,e.prior||(e.outcome==="Original disclosure"?"—":"Unlinked"),r.filed,r.accession,
         m.documentName+" · "+m.section+" · "+m.line])));
     for (const item of rows.slice(offset,offset+10)) {
       const {m,report:r}=item, link=valElement("a",r.accession), status=valElement("select");
@@ -759,7 +824,7 @@ function renderFilingPassages(host,reports) {
       title.append(link);
       const quote=valElement("p",m.text);
       quote.style.overflowWrap="anywhere";
-      result.append(title,valElement("strong",[m.signal,m.detail,"Effective "+(m.effective||"unknown")].join(" · ")),quote,status,passageWorksheet(item,draw));
+      result.append(title,valElement("strong",[m.signal,m.detail,m.cue,"Effective "+(m.effective||"unknown")].filter(Boolean).join(" · ")),quote,status,passageWorksheet(item,draw,reports));
     }
     if(offset) result.append(action("Previous passages",()=>{offset-=10;draw();}));
     if(offset+10<rows.length) result.append(action("More passages",()=>{offset+=10;draw();}));
