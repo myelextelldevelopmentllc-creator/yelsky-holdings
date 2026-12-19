@@ -29,6 +29,7 @@ with sync_playwright() as pw:
         def upload(data):
             panel.get_by_label("Symbol audit JSON").set_input_files(
                 {"name":"synthetic.json","mimeType":"application/json","buffer":json.dumps(data).encode()})
+        panel.locator("summary").click()
         upload(audit)
         expect(panel.locator("tbody tr")).to_have_count(8)
         expect(panel).to_contain_text("conflicting CIKs")

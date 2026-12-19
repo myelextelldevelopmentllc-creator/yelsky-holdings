@@ -256,6 +256,55 @@ function listingPrefix(audit, day) {
   return {rows, flags, through:cutoff < end ? audit.as_of : day+" UTC"};
 }
 
+// Display an existing snapshot without assigning an instrument ID or inferring
+// listing continuity. A CIK may have several securities or trading venues.
+function siteDirectory(rows,term) {
+  const key=term.trim().toUpperCase();
+  const cik=v=>/^\d{1,10}$/.test(v)&&Number(v)>0?String(v).padStart(10,"0"):null;
+  if(!key) return [];
+  const id=cik(key);
+  return rows.filter(r=>r.ticker?.toUpperCase()===key || (id && cik(r.cik)===id) ||
+    (key.length>=3 && !id && r.name?.toUpperCase().includes(key)))
+    .map(r=>({ticker:r.ticker,exchange:r.exchange,name:r.name,cik:cik(r.cik),sic:r.sic}))
+    .sort((a,b)=>Number(b.ticker===key)-Number(a.ticker===key)||
+      String(a.ticker).localeCompare(String(b.ticker))||String(a.exchange).localeCompare(String(b.exchange)));
+}
+
+function mountSiteDirectory(panel) {
+  const input=identityEl("input"), controls=identityEl("div",null,"monitor-controls");
+  input.type="search";input.maxLength=100;
+  input.placeholder="Ticker, CIK or company name";
+  input.setAttribute("aria-label","Find published listings");
+  const output=identityEl("div",null,"table-wrap"), note=identityEl("p",null,"val-note");
+  note.setAttribute("role","status");
+  let offset=0;
+  const prev=tb("Previous listings",()=>{offset-=15;draw();});
+  const next=tb("More listings",()=>{offset+=15;draw();});
+  function draw(){
+    output.replaceChildren();
+    const matches=siteDirectory(report.rows,input.value);
+    prev.disabled=offset===0;next.disabled=offset+15>=matches.length;
+    const label=input.value.trim()?matches.length+" listings · "+new Set(matches.map(r=>r.cik).filter(Boolean)).size+" identified CIKs":
+      "Exact ticker or CIK, or at least three letters of a company name";
+    note.textContent=label+" · SEC snapshot "+report.as_of+" · current snapshot only. Multiple securities can share a CIK.";
+    if(!matches.length) return;
+    output.append(terminalTable(["Symbol","Venue","SEC registrant","CIK","SIC","Related listings"],
+      matches.slice(offset,offset+15).map(r=>{
+        const link=identityEl("a",r.cik+" ↗");
+        if(r.cik){
+          link.href="https://www.sec.gov/edgar/browse/?CIK="+r.cik;
+          link.target="_blank";link.rel="noopener noreferrer";
+        }
+        return [r.ticker||"—",r.exchange||"—",r.name||"—",r.cik?link:"Unresolved",r.sic||"—",
+          r.cik?tb("Show CIK "+r.cik,()=>{input.value=r.cik;offset=0;draw();input.focus();}):"—"];
+      })));
+  }
+  input.oninput=()=>{offset=0;draw();};
+  controls.append(input,prev,next);
+  panel.append(identityEl("h2","Published listings"),controls,note,output);
+  draw();
+}
+
 function mountListingAudit(anchor) {
   const panel = identityEl("section",null,"health-section");
   panel.id = "listing-audit";
@@ -329,8 +378,11 @@ function mountListingAudit(anchor) {
       if (version === request) status.textContent = "Choose a valid symbol audit JSON file up to 4 MiB.";
     }
   };
-  panel.append(identityEl("h2","Listing history"),identityEl("p",
+  mountSiteDirectory(panel);
+  const history=identityEl("details");
+  history.append(identityEl("summary","Optional listing history audit"),identityEl("p",
     "Open a local yelsky-listing-history --audit-symbol export. Gaps do not establish delisting. Identity remains unresolved. Data stays in this tab.","val-note"),
     controls,status,output);
+  panel.append(history);
   anchor.before(panel);
 }
