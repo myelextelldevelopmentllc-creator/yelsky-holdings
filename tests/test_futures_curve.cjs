@@ -1,0 +1,38 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const src=fs.readFileSync("research/interface.js","utf8");
+const run=vm.runInNewContext(src.slice(src.indexOf("function derivativeDirectory("))+";"+ "derivativeDirectory");
+const calc=vm.runInNewContext(src.slice(src.indexOf("function derivativeDirectory("))+";futuresCurve");
+const one={id:"F1",month:"2025-02",expiry:"2025-02-20",listed:"2024-01-01",known:"2024-01-02T00:00:00Z",
+  kind:"Future",series:"Test",underlying:"X",currency:"USD",venue:"TEST",multiplier:50,source:"Fixture"};
+const two={...one,id:"F2",month:"2025-03",expiry:"2025-03-22"};
+const price=(id,value,date)=>({id,value,known:date+"T17:00:00Z",source:"Fixture"});
+const session=(date,hold,a,b)=>({date,hold,cash:price("X",90,date),prices:[price("F1",a,date),price("F2",b,date)]});
+const sessions=[session("2025-01-06","F1",100,115),session("2025-01-07","F2",110,120),session("2025-01-08","F2",119,126)];
+const f={authorized:true,rights:"Synthetic",version:"A",known:"2025-01-03T00:00:00Z",rule:"Switch at close",unit:"unit",
+  calendar:"Example",complete:true,sessions};
+const view=(data=f,contracts=[one,two],at="2025-01-09T00:00:00Z")=>calc({futures:data,contracts},at);
+const study=view();
+assert.ok(Math.abs(study.chain[0][7]-115.5)<1e-9);
+assert.equal(study.chain[1][4],10);
+assert.equal(study.chain[1][1],"F1");
+assert.equal(study.curve[1][5],6300);
+assert.equal(study.curve[1][6],36);
+assert.equal(study.curve[1][7],7);
+assert.ok(Math.abs(study.curve[1][8]-100*7/119*365/30)<1e-9);
+assert.equal(view({...f,authorized:false}).chain.length,0);
+assert.equal(view({...f,rights:""}).evidence.length,0);
+assert.equal(view({...f,complete:false}).chain[0][7],null);
+assert.equal(view(f,[one,two],"2025-01-08T16:59:59Z").chain[0][7],null);
+const alter=x=>({...f,sessions:[sessions[0],{...sessions[1],...x},sessions[2]]});
+assert.equal(view(alter({prices:sessions[1].prices.slice(1)})).chain[0][7],null);
+assert.equal(view(alter({prices:[price("F1",-1,sessions[1].date),sessions[1].prices[1]]})).chain[1][7],null);
+const fixed={...sessions[1].prices[0],value:105,known:"2025-01-09T02:00:00Z"};
+const revised=alter({prices:[...sessions[1].prices,fixed]});
+assert.equal(view(revised).chain[1][4],10);
+assert.equal(view(revised,[one,two],fixed.known).chain[1][4],15);
+assert.throws(()=>view({...f,sessions:[sessions[1],sessions[0]]}));
+assert.throws(()=>view(f,[one,{...two,multiplier:100}]));
+assert.throws(()=>view(alter({prices:[...sessions[1].prices,sessions[1].prices[0]]})));
+assert.throws(()=>view({...f,known:"2025-01-07T00:00:00Z"}));
+assert.throws(()=>view(alter({cash:price("Y",80,sessions[1].date)})));
+console.log("Futures permissions, terms, settlement revisions, curve, expiry slope, roll gap and missing price checks passed.");
