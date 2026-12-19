@@ -106,6 +106,7 @@ const GraphitePlots = (() => {
 
 let refreshGraphitePlots = () => {};
 function initGraphitePlots() {
+  mountConstituents();
   $("gp").hidden = false;
   const mode = $("gp-mode"), interval = $("gp-interval"), range = $("gp-window");
   const host = $("gp-plot"), output = $("gp-output"), status = $("gp-source");
@@ -506,4 +507,113 @@ function drawGraphitePlot(host, points, view, period, expanded) {
   });
   update();
   host.append(text,svg,slider,tn("p","Equal observation spacing · gaps omitted · inspect with pointer or arrow keys.","val-note"));
+}
+
+// Independent cross-section. Never read the currently selected issuer's bars.
+function constituentReview(packet,cutoff) {
+  const day=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  const text=s=>typeof s==="string" && s.trim()===s && s.length>0 && s.length<=160;
+  const positive=v=>Number.isFinite(v) && v>0 && v<=1e15;
+  const {universe,unit,basis,asOf,previous,formation,skip,membershipKnown,rows}=packet||{};
+  if (!day(cutoff) || !text(universe) || unit!=="USD" || basis!=="total return" ||
+      ![asOf,previous,formation,skip,membershipKnown].every(day) || asOf>cutoff ||
+      membershipKnown>previous || !(formation<skip && skip<previous && previous<asOf) ||
+      !Array.isArray(rows) || !rows.length || rows.length>10000)
+    throw Error("Check USD total return basis, ordered dates, prior membership and 1–10,000 rows.");
+  const names=new Set(),eligible=[],sectors=new Map();
+  let outside=0;
+  for(const r of rows) {
+    if (!text(r?.id) || names.has(r.id) || !text(r.sector) || !text(r.source) ||
+        !day(r.start) || !(r.end===null || day(r.end) && r.end>r.start))
+      throw Error("Check unique security ID, sector, source and membership interval.");
+    names.add(r.id);
+    if (r.start>previous || (r.end && r.end<=previous)) {outside++;continue;}
+    function read(key,date) {
+      const p=r[key];
+      if (p===null || p===undefined) return null;
+      if (!day(p.known) || !day(p.date) || p.known<p.date) throw Error("Check publication dates.");
+      if (p.date!==date || p.known>asOf) return null;
+      if (!Number.isFinite(p.value) || p.value<0 || p.value>1e15) throw Error("Check nonnegative values.");
+      return p.value;
+    }
+    const before=read("priorIndex",previous), after=read("endIndex",asOf);
+    const start=read("formationIndex",formation), end=read("skipIndex",skip);
+    const div=read("trailingCash",asOf),price=read("close",asOf),cap=read("marketCap",asOf);
+    const rate=(a,b)=>a!==null && positive(b)?100*(a/b-1):null;
+    const change=rate(after,before);
+    const item={id:r.id,sector:r.sector,source:r.source,change,momentum:rate(end,start),
+      yieldRate:div!==null && positive(price)?100*div/price:null,cap:positive(cap)?cap:null};
+    if ([change,item.momentum,item.yieldRate].some(v=>v!==null && !Number.isFinite(v))) throw Error("Invalid ratio.");
+    eligible.push(item);
+    if (!sectors.has(r.sector)) sectors.set(r.sector,[]);
+    sectors.get(r.sector).push(item);
+  }
+  function breadth(name,items) {
+    const values=items.map(r=>r.change).filter(Number.isFinite);
+    const up=values.filter(v=>v>0).length, down=values.filter(v=>v<0).length;
+    return [name,items.length,values.length,items.length-values.length,up,down,values.length-up-down,
+      values.length?100*up/values.length:null,values.length?values.reduce((a,b)=>a+b,0)/values.length:null];
+  }
+  const tables={};
+  for (const key of ["momentum","yieldRate","cap"]) {
+    const rows=eligible.filter(r=>r[key]!==null).sort((a,b)=>(a[key]-b[key])*(key==="cap"?1:-1)||a.id.localeCompare(b.id));
+    let rank;
+    tables[key]=rows.map((r,i)=>{
+      if (!i || r[key]!==rows[i-1][key]) rank=i+1;
+      return [rank,r.id,r.sector,r[key],r.change,r.source];
+    });
+  }
+  return {outside,eligible:eligible.length,tables,breadth:[breadth("All members",eligible),
+    ...[...sectors].sort(([a],[b])=>a.localeCompare(b)).map(([name,items])=>breadth(name,items))]};
+}
+
+function mountConstituents() {
+  const panel=tn("details"), controls=tn("div",undefined,"monitor-controls"), file=tn("input"), mode=tn("select");
+  panel.id="constituent-review";panel.style.flexBasis="100%";panel.style.minWidth="0";
+  const status=tn("p","","val-note"), table=tn("div");
+  status.setAttribute("role","status");
+  const choices={breadth:"Sector performance and breadth",momentum:"Momentum %",yieldRate:"Trailing cash yield %",cap:"Microcap · smallest first"};
+  for(const [value,label] of Object.entries(choices)) mode.add(new Option(label,value));
+  file.type="file"; file.accept=".json";file.setAttribute("aria-label","Constituent JSON");
+  mode.setAttribute("aria-label","Constituent analysis");
+  let token=0,study,summary,offset=0;
+  function draw(){
+    table.replaceChildren();status.textContent="";
+    if (!study) return;
+    const key=mode.value, overview=key==="breadth";
+    const rows=overview?study.breadth:study.tables[key];
+    status.textContent=summary+" · "+study.eligible+" members · "+study.outside+" outside universe"+
+      (overview?"":" · "+rows.length+" eligible for rank");
+    const headers=overview?["Sector","Members","Matched","Missing","Adv","Dec","Flat","Adv % matched","Equal weight %"]:
+      ["Rank","Security","Sector",key==="cap"?"Market cap USD":choices[key],"Session %","Source"];
+    const fmt=v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:4}):v;
+    if (rows.length) table.append(terminalTable(headers,rows.slice(offset,offset+15).map(row=>row.map(fmt))));
+    if (offset) table.append(tb("Previous constituents",()=>{offset-=15;draw();}));
+    if (offset+15<rows.length) table.append(tb("More constituents",()=>{offset+=15;draw();}));
+  }
+  function reset(){token++;study=null;offset=0;draw();}
+  file.onchange=async()=>{
+    reset();
+    const seq=token,item=file.files[0];
+    if (!item) return;
+    try {
+      if (item.size>8000000) throw Error("Use a file up to 8 MB.");
+      const raw=await item.text();
+      if (seq!==token) return;
+      const p=JSON.parse(raw);
+      study=constituentReview(p,report.as_of);
+      summary=p.universe+" · "+p.previous+" → "+p.asOf+" · Momentum "+p.formation+" → "+p.skip;
+      draw();
+    } catch(e){if (seq===token) status.textContent=e instanceof SyntaxError?"Invalid constituent JSON.":e.message;}
+  };
+  mode.onchange=()=>{offset=0;draw();};
+  controls.append(file,mode,tb("Clear universe",()=>{file.value="";reset();}));
+  const guide=tn("details");
+  guide.append(tn("summary","Constituent file fields"),
+    tn("p","Include universe, unit (USD), basis (total return), membershipKnown, formation, skip, previous, asOf and rows. Each row needs id, sector, source, start and end (exclusive or null). Each observation requires date, known and value. Use formationIndex, skipIndex, priorIndex, endIndex, trailingCash, close and marketCap. Omit unavailable observations.","val-note"));
+  panel.append(tn("summary","Market breadth and constituent ranks"),controls,
+    tn("p","Local universe independent of selected issuer. Supply consecutive market sessions, adjusted return indexes, matching trailing 12-month per-share cash and historical capitalization. Smallest first is a ranking, without a fixed microcap threshold.","val-note"),status,table,guide);
+  $("gp-history").after(panel);
+  new MutationObserver(()=>{panel.hidden=$("gp").classList.contains("expanded");}).observe($("gp"),{attributes:true,attributeFilter:["class"]});
 }
