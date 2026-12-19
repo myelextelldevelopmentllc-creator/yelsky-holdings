@@ -1,5 +1,11 @@
 name: Verify public trade and transport coverage
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      site:
+        type: choice
+        options: [providers, yelsky-graphite, yelsky-holdings-research]
+        default: providers
 permissions:
   contents: read
 jobs:
@@ -11,9 +17,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Inspect public AIS schemas without logging positions
+        if: inputs.site == 'providers'
         run: python3 -m scripts.marine_check
       - name: Check World Bank snapshot coverage when enabled
-        if: hashFiles('scripts/world_indicators.py') != ''
+        if: inputs.site == 'providers' && hashFiles('scripts/world_indicators.py') != ''
         run: |
           mkdir -p data/site
           python3 -m scripts.world_indicators
@@ -24,7 +31,13 @@ jobs:
           assert {r[0]['indicator']['id'] for _,r in p} == set(INDICATORS)
           PY
       - name: Check world port and vessel handoff in Chromium
+        env:
+          SITE: ${{ inputs.site }}
         run: |
           python3 -m pip install playwright
           python3 -m playwright install chromium
-          python3 -u scripts/marine_render.py
+          if [[ "$SITE" == providers ]]; then
+            python3 -u scripts/marine_render.py
+          else
+            python3 -u scripts/marine_ui.py
+          fi
