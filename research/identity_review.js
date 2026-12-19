@@ -137,6 +137,7 @@ function renderIdentityReview() {
   const status = document.getElementById("identity-status");
   if (!candidateSelect || candidateSelect.dataset.ready) return;
   candidateSelect.dataset.ready = "true";
+  mountListingAudit(candidateSelect.closest(".identity-review"));
   populateIdentityIssuerSelect();
   document.getElementById("identity-import").addEventListener("change", async (event) => {
     const file = event.target.files?.[0];
@@ -198,4 +199,138 @@ function renderIdentityReview() {
     document.getElementById("identity-export").disabled = !identityReviewRecords().some((r) => r.decision === "confirmed");
     status.textContent = "Imported candidate queue cleared from this tab. Your recorded review ledger remains in this browser.";
   });
+}
+
+// Rebuild flags from the visible prefix. Export-wide summaries can include future issuers.
+function listingPrefix(audit, day) {
+  const requireField = ok => { if (!ok) throw Error("Invalid symbol audit. Check dates, snapshots and venue keys."); };
+  function utc(s) {
+    requireField(typeof s === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{6})?Z$/.test(s)
+      && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,19) === s.slice(0,19));
+    return s.length === 20 ? s.slice(0,-1)+".000000Z" : s;
+  }
+  const text = v => typeof v === "string" && !!v.trim() && v.length <= 256;
+  const end = utc(day+"T23:59:59.999999Z"), cutoff = utc(audit.as_of);
+  const f = audit.filters, seen = new Set(), snapshots = [];
+  requireField(audit.instrument_resolution === "unresolved" && text(f?.ticker)
+    && (f.exchange === null || text(f.exchange)) && Array.isArray(audit.slots)
+    && audit.slot_count === audit.slots.length && Number.isInteger(audit.snapshot_count)
+    && audit.snapshot_count > 0 && audit.slot_count * audit.snapshot_count <= 5000);
+  const rows = [], flags = [];
+  for (const slot of audit.slots) {
+    const key = JSON.stringify([slot.ticker, slot.exchange]);
+    requireField(text(slot.ticker) && slot.ticker.toUpperCase() === f.ticker && text(slot.exchange)
+      && (!f.exchange || slot.exchange.toUpperCase() === f.exchange) && !seen.has(key)
+      && Array.isArray(slot.timeline) && slot.timeline.length === audit.snapshot_count);
+    seen.add(key);
+    const ids = new Set(), ciks = new Set(), names = new Set(), visible = [];
+    let last = "", gap = false, returned = false, unknown = false;
+    for (const [i, item] of slot.timeline.entries()) {
+      const at = utc(item.observed_at), id = item.snapshot_id, obs = item.observation;
+      requireField(at >= last && at <= cutoff && text(id) && !ids.has(id));
+      last = at;
+      ids.add(id);
+      const signature = JSON.stringify([at,id,item.source_hashes?.nasdaq,item.source_hashes?.other,item.sec_snapshot_id]);
+      if (seen.size === 1) snapshots.push(signature);
+      else requireField(signature === snapshots[i]);
+      requireField(obs === null ? item.status === "not_observed" :
+        item.status === "present" && obs.snapshot_id === id && obs.ticker === slot.ticker
+        && obs.exchange === slot.exchange && text(obs.security_name) && (obs.cik === null || obs.cik === "" || (text(obs.cik) && /^\d{1,10}$/.test(obs.cik)))
+        && text(obs.source_file));
+      if (at > end) continue;
+      if (obs) {
+        names.add(obs.security_name);
+        if (obs.cik) ciks.add(obs.cik);
+        else unknown = true;
+        returned ||= gap;
+      } else if (names.size) gap = true;
+      visible.push([item.observed_at,slot.ticker,slot.exchange,obs ? "Observed" : "Gap",
+        obs?.security_name || "—",obs?.cik || "—",id,obs?.source_file || "—"]);
+    }
+    if (!names.size) continue;
+    rows.push(...visible);
+    const reasons = [ciks.size>1 && "conflicting CIKs", names.size>1 && "name changed",
+      returned && "reappeared", unknown && "missing CIK", visible.at(-1)[3]==="Gap" && "latest gap"].filter(Boolean);
+    if (reasons.length) flags.push(slot.exchange+" · "+reasons.join(", "));
+  }
+  return {rows, flags, through:cutoff < end ? audit.as_of : day+" UTC"};
+}
+
+function mountListingAudit(anchor) {
+  const panel = identityEl("section",null,"health-section");
+  panel.id = "listing-audit";
+  const controls = identityEl("div",null,"monitor-controls");
+  const file = identityEl("input"), day = identityEl("input");
+  file.type = "file";
+  file.accept = ".json";
+  day.type = "date";
+  day.max = day.value = report.as_of;
+  const status = identityEl("p"), output = identityEl("div",null,"table-wrap");
+  status.setAttribute("role","status");
+  for (const [name,input] of [["Symbol audit JSON ",file],["Through UTC ",day]]) {
+    const label = identityEl("label",name);
+    label.append(input);
+    controls.append(label);
+  }
+  let audit = null, version = 0, offset = 0;
+  const previous = tb("Previous",()=>{ offset-=20; draw(); });
+  const next = tb("Next",()=>{ offset+=20; draw(); });
+  function draw() {
+    output.replaceChildren();
+    previous.disabled = next.disabled = true;
+    status.textContent = "";
+    if (!audit) return;
+    if (!day.value || !day.validity.valid) {
+      status.textContent = "Choose a day through "+report.as_of+".";
+      return;
+    }
+    try {
+      const {rows,flags,through} = listingPrefix(audit,day.value);
+      status.textContent = [through, rows.length ? (offset+1)+"–"+Math.min(offset+20,rows.length)+" of "+rows.length :
+        "No observed venue by this cutoff", ...flags].join("  ·  ");
+      if (!rows.length) return;
+      previous.disabled = offset === 0;
+      next.disabled = offset+20 >= rows.length;
+      const table = identityEl("table"), head = table.createTHead().insertRow(), body = table.createTBody();
+      for (const label of ["Observed UTC","Ticker","Venue","Status","Security","CIK","Snapshot","Source"])
+        head.append(identityEl("th",label));
+      for (const values of rows.slice(offset,offset+20)) {
+        const tr = body.insertRow();
+        for (const value of values) tr.insertCell().textContent = value;
+      }
+      output.append(table);
+    } catch {
+      audit = null;
+      status.textContent = "Invalid symbol audit. Check cutoff, venue keys and snapshot consistency (5,000 observations maximum).";
+    }
+  }
+  function clear() {
+    version++;
+    audit = null;
+    offset = 0;
+    file.value = "";
+    draw();
+  }
+  controls.append(previous,next,tb("Clear audit",clear));
+  day.oninput = () => { offset=0; draw(); };
+  file.onchange = async () => {
+    const input = file.files[0];
+    clear();
+    const request = version;
+    if (!input) return;
+    try {
+      if (input.size > 4194304) throw Error();
+      const parsed = JSON.parse(await input.text());
+      if (version !== request) return;
+      if (!parsed) throw Error();
+      audit = parsed;
+      draw();
+    } catch {
+      if (version === request) status.textContent = "Choose a valid symbol audit JSON file up to 4 MiB.";
+    }
+  };
+  panel.append(identityEl("h2","Listing history"),identityEl("p",
+    "Open a local yelsky-listing-history --audit-symbol export. Gaps do not establish delisting. Identity remains unresolved. Data stays in this tab.","val-note"),
+    controls,status,output);
+  anchor.before(panel);
 }
