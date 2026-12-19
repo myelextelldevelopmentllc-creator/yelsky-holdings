@@ -61,6 +61,24 @@ if mode=="approve":
 elif mode=="revoke":
     configure("OWNER_APPROVAL","revoked")
     print("Device access revoked")
+elif mode=="register":
+    register=os.environ["REGISTER"].strip()
+    assert register
+    configure("COMPANIES_HOUSE_API_KEY",register)
+    req=Request("https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev/uk-register",
+                data=b'{"action":"search","value":"Tesco"}',
+                headers={"Origin":origin,"Content-Type":"application/json","User-Agent":"YELSKY-Site-Health/1.0"})
+    for delay in (5,10,20):
+        time.sleep(delay)
+        try:
+            with client.open(req,timeout=15):
+                raise SystemExit("Unexpected anonymous access")
+        except HTTPError as exc:
+            if exc.code==401:
+                print("Companies House anonymous request denied")
+                break
+    else:
+        raise SystemExit("Register authorization check unavailable")
 elif mode=="deploy":
     provider=os.environ["PROVIDER"]
     assert provider

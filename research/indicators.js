@@ -1,5 +1,6 @@
 // Current public releases are separate from historical equity screens.
 function initSourceDesk() {
+  initUkRegister();
   const metrics={
     gdp:["Real GDP growth","% annualized","BEA · NIPA 1.1.1","https://www.bea.gov/data/gdp/gross-domestic-product"],
     unemployment:["Unemployment rate","% · seasonally adjusted","BLS · LNS14000000","https://data.bls.gov/timeseries/LNS14000000"],
@@ -193,4 +194,97 @@ function initSourceDesk() {
     .observe($("view-data"),{attributes:true,attributeFilter:["hidden"]});
   window.addEventListener("pagehide",clear);
   window.addEventListener("storage",e=>{if(!e.key||e.key==="yelsky.quote.device") clear();});
+}
+
+// Explicit owner queries, independent of the private identity ledger.
+function initUkRegister() {
+  const host=tn("section",undefined,"health-section"),controls=tn("div",undefined,"filters"),
+    entry=tn("input"),message=tn("p",undefined,"val-note"),matches=tn("div"),detail=tn("div");
+  host.id="uk-register";
+  entry.type="search";entry.maxLength=80;entry.autocomplete="off";entry.id="uk-query";
+  entry.setAttribute("aria-label","UK company name or number");
+  entry.placeholder="Company name or number";
+  message.setAttribute("role","status");
+  let current;
+  const base="https://find-and-update.company-information.service.gov.uk/";
+  function clear(reset=true) {
+    current?.abort();message.textContent="";detail.replaceChildren();
+    if(reset) matches.replaceChildren();
+  }
+  function row(title,value) {
+    const line=tn("div",undefined,"source-line");
+    line.append(tn("strong",title),tn("span",value||"Not supplied"));
+    return line;
+  }
+  async function request(action,value) {
+    clear(action==="search");
+    const controller=current=new AbortController();
+    if(action==="search" && value.length<2) {message.textContent="Enter at least two characters.";return;}
+    if(action!=="search" && !/^[A-Z0-9]{8}$/.test(value)) {message.textContent="Use the full eight-character registration number.";return;}
+    try {
+      const key=localStorage.getItem("yelsky.quote.device");
+      if(!/^[a-f0-9]{64}$/.test(key)) {message.textContent="Enroll this browser under Market → Live price to search here, or use the official register.";return;}
+      message.textContent="Querying Companies House…";
+      const res=await fetch(priceHost+"/uk-register",{method:"POST",credentials:"omit",redirect:"error",
+        headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify({action,value}),
+        signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]),referrerPolicy:"no-referrer",cache:"no-store"});
+      if(controller.signal.aborted) return;
+      if(!res.ok) {
+        message.textContent=({400:"Check your company name or number.",401:"Owner approval required.",403:"Owner approval required.",
+          404:"No record returned for this request. Check the register directly.",429:"Request limit reached. Please wait."})[res.status]||"Register unavailable. Try the official site.";
+        return;
+      }
+      const data=await res.json();
+      if(controller.signal.aborted||localStorage.getItem("yelsky.quote.device")!==key) return;
+      const stamp=" · Companies House · "+new Date(data.checked).toISOString().slice(0,16).replace("T"," ")+" UTC";
+      if(action==="search") {
+        message.textContent=data.matches.length+" matches shown (first 10)"+stamp;
+        for(const c of data.matches) {
+          const line=tn("div",undefined,"source-line");
+          line.append(tb(c.name+" · "+c.id,()=>request("profile",c.id)),tn("span",c.status));
+          matches.append(line);
+        }
+      } else if(action==="profile") {
+        const c=data.profile;
+        if(c.id!==value) throw Error();
+        message.textContent=c.id+stamp;
+        detail.append(tn("h3",c.name),row("Registration number",c.id),row("Company status",c.status),
+          row("Legal form",c.type),row("Jurisdiction",c.jurisdiction),row("Incorporated",c.formed),
+          row("SIC codes",c.sic.join(", ")),row("Last accounts made up to",c.lastAccounts),
+          row("Next accounts due",c.nextAccounts));
+        if(c.dissolved) detail.append(row("Ceased",c.dissolved));
+        detail.append(tb("Registered charges",()=>request("charges",c.id))," · ",
+          connectedLink("Company record ↗",base+"company/"+c.id)," · ",
+          connectedLink("Filing history ↗",base+"company/"+c.id+"/filing-history"));
+      } else {
+        if(data.id!==value) throw Error();
+        message.textContent=value+" · "+data.charges.length+" of "+data.total+" charges shown"+stamp;
+        detail.append(tb("Company profile",()=>request("profile",value))," · ",
+          connectedLink("All charges ↗",base+"company/"+value+"/charges"),
+          tn("p","A registered charge indicates security over assets. It does not give the amount currently owed.","val-note"));
+        for(const c of data.charges) {
+          const title=["Charge",c.number,c.status,c.type].filter(Boolean).join(" · ");
+          detail.append(row(title,["Created "+(c.created||"unknown"),"Delivered "+(c.filed||"unknown"),
+            c.satisfied&&"Satisfied "+c.satisfied].filter(Boolean).join(" · ")));
+        }
+      }
+    } catch {
+      if(!controller.signal.aborted) {clear();message.textContent="Register unavailable. Try the official site.";}
+    }
+  }
+  const search=tb("Find companies",()=>request("search",entry.value.trim()));
+  const direct=tb("Look up number",()=>{clear();request("profile",entry.value.trim().toUpperCase());});
+  const reset=()=>{entry.value="";clear();};
+  entry.oninput=()=>clear();
+  entry.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();search.click();}};
+  controls.append(entry,search,direct,tb("Clear search",reset));
+  host.append(tn("div","UK / COMPANY REGISTRY","eyebrow"),tn("h2","Companies House"),
+    tn("p","Owner lookup sends only this query or company number to Companies House. Results stay in this tab. Verify the number and filings before linking an issuer.","val-note"),
+    controls,message,matches,detail,tn("p","Contains public sector information licensed under the Open Government Licence v3.0.","val-note"),
+    connectedLink("Official register ↗",base)," · ",connectedLink("Licence ↗","https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"));
+  const parent=$("view-identity");
+  parent.querySelector(".page-heading").after(host);
+  new MutationObserver(()=>{if(parent.hidden) reset();}).observe(parent,{attributes:true,attributeFilter:["hidden"]});
+  window.addEventListener("storage",e=>{if(!e.key||e.key==="yelsky.quote.device") reset();});
+  window.addEventListener("pagehide",reset);
 }
