@@ -198,6 +198,14 @@ def market(page):
         expect(owner.locator("output")).to_contain_text("$212.45")
         owner.get_by_text("Stop live price").click()
         expect(owner.locator("output")).to_be_empty()
+        page.route("https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev/identifiers/**",
+                   lambda r:r.fulfill(json={"symbol":"AAPL","checked":int(time.time()*1000),
+                               "candidates":[{"figi":"BBG000B9XRY4"},{"figi":"BBG000B9XRY5"}]},
+                               headers={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"Authorization"}))
+        owner.get_by_text("Look up FIGIs").click()
+        expect(owner).to_contain_text("2 candidates · ambiguous")
+        expect(owner).to_contain_text("BBG000B9XRY4")
+        expect(owner).to_contain_text("Share class · Unavailable")
         def personal(route):
             assert "syntheticstreamtoken" not in route.request.url
             assert route.request.headers["x-finnhub-token"] == "syntheticstreamtoken"
@@ -234,6 +242,7 @@ def market(page):
     page.locator("#monitor-body button").first.click()
     expect(page.locator("#issuer-market iframe")).to_have_count(0)
     expect(page.locator("#issuer-market")).to_contain_text("MSFT")
+    expect(page.locator("#issuer-market")).not_to_contain_text("BBG000B9XRY4")
     page.locator("#market-chart").click()
     expect(page.locator("#market-board iframe")).to_have_count(1)
     assert "%3AMSFT" in page.locator("#market-board iframe").get_attribute("src")

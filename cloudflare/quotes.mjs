@@ -1,3 +1,4 @@
+import {normalizeResponse, readBounded} from "./openfigi-mapping.mjs";
 // Private, single-device quote viewer. No market credential is sent to clients.
 const site="https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev";
 export async function fingerprint(secret) {
@@ -26,6 +27,25 @@ function report(env,headers,privateView=false) {
     return Response.json({checked:new Date(asOf).toISOString(),series:published},{headers});
   } catch {return new Response(null,{status:503,headers});}
 }
+// Only authorized US equity tickers go to the mapping service. Each result
+// remains a candidate, with independent listing, composite and share class IDs.
+async function identifiers(symbol,env,headers,reject) {
+  if(!env.OPENFIGI_API_KEY) return reject(503);
+  try {
+    const res=await fetch("https://api.openfigi.com/v3/mapping",{
+      method:"POST",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8500),
+      headers:{"X-OPENFIGI-APIKEY":env.OPENFIGI_API_KEY,"Content-Type":"application/json","Accept":"application/json"},
+      body:JSON.stringify([{idType:"TICKER",idValue:symbol,exchCode:"US",marketSecDes:"Equity"}])
+    });
+    if(!res.ok) return reject(res.status===429?429:502);
+    if(!/^application\/json(?:;|$)/i.test(res.headers.get("Content-Type")||"")) return reject(502);
+    const raw=JSON.parse(await readBounded(res,512000));
+    if(!Array.isArray(raw)||raw.length!==1||raw[0]?.error) return reject(502);
+    const none=raw[0]?.warning==="No identifier found."&&!raw[0].data;
+    const candidates=none?[]:normalizeResponse(raw,1)[0].candidates;
+    return Response.json({symbol,checked:Date.now(),candidates},{headers});
+  } catch {return reject(502);}
+}
 export default {
   async fetch(req,env) {
     const origin=req.headers.get("Origin");
@@ -40,7 +60,7 @@ export default {
     };
     const reject=status=>new Response(null,{status,headers});
     if(req.method==="OPTIONS") return reject(204);
-    const match=/^\/quote\/([A-Z][A-Z0-9.]{0,11})$/.exec(url.pathname);
+    const match=/^\/(?:quote|identifiers)\/([A-Z][A-Z0-9.]{0,11})$/.exec(url.pathname);
     if((!match&&!series&&!health)||req.method!=="GET"||url.search) return reject(400);
     if(series) return report(env,headers);
     const auth=/^Bearer ([a-f0-9]{64})$/.exec(req.headers.get("Authorization")||"");
@@ -48,9 +68,11 @@ export default {
     const [approved,expires]=(env.OWNER_APPROVAL||"").split("/");
     if(!(Number(expires)>Date.now())||approved!==await fingerprint(auth[1])) return reject(403);
     if(health) return report(env,headers,true);
-    if(!env.QUOTE_PROVIDER) return reject(503);
+
     if(!(await env.LIMIT.limit({key:"owner"})).success) return reject(429);
     const symbol=match[1];
+    if(url.pathname.startsWith("/identifiers/")) return identifiers(symbol,env,headers,reject);
+    if(!env.QUOTE_PROVIDER) return reject(503);
     const timer=new AbortController(),deadline=setTimeout(()=>timer.abort(),9000);
     try {
       const res=await fetch("https://finnhub.io/api/v1/quote?symbol="+encodeURIComponent(symbol),{

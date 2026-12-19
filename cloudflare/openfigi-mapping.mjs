@@ -71,7 +71,7 @@ function normalizeJobs(value, maxJobs) {
   });
 }
 
-function normalizeResponse(payload, jobCount) {
+export function normalizeResponse(payload, jobCount) {
   if (!Array.isArray(payload) || payload.length !== jobCount)
     throw new Error("invalid_provider_response");
   return payload.map((item, index) => {
@@ -99,7 +99,7 @@ function normalizeResponse(payload, jobCount) {
   });
 }
 
-async function readBounded(response, maximum) {
+export async function readBounded(response, maximum) {
   const announced = Number(response.headers.get("content-length"));
   if (Number.isFinite(announced) && announced > maximum) throw new Error("response_too_large");
   if (!response.body?.getReader) throw new Error("invalid_provider_response");
