@@ -109,7 +109,7 @@ def import_bulk(db, submissions_zip: Path, facts_zip: Path, *, as_of: str,
     if not snapshot:
         raise ValueError("Run build-universe before importing SEC bulk data")
     sql = ("SELECT DISTINCT cik FROM listing_observations WHERE snapshot_id=? "
-           "AND classification='candidate_common' AND cik IS NOT NULL ORDER BY cik")
+           "AND classification IN ('candidate_common','sec_pending') AND cik IS NOT NULL ORDER BY cik")
     candidates = [r[0] for r in db.execute(sql, (snapshot[0],))][offset:]
     if limit is not None:
         candidates = candidates[:limit]

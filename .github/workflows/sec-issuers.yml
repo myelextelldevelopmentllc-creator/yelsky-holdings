@@ -1,0 +1,45 @@
+name: Build SEC issuer financials
+on:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency: sec-issuer-import
+jobs:
+  financials:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Download nightly EDGAR archives
+        env:
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: |
+          test -n "$SEC_CONTACT" || { echo "SEC_CONTACT missing"; exit 1; }
+          mkdir -p data
+          for path in bulkdata/submissions.zip xbrl/companyfacts.zip; do
+            curl --fail --silent --show-error --retry 2 --max-time 1800 \
+              --user-agent "$SEC_CONTACT" --output "data/${path##*/}" \
+              "https://www.sec.gov/Archives/edgar/daily-index/$path"
+            du -h "data/${path##*/}"
+          done
+          df -h .
+      - name: Match SEC ticker map to submissions and standardized facts
+        env:
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+        run: |
+          python -m research.sec_issuers
+          du -sh data/sec-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sec-issuer-input
+          path: data/sec-build/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
