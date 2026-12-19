@@ -752,6 +752,10 @@ function disclosureCue(line,topic) {
     return [who,status,percentage,timing].filter(Boolean).join(" · ");
   }
   if(topic==="Tone" && /\bmaterial weakness(?:es)?\b/i.test(line)) {
+    // Auditors describe testing for a risk even in a clean opinion.
+    // Preserve mixed findings for review instead of discarding the passage.
+    if (/\bassess(?:ing|ed) the risks? that (?:a )?material weakness(?:es)? (?:(?:may|might|could) )?exist(?:s|ed)?\b/i.test(line) &&
+        /\b(our audit|audit procedures)\b/i.test(line)) return "Audit procedure · check opinion separately";
     if (/\bno material weakness(?:es)?\b/i.test(line) && /\b(previously|prior years?|historically)\b/i.test(line))
       return "Mixed periods · check dates";
     if (/\bunremediated\b/i.test(line)) return "Unremediated wording";
@@ -920,6 +924,7 @@ function filingPassages(lines,documentName,contract=false) {
       if (matches.length>=2000 || line.length>12000) throw Error("Passage limit exceeded. Review the source directly.");
       const cue=disclosureCue(line,topic);
       if (topic==="Tone") {
+        if (cue==="Audit procedure · check opinion separately") signal="Check qualification";
         if (cue==="Remediation wording") signal="Review remediation";
         if (cue==="Remediation uncertain" || cue==="Mixed periods · check dates") signal="Check qualification";
       }

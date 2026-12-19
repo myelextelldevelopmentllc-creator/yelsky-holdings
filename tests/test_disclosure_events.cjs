@@ -92,3 +92,19 @@ for(const topic of ["Tone","Workforce","Regulatory"]) {
   assert.match(status(),/no earlier passage/);
 }
 console.log("Three-topic amendment links, attribution, branch conflicts, review changes and withdrawals passed.");
+
+const audit="Our audit included assessing the risk that a material weakness exists.";
+assert.equal(line(audit).signal,"Check qualification");
+assert.match(line(audit).cue,/Audit procedure/);
+assert.equal(line(audit+" We identified a material weakness.").signal,"Check qualification");
+assert.equal(line("The company identified a material weakness.").signal,"Negative wording");
+assert.equal(line("Our audit revealed a material weakness.").signal,"Negative wording");
+for(const procedure of [
+  "Our audit included assessing the risks that material weaknesses exist.",
+  "Audit procedures assessed the risk that a material weakness may exist.",
+  "Our audit assessed the risk that a material weakness existed.",
+]) {
+  assert.match(line(procedure).cue,/Audit procedure/);
+  assert.equal(line(procedure).signal,"Check qualification");
+}
+assert.equal(line("Our audit confirmed material weaknesses existed.").signal,"Negative wording");
