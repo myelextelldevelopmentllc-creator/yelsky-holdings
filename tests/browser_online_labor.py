@@ -53,8 +53,18 @@ with sync_playwright() as pw:
         month = labor.get_by_label("Published JOLTS month")
         if archived:
             expect(month).to_have_value("2026-10")
-            for i, value in [(0,"7,739"),(1,"5,365"),(2,"Unavailable"),(3,"3,300"),(4,"1,567")]:
-                expect(rows.nth(i).locator("td").nth(1)).to_have_text(value)
+            # The original four-level receipt predates the expanded public feed.
+            expanded = "separations" in packet["series"]
+            levels = ["7,739", "5,365", "Unavailable", "3,300", "1,567", "Unavailable"]
+            rates = ["Unavailable"] * 6
+            if expanded:
+                levels[2], levels[5] = "5,202", "334"
+                rates = ["4.6", "3.4", "3.3", "2.1", "1.0", "0.2"]
+            expect(labor).to_contain_text("12 of 12 fields" if expanded else "4 of 12 fields")
+            for i, (level, rate) in enumerate(zip(levels, rates)):
+                cells = rows.nth(i).locator("td")
+                expect(cells.nth(1)).to_have_text(level)
+                expect(cells.nth(4)).to_have_text(rate)
         else:
             expect(month).to_have_value("2025-03")
             expect(labor).to_contain_text("5 of 12 fields")
