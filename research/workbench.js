@@ -101,3 +101,324 @@ if(typeof document!=='undefined'){
   globalThis.originalScreens=originalScreens;
   setupWeights();for(const btn of document.querySelectorAll('[data-strategy]'))btn.addEventListener('click',setupWeights);
 }
+
+// A versioned correspondence can be directional, non-unique and incomplete.
+function commodityMatches(records,query) {
+  const systems=new Set(["HS","HTS","Schedule B","SITC","BEC","EBOPS"]);
+  const text=x=>typeof x==="string" && x===x.trim() && x.length>0 && x.length<=180;
+  const code=x=>text(x) && /^[A-Z0-9][A-Z0-9.\-]{0,23}$/.test(x);
+  const day=x=>text(x) && /^\d{4}-\d\d-\d\d$/.test(x) && Number.isFinite(Date.parse(x)) &&
+    new Date(x).toISOString().slice(0,10)===x;
+  const pair=x=>systems.has(x.source) && systems.has(x.target) && text(x.edition) && text(x.destination);
+  if(!Array.isArray(records) || !records.length || records.length>5000)
+    throw Error("Choose 1–5,000 classification rows.");
+  if(!pair(query) || !code(query.original) || !day(query.valid) || !day(query.through))
+    throw Error("Enter both editions, a case-sensitive code and two valid dates.");
+  const rows=[], targets=new Set(), origins=new Map();
+  for (const [i,r] of records.entries()) {
+    if (!r || !pair(r) || !day(r.known) || !day(r.start) ||
+      !(r.end===null || (day(r.end) && r.end>=r.start)) ||
+      !code(r.original) || !code(r.converted) || !text(r.citation) ||
+      !["exact","partial","uncertain"].includes(r.relation))
+      throw Error("Invalid correspondence at record "+(i+1)+". Codes must be strings.");
+    if (r.source!==query.source || r.target!==query.target || r.edition!==query.edition ||
+      r.destination!==query.destination || r.known>query.through || r.start>query.valid ||
+      r.end!==null && r.end<query.valid) continue;
+    if (!origins.has(r.converted)) origins.set(r.converted,new Set());
+    origins.get(r.converted).add(r.original);
+    if (r.original!==query.original) continue;
+    rows.push(r);
+    targets.add(r.converted);
+  }
+  return {targets:targets.size,rows:rows.map(r=>({...r,origins:origins.get(r.converted).size})),
+    shared:rows.some(r=>origins.get(r.converted).size>1),
+    qualified:rows.some(r=>r.relation!=="exact")};
+}
+
+function initCommodityCodes() {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="commodity-codes";
+  const file=tn("input"), form=tn("div",undefined,"scan-grid"), inputs={};
+  const host=tn("div"), status=tn("p");
+  file.type="file";
+  file.accept=".json";
+  file.setAttribute("aria-label","Correspondence JSON");
+  status.setAttribute("role","status");
+  let records=null, version=0;
+  function empty() {
+    status.textContent="";
+    host.replaceChildren();
+  }
+  for (const [key,label,type] of [
+    ["source","Original system","select"],["edition","Original edition","text"],["original","Original code","text"],
+    ["target","Target system","select"],["destination","Target edition","text"],
+    ["valid","Effective date","date"],["through","Known through","date"]
+  ]) {
+    const field=tn("label",label), input=tn(type==="select"?"select":"input");
+    if (type==="select") {
+      for(const v of ["HS","HTS","Schedule B","SITC","BEC","EBOPS"]) input.add(new Option(v,v));
+    } else input.type=type;
+    if(type==="date") input.max=input.value=report.as_of;
+    input.setAttribute("aria-label",label);
+    input.oninput=empty;
+    inputs[key]=input;
+    field.append(input);
+    form.append(field);
+  }
+  function clear() {
+    version++;
+    empty();
+    records=null;
+    file.value="";
+    for(const key of ["edition","destination","original"]) inputs[key].value="";
+  }
+  file.onchange=async()=>{
+    const f=file.files[0];
+    version++;
+    const id=version;
+    records=null;
+    empty();
+    file.value="";
+    if(!f) return;
+    try {
+      if (f.size>2097152) throw Error();
+      const data=JSON.parse(await f.text());
+      if (id!==version) return;
+      if(!Array.isArray(data) || !data.length || data.length>5000) throw Error();
+      records=data;
+      status.textContent="Local table loaded. Choose the mapping and dates to validate.";
+    } catch { if(id===version) status.textContent="Choose a JSON array of 1–5,000 rows up to 2 MiB."; }
+  };
+  function convert() {
+    empty();
+    try {
+      const q=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));
+      if (q.valid>report.as_of || q.through>report.as_of)
+        throw Error("Use dates through "+report.as_of+".");
+      const matches=commodityMatches(records,q);
+      if(!matches.rows.length) {
+        status.textContent="Unsupported in this table at these dates. No conversion inferred.";
+        return;
+      }
+      status.textContent=(matches.targets>1?matches.targets+" distinct targets · ambiguous":"1 distinct target")+
+        (matches.shared?" · shared destination":"")+(matches.qualified?" · partial or uncertain":"")+
+        " · "+q.source+" "+q.edition+" → "+q.target+" "+q.destination;
+      let offset=0;
+      function page() {
+        const previous=tb("Previous",()=>{offset-=20;page();}), next=tb("Next",()=>{offset+=20;page();});
+        previous.disabled=offset===0;
+        next.disabled=offset+20>=matches.rows.length;
+        host.replaceChildren(terminalTable(["Original","Target","Origins","Relation","Valid from","Through","Known","Evidence"],
+          matches.rows.slice(offset,offset+20).map(r=>[r.original,r.converted,r.origins,r.relation,r.start,r.end??"Open",r.known,r.citation])));
+        if(matches.rows.length>20) host.append(previous,next);
+      }
+      page();
+    } catch(e) { status.textContent=e.message; }
+  }
+  const help=tn("details");
+  help.append(tn("summary","JSON fields and conventions"),
+    tn("p","Each row needs source, edition, original, target, destination (target edition), converted, relation (exact, partial or uncertain), start, end, known and citation. Preserve codes and editions as strings. Use YYYY-MM-DD dates, inclusive validity and null for an open end. Only explicit forward links are returned."));
+  controls.append(file,tb("Find mappings",convert),tb("Clear table",clear));
+  panel.append(tn("summary","Commodity classification converter"),
+    tn("p","Use an authorized local correspondence table. Multiple mappings stay separate. No allocation weights are assumed. Data remains in this tab.","val-note"),
+    form,controls,help,status,host);
+  $("view-identity").append(panel);
+  mountTradeExposure(panel);
+}
+
+if(typeof document!=="undefined" && report.sec_issuers) queueMicrotask(initCommodityCodes);
+
+function tradeExposure(p,through) {
+  const text=v=>typeof v==="string" && v.trim()===v && v.length>0 && v.length<=150;
+  const day=v=>text(v) && /^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v)) &&
+    new Date(v).toISOString().slice(0,10)===v;
+  const number=v=>Number.isFinite(v) && Math.abs(v)<=1e14;
+  const nn=v=>number(v) && v>=0;
+  const pct=v=>nn(v) && v<=100;
+  function check(ok,msg) {if(!ok) throw Error(msg);}
+  check(p?.permitted===true && [p.edition,p.unit,p.method].every(text) && day(through) && Array.isArray(p.rows) &&
+    p.rows.length && p.rows.length<=2000,"Use a permitted extract, edition, unit, method and 1–2,000 rows.");
+  const records=new Map(),seen=new Set();
+  for(const r of p.rows) {
+    check(day(r?.known),"Check receipt date.");
+    if(r.known>through) continue;
+    check(text(r.id) && text(r.source) && day(r.published) && r.published<=r.known &&
+      ["unit","edition","method"].every(k=>!Object.hasOwn(r,k) || r[k]===p[k]),"Check source, edition and publication.");
+    const pair=JSON.stringify([r.id,r.known]);
+    check(!seen.has(pair),"Duplicate version.");
+    seen.add(pair);
+    const old=records.get(r.id);
+    if(!old || r.published>old.published || r.published===old.published && r.known>old.known) records.set(r.id,r);
+  }
+  const data=[...records.values()], evidence="Published / known · source";
+  const cite=r=>r.published+" / "+r.known+" · "+r.source;
+  const table=(head,rows,note)=>({head,rows,note:[p.mode,p.edition,p.method,p.unit,note].join(" · ")});
+  const year=r=>Number.isInteger(r.year) && r.year>=1900 && r.year<Number(r.published.slice(0,4));
+  if(p.mode==="Requirements") {
+    check(data.length<=1 && p.unit==="USD million","Supply one complete input-output snapshot.");
+    const rows=[];
+    if(data.length) {
+      const r=data[0], keys=r.sectors, a=r.coefficients, d=r.demand;
+      check(year(r) && Array.isArray(keys) && keys.length>0 && keys.length<=30 && keys.every(text) &&
+        new Set(keys).size===keys.length && [a,d].every(v=>Array.isArray(v) && v.length===keys.length) &&
+        d.every(nn) && a.every(v=>Array.isArray(v) && v.length===keys.length && v.every(nn)),
+        "Supply a square, complete supplier-by-user matrix and one demand per country-sector.");
+      const col=keys.map((_,i)=>a.reduce((sum,row)=>sum+row[i],0));
+      check(col.every(v=>v<1),"Require every input column sum below one for this bounded model.");
+      const apply=x=>a.map(v=>v.reduce((sum,k,i)=>sum+k*x[i],0));
+      const direct=apply(d);
+      let x=d.slice(),converged=false;
+      for(let step=0;step<1000;step++) {
+        const y=apply(x).map((v,i)=>v+d[i]);
+        converged=y.every((v,i)=>number(v) && Math.abs(v-x[i])<=1e-10*Math.max(1,v));
+        x=y;
+        if(converged) break;
+      }
+      check(converged,"Unstable requirements. Refine the coefficients.");
+      keys.forEach((key,i)=>rows.push([r.year,key,d[i],direct[i],Math.max(0,x[i]-d[i]-direct[i]),x[i],cite(r),
+        ...a[i]]));
+    }
+    return table(["Year","Supplier","Final","Direct","Indirect","Total",evidence,...(data[0]?.sectors??[])],rows,
+      "x = d + Ax · columns are consuming sectors. Fixed coefficients, no capacity response or named supplier inference.");
+  }
+  if(p.mode==="Tariffs") {
+    check(pct(p.passThroughPct) && number(p.volumeChangePct) && p.volumeChangePct>=-100 &&
+      p.volumeChangePct<=1000 && pct(p.shockRatePct),"Check scenario rates and volume.");
+    const covered=new Set(), rows=[];
+    for(const r of data) {
+      check(text(r.hs) && /^\d{6}$/.test(r.hs) && text(r.origin) && text(r.destination) && r.origin!==r.destination &&
+        day(r.start) && (r.end===null || day(r.end) && r.end>=r.start) && pct(r.ratePct) && nn(r.customsValue),
+        "Check HS6, direction, rate, value and effective dates.");
+      if(r.start>through || r.end && r.end<through) continue;
+      const id=JSON.stringify([r.hs,r.origin,r.destination]);
+      check(!covered.has(id),"Overlapping tariff schedules.");covered.add(id);
+      const base=r.customsValue*r.ratePct/100;
+      const duty=r.customsValue*(1+p.volumeChangePct/100)*p.shockRatePct/100;
+      rows.push([r.hs,r.origin,r.destination,r.start,r.end,r.ratePct,base,duty,(duty-base)*p.passThroughPct/100,cite(r)]);
+    }
+    return table(["HS6","From","To","Start","End","Base %","Base duty","Scenario duty","Passed change",evidence],rows,
+      "Ad valorem scenario only. No legal determination.");
+  }
+  if(p.mode==="Value added") {
+    return table(["Year","Economy","Partner","Industry","Domestic","Foreign","Domestic %","Foreign %",evidence],data.map(r=>{
+      check(year(r) && [r.economy,r.partner,r.industry].every(text) && nn(r.domestic) && nn(r.foreign),
+        "Check country, partner, sector and value-added basis.");
+      const total=r.domestic+r.foreign;
+      return [r.year,r.economy,r.partner,r.industry,r.domestic,r.foreign,total?100*r.domestic/total:null,
+        total?100*r.foreign/total:null,cite(r)];
+    }),"Shares of supplied value added only. No gross-export denominator.");
+  }
+  if(p.mode==="Affiliates") {
+    const groups=new Map();
+    for(const r of data) {
+      check(year(r) && [r.home,r.host,r.industry,r.affiliate].every(text) && r.home!==r.host &&
+        ["sales","jobs","capex","valueAdded","research","exports","imports"].every(k=>r[k]===null ||
+          (k==="jobs"?Number.isSafeInteger(r[k]) && r[k]>=0:k==="valueAdded"?number(r[k]):nn(r[k]))),
+        "Check affiliate scope, counts and currency.");
+      const keys=[r.year,r.home,r.host,r.industry], key=JSON.stringify(keys);
+      const g=groups.get(key)??{keys,rows:[],ids:new Set()};
+      check(!g.ids.has(r.affiliate),"Duplicate affiliate.");g.ids.add(r.affiliate);g.rows.push(r);groups.set(key,g);
+    }
+    return table(["Year","Home","Host","Industry","Affiliates","Sales","Jobs","Capex","VA","R&D","Exports","Imports","First source"],
+      [...groups.values()].map(g=>[...g.keys,g.rows.length,...["sales","jobs","capex","valueAdded","research","exports","imports"]
+        .map(k=>g.rows.every(r=>r[k]!==null)?g.rows.reduce((s,r)=>s+r[k],0):null),cite(g.rows[0])]),
+      "Totals across supplied affiliates only. Incomplete columns withheld. Jobs are counts.");
+  }
+  if(p.mode==="Minerals") {
+    return table(["Year","Mineral","Market","HHI","Net import %","Issuer","Disclosed use","Confidence",evidence],data.map(r=>{
+      check(year(r) && [r.mineral,r.market,r.confidence].every(text) && nn(r.imports) && nn(r.exports) && nn(r.consumption) &&
+        (r.issuer===null?r.usage===null:text(r.issuer) && text(r.usage)) && Array.isArray(r.producers) &&
+        r.producers.length>0 && r.producers.length<=200 && r.producers.every(x=>text(x?.area) && nn(x.amount)) &&
+        new Set(r.producers.map(x=>x.area)).size===r.producers.length,"Verify mineral, area, confidence and production coverage.");
+      const sum=r.producers.reduce((s,x)=>s+x.amount,0);
+      return [r.year,r.mineral,r.market,sum?r.producers.reduce((s,x)=>s+10000*(x.amount/sum)**2,0):null,
+        r.consumption?100*(r.imports-r.exports)/r.consumption:null,r.issuer,r.usage,r.confidence,cite(r)];
+    }),"Supplied production HHI and net imports / consumption. No stock adjustment or inferred issuer dependency.");
+  }
+  if(p.mode==="Policy") {
+    const index=new Map();
+    const key=(r,m)=>JSON.stringify([r.area,r.series,m]);
+    for(const r of data) {
+      check(text(r.area) && ["Governance","Uncertainty","Geopolitical risk"].includes(r.series) &&
+        text(r.month) && day(r.month+"-01") && r.month<r.published.slice(0,7) && (r.value===null || number(r.value)),
+        "Use published monthly index observations.");
+      const id=key(r,r.month);
+      check(!index.has(id),"Duplicate policy month.");index.set(id,r);
+    }
+    return table(["Area","Measure","Month","Index","Point change",evidence,"Prior source"],data.map(r=>{
+      const prev=index.get(key(r,new Date(Date.parse(r.month+"-01")-86400000).toISOString().slice(0,7)));
+      return [r.area,r.series,r.month,r.value,prev?.value!=null && r.value!==null?r.value-prev.value:null,cite(r),prev?cite(prev):null];
+    }),"Consecutive monthly changes only. No implied conflict probability.");
+  }
+  check(p.mode==="Sanctions notices","Choose a documented trade or policy mode.");
+  return table(["Authority","Program","Record","Jurisdiction","From","To","Published status","Date window",evidence],
+    data.map(r=>{
+      check([r.authority,r.program,r.jurisdiction,r.status].every(text) && day(r.start) &&
+        (r.end===null || day(r.end) && r.start<=r.end),"Check authority notice reference and validity.");
+      return [r.authority,r.program,r.id,r.jurisdiction,r.start,r.end,r.status,
+        r.start>through?"Future":r.end && r.end<through?"Ended":"Within dates",cite(r)];
+    }),"Program notices only. No person matching or legal clearance.");
+}
+
+function mountTradeExposure(anchor) {
+  const panel=tn("details",undefined,"health-section"), bar=tn("div",undefined,"monitor-controls");
+  panel.id="trade-exposure";
+  const file=tn("input"), date=tn("input"),status=tn("p","","val-note"),output=tn("div"),settings=tn("div",undefined,"monitor-controls");
+  status.setAttribute("role","status");file.type="file";file.accept=".json";
+  date.type="date";date.max=date.value=report.as_of;
+  const field=(name,input,root)=>{
+    const label=tn("label",name);input.setAttribute("aria-label",name);label.append(input);root.append(label);
+  };
+  field("Trade JSON",file,bar);field("Through",date,bar);
+  let packet,version=0,inputs={};
+  function draw(){
+    output.replaceChildren();status.textContent="";
+    if(!packet) return;
+    try {
+      if(!date.value || !date.validity.valid) throw Error("Choose a date through "+report.as_of+".");
+      const assumptions=Object.fromEntries(Object.entries(inputs).map(([name,i])=>[name,i.valueAsNumber]));
+      const result=tradeExposure({...packet,...assumptions},date.value);
+      status.textContent=result.note+" · "+result.rows.length+" results through "+date.value;
+      function page(at){
+        output.replaceChildren();
+        if(!result.rows.length) return;
+        output.append(terminalTable(result.head,result.rows.slice(at,at+15).map(row=>row.map(x=>
+          typeof x==="number"?x.toLocaleString("en-US",{maximumSignificantDigits:8}):x))));
+        if(at) output.append(tb("Previous results",()=>page(at-15)));
+        if(at+15<result.rows.length) output.append(tb("More results",()=>page(at+15)));
+      }
+      page(0);
+    } catch(e) {status.textContent=e.message;}
+  }
+  function clear(){version++;packet=null;inputs={};settings.replaceChildren();file.value="";draw();}
+  date.oninput=draw;
+  file.onchange=async()=>{
+    const item=file.files[0];clear();const id=version;
+    if(!item) return;
+    try {
+      if(item.size>5000000) throw Error();
+      const data=JSON.parse(await item.text());
+      if(id!==version) return;
+      if(!data) throw Error();
+      packet=data;
+      if(packet.mode==="Tariffs") for(const [key,name] of [["shockRatePct","Duty %"],["passThroughPct","Pass through %"],["volumeChangePct","Volume Δ %"]]) {
+        const input=tn("input");input.type="number";input.step="any";
+        if(Number.isFinite(packet[key])) input.value=String(packet[key]);
+        input.oninput=draw;inputs[key]=input;field(name,input,settings);
+      }
+      draw();
+    } catch {if(id===version) status.textContent="Use a trade JSON file up to 5 MB.";}
+  };
+  window.addEventListener("pagehide",clear);
+  bar.append(tb("Clear trade",clear));
+  const help=tn("details");
+  help.append(tn("summary","Trade file fields"));
+  for(const line of [
+    "Supply mode, method, unit, edition, permitted true and rows with id, published, known and source.",
+    "Requirements · year, sectors, coefficients, demand in USD million. Value added · year, economy, partner, industry, domestic, foreign.",
+    "Tariffs · hs, origin, destination, start, end, ratePct and customsValue. Minerals · year, mineral, market, confidence, producers (area and amount), imports, exports, consumption, issuer and usage.",
+    "Affiliates · home, host, affiliate, industry, year, sales, jobs, capex, valueAdded, research, exports, imports. Policy · area, series, month and value. Sanctions notices · authority, program, jurisdiction, start, end and status."
+  ]) help.append(tn("p",line,"val-note"));
+  panel.append(tn("summary","Trade requirements, tariffs and policy · Local review"),bar,settings,status,output,help);
+  anchor.after(panel);
+}
