@@ -3868,3 +3868,20 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 #uk-screen .terminal-table td:first-child {min-width:145px}
 #uk-screen .terminal-table td:is(:nth-child(2),:nth-child(7),:nth-child(8)) {white-space:nowrap;font-family:var(--figures)}
 #uk-screen .terminal-table td:nth-child(8) {text-align:right}
+
+/* Fit published comparisons inside the split Macro workspace. */
+:is(#published-rates, #published-energy, #published-labor) .terminal-table :is(th,td) {
+  min-width: 0;
+  text-align: right;
+  padding-inline: 4px;
+}
+:is(#published-rates, #published-energy, #published-labor) .terminal-table :is(th,td):first-child {
+  text-align: left;
+}
+:is(#published-rates, #published-energy, #published-labor) .terminal-table td:not(:first-child) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+:is(#published-rates, #published-energy) .terminal-table td:first-child {
+  white-space: nowrap;
+}

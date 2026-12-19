@@ -59,6 +59,9 @@ with sync_playwright() as pw:
             expect(crude.first.locator("td")).to_have_text(["2025-04-16", "—", "0.00", "—", "—"])
             expect(crude.last.locator("td")).to_have_text(["2025-04-15", "-2.00", "-1.00", "—", "+1.00"])
             expect(area.locator("[data-series=fedFunds],[data-series=gas]")).to_have_count(0)
+        for panel in (rates, energy):
+            expect(panel).to_be_visible()
+            assert panel.locator(".tablewrap").evaluate("el => el.scrollWidth <= el.clientWidth"), width
         select = area.get_by_label("Indicator group", exact=True)
         select.select_option(label="Rates and money")
         expect(energy).to_be_hidden()

@@ -68,6 +68,9 @@ with sync_playwright() as pw:
         expect(labor).to_be_hidden()
         page.get_by_label("Indicator group",exact=True).select_option("Jobs and wages")
         expect(labor).to_be_visible()
+        for panel in (labor,):
+            expect(panel).to_be_visible()
+            assert panel.locator(".tablewrap").evaluate("el => el.scrollWidth <= el.clientWidth"), width
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         page.route(endpoint, lambda r: r.abort())
         page.locator("#load-series").click()
