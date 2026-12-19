@@ -427,6 +427,7 @@ function initDecisionReport() {
   controls.append(tn("h3", "SEC research · issuer tearsheet"), search, pick, open);
   panel.append(controls, result);
   status.before(panel);
+  mountNtrsCitations(status);
   if (status.textContent.startsWith("Import a research index to begin."))
     status.textContent = "Private library search is optional. The SEC report uses published filings.";
   function draw() {
@@ -479,6 +480,80 @@ function initDecisionReport() {
   }
   new MutationObserver(draw).observe(company, {childList:true});
   filter();
+  draw();
+}
+
+// Public NTRS bibliography only. No library input, automatic requests or media.
+const ntrsCitations=[
+  ["20210010806","Drought: The Dust Bowl","Benjamin I Cook","Reprint","2019-07-31","2021-03-02"],
+  ["20190032268","H53E: Remote Sensing Applications for Water Resources Management, Including Droughts, Floods, and Associated Water Cycle Extremes I","John D. Bolten","Abstract","2018-12-10","2019-10-25"],
+  ["20150003561","Remote Sensing Technologies Mitigate Drought",null,"Other","2015-01-01","2015-03-26"],
+  ["20150003544","Water Mapping Technology Rebuilds Lives in Arid Regions",null,"Other","2015-01-01","2015-03-26"],
+  ["20120009908","Satellite Gravimetry Applied to Drought Monitoring","Matthew Rodell","Book chapter","2010-06-28","2013-08-25"],
+  ["20100003168","Solutions Network Formulation Report. Visible/Infrared Imager/Radiometer Suite and Advanced Microwave Scanning Radiometer Data Products for National Drought Monitor Decision Support","Leland Estep","Other","2007-02-01","2013-08-25"],
+  ["19800007223","Application of LANDSAT digital data for monitoring drought","D. R. Thompson and O. A. Wehmanen","Conference paper","1979-07-01","2013-08-10"],
+  ["19780022696","Monitoring corn and soybean crop development by remote sensing techniques","C. J. Tucker, J. H. Elgin Jr. and J. E. Mcmurtrey III","Technical memorandum","1978-08-01","2013-09-03"]
+].map(([id,title,creator,type,published,acquired])=>({
+  id,title,creator,type,published,acquired,url:"https://ntrs.nasa.gov/citations/"+id,
+  rights:"Work of the US Gov. Public Use Permitted."
+}));
+
+function findNtrsCitations(through, query="", type="") {
+  if(typeof through!=="string" || !/^\d{4}-\d\d-\d\d$/.test(through) ||
+     !Number.isFinite(Date.parse(through)) || new Date(through).toISOString().slice(0,10)!==through)
+    throw Error("Choose a valid catalog date.");
+  const terms=query.trim().toLowerCase().split(/\s+/);
+  return ntrsCitations.filter(item=>{
+    if(item.acquired>through || item.published>through || (type && item.type!==type)) return false;
+    const haystack=[item.id,item.title,item.creator,item.type,item.published].join(" ").toLowerCase();
+    return terms.every(term=>haystack.includes(term));
+  });
+}
+
+function mountNtrsCitations(anchor) {
+  const panel=tn("details",undefined,"health-section"), bar=tn("div",undefined,"monitor-controls");
+  panel.id="ntrs-citations";
+  const query=tn("input"), type=tn("select"), date=tn("input");
+  query.type="search";
+  query.maxLength=160;
+  type.add(new Option("All types",""));
+  for(const value of [...new Set(ntrsCitations.map(item=>item.type))].sort()) type.add(new Option(value,value));
+  date.type="date";
+  date.value=date.max=report.as_of;
+  for(const [title,input] of [["NTRS ID or keywords",query],["Document type",type],["Catalog through",date]]) {
+    const label=tn("label",title+" ");
+    label.append(input);
+    bar.append(label);
+  }
+  const status=tn("p","","val-note"), result=tn("div");
+  status.setAttribute("role","status");
+  function draw() {
+    result.replaceChildren();
+    if(!date.value || !date.validity.valid || date.value>report.as_of) {
+      status.textContent="Choose a date through "+report.as_of+".";
+      return;
+    }
+    const hits=findNtrsCitations(date.value,query.value,type.value);
+    status.textContent=hits.length+" matching citations · Selected NASA Technical Reports Server records. "+
+      "Both publication and catalog acquisition must fall on or before the selected date. "+
+      "Rights refer to the cited records. Check the source before reusing any media.";
+    if(!hits.length) return;
+    result.append(terminalTable(["NASA NTRS","Title and attribution","Type","Published","Acquired","NTRS rights"],hits.map(item=>{
+      const link=tn("a",item.id+" ↗");
+      link.href=item.url;
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      const citation=tn("div",item.title);
+      citation.style.whiteSpace="normal";
+      citation.style.maxWidth="38em";
+      citation.append(tn("div",item.creator || "NASA Spinoff 2015 · author unlisted","val-note"));
+      return [link,citation,item.type,item.published,item.acquired,item.rights];
+    })));
+  }
+  bar.append(tb("Reset citations",()=>{query.value=type.value="";date.value=report.as_of;draw();}));
+  bar.addEventListener("input",draw);
+  panel.append(tn("summary","NASA research · water and agriculture"),bar,status,result);
+  anchor.before(panel);
   draw();
 }
 
