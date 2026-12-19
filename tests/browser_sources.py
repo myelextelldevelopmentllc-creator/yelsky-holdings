@@ -90,16 +90,34 @@ def check(browser,width):
         expect(area.locator('[data-metric="cityPower"]')).to_be_visible()
         select.select_option(label="All indicators")
         expect(area).to_contain_text("refresh overdue")
+        table=area.locator('[data-reference="power"]')
+        expect(table.locator("strong")).to_have_text("18.17")
+        expect(table).to_contain_text("2026-11-24")
+        expect(table).to_contain_text("2026-09")
+        expect(table.locator("a")).to_have_attribute("href","https://www.eia.gov/electricity/monthly/epm_table_grapher.php?t=epmt_5_03")
+        table.locator("summary").click()
+        expect(table).to_contain_text("2026-04")
         expect(area).to_contain_text("Unavailable in this refresh")
         expect(area.locator('[data-series="payroll"] strong')).to_have_text("0")
         area.locator('[data-series="gdp"] summary').click()
         expect(area).to_contain_text("2025Q1")
+        page.route(host+"series",lambda r:r.fulfill(json={"checked":stamp,"series":{"power":[["2026-10",19.01]]}},
+            headers={"Access-Control-Allow-Origin":"*"}))
+        page.locator("#load-series").click()
+        expect(area.locator('[data-series="power"] strong')).to_have_text("19.01")
+        expect(table).to_have_count(0)
         page.route(host+"series",lambda r:r.abort())
         page.locator("#load-series").click()
         expect(area).to_contain_text("Indicator refresh unavailable")
         expect(area.locator("[data-series]")).to_have_count(0)
     else:
         assert area.locator("a").count()==27
+        for key in ("wti","brent","gas","cityPower","m2","fedFunds"):
+            expect(area.locator('[data-series="'+key+'"]')).to_be_visible()
+        expect(page.locator("#treasury-curve")).to_be_visible()
+        if not area.locator('[data-series="power"]').count():
+            expect(area.locator('[data-reference="power"]')).to_contain_text("Published table")
+        print(width,"EIA reference or direct feed, energy, rates, Treasury curve and M2 verified",flush=True)
         expect(area).not_to_contain_text("overdue")
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     assert not errors,errors
