@@ -1,6 +1,7 @@
 /* Private, in-memory annual WDI comparison. No network or persistent storage. */
 // The report builder inlines this module into a shared non-strict script.
 // A bare block can leak function declarations (Annex B) into the dashboard scope.
+let graphiteGeography;
 ;(() => {
   "use strict";
   const byId = id => document.getElementById(id);
@@ -46,6 +47,17 @@
   const countryB = profileControl("economy-country-b","Comparison economy");
   const trendIndicator = profileControl("economy-trend-indicator","Historical indicator");
   const profileYear = profileControl("economy-profile-year","Profile year");
+  graphiteGeography = {
+    current: () => ({code: countryA.value, year: year.value, id: indicator.value,
+      label: indicators[indicator.value]?.join(" · "), rows: records.filter(r => r.id === indicator.value && r.period === year.value)}),
+    focus(code) {
+      if (![...countryA.options].some(o => o.value === code)) return false;
+      countryA.value = code;
+      if (countryB.value === code) countryB.value = "";
+      renderCountryProfile();
+      return true;
+    }
+  };
   profile.append(controls);
   const profileSummary = node("p"); profileSummary.id = "economy-profile-coverage";
   profileSummary.className = "val-note"; profileSummary.setAttribute("role","status");

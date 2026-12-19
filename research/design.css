@@ -3471,3 +3471,12 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
   #issuer-monitor td button {min-height:40px; margin:0}
   [data-graphite] .main {padding:4px}
 }
+#atlas-map {display:block; width:100%; background:var(--bg); margin-block:8px}
+#atlas-map path {fill:var(--surface-2);stroke:var(--muted);stroke-width:.22;cursor:pointer}
+#atlas-map path.reported {fill:var(--selected)}
+#atlas-map path.selected, #atlas-map path:hover {stroke:var(--focus);stroke-width:.7;fill:var(--toolbar)}
+#atlas-detail {padding:8px; min-height:2em; font-variant-numeric:tabular-nums}
+#view-atlas :is(.monitor-header,select),#view-risk .monitor-controls {max-width:100%}
+#view-atlas .monitor-header,#view-risk .monitor-controls {display:flex; flex-wrap:wrap; gap:6px; align-items:center}
+#view-atlas label,#view-risk label {min-width:0}
+#view-risk input {width:90px}

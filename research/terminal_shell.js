@@ -16,7 +16,7 @@ function initTerminalShell() {
   const tabs = new Map(Array.from(document.querySelectorAll("[data-terminal-tab]"), button =>
     [button.dataset.terminalTab, button.textContent.trim()]));
   const routeCodes = {
-    desk: "HOME", universe: "EQS", watchlist: "WATCH", terminal: "DES", brain: "BRAIN",
+    atlas: "ATLAS", risk: "RISK", desk: "HOME", universe: "EQS", watchlist: "WATCH", terminal: "DES", brain: "BRAIN",
     investments: "JOURNAL", news: "NEWS", models: "MODEL", calendar: "CAL",
     methodology: "METHOD", guide: "HELP", data: "DATA", identity: "IDENTITY",
     exposure: "EXPOSURE", storage: "STORE",
