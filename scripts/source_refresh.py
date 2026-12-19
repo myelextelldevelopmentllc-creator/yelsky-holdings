@@ -1,0 +1,257 @@
+"""Read-only provider checks. Only a fixed set of public observations leaves the runner."""
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import build_opener, HTTPRedirectHandler, Request
+
+# Each credential goes only to its own fixed destination. No dynamic user URLs.
+KEYS = {
+    "SEC": "SEC_CONTACT", "BLS": "BLS_API_KEY", "EIA": "EIA_API_KEY",
+    "BEA": "BEA_API_KEY", "Census": "CENSUS_API_KEY", "NOAA": "NOAA_CDO_TOKEN",
+    "Earthdata": "EARTHDATA_TOKEN", "FIRMS": "FIRMS_MAP_KEY", "DONKI": "DATA_GOV_API_KEY",
+    "EDINET": "EDINET_API_KEY", "DART": "DART_API_KEY", "Comtrade": "COMTRADE_API_KEY",
+    "UK": "COMPANIES_HOUSE_API_KEY", "UKstream": "COMPANIES_HOUSE_STREAM_KEY",
+    "FINRA": "FINRA_CLIENT_ID FINRA_CLIENT_SECRET", "FRED": "FRED_API_KEY",
+    "Finnhub": "FINNHUB_API_KEY", "FMP": "FMP_API_KEY", "Massive": "MASSIVE_API_KEY",
+    "Alpaca": "ALPACA_API_KEY_ID ALPACA_API_SECRET_KEY", "Alpha": "ALPHA_VANTAGE_API_KEY",
+    "Twelve": "TWELVE_DATA_API_KEY", "OpenAI": "OPENAI_API_KEY",
+    "USITC": "USITC_API_KEY", "WTO": "WTO_API_KEY", "OpenAlex": "OPENALEX_API_KEY",
+    "CDSE": "COPERNICUS_CLIENT_ID COPERNICUS_CLIENT_SECRET", "CDS": "CDS_API_TOKEN",
+    "USGS": "USGS_M2M_USERNAME USGS_M2M_APPLICATION_TOKEN", "Ember": "EMBER_API_KEY",
+    "EPO": "EPO_CLIENT_KEY EPO_CLIENT_SECRET", "CourtListener": "COURTLISTENER_API_TOKEN",
+    "GridStatus": "GRIDSTATUS_API_KEY", "OpenFIGI": "OPENFIGI_API_KEY",
+    "cmc": "COINMARKETCAP_API_KEY", "cg": "COINGECKO_DEMO_API_KEY",
+    "tiingo": "TIINGO_API_TOKEN", "sam": "SAM_GOV_API_KEY",
+}
+BATCHES = {1: ("USITC", "WTO", "OpenAlex"), 2: ("CDSE", "CDS", "USGS", "Ember"),
+           3: ("EPO", "CourtListener", "GridStatus"), 5: ("OpenFIGI",),
+           6: ("cmc", "cg", "tiingo", "sam")}
+META = {"UKstream", "FIRMS", "Earthdata", "OpenAI", "Twelve", "USITC", "GridStatus",
+        "CourtListener", "CDS", "cmc", "cg", "tiingo"}
+TODAY = datetime.now(timezone.utc).date()
+PUBLIC = {"BLS": ("CPI", "payroll", "unemployment"), "BEA": ("gdp",),
+          "EIA": ("power",), "Census": ("population", "income"), "DONKI": ("cme",)}
+MONTH = r"20\d\d-(?:0[1-9]|1[012])"
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def fetch(url, params=None, headers=None, body=None, stream=False):
+    if params:
+        url += "?" + urlencode(params)
+    h = {"User-Agent": "YelskyResearch/1.0", "Accept": "application/json", **(headers or {})}
+    if body is not None and not isinstance(body, bytes):
+        h["Content-Type"] = "application/json"
+        body = json.dumps(body).encode()
+    req = Request(url, data=body, headers=h)
+    with build_opener(NoRedirect()).open(req, timeout=20) as response:
+        if response.status != 200:
+            raise ValueError()
+        if stream:
+            return "json" in response.headers.get("Content-Type", "").lower()
+        raw = response.read(2097153)
+        if len(raw) > 2097152:
+            raise ValueError()
+        return json.loads(raw)
+
+
+def sample(points, pattern=MONTH):
+    series = {}
+    for period, raw in points:
+        if not re.fullmatch(pattern, period) or period > TODAY.isoformat()[:len(period)] and "Q" not in period:
+            raise ValueError()
+        if isinstance(raw, bool) or period in series:
+            raise ValueError()
+        value = float(str(raw).replace(",", ""))
+        if not math.isfinite(value) or abs(value) > 1e12:
+            raise ValueError()
+        series[period] = value
+    if not series:
+        raise ValueError()
+    return sorted(series.items())[-6:]
+
+
+def public(name, key):
+    year = TODAY.year
+    if name == "BLS":
+        ids = {"CUUR0000SA0": "CPI", "CES0000000001": "payroll", "LNS14000000": "unemployment"}
+        d = fetch("https://api.bls.gov/publicAPI/v2/timeseries/data/",
+                  body={"seriesid": list(ids), "registrationkey": key,
+                        "startyear": str(year-1), "endyear": str(year), "catalog": True})
+        if d["status"] != "REQUEST_SUCCEEDED" or d.get("message"):
+            raise ValueError()
+        return {ids[s["seriesID"]]: sample((r["year"]+"-"+r["period"][1:], r["value"])
+                for r in s["data"] if r["period"] != "M13") for s in d["Results"]["series"]}
+    if name == "BEA":
+        d = fetch("https://apps.bea.gov/api/data/", {"UserID": key, "method": "GetData",
+                  "datasetname": "NIPA", "TableName": "T10101", "Frequency": "Q",
+                  "Year": f"{year-1},{year}", "ResultFormat": "JSON"})
+        rows = d["BEAAPI"]["Results"]["Data"]
+        return {"gdp": sample(((r["TimePeriod"], r["DataValue"]) for r in rows
+                               if str(r["LineNumber"]) == "1"), r"20\d\dQ[1-4]")}
+    if name == "EIA":
+        rows = fetch("https://api.eia.gov/v2/electricity/retail-sales/data/", {
+            "api_key": key, "frequency": "monthly", "data[0]": "price", "facets[sectorid][]": "RES",
+            "facets[stateid][]": "US", "sort[0][column]": "period", "sort[0][direction]": "desc",
+            "length": 8})["response"]["data"]
+        return {"power": sample((r["period"], r["price"]) for r in rows if r["stateid"] == "US"
+                                and r["sectorid"] == "RES" and r["price"] is not None)}
+    if name == "Census":
+        columns, row = fetch("https://api.census.gov/data/2024/acs/acs5",
+                             {"key": key, "get": "B01003_001E,B19013_001E", "for": "us:1"})
+        if columns != ["B01003_001E", "B19013_001E", "us"] or row[-1] != "1" or min(map(int,row[:2])) <= 0:
+            raise ValueError()
+        return {k: sample([("2024", v)], "2024") for k,v in zip(("population","income"),row)}
+    if name == "DONKI":
+        end = TODAY-timedelta(days=1)
+        events = fetch("https://api.nasa.gov/DONKI/CME", {"api_key": key,
+                       "startDate": str(end-timedelta(days=6)), "endDate": str(end)})
+        if not isinstance(events, list) or not all(r.get("activityID") for r in events):
+            raise ValueError()
+        return {"cme": sample([(str(end),len(events))], MONTH+r"-\d\d")}
+    raise ValueError()
+
+
+def basic(key, secret=""):
+    return {"Authorization": "Basic "+base64.b64encode((key+":"+secret).encode()).decode()}
+
+
+def provider(name, key, other=""):
+    bearer = {"Authorization": "Bearer "+key}
+    if name == "SEC":
+        d = fetch("https://data.sec.gov/submissions/CIK0000789019.json", headers={"User-Agent":key})
+        return "MSFT" in d["tickers"] and d["filings"]["recent"]["accessionNumber"]
+    if name == "FRED":
+        d = fetch("https://api.stlouisfed.org/fred/series/observations",
+                  {"series_id":"UNRATE", "file_type":"json", "api_key":key, "sort_order":"desc", "limit":1})
+        return float(d["observations"][0]["value"]) > 0
+    if name == "NOAA":
+        return fetch("https://www.ncei.noaa.gov/cdo-web/api/v2/datasets", {"limit":1},
+                     {"token":key})["results"][0]["id"]
+    if name == "Earthdata":
+        d = fetch("https://graphql.earthdata.nasa.gov/api", headers=bearer, body={
+            "query":'query { collections(params: {shortName: "HLSL30", limit: 1}) { items { conceptId } } }'})
+        return not d.get("errors") and d["data"]["collections"]["items"][0]["conceptId"]
+    if name == "FIRMS":
+        d = fetch("https://firms.modaps.eosdis.nasa.gov/mapserver/mapkey_status/", {"MAP_KEY":key})
+        return 0 <= d["current_transactions"] < d["transaction_limit"]
+    if name == "EDINET":
+        d = fetch("https://api.edinet-fsa.go.jp/api/v2/documents.json",
+                  {"date":"2026-11-25", "type":1, "Subscription-Key":key})["metadata"]
+        return str(d["status"]) == "200" and int(d["resultset"]["count"]) > 0
+    if name == "DART":
+        d = fetch("https://engopendart.fss.or.kr/engapi/list.json", {"crtfc_key":key,
+                  "corp_code":"00126380", "bgn_de":"20260301", "end_de":"20260331", "page_count":10})
+        return d["status"] == "000" and d["list"][0]["rcept_no"]
+    if name == "Comtrade":
+        d = fetch("https://comtradeapi.un.org/data/v1/get/C/M/HS", {"period":"202205",
+                  "reporterCode":36, "partnerCode":0, "flowCode":"M", "cmdCode":"90",
+                  "maxrecords":3}, {"Ocp-Apim-Subscription-Key":key})
+        return d["data"] if isinstance(d,dict) else d
+    if name == "UK":
+        return fetch("https://api.company-information.service.gov.uk/company/00445790",
+                     headers=basic(key))["company_number"] == "00445790"
+    if name == "UKstream":
+        return fetch("https://stream.companieshouse.gov.uk/companies", headers=basic(key), stream=True)
+    if name == "FINRA":
+        d = fetch("https://ews.fip.finra.org/fip/rest/ews/oauth2/access_token",
+                  {"grant_type":"client_credentials"}, basic(key,other), b"")
+        return fetch("https://api.finra.org/data/group/otcMarket/name/consolidatedShortInterest",
+                     {"limit":1}, {"Authorization":"Bearer "+d["access_token"]})
+    if name == "Finnhub":
+        d = fetch("https://finnhub.io/api/v1/quote", {"symbol":"MSFT"}, {"X-Finnhub-Token":key})
+        return d["c"] > 0 and d["t"] > 0
+    if name == "FMP":
+        d = fetch("https://financialmodelingprep.com/stable/quote", {"symbol":"AAPL","apikey":key})
+        return d[0]["symbol"] == "AAPL" and d[0]["price"] > 0
+    if name == "Massive":
+        d = fetch("https://api.massive.com/v2/aggs/ticker/MSFT/prev", {"adjusted":"true"}, bearer)
+        return d["results"][0]["c"] > 0
+    if name == "Alpaca":
+        return fetch("https://data.alpaca.markets/v2/stocks/MSFT/trades/latest", {"feed":"iex"},
+                     {"APCA-API-KEY-ID":key,"APCA-API-SECRET-KEY":other})["trade"]["p"] > 0
+    if name == "Alpha":
+        d = fetch("https://www.alphavantage.co/query", {"function":"MARKET_STATUS", "apikey":key})
+        return d["markets"][0]["market_type"]
+    if name == "Twelve":
+        d = fetch("https://api.twelvedata.com/api_usage", headers={"Authorization":"apikey "+key})
+        return d["current_usage"] >= 0
+    if name == "OpenAI":
+        return fetch("https://api.openai.com/v1/models", headers=bearer)["data"][0]["id"]
+    raise ValueError()
+
+
+def audit(batch, name, key, other):
+    # Existing probes enforce their own request, free-plan and response limits.
+    path = Path(__file__).parent / "audits"
+    cmd = [sys.executable, str(path / f"free_api_batch_{batch}.py")]
+    env = {"PROVIDER":name, "API_CREDENTIAL":key, "API_SECONDARY":other}
+    if batch == 5:
+        env = {"PROVIDER":name,"OPENFIGI_API_KEY":key}
+    if batch == 6:
+        cmd = [sys.executable, str(path / "final_acquisition_bounded.py"), name]
+        env = {"PROBE_KEY":key}
+    result = subprocess.run(cmd, cwd=Path.cwd(), env=env, capture_output=True, timeout=120)
+    if b"DEFERRED" in result.stdout:
+        return "limited"
+    if result.returncode:
+        code = re.search(rb"HTTP[ _](\d{3})", result.stdout)
+        return code[1].decode() if code else "check"
+    if b"not confirmed" in result.stdout:
+        return "mapping"
+    return "metadata" if name in META else "sample"
+
+
+def run(name):
+    keys = [os.environ.get(k,"").strip() for k in KEYS[name].split()]
+    if not all(keys):
+        return "absent", {}
+    try:
+        if name in PUBLIC:
+            data = public(name, *keys)
+            if set(data) != set(PUBLIC[name]):
+                raise ValueError()
+            return "series", data
+        for batch, names in BATCHES.items():
+            if name in names:
+                return audit(batch, name, keys[0], keys[-1]), {}
+        if provider(name, *keys):
+            return "metadata" if name in META else "sample", {}
+        return "check", {}
+    except HTTPError as err:
+        return str(err.code), {}
+    except (ValueError, TypeError, LookupError, AttributeError):
+        return "schema", {}
+    except Exception:
+        return "network", {}
+
+
+def refresh():
+    sources = {"AISStream":"retiring", "GFW":"rights"}
+    series = {}
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        for name, (status, values) in zip(KEYS, pool.map(run, KEYS)):
+            print("Source", name, status, flush=True)
+            sources[name] = status
+            series.update(values)
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return {"checked":stamp, "sources":sources, "series":series}
+
+
+if __name__ == "__main__":
+    output = json.dumps(refresh(), separators=(",",":"), allow_nan=False)
+    if len(output) > 4800:
+        raise SystemExit("Report size exceeded")
+    Path("source-check.json").write_text(output)
