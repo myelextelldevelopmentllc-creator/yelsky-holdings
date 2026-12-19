@@ -115,7 +115,7 @@ function navigateWorkspace(view, changeHistory = true) {
   if (view === "desk") renderDesk();
   if (view === "news") renderNews();
   if (view === "calendar") renderFinancialCalendar();
-  if (view === "identity") renderIdentityReview();
+  if (view === "identity") { renderIdentityReview(); initBulkMatch(); initIdentifierDesk(); initDerivativeContracts(); initFundDisclosures(); }
   if (section === "universe") {
     page = 0;
     render();
@@ -1019,3 +1019,983 @@ $("calendar-today").onclick = () => { $("calendar-month").value = calendarToday(
 for (const id of ["calendar-month", "calendar-query", "calendar-kind", "calendar-from", "calendar-through", "calendar-watchlist"])
   $(id).addEventListener("input", renderFinancialCalendar);
 
+
+// Preview one column. Do not guess the identifier type, exchange or share class.
+function bulkSymbols(text) {
+  const rows = text.replace(/^\uFEFF/,"").replace(/\r?\n$/,"").split(/\r?\n/);
+  if (!/^ticker$/i.test(rows.shift()?.trim()) || !rows.length || rows.length>100)
+    throw Error("Use a ticker header followed by 1–100 US equity tickers, one per row.");
+  return rows.map((raw,i)=>{
+    const value=raw.trim().toUpperCase();
+    return {line:i+2,raw,symbol:/^[A-Z][A-Z0-9.]{0,11}$/.test(value)?value:null};
+  });
+}
+
+function bulkCandidates(data,symbol) {
+  const fields=["figi","compositeFIGI","shareClassFIGI"];
+  if (data?.symbol!==symbol || !Number.isSafeInteger(data.checked) || data.checked<=0 ||
+      !Array.isArray(data.candidates) || data.candidates.length>20) throw Error();
+  const candidates=data.candidates.map(item=>{
+    if (!fields.some(k=>item[k]!=null)) throw Error();
+    return fields.map(k=>{
+      const id=item[k];
+      if (id==null) return "—";
+      if (typeof id!=="string" || !/^[A-Z0-9]{12}$/.test(id)) throw Error();
+      return id;
+    }).join(" / ");
+  });
+  return {candidates,checked:new Date(data.checked).toISOString()};
+}
+
+function initBulkMatch() {
+  if ($("bulk-match")) return;
+  const panel=tn("details",undefined,"health-section"), input=tn("textarea"), file=tn("input");
+  panel.id="bulk-match";
+  input.setAttribute("aria-label","Ticker column");
+  input.placeholder="ticker";
+  input.rows=4;
+  input.maxLength=8192;
+  file.type="file";
+  file.accept=".csv,.txt,.xlsx";
+  file.setAttribute("aria-label","Ticker CSV or XLSX");
+  const controls=tn("div",undefined,"monitor-controls"), status=tn("p"), output=tn("div");
+  status.setAttribute("role","status");
+  const consent=tn("input"), label=tn("label");
+  consent.type="checkbox";
+  label.append(consent," Send the previewed US equity tickers to OpenFIGI for candidate lookup");
+  let rows=[], results=new Map(), job, version=0;
+  const preview=tb("Preview locally",read), send=tb("Look up batch",lookup);
+  function reset() {
+    version++;
+    job?.abort();
+    job=null;
+    consent.checked=false;
+    consent.disabled=send.disabled=true;
+    rows=[];
+    results.clear();
+    status.textContent="";
+    output.replaceChildren();
+  }
+  function render() {
+    const table=rows.map(({line,raw,symbol})=>{
+      const local=report.rows.filter(r=>r.ticker===symbol);
+      const result=results.get(symbol);
+      const ids=result?.candidates;
+      const list=tn("div");
+      for(const id of ids || []) list.append(tn("div",id));
+      const state=!symbol?"Invalid · excluded":!ids?"Local only":ids.length>1?
+        ids.length+" · ambiguous":ids.length?"1 candidate":"No match";
+      return [line,raw,symbol||"—",local.map(r=>r.exchange+" "+r.cik).join(", ")||"—",
+        state,ids?.length?list:"—",result?.checked||"—"];
+    });
+    output.replaceChildren(terminalTable(["Row","Input","Ticker","Local venue / CIK","Outcome",
+      "Instrument / composite / share class","Checked UTC"],table));
+  }
+  const symbols=()=>[...new Set(rows.map(r=>r.symbol).filter(Boolean))];
+  function read() {
+    reset();
+    try {
+      rows=bulkSymbols(input.value);
+      render();
+      const n=symbols().length;
+      consent.disabled=!marketDevice() || !n || n>10;
+      status.textContent=rows.length+" rows · "+n+" distinct valid tickers · SEC snapshot "+report.as_of+
+        (n>10?" · Limit external lookup to 10 distinct tickers.":!marketDevice()?" · Local matches only on this device.":"");
+    } catch(e) { status.textContent=e.message; }
+  }
+  async function lookup() {
+    const token=marketDevice(), batch=symbols();
+    if (!token || job || consent.disabled || !consent.checked || !batch.length || batch.length>10) return;
+    const controller=job=new AbortController();
+    consent.checked=false;
+    consent.disabled=send.disabled=true;
+    try {
+      for (const symbol of batch) {
+        if (job!==controller || marketDevice()!==token) throw Error();
+        status.textContent="Checking "+symbol+" · "+results.size+" of "+batch.length+" completed";
+        const response=await fetch(priceHost+"/identifiers/"+encodeURIComponent(symbol),{
+          credentials:"omit",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",
+          headers:{Authorization:"Bearer "+token},signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])});
+        if (!response.ok) throw Error();
+        const data=await response.json();
+        if (job!==controller || marketDevice()!==token) throw Error();
+        results.set(symbol,bulkCandidates(data,symbol));
+        render();
+      }
+      status.textContent=batch.length+" OpenFIGI results · candidates only · no identities changed.";
+    } catch {
+      if (job===controller) status.textContent="Stopped after "+results.size+" successful checks. Remaining rows are local only. No automatic retry.";
+    } finally { if (job===controller) job=null; }
+  }
+  consent.onchange=()=>{send.disabled=!consent.checked;};
+  input.oninput=reset;
+  file.onchange=async()=>{
+    const f=file.files[0];
+    file.value="";
+    clear();
+    const id=version;
+    if (!f) return;
+    try {
+      const xlsx=/\.xlsx$/i.test(f.name);
+      if (f.size>(xlsx?512000:8192)) throw Error();
+      const text=xlsx?await bulkWorkbook(f):await f.text();
+      if (text.length>8192) throw Error();
+      if (version!==id) return;
+      input.value=text;
+      read();
+    } catch {if (version===id) status.textContent="Use CSV up to 8 KiB or a single-sheet XLSX up to 512 KB with plain text in column A only.";}
+  };
+  function clear() { input.value=""; reset(); }
+  window.addEventListener("storage",e=>{if (!e.key || e.key===marketDeviceKey) clear();});
+  window.addEventListener("pagehide",clear);
+  new MutationObserver(()=>{if ($("view-identity").hidden) clear();})
+    .observe($("view-identity"),{attributes:true,attributeFilter:["hidden"]});
+  preview.dataset.preview="";
+  controls.append(file,preview,label,send,tb("Clear batch",clear));
+  panel.append(tn("summary","Bulk security reconciliation"),
+    tn("p","Paste one spreadsheet column or import CSV or single-sheet XLSX (text in A). Start with ticker and include up to 100 rows. Local SEC matches are current snapshot associations. Only the listed valid symbols can leave this tab, once per distinct ticker, up to 10 per batch and 20 candidates each.","val-note"),
+    input,controls,status,output);
+  $("view-identity").querySelector(".page-heading").after(panel);
+  reset();
+}
+
+// Read only plain shared or inline text in A1:A101 of one worksheet.
+// Bounded ZIP central directory, no link resolution, macros, formulas or file writes.
+async function bulkWorkbook(file) {
+  const data=new Uint8Array(await file.arrayBuffer()), dv=new DataView(data.buffer);
+  const u16=i=>dv.getUint16(i,true), u32=i=>dv.getUint32(i,true);
+  const check=ok=>{if(!ok) throw Error("Unsupported workbook");};
+  const decoder=new TextDecoder("utf-8",{fatal:true});
+  const end=data.length-22;
+  check(data.length<=512000 && end>0 && u32(end)===0x06054b50 && !u32(end+4) &&
+    u16(end+8)===u16(end+10) && u16(end+10)<=100);
+  let pos=u32(end+16);
+  const entries=new Map();
+  for(let i=0;i<u16(end+10);i++) {
+    check(pos<end && u32(pos)===0x02014b50);
+    const name=decoder.decode(data.slice(pos+46,pos+46+u16(pos+28)));
+    check(!entries.has(name) && !name.includes("..") && !/vbaProject|externalLinks/i.test(name));
+    entries.set(name,pos);
+    pos+=46+u16(pos+28)+u16(pos+30)+u16(pos+32);
+  }
+  check(pos===end && [...entries.keys()].filter(n=>/^xl\/worksheets\/[^/]+\.xml$/.test(n)).length===1);
+  async function xml(name) {
+    const i=entries.get(name);
+    check(i!==undefined);
+    const local=u32(i+42), method=u16(i+10), size=u32(i+24);
+    check(size<=128000 && !(u16(i+8)&1) && [0,8].includes(method) && u32(local)===0x04034b50);
+    const start=local+30+u16(local+26)+u16(local+28);
+    check(start+u32(i+20)<=u32(end+16));
+    let stream=new Blob([data.slice(start,start+u32(i+20))]).stream();
+    if(method===8) stream=stream.pipeThrough(new DecompressionStream("deflate-raw"));
+    const bytes=new Uint8Array(size);
+    let length=0;
+    for await (const chunk of stream) {
+      check(length+chunk.length<=size);
+      bytes.set(chunk,length);
+      length+=chunk.length;
+    }
+    let crc=-1;
+    for(const byte of bytes) {
+      crc^=byte;
+      for(let k=0;k<8;k++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+    }
+    check(length===size && (~crc>>>0)===u32(i+16));
+    const text=decoder.decode(bytes);
+    check(!/<!DOCTYPE|<!ENTITY/i.test(text));
+    const doc=new DOMParser().parseFromString(text,"application/xml");
+    check(!doc.querySelector("parsererror"));
+    return doc;
+  }
+  const book=await xml("xl/workbook.xml");
+  const sheets=book.querySelectorAll("sheet");
+  check(sheets.length===1 && (sheets[0].getAttribute("state")||"visible")==="visible");
+  const sheet=await xml("xl/worksheets/sheet1.xml");
+  check(!sheet.querySelector("f,mergeCell,hyperlink"));
+  const strings=entries.has("xl/sharedStrings.xml")?
+    [...(await xml("xl/sharedStrings.xml")).querySelectorAll("si")]:[];
+  const rows=[];
+  for(const cell of sheet.querySelectorAll("sheetData row c")) {
+    const row=Number(/^A([1-9]\d{0,2})$/.exec(cell.getAttribute("r"))?.[1]);
+    check(row<=101 && row>rows.length && cell.parentElement.getAttribute("hidden")!=="1");
+    const type=cell.getAttribute("t"), index=cell.querySelector("v")?.textContent;
+    const entry=type==="inlineStr"?cell.querySelector("is"):type==="s" && /^\d+$/.test(index)?strings[Number(index)]:null;
+    check(entry && entry.querySelectorAll("t").length===1);
+    const raw=entry.querySelector("t").textContent;
+    check(!/[\r\n]/.test(raw));
+    rows[row-1]=raw;
+  }
+  return rows.join("\n");
+}
+
+// Private contract directory. Keep identities immutable and observations separately dated.
+function derivativeDirectory(data, cutoff, filters={}) {
+  function check(ok, message) {
+    if (!ok) throw Error(message || "Check the contract directory fields and limits.");
+  }
+  const text=v=>typeof v==="string" && v.length>0 && v.length<=96 && v.trim()===v && !/[\x00-\x1f]/.test(v);
+  const utc=v=>typeof v==="string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v) &&
+    Number.isFinite(Date.parse(v)) && new Date(v).toISOString()===v.slice(0,-1)+".000Z";
+  const day=v=>typeof v==="string" && v.length===10 && utc(v+"T00:00:00Z");
+  const price=v=>Number.isFinite(v) && v>=0 && v<=1e12;
+  const kinds=["Call","Put","Future"];
+  const {query="",kind="",start="",end="",low=null,high=null}=filters;
+  check(utc(cutoff) && typeof query==="string" && (!kind || kinds.includes(kind)) &&
+    (!start || day(start)) && (!end || day(end)) && (!start || !end || start<=end) &&
+    (low===null || price(low)) && (high===null || price(high)) && (low===null || high===null || low<=high),
+    "Check the UTC cutoff, expiry range and strike bounds.");
+  const contracts=new Map(), seen=new Set(), rows=[];
+  check(data && Array.isArray(data.contracts) && data.contracts.length<=2000);
+  for (const c of data.contracts) {
+    check(c && [c.id,c.underlying,c.venue,c.currency,c.source,c.series].every(text) &&
+      /^[A-Z0-9]{4}$/.test(c.venue) && /^[A-Z]{3}$/.test(c.currency) && kinds.includes(c.kind) &&
+      day(c.listed) && day(c.expiry) && c.listed<=c.expiry && utc(c.known) && price(c.multiplier) && c.multiplier>0,
+      "Each contract needs an ID, series, underlying, MIC, currency, valid dates, multiplier and source.");
+    check(!contracts.has(c.id),"Duplicate contract ID. Use distinct identifiers across venues and terms.");
+    if (c.kind==="Future") {
+      check(c.strike==null && c.exercise==null && typeof c.month==="string" &&
+        /^\d{4}-(0[1-9]|1[0-2])$/.test(c.month),"Supply a delivery month for futures and omit option terms.");
+    } else {
+      check(price(c.strike) && ["American","European","Other"].includes(c.exercise) &&
+        c.month==null,"Supply option strike and exercise style without a delivery month.");
+    }
+    contracts.set(c.id,{...c,stats:new Map()});
+  }
+  const observations=data.observations===undefined?[]:data.observations;
+  check(Array.isArray(observations) && observations.length<=6000,"Use at most 6,000 observations.");
+  for (const o of observations) {
+    const c=contracts.get(o?.id);
+    check(c && c.kind!=="Future" && ["Quote","Volume","Interest"].includes(o.metric) && text(o.source) &&
+      utc(o.at) && utc(o.known) && o.at<=o.known && o.at.slice(0,10)>=c.listed && o.at.slice(0,10)<=c.expiry,
+      "Match each observation to an option ID, metric, source and valid observation and knowledge times.");
+    if (o.metric==="Quote") {
+      check(["Indicative","OPRA","Other"].includes(o.feed) && o.currency===c.currency &&
+        price(o.bid) && price(o.ask) && o.bid<=o.ask,"Check quote feed, currency and bid/ask spread.");
+    } else {
+      check(Number.isSafeInteger(o.count) && o.count>=0,"Use nonnegative contract counts. Omit unavailable observations.");
+    }
+    if (o.known>cutoff) continue;
+    const key=JSON.stringify([o.id,o.metric,o.at,o.known]);
+    check(!seen.has(key),"Resolve duplicate observations for the same metric and time.");
+    seen.add(key);
+    const prior=c.stats.get(o.metric);
+    if (!prior || prior.at<o.at || (prior.at===o.at && prior.known<o.known)) c.stats.set(o.metric,o);
+  }
+  const needle=query.trim().toUpperCase(), date=cutoff.slice(0,10);
+  for (const c of contracts.values()) {
+    if (c.known>cutoff || c.listed>date || (kind && kind!==c.kind) ||
+      (start && c.expiry<start) || (end && c.expiry>end) ||
+      (low!==null && (c.strike==null || c.strike<low)) ||
+      (high!==null && (c.strike==null || c.strike>high)) ||
+      ![c.id,c.venue,c.series,c.underlying].some(t=>t.toUpperCase().includes(needle))) continue;
+    rows.push(c);
+  }
+  rows.sort((a,b)=>a.expiry.localeCompare(b.expiry) || (a.strike??-1)-(b.strike??-1) ||
+    a.id.localeCompare(b.id));
+  // Compare like-for-like groups only. An absent side is never an implied zero.
+  const groups=new Map();
+  for (const c of rows) if(c.kind!=="Future") {
+    const terms=[c.underlying,c.venue,c.series,c.expiry,c.multiplier,c.currency,c.exercise];
+    const key=JSON.stringify(terms);
+    if (!groups.has(key)) groups.set(key,{terms,options:[]});
+    groups.get(key).options.push(c);
+  }
+  const ratios=[];
+  for (const {terms,options} of groups.values()) {
+    for(const metric of ["Volume","Interest"]) {
+      let calls=0, puts=0, count=0, mixed=false, at, source;
+      for (const c of options) {
+        const o=c.stats.get(metric);
+        if(!o) continue;
+        count++;
+        if (at && (at!==o.at || source!==o.source)) mixed=true;
+        at=o.at;
+        source=o.source;
+        if(c.kind==="Call") calls+=o.count;
+        else puts+=o.count;
+      }
+      if(!count) continue;
+      const reason=mixed?"Mixed times or sources":count!==options.length?"Incomplete input":
+        !options.some(c=>c.kind==="Put") || !options.some(c=>c.kind==="Call")?"One side only":
+        !Number.isSafeInteger(puts) || !Number.isSafeInteger(calls)?"Count overflow":calls===0?"Zero calls":"";
+      ratios.push({terms,metric,count,total:options.length,reason,at:mixed?null:at,source:mixed?null:source,
+        calls:reason?null:calls,puts:reason?null:puts,ratio:reason?null:puts/calls});
+    }
+  }
+  return {rows,ratios};
+}
+
+function initDerivativeContracts() {
+  if($("derivative-contracts")) return;
+  const panel=tn("details",undefined,"health-section"), bar=tn("div",undefined,"monitor-controls");
+  panel.id="derivative-contracts";
+  const filters=tn("div",undefined,"monitor-controls"), status=tn("p"), output=tn("div");
+  status.setAttribute("role","status");
+  function field(host,name,type) {
+    const label=tn("label",name+" "), el=tn(type==="select"?"select":"input");
+    if(type!=="select") el.type=type;
+    el.setAttribute("aria-label",name);
+    label.style.marginInlineEnd="0.65em";
+    label.append(el);
+    host.append(label);
+    return el;
+  }
+  const file=field(bar,"Contract JSON","file"), when=field(bar,"Known by UTC","datetime-local");
+  file.accept=".json";
+  when.step="1";
+  when.max=when.value=report.as_of+"T23:59:59";
+  const search=field(filters,"ID, series, venue or underlying","search"), kind=field(filters,"Type","select");
+  search.maxLength=96;
+  for (const name of ["","Call","Put","Future"]) kind.add(new Option(name||"All",name));
+  const start=field(filters,"Expiry from","date"), end=field(filters,"Through","date");
+  const low=field(filters,"Min strike","number"), high=field(filters,"Max strike","number");
+  for (const input of [low,high]) {input.step="any";input.min="0";input.style.width="8em";}
+  const fields=[search,kind,start,end,low,high];
+  let packet=null, version=0, offset=0, ratioOffset=0;
+  const size=20;
+  function pager(index,total,change) {
+    const nav=tn("div",undefined,"monitor-controls");
+    const prev=tb("Previous",()=>change(index-size)), next=tb("Next",()=>change(index+size));
+    prev.disabled=index===0;
+    next.disabled=index+size>=total;
+    nav.append(prev,tn("span",(index+1)+"–"+Math.min(total,index+size)+" of "+total),next);
+    return nav;
+  }
+  function show() {
+    output.replaceChildren();
+    status.textContent="";
+    if(!packet) return;
+    try {
+      if(!when.value || [when,...fields].some(el=>!el.validity.valid)) throw Error("Check your filters and cutoff through "+report.as_of+".");
+      const cutoff=when.value+(when.value.length===16?":00Z":"Z");
+      const {rows,ratios}=derivativeDirectory(packet,cutoff,{
+        query:search.value,kind:kind.value,start:start.value,end:end.value,
+        low:low.value?low.valueAsNumber:null,high:high.value?high.valueAsNumber:null});
+      status.textContent=rows.length+" matching contracts · "+cutoff+" · local extract only";
+      if(!rows.length) return;
+      const stamp=t=>t?t.slice(0,10).replaceAll("-","‑")+" "+t.slice(11,19):null;
+      const page=rows.slice(offset,offset+size), observations=[];
+      for(const c of page) for(const o of c.stats.values()) observations.push([
+        c.id,o.metric==="Interest"?"Open interest":o.metric,
+        o.metric==="Quote"?o.bid+" / "+o.ask+" "+c.currency:o.count.toLocaleString("en-US")+" contracts",
+        o.metric==="Quote"?o.feed:"—",stamp(o.at),stamp(o.known),o.source]);
+      if(rows.length>size) output.append(pager(offset,rows.length,i=>{offset=i;show();}));
+      output.append(terminalTable(["Contract","Underlying","MIC","Type","Strike / month","Expiry","Status by date","Exercise","Multiplier","Currency","Series","Listed","Known UTC","Source"],
+        page.map(c=>[c.id,c.underlying,c.venue,c.kind,c.strike??c.month,c.expiry,
+          c.expiry<cutoff.slice(0,10)?"Past expiry":"Check venue",c.exercise,c.multiplier,c.currency,c.series,c.listed,stamp(c.known),c.source])));
+      if(observations.length) output.append(tn("h3","On this page · latest eligible observations"),
+        terminalTable(["Contract","Metric","Bid / ask or count","Feed label","Observed UTC","Known UTC","Source"],observations));
+      else output.append(tn("p","No eligible option observations on this page.","val-note"));
+      if(packet.futures && rows.some(c=>c.kind==="Future")) {
+        const detail=tn("section");
+        output.append(detail);
+        try {
+          const study=futuresCurve(packet,cutoff);
+          detail.append(tn("h3","Futures · unfiltered schedule"),tn("p",study.note,"val-note"));
+          function display(title,headers,data) {
+            if(!data.length) return;
+            const box=tn("div");
+            const fmt=v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:7}):v;
+            function draw(i) {
+              box.replaceChildren(tn("h4",title+" · "+data.length),terminalTable(headers,
+                data.slice(i,i+size).map(row=>row.map(fmt))));
+              if(data.length>size) box.append(pager(i,data.length,draw));
+            }
+            draw(0);detail.append(box);
+          }
+          display("Last supplied session",["Contract","Month","Expiry","Multiplier","Settlement","Value / lot","Future − cash","Far − near","Slope % pa","Known UTC","Source"],study.curve);
+          display("Settlement return chain",["Session","Earned on","Holding after close","Settle","Roll gap","Cash","Return %","Index","Coverage"],study.chain);
+          display("Price evidence",["Session","Instrument","Price","Known UTC","Source"],study.evidence);
+        } catch(e) {detail.replaceChildren(tn("p",e.message,"val-note"));}
+      }
+      if(ratios.length) {
+        output.append(tn("h3","Put / call ratios · filtered selection across all pages"));
+        if(ratios.length>size) output.append(pager(ratioOffset,ratios.length,i=>{ratioOffset=i;show();}));
+        output.append(terminalTable(["Underlying","MIC","Series","Expiry","Multiplier","Currency","Exercise","Measure","Coverage","Puts","Calls","Put / call","Observed UTC","Source"],
+          ratios.slice(ratioOffset,ratioOffset+size).map(r=>[...r.terms,r.metric==="Interest"?"Open interest":r.metric,
+            r.count+"/"+r.total,r.puts,r.calls,r.reason||r.ratio.toFixed(4),stamp(r.at),r.source])));
+      }
+    } catch(e) {output.replaceChildren();status.textContent=e.message;}
+  }
+  function resetPages() {offset=ratioOffset=0;show();}
+  for(const input of [...fields,when]) input.oninput=resetPages;
+  function resetFilters() {for(const el of fields) el.value="";resetPages();}
+  function clear() {
+    version++;
+    packet=null;
+    file.value="";
+    resetFilters();
+  }
+  file.onchange=async()=>{
+    const f=file.files[0];
+    clear();
+    const id=version;
+    if(!f) return;
+    try {
+      if(f.size>2097152) throw Error();
+      const data=JSON.parse(await f.text());
+      if(id!==version) return;
+      if(!data || typeof data!=="object") throw Error();
+      packet=data;
+      resetPages();
+    } catch {if(id===version) status.textContent="Use a contract JSON object up to 2 MiB.";}
+  };
+  window.addEventListener("pagehide",clear);
+  new MutationObserver(()=>{if($("view-identity").hidden) clear();})
+    .observe($("view-identity"),{attributes:true,attributeFilter:["hidden"]});
+  bar.append(tb("Clear directory",clear));
+  filters.append(tb("Reset filters",resetFilters));
+  const help=tn("details");
+  help.append(tn("summary","File fields and coverage"),
+    tn("p","Use contracts (up to 2,000) with id, underlying, series, venue (MIC), currency, kind, multiplier, listed, expiry, source and known. Dates use YYYY-MM-DD. Supply strike and exercise for Call or Put, delivery month YYYY-MM for Future.","val-note"),
+    tn("p","Optional observations need id, source, metric, at and known (UTC seconds ending Z). Quote needs feed (Indicative, OPRA or Other), currency, bid and ask. Supply contract count for Volume or Interest. An omitted measure is unavailable.","val-note"),
+    tn("p","Optional futures object · authorized, rights, unit, calendar, complete, version, rule, known and sessions. Each session needs date, hold (after close), prices and cash or null. Each price needs id, value, known UTC and source. Use the underlying ID for cash. Only use authorized local settlement records.","val-note"),
+    tn("p","Only same-source and same-time measures enter each ratio. Coverage refers to supplied, filtered contracts. Feed labels come from the file. Confirm terms and rights separately. No sentiment or trade indication.","val-note"));
+  panel.append(tn("summary","Derivatives · options and futures directory"),
+    tn("p","Use an authorized file. This directory stays in the tab and clears when you leave Identity.","val-note"),
+    bar,help,filters,status,output);
+  $("bulk-match").after(panel);
+}
+
+// Search only public, dated reports. No valuation, pooling or conversion of notional into exposure.
+function fundDisclosures(packet,through,query="",history=false) {
+  const text=v=>typeof v==="string" && v.trim()===v && v.length>0 && v.length<=500;
+  const day=v=>text(v) && /^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v)) &&
+    new Date(v).toISOString().slice(0,10)===v;
+  const value=v=>v===null || (Number.isFinite(v) && Math.abs(v)<=1e16);
+  function check(ok,reason) {if(!ok) throw Error(reason);}
+  check(day(through) && Array.isArray(packet) && packet.length>0 && packet.length<=500,"Use a date and 1–500 public reports.");
+  const latest=new Map(), seen=new Set(), reports=[];
+  let n=0;
+  for(const r of packet) {
+    check(r?.public===true,"Only publicly released records are supported.");
+    check([r.period,r.filed,r.released,r.known].every(day) && r.period<=r.filed && r.filed<=r.released &&
+      r.released<=r.known,"Check period, filing, public release and knowledge dates.");
+    if(r.known>through) continue;
+    check([r.authority,r.fund,r.name,r.series,r.shareClass,r.accession,r.source,r.currency].every(text) &&
+      ["EDINET","Open DART","SEC N-PORT","SEC N-MFP","SEC N-CEN"].includes(r.authority) && /^[A-Z]{3}$/.test(r.currency),
+      "Supply a filing authority, fund, series, share class, accession, currency and source.");
+    check([r.strategy,r.fees,r.risks,r.liquidity,r.leverage].every(v=>v===null || text(v)),
+      "Use reported terms or explicit null values.");
+    const positive=v=>v===null || value(v) && v>=0;
+    if(r.authority==="SEC N-MFP") {
+      check(text(r.category) && [r.wamDays,r.walDays,r.assets].every(positive) &&
+        (r.wamDays===null || r.walDays===null || r.wamDays<=r.walDays),
+        "Verify money market category, assets, WAM and WAL in days.");
+    }
+    if(r.authority==="SEC N-CEN") {
+      check(text(r.structure) && r.holdings===null && Array.isArray(r.providers) && r.providers.length<=100 &&
+        r.providers.every(x=>text(x?.role) && text(x.name) && text(x.source)),
+        "Supply census structure and cited service providers separately from holdings.");
+    }
+    if(r.flows!==undefined) {
+      const f=r.flows;
+      check(r.authority==="SEC N-PORT" && [f?.netAssets,f?.shares,f?.subscriptions,f?.redemptions].every(positive) &&
+        (f.returnPct===null || Number.isFinite(f.returnPct) && f.returnPct>=-100 && f.returnPct<=10000) &&
+        (f.from===null || day(f.from) && f.from<r.period) && text(f.basis) &&
+        ["Class","Series"].includes(f.scope) && typeof f.comparable==="boolean",
+        "Check N-PORT asset scope, opening date, cash activity, total return and comparability.");
+    }
+    const key=JSON.stringify([r.authority,r.fund,r.series,r.shareClass,r.period]);
+    const version=JSON.stringify([key,r.accession]), stamp=JSON.stringify([key,r.filed]);
+    check(!seen.has(version) && !seen.has(stamp),"Resolve duplicate accessions or same-day amendments before import.");
+    seen.add(version); seen.add(stamp);
+    check(r.holdings===null || Array.isArray(r.holdings),"Give the holdings array or null.");
+    const ids=new Set();
+    for(const h of r.holdings??[]) {
+      check(++n<=10000 && h?.public===true && [h.id,h.instrument,h.type,h.source].every(text) &&
+        !ids.has(h.id) && [h.marketValue,h.notional,h.exposure].every(value),
+        "Check public holding flags, distinct row IDs, amounts, sources and the 10,000 line limit.");
+      ids.add(h.id);
+    }
+    if(!latest.has(key) || latest.get(key).filed<r.filed) latest.set(key,r);
+    reports.push({r,key,lag:(Date.parse(r.released)-Date.parse(r.period))/86400000});
+  }
+  function bridge(r) {
+    if(!r.flows) return null;
+    const f=r.flows,prior=latest.get(JSON.stringify([r.authority,r.fund,r.series,r.shareClass,f.from]));
+    const net=f.subscriptions!==null && f.redemptions!==null?f.subscriptions-f.redemptions:null;
+    if(!prior?.flows || prior.currency!==r.currency || !f.comparable || prior.flows.scope!==f.scope ||
+        prior.flows.basis!==f.basis || prior.flows.netAssets===null || f.netAssets===null ||
+        f.returnPct===null || latest.get(JSON.stringify([r.authority,r.fund,r.series,r.shareClass,r.period]))!==r)
+      return {net,prior:null,market:null,estimate:null};
+    const market=prior.flows.netAssets*f.returnPct/100;
+    return {net,prior:prior.accession,market,estimate:f.netAssets-prior.flows.netAssets-market};
+  }
+  const q=query.trim().toLowerCase();
+  return reports.filter(({r,key})=>(history || latest.get(key)===r) &&
+    [r.authority,r.fund,r.series,r.name,r.shareClass,r.accession].some(v=>v.toLowerCase().includes(q)))
+    .map(({r,key,lag})=>({r,lag,current:latest.get(key)===r,bridge:bridge(r)}))
+    .sort((a,b)=>b.r.period.localeCompare(a.r.period) || b.r.filed.localeCompare(a.r.filed));
+}
+
+function initFundDisclosures() {
+  if($("fund-disclosures")) return;
+  const panel=tn("details",undefined,"health-section"), bar=tn("div",undefined,"monitor-controls");
+  panel.id="fund-disclosures";
+  const output=tn("div"), status=tn("p","","val-note"), file=tn("input"), cutoff=tn("input"),
+    search=tn("input"), history=tn("input"), select=tn("select");
+  status.setAttribute("role","status");
+  file.type="file"; file.accept=".json"; search.type="search"; history.type="checkbox";
+  cutoff.type="date";
+  cutoff.value=cutoff.max=new Date(Date.parse(report.as_of)-(report.sec_issuers?86400000:0)).toISOString().slice(0,10);
+  for (const [name,input] of [["Public fund JSON",file],["Known through",cutoff],["Fund, code or series",search],["Earlier reports",history]]) {
+    const label=tn("label",name+" ");
+    label.style.marginInlineEnd="0.7em";
+    input.setAttribute("aria-label",name);
+    label.append(input);bar.append(label);
+  }
+  select.setAttribute("aria-label","Matching filing");
+  select.style.maxWidth="100%";
+  let token=0, packet=null, matches=[], offset=0;
+  function detail() {
+    output.replaceChildren();
+    const item=matches[select.selectedIndex];
+    if(!item) return;
+    const {r,lag,current}=item;
+    const records=r.holdings;
+    output.append(tn("h3",r.name+" · "+r.fund+" · "+r.series+" · "+r.shareClass),
+      terminalTable(["Authority","Accession","Period","Filed","Public","Known","Public lag · days","Version","Source"],
+        [[r.authority,r.accession,r.period,r.filed,r.released,r.known,lag,current?"Latest for period":"Earlier",r.source]]),
+      terminalTable(["Strategy","Fees","Risks","Liquidity","Leverage"],[[r.strategy,r.fees,r.risks,r.liquidity,r.leverage]]));
+    const amount=v=>v===null?null:v.toLocaleString("en-US",{maximumFractionDigits:6});
+    if(r.authority==="SEC N-CEN") {
+      output.append(tn("h3","Reported structure · "+r.structure));
+      if(r.providers.length) output.append(terminalTable(["Service","Provider","Source"],
+        r.providers.map(x=>[x.role,x.name,x.source])));
+      else output.append(tn("p","No public provider rows supplied.","val-note"));
+      return;
+    }
+    if(r.authority==="SEC N-MFP") output.append(terminalTable(
+      ["Money market category","Reported assets · "+r.currency,"WAM days","WAL days"],
+      [[r.category,amount(r.assets),amount(r.wamDays),amount(r.walDays)]]));
+    if(item.bridge) {
+      const f=r.flows,b=item.bridge;
+      output.append(tn("h3","Net asset bridge · "+r.currency+" · "+f.scope+" · "+f.basis),
+        terminalTable(["From","Opening filing","Net assets","Shares","Subscriptions","Redemptions","Net cash"],
+          [[f.from,b.prior,amount(f.netAssets),amount(f.shares),amount(f.subscriptions),amount(f.redemptions),amount(b.net)]]),
+        terminalTable(["Total return %","Return effect","Estimated flow"],
+          [[amount(f.returnPct),amount(b.market),amount(b.estimate)]]),
+        tn("p","Estimated flow is the change less return on opening assets. Assumes end-period flows. Distributions, mergers and timing can cause discrepancies.","val-note"));
+    }
+    if(!records?.length) {
+      output.append(tn("p",records===null?"Holdings unavailable.":"No holdings supplied. Coverage unknown.","val-note"));
+      return;
+    }
+    const fmt=v=>v===null?null:v.toLocaleString("en-US",{maximumFractionDigits:8});
+    output.append(tn("h3","Reported positions · "+r.currency+" · "+(offset+1)+"–"+Math.min(offset+15,records.length)+" of "+records.length),
+      terminalTable(["Row","Instrument","Type","Market value","Notional","Reported exposure","Source"],
+        records.slice(offset,offset+15).map(h=>[h.id,h.instrument,h.type,fmt(h.marketValue),fmt(h.notional),fmt(h.exposure),h.source])));
+    if(offset) output.append(tb("Previous holdings",()=>{offset-=15;detail();}));
+    if(offset+15<records.length) output.append(tb("More holdings",()=>{offset+=15;detail();}));
+  }
+  function refresh() {
+    matches=[];offset=0;output.replaceChildren();select.replaceChildren();select.hidden=true;status.textContent="";
+    if(!packet) return;
+    try {
+      if(!cutoff.validity.valid || !cutoff.value) throw Error("Choose a date through "+cutoff.max+".");
+      matches=fundDisclosures(packet,cutoff.value,search.value,history.checked);
+      status.textContent=matches.length+" matching public reports · "+cutoff.value;
+      for(const {r} of matches) select.add(new Option([r.authority,r.fund,r.name,r.series,r.shareClass,r.period,r.accession].join(" · ")));
+      select.hidden=!matches.length;detail();
+    } catch(e) {status.textContent=e.message;}
+  }
+  function clear() {token++;packet=null;file.value="";search.value="";history.checked=false;refresh();}
+  file.onchange=async()=>{
+    const item=file.files[0];
+    clear();
+    const seq=token;
+    if(!item) return;
+    try {
+      if(item.size>5000000) throw Error();
+      const data=JSON.parse(await item.text());
+      if(seq!==token) return;
+      if(!Array.isArray(data)) throw Error();
+      packet=data;refresh();
+    } catch {if(seq===token) status.textContent="Use a public report array up to 5 MB.";}
+  };
+  cutoff.oninput=search.oninput=history.onchange=refresh;
+  select.onchange=()=>{offset=0;detail();};
+  window.addEventListener("pagehide",clear);
+  new MutationObserver(()=>{if($("view-identity").hidden) clear();})
+    .observe($("view-identity"),{attributes:true,attributeFilter:["hidden"]});
+  bar.append(tb("Clear fund file",clear));
+  const help=tn("details");
+  help.append(tn("summary","Public extract fields"),
+    tn("p","Supply an array with public true, authority (EDINET, Open DART, SEC N-PORT, SEC N-CEN or SEC N-MFP), fund, name, series, shareClass, accession, source, currency, period, filed, released and known. Give strategy, fees, risks, liquidity, leverage and holdings, using null if unavailable.","val-note"),
+    tn("p","SEC N-MFP · category, assets, wamDays and walDays. SEC N-CEN · structure, holdings null and providers with role, name and source. SEC N-PORT optional flows · scope (Class or Series), basis, from (prior period or null), comparable flag, netAssets, shares, subscriptions, redemptions and returnPct. Use null for missing amounts.","val-note"),
+    tn("p","Each holding needs public true, id, instrument, type, marketValue, notional, exposure and source. Supply only authorized public values in the report currency. Keep missing amounts null.","val-note"));
+  panel.append(tn("summary","Fund disclosures · public reports and holdings"),
+    tn("p","Private file review. Check disclosure and reuse rights first. Reported notional, market value and exposure stay separate. No current NAV.","val-note"),
+    bar,help,status,select,output);
+  $("derivative-contracts").after(panel);
+  clear();
+}
+
+// The schedule is declared before its first session. A roll at settlement
+// earns the outgoing contract's move, never the cross-contract price jump.
+function futuresCurve(packet,cutoff) {
+  const f=packet.futures;
+  const text=x=>typeof x==="string" && x.trim()===x && x.length>0 && x.length<=180;
+  const utc=x=>text(x) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(x) &&
+    Number.isFinite(Date.parse(x)) && new Date(x).toISOString()===x.slice(0,-1)+".000Z";
+  const day=x=>text(x) && utc(x+"T00:00:00Z");
+  const empty=note=>({note,curve:[],chain:[],evidence:[]});
+  function check(ok,msg) {if(!ok) throw Error(msg);}
+  if(f?.authorized!==true || !text(f.rights)) return empty("Settlement analysis unavailable · verify private price rights.");
+  check(utc(cutoff) && utc(f.known),"Check UTC dates for the schedule and cutoff.");
+  if(f.known>cutoff) return empty("No eligible schedule at this cutoff.");
+  check([f.unit,f.calendar,f.version,f.rule].every(text) && typeof f.complete==="boolean" &&
+    Array.isArray(f.sessions) && f.sessions.length>0 && f.sessions.length<=2500,
+    "Supply schedule version, rule, price unit, calendar, completeness and 1–2,500 sessions.");
+  const contracts=new Map(derivativeDirectory(packet,cutoff,{kind:"Future"}).rows.map(c=>[c.id,c]));
+  const chain=[],evidence=[];
+  let previous=null,last=null,basis=null,count=0,level=f.complete?100:null;
+  const days=new Set();
+  for(const s of f.sessions) {
+    check(day(s?.date) && !days.has(s.date),"Supply distinct ISO session dates.");
+    days.add(s.date);
+    if(s.date>cutoff.slice(0,10)) continue;
+    check((!previous || s.date>previous.date) && f.known.slice(0,10)<s.date,
+      "Order sessions after the predeclared schedule date.");
+    function contract(id) {
+      const c=contracts.get(id);
+      check(c && c.listed<=s.date && s.date<=c.expiry && c.known.slice(0,10)<=s.date,
+        "Check futures contract identity, known terms and trading dates.");
+      const key=JSON.stringify([c.underlying,c.series,c.currency,c.venue,c.multiplier]);
+      if(basis===null) basis=key;
+      check(basis===key,"Use one comparable futures series, venue, currency and multiplier.");
+      return c;
+    }
+    const held=contract(s.hold);
+    check(Array.isArray(s.prices) && s.prices.length<=250,"Supply up to 250 settlement records per session.");
+    const prices=new Map(),seen=new Set();
+    function observation(o,cash) {
+      check(++count<=10000 && utc(o?.known),"Use at most 10,000 timestamped prices.");
+      if(o.known>cutoff) return;
+      const id=cash?null:o.id;
+      if(cash) check(o.id===held.underlying,"Match cash to the underlying.");
+      else contract(id);
+      const key=JSON.stringify([id,o.known]);
+      check(!seen.has(key) && o.known.slice(0,10)>=s.date && text(o.source) &&
+        Number.isFinite(o.value) && Math.abs(o.value)<=1e10 &&
+        (o.currency===undefined || o.currency===held.currency) && (o.unit===undefined || o.unit===f.unit),
+        "Check duplicate timestamps, source, price, currency and unit.");
+      seen.add(key);
+      if(!prices.has(id) || prices.get(id).known<o.known) prices.set(id,o);
+    }
+    for(const o of s.prices) observation(o,false);
+    if(s.cash!==null) observation(s.cash,true);
+    const cash=prices.get(null)?.value??null;
+    prices.delete(null);
+    const closing=prices.get(held.id)?.value??null;
+    const earned=previous?.held??held;
+    const roll=earned.id!==held.id;
+    if(roll) {
+      contract(earned.id);
+      check(earned.expiry<held.expiry && earned.month<held.month,"A roll requires a later delivery and expiry.");
+    }
+    const incoming=prices.get(earned.id)?.value??null;
+    const gap=roll && closing!==null && incoming!==null?closing-incoming:null;
+    let reason="",move=null;
+    if(!f.complete) reason="Unverified calendar";
+    else if(incoming===null || closing===null) reason="Missing settlement";
+    else if(incoming<=0 || closing<=0) reason="Nonpositive price";
+    else if(level===null) reason="Earlier gap";
+    else if(previous) {
+      move=incoming/previous.closing-1;
+      level*=1+move;
+      check(Number.isFinite(level) && level>0 && Number.isFinite(move*100),"Return chain out of range.");
+    }
+    if(reason) level=null;
+    chain.push([s.date,previous?earned.id:null,held.id,closing,gap,cash,move===null?null:move*100,level,
+      reason || (roll?"Roll at close":previous?"Matched":"Base")]);
+    for(const o of prices.values()) evidence.push([s.date,o.id,o.value,o.known,o.source]);
+    if(cash!==null) evidence.push([s.date,"Cash · "+s.cash.id,cash,s.cash.known,s.cash.source]);
+    last={prices,cash,held,date:s.date};
+    previous={held,date:s.date,closing};
+  }
+  if(!last) return empty("No sessions through the cutoff.");
+  const curve=[];
+  let near=null;
+  for(const c of contracts.values()) {
+    if(c.listed>last.date || c.expiry<last.date || c.known.slice(0,10)>last.date ||
+      JSON.stringify([c.underlying,c.series,c.currency,c.venue,c.multiplier])!==basis) continue;
+    const o=last.prices.get(c.id),v=o?.value??null;
+    const days=near?(Date.parse(c.expiry)-Date.parse(near.expiry))/86400000:0;
+    const spread=v!==null && near && near.price!==null?v-near.price:null;
+    const slope=spread!==null && near.price>0 && v>0 && days>0?100*spread/near.price*365/days:null;
+    check(slope===null || Number.isFinite(slope),"Curve slope out of range.");
+    curve.push([c.id,c.month,c.expiry,c.multiplier,v,v!==null?v*c.multiplier:null,
+      v!==null && last.cash!==null?v-last.cash:null,spread,slope,o?.known,o?.source]);
+    near={price:v,expiry:c.expiry};
+  }
+  return {curve,chain:chain.reverse(),evidence:evidence.reverse(),
+    note:[last.held.underlying,last.held.venue,last.held.currency+" / "+f.unit,last.date,f.calendar,
+      "Schedule "+f.version,f.rule,f.known,f.rights,"Simple annualized adjacent slope. Index starts at 100. No fees or collateral interest."].join(" · ")};
+}
+
+// Read the existing openfigi_pilot.normalize format without touching live mapping,
+// listing resolution, browser storage or the offline confirmation ledger.
+async function identifierSnapshot(data) {
+  function requireField(ok) {
+    if (!ok) throw Error("Invalid OpenFIGI snapshot. Check scope, caps, dates, order and receipt IDs.");
+  }
+  const hex = value => typeof value==="string" && /^[a-f0-9]{64}$/.test(value);
+  async function digest(...parts) {
+    const bytes = new TextEncoder().encode(parts.join("\0"));
+    const result = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(result), b=>b.toString(16).padStart(2,"0")).join("");
+  }
+  requireField(data?.format==="yelsky-openfigi-candidates-v1" && data.source==="OpenFIGI v3 mapping" &&
+    data.source_url==="https://www.openfigi.com/api/documentation" &&
+    data.terms_url==="https://www.openfigi.com/docs/terms-of-service" &&
+    hex(data.request_sha256) && hex(data.response_sha256) && hex(data.snapshot_id) &&
+    typeof data.retrieved_at==="string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(data.retrieved_at) &&
+    Number.isFinite(Date.parse(data.retrieved_at)) &&
+    new Date(data.retrieved_at).toISOString().slice(0,19)===data.retrieved_at.slice(0,19) &&
+    Array.isArray(data.jobs) && data.jobs.length===data.job_count && data.job_count>0 && data.job_count<=10);
+  const id = await digest(data.response_sha256,data.request_sha256,data.retrieved_at);
+  requireField(data.snapshot_id===id);
+  const figi = value=>typeof value==="string" && /^[A-Z0-9]{12}$/.test(value);
+  const jobs=[], roles=new Map(), receipts=[];
+  let missingParents=0;
+  for (const [index,job] of data.jobs.entries()) {
+    requireField(job?.job_index===index && ["TICKER","ID_ISIN"].includes(job.id_type) &&
+      typeof job.id_value==="string" && typeof job.scope==="string" &&
+      Array.isArray(job.candidates) && job.candidates.length<=200 &&
+      ["matched","warning","error"].includes(job.outcome) &&
+      (job.outcome==="matched")===(job.candidates.length>0));
+    const isin=job.id_type==="ID_ISIN", value=job.id_value.toUpperCase();
+    requireField(isin ? /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(value) : /^[A-Z0-9][A-Z0-9. /-]{0,31}$/.test(value));
+    requireField((isin && job.scope_type==="" && job.scope==="") ||
+      (job.scope_type==="exchCode" && /^[A-Z0-9]{1,12}$/.test(job.scope)) ||
+      (job.scope_type==="micCode" && /^[A-Z0-9]{4}$/.test(job.scope)));
+    const scope=job.scope_type ? job.scope_type+" "+job.scope : "Unscoped";
+    const outcome=job.outcome==="error"?"Provider error":job.outcome==="warning"?
+      (job.message==="No identifier found."?"No match":"Provider warning"):
+      job.candidates.length>1?"Ambiguous":"One candidate";
+    const candidates=[];
+    for (const [i,item] of job.candidates.entries()) {
+      requireField(item?.result_index===i && hex(item.candidate_id) && figi(item.figi) &&
+        (item.composite_figi==null || figi(item.composite_figi)) &&
+        (item.share_class_figi==null || figi(item.share_class_figi)));
+      const {figi:instrument,composite_figi:composite,share_class_figi:shareClass}=item;
+      receipts.push({index,i,instrument,expected:item.candidate_id});
+      if (!roles.has(instrument)) roles.set(instrument,{composites:new Set(),classes:new Set()});
+      const parents=roles.get(instrument);
+      if (composite) parents.composites.add(composite);
+      if (shareClass) parents.classes.add(shareClass);
+      if (!shareClass || !composite) missingParents++;
+      candidates.push({instrument,composite,shareClass});
+    }
+    jobs.push({index,type:job.id_type,value,scope,outcome,candidates});
+  }
+  requireField(receipts.length===data.candidate_count);
+  await Promise.all(receipts.map(async r=>requireField(await digest(id,r.index,r.i,r.instrument)===r.expected)));
+  const conflicts=new Set();
+  for (const [instrument,p] of roles)
+    if (p.composites.size>1 || p.classes.size>1) conflicts.add(instrument);
+  return {id,when:data.retrieved_at,jobs,conflicts,missingParents};
+}
+
+// Read only the current SEC snapshot. A CIK can identify several listing rows.
+function issuerLookup(panel) {
+  const form=tn("form",undefined,"monitor-controls"), input=tn("input");
+  const state=tn("p",undefined,"val-note"), table=tn("div");
+  state.setAttribute("role","status");
+  input.type="search";
+  input.maxLength=16;
+  input.autocomplete="off";
+  input.setAttribute("aria-label","SEC ticker or CIK");
+  input.placeholder="Ticker or CIK";
+  const submit=tn("button","Search SEC","btn secondary");
+  submit.type="submit";
+  const reset=()=>{
+    table.replaceChildren();
+    state.textContent="SEC snapshot · "+report.as_of+" · Exact ticker or issuer CIK. Search stays in this tab.";
+  };
+  function preview(symbol) {
+    const batch=$("bulk-match"), column=batch.querySelector("textarea");
+    batch.open=true;
+    if (column.value) {
+      state.textContent="Existing batch preserved. Clear it before previewing another ticker.";
+    } else {
+      column.value="ticker\n"+symbol;
+      column.dispatchEvent(new Event("input"));
+      batch.querySelector("[data-preview]").click();
+    }
+    column.focus();
+  }
+  form.onsubmit=e=>{
+    e.preventDefault();
+    reset();
+    const key=input.value.trim().toUpperCase();
+    const cik=/^\d{1,10}$/.test(key) && Number(key)>0 ? key.padStart(10,"0") : null;
+    if (!cik && !/^[A-Z][A-Z0-9.-]{0,14}$/.test(key)) {
+      state.textContent="Enter a ticker or a positive CIK of up to ten digits.";
+      return;
+    }
+    const rows=report.rows.filter(r=>cik ? r.cik===cik : r.ticker===key);
+    state.textContent="SEC snapshot · "+report.as_of+" · "+(rows.length ?
+      rows.length+(rows.length===1?" listing match":" listing matches")+". Preview opens the local batch. External lookup requires separate consent on an authorized device." :
+      "No match in this snapshot.");
+    if (!rows.length) return;
+    table.append(terminalTable(["Ticker","Issuer","Venue","CIK","OpenFIGI"],rows.map(r=>{
+      const link=tn("a",r.cik);
+      link.href="https://www.sec.gov/edgar/browse/?CIK="+encodeURIComponent(r.cik);
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      return [r.ticker,r.name||"—",r.exchange||"—",link,/^[A-Z][A-Z0-9.]{0,11}$/.test(r.ticker)?
+        tb("Preview "+r.ticker,()=>preview(r.ticker)):"Unsupported ticker"];
+    })));
+  };
+  input.oninput=reset;
+  const clear=()=>{input.value="";reset();};
+  form.append(input,submit,tb("Clear search",clear));
+  panel.append(form,state,table);
+  clear();
+  return clear;
+}
+
+function initIdentifierDesk() {
+  if ($("identifier-desk")) return;
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="identifier-desk";
+  const file=tn("input"), type=tn("select"), query=tn("input"), scope=tn("select"), filter=tn("select");
+  const status=tn("p"), results=tn("div"), receipt=tn("p",undefined,"val-note"), pager=tn("div",undefined,"monitor-controls");
+  status.setAttribute("role","status");
+  file.type="file";
+  file.accept=".json";
+  query.type="search";
+  query.autocomplete="off";
+  query.maxLength=32;
+  query.placeholder="Exact identifier";
+  for (const [name,input] of [["Authorized candidate file",file],["Identifier type",type],
+      ["Identifier",query],["Venue scope",scope],["Review queue",filter]]) {
+    const label=tn("label",name+" ");
+    input.setAttribute("aria-label",name);
+    label.append(input);
+    controls.append(label);
+  }
+  type.add(new Option("Ticker","TICKER"));
+  type.add(new Option("ISIN","ID_ISIN"));
+  for (const option of ["All outcomes","Ambiguous","No match","Provider error","Provider warning","Parent conflict","Missing parent","Flagged"])
+    filter.add(new Option(option,option));
+  const back=tb("Previous",()=>{page--;draw();}), next=tb("Next",()=>{page++;draw();});
+  const count=tn("span"), flagged=new Map(), limit=20;
+  let version=0, snapshot, page=0;
+  pager.append(back,count,next);
+  function reset() {
+    version++;
+    snapshot=null;
+    page=0;
+    flagged.clear();
+    query.value=file.value="";
+    scope.replaceChildren(new Option("All venues",""));
+    type.selectedIndex=filter.selectedIndex=0;
+    results.replaceChildren();
+    receipt.textContent=status.textContent="";
+    pager.hidden=true;
+  }
+  function draw() {
+    if (!snapshot) return;
+    const {jobs,conflicts,missingParents}=snapshot, wanted=query.value.trim().toUpperCase();
+    const visible=jobs.filter(job=>job.type===type.value && (!wanted || job.value===wanted) &&
+      (!scope.value || job.scope===scope.value));
+    const cells=[];
+    for (const job of visible) {
+      for (const [i,row] of (job.candidates.length?job.candidates:[null]).entries()) {
+        const conflict=row && conflicts.has(row.instrument);
+        const missing=row && (!row.composite || !row.shareClass);
+        const key=job.index+"/"+i, f=filter.value;
+        if (f!=="All outcomes" && f!==job.outcome && !(f==="Parent conflict" && conflict) &&
+            !(f==="Missing parent" && missing) && !(f==="Flagged" && flagged.has(key))) continue;
+        cells.push({job,row,conflict,missing,key});
+      }
+    }
+    page=Math.max(0,Math.min(page,Math.ceil(cells.length/limit)-1));
+    const start=page*limit;
+    const lines=cells.slice(start,start+limit).map(({job,row,conflict,missing,key})=>{
+      const reason=tn("select");
+      reason.setAttribute("aria-label","Review "+key);
+      for (const label of ["Unmarked","Check venue","Check parents","Check ADR","Check issuer","Recheck source"])
+        reason.add(new Option(label,label));
+      reason.value=flagged.get(key)||"Unmarked";
+      reason.onchange=()=>{
+        if (!reason.selectedIndex) flagged.delete(key);
+        else flagged.set(key,reason.value);
+        draw();
+        (results.querySelector('[aria-label="Review '+key+'"]')||filter).focus({preventScroll:true});
+      };
+      return [job.index+1, job.value, job.scope, job.outcome, row?.instrument, row?.composite,
+        row?.shareClass, [conflict?"Parent conflict":"",missing?"Missing parent":""].filter(Boolean).join(" · ")||"—",reason];
+    });
+    results.replaceChildren();
+    if (lines.length) results.append(terminalTable(["Job","Input","Venue","Outcome","Instrument FIGI",
+      "Composite FIGI","Share class FIGI","Evidence gaps","Flag"],lines));
+    status.textContent=(visible.length?cells.length+" rows · "+visible.length+" matching jobs":"No such input in this file")+
+      " · File totals · "+jobs.filter(j=>j.outcome==="Ambiguous").length+" ambiguous jobs · "+
+      jobs.filter(j=>j.outcome==="No match").length+" no match · "+missingParents+" incomplete parents · "+
+      conflicts.size+" conflicting instruments · "+flagged.size+" flagged";
+    pager.hidden=cells.length<=limit;
+    count.textContent=(start+1)+"–"+(start+lines.length)+" of "+cells.length;
+    back.disabled=!page;
+    next.disabled=start+limit>=cells.length;
+  }
+  file.onchange=async()=>{
+    optional.hidden=false;
+    toggle.setAttribute("aria-expanded","true");
+    const source=file.files[0];
+    reset();
+    if (!source) return;
+    const token=version;
+    status.textContent="Checking local receipt…";
+    try {
+      if (source.size>2000000) throw Error();
+      const packet=JSON.parse(await source.text());
+      if (version!==token) return;
+      const checked=await identifierSnapshot(packet);
+      if (version!==token) return;
+      snapshot=checked;
+      type.value=snapshot.jobs[0].type;
+      for (const value of new Set(snapshot.jobs.map(job=>job.scope))) scope.add(new Option(value,value));
+      receipt.textContent="OpenFIGI v3 mapping · Retrieved "+snapshot.when+" · Snapshot "+snapshot.id+
+        " · Supplied receipt IDs checked. Original payloads and historical effective dates unverified.";
+      receipt.style.overflowWrap="anywhere";
+      draw();
+    } catch {
+      if (version===token) {
+        reset();
+        status.textContent="Cannot verify this file. Use a sanitized v1 mapping snapshot up to 2 MB from the YELSKY importer.";
+      }
+    }
+  };
+  for (const input of [type,scope,filter,query]) input.oninput=()=>{
+    if (input===type) {query.value="";scope.selectedIndex=0;}
+    page=0;
+    draw();
+  };
+  controls.append(tb("Clear review",reset));
+  panel.append(tn("summary","Identifier converter · SEC and OpenFIGI"));
+  const clearIssuer=issuerLookup(panel), optional=tn("div");
+  const toggle=tb("Optional OpenFIGI file review",()=>{
+    optional.hidden=!optional.hidden;
+    toggle.setAttribute("aria-expanded",String(!optional.hidden));
+  });
+  optional.hidden=true;
+  toggle.setAttribute("aria-expanded","false");
+  optional.append(tn("p","Review a permitted mapping file locally. Candidates alone establish no issuer, ADR or listing link. Review flags clear on leaving Identity.","val-note"),
+    controls,receipt,status,results,pager);
+  panel.append(toggle,optional);
+  $("bulk-match").before(panel);
+  const leave=()=>{
+    reset();
+    clearIssuer();
+    optional.hidden=true;
+    toggle.setAttribute("aria-expanded","false");
+  };
+  window.addEventListener("pagehide",leave);
+  new MutationObserver(()=>{if ($("view-identity").hidden) leave();})
+    .observe($("view-identity"),{attributes:true,attributeFilter:["hidden"]});
+}
