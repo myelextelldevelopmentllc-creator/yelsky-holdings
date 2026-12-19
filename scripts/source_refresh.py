@@ -38,8 +38,14 @@ BATCHES = {1: ("USITC", "OpenAlex"), 2: ("CDSE", "CDS", "USGS", "Ember"),
 META = {"UKstream", "FIRMS", "WTO", "NOAA", "EDINET", "Earthdata", "OpenAI", "Twelve", "USITC", "GridStatus",
         "CourtListener", "CDS", "cmc", "cg", "tiingo"}
 TODAY = datetime.now(timezone.utc).date()
-PUBLIC = {"BLS": ("CPI", "payroll", "unemployment"), "BEA": ("gdp",),
-          "EIA": ("power",), "Census": ("population", "income"), "DONKI": ("cme",)}
+LABOR = {"CUUR0000SA0":"CPI", "CES0000000001":"payroll", "LNS14000000":"unemployment",
+         "JTS000000000000000JOL":"openings", "JTS000000000000000HIL":"hires",
+         "JTS000000000000000QUL":"quits", "JTS000000000000000LDL":"layoffs",
+         "CES0500000003":"earnings", "WPU00000000":"PPI"}
+HOUSEHOLDS = {"B01003_001E":"population", "B19013_001E":"income", "B25077_001E":"home",
+              "B25064_001E":"rent", "B25001_001E":"units"}
+PUBLIC = {"BLS": tuple(LABOR.values()), "BEA": ("gdp",),
+          "EIA": ("power",), "Census": tuple(HOUSEHOLDS.values()), "DONKI": ("cme",)}
 MONTH = r"20\d\d-(?:0[1-9]|1[012])"
 
 
@@ -86,7 +92,7 @@ def sample(points, pattern=MONTH):
 def public(name, key):
     year = TODAY.year
     if name == "BLS":
-        ids = {"CUUR0000SA0": "CPI", "CES0000000001": "payroll", "LNS14000000": "unemployment"}
+        ids = LABOR
         d = fetch("https://api.bls.gov/publicAPI/v2/timeseries/data/",
                   body={"seriesid": list(ids), "registrationkey": key,
                         "startyear": str(year if TODAY.month > 7 else year-1), "endyear": str(year), "catalog": True})
@@ -110,10 +116,11 @@ def public(name, key):
                                 and r["sectorid"] == "RES" and r["price"] is not None)}
     if name == "Census":
         columns, row = fetch("https://api.census.gov/data/2024/acs/acs5",
-                             {"key": key, "get": "B01003_001E,B19013_001E", "for": "us:1"})
-        if columns != ["B01003_001E", "B19013_001E", "us"] or row[-1] != "1" or min(map(int,row[:2])) <= 0:
+                             {"key": key, "get": ",".join(HOUSEHOLDS), "for": "us:1"})
+        if (columns != [*HOUSEHOLDS,"us"] or len(columns) != len(row)
+                or row[-1] != "1" or min(map(int,row[:-1])) <= 0):
             raise ValueError()
-        return {k: sample([("2024", v)], "2024") for k,v in zip(("population","income"),row)}
+        return {k: sample([("2024", v)], "2024") for k,v in zip(HOUSEHOLDS.values(),row[:-1])}
     if name == "DONKI":
         end = TODAY-timedelta(days=1)
         events = fetch("https://api.nasa.gov/DONKI/CME", {"api_key": key,
@@ -242,6 +249,14 @@ def run(name):
             return "metadata" if name in META else "sample", {}
         return "check", {}
     except HTTPError as err:
+        # Never expose error payloads, URLs or headers. Distinguish a gateway
+        # page from a documented API key rejection when handling an outage.
+        raw = err.read(16384).lower()
+        kind = ("key rejected" if any(v in raw for v in
+                (b"api_key_invalid", b"api_key_disabled", b"invalid subscription key"))
+                else "gateway page" if b"<html" in raw or b"<!doctype html" in raw
+                else "rate limited" if err.code == 429 else "unspecified")
+        print("HTTP diagnostic",name,err.code,kind,flush=True)
         return str(err.code), {}
     except (ValueError, TypeError, LookupError, AttributeError) as err:
         print("Unexpected schema", name, type(err).__name__, flush=True)
@@ -253,7 +268,7 @@ def run(name):
 def refresh(recovery=False):
     sources = {"AISStream":"retiring", "GFW":"rights"}
     series = {}
-    names = ("BLS","EIA","EPO","tiingo","WTO","UKstream") if recovery else KEYS
+    names = ("BLS","EIA","EPO","tiingo","WTO","UKstream","Census") if recovery else KEYS
     with ThreadPoolExecutor(max_workers=5) as pool:
         for name, (status, values) in zip(names, pool.map(run, names)):
             print("Source", name, status, flush=True)
