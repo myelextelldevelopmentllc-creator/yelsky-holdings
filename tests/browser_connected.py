@@ -284,7 +284,13 @@ def tracking(page):
         print(kind,"world map loaded")
     ports=page.locator("#ais-port")
     assert ports.locator("option").count()>1000
+    # Focus the native select like a user before changing it. A prior map
+    # iframe can still own keyboard focus after the zoom controls load.
+    ports.focus()
     ports.select_option("1.2928,103.7221")
+    expect(ports).to_have_value("1.2928,103.7221")
+    page.locator("#ais-open-port").scroll_into_view_if_needed()
+    page.locator("#ais-open-port").focus()
     page.locator("#ais-open-port").click()
     expect(page.locator("#live-traffic iframe")).to_have_attribute("src", HOST+"maritime?lat=1.2928&lon=103.7221")
     if online:
