@@ -1114,31 +1114,127 @@ function terminalAddTrade(event) {
     $("terminal-trade-status").textContent = e.message;
   }
 }
+// Opt-in lives only in this tab. Do not send an issuer, condition or price to
+// the OS, or start any background monitor when the panel is closed.
+let terminalNoticesOn = false;
+function terminalPriceRule(rule, rows, cutoff) {
+  const valid = d => typeof d === "string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10) === d;
+  if (!rule || typeof rule.key !== "string" || !rule.key ||
+      !["above","below"].includes(rule.direction) || !Number.isFinite(rule.level) || rule.level <= 0)
+    return {message:"Invalid rule"};
+  const candidates = rows.filter(r => securityKey(r) === rule.key);
+  if (candidates.length !== 1) return {message:candidates.length ? "Ambiguous security" : "Security unavailable"};
+  const row = candidates[0], price = row.market_price;
+  if (!price || !Number.isFinite(price.close) || price.close <= 0 ||
+      !valid(cutoff) || !valid(price.as_of) || price.as_of >= cutoff ||
+      Date.parse(cutoff)-Date.parse(price.as_of) > 7*86400000 ||
+      typeof price.source !== "string" || !price.source.trim() ||
+      price.currency !== "USD" || price.adjustment_policy !== "unadjusted")
+    return {row,message:"Price unavailable · check date, currency and source"};
+  const hit = rule.direction === "above" ? price.close > rule.level : price.close < rule.level;
+  const message = (hit ? "Threshold met" : "Threshold not met") +
+    " · unadjusted USD close $" + price.close + " · " + price.as_of + " · " + price.source;
+  return {row,message,match:hit ? JSON.stringify([rule.key,rule.direction,rule.level,
+    price.as_of,price.close,price.source]) : null};
+}
+
+function terminalPriceNotices(host, matches, rules) {
+  const state = tn("p", "", "val-note");
+  state.setAttribute("role","status");
+  const capable = window.isSecureContext && typeof window.Notification === "function" &&
+    navigator.locks?.request && window.crypto?.subtle;
+  const enabled = () => capable && Notification.permission === "granted" && terminalNoticesOn;
+  const visible = () => host.contains(state) && terminalState.tab === "alerts" && host.getClientRects().length>0;
+  const active = () => enabled() && visible();
+  const toggle = tb("", async () => {
+    if (terminalNoticesOn) {
+      terminalNoticesOn = false;
+      renderTerminalAlerts();
+      return;
+    }
+    toggle.disabled = true;
+    try {
+      const permission = Notification.permission === "default"
+        ? await Notification.requestPermission() : Notification.permission;
+      if (!visible()) return;
+      terminalNoticesOn = permission === "granted";
+      renderTerminalAlerts();
+    } catch {
+      state.textContent = "Desktop permission unavailable. Rules remain visible here.";
+      toggle.disabled = false;
+    }
+  });
+  if (!capable || Notification.permission !== "granted") terminalNoticesOn = false;
+  toggle.textContent = enabled() ? "Turn off desktop notices" : "Enable notices for this tab";
+  toggle.disabled = !capable || Notification.permission === "denied";
+  host.append(toggle,state);
+  state.textContent = !capable ? "Desktop notices unavailable in this browser." :
+    toggle.disabled ? "Desktop notices blocked by browser settings. Rules remain visible here." :
+    !enabled() ? "Optional generic desktop notice when this panel checks a matching close. Off after reload." :
+    "Notices on for this tab · no matching rules.";
+  if (!enabled() || !matches.length) return;
+
+  const key = "yelsky.terminal.noticeReceipts";
+  state.textContent = "Checking prior notices…";
+  async function deliver() {
+    const digests = await Promise.all([...new Set(matches)].map(async match => {
+      const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(match));
+      return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,"0")).join("");
+    }));
+    await navigator.locks.request(key, () => {
+      if (!active()) return;
+      if (JSON.stringify(terminalStore("alerts",null)) !== JSON.stringify(rules)) {
+        state.textContent = "Saved rules changed. Reopen Price rules to check them.";
+        return;
+      }
+      const previous = localStorage.getItem(key);
+      const seen = previous === null ? [] : JSON.parse(previous);
+      if (!Array.isArray(seen) || !seen.every(s => typeof s==="string" && /^[a-f0-9]{64}$/.test(s)))
+        throw Error("Invalid receipts");
+      const fresh = digests.filter(s => !seen.includes(s));
+      if (!fresh.length) {
+        state.textContent = "Notices on · already checked these matching closes.";
+        return;
+      }
+      localStorage.setItem(key, JSON.stringify([...seen,...fresh].slice(-500)));
+      try {
+        new Notification("YELSKY", {body:"A snapshot rule matched. Open Price rules to review."});
+        state.textContent = "Desktop notice requested · no background monitoring.";
+      } catch (error) {
+        localStorage.setItem(key, JSON.stringify(seen));
+        throw error;
+      }
+    });
+  }
+  deliver().catch(() => {
+    state.textContent = "Desktop notice unavailable. Check permission and browser storage. Rules remain visible here.";
+  });
+}
 function renderTerminalAlerts() {
   const host = $("terminal-alert-list");
   host.replaceChildren();
   const alerts = terminalStore("alerts", []);
+  if (!Array.isArray(alerts) || alerts.length > 100) {
+    host.append(tn("p","Saved price rules are unreadable."));
+    return;
+  }
+  const results = alerts.map(a => terminalPriceRule(a,report.rows,report.as_of));
+  terminalPriceNotices(host, results.map(r=>r.match).filter(Boolean), alerts);
   if (!alerts.length) host.append(tn("p", "No price rules saved."));
   alerts.forEach((a, i) => {
-    const row = report.rows.find((r) => securityKey(r) === a.key),
-      v = row?.market_price?.close,
-      hit =
-        Number.isFinite(v) &&
-        (a.direction === "above" ? v > a.level : v < a.level);
+    const {row,message} = results[i];
     const line = tn("div", undefined, "health-section");
     line.append(
-      tn("strong", (row?.ticker || a.key) + " " + a.direction + " $" + a.level),
-      tn(
-        "p",
-        !Number.isFinite(v)
-          ? "Price unavailable"
-          : (hit ? "Threshold met" : "Threshold not met") +
-              " · close $" +
-              v +
-              " · " +
-              row.market_price.as_of,
-      ),
+      tn("strong", message==="Invalid rule" ? "Invalid rule" :
+        (row?.ticker || a.key) + " " + a.direction + " $" + a.level),
+      tn("p", message),
       tb("Remove rule", () => {
+        if (JSON.stringify(terminalStore("alerts",null)) !== JSON.stringify(alerts)) {
+          renderTerminalAlerts();
+          host.prepend(tn("p","Saved rules changed. Review the refreshed list before removing a rule.","val-note"));
+          return;
+        }
         alerts.splice(i, 1);
         terminalSave("alerts", alerts);
         renderTerminalAlerts();
@@ -1313,11 +1409,13 @@ function initTerminal() {
     const all = terminalStore("alerts", []),
       level = Number($("terminal-alert-level").value);
     if (!Number.isFinite(level) || level <= 0 || all.length >= 100) return;
-    all.push({
-      key: $("terminal-alert-security").value,
-      direction: $("terminal-alert-direction").value,
-      level,
-    });
+    const key = $("terminal-alert-security").value, direction = $("terminal-alert-direction").value;
+    if (!Array.isArray(all) || all.some(a=>a?.key===key && a.direction===direction && a.level===level)) {
+      renderTerminalAlerts();
+      $("terminal-alert-list").prepend(tn("p","Rule already saved or local list unavailable.","val-note"));
+      return;
+    }
+    all.push({key,direction,level});
     terminalSave("alerts", all);
     renderTerminalAlerts();
   };
