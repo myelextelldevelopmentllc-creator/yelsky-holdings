@@ -939,6 +939,19 @@ function initMarketActivity() {
     if (!data) return;
     try {
       if (!day.value || !day.validity.valid) throw Error("Choose a day through "+report.as_of+".");
+      if(!Array.isArray(data)) {
+        const result=digitalActivity(data,day.value);
+        status.textContent=result.note+" · "+result.values.length+" observations through "+day.value;
+        function page(at) {
+          host.replaceChildren();
+          if(!result.values.length) return;
+          host.append(terminalTable(result.head,result.values.slice(at,at+15).map(r=>r.map(v=>
+            typeof v==="number"?v.toLocaleString("en-US",{maximumSignificantDigits:10}):v))));
+          if(at) host.append(tb("Previous records",()=>page(at-15)));
+          if(at+15<result.values.length) host.append(tb("More records",()=>page(at+15)));
+        }
+        page(0);return;
+      }
       const results=activityRows(data,day.value);
       status.textContent=Object.values(results).flat().length+" dated records · local input · completeness supplied by analyst.";
       function stack(...lines) {
@@ -988,15 +1001,18 @@ function initMarketActivity() {
       if (f.size>1048576) throw Error();
       const parsed=JSON.parse(await f.text());
       if (request!==version) return;
-      if (!Array.isArray(parsed)) throw Error();
+      if (!Array.isArray(parsed) && !parsed?.digital) throw Error();
       data=parsed;
       show();
-    } catch {if (request===version) status.textContent="Use a JSON array up to 1 MiB.";}
+    } catch {if (request===version) status.textContent="Use an activity array or digital extract up to 1 MiB.";}
   };
   day.oninput=show;
   const help=tn("details");
   help.append(tn("summary","File fields and methodology"));
   for(const line of [
+    "Digital object · permitted true, universe, method, digital and rows. Each has id, end, published, known and source. All dates YYYY-MM-DD. No wallet data.",
+    "Supply · asset, chain, contract, kind (Native or Bridged), circulating, start, minted, burned. Dilution · asset, circulating, total, maximum, priceUSD, unlock, units, terms.",
+    "Markets · asset, wrapped, capUSD. Venues · asset, venue, market Spot, coverage, reportedUSD, adjustedUSD. Protocol · chain, start, protocol, deduplicated, tvlUSD, liquidUSD, feesUSD, revenueUSD, distributedUSD. Pools · chain, start, pool, base, quote, baseReserve, quoteReserve, tvlUSD, ohlc, basis.",
     "Use an array with kind, source, id, universe, end, published and known. Dates use YYYY-MM-DD. Keep revisions separate. Use null for suppressed counts.",
     "For block, registrations, structured, shortSales, failures and positions add start, version, definition and citation. Keep a stable id per source cell. Earlier revisions remain visible.",
     "Set start equal to end for the following snapshots. shortSales · venue, shortShares (excluding exempt), exemptShares and totalShares. failures · security, balance and referenceUSD. positions · contract, category, scope (Futures only or Futures and options), long, short, spreading and openInterest. Supply directional positions net of separate spread counts.",
@@ -1009,7 +1025,7 @@ function initMarketActivity() {
     "debt · Supply product, category, issues, volume, unit and sentiment. Use provider labels and null for absent measures. Keep 144A separate. No quotes or trade-level access."
   ]) help.append(tn("p",line,"val-note"));
   controls.append(tb("Clear activity",clear));
-  panel.append(tn("summary","Delayed market activity · off-exchange, short sales, settlement, CFTC, debt and registrations"),
+  panel.append(tn("summary","Delayed market activity · off-exchange, short sales, settlement, CFTC, debt, registrations and digital assets"),
     tn("p","Open authorized aggregate records for private review. Nothing is submitted, saved or matched to live prices.","val-note"),
     controls,help,status,host);
   $("market-board").after(panel);
@@ -1173,4 +1189,102 @@ function initVenueSessions() {
   panel.append(tn("summary","Venue sessions · hours, exceptions and volume"),
     tn("p","Private schedule extract · latest known revision per day. Hours describe a schedule only. Confirm actual availability with the venue.","val-note"),bar,help,status,output);
   $("market-activity").after(panel);
+}
+
+function digitalActivity(p,through) {
+  const text=v=>typeof v==="string" && v.length>0 && v.trim()===v && v.length<=150;
+  const day=d=>text(d) && /^\d{4}-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) &&
+    new Date(d).toISOString().slice(0,10)===d;
+  const amount=n=>Number.isFinite(n) && n>=0 && n<=1e21;
+  const check=(ok,msg)=>{if(!ok) throw Error(msg);};
+  check(p?.permitted===true && text(p.universe) && text(p.method) && text(p.digital) && day(through) &&
+    Array.isArray(p.rows) && p.rows.length && p.rows.length<=2000,"Supply permitted aggregate digital records and method.");
+  const latest=new Map(), seen=new Set();
+  for(const r of p.rows) {
+    check(day(r?.known),"Check release knowledge date.");
+    if(r.known>through) continue;
+    check(text(r.source) && text(r.id) && day(r.published) && day(r.end) && r.end<=r.published && r.published<=r.known,
+      "Verify date order and source.");
+    const version=JSON.stringify([r.id,r.known]);
+    check(!seen.has(version),"Duplicate version.");seen.add(version);
+    const old=latest.get(r.id);
+    if(!old || r.published>old.published || r.published===old.published && r.known>old.known) latest.set(r.id,r);
+  }
+  const rows=[...latest.values()],keys=new Set();
+  const once=(...parts)=>{
+    const k=JSON.stringify(parts);
+    check(!keys.has(k),"Duplicate economic exposure.");keys.add(k);
+  };
+  const table=(head,values,note)=>({head,values,note:[p.digital,p.universe,p.method,note].join(" · ")});
+  const receipt="Published / known · source", cite=r=>r.published+" / "+r.known+" · "+r.source;
+  if(p.digital==="Supply") {
+    const sums=new Map();
+    for(const r of rows) {
+      check([r.asset,r.chain,r.contract].every(text) && ["Native","Bridged"].includes(r.kind) &&
+        amount(r.circulating) && (r.kind==="Native"?amount(r.minted) && amount(r.burned) && day(r.start) && r.start<=r.end:
+          r.minted===null && r.burned===null),"Check chain, supply, issuance and bridge basis.");
+      once(r.end,r.chain,r.contract);
+      const key=JSON.stringify([r.asset,r.end]);
+      if(r.kind==="Native") sums.set(key,(sums.get(key)??0)+r.circulating);
+    }
+    return table(["Date","Asset","Chain","Contract","Type","Units","From","Minted","Burned","Net","Native total",receipt],
+      rows.map(r=>[r.end,r.asset,r.chain,r.contract,r.kind,r.circulating,r.kind==="Native"?r.start:null,
+        r.minted,r.burned,r.kind==="Native"?r.minted-r.burned:null,sums.get(JSON.stringify([r.asset,r.end]))??null,cite(r)]),
+      "Native units across supplied chains. Bridged units excluded from repeated native totals. Verify lock and release coverage.");
+  }
+  if(p.digital==="Dilution") {
+    return table(["Date","Asset","Circulating","Total","Maximum","USD per token","Max FDV USD","Unlock","Units","Terms",receipt],
+      rows.map(r=>{
+        check(text(r.asset) && amount(r.circulating) && amount(r.total) && r.total>=r.circulating &&
+          (r.maximum===null || amount(r.maximum) && r.maximum>=r.total) && (r.priceUSD===null || amount(r.priceUSD)) &&
+          (r.unlock===null?r.units===null:day(r.unlock) && r.unlock>r.end && amount(r.units) && text(r.terms)),
+          "Check supply bounds, price and dated unlock evidence.");
+        return [r.end,r.asset,r.circulating,r.total,r.maximum,r.priceUSD,
+          r.maximum!==null && r.priceUSD!==null?r.maximum*r.priceUSD:null,r.unlock,r.units,r.unlock?r.terms:null,cite(r)];
+      }),"Maximum supply × same-day supplied price. Scheduled releases are not realized supply.");
+  }
+  if(["Markets","Venues"].includes(p.digital)) {
+    const venue=p.digital==="Venues", groups=new Map();
+    for(const r of rows) {
+      check(text(r.asset) && (venue?text(r.venue) && r.market==="Spot" && amount(r.reportedUSD) &&
+        (r.adjustedUSD===null || amount(r.adjustedUSD)) && text(r.coverage):
+        typeof r.wrapped==="boolean" && amount(r.capUSD)),"Check market coverage, amounts and wrapper flags.");
+      once(r.end,r.asset,venue?r.venue:null);
+      const key=JSON.stringify([r.end,venue?r.asset:null]), group=groups.get(key)??[];
+      if(venue || !r.wrapped) group.push(r);
+      groups.set(key,group);
+    }
+    const values=[];
+    for(const group of groups.values()) {
+      const key=venue?"adjustedUSD":"capUSD";
+      const sum=group.every(r=>r[key]!==null)?group.reduce((s,r)=>s+r[key],0):null;
+      const hhi=sum?group.reduce((s,r)=>s+10000*(r[key]/sum)**2,0):null;
+      for(const r of group) values.push([r.end,r.asset,...venue?[r.venue,r.coverage,r.reportedUSD]:[],
+        r[key],sum?100*r[key]/sum:null,hhi,cite(r)]);
+    }
+    return table(["Date","Asset",...venue?["Spot venue","Coverage","Reported USD"]:[],venue?"Adjusted USD":"Cap USD","Share %","HHI",receipt],
+      values,venue?"Per asset and day. Missing adjusted volume withholds comparison.":"Per supplied market day. Wrapped assets excluded.");
+  }
+  if(p.digital==="Protocol") {
+    return table(["From","Through","Chain","Protocol","TVL USD","Liquid USD","Fees USD","Revenue USD","Distributed USD",receipt],
+      rows.map(r=>{
+        check(text(r.protocol) && text(r.chain) && day(r.start) && r.start<=r.end && r.deduplicated===true &&
+          [r.tvlUSD,r.liquidUSD,r.feesUSD,r.revenueUSD,r.distributedUSD].every(v=>v===null || amount(v)),
+          "Check interval, protocol, deduplication and USD measures.");
+        once(r.chain,r.protocol,r.start,r.end);
+        return [r.start,r.end,r.chain,r.protocol,r.tvlUSD,r.liquidUSD,r.feesUSD,r.revenueUSD,r.distributedUSD,cite(r)];
+      }),"End balances and interval flows are separate. Supplied deduplication only. No cross-chain totals.");
+  }
+  check(p.digital==="Pools","Choose Supply, Dilution, Protocol, Pools, Markets or Venues.");
+  return table(["From","Through","Chain","Pool","Base","Quote","Base reserve","Quote reserve","TVL USD","Open","High","Low","Close",receipt],
+    rows.map(r=>{
+      check([r.chain,r.pool,r.base,r.quote].every(text) && r.base!==r.quote && day(r.start) && r.start<=r.end &&
+        amount(r.baseReserve) && amount(r.quoteReserve) && (r.tvlUSD===null || amount(r.tvlUSD)) &&
+        (r.ohlc===null || Array.isArray(r.ohlc) && r.ohlc.length===4 && r.ohlc.every(amount) &&
+          Math.max(...r.ohlc)===r.ohlc[1] && Math.min(...r.ohlc)===r.ohlc[2] && r.basis==="Trades"),
+        "Check chain, ordered token IDs, balances and trade OHLC bounds.");
+      once(r.chain,r.pool,r.start,r.end);
+      return [r.start,r.end,r.chain,r.pool,r.base,r.quote,r.baseReserve,r.quoteReserve,r.tvlUSD,
+        ...(r.ohlc??[null,null,null,null]),cite(r)];
+    }),"Trade bars in quote per base. Reserve ratios are not executed prices.");
 }
