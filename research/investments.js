@@ -20,6 +20,7 @@ function renderInvestmentJournal() {
   if (terminalState.selected) $('investment-security').value=securityKey(terminalState.selected);
   $('proxy-review')?.syncIssuer();
   $('grant-review')?.syncIssuer();
+  $('issuer-disclosures')?.syncIssuer();
   let records;
   try { records=investmentRecords(); }
   catch (error) { host.append(tn('p',error.message,'val-alert'));return; }
@@ -57,6 +58,7 @@ function initInvestmentJournal() {
   terminalSecurityOptions($('investment-security'));
   initProxyReview();
   initGrantReview();
+  initIssuerDisclosures();
   $('investment-from-brain').onclick=()=>{
     const status=$('investment-status'),row=terminalState.selected;
     if (!row) { status.textContent='Select a company in Research terminal first.';return; }
@@ -69,6 +71,7 @@ function initInvestmentJournal() {
     $('investment-security').value=securityKey(row);
     $('proxy-review').syncIssuer();
     $('grant-review').syncIssuer();
+    $('issuer-disclosures').syncIssuer();
     $('investment-choice').value='watch';
     $('investment-thesis').value=note.thesis || '';
     $('investment-trigger').value=note.missing || '';
@@ -538,6 +541,182 @@ function initGrantReview() {
     tn("p","Provide patents with patent_id, patent_date, known, patent_title and assignees (assignee_id, assignee_organization). Include links with assignee_id, cik, start, end (exclusive or null), known, decision (confirmed), reviewer and url. ISO dates and text IDs. Organization evidence only. Files stay local.","val-note"));
   panel.append(tn("summary","Patents · issuer and assignee evidence"),caption,grid,fields,
     tb("Review grants",read),tb("Clear grant file",reset),results);
+  $("investment-from-brain").before(panel);
+  panel.syncIssuer();
+}
+
+// Review complete source versions. Never combine a corrected balance with its predecessor.
+function issuerDisclosures(data,cik,through,history=false) {
+  const text=v=>typeof v==="string" && v.trim()===v && v.length>0 && v.length<=240;
+  const day=v=>text(v) && /^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v)) &&
+    new Date(v).toISOString().slice(0,10)===v;
+  const money=v=>v===null || Number.isFinite(v) && v>=0 && v<=1e15;
+  function check(ok,reason) { if(!ok) throw Error(reason); }
+  function fields(r,names,test=text) {
+    for(const name of names.split(" ")) check(test(r[name]),"Check "+name+" in the disclosure.");
+  }
+  const types={
+    "Audit fees":["Auditor","Period start","Period end","Currency","Audit","Audit related","Tax","Other","Non-audit %¹","Engagement"],
+    "Funding":["Type","Agency","Recipient ID","Recipient","Program","Award date","Currency","Current total","Status"],
+    "Restructuring":["Action","Counterparty","Stage","Stage date","Terms","Change from prior"],
+    "Capital":["Instrument","Balance date","Currency","Issued","Outstanding","Trigger terms","Loss absorption"]
+  };
+  check(data && Object.hasOwn(types,data.analysis) && text(data.analysis) && day(through) &&
+    Array.isArray(data.rows) && data.rows.length>0 && data.rows.length<=3000,"Choose one analysis and 1–3,000 disclosure rows.");
+  check(typeof cik==="string" && /^\d{10}$/.test(cik) && data.cik===cik,"The extract CIK must match the selected issuer.");
+  check(text(data.entity) && text(data.linkSource) && day(data.linkKnown),"Document the issuer identifier link and knowledge date.");
+  const {analysis}=data, groups=new Map();
+  if(data.linkKnown<=through) for(const r of data.rows) {
+    check(day(r?.known),"Supply the knowledge date.");
+    if (r.known>through) continue;
+    fields(r,"id version source");
+    check(r.entity===data.entity && day(r.filed) && r.filed<=r.known &&
+      Number.isInteger(r.sequence) && r.sequence>=1 && r.sequence<=3000,"Check entity, filing date and version sequence.");
+    if(analysis!=="Restructuring") check(text(r.currency) && /^[A-Z]{3}$/.test(r.currency),"Supply a three-letter currency.");
+    if(!groups.has(r.id)) groups.set(r.id,[]);
+    groups.get(r.id).push(r);
+  }
+  const results=[], totals=new Map();
+  for(const versions of groups.values()) {
+    versions.sort((a,b)=>a.sequence-b.sequence);
+    const seen=new Set();
+    let prev;
+    for(const r of versions) {
+      const current=r===versions.at(-1);
+      check(r.sequence===(prev?.sequence??0)+1 && !seen.has(r.version) &&
+        (prev?r.replaces===prev.version && prev.filed<=r.filed:r.replaces===null),
+        "Ambiguous or incomplete history. Include prior versions in sequence with explicit replacements.");
+      seen.add(r.version);
+      let values;
+      if(analysis==="Audit fees") {
+        fields(r,"auditor engagement");
+        fields(r,"audit related tax other",money);
+        check(day(r.start) && day(r.end) && r.start<=r.end && r.end<=r.filed,"Verify the fee reporting period.");
+        const total=[r.audit,r.related,r.tax,r.other].every(n=>n!==null)?r.audit+r.related+r.tax+r.other:null;
+        values=[r.auditor,r.start,r.end,r.currency,r.audit,r.related,r.tax,r.other,
+          total>0?100*(r.tax+r.other)/total:null,r.engagement];
+      } else if(analysis==="Funding") {
+        fields(r,"agency recipientId recipient program");
+        check(["Grant","Contract"].includes(r.kind) && day(r.awarded) && r.awarded<=r.filed && money(r.amount) &&
+          ["Active","Completed","Cancelled"].includes(r.status),"Check award date, type, status and total.");
+        values=[r.kind,r.agency,r.recipientId,r.recipient,r.program,r.awarded,r.currency,r.amount,r.status];
+        if(current) {
+          const terms=[r.kind,r.agency,r.recipientId,r.program,r.awarded.slice(0,4),r.currency,r.status];
+          const key=JSON.stringify(terms);
+          if(!totals.has(key)) totals.set(key,{terms,total:0,count:0,reported:0});
+          const g=totals.get(key);
+          g.count++;
+          if(r.amount!==null) {g.total+=r.amount; g.reported++;}
+        }
+      } else if(analysis==="Restructuring") {
+        fields(r,"counterparty terms");
+        check(["Merger","Split","Split-merger","Share exchange","Share transfer"].includes(r.action) &&
+          ["Announced","Approved","Completed","Cancelled","Proposed"].includes(r.stage) &&
+          day(r.stageDate) && r.stageDate<=r.filed,"Check corporate action, reported stage and date.");
+        values=[r.action,r.counterparty,r.stage,r.stageDate,r.terms,!prev?"Initial":
+          [r.stage!==prev.stage?"Stage":"",r.terms!==prev.terms?"Terms":"",r.counterparty!==prev.counterparty?"Party":"",
+            r.action!==prev.action?"Action":"",r.stageDate!==prev.stageDate?"Date":""].filter(Boolean).join(" + ")||"No field change"];
+      } else {
+        fields(r,"instrument");
+        fields(r,"issued outstanding",money);
+        check(day(r.balanceDate) && r.balanceDate<=r.filed && (r.trigger===null || text(r.trigger)) &&
+          (r.absorption===null || text(r.absorption)),"Check the reported balance date and terms.");
+        values=[r.instrument,r.balanceDate,r.currency,r.issued,r.outstanding,r.trigger,r.absorption];
+      }
+      if(current || history) results.push([r.id,r.version,current?"Latest":"Earlier",...values,r.filed,r.known,r.source]);
+      prev=r;
+    }
+  }
+  results.sort((a,b)=>b.at(-3).localeCompare(a.at(-3)) || a[0].localeCompare(b[0]));
+  return {headers:["Record","Version","View",...types[analysis],"Filed","Known","Source"],rows:results,
+    link:data.linkKnown<=through?[data.entity,data.linkSource,data.linkKnown].join(" · "):null,
+    totals:[...totals.values()].map(g=>[...g.terms,g.reported+"/"+g.count,
+      g.count===g.reported && g.total<=Number.MAX_SAFE_INTEGER?g.total:null])};
+}
+
+function initIssuerDisclosures() {
+  const issuer=$("investment-security"), panel=tn("details"), grid=tn("div",undefined,"scan-grid");
+  panel.id="issuer-disclosures";
+  grid.style.gridTemplateColumns="minmax(230px,1.4fr) minmax(160px,1fr) 1fr auto auto";
+  grid.style.alignItems="center";
+  const caption=tn("p","","val-note"), file=tn("input"), cutoff=tn("input"), history=tn("input"), filter=tn("input");
+  file.type="file"; file.accept=".json"; cutoff.type="date"; history.type="checkbox"; filter.type="search";
+  cutoff.max=cutoff.value=new Date(Date.parse(report.as_of)-(report.sec_issuers?86400000:0)).toISOString().slice(0,10);
+  for(const [name,input] of [["Disclosure JSON",file],["Known through",cutoff],["Find disclosures",filter],["Show earlier versions",history]]) {
+    const label=tn("label",name+" ");
+    label.style.marginInlineEnd="0.65em";
+    if(input===history) {label.style.display="flex";label.style.alignItems="center";input.style.width="1em";input.style.minHeight="auto";}
+    input.setAttribute("aria-label",name);
+    label.append(input); grid.append(label);
+  }
+  const results=tn("div"), status=tn("p","","val-note");
+  status.setAttribute("role","status");
+  let data=null, serial=0, key=null, cik=null, offset=0;
+  function draw() {
+    results.replaceChildren();
+    status.textContent="";
+    if(!data) return;
+    try {
+      if(!cutoff.value || !cutoff.validity.valid) throw Error("Choose a date through "+cutoff.max+".");
+      const report=issuerDisclosures(data,cik,cutoff.value,history.checked);
+      if(!report.link) {status.textContent="Issuer evidence unavailable at this cutoff.";return;}
+      const q=filter.value.trim().toLowerCase();
+      const includes=row=>row.some(x=>String(x??"").toLowerCase().includes(q));
+      const rows=report.rows.filter(includes), totals=report.totals.filter(includes);
+      const format=row=>row.map(v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:6}):v);
+      status.textContent=data.analysis+" · "+rows.length+" matching disclosures · "+report.link;
+      if(rows.length) {
+        const cells=rows.slice(offset,offset+12).map(row=>{
+          const citation=tn("div");
+          citation.append(tn("div",row.at(-1)),tn("div","Filed "+row.at(-3)),tn("div","Known "+row.at(-2)));
+          return [...format(row.slice(0,-3)),citation];
+        });
+        results.append(terminalTable([...report.headers.slice(0,-3),"Evidence"],cells));
+      }
+      if(data.analysis==="Audit fees") results.append(tn("p","¹ Tax and other fees / all four reported categories. Review the source classification. No independence determination.","val-note"));
+      if(data.analysis==="Capital") results.append(tn("p","Contract language only. Trigger activation and conversion are unverified.","val-note"));
+      if(totals.length) results.append(tn("h4","Award totals · latest versions by award year · group filter"),
+        terminalTable(["Type","Agency","Recipient ID","Program","Year","Currency","Status","Reported","Total"],
+          totals.slice(offset,offset+12).map(format)));
+      if(offset) results.append(tb("Previous records",()=>{offset-=12;draw();}));
+      if(offset+12<Math.max(rows.length,totals.length)) results.append(tb("More records",()=>{offset+=12;draw();}));
+    } catch(e) {results.replaceChildren();status.textContent=e.message;}
+  }
+  function clear() {
+    serial++; data=null; offset=0; filter.value=""; history.checked=false; file.value=""; draw();
+  }
+  panel.syncIssuer=()=>{
+    if(key===issuer.value) return;
+    clear(); key=issuer.value;
+    const row=report.rows.find(r=>securityKey(r)===key);
+    cik=row?String(row.cik).padStart(10,"0"):null;
+    caption.textContent=row?row.ticker+" · "+cik+" · Private evidence, separate from journal entries.":"Select an issuer.";
+    file.disabled=!row;
+  };
+  file.onchange=async()=>{
+    const item=file.files[0];
+    clear();
+    const id=serial;
+    if(!item || !cik) return;
+    try {
+      if(item.size>5000000) throw Error();
+      const parsed=JSON.parse(await item.text());
+      if(id!==serial || key!==issuer.value) return;
+      if(!parsed) throw Error();
+      data=parsed; draw();
+    } catch {if(id===serial) status.textContent="Use disclosure JSON up to 5 MB.";}
+  };
+  cutoff.oninput=history.onchange=filter.oninput=()=>{offset=0;draw();};
+  issuer.addEventListener("change",panel.syncIssuer);
+  window.addEventListener("pagehide",clear);
+  const help=tn("details");
+  help.append(tn("summary","Extract fields"),
+    tn("p","Use analysis, cik, entity, linkKnown, linkSource and rows. Each row needs entity, id, sequence from 1, version, replaces (prior version or null), filed, known and source. Dates use YYYY-MM-DD. Use full replacements and currency codes for amounts.","val-note"),
+    tn("p","Audit fees · auditor, engagement, start, end, audit, related, tax, other. Funding · kind (Grant or Contract), agency, recipientId, recipient, program, awarded, amount, status (Active, Completed or Cancelled).","val-note"),
+    tn("p","Restructuring · action, counterparty, stage, stageDate, terms. Capital · instrument, balanceDate, issued, outstanding, trigger, absorption. Use null for missing amounts.","val-note"));
+  grid.append(tb("Clear disclosures",clear));
+  panel.append(tn("summary","Issuer disclosures · fees, funding, restructuring and capital"),caption,grid,
+    help,status,results);
   $("investment-from-brain").before(panel);
   panel.syncIssuer();
 }
