@@ -968,14 +968,14 @@ function sensorNotice(day, through) {
   return {
     mission:"Terra",platform:"EOS Terra",instrument:"MODIS",
     published,recorded,planned,
-    current_end:observed?planned:null,planned_end:planned,observed_end:observed?planned:null,confirmed,
-    current_status:observed?"Science collection ended on the observed end date":"Historical mission retained; no current end observed",
-    observation_status:observed?"Confirmed by NASA MCST on 2026-12-08; last product unknown":"Unknown · no dated last observation in the reviewed evidence",
+    current_end:observed?planned:null,planned_end:planned,observed_end:observed?planned:null,confirmed:observed?confirmed:null,
+    current_status:observed?"MODIS science collection ended":"End date awaiting confirmation",
+    observation_status:observed?"Last product unknown":"Unknown · no dated last observation in the reviewed evidence",
     source:"https://science.nasa.gov/blogs/science-news/2026/11/17/nasas-terra-mission-to-end/",
     evidence:[
       {label:"NASA Terra mission announcement",url:"https://science.nasa.gov/blogs/science-news/2026/11/17/nasas-terra-mission-to-end/",date:published,kind:"official announcement"},
       {label:"NASA MCST Terra MODIS end-of-science notice",url:"https://mcst.gsfc.nasa.gov/news/terra-modis-end-science",date:confirmed,kind:"official observed-end confirmation"}
-    ],
+    ].filter(item=>item.date<=day),
     successor:{candidates:["NOAA-20 VIIRS","NOAA-21 VIIRS"],availability:"Unverified",calibration:"Unverified",decision:"No automatic substitution"},
     phase:beforePlanned?"Upcoming":day===planned?"Scheduled today":"Scheduled date passed"
   };
@@ -998,10 +998,13 @@ function sensorNoticePanel(through) {
     if (!notice) {status.textContent="No notices recorded through this date.";return;}
     status.textContent=notice.mission+" · "+notice.phase+" · "+(notice.observed_end?"Observed end confirmed":"Observed end unconfirmed");
     body.append(terminalTable(["Mission / platform","Current state","NASA announcement","Planned cutoff","Observed end","Last observation","Successor review"],
-        [[notice.mission+" / "+notice.platform,notice.current_status,notice.published,notice.planned,notice.observed_end||"Unknown",notice.observation_status,notice.successor.decision]]),
+        [[notice.platform+" / "+notice.instrument,notice.current_status,notice.published,notice.planned,notice.observed_end||"Unknown",notice.observation_status,notice.successor.decision]]),
       connectedLink("NASA · Terra mission announcement",notice.source),
-      connectedLink("NASA MCST · Terra MODIS end of science",notice.evidence[1].url),
-      tn("p","The planned cutoff is an owner-supplied FIRMS notice. NASA MCST confirmed science collection ended on 2026-12-01; the last product remains unknown.", "val-note"),
+      ...(notice.confirmed?[
+        connectedLink("NASA MCST · Terra MODIS end of science",notice.evidence[1].url),
+        tn("p","NASA MCST confirmed the December 1 end of science collection on "+notice.confirmed+
+          ". The safe mode command around 15:50 UTC is not a last product timestamp.","val-note")
+      ]:[tn("p","NASA announced the planned end of science collection. The latest product time is unknown.","val-note")]),
       tn("p","Successor candidates · "+notice.successor.candidates.join(" and ")+". Availability and cross-sensor calibration are unverified, so historical Terra observations remain intact and no fallback is automatic.", "val-note"));
   }
   date.oninput=draw;

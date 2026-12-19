@@ -82,6 +82,8 @@ with local_server(root) as base_url, sync_playwright() as p:
  b=p.chromium.launch(**options)
  from browser_power_continuity import check_residential_power
  check_residential_power(b,local_server)
+ from browser_sensor_notice import check_dated_notice
+ check_dated_notice(b,local_server)
  calendar_page=b.new_page(viewport={'width':1280,'height':900})
  calendar_page.goto(base_url+'/index.html#calendar')
  calendar_page.wait_for_function("window.yelskyReportReady===true || document.getElementById('report-load-status').textContent.includes('Unable to load')")
@@ -616,18 +618,6 @@ with local_server(root) as base_url, sync_playwright() as p:
   for tab in ('Overview','Assumptions & forecast','10-Q & assumptions','Historical statements','Time-period projections','Valuation & sensitivity','Three-statement model','Extended research','Sources'):
    page.get_by_role('tab',name=tab,exact=True).click()
    assert not page.evaluate('document.documentElement.scrollWidth>innerWidth'), (tab,width)
- # Lifecycle coverage is a real desktop-width pass on the same loopback report.
- for lifecycle_width in (1280,1440,1920,2560,3440):
-  page.set_viewport_size({'width':lifecycle_width,'height':960})
-  click_route(page,'desk')
-  page.get_by_role('button',name='MACRO · Economy',exact=True).click()
-  lifecycle=page.locator('#sensor-notice')
-  lifecycle.locator('summary').click()
-  assert 'Science collection ended on the observed end date' in lifecycle.inner_text()
-  assert 'Observed end confirmed' in lifecycle.inner_text()
-  assert '2026-12-01' in lifecycle.inner_text()
-  assert 'No automatic substitution' in lifecycle.inner_text()
-  lifecycle.locator('summary').click()
  page.reload();page.wait_for_function('window.yelskyReportReady===true')
  click_route(page,'investments')
  assert 'BRAVO' in page.locator('#investment-records').inner_text()
