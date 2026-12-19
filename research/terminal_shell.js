@@ -33,7 +33,7 @@ function initTerminalShell() {
     functions.push({code, label: tabs.get(tab), route: "terminal", tab});
 
   // The terminal and inspector can keep their own security or join either named group.
-  const blankLayout = () => ({research: "", inspector: "", entities: {}, open: false, metric: "revenue"});
+  const blankLayout = () => ({research: "", inspector: "", entities: {}, dock: inspectorDock(), open: false, metric: "revenue"});
   let layout = blankLayout();
   let byKey;
   let paused = false;
@@ -76,6 +76,7 @@ function initTerminalShell() {
         next.entities[slot] = byKey.has(saved.entities[slot]) ? saved.entities[slot] : null;
     }
     next.open = saved.open === true;
+    next.dock = inspectorDock(saved.dock);
     if (Array.from($("shell-metric").options).some(option => option.value === saved.metric))
       next.metric = saved.metric;
     return next;
@@ -241,6 +242,19 @@ function initTerminalShell() {
       details.append(tn("dt", field), tn("dd", fact || "Unavailable"));
     host.append(details);
   }
+  const drawDock = report.sec_issuers && mountInspectorDock(dock => {
+    layout.dock = dock;
+    sync(false);
+  });
+  const windows = report.sec_issuers && mountWindowLink(report, selection, key => {
+    if (!terminalShell || (key !== null && !byKey.has(key))) return false;
+    if (selection() !== key) {
+      selectKey(key);
+      if (key && current().route === "terminal" && terminalState.tab === "charts")
+        terminalLoadHistory(byKey.get(key));
+    }
+    return true;
+  });
   function render() {
     const row = terminalState.selected;
     $("shell-company").textContent = row ? "Research company · " + row.ticker + " / " + row.exchange : "No research company selected";
@@ -252,6 +266,8 @@ function initTerminalShell() {
     $("shell-metric").value = layout.metric;
     $("shell-inspect-selection").disabled = !selection();
     $("shell-pin-company").disabled = !selection();
+    if (drawDock) drawDock(layout.dock);
+    if (windows) windows.send();
     if (layout.open) inspect();
     if ($("shell-navigation").open) renderShelf();
   }
@@ -405,6 +421,8 @@ function initTerminalShell() {
     } else {
       $("shell-inspector").hidden = true;
       $("shell-layout").classList.remove("with-inspector");
+      if (windows) windows.stop();
+      if (drawDock) drawDock(layout.dock);
       for (const attribute of ["role", "aria-autocomplete", "aria-controls", "aria-activedescendant", "aria-expanded"])
         query.removeAttribute(attribute);
       results.removeAttribute("role");
@@ -643,4 +661,139 @@ function mountEvidenceLab(api) {
     subject.textContent=cik?"Inspector CIK "+cik:"Select a company to inspect.";
     update();
   };
+}
+
+// Desktop settings travel with workspace history. Live links are per window only.
+function inspectorDock(saved) {
+  const edge = ["left", "right", "above", "below"].includes(saved?.edge) ? saved.edge : "right";
+  const size = Number.isInteger(saved?.size) && saved.size >= 20 && saved.size <= 42 ? saved.size : 25;
+  return {edge, size};
+}
+
+function windowLinkName(snapshot, group) {
+  if (!snapshot.sec_issuers || !/^[a-f0-9]{64}$/.test(snapshot.snapshot_id) ||
+      !/^\d{4}-\d\d-\d\d$/.test(snapshot.as_of) || !["A", "B"].includes(group)) return null;
+  return ["yelsky.issuer.v1", snapshot.snapshot_id, snapshot.as_of, group].join(".");
+}
+
+function mountInspectorDock(commit) {
+  const host = $("shell-layout"), panel = $("shell-inspector");
+  const desktop = matchMedia("screen and (min-width: 1100px)");
+  const controls = tn("div"), edge = tn("select"), size = tn("input"), value = tn("output");
+  edge.id = "shell-dock";
+  size.id = "shell-size";
+  for (const side of ["Right", "Left", "Above", "Below"])
+    edge.add(new Option(side, side.toLowerCase()));
+  Object.assign(size, {type:"range", min:"20", max:"42", step:"1"});
+  edge.setAttribute("aria-label", "Inspector position");
+  size.setAttribute("aria-label", "Inspector size");
+  size.style.minWidth = "4rem";
+  size.style.width = "6rem";
+  size.style.accentColor = "var(--accent)";
+  controls.style.display = "flex";
+  controls.style.flexWrap = "wrap";
+  controls.style.alignItems = "center";
+  controls.style.gap = ".35rem";
+  controls.append(edge, size, value, tb("Reset", () => commit(inspectorDock())));
+  $("shell-inspector-title").after(controls);
+  const workspaces = host.querySelectorAll(":scope > .workspace-view");
+  function draw(dock) {
+    const active = desktop.matches && host.classList.contains("with-inspector");
+    const side = dock.edge, vertical = side === "above" || side === "below";
+    const extent = "max(17rem," + dock.size + "%)";
+    controls.style.display = desktop.matches ? "flex" : "none";
+    edge.value = side;
+    size.value = String(dock.size);
+    const label = dock.size + (vertical ? "% viewport height" : "% workspace width (bounded)");
+    size.setAttribute("aria-valuetext", label);
+    value.textContent = dock.size + "%";
+    value.title = label;
+    host.style.gridTemplateColumns = !active ? "" : vertical ? "minmax(0,1fr)" :
+      side === "left" ? extent + " minmax(0,1fr)" : "minmax(0,1fr) " + extent;
+    panel.style.gridColumn = active && side !== "right" ? "1" : "";
+    panel.style.gridRow = active && side === "below" ? "2" : "";
+    panel.style.position = active && vertical ? "static" : "";
+    panel.style.maxHeight = active && vertical ? dock.size + "dvh" : "";
+    for (const section of workspaces) {
+      section.style.gridColumn = active && side === "left" ? "2" : "";
+      section.style.gridRow = active && side === "above" ? "2" : "";
+    }
+  }
+  const settings = () => inspectorDock({edge:edge.value, size:Number(size.value)});
+  edge.onchange = () => commit(settings());
+  size.oninput = () => draw(settings());
+  size.onchange = () => commit(settings());
+  desktop.addEventListener("change", () => draw(settings()));
+  return draw;
+}
+
+// Send only an exact published security key. Receiving windows keep their own
+// routes, panels, inputs and source rules. No channel survives a page exit.
+function mountWindowLink(snapshot, selection, receive) {
+  const mode = tn("select"), label = tn("label", "Windows "), hint = tn("span");
+  mode.id = "shell-window-link";
+  mode.setAttribute("aria-label", "Issuer link across windows");
+  mode.autocomplete = "off";
+  mode.add(new Option("Off", ""));
+  for (const group of ["A","B"]) {
+    mode.add(new Option("Send "+group, "send"+group));
+    mode.add(new Option("Follow "+group, "follow"+group));
+  }
+  hint.id = "shell-window-status";
+  hint.setAttribute("role","status");
+  label.append(mode);
+  $("shell-inspect").after(label);
+  const tools = tn("p"), open = tn("a", "Open another workspace");
+  open.href = location.pathname + "#terminal";
+  open.target = "_blank";
+  open.rel = "noopener noreferrer";
+  tools.append(open, " · Select Send in one window and Follow in the other. Links share only the issuer in this browser and report. ", hint);
+  $("shell-navigation").append(tools);
+  let channel, sent;
+  function stop() {
+    channel?.close();
+    channel = null;
+    sent = undefined;
+    mode.value = "";
+    hint.textContent = "";
+  }
+  function send(force = false) {
+    if (!channel || !mode.value.startsWith("send")) return;
+    const key = selection();
+    if (force || key !== sent) {
+      channel.postMessage({issuer:key});
+      sent = key;
+    }
+  }
+  mode.onchange = () => {
+    const choice = mode.value;
+    stop();
+    if (!choice) return;
+    const name = windowLinkName(snapshot, choice.slice(-1));
+    try {
+      if (!name) throw Error();
+      const link = new BroadcastChannel(name);
+      channel = link;
+      mode.value = choice;
+      const sending = choice.startsWith("send");
+      hint.textContent = sending ? "Sending issuer changes." : "Waiting for sender.";
+      link.onmessage = event => {
+        if (link !== channel) return;
+        if (sending) {
+          if (event.data === "request") send(true);
+          return;
+        }
+        const key = event.data?.issuer;
+        if ((key === null || typeof key === "string") && receive(key))
+          hint.textContent = key === null ? "Selection cleared." : "Issuer received.";
+      };
+      if (sending) send();
+      else link.postMessage("request");
+    } catch {
+      stop();
+      $("shell-status").textContent = "Window links unavailable in this browser or report.";
+    }
+  };
+  window.addEventListener("pagehide", stop);
+  return {stop, send};
 }
