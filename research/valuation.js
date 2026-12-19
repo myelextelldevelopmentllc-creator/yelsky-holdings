@@ -595,9 +595,14 @@ function debtDirectoryPanel() {
   help.append(tn("summary","Debt fields"),
     tn("p","Array of full versions with id, version, replaces (first null), type, instrument, issuer, source and known UTC. Use YYYY-MM-DD and UTC timestamps ending in seconds and Z.","val-note"),
     tn("p","Bond · issue, maturity, couponPct, seniority, currency. Municipal · category, event, filed UTC. Auction · announced UTC, reopening flag, settlement, results UTC (null pending), tendered, accepted, highYieldPct and allocations [dealers, direct, indirect] or null.","val-note"));
-  panel.append(tn("summary","Debt search · bonds, municipal disclosures and Treasury auctions"),
+  panel.append(tn("summary","Debt search · bonds, municipal disclosures and Treasury auctions"));
+  if(report.sec_issuers) publishedIssuerDebt(panel);
+  const local=tn("details");
+  local.append(tn("summary","Optional private instruments and auction results"),
     tn("p","Private sample · Competitive cover uses comparable competitive bids only. High yield is an auction result. Calendar dates do not confirm redemption.","val-note"),
     controls,help,status,out);
+  input.addEventListener("change",()=>{local.open=true;});
+  panel.append(local);
   return panel;
 }
 
@@ -660,6 +665,135 @@ function annualReceipts(row,cutoff) {
   });
 }
 
+function filedComparison(years,index,section) {
+  const latest=years[index], prior=years[index+1];
+  if(!latest?.prior || latest.prior!==prior?.period) return null;
+  const line=(period,key)=>period?.lines.find(item=>item.key===key);
+  function compare(name,unit,a,b,pairs) {
+    const missing=!Number.isFinite(a)||!Number.isFinite(b)||
+      pairs.some(([x,y])=>!x?.url || !y?.url);
+    const different=!missing && pairs.some(([x,y])=>x.tag!==y.tag);
+    const delta=missing||different?null:a-b;
+    const growth=unit==="USD" && b>0 && delta!==null?100*delta/b:null;
+    return {name,unit,a,b,pairs,delta:Number.isFinite(delta)?delta:null,
+      growth:Number.isFinite(growth)?growth:null,
+      reason:missing?"Missing input":different?"Tag changed":!Number.isFinite(delta)?"Unavailable":""};
+  }
+  if(section!=="Ratios") return latest.lines.filter(r=>r.section===section).map(r=>{
+    const before=line(prior,r.key);
+    return compare(r.key.replaceAll("_"," "),"USD",r.value,before?.value,[[r,before]]);
+  });
+  const inputs={
+    "Free cash flow":[["operating_cash","capex"]],
+    "ROA":[["net_income"],["assets"]],
+    "ROE":[["net_income"],["equity"]],
+    "Estimated ROIC":[["operating_income","tax_expense","pretax_income"],["equity","debt_current","debt_noncurrent","cash"]],
+    "Long-term debt / equity":[["debt_current","debt_noncurrent","equity"]],
+    "Liabilities / assets":[["liabilities","assets"]],
+    "Interest coverage":[["operating_income","interest_expense"]]
+  };
+  return latest.calculations.map(c=>{
+    const [keys,balances=[]]=inputs[c.name];
+    const pairs=[...keys,...balances].map(key=>[line(latest,key),line(prior,key)]);
+    for(const key of balances) pairs.push([line(prior,key),line(years[index+2],key)]);
+    const before=prior.calculations.find(r=>r.name===c.name);
+    return compare(c.name,c.unit,c.value,before?.value,pairs);
+  });
+}
+
+function filedLink(r,label) {
+  if(!r?.url) return null;
+  const a=tn("a",label);
+  a.href=r.url;
+  a.target="_blank";
+  a.rel="noopener noreferrer";
+  a.title=r.tag+" · "+r.accession;
+  return a;
+}
+
+function comparisonTable(years,index,view,format) {
+  const data=filedComparison(years,index,view);
+  if(!data) return tn("p","No adjacent annual period 350–380 days earlier in this snapshot.","val-note");
+  const signed=n=>n===null?"—":(n>0?"+":"")+format(n);
+  const box=tn("div");
+  box.append(tn("p","Change is selected year minus prior year. Percentage changes require a positive prior USD value. Rates change in percentage points. Expand sources for dates, tags and filings.","val-note"));
+  const table=terminalTable(["Line",years[index].period,years[index+1].period,"Change","Change %","Evidence"],
+    data.map(item=>{
+      const audit=tn("details");
+      audit.append(tn("summary",item.reason||"Sources"));
+      const seen=new Set();
+      for(const pair of item.pairs) pair.forEach(r=>{
+        if(!r?.url) return;
+        const end=years.find(y=>y.lines.includes(r)).period;
+        const key=end+r.key;
+        if(seen.has(key)) return;
+        seen.add(key);
+        const p=tn("p",end+" · "+r.tag+" · ");
+        p.style.overflowWrap="anywhere";
+        p.append(filedLink(r,"Filed "+r.filed+" ↗"));
+        audit.append(p);
+      });
+      const change=item.unit==="%"?" pp":item.unit==="×"?"×":"";
+      return [item.name+" ("+item.unit+")",format(item.a),format(item.b),
+        item.delta===null?"—":signed(item.delta)+change,signed(item.growth),audit];
+    }));
+  for(const cell of table.querySelectorAll("tr > :nth-child(n+2):nth-child(-n+5)")){
+    cell.style.textAlign="right";
+    cell.style.whiteSpace="nowrap";
+  }
+  box.append(table);
+  return box;
+}
+
+function publishedIssuerDebt(panel) {
+  const form=tn("form",undefined,"monitor-controls"), search=tn("input"), status=tn("p","","val-note"), out=tn("div");
+  form.id="filed-debt";
+  search.type="search";search.placeholder="Ticker or CIK";search.maxLength=16;
+  search.setAttribute("aria-label","SEC debt ticker or CIK");
+  status.setAttribute("role","status");
+  const submit=tn("button","Find filed debt","btn secondary");
+  submit.type="submit";
+  function reset(){
+    out.replaceChildren();
+    status.textContent="SEC annual long-term debt · USD · Filed before "+report.as_of+
+      ". Issuer balances only. Bond terms and auction results require separate evidence.";
+  }
+  function draw(){
+    reset();
+    const key=search.value.trim().toUpperCase();
+    if(!key) return;
+    const cik=/^\d{1,10}$/.test(key)&&Number(key)>0?key.padStart(10,"0"):null;
+    const matches=report.rows.filter(r=>cik?r.cik===cik:r.ticker===key);
+    if(!matches.length){status.textContent="No issuer found in the published snapshot.";return;}
+    if(new Set(matches.map(r=>r.cik)).size!==1){status.textContent="Multiple issuers. Search by CIK.";return;}
+    const row=matches[0];
+    let current;
+    try {
+      // Use only embedded snapshot values, independent of previously opened models.
+      [current]=annualReceipts({cik:row.cik,period_end:row.period_end,metrics:row.metrics,evidence:row.evidence},report.as_of);
+    } catch {status.textContent="Issuer evidence unavailable.";return;}
+    if(!current){status.textContent="No eligible annual filing period.";return;}
+    const fields=[["debt_current","Current portion","LongTermDebtCurrent"],
+      ["debt_noncurrent","Noncurrent portion","LongTermDebtNoncurrent"],["equity","Equity","StockholdersEquity"]];
+    const lines=fields.map(([key,,tag])=>current.lines.find(r=>r.key===key && r.tag===tag));
+    const number=n=>Number.isFinite(n)?n.toLocaleString("en-US",{maximumFractionDigits:2}):"—";
+    const total=lines[0]?.value+lines[1]?.value;
+    const equity=lines[2]?.value;
+    out.append(tn("p",row.name+" · CIK "+row.cik+" · "+current.period+" · Long-term debt USD "+number(total)+
+      " · Debt / equity "+(equity>0&&Number.isFinite(total/equity)?number(total/equity)+"×":"—")),
+      terminalTable(["Annual balance","USD","US-GAAP tag","SEC filing"],fields.map(([,label],i)=>{
+        const r=lines[i];
+        return [label,number(r?.value),r?.tag,filedLink(r,r?.filed+" ↗")];
+      })));
+  }
+  search.oninput=reset;
+  form.onsubmit=e=>{e.preventDefault();draw();};
+  form.append(search,submit,tb("Clear issuer",()=>{search.value="";reset();}));
+  panel.append(form,status,out);
+  search.value=valuationCompany?.ticker||"";
+  draw();
+}
+
 function mountAnnualReceipts(root,row,cutoff) {
   const panel=valElement("details",undefined,"val-body");
   panel.id="annual-receipts";
@@ -677,6 +811,10 @@ function mountAnnualReceipts(root,row,cutoff) {
   try {years=annualReceipts(row,cutoff);} catch(e) {panel.append(valElement("p",e.message));return;}
   if(!years.length) {panel.append(valElement("p","No published annual periods before this cutoff."));return;}
   for(const {period:end} of years) period.add(new Option(end,end));
+  const compare=tn("input"), compareLabel=tn("label","Compare prior year ");
+  compare.type="checkbox";
+  compareLabel.append(compare);
+  bar.append(compareLabel);
   panel.append(bar,output);
   function update() {
     output.replaceChildren();
@@ -685,6 +823,10 @@ function mountAnnualReceipts(root,row,cutoff) {
     const format=n=>n===null?"—":n.toLocaleString("en-US",{maximumFractionDigits:2});
     output.append(valElement("p",row.ticker+" · SEC annual USD · filed before "+cutoff+
       " · Selected lines only. Missing values or incomplete filing receipts are withheld.","val-note"));
+    if(compare.checked){
+      output.append(comparisonTable(years,period.selectedIndex,section.value,format));
+      return;
+    }
     if(section.value==="Ratios") {
       output.append(terminalTable(["Calculation","Value","Unit","Basis"],current.calculations.map(c=>
         [c.name,format(c.value),c.unit,c.formula])),
@@ -702,7 +844,7 @@ function mountAnnualReceipts(root,row,cutoff) {
         return [r.key.replaceAll("_"," "),format(r.value),r.filed??null,r.tag??null,link];
       })));
   }
-  panel.ontoggle=period.onchange=section.onchange=update;
+  panel.ontoggle=period.onchange=section.onchange=compare.onchange=update;
 }
 
 // Same tag choices as the published SEC annual and interim producers.
