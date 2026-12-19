@@ -354,6 +354,7 @@ function appendResearchNote(host, row) {
       "Use Private storage to transfer notes between devices.",
     );
   input.maxLength = 4000;
+  input.dataset.privateKey = "yelsky.note." + securityKey(row);
   input.rows = 4;
   input.value = readPreference("yelsky.note." + securityKey(row), "");
   input.setAttribute("aria-label", "Research notes for " + row.ticker);

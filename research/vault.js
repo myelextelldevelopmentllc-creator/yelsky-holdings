@@ -1,5 +1,26 @@
-// Manual encrypted snapshots. The first half of the random pairing code stays on
-// the device. The independent second half authenticates requests over TLS.
+// Each device keeps a non-extractable key and the last authenticated snapshot.
+// Sharing a code is a one-time setup. Only ciphertext crosses the network.
+function mergeVault(base, local, remote) {
+  const merged=new Map(), conflicts=[];
+  for (const key of new Set([...base.keys(),...local.keys(),...remote.keys()])) {
+    const prior=base.get(key), here=local.get(key), there=remote.get(key);
+    let value=here;
+    if (here===prior) value=there;
+    else if (there!==prior && here!==there) {
+      if (key==="yelsky.watchlist.v1" && here!==undefined && there!==undefined) {
+        const sets=[prior??"[]",here,there].map(v=>{
+          const list=JSON.parse(v);
+          if (!Array.isArray(list)||!list.every(x=>typeof x==="string")) throw Error("Invalid watchlist.");
+          return new Set(list);
+        });
+        const [before,a,b]=sets;
+        value=JSON.stringify([...new Set([...a,...b])].filter(x=>!before.has(x)||a.has(x)&&b.has(x)));
+      } else conflicts.push(key);
+    }
+    if (value!==undefined) merged.set(key,value);
+  }
+  return {merged,conflicts};
+}
 function initVault() {
   const panel=$("private-storage"), legacy=tn("details");
   legacy.append(tn("summary","Organization account · requires administrator setup"),...panel.childNodes);
@@ -18,118 +39,251 @@ function initVault() {
     show.textContent=code.type==="text"?"Hide code":"Show code";
   });
   box.append(tn("h2","Private research · device vault"),
-    tn("p","Save an encrypted snapshot of notes, Brain decisions, watchlists, presets, model drafts and the paper ledger. Imported documents and credentials stay on this device."),
-    tn("p","Create a code and save it in your password manager. Anyone with it can read, change or delete this vault. We cannot recover a lost code. Paste it on another device and choose Restore. Changes are manual."),
+    tn("p","Sync notes, Brain decisions, watchlists, presets, drafts and the paper ledger between trusted devices. Imported documents and provider credentials stay local."),
+    tn("p","Create a code and save it securely, then save your first snapshot. On other devices enter the code and restore. Enable automatic sync on each device. Anyone with the code controls this vault and lost codes cannot be recovered."),
     label,show,actions,status);
   panel.append(box,legacy);
-  let revision=0;
   const encode=bytes=>{
     let value="";
     for(let i=0;i<bytes.length;i+=8192) value+=String.fromCharCode(...bytes.subarray(i,i+8192));
     return btoa(value).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
   };
   const decode=value=>Uint8Array.from(atob(value.replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0));
-  const clear=()=>{
+  const encoder=new TextEncoder();
+  const metadata=n=>encoder.encode("yelsky-vault-v1/"+n);
+  const local=()=>new Map(Object.keys(localStorage).filter(privateRecordKey).map(k=>[k,localStorage.getItem(k)]));
+  const equal=(a,b)=>a.size===b.size && [...a].every(([k,v])=>v===b.get(k));
+  let active=null,manual=null,db,timer,busy=false,epoch=0,paused=false;
+  function device(mode,value) {
+    return new Promise((resolve,reject)=>{
+      const use=()=>{
+        const tx=db.transaction("device",mode==="read"?"readonly":"readwrite"), store=tx.objectStore("device");
+        const req=mode==="read"?store.get("pair"):mode==="write"?store.put(value,"pair"):store.delete("pair");
+        tx.oncomplete=()=>resolve(req.result);
+        tx.onabort=()=>reject(Error("Device storage unavailable."));
+      };
+      if(db) return use();
+      const open=indexedDB.open("yelsky.private-sync",1);
+      open.onupgradeneeded=()=>open.result.createObjectStore("device");
+      open.onsuccess=()=>{db=open.result; use();};
+      open.onerror=()=>reject(Error("Device storage unavailable."));
+    });
+  }
+  function reset() {
     code.value="";
     code.type="password";
     show.textContent="Show code";
-    revision=0;
-    status.textContent="Locked. Browser records are unchanged.";
-  };
-  const encoder=new TextEncoder();
-  const metadata=n=>encoder.encode("yelsky-vault-v1/"+n);
+    manual=null;
+  }
+  function controls() {
+    for (const b of actions.children)
+      b.disabled=busy || (active ? !["vault-lock","vault-pause"].includes(b.id) : b.id==="vault-pause");
+    code.disabled=show.disabled=busy||!!active;
+    $("vault-pause").textContent=paused?"Review conflict":"Pause automatic sync";
+  }
   function control(id,title,fn) {
     const b=tb(title,async()=>{
-      const controls=[...box.querySelectorAll("button,input")];
-      controls.forEach(el=>el.disabled=true);
+      if(busy) return;
+      busy=true;controls();
       try {await fn();}
       catch(error){status.textContent=error.message||"Vault operation failed.";}
-      finally {controls.forEach(el=>el.disabled=false);}
+      finally {busy=false;controls();}
     });
     b.id="vault-"+id;
     actions.append(b);
   }
-  control("create","Create code",()=>{
-    if (code.value && !confirm("Replace this pairing code? Save the current code first.")) return;
-    clear();
-    code.value=encode(crypto.getRandomValues(new Uint8Array(64)));
-    status.textContent="Save the code first, then select Save snapshot. No records have been sent.";
-  });
-  control("copy","Copy code",async()=>{
-    if (!code.value) throw Error("Create or enter a code first.");
-    await navigator.clipboard.writeText(code.value);
-    status.textContent="Copied. Store securely, then clear your clipboard.";
-  });
-  code.oninput=()=>{revision=0;status.textContent="Restore a saved snapshot before updating it.";};
-  async function transfer(method) {
+  async function credentials() {
     const value=code.value.trim();
     if (!/^[a-zA-Z0-9_-]{86}$/.test(value) || encode(decode(value))!==value)
       throw Error("Enter the complete 86-character pairing code.");
     const raw=decode(value);
     const key=await crypto.subtle.importKey("raw",raw.slice(0,32),"AES-GCM",false,["encrypt","decrypt"]);
+    return {key,auth:encode(raw.slice(32))};
+  }
+  async function open(pair,item) {
+    try {
+      const sealed=decode(item.box);
+      const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:sealed.slice(0,12),
+        additionalData:metadata(item.revision)},pair.key,sealed.slice(12));
+      const rows=JSON.parse(new TextDecoder().decode(plain));
+      if (!Array.isArray(rows)||!rows.every(row=>Array.isArray(row)&&row.length===2&&
+          typeof row[0]==="string"&&privateRecordKey(row[0])&&typeof row[1]==="string")) throw Error();
+      return new Map(rows);
+    } catch {throw Error("Cannot authenticate this snapshot. Browser records are unchanged.");}
+  }
+  async function send(pair,method,records) {
+    const version=pair.item?.revision||0;
     let body;
-    if (method==="PUT") {
-      const pairs=Object.keys(localStorage).filter(privateRecordKey).map(k=>[k,localStorage.getItem(k)]);
-      if(!pairs.length) throw Error("No eligible research in this browser. Save a note or watchlist first.");
-      if (!confirm("Save "+pairs.length+" browser records as your encrypted snapshot? This replaces the previous snapshot.")) return;
-      const plain=encoder.encode(JSON.stringify(pairs));
-      if(plain.length>670000) throw Error("Snapshot exceeds 670 KB. Nothing was sent.");
+    if(method==="PUT") {
+      const plain=encoder.encode(JSON.stringify([...records]));
+      if (plain.length>670000) throw Error("Snapshot exceeds 670 KB. Nothing was sent.");
       const iv=crypto.getRandomValues(new Uint8Array(12));
-      const encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:metadata(revision+1)},key,plain);
+      const encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:metadata(version+1)},pair.key,plain);
       const sealed=new Uint8Array(12+encrypted.byteLength);
-      sealed.set(iv);
-      sealed.set(new Uint8Array(encrypted),12);
+      sealed.set(iv);sealed.set(new Uint8Array(encrypted),12);
       body=encode(sealed);
     }
-    if (method==="DELETE" && (!revision || !confirm("Permanently delete this encrypted snapshot? Local records stay in your browser."))) {
-      if(!revision) throw Error("Restore this vault before deleting it.");
-      return;
-    }
-    status.textContent="Contacting vault…";
     const result=await fetch(connectedHost+"vault",{method,body,credentials:"omit",cache:"no-store",redirect:"error",
-      signal:AbortSignal.timeout(25000),headers:{"Authorization":"Bearer "+encode(raw.slice(32)),"If-Match":'"'+revision+'"'}});
-    if (result.status===404) throw Error("No snapshot for this code. Check the code or save on the first device.");
-    if (result.status===409) throw Error("The vault changed. Restore and review the saved records before updating.");
-    if (!result.ok) throw Error("Vault unavailable ("+result.status+"). Check the saved version before retrying.");
-    if (method==="DELETE") {
-      clear();
-      status.textContent="Remote snapshot deleted. Local records are unchanged.";
-      return;
-    }
-    const saved=await result.json();
-    if (method==="PUT") {
-      revision=saved.revision;
-      status.textContent="Encrypted snapshot saved · version "+revision+". Lock when finished.";
-      return;
-    }
-    const sealed=decode(saved.box);
-    let rows;
-    try {
-      const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:sealed.slice(0,12),additionalData:metadata(saved.revision)},key,sealed.slice(12));
-      rows=JSON.parse(new TextDecoder().decode(plain));
-      if (!Array.isArray(rows) || !rows.length || !rows.every(pair=>Array.isArray(pair) && pair.length===2 &&
-          typeof pair[0]==="string" && privateRecordKey(pair[0]) && typeof pair[1]==="string")) throw Error();
-    } catch {throw Error("Cannot authenticate this snapshot. Browser records are unchanged.");}
-    const before=rows.map(([k])=>[k,localStorage.getItem(k)]);
-    const changed=before.filter(([,v],i)=>v!==null && v!==rows[i][1]).length;
-    if (!confirm("Restore "+rows.length+" records, overwriting "+changed+" differing local records? Other local records will be kept.")) {
-      status.textContent="Restore cancelled.";
-      return;
-    }
-    try {
-      for (const [k,v] of rows) localStorage.setItem(k,v);
-    } catch {
-      for (const [k] of before) localStorage.removeItem(k);
-      for (const [k,v] of before) if(v!==null) localStorage.setItem(k,v);
+      signal:AbortSignal.timeout(18000),headers:{Authorization:"Bearer "+pair.auth,"If-Match":'"'+version+'"'}});
+    if(result.status===404) throw Error("No snapshot for this code. Check the code or save on the first device.");
+    if(result.status===409) throw Error("The vault changed. Restore and review the saved records before updating.");
+    if(!result.ok) throw Error("Vault unavailable ("+result.status+").");
+    if(method==="DELETE") return;
+    const item=await result.json();
+    if(body) item.box=body;
+    return item;
+  }
+  function apply(before,after) {
+    if(!equal(before,local())) return false;
+    const affected=[...new Set([...before.keys(),...after.keys()])].filter(k=>before.get(k)!==after.get(k));
+    const write=map=>{
+      for(const k of affected) if(!map.has(k)) localStorage.removeItem(k);
+      for(const k of affected) if(map.has(k)) localStorage.setItem(k,map.get(k));
+    };
+    try {write(after);} catch {
+      write(before);
       throw Error("Insufficient browser storage. Previous records restored.");
     }
-    revision=saved.revision;
-    status.replaceChildren("Restored "+rows.length+" records · version "+revision+". Save your code before reloading. ",
-      tb("Reload research",()=>location.reload()));
+    if(affected.includes("yelsky.watchlist.v1")) {
+      const values=JSON.parse(after.get("yelsky.watchlist.v1")||"[]");
+      watched=new Set(values.filter(x=>typeof x==="string"));
+      updateWatchlistBadge();
+      if(!$("view-universe").hidden) render();
+    }
+    if(affected.includes("yelsky.scans.v1")) {
+      savedScans=JSON.parse(after.get("yelsky.scans.v1")||"[]");
+      presetOptions();
+    }
+    for (const field of document.querySelectorAll("textarea[data-private-key]")) {
+      const key=field.dataset.privateKey;
+      if (affected.includes(key) && field!==document.activeElement) field.value=after.get(key)||"";
+    }
+    return true;
   }
-  control("save","Save snapshot",()=>transfer("PUT"));
-  control("restore","Restore",()=>transfer("GET"));
-  control("delete","Delete snapshot",()=>transfer("DELETE"));
-  control("lock","Lock",clear);
-  window.addEventListener("pagehide",clear);
+  function later(ms=15000) {
+    clearTimeout(timer);
+    if(active&&!paused) timer=setTimeout(sync,ms);
+  }
+  async function sync() {
+    if(!active||paused) return;
+    if(busy||document.hidden) return later(3000);
+    const id=epoch;
+    try {
+      await navigator.locks.request("yelsky-vault",async()=>{
+        const pair=await device("read");
+        if(!pair||id!==epoch||active?.auth!==pair.auth) return;
+        const base=await open(pair,pair.item);
+        const item=await send(pair,"GET");
+        const remote=await open(pair,item);
+        if(id!==epoch) return;
+        const here=local(), {merged,conflicts}=mergeVault(base,here,remote);
+        if (conflicts.length) {
+          paused=true;
+          status.textContent="Sync paused · "+conflicts.length+" conflicting records. Both versions kept. Review conflict to choose a version.";
+          controls();return;
+        }
+        if(!equal(here,merged) && !apply(here,merged)) return;
+        const next=equal(remote,merged)?item:await send({...pair,item},"PUT",merged);
+        if(id!==epoch) return;
+        pair.item=next;
+        if(next.box!==active.item.box) await device("write",pair);
+        active=pair;
+        status.textContent="Automatic sync on · version "+next.revision+" · checked "+new Date().toLocaleTimeString()+
+          ". Reopen active editors to load remote changes.";
+      });
+    } catch (error) {
+      if(id===epoch) status.textContent="Sync pending · "+error.message+" Retrying automatically.";
+    } finally {later();}
+  }
+  const channel=typeof BroadcastChannel==="function"?new BroadcastChannel("yelsky-device-vault"):null;
+  async function unpair() {
+    epoch++;clearTimeout(timer);
+    if(active) await navigator.locks.request("yelsky-vault",()=>device("erase"));
+    active=null;paused=false;reset();channel?.postMessage("lock");
+    status.textContent="Locked. Automatic sync off. Browser records are unchanged.";
+  }
+  control("create","Create code",()=>{
+    if(code.value&&!confirm("Replace this pairing code? Save the current code first.")) return;
+    reset();
+    code.value=encode(crypto.getRandomValues(new Uint8Array(64)));
+    status.textContent="Save this code before saving a snapshot.";
+  });
+  control("copy","Copy code",async()=>{
+    if(!code.value) throw Error("Create or enter a code first.");
+    await navigator.clipboard.writeText(code.value);
+    status.textContent="Copied. Store securely, then clear your clipboard.";
+  });
+  code.oninput=()=>{manual=null;status.textContent="Restore a saved snapshot before updating it.";};
+  control("save","Save snapshot",async()=>{
+    const pair=manual||await credentials(), records=local();
+    if(!records.size) throw Error("No eligible research in this browser.");
+    if(!confirm("Save "+records.size+" encrypted records, replacing the current snapshot?")) return;
+    pair.item=await send(pair,"PUT",records);manual=pair;
+    status.textContent="Encrypted snapshot saved · version "+pair.item.revision+".";
+  });
+  control("restore","Restore",async()=>{
+    const pair=await credentials();
+    pair.item=await send(pair,"GET");
+    const records=await open(pair,pair.item),before=local();
+    const changed=[...records].filter(([k,v])=>before.has(k)&&before.get(k)!==v).length;
+    if(!confirm("Restore "+records.size+" records, overwriting "+changed+" differing local records? Other records stay local.")) return;
+    if(!apply(before,new Map([...before,...records]))) throw Error("Local changes detected. Retry restore.");
+    manual=pair;
+    status.replaceChildren("Restored "+records.size+" records · version "+pair.item.revision+". ",
+      tb("Reload research",()=>location.reload()));
+  });
+  control("delete","Delete snapshot",async()=>{
+    if(!manual) throw Error("Restore this vault before deleting it.");
+    if(!confirm("Permanently delete the encrypted snapshot? Local records will remain.")) return;
+    await send(manual,"DELETE");reset();
+    status.textContent="Remote snapshot deleted. Local records are unchanged.";
+  });
+  control("auto","Enable automatic sync",async()=>{
+    if(!manual) throw Error("Save or restore a snapshot first.");
+    if(!navigator.locks||!window.indexedDB) throw Error("Automatic sync requires secure browser storage.");
+    if(!confirm("Trust this device? It will remember vault access and sync all eligible records, including local additions and deletions, while Graphite is open. Lock to forget access.")) return;
+    await navigator.locks.request("yelsky-vault",()=>device("write",manual));
+    active=manual;reset();paused=false;epoch++;
+    status.textContent="Automatic sync on · connecting…";
+    channel?.postMessage("paired");later(100);
+  });
+  control("pause","Pause automatic sync",async()=>{
+    if(!paused) return unpair();
+    const pair=active, item=await send(pair,"GET"),remote=await open(pair,item),here=local();
+    const {merged,conflicts}=mergeVault(await open(pair,pair.item),here,remote);
+    for(const k of conflicts) {
+      const text=k.replace(/^yelsky\./,"");
+      if(confirm("Use the other device’s version of "+text+"? Cancel keeps this device’s version.")) {
+        if(remote.has(k)) merged.set(k,remote.get(k));else merged.delete(k);
+      }
+    }
+    if(!confirm("Apply these choices to both devices? Cancel leaves sync paused.")) return;
+    if(!equal(here,local())) throw Error("Local changes detected. Review again.");
+    const saved=await send({...pair,item},"PUT",merged);
+    if(!apply(here,merged)) throw Error("Local changes detected. Review again.");
+    await device("write",{...pair,item:saved});active={...pair,item:saved};paused=false;later(100);
+  });
+  control("lock","Lock",unpair);
+  async function resume() {
+    const id=++epoch;clearTimeout(timer);
+    if(!window.indexedDB||!navigator.locks) return;
+    try {
+      const pair=await device("read");
+      if(id!==epoch||busy||manual||!pair) return;
+      active=pair;paused=false;reset();controls();
+      status.textContent="Automatic sync on · resuming…";later(100);
+    } catch { /* Manual snapshot controls remain available. */ }
+  }
+  if(channel) channel.onmessage=event=>{
+    epoch++;clearTimeout(timer);active=null;paused=false;reset();controls();
+    status.textContent="Locked on another tab.";
+    if(event.data==="paired") resume();
+  };
+  for(const event of ["input","change","click","storage","online"]) window.addEventListener(event,()=>{
+    if(active&&!paused) later(2200);
+  });
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden) later(100);});
+  window.addEventListener("pagehide",()=>{epoch++;clearTimeout(timer);reset();});
+  window.addEventListener("pageshow",e=>{if(e.persisted) resume();});
+  controls();resume();
 }

@@ -1,0 +1,13 @@
+const vm=require("node:vm"), assert=require("node:assert/strict");
+const merge=vm.runInNewContext(require("node:fs").readFileSync("research/vault.js","utf8")+"\nmergeVault");
+const make=(obj)=>new Map(Object.entries(obj));
+const base=make({a:"one",b:"two",remove:"yes"});
+let result=merge(base,make({a:"1",b:"two"}),make({a:"one",b:"2",remove:"yes"}));
+assert.deepEqual(Object.fromEntries(result.merged),{a:"1",b:"2"});
+assert.equal(result.conflicts.length,0);
+result=merge(base,make({a:"1",b:"two"}),make({a:"3",b:"two",remove:"edited"}));
+assert.deepEqual([...result.conflicts],["a","remove"]);
+const list=(...symbols)=>new Map([["yelsky.watchlist.v1", JSON.stringify(symbols)]]);
+result=merge(list("A","B"),list("A","C"),list("A","B","D"));
+assert.equal(result.merged.get("yelsky.watchlist.v1"),'["A","C","D"]');
+console.log("Vault disjoint merge, edit-versus-delete conflicts, and concurrent watchlists passed");

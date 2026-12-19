@@ -89,6 +89,73 @@ def vault(first,second):
     print("Two independent browsers: encrypted transfer, wrong key, exclusions, conflict, restore, lock and delete passed")
 
 
+def automatic(first,second):
+    def check(page,text):
+        expect(page.locator("#device-vault [role=status]")).to_contain_text(text,timeout=30000)
+    def value(page,key,expected):
+        limit=time.monotonic()+35
+        while time.monotonic()<limit:
+            if page.evaluate("(k)=>localStorage.getItem(k)",key)==expected:
+                return
+            page.wait_for_timeout(250)
+        raise AssertionError("Automatic transfer did not arrive")
+    def wake(page):
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    first.locator("#vault-create").click()
+    code=first.locator("#pairing-code").input_value()
+    first.locator("#vault-save").click()
+    check(first,"version 1")
+    try:
+        second.locator("#pairing-code").fill(code)
+        second.locator("#vault-restore").click()
+        check(second,"Restored")
+        for page in (first,second):
+            page.locator("#vault-auto").click()
+            check(page,"checked")
+            assert not page.locator("#pairing-code").input_value()
+        first.evaluate("localStorage.setItem('yelsky.note.test','automatic')")
+        wake(first)
+        check(first,"version 2")
+        wake(second)
+        value(second,"yelsky.note.test","automatic")
+        second.reload(timeout=90000)
+        check(second,"checked")
+        second.evaluate("localStorage.setItem('yelsky.note.second','device 2')")
+        wake(second)
+        check(second,"version 3")
+        wake(first)
+        value(first,"yelsky.note.second","device 2")
+        if not online:
+            second.context.set_offline(True)
+            second.evaluate("localStorage.setItem('yelsky.note.test','offline')")
+            first.evaluate("localStorage.setItem('yelsky.note.test','online')")
+            wake(first)
+            check(first,"version 4")
+            second.context.set_offline(False)
+            wake(second)
+            check(second,"Sync paused")
+            value(second,"yelsky.note.test","offline")
+            second.locator("#vault-pause").click()
+            check(second,"checked")
+            value(second,"yelsky.note.test","online")
+        second.evaluate("localStorage.removeItem('yelsky.note.second')")
+        wake(second)
+        second.wait_for_timeout(1800)
+        wake(first)
+        value(first,"yelsky.note.second",None)
+    finally:
+        second.context.set_offline(False)
+        for page in (first,second):
+            page.locator("#vault-lock").click()
+            check(page,"Locked")
+        first.locator("#pairing-code").fill(code)
+        first.locator("#vault-restore").click()
+        check(first,"Restored")
+        first.locator("#vault-delete").click()
+        check(first,"deleted")
+    print("Automatic encrypted transfer, reload, reverse sync, record deletion and lock passed")
+
+
 def market(page):
     page.evaluate("location.hash='desk'")
     page.locator("#monitor-search").fill("AAPL")
@@ -176,6 +243,7 @@ with sync_playwright() as playwright:
         page.goto(URL,timeout=90000)
         page.locator("#monitor-body button").first.wait_for(timeout=150000)
     vault(*pages)
+    automatic(*pages)
     for page in pages:
         market(page)
         tracking(page)
