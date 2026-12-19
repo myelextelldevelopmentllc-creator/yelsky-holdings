@@ -38,3 +38,19 @@ for(const [v,expected] of [[100,"Match"],[99,"Outside"],[null,"Missing"]]) {
   assert.equal(wdiMembership([change(id,80,v),cpi],filters),expected);
 }
 console.log("Ten WDI series passed endpoint, unit, missingness, edition and joint screen checks");
+for(const [series,a,b,limit] of [
+  ["TM.VAL.MRCH.CD.WT",1250000000,1673000000,33.84],
+  ["SL.UEM.TOTL.ZS",10.116,12.006,1.89],
+  ["SL.UEM.TOTL.ZS",12.006,10.116,-1.89],
+  ["SL.UEM.TOTL.ZS",1e-7,2e-7,1e-7]
+]){
+  const row=change(series,a,b);
+  assert.equal(row.value,limit);
+  for (const dir of ["min","max"]){
+    assert.equal(wdiMembership([row],[{dir,value:limit}]),"Match");
+    const justOutside=limit+(dir==="min"?1:-1)*Math.abs(limit)*Number.EPSILON;
+    assert.equal(wdiMembership([row],[{dir,value:justOutside}]),"Outside");
+  }
+}
+assert.equal(wdiMembership([change(id,3,4)],[{dir:"min",value:33.333333333333336}]),"Outside");
+console.log("Inclusive decimal cutoffs and adjacent thresholds passed");

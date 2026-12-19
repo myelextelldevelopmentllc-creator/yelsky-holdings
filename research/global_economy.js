@@ -272,6 +272,20 @@ function wdiChangeUnit(id) {
   if (["NY.GDP.MKTP.CD","NY.GDP.PCAP.CD","SP.POP.TOTL","TX.VAL.MRCH.CD.WT","TM.VAL.MRCH.CD.WT"].includes(id)) return "%";
   throw Error("Unsupported WDI change series.");
 }
+// Compare published decimal endpoints before rounding for presentation.
+// Working in a common decimal scale keeps inclusive screens exact even when
+// binary subtraction would turn 12.006 - 10.116 into 1.8900000000000006.
+function wdiChangeFraction(start,end,points) {
+  function decimal(value) {
+    const [digits,exponent="0"]=String(value).split("e");
+    return [BigInt(digits.replace(".","")),Number(exponent)-(digits.split(".")[1]?.length || 0)];
+  }
+  const [base,a]=decimal(start), [current,b]=decimal(end);
+  const scale=Math.min(0,a,b);
+  const first=base*10n**BigInt(a-scale), delta=current*10n**BigInt(b-scale)-first;
+  return points ? [delta,10n**BigInt(-scale)] : [100n*delta,first];
+}
+
 function wdiEndpoint(index,code,id,period,span) {
   if (![0,1,3,5].includes(span)) throw Error("Invalid WDI comparison window.");
   const read=y=>index.get(JSON.stringify([code,id,y]));
@@ -285,14 +299,23 @@ function wdiEndpoint(index,code,id,period,span) {
   if (!result.updated || result.updated!==result.baseUpdated) return fail("Different updates");
   const points=wdiChangeUnit(id)==="pp";
   if (!points && result.base<=0) return fail("Nonpositive start");
-  const difference=result.current-result.base;
-  const value=points?difference:difference/result.base*100;
+  const [numerator,denominator]=wdiChangeFraction(result.base,result.current,points);
+  // Preserve sufficient decimal digits for conversion, including tiny changes.
+  const places=denominator.toString().length+20;
+  const digits=numerator*10n**BigInt(places)/denominator;
+  const value=Number(String(digits)+"e-"+places);
   return Number.isFinite(value)?{...result,value}:fail("Outside numeric range");
 }
 
 function wdiMembership(rows,filters) {
   if(rows.some(r=>r?.value==null)) return "Missing";
-  return filters.every((f,i)=>f.dir==="min"?rows[i].value>=f.value:rows[i].value<=f.value)?"Match":"Outside";
+  return filters.every((f,i)=>{
+    const row=rows[i];
+    if(row.base==null) return f.dir==="min"?row.value>=f.value:row.value<=f.value;
+    const [n,d]=wdiChangeFraction(row.base,row.current,wdiChangeUnit(row.id)==="pp");
+    const [threshold,scale]=wdiChangeFraction(0,f.value,true);
+    return f.dir==="min"?n*scale>=threshold*d:n*scale<=threshold*d;
+  })?"Match":"Outside";
 }
 
 // An annual no-change baseline on reported nominal merchandise totals.
