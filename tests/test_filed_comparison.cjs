@@ -87,3 +87,11 @@ assert.equal(net[7],5);
 assert.equal(net[12],"https://www.sec.gov/Archives/edgar/data/789019/000119312526000001/0001193125-26-000001-index.htm");
 assert.equal(net[16],net[12]);
 console.log("SEC common-size trends, filing pairs, sign checks, strict cutoffs and CSV evidence passed.");
+
+const sparse=annualReceipts({cik:"789019",history:[fiscal(2026),fiscal(2025)]},"2026-08-02");
+sparse[1].lines=sparse[1].lines.filter(x=>x.key!=="revenue" && x.key!=="equity");
+const partial=statementMix(sparse,0);
+assert.equal(find(partial).cells[1].reason,"Missing receipt");
+assert.equal(find(partial,"equity").cells[1].amount.value,null);
+assert.equal(find(partial).change,null);
+assert.equal(statementMixExport(partial,"0000789019","2026-08-02")[2][13],null);

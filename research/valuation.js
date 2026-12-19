@@ -1019,7 +1019,10 @@ function statementMix(years,index) {
   const series=periods[0].lines.map(({section,key})=>{
     const base=section==="Balance"?"assets":"revenue";
     const cells=periods.map(year=>{
-      const amount=year.lines.find(r=>r.key===key), divisor=year.lines.find(r=>r.key===base);
+      // Annual receipts already materialize missing lines. Keep sparse years
+      // safe for both the inspector and the CSV if a row is absent entirely.
+      const line=name=>year.lines.find(r=>r.key===name) ?? {key:name,value:null};
+      const amount=line(key), divisor=line(base);
       const inputs=[amount,divisor];
       let reason="";
       if(inputs.some(r=>!r?.url || !Number.isFinite(r.value))) reason="Missing receipt";
