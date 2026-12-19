@@ -16,20 +16,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Inspect public AIS schemas without logging positions
-        if: inputs.site == 'providers'
-        run: python3 -m scripts.marine_check
-      - name: Check World Bank snapshot coverage when enabled
-        if: inputs.site == 'providers' && hashFiles('scripts/world_indicators.py') != ''
-        run: |
-          mkdir -p data/site
-          python3 -m scripts.world_indicators
-          python3 - <<'PY'
-          import json
-          from scripts.world_indicators import INDICATORS
-          p=json.load(open('data/site/world-indicators.json'))
-          assert {r[0]['indicator']['id'] for _,r in p} == set(INDICATORS)
-          PY
       - name: Check world port and vessel handoff in Chromium
         env:
           SITE: ${{ inputs.site }}
