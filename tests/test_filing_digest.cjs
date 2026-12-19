@@ -53,3 +53,37 @@ assert.throws(()=>calc({},"2026-10-30"));
 assert.throws(()=>calc({},"2026-02-29"));
 assert.throws(()=>calc({},snapshot.as_of,0));
 console.log("Digest passed SEC receipts, cutoff, periods, tags, units, duplicates, thresholds, reversal and missing-data checks");
+
+const keys=["current_assets","current_liabilities","cash"];
+const tags=["AssetsCurrent","LiabilitiesCurrent","CashAndCashEquivalentsAtCarryingValue"];
+const paired={
+  metrics:{current_assets:100,current_liabilities:50,cash:20},
+  evidence:Object.fromEntries(keys.map((key,i)=>[key,{...a,tag:tags[i]}])),
+  ...quarter({},keys.map((key,i)=>({...f,key,tag:tags[i],value:[150,60,30][i]})))
+};
+const review=calc(paired).liquidity;
+assert.equal(review[0].annual.value,2);
+assert.equal(review[0].interim.value,2.5);
+assert.equal(review[0].delta,0.5);
+assert.equal(review[1].interim.value,0.5);
+assert.equal(review[2].delta,40);
+assert.equal(review[2].annual.numerator,100);
+assert.equal(review[2].annual.liabilities,50);
+assert.equal(review[2].interim.url,report.rows[0].interim.url);
+assert(calc(paired,q.filed).liquidity.every(item=>item.delta===null));
+assert(!JSON.stringify(calc(paired,q.filed)).includes(q.accession));
+const altered=patch=>calc({...paired,evidence:{...paired.evidence,current_assets:{
+  ...paired.evidence.current_assets,...patch}}}).liquidity;
+for(const patch of [{accession:"0001193125-26-323661"},{filed:"2026-07-28"},
+  {start:"2026-01-01"},{end:"2026-06-29"},{basis:"annual"},{unit:"shares"}]) {
+  assert.equal(altered(patch)[0].delta,null);
+  assert.equal(altered(patch)[1].interim.value,0.5);
+}
+const zero=calc({...paired,metrics:{...paired.metrics,current_liabilities:0}}).liquidity;
+assert.equal(zero[0].delta,null);
+assert.equal(zero[2].delta,-10);
+const reversed=calc({...paired,period_end:"2026-10-01",
+  evidence:Object.fromEntries(keys.map((key,i)=>[key,{...a,filed:"2026-10-27",tag:tags[i]}])),
+  ...quarter({filed:"2026-10-15"},paired.quarterly_filing.facts.map(x=>({...x,filed:"2026-10-15"})))}).liquidity;
+assert.equal(reversed[0].delta,-0.5);
+console.log("SEC liquidity measures passed filing identity, cutoff, period and zero denominator checks.");
