@@ -553,6 +553,7 @@ function componentWacc({ equity, debt, riskFree, premium, beta, borrowing, tax }
 function renderDealModels(host, row) {
   const box = valElement("details");
   box.id = "deal-models";
+  host.append(dealDirectoryPanel());
   host.append(box);
   const selector = valElement("select"), body = valElement("div");
   selector.setAttribute("aria-label", "Deal analysis");
@@ -666,4 +667,168 @@ function renderDealModels(host, row) {
   }
   selector.onchange = render;
   render();
+}
+
+// Market-wide, normalized transactions. No issuer selection or inferred participant.
+function dealDirectory(records,cutoff,kind,query="") {
+  const text=x=>typeof x==="string" && x.trim()===x && x.length>0 && x.length<=180;
+  const day=x=>text(x) && /^\d{4}-\d\d-\d\d$/.test(x) && Number.isFinite(Date.parse(x)) &&
+    new Date(x).toISOString().slice(0,10)===x;
+  const value=x=>x===null || Number.isFinite(x) && x>=0 && x<=1e15;
+  const types=["Acquisition","IPO","Secondary","Buyback"];
+  function check(v,msg) {if(!v) throw Error(msg);}
+  check(day(cutoff) && types.includes(kind) && Array.isArray(records) && records.length>0 && records.length<=2000,
+    "Supply a date, transaction type and 1–2,000 records.");
+  const groups=new Map(), names=new Map();
+  for(const r of records) {
+    check(day(r?.known),"Supply a valid knowledge date.");
+    if(r.known>cutoff) continue;
+    check([r.id,r.version,r.issuer,r.name,r.source,r.currency].every(text) && types.includes(r.type) &&
+      ["Announced","Authorized","Priced","Completed","Withdrawn"].includes(r.status) &&
+      day(r.event) && day(r.filed) && r.event<=r.filed && r.filed<=r.known &&
+      /^[A-Z]{3}$/.test(r.currency),"Check issuer, event, filing, currency, status and source.");
+    if(!groups.has(r.id)) groups.set(r.id,[]);
+    groups.get(r.id).push(r);
+  }
+  const list=[], league=new Map(), multiples=[];
+  for(const versions of groups.values()) {
+    versions.sort((a,b)=>a.known.localeCompare(b.known));
+    const seen=new Set();
+    let previous;
+    for(const r of versions) {
+      check(!seen.has(r.version) && (previous?r.known>previous.known && r.filed>=previous.filed &&
+        r.replaces===previous.version && r.type===previous.type && r.issuer===previous.issuer &&
+        r.currency===previous.currency:r.replaces===null),"Resolve a duplicate or broken transaction history.");
+      previous=r;seen.add(r.version);
+    }
+    const r=previous;
+    if(r.type!==kind) continue;
+    check(Array.isArray(r.parties) && r.parties.length<=30,"Supply up to 30 participants per transaction.");
+    const roles=new Map();
+    for(const p of r.parties) {
+      check(text(p?.id) && text(p.name) && text(p.role) && text(p.source) &&
+        (!names.has(p.id) || names.get(p.id)===p.name),"Resolve participant identity and citation.");
+      names.set(p.id,p.name);
+      if(!roles.has(p.role)) roles.set(p.role,new Set());
+      check(!roles.get(p.role).has(p.id),"Duplicate participant role.");
+      roles.get(p.role).add(p.id);
+    }
+    const q=query.trim().toLowerCase();
+    if(![r.id,r.issuer,r.name,r.status,...r.parties.flatMap(p=>[p.name,p.id,p.role])].some(s=>s.toLowerCase().includes(q))) continue;
+    let values, amount;
+    if(kind==="Acquisition") {
+      check(text(r.target) && value(r.ev) && (r.ebitda===null || (Number.isFinite(r.ebitda) && Math.abs(r.ebitda)<=1e15)) &&
+        text(r.basis) && day(r.financialDate) && r.financialDate<=r.event,"Verify target, financial period, EV and EBITDA.");
+      const mult=r.ev!==null && r.ebitda>0?r.ev/r.ebitda:null;
+      if(mult!==null && r.status==="Completed") multiples.push({value:mult,basis:r.basis,currency:r.currency});
+      amount=r.ev;values=[r.target,r.financialDate,r.basis,r.ev,r.ebitda,mult];
+    } else if(kind==="Buyback") {
+      check(value(r.authorized) && value(r.spent) && (r.shares===null || Number.isSafeInteger(r.shares) && r.shares>=0),
+        "Check authorization, reported spend and repurchased shares.");
+      amount=r.spent;
+      values=[r.authorized,r.spent,r.shares,r.spent!==null && r.shares>0?r.spent/r.shares:null];
+    } else {
+      check([r.primary,r.selling].every(v=>v===null || Number.isSafeInteger(v) && v>=0) && value(r.price),
+        "Check issuer shares, selling-holder shares and offer price.");
+      const proceeds=n=>n!==null && r.price!==null?n*r.price:null;
+      amount=r.primary!==null && r.selling!==null?proceeds(r.primary+r.selling):null;
+      values=[r.price,r.primary,r.selling,proceeds(r.primary),proceeds(r.selling)];
+    }
+    check([...values,amount].every(v=>typeof v!=="number" || Number.isFinite(v)),"Calculation out of range.");
+    list.push({r,values,versions});
+    if(r.status!=="Completed") continue;
+    for(const p of r.parties) {
+      const key=JSON.stringify([p.role,r.currency,p.id]);
+      if(!league.has(key)) league.set(key,{role:p.role,currency:r.currency,id:p.id,name:p.name,count:0,value:0,missing:0});
+      const g=league.get(key);
+      g.count++;
+      if(amount===null) g.missing++;
+      else g.value+=amount/roles.get(p.role).size;
+    }
+  }
+  list.sort((a,b)=>b.r.event.localeCompare(a.r.event) || a.r.id.localeCompare(b.r.id));
+  const scores=[...league.values()];
+  for(const g of scores) if(g.missing) g.value=null;
+  scores.sort((a,b)=>a.role.localeCompare(b.role) || a.currency.localeCompare(b.currency) ||
+    (b.value??-1)-(a.value??-1) || a.id.localeCompare(b.id));
+  let previous,position=0;
+  for(const g of scores) {
+    if(!previous || g.role!==previous.role || g.currency!==previous.currency) position=0;
+    position++;
+    g.rank=g.value===null?null:position>1 && g.value===previous.value?previous.rank:position;
+    previous=g;
+  }
+  let median=null;
+  if(multiples.length && new Set(multiples.map(m=>JSON.stringify([m.currency,m.basis]))).size===1) {
+    const x=multiples.map(m=>m.value).sort((a,b)=>a-b);
+    median=(x[Math.floor((x.length-1)/2)]+x[Math.floor(x.length/2)])/2;
+  }
+  return {list,scores,median};
+}
+
+function dealDirectoryPanel() {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="deal-directory";
+  Object.assign(controls.style,{display:"flex",flexWrap:"wrap",alignItems:"center",gap:"6px"});
+  const file=tn("input"), through=tn("input"), type=tn("select"), query=tn("input"), output=tn("div"), status=tn("p","","val-note");
+  file.type="file";file.accept=".json";through.type="date";through.value=through.max=report.as_of;query.type="search";
+  status.setAttribute("role","status");
+  for(const name of ["Acquisition","IPO","Secondary","Buyback"]) type.add(new Option(name));
+  for(const [name,el] of [["Transaction JSON",file],["Known through",through],["Transaction type",type],["Issuer or party",query]]) {
+    const label=tn("label",name+" ");
+    el.setAttribute("aria-label",name);label.append(el);controls.append(label);
+  }
+  let token=0, records=null;
+  function draw() {
+    status.textContent="";output.replaceChildren();
+    if(!records) return;
+    try {
+      if(!through.validity.valid) throw Error("Choose a date through "+report.as_of+".");
+      const {list,scores,median}=dealDirectory(records,through.value,type.value,query.value);
+      const fmt=n=>typeof n==="number"?n.toLocaleString("en-US",{maximumFractionDigits:5}):n;
+      status.textContent=list.length+" matching deals through "+through.value+
+        (type.value==="Acquisition"?" · completed EV / EBITDA median "+(median===null?"unavailable":fmt(median)+"×"):"");
+      function table(title,cols,rows) {
+        if(!rows.length) return;
+        const box=tn("div");
+        function page(i) {
+          box.replaceChildren(tn("h4",title+" · "+rows.length),terminalTable(cols,rows.slice(i,i+12).map(r=>r.map(fmt))));
+          if(i) box.append(tb("Previous",()=>page(i-12)));
+          if(i+12<rows.length) box.append(tb("Next",()=>page(i+12)));
+        }
+        page(0);output.append(box);
+      }
+      const fields=type.value==="Acquisition"?["Target","Financials","Basis","EV","EBITDA","Multiple"]:
+        type.value==="Buyback"?["Authorized","Spent","Shares","Average"]:["Price","New shares","Resold","Issuer gross","Seller gross"];
+      table("Latest terms",["Deal","Issuer","Event","Status","Currency",...fields,"Filed","Known"],
+        list.map(({r,values})=>[r.id,r.name+" · "+r.issuer,r.event,r.status,r.currency,...values,r.filed,r.known]));
+      table("Participants",["Deal","Role","Party ID","Name","Source"],list.flatMap(({r})=>r.parties.map(p=>[r.id,p.role,p.id,p.name,p.source])));
+      table("Completed sample · equal credit within role and currency",["Role","Currency","Rank","Party ID","Name","Deals","Missing","Credit"],
+        scores.map(s=>[s.role,s.currency,s.rank,s.id,s.name,s.count,s.missing,s.value]));
+      table("Version history and sources",["Deal","Version","Replaces","Status","Event","Filed","Known","Source"],
+        list.flatMap(d=>d.versions.map(r=>[r.id,r.version,r.replaces,r.status,r.event,r.filed,r.known,r.source])));
+    } catch(e) {output.replaceChildren();status.textContent=e.message;}
+  }
+  function clear(){token++;records=null;file.value=query.value="";draw();}
+  file.onchange=async()=>{
+    const item=file.files[0]; clear();const id=token;
+    if(!item) return;
+    try {
+      if(item.size>5000000) throw Error();
+      const data=JSON.parse(await item.text());
+      if(id!==token) return;
+      if(!Array.isArray(data)) throw Error();
+      records=data;draw();
+    } catch {if(id===token) status.textContent="Use a transaction array up to 5 MB.";}
+  };
+  query.oninput=through.oninput=type.onchange=draw;
+  controls.append(tb("Clear transactions",clear));
+  const help=tn("details");
+  help.append(tn("summary","Transaction fields"),
+    tn("p","One array of full versions. Include id, version, replaces, type, issuer, name, source, currency, status, event, filed, known and parties with id, name, role and source. Dates YYYY-MM-DD.","val-note"),
+    tn("p","Acquisition needs target, financialDate, basis, ev and ebitda. IPO and Secondary need primary, selling and price. Buyback needs authorized, spent and shares. Missing amounts use null.","val-note"));
+  panel.append(tn("summary","Transactions · precedents, offerings, buybacks and participants"),
+    tn("p","Local market sample independent of the model issuer. Search changes the credit universe. Use comparable terms and unscaled currency amounts. No industry league coverage implied.","val-note"),
+    controls,help,status,output);
+  return panel;
 }
