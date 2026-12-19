@@ -1,5 +1,6 @@
 """Isolated review UI handoff regression; full dashboard suite remains separate."""
 import json
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ class HandoffBrowserTests(unittest.TestCase):
             self.skipTest("Playwright optional outside interface CI")
         js=Path(__file__).resolve().parents[1]/"research"/"relationship_review.js"
         with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
-            browser=p.chromium.launch()
+            browser=p.chromium.launch(executable_path=shutil.which("chromium"))
             page=browser.new_page(accept_downloads=True)
             path=Path(tmp)/"test.html"
             path.write_text("""<select id="exposure-focal"></select><select id="exposure-candidate"></select>
@@ -25,7 +26,9 @@ class HandoffBrowserTests(unittest.TestCase):
             <button id="exposure-revoke">revoke</button><button id="exposure-export">legacy</button>
             <button id="exposure-handoff">handoff</button><button id="exposure-clear">clear</button>
             <div id="exposure-status"></div>""",encoding="utf-8")
-            page.goto(path.as_uri())
+            url = "https://review.invalid/test.html"
+            page.route(url, lambda route: route.fulfill(path=path, content_type="text/html"))
+            page.goto(url)
             page.add_script_tag(path=str(js))
             row=dict(candidate_id="c",source=dict(kind="issuer",cik="0000000001",name="Synthetic A"),
                      target=dict(kind="issuer",cik="0000000002",name="Synthetic B"),kind="supplies",
