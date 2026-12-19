@@ -350,6 +350,10 @@ function initTraffic() {
       if (task!==controller || controller.signal.aborted) return;
       if (result.kind!==selected) throw Error();
       if(selected==="vessels") {
+        // Reject future signals at receipt, before indexing the trail. They
+        // must not appear later just because the wall clock caught up.
+        const received=Date.now();
+        result.rows=result.rows.filter(r=>Number.isFinite(r.time) && r.time<=received+5000 && received-r.time<300000);
         const live=new Set(result.rows.map(r=>r.id));
         for(const key of trails.keys()) if(!live.has(key)) trails.delete(key);
         for(const row of result.rows) {
