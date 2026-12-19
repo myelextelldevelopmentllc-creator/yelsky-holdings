@@ -1,9 +1,9 @@
 # YEL-ATLAS-058 · Satellite mission notices
 
-In MACRO · Economy, expand Satellite mission notices. The cutoff includes the full UTC day and cannot exceed the report date. This manual review view requires no local extract.
+Open Macro → Economy → Satellite mission notices. Dates include the full UTC day through the report date. The panel requires no local extract or provider request.
 
-- [NASA announcement](https://science.nasa.gov/blogs/science-news/2026/11/17/nasas-terra-mission-to-end/) dated November 17, 2026. The [first repository record](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/blob/b345b2b86e7cf6c024061ae82d3d74e4f5bd5fed/docs/blueprint/NASA_CREDENTIAL_CHECK.md) dates to November 27 UTC. An earlier cutoff hides the entire record and its links.
-- December 1 comes from an owner-supplied FIRMS notice and requires independent confirmation. An elapsed date leaves the observed end unknown. Candidate platforms remain unverified. Do not splice sensor histories.
-- Open work includes official product IDs and versions, availability, archive coverage, last observations, dated corrections and calibration. The panel performs no provider requests. Atlas runtime and source review remain gated.
+The [NASA mission announcement](https://science.nasa.gov/blogs/science-news/2026/11/17/nasas-terra-mission-to-end/) was published November 17, 2026 and recorded here November 27. The latter date is the first eligible date. December 1 was the planned cutoff. The [NASA MODIS Characterization Support Team](https://mcst.gsfc.nasa.gov/news/terra-modis-end-science) reported on December 8 that Terra MODIS science collection ended December 1. The confirmation and its source link appear only from December 8. Safe mode was commanded around 15:50 UTC. The last product timestamp remains unknown.
 
-Run node tests/test_sensor_notice.cjs and python3 tests/browser_sensor_notice.py against a loopback report URL. Add --archive for the saved December 19 site.
+Historical Terra observations remain separate. NOAA-20 and NOAA-21 VIIRS are candidates pending availability and cross-sensor calibration checks. There is no automatic substitution.
+
+Run `node tests/test_sensor_notice.cjs`. The dashboard suite exercises five desktop widths on a dated loopback fixture. For a local copy of the December 19 archive use `python3 tests/browser_sensor_notice.py http://127.0.0.1:PORT/ --archive`.
