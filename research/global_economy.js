@@ -1023,14 +1023,53 @@ function globalRelease(packet,through,countries) {
       }),[packet.kind,packet.location,packet.variable,packet.level,packet.history,"Normal "+packet.reference,
         good.length+"/"+days+" accepted days","Provided historical sample only"].join(" · "));
   }
-  check(mode==="Electricity","Choose a supported release mode.");
+  check(["Electricity","Storage","Exchange","Reserves"].includes(mode),"Choose a supported release mode.");
   const {market,location,minutes,start,end}=packet;
-  check(text(market) && text(location) && /^[A-Z]{3}\/MWh$/.test(unit) &&
-    [5,10,15,30,60].includes(minutes) && utc(start) && utc(end) && end>start,"Check market, zone, currency/MWh, UTC bounds and resolution.");
+  const units=mode==="Reserves"?/^[A-Z]{3}\/MW-h$/.test(unit):
+    mode==="Electricity"?/^[A-Z]{3}\/MWh$/.test(unit):unit==="MW";
+  check(text(market) && text(location) && units &&
+    [5,10,15,30,60].includes(minutes) && utc(start) && utc(end) && end>start,"Check market, zone, product units, UTC bounds and resolution.");
   const step=minutes*60000, expected=(Date.parse(end)-Date.parse(start))/step;
   check(Number.isInteger(expected) && expected<=10000 && Date.parse(start)%step===0 &&
     Date.parse(end)<=Date.parse(through)+86400000,
     "Use up to 10,000 completed UTC intervals through the cutoff.");
+  if(mode!=="Electricity") {
+    const nonnegative=x=>x===null || numeric(x) && x>=0;
+    if(mode==="Exchange") check(text(packet.to) && location!==packet.to,"Use distinct origin and destination zones.");
+    if(mode==="Reserves") check(text(packet.product),"Supply one named reserve product.");
+    const data=latest(r=>{
+      check(utc(r.at) && r.at>=start && r.at<end && (Date.parse(r.at)-Date.parse(start))%step===0 &&
+        text(r.version) && Date.parse(r.at)+step<=Date.parse(r.published)+86400000,
+        "Check completed UTC interval, publication and version.");
+      if(mode==="Storage") check([r.chargeMW,r.dischargeMW,r.availableMW,r.energyMWh].every(nonnegative),
+        "Supply nonnegative charging, discharging, available power and stored energy or null.");
+      if(mode==="Exchange") check(r.from===location && r.to===packet.to && cell(r.scheduledMW) && cell(r.physicalMW),
+        "Use one directed pair and signed scheduled and physical MW.");
+      if(mode==="Reserves") check(r.product===packet.product && cell(r.price) && nonnegative(r.awardedMW) &&
+        nonnegative(r.requiredMW),"Check reserve product, hourly capacity price, award and requirement.");
+      return [r.at];
+    }).sort((a,b)=>a.at.localeCompare(b.at));
+    const headers=["Start UTC","Version"],coverage=market+" · "+location+" · "+minutes+" min · "+data.length+"/"+expected+" intervals";
+    const complete=fields=>data.length===expected && data.every(r=>fields.every(f=>numeric(r[f])));
+    const diff=(a,b)=>numeric(a) && numeric(b)?a-b:null;
+    const total=fn=>data.reduce((acc,r)=>acc+fn(r)*minutes/60,0).toLocaleString("en-US",{maximumFractionDigits:6});
+    if(mode==="Storage") {
+      const net=r=>diff(r.dischargeMW,r.chargeMW);
+      return table([...headers,"Charge MW","Discharge MW","Net MW","Net MWh","Available MW","Stored MWh","Published / known / source"],
+        data.map(r=>[r.at,r.version,r.chargeMW,r.dischargeMW,net(r),net(r)===null?null:net(r)*minutes/60,r.availableMW,r.energyMWh,cite(r)]),
+        coverage+" · Net export MWh "+(complete(["dischargeMW","chargeMW"])?total(net):"withheld")+" · Stored energy is a snapshot");
+    }
+    if(mode==="Exchange") {
+      const deviation=r=>diff(r.physicalMW,r.scheduledMW);
+      return table([...headers,"Schedule MW","Physical MW","Deviation MW","Physical MWh","Published / known / source"],
+        data.map(r=>[r.at,r.version,r.scheduledMW,r.physicalMW,deviation(r),r.physicalMW===null?null:r.physicalMW*minutes/60,cite(r)]),
+        coverage+" · Positive "+location+" → "+packet.to+" · Physical less scheduled MWh "+
+        (complete(["physicalMW","scheduledMW"])?total(deviation):"withheld"));
+    }
+    return table([...headers,"Required MW","Awarded MW","Award − need MW","Capacity price","Published / known / source"],
+      data.map(r=>[r.at,r.version,r.requiredMW,r.awardedMW,diff(r.awardedMW,r.requiredMW),r.price,cite(r)]),
+      coverage+" · "+packet.product+" · "+data.filter(r=>numeric(r.price)).length+" priced · Capacity per MW per hour");
+  }
   const data=latest(r=>{
     check(utc(r.at) && r.at>=start && r.at<end && (Date.parse(r.at)-Date.parse(start))%step===0 &&
       ["Day ahead","Real time","Intraday"].includes(r.product) && text(r.version) &&
@@ -1109,6 +1148,7 @@ function initGlobalReleases(countries) {
     "Services · edition, classes. Annual reporter, partner, year, code, flow (Imports or Exports) and value. Facilitation · reporter, article, measure, updated, implementation, singleWindow and enquiry.",
     "Export complexity · period (year), edition, reporters, products. Rows need year, edition, reporter, product and exports. Diversity counts products with revealed comparative advantage ≥ 1. Ubiquity counts qualifying reporters. Mean ubiquity averages those product counts within each reporter.",
     "Climate · daily start and end, kind (Station or Grid), location, variable, level, history and reference. Supply date, value, normal, quality (Accepted, Flagged or Missing) and revision.",
+    "Storage, Exchange and Reserves · market, location, minutes, start and exclusive end in UTC. Each row needs at (YYYY-MM-DDTHH:mmZ) and version. Storage (MW) · chargeMW, dischargeMW, availableMW and energyMWh. Exchange (MW) · add to in header, from (location), to, scheduledMW and physicalMW per row. Reserves (e.g. USD/MW-h) · product in header and row, price, requiredMW and awardedMW.",
     "Electricity · one market, location, currency/MWh, resolution in minutes, start and exclusive end. Use YYYY-MM-DDTHH:mmZ. Supply at, product (Day ahead, Real time or Intraday), version, price, energy, congestion and loss. SD requires a complete window."
   ]) help.append(tn("p",line,"val-note"));
   panel.append(tn("summary","Regional releases · trade, climate and electricity"),
