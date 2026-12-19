@@ -259,6 +259,9 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.set_viewport_size({'width':1512,'height':1200})
  assert page.locator('#rows tr').count()==0
  assert '$501.23' in page.locator('#desk-benchmarks').inner_text()
+ assert page.locator('html').get_attribute('data-theme')=='dark'
+ assert page.locator('body').evaluate('el=>getComputedStyle(el).getPropertyValue("--bg").trim()')=='#080809'
+ page.locator('#theme-toggle').click();assert page.locator('html').get_attribute('data-theme')=='light'
  screenshot(page,'Dashboard-Desk-Overview.png')
  page.get_by_role('link',name='Scan builder',exact=False).first.click()
  assert page.locator('#scan-start').is_visible() and not page.locator('#scan-results').is_visible()

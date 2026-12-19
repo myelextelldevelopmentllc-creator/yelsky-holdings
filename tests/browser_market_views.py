@@ -69,6 +69,7 @@ with tempfile.TemporaryDirectory() as tmp:
    page.get_by_label('Macro indicator group',exact=True).select_option('all')
    def screenshot(name):
     if args.screenshots:page.evaluate('window.scrollTo(0,0)');page.screenshot(path=str(args.screenshots/name),full_page=True)
+   page.locator('#theme-toggle').click()
    screenshot('Macro-Charts-Desktop.png')
    page.locator('details.side-drawer:has(a[data-route=news]) > summary').click()
    page.get_by_role('link',name='News & events',exact=False).first.click();assert page.locator('.news-story').count()==9
