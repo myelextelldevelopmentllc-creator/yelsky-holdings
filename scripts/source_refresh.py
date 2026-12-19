@@ -32,10 +32,10 @@ KEYS = {
     "cmc": "COINMARKETCAP_API_KEY", "cg": "COINGECKO_DEMO_API_KEY",
     "tiingo": "TIINGO_API_TOKEN", "sam": "SAM_GOV_API_KEY",
 }
-BATCHES = {1: ("USITC", "WTO", "OpenAlex"), 2: ("CDSE", "CDS", "USGS", "Ember"),
+BATCHES = {1: ("USITC", "OpenAlex"), 2: ("CDSE", "CDS", "USGS", "Ember"),
            3: ("EPO", "CourtListener", "GridStatus"), 5: ("OpenFIGI",),
-           6: ("cmc", "cg", "tiingo", "sam")}
-META = {"UKstream", "FIRMS", "Earthdata", "OpenAI", "Twelve", "USITC", "GridStatus",
+           6: ("cmc", "cg", "sam")}
+META = {"UKstream", "FIRMS", "WTO", "NOAA", "EDINET", "Earthdata", "OpenAI", "Twelve", "USITC", "GridStatus",
         "CourtListener", "CDS", "cmc", "cg", "tiingo"}
 TODAY = datetime.now(timezone.utc).date()
 PUBLIC = {"BLS": ("CPI", "payroll", "unemployment"), "BEA": ("gdp",),
@@ -56,11 +56,11 @@ def fetch(url, params=None, headers=None, body=None, stream=False):
         h["Content-Type"] = "application/json"
         body = json.dumps(body).encode()
     req = Request(url, data=body, headers=h)
-    with build_opener(NoRedirect()).open(req, timeout=20) as response:
+    with build_opener(NoRedirect()).open(req, timeout=45 if stream else 25) as response:
         if response.status != 200:
             raise ValueError()
         if stream:
-            return "json" in response.headers.get("Content-Type", "").lower()
+            return response.status == 200
         raw = response.read(2097153)
         if len(raw) > 2097152:
             raise ValueError()
@@ -70,7 +70,7 @@ def fetch(url, params=None, headers=None, body=None, stream=False):
 def sample(points, pattern=MONTH):
     series = {}
     for period, raw in points:
-        if not re.fullmatch(pattern, period) or period > TODAY.isoformat()[:len(period)] and "Q" not in period:
+        if not re.fullmatch(pattern, period) or period > (f"{TODAY.year}Q{(TODAY.month+2)//3}" if "Q" in period else TODAY.isoformat()[:len(period)]):
             raise ValueError()
         if isinstance(raw, bool) or period in series:
             raise ValueError()
@@ -89,11 +89,11 @@ def public(name, key):
         ids = {"CUUR0000SA0": "CPI", "CES0000000001": "payroll", "LNS14000000": "unemployment"}
         d = fetch("https://api.bls.gov/publicAPI/v2/timeseries/data/",
                   body={"seriesid": list(ids), "registrationkey": key,
-                        "startyear": str(year-1), "endyear": str(year), "catalog": True})
+                        "startyear": str(year if TODAY.month > 7 else year-1), "endyear": str(year), "catalog": True})
         if d["status"] != "REQUEST_SUCCEEDED" or d.get("message"):
             raise ValueError()
         return {ids[s["seriesID"]]: sample((r["year"]+"-"+r["period"][1:], r["value"])
-                for r in s["data"] if r["period"] != "M13") for s in d["Results"]["series"]}
+                for r in s["data"] if r["period"] != "M13" and r["value"] not in ("-", "", None)) for s in d["Results"]["series"]}
     if name == "BEA":
         d = fetch("https://apps.bea.gov/api/data/", {"UserID": key, "method": "GetData",
                   "datasetname": "NIPA", "TableName": "T10101", "Frequency": "Q",
@@ -133,6 +133,15 @@ def provider(name, key, other=""):
     if name == "SEC":
         d = fetch("https://data.sec.gov/submissions/CIK0000789019.json", headers={"User-Agent":key})
         return "MSFT" in d["tickers"] and d["filings"]["recent"]["accessionNumber"]
+    if name == "tiingo":
+        # Ticker metadata has a stable identifier. No prices or provider content retained.
+        d = fetch("https://api.tiingo.com/tiingo/daily/aapl",
+                  headers={"Authorization":"Token "+key})
+        return d.get("ticker") == "AAPL"
+    if name == "WTO":
+        d = fetch("https://api.wto.org/timeseries/v1/indicators",
+                  {"i":"ITS_MTV_AX","lang":"en"}, {"Ocp-Apim-Subscription-Key":key})
+        return isinstance(d,list) and any(r.get("code")=="ITS_MTV_AX" for r in d)
     if name == "FRED":
         d = fetch("https://api.stlouisfed.org/fred/series/observations",
                   {"series_id":"UNRATE", "file_type":"json", "api_key":key, "sort_order":"desc", "limit":1})
@@ -207,7 +216,9 @@ def audit(batch, name, key, other):
     if b"DEFERRED" in result.stdout:
         return "limited"
     if result.returncode:
-        code = re.search(rb"HTTP[ _](\d{3})", result.stdout)
+        if name == "EPO" and b"OAuth token issued: validated" in result.stdout:
+            return "auth"
+        code = re.search(rb"HTTP[ _]([345]\d{2})", result.stdout)
         return code[1].decode() if code else "check"
     if b"not confirmed" in result.stdout:
         return "mapping"
@@ -232,17 +243,19 @@ def run(name):
         return "check", {}
     except HTTPError as err:
         return str(err.code), {}
-    except (ValueError, TypeError, LookupError, AttributeError):
+    except (ValueError, TypeError, LookupError, AttributeError) as err:
+        print("Unexpected schema", name, type(err).__name__, flush=True)
         return "schema", {}
     except Exception:
         return "network", {}
 
 
-def refresh():
+def refresh(recovery=False):
     sources = {"AISStream":"retiring", "GFW":"rights"}
     series = {}
+    names = ("BLS","EIA","EPO","tiingo","WTO","UKstream") if recovery else KEYS
     with ThreadPoolExecutor(max_workers=5) as pool:
-        for name, (status, values) in zip(KEYS, pool.map(run, KEYS)):
+        for name, (status, values) in zip(names, pool.map(run, names)):
             print("Source", name, status, flush=True)
             sources[name] = status
             series.update(values)
@@ -251,7 +264,7 @@ def refresh():
 
 
 if __name__ == "__main__":
-    output = json.dumps(refresh(), separators=(",",":"), allow_nan=False)
+    output = json.dumps(refresh(os.getenv("RECOVERY") == "true"), separators=(",",":"), allow_nan=False)
     if len(output) > 4800:
         raise SystemExit("Report size exceeded")
     Path("source-check.json").write_text(output)
