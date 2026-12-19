@@ -187,6 +187,7 @@ function dcfScenarioSet(
   });
 }
 function renderThreeStatement(host, row, onSections, draft = {}) {
+  if (row.category === "operating") renderDealModels(host, row);
   host.append(
     valElement("h3", "Linked three-statement forecast"),
     valElement(
@@ -453,4 +454,216 @@ function renderThreeStatement(host, row, onSections, draft = {}) {
   }
   if (draft.calculated) calculate();
   else onSections([]);
+}
+
+// Deal inputs use USD millions, decimal rates and year-end cash flows.
+function dealNumber(n, label, min = 0, max = 1e12) {
+  if (!Number.isFinite(n) || n < min || n > max)
+    throw Error("Check " + label + " (" + min + " to " + max + ").");
+  return n;
+}
+
+function sponsorReturns(invested, payouts) {
+  dealNumber(invested, "equity investment", 0.000001, 1e15);
+  if (!Array.isArray(payouts) || !payouts.length || payouts.length > 30)
+    throw Error("Enter 1 to 30 annual distributions, including exit proceeds.");
+  const total = payouts.reduce(
+    (sum, p) => sum + dealNumber(p, "distribution", 0, 1e15), 0,
+  );
+  const moic = total / invested;
+  // A total loss has no finite rate satisfying the NPV equation.
+  if (!total) return { moic, irr: null };
+  // One outflow followed by nonnegative inflows gives a unique IRR.
+  let lo = -1, hi = Math.max(1, moic);
+  for (let i = 0; i < 160; i++) {
+    const r = (lo + hi) / 2;
+    const pv = payouts.reduceRight((v, p) => (v + p) / (1 + r), 0);
+    if (pv > invested) lo = r;
+    else hi = r;
+  }
+  const irr = (lo + hi) / 2;
+  return { moic, irr: irr > -1 ? irr : null };
+}
+
+function buyoutCase({ entry, fees, senior, junior, seniorRate, juniorRate,
+                        cashFlows, exitEbitda, exitMultiple }) {
+  dealNumber(entry, "purchase EV", 0.000001);
+  dealNumber(fees, "fees");
+  dealNumber(senior, "senior debt");
+  dealNumber(junior, "junior debt");
+  dealNumber(seniorRate, "senior rate", 0, 1);
+  dealNumber(juniorRate, "junior rate", 0, 1);
+  dealNumber(exitEbitda, "exit EBITDA");
+  dealNumber(exitMultiple, "exit multiple", 0, 100);
+  if (!Array.isArray(cashFlows) || !cashFlows.length || cashFlows.length > 30)
+    throw Error("Supply 1 to 30 years of cash flows.");
+  const invested = entry + fees - senior - junior;
+  dealNumber(invested, "sponsor equity", 0.000001, 1e15);
+  const periods = cashFlows.map((cash, i) => {
+    dealNumber(cash, "year " + (i + 1) + " free cash flow");
+    const interest = senior * seniorRate + junior * juniorRate;
+    if (cash + 1e-10 < interest)
+      throw Error("Year " + (i + 1) + " cannot cover interest. Revise financing.");
+    const available = Math.max(0, cash - interest);
+    const first = Math.min(available, senior);
+    const second = Math.min(available - first, junior);
+    senior -= first;
+    junior -= second;
+    const distribution = available - first - second;
+    return { year: i + 1, cash, interest, first, second, senior, junior, distribution };
+  });
+  const scenarios = [0.9, 1, 1.1].map((factor) => {
+    const multiple = exitMultiple * factor;
+    const ev = exitEbitda * multiple;
+    const exit = Math.max(0, ev - senior - junior);
+    const payouts = periods.map((p) => p.distribution);
+    payouts[payouts.length - 1] += exit;
+    return { multiple, ev, exit, shortfall: Math.max(0, senior + junior - ev),
+             ...sponsorReturns(invested, payouts) };
+  });
+  return { invested, periods, scenarios };
+}
+
+function partsValuation(segments, cash, debt, overhead) {
+  if (!Array.isArray(segments) || segments.length < 2 || segments.length > 30)
+    throw Error("Enter 2 to 30 segments.");
+  const names = new Set();
+  const values = segments.map(({ name, ebitda, multiple, stake }) => {
+    if (typeof name !== "string" || !name.trim() || names.has(name.trim().toLowerCase()))
+      throw Error("Enter a distinct name for each segment.");
+    names.add(name.trim().toLowerCase());
+    return dealNumber(ebitda, "segment EBITDA") *
+      dealNumber(multiple, "segment multiple", 0, 100) *
+      dealNumber(stake, "ownership", 0, 1);
+  });
+  const enterprise = values.reduce((a, b) => a + b, 0) - dealNumber(overhead, "PV of overhead");
+  return { values, enterprise, equity: enterprise + dealNumber(cash, "cash") - dealNumber(debt, "debt") };
+}
+
+function componentWacc({ equity, debt, riskFree, premium, beta, borrowing, tax }) {
+  dealNumber(equity, "market equity", 0.000001);
+  dealNumber(debt, "market debt");
+  const equityRate = dealNumber(riskFree, "risk-free rate", -1, 1) +
+    dealNumber(beta, "levered beta", -10, 10) * dealNumber(premium, "market premium", 0, 1);
+  const debtRate = dealNumber(borrowing, "borrowing rate", 0, 1) * (1 - dealNumber(tax, "tax", 0, 1));
+  const equityWeight = equity / (equity + debt);
+  return { equityRate, debtRate, equityWeight, wacc: equityWeight * equityRate + (1 - equityWeight) * debtRate };
+}
+
+function renderDealModels(host, row) {
+  const box = valElement("details");
+  box.id = "deal-models";
+  host.append(box);
+  const selector = valElement("select"), body = valElement("div");
+  selector.setAttribute("aria-label", "Deal analysis");
+  const options = ["Leveraged buyout", "Sum of parts", "Cost of capital", "IRR and MOIC"];
+  for (const name of options) selector.append(valElement("option", name));
+  box.append(valElement("summary", "Deal models · LBO / sum of parts / WACC / IRR / MOIC"),
+    selector, valElement("p", row.ticker + " · " + report.as_of +
+    " · Analyst scenario only · USD millions · Local to this view, excluded from linked exports.", "val-note"), body);
+  const money = (n) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  const pct = (n) => n === null ? "No finite IRR" : (100 * n).toFixed(3) + "%";
+  const mult = (n) => n.toFixed(4) + "×";
+  const table = (title, headers, rows) => renderFinancialTable({ title, headers, rows });
+  function render() {
+    const grid = valElement("div", undefined, "scan-grid"), output = valElement("div");
+    output.setAttribute("aria-live", "polite");
+    const field = (title, text = false) => {
+      const label = valElement("label", title), input = valElement("input");
+      input.type = text ? "text" : "number";
+      if (!text) input.step = "any";
+      input.setAttribute("aria-label", title);
+      label.append(input);
+      grid.append(label);
+      return () => {
+        if (!input.value.trim()) throw Error("Complete " + title + ".");
+        return text ? input.value.trim() : Number(input.value);
+      };
+    };
+    const series = (name) => {
+      const read = field(name, true);
+      return () => read().split(",").map((s) => {
+        if (!/^\d+(\.\d+)?$/.test(s.trim())) throw Error("Use comma-separated amounts with no grouping marks.");
+        return Number(s);
+      });
+    };
+    const basis = field("Source and date or scenario label", true);
+    let calculate, note;
+    if (selector.selectedIndex === 0) {
+      note = "Debt-free, cash-free acquisition. Cash flow after taxes before debt service. Pay opening interest, sweep senior then junior principal and distribute surplus. Exit after final sweep.";
+      const entry = field("Purchase EV"), fees = field("Fees"),
+        senior = field("Senior debt"), seniorRate = field("Senior rate (%)"),
+        junior = field("Junior debt"), juniorRate = field("Junior rate (%)"),
+        cashFlows = series("Annual cash flows, comma separated"),
+        exitEbitda = field("Exit EBITDA"), exitMultiple = field("Exit EV / EBITDA (×)");
+      calculate = () => {
+        const r = buyoutCase({ entry: entry(), fees: fees(), senior: senior(), seniorRate: seniorRate()/100,
+          junior: junior(), juniorRate: juniorRate()/100, cashFlows: cashFlows(),
+          exitEbitda: exitEbitda(), exitMultiple: exitMultiple() });
+        return [table("Sponsor equity " + money(r.invested) + " · exit multiple ±10%",
+          ["Case", "Multiple", "Exit EV", "Equity proceeds", "Unpaid debt", "MOIC", "Annual IRR"],
+          r.scenarios.map((s,i) => [["Low","Base","High"][i], mult(s.multiple), money(s.ev),
+            money(s.exit), money(s.shortfall), mult(s.moic), pct(s.irr)])),
+          table("Annual waterfall · USD millions",
+          ["Year", "Cash flow", "Interest", "Senior paid", "Junior paid", "Senior left", "Junior left", "Distribution"],
+          r.periods.map(p => [String(p.year), ...[p.cash,p.interest,p.first,p.second,p.senior,p.junior,p.distribution].map(money)]))];
+      };
+    } else if (selector.selectedIndex === 1) {
+      note = "Use full segment EBITDA, positive multiples and attributable ownership. Enter cash and debt on the same ownership basis. Deduct shared costs once.";
+      const cash = field("Attributable cash"), debt = field("Attributable debt"), overhead = field("PV of shared costs");
+      const segments = [];
+      function add() {
+        const id = "Segment " + (segments.length + 1) + " ";
+        const name = field(id + "name", true), ebitda = field(id + "EBITDA"),
+          multiple = field(id + "EV / EBITDA (×)"), stake = field(id + "owned (%)");
+        segments.push(() => ({ name: name(), ebitda: ebitda(), multiple: multiple(), stake: stake()/100 }));
+      }
+      add(); add();
+      const more = action("Add segment", () => {
+        output.replaceChildren();
+        add();
+        more.disabled = segments.length >= 30;
+      });
+      calculate = () => {
+        const parts = segments.map(read => read());
+        const r = partsValuation(parts, cash(), debt(), overhead());
+        return [table("Sum of parts", ["Segment / bridge", "USD millions"],
+          [...parts.map((s,i) => ["Segment · " + s.name, money(r.values[i])]),
+           ["Less shared costs", money(-overhead())], ["Enterprise value", money(r.enterprise)],
+           ["Net cash", money(cash()-debt())], ["Equity bridge", money(r.equity)]])];
+      };
+      grid.append(more);
+    } else if (selector.selectedIndex === 2) {
+      note = "CAPM with market-value weights and tax-adjusted debt. Match dates, currency and horizon. Transfer to the DCF only after review.";
+      const equity = field("Market equity"), debt = field("Market debt"), riskFree = field("Risk-free rate (%)"),
+        premium = field("Equity risk premium (%)"), beta = field("Levered beta"),
+        borrowing = field("Borrowing rate (%)"), tax = field("Marginal tax (%)");
+      calculate = () => {
+        const r = componentWacc({ equity: equity(), debt: debt(), riskFree: riskFree()/100,
+          premium: premium()/100, beta: beta(), borrowing: borrowing()/100, tax: tax()/100 });
+        return [table("Weighted average cost of capital", ["Component", "Rate / weight"],
+          [["Equity weight", pct(r.equityWeight)], ["Debt weight", pct(1-r.equityWeight)],
+           ["Cost of equity", pct(r.equityRate)], ["After-tax cost of debt", pct(r.debtRate)], ["WACC", pct(r.wacc)]])];
+      };
+    } else {
+      note = "One initial investment and 1–30 nonnegative year-end distributions. Include zeros and final proceeds. All amounts in USD millions.";
+      const invested = field("Initial equity"), payouts = series("Annual distributions, comma separated");
+      calculate = () => {
+        const r = sponsorReturns(invested(), payouts());
+        return [table("Sponsor returns", ["MOIC", "Annual IRR"], [[mult(r.moic), pct(r.irr)]])];
+      };
+    }
+    grid.oninput = () => output.replaceChildren();
+    body.replaceChildren(valElement("p", note, "val-note"), grid, action("Run deal analysis", () => {
+      output.replaceChildren();
+      try {
+        const label = basis();
+        output.append(valElement("p", "Analyst inputs · " + label, "val-note"), ...calculate());
+      } catch (e) {
+        output.replaceChildren(valElement("p", e.message, "val-alert"));
+      }
+    }), output);
+  }
+  selector.onchange = render;
+  render();
 }
