@@ -244,7 +244,9 @@ def check_brief_charts(browser, url):
         expect(page.locator("#monitor-body button").first).to_be_visible()
         drawer = page.locator("#drawer-content")
         frame = page.locator("#market-board iframe")
-        for index, ticker in enumerate(("AAPL","MSFT")):
+        # The synthetic listing in test_research gives MSFT exchange code N.
+        listings = (("NASDAQ","AAPL"),("NYSE","MSFT"))
+        for index, (venue,ticker) in enumerate(listings):
             # Trigger the same company brief as the search suggestion, even
             # where the Graphite command bar replaces the legacy search input.
             page.locator("#global-search").evaluate("""(input,ticker)=>{
@@ -254,7 +256,7 @@ def check_brief_charts(browser, url):
             }""", ticker)
             chart = drawer.locator("#brief-market-chart")
             expect(chart).to_be_visible()
-            expect(chart).to_contain_text("NASDAQ:"+ticker)
+            expect(chart).to_contain_text(venue+":"+ticker)
             expect(drawer).to_contain_text("TradingView · delayed")
             expect(drawer.locator(".company-price-history input[type=file]")).to_have_count(1)
             assert len(requests) == index, requests
@@ -262,7 +264,7 @@ def check_brief_charts(browser, url):
             chart.click()
             expect(page.locator("#overlay")).to_have_attribute("aria-hidden","true")
             expect(frame.content_frame.locator("p")).to_have_text("Fixture chart")
-            assert len(requests) == index+1 and requests[-1] == host+"view=chart&symbol=NASDAQ%3A"+ticker
+            assert len(requests) == index+1 and requests[-1] == host+"view=chart&symbol="+venue+"%3A"+ticker
             expect(page.locator("#terminal-selected")).to_contain_text(ticker)
             page.locator("#market-board > summary").click()
             expect(frame).to_have_count(0)
