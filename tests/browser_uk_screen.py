@@ -45,6 +45,7 @@ def check(browser,width):
     page.goto(url+"#identity")
     panel=page.locator("#uk-screen")
     expect(panel).to_be_visible()
+    panel.get_by_text("Optional UK extract").click()
     panel.get_by_label("Extract date").fill("2026-06-30")
     upload(panel,csv)
     expect(panel).to_contain_text("13 of 13 private companies")

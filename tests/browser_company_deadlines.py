@@ -56,6 +56,7 @@ with sync_playwright() as pw:
         expect(panel).not_to_contain_text("Due today")
         text=("CompanyNumber,CompanyName,CompanyCategory,CompanyStatus,Accounts.NextDueDate,ConfStmtNextDueDate\n"
               "SC000001,Synthetic,ltd,Active,30/06/2025,01/07/2025")
+        screen.get_by_text("Optional UK extract").click()
         screen.get_by_label("Extract date").fill("2025-07-01")
         screen.get_by_label("Company extract").set_input_files(
             dict(name="test.csv",mimeType="text/csv",buffer=text.encode()))

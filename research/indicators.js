@@ -486,6 +486,7 @@ function initUkRegister() {
           tn("p","Review exceptions, extensions and recent filings at Companies House. Dates alone do not establish noncompliance.","val-note"));
         if(c.dissolved) detail.append(row("Ceased",c.dissolved));
         detail.append(tb("Add to screener",()=>screener.add(c,data.checked))," · ",
+          tb("Add and view formations",()=>screener.add(c,data.checked,true))," · ",
           tb("Registered charges",()=>request("charges",c.id))," · ",
           connectedLink("Company record ↗",base+"company/"+c.id)," · ",
           connectedLink("Filing history ↗",base+"company/"+c.id+"/filing-history"));
@@ -505,7 +506,12 @@ function initUkRegister() {
   const direct=tb("Look up number",()=>{clear();request("profile",entry.value.trim().toUpperCase());});
   const reset=()=>{entry.value="";clear();};
   entry.oninput=()=>clear();
-  entry.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();search.click();}};
+  entry.onkeydown=e=>{
+    if(e.key!=="Enter" || e.isComposing || e.repeat) return;
+    e.preventDefault();
+    const number=/^(?:[0-9]{8}|[a-z]{2}[0-9]{6})$/i.test(entry.value.trim());
+    (number?direct:search).click();
+  };
   controls.append(entry,search,direct,tb("Clear search",reset));
   host.append(tn("div","UK / COMPANY REGISTRY","eyebrow"),tn("h2","Companies House"),
     tn("p","Open the official register, or use a connected private feed for results here. Verify the number and filings before linking an issuer.","val-note"),

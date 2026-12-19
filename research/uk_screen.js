@@ -259,6 +259,7 @@ function createUKScreen(base) {
     rows=[];
     excluded=0;
     stamp.value=file.value=note.textContent="";
+    optional.open=false;
     update();
   }
   async function load() {
@@ -278,7 +279,7 @@ function createUKScreen(base) {
       if (current===version) note.textContent="Import failed. "+e.message+" Existing selection unchanged.";
     }
   }
-  function add(profile, checked) {
+  function add(profile, checked, events=false) {
     try {
       const row=UKScreen.normalize(profile,UKScreen.registerDate(checked),"Companies House");
       if (!row) throw Error("Legal form is outside the supported private company set.");
@@ -288,17 +289,24 @@ function createUKScreen(base) {
       rows.push(row);
       note.textContent="Added "+row.name+" from Companies House.";
       update();
+      if(events) {view.value="events";draw();}
     } catch(e) { note.textContent=e.message; }
     panel.scrollIntoView({block:"nearest"});
   }
   file.onchange=stamp.oninput=()=>{version++; note.textContent="Load CSV replaces the current list.";};
   filters.oninput=search;
   filters.append(tb("Reset filters",resetFilters));
-  controls.append(tb("Load CSV",load),tb("CSV template",()=>terminalCSV([UKScreen.fields],"uk-company-template.csv")),
-    tb("Clear list",clear));
+  const optional=tn("details");
+  controls.append(tb("Load CSV",load),tb("CSV template",()=>terminalCSV([UKScreen.fields],"uk-company-template.csv")));
+  optional.append(tn("summary","Optional UK extract"),controls);
+  const find=tb("Find a register profile",()=>{
+    const input=$("uk-query");
+    input.focus();
+    input.scrollIntoView({block:"center"});
+  });
   panel.append(tn("h2","Private company screener"),
-    tn("p","Select register profiles or load a dated UK company extract using the template. Up to 5,000 rows. Kept in this view only. No addresses or personal data.","val-note"),
-    controls,note,filters,summary,context,results,pages,
+    tn("p","Use a connected Companies House profile to build a selection. The official register is available for direct review. Up to 5,000 companies in this view only.","val-note"),
+    find,tb("Clear list",clear),optional,note,filters,summary,context,results,pages,
     tn("p","Years are measured at each record’s snapshot date. A dash means unavailable or not applicable. Coverage is limited to the selected records.","val-note"));
   update();
   return {panel,add,clear};
