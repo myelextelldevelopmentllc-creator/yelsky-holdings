@@ -797,7 +797,8 @@ function activityRows(rows,cutoff) {
   const number=x=>Number.isFinite(x)?x.toLocaleString("en-US",{maximumFractionDigits:4}):"—";
   if(!day(cutoff) || !Array.isArray(rows) || !rows.length || rows.length>250)
     throw Error("Use a cutoff and 1–250 JSON records.");
-  const result={ats:[],otc:[],short:[],debt:[]}, seen=new Set();
+  const result={ats:[],otc:[],short:[],debt:[],block:[],registrations:[],structured:[]}, seen=new Set();
+  const published=new Map();
   for(const [i,r] of rows.entries()) {
     const check=ok=>{if (!ok) throw Error("Check dates, units, coverage or duplicates on row "+(i+1)+".");};
     check(r && day(r.end) && day(r.published) && day(r.known) && r.end<=r.published && r.published<=r.known);
@@ -807,7 +808,13 @@ function activityRows(rows,cutoff) {
     check(!seen.has(key));
     seen.add(key);
     const base=[r.id,r.universe,r.end,r.published,r.known,r.source];
-    if(r.kind==="ats") {
+    if (["block","registrations","structured"].includes(r.kind)) {
+      // id is a stable source cell, independent of release or errata labels.
+      check(day(r.start) && r.start<=r.end && text(r.definition) && text(r.version) && text(r.citation));
+      const cell=JSON.stringify([r.kind,r.source,r.id,r.universe,r.start,r.end]);
+      if(!published.has(cell)) published.set(cell,[]);
+      published.get(cell).push(r);
+    } else if(r.kind==="ats") {
       check(Array.isArray(r.facilities) && r.facilities.length && r.facilities.length<=100 &&
         typeof r.complete==="boolean");
       const ids=new Set();
@@ -853,6 +860,38 @@ function activityRows(rows,cutoff) {
       result.debt.push([...base,r.product,r.category,number(r.issues),number(r.volume),r.unit,r.sentiment??"Unreported"]);
     }
   }
+  for (const versions of published.values()) {
+    versions.sort((a,b)=>a.published.localeCompare(b.published) || a.known.localeCompare(b.known));
+    if (new Set(versions.map(r=>r.version)).size!==versions.length)
+      throw Error("Duplicate publisher version. Check original and corrected cells.");
+    for (const r of versions) {
+      const base=[r.id,r.universe,r.end,r.published,r.known,r.source,r.start,r.version,
+        r===versions.at(-1)?"Latest":"Earlier",r.citation];
+      const optional=v=>v===null || count(v);
+      if(r.kind==="block") {
+        if(![r.atsTrades,r.otherTrades,r.atsShares,r.otherShares].every(optional))
+          throw Error("Supply nonnegative ATS and non-ATS counts or null for suppressed cells.");
+        const pct=(a,b)=>a===null || b===null || !count(a+b) || a+b===0?null:100*a/(a+b);
+        result.block.push([...base,r.definition,number(r.atsTrades),number(r.otherTrades),number(pct(r.atsTrades,r.otherTrades)),
+          number(r.atsShares),number(r.otherShares),number(pct(r.atsShares,r.otherShares))]);
+      } else if(r.kind==="registrations") {
+        if(!text(r.registration) || !optional(r.firms) || !text(r.coverage))
+          throw Error("Supply an aggregate registration category, coverage and firm count or null.");
+        result.registrations.push([...base,r.registration,number(r.firms),r.coverage,r.definition]);
+      } else {
+        const products=["TBA","Specified pool","ARM","Hybrid ARM","CMO","CMBS","ABS","CBO","CDO","CLO"];
+        const label=v=>v===null || text(v);
+        const metric=v=>v===null || Number.isFinite(v) && v>=0 && v<=1e15;
+        if(!products.includes(r.product) || ![r.issuerClass,r.vintage,r.rating,r.term].every(label) ||
+           ![r.price,r.couponPct,r.volume].every(metric) || !text(r.volumeUnit) || !text(r.priceBasis) ||
+           !["Reported","Capped","Suppressed"].includes(r.volumeStatus) ||
+           (r.volumeStatus==="Suppressed")!==(r.volume===null) || !["Daily","Weekly","Monthly"].includes(r.frequency))
+          throw Error("Check structured category, characteristics, published units and volume suppression.");
+        result.structured.push([...base,r.product,r.issuerClass,r.vintage,r.rating,r.term,number(r.couponPct),
+          number(r.price),r.priceBasis,number(r.volume),r.volumeUnit,r.volumeStatus,r.frequency,r.definition]);
+      }
+    }
+  }
   return result;
 }
 
@@ -879,6 +918,22 @@ function initMarketActivity() {
       if (!day.value || !day.validity.valid) throw Error("Choose a day through "+report.as_of+".");
       const results=activityRows(data,day.value);
       status.textContent=Object.values(results).flat().length+" dated records · local input · completeness supplied by analyst.";
+      function stack(...lines) {
+        const cell=tn("div");
+        for(const value of lines) cell.append(tn("div",value??"—"));
+        return cell;
+      }
+      for(const [kind,title,labels,format] of [
+        ["block","Published block comparisons · supplied ATS and non-ATS totals",
+          ["Block definition","ATS trades","Non-ATS trades","ATS % trades","ATS shares","Non-ATS shares","ATS % shares"],r=>r.slice(10)],
+        ["registrations","Broker-dealer registration categories · counts may overlap",
+          ["Type","Firms","Coverage","Definition"],r=>r.slice(10)],
+        ["structured","Securitized products · reported aggregates only",
+          ["Product / class","Vintage / rating","Term / coupon %","Price / basis","Volume / unit / status","Frequency","Definition"],
+          r=>[stack(r[10],r[11]),stack(r[12],r[13]),stack(r[14],r[15]),stack(r[16],r[17]),stack(r[18],r[19],r[20]),r[21],r[22]]]
+      ]) if(results[kind].length) host.append(tn("h3",title),terminalTable(
+        ["ID / universe","Start / end","Published / known","Source / citation","Version",...labels],
+        results[kind].map(r=>[stack(r[0],r[1]),stack(r[6],r[2]),stack(r[3],r[4]),stack(r[5],r[9]),stack(r[7],r[8]),...format(r)])));
       for(const [kind,title,fields] of [
         ["ats","ATS activity · reported totals only",["Facilities","Shares","Trades","Volume HHI","Coverage"]],
         ["otc","OTC and listed activity",["Market","Venue","Shares","Reported event"]],
@@ -913,13 +968,17 @@ function initMarketActivity() {
   help.append(tn("summary","File fields and methodology"));
   for(const line of [
     "Use an array with kind, source, id, universe, end, published and known. Dates use YYYY-MM-DD. Keep revisions separate. Use null for suppressed counts.",
+    "For block, registrations and structured add start, version, definition and citation. Keep a stable id per source cell. Earlier revisions remain visible.",
+    "block · atsTrades, otherTrades, atsShares and otherShares. Use other for non-ATS only. Use one threshold and universe per row. No inferred trades.",
+    "registrations · registration, firms and coverage. Aggregate counts only. Overlapping registrations are never added.",
+    "structured · product, issuerClass, vintage, rating, term, couponPct, price, priceBasis, volume, volumeUnit, volumeStatus (Reported, Capped or Suppressed), frequency (Daily, Weekly or Monthly). Keep missing values null.",
     "ats · Supply complete (boolean) and facilities with name, shares and trades. Use comparable ATS only. HHI sums squared percentage volume shares across fully reported facilities. ATS designation alone does not identify dark pools.",
     "otc · Include market (OTC equity or Listed off-exchange), venue, shares and event (text or null).",
     "short · Include interest in shares, start, calendar, expected sessions (count), adjustment basis, comparable (boolean) and ordered volumes with date and shares. Use field names sessions and basis. Days to cover uses short interest divided by average daily volume. Verify sessions and splits. No borrow or squeeze forecast.",
     "debt · Supply product, category, issues, volume, unit and sentiment. Use provider labels and null for absent measures. Keep 144A separate. No quotes or trade-level access."
   ]) help.append(tn("p",line,"val-note"));
   controls.append(tb("Clear activity",clear));
-  panel.append(tn("summary","Delayed market activity · ATS, OTC, short interest and debt"),
+  panel.append(tn("summary","Delayed market activity · ATS, blocks, OTC, short interest, debt and registrations"),
     tn("p","Open authorized aggregate records for private review. Nothing is submitted, saved or matched to live prices.","val-note"),
     controls,help,status,host);
   $("market-board").after(panel);

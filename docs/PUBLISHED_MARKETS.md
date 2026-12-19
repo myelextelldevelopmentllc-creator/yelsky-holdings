@@ -1,0 +1,11 @@
+# Published market aggregates
+
+Open **Delayed market activity** in Monitor. Use a local JSON array of 1–250 permitted aggregate rows (1 MiB). These views add no FINRA requests, entitlement or license assumptions. Do not include individual trades, restricted firm records or personal details.
+
+For these three kinds, provide a stable id for each source cell, source, universe, period start and end, published, known, version, definition and citation. All dates use YYYY-MM-DD. Use the provider's threshold, unit and coverage definitions. Each eligible revision stays visible. Latest means newest publication and then newest known date for that source, cell, universe and period. Give changed observations distinct knowledge dates and version labels. Do not assign a new cell ID to a correction.
+
+* **block** · YEL-EQUITY-042. Supply atsTrades, otherTrades, atsShares and otherShares. Other must mean the matching non-ATS aggregate. For each measure the ATS share divides ATS by the sum of the two supplied counts. Missing or suppressed counts, unsafe sums and zero denominators leave the percentage blank. No attempt to identify counterparties or individual executions.
+* **registrations** · YEL-MACRO-062. Supply registration, firms and coverage. Registration categories may overlap and are never totaled. A null count is distinct from zero.
+* **structured** · YEL-DEALS-036. Supply product (TBA, Specified pool, ARM, Hybrid ARM, CMO, CMBS, ABS, CBO, CDO or CLO), issuerClass, vintage, rating, term, couponPct, price, priceBasis, volume, volumeUnit, volumeStatus and frequency (Daily, Weekly or Monthly). Use text for term, issuer class, rating and vintage. Give unknown characteristics, price and coupon a null value. Suppressed volume requires null. Reported and Capped require a published numeric value. Do not uncap, sum across conventions, extrapolate individual pools or infer executable quotes.
+
+[Desktop fixture](design/review/published-markets.png) · `node tests/test_published_markets.cjs` · `python3 tests/browser_published_markets.py http://127.0.0.1:8765/`. Remaining work includes actual source mappings, historical coverage, revision reconciliation with published data and independent QA.
