@@ -244,6 +244,22 @@ function wdiMembership(rows,filters) {
   return filters.every((f,i)=>f.dir==="min"?rows[i].value>=f.value:rows[i].value<=f.value)?"Match":"Outside";
 }
 
+// An annual no-change baseline on reported nominal merchandise totals.
+// Each origin uses only its immediately preceding calendar year.
+function tradeBaseline(index,code,year,through) {
+  const rows=[];
+  for(let y=Number(year);y>=Math.max(1901,Number(year)-8);y--){
+    const actual=merchandiseComparison(index,code,String(y),through);
+    const previous=merchandiseComparison(index,code,String(y-1),through);
+    const sum=r=>r.update && Number.isFinite(r.exports+r.imports)?r.exports+r.imports:null;
+    const total=sum(actual), baseline=sum(previous);
+    if(total===null || baseline===null || actual.update!==previous.update) continue;
+    rows.push({year:y,total,baseline,error:total-baseline,updated:actual.update});
+  }
+  const mean=fn=>rows.length?rows.reduce((t,r)=>t+fn(r)/rows.length,0):null;
+  return {rows,mae:mean(r=>Math.abs(r.error)),bias:mean(r=>r.error)};
+}
+
 ;(() => {
   "use strict";
   const byId = id => document.getElementById(id);
@@ -337,7 +353,8 @@ function wdiMembership(rows,filters) {
   trade.id="merchandise-balances";
   trade.setAttribute("aria-label","Published merchandise balances");
   trade.tabIndex=-1;
-  profile.append(profileSummary,trade,profileTable,trendHost);
+  const baseline=node("div");
+  profile.append(profileSummary,trade,baseline,profileTable,trendHost);
   results.after(profile);
   const cohort=node("section"), form=node("div"), date=node("input"), members=node("input"), ranking=node("div");
   cohort.id="country-fundamentals";
@@ -458,7 +475,7 @@ function wdiMembership(rows,filters) {
     return el;
   }
   function renderCountryProfile() {
-    profileTable.replaceChildren(); trendHost.replaceChildren(); trade.replaceChildren();
+    profileTable.replaceChildren(); trendHost.replaceChildren(); trade.replaceChildren(); baseline.replaceChildren();
     if (!records.length || !countryA.value) { profileSummary.textContent=guidance; return; }
     const codes=[countryA.value,...(countryB.value && countryB.value!==countryA.value?[countryB.value]:[])];
     const names=new Map(importedCountries().map(r=>[r.code,r.name]));
@@ -494,6 +511,23 @@ function wdiMembership(rows,filters) {
         note.append(" ",a);
       }
       trade.append(box,note);
+      const series=codes.map(code=>[code,tradeBaseline(index,code,end,report.as_of)]);
+      if(series.some(([,s])=>s.rows.length)) {
+        const review=node("details"), text=node("p","Annual merchandise exports + imports, current USD. Baseline = previous calendar year. Error = reported − baseline. Only adjacent years with the same WDI update qualify. Current revisions cannot establish historical forecasts, volumes or supply pressure.");
+        review.id="trade-baseline";
+        text.className="val-note";
+        review.append(node("summary","Annual trade baseline and errors"),text);
+        for(const [code,study] of series){
+          const area=node("div");
+          area.style.overflowX="auto";
+          area.append(node("p",code+" · "+study.rows.length+" paired years · mean absolute error "+number(study.mae)+" · mean signed error "+signed(study.bias)));
+          if(study.rows.length) appendTable(area,code+" annual trade baseline",
+            ["Year","Reported USD","Prior year baseline","Error USD","WDI update"],
+            study.rows.map(r=>[r.year,number(r.total),number(r.baseline),signed(r.error),r.updated]));
+          review.append(area);
+        }
+        baseline.append(review);
+      }
     }
     appendTable(profileTable,"Same-year economy profiles",["Indicator",...codes.map(c=>names.get(c)),"Source update"],rows);
     const id=trendIndicator.value;

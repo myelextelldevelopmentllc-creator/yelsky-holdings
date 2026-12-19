@@ -35,3 +35,11 @@ YEL-MACRO-001 and YEL-MACRO-002 share a single accepted WDI collection. Open Atl
 Choose a region during a pending load to keep that geography when available. Reported zero remains distinct from an unreported value or a missing country. The source labels and GP export include the WDI edition date in the companion chart and map changes. Local asset cutoffs do not turn the country series into historical releases.
 
 Use tests/browser_world_views.py with a loopback report URL or add --archive for the December 19 public inputs. Start from Terminal to exercise each entry point without first opening the Macro panel.
+
+## Annual trade baseline
+
+YEL-MACRO-048 and YEL-MACRO-012. Open Annual trade baseline and errors beneath merchandise balances. For each selected country, compare exports plus imports with the previous calendar year's total. Up to nine paired years end at the selected profile year. Missing or differently dated inputs withhold that pair. A positive error means the reported value exceeded the prior-year baseline. Both error summaries use the displayed sample only.
+
+These nominal USD observations are current revisions. They cannot establish real volume, monthly supply pressure, shipping activity or a contemporaneous nowcast. Independent pressure and transport feeds, review of use rights and timestamped historical vintages remain open.
+
+Run tests/test_trade_baseline.cjs and tests/browser_trade_baseline.py with a loopback URL. Use --archive for the 2016–25 WDI snapshot.
