@@ -20,3 +20,17 @@ const mineral={...a,mineral:"Example",market:"M",confidence:"Test",imports:100,e
   issuer:null,usage:null,producers:[{area:"A",amount:50},{area:"B",amount:50}]};
 assert.equal(calc("Minerals",[mineral])[0].slice(3,5).join("/"),"5000/35");
 console.log("Two-sector model, incomplete inputs, foreign value added, affiliate suppression and producer HHI passed.");
+
+const mineralStudy=vm.runInNewContext(src.slice(src.indexOf("function tradeExposure("))+";mineralReliance");
+const revised="2026-05-27";
+assert.equal(mineralStudy("2026-05-26").rows.length,0);
+assert.equal(mineralStudy("2026-05-26").url,undefined);
+assert.equal(mineralStudy(revised).rows.length,20);
+assert.equal(mineralStudy(revised,"  COBALT  Finland ").rows[0][1],79);
+assert.equal(mineralStudy(revised,"South Africa platinum").rows[0][1],89);
+assert.equal(mineralStudy(revised,"graphite Hong Kong").rows[0][1],100);
+assert.equal(mineralStudy(revised,"TITANIUM").rows.length,2);
+assert.equal(mineralStudy(revised,"indium Australia").rows.length,0);
+assert.equal(mineralStudy(revised).url,"https://pubs.usgs.gov/periodicals/mcs2026/mcs2026.pdf#page=15");
+assert.throws(()=>mineralStudy("2026-02-29"));
+console.log("USGS figure 2 revision gate, import sources, product distinctions and coverage passed.");
