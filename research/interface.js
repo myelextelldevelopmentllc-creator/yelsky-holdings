@@ -1407,6 +1407,12 @@ function initDerivativeContracts() {
           }
           display("Last supplied session",["Contract","Month","Expiry","Multiplier","Settlement","Value / lot","Future − cash","Far − near","Slope % pa","Known UTC","Source"],study.curve);
           display("Settlement return chain",["Session","Earned on","Holding after close","Settle","Roll gap","Cash","Return %","Index","Coverage"],study.chain);
+          if (study.basisMoves.length) {
+            detail.append(tn("p","Basis = raw settlement − cash, in price units. The held contract’s move less the cash move "+
+              "gives the change before switching. Add the switch gap for the closing basis change. The gap is not a return.","val-note"));
+            display("Basis changes",["From","To","Held","After close","Closing basis","Δ held","Δ cash",
+              "Δ before switch","Switch gap","Δ closing basis","Coverage"],study.basisMoves);
+          }
           if (study.adjusted.length) {
             detail.append(tn("p","Roll comparison v1 · Retrospective through "+study.adjusted[0][0]+
               ". Earlier closes add subsequent roll gaps or multiply by new ÷ old settlement at each roll. "+
@@ -1650,7 +1656,7 @@ function futuresCurve(packet,cutoff) {
   const utc=x=>text(x) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(x) &&
     Number.isFinite(Date.parse(x)) && new Date(x).toISOString()===x.slice(0,-1)+".000Z";
   const day=x=>text(x) && utc(x+"T00:00:00Z");
-  const empty=note=>({note,curve:[],chain:[],adjusted:[],evidence:[]});
+  const empty=note=>({note,curve:[],chain:[],adjusted:[],basisMoves:[],evidence:[]});
   function check(ok,msg) {if(!ok) throw Error(msg);}
   if(f?.authorized!==true || !text(f.rights)) return empty("Settlement analysis unavailable · verify private price rights.");
   check(utc(cutoff) && utc(f.known),"Check UTC dates for the schedule and cutoff.");
@@ -1672,7 +1678,7 @@ function futuresCurve(packet,cutoff) {
       plan.push(item);
     }
   }
-  const chain=[],evidence=[],rolls=new Map();
+  const chain=[],evidence=[],basisMoves=[],rolls=new Map();
   let previous=null,last=null,basis=null,count=0,level=f.complete?100:null;
   const days=new Set();
   for(const s of f.sessions) {
@@ -1727,6 +1733,21 @@ function futuresCurve(packet,cutoff) {
     const incoming=prices.get(earned.id)?.value??null;
     const gap=roll && closing!==null && incoming!==null?closing-incoming:null;
     if(roll) rolls.set(s.date,{oldPrice:incoming,newPrice:closing});
+    // Compare the contract actually held overnight, before switching at the close.
+    // Absolute differences remain meaningful at a zero or negative settlement.
+    const closingBasis=closing!==null && cash!==null?closing-cash:null;
+    if(previous) {
+      const status=!f.complete?"Unverified calendar":
+        previous.closing===null || incoming===null || closing===null?"Missing settlement":
+        previous.cash===null || cash===null?"Missing cash":roll?"Roll at close":"Matched";
+      const matched=f.complete && previous.closing!==null && incoming!==null && closing!==null &&
+        previous.cash!==null && cash!==null;
+      const futureMove=matched?incoming-previous.closing:null;
+      const cashMove=matched?cash-previous.cash:null;
+      basisMoves.push([previous.date,s.date,earned.id,held.id,closingBasis,futureMove,cashMove,
+        matched?futureMove-cashMove:null,matched?(roll?gap:0):null,
+        matched?closingBasis-(previous.closing-previous.cash):null,status]);
+    }
     let reason="",move=null;
     if(!f.complete) reason="Unverified calendar";
     else if(incoming===null || closing===null) reason="Missing settlement";
@@ -1743,7 +1764,7 @@ function futuresCurve(packet,cutoff) {
     for(const o of prices.values()) evidence.push([s.date,o.id,o.value,o.known,o.source]);
     if(cash!==null) evidence.push([s.date,"Cash · "+s.cash.id,cash,s.cash.known,s.cash.source]);
     last={prices,cash,held,date:s.date};
-    previous={held,date:s.date,closing};
+    previous={held,date:s.date,closing,cash};
   }
   if(f.schedule!==undefined) check(plan.length===days.size,"Missing session from the declared schedule.");
   if(!last) return empty("No sessions through the cutoff.");
@@ -1777,7 +1798,7 @@ function futuresCurve(packet,cutoff) {
       }
     }
   }
-  return {curve,chain:chain.reverse(),adjusted,evidence:evidence.reverse(),
+  return {curve,chain:chain.reverse(),adjusted,basisMoves:basisMoves.reverse(),evidence:evidence.reverse(),
     note:[last.held.underlying,last.held.venue,last.held.currency+" / "+f.unit,last.date,f.calendar,
       "Schedule "+f.version,f.rule,f.known,f.rights,
       f.schedule?"Matched supplied plan":"User-declared sessions · no separate plan","Simple annualized adjacent slope. Index starts at 100. No fees or collateral interest."].join(" · ")};
