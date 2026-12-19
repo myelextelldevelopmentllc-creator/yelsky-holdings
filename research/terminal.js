@@ -186,6 +186,29 @@ function eligibleShares(cap) {
   return Number.isSafeInteger(cap?.shares) && cap.shares > 0
     && secPeriodEligible(cap.shares_date, cap.shares_filed) ? cap : null;
 }
+// EPS denominators must refer to the same quarter in one filing. Never
+// substitute the point-in-time DEI count or a year-to-date observation.
+function quarterlyShareBridge(filing) {
+  if (!Array.isArray(filing?.facts) || filing.status!=="available" ||
+      !["10-Q","10-Q/A"].includes(filing.form) || !/^\d{10}-\d{2}-\d{6}$/.test(filing.accession) ||
+      !secPeriodEligible(filing.period_end,filing.filed)) return null;
+  function single(key,tag) {
+    const rows=filing.facts.filter(f=>f?.basis==="three_months" && f.key===key);
+    if (rows.length!==1) return null;
+    const [r]=rows;
+    return r.tag===tag && r.unit==="shares" && r.end===filing.period_end && r.filed===filing.filed &&
+      r.accession===filing.accession && secPeriodEligible(r.start,r.filed) &&
+      Number.isSafeInteger(r.value) && r.value>0 ? r : null;
+  }
+  const basic=single("basic_weighted_average_shares","WeightedAverageNumberOfSharesOutstandingBasic");
+  const diluted=single("diluted_weighted_average_shares","WeightedAverageNumberOfDilutedSharesOutstanding");
+  if (!basic || !diluted || basic.start!==diluted.start || diluted.value<basic.value) return null;
+  const days=(Date.parse(basic.end)-Date.parse(basic.start))/86400000+1;
+  if (days<77 || days>105) return null;
+  const difference=diluted.value-basic.value;
+  return {basic:basic.value,diluted:diluted.value,difference,pct:100*difference/basic.value,start:basic.start,end:basic.end};
+}
+
 function renderTerminalFiling() {
   const host = $("terminal-filing");
   host.replaceChildren();
@@ -225,6 +248,18 @@ function renderTerminalFiling() {
   host.append(line("Form / accession", filing.form + " · " + filing.accession),
     line("Filed / period ended", filing.filed + " / " + (filing.period_end || "Unavailable")),
     tn("p", "Source: SEC companyfacts and submissions archives. Facts were eligible after the filing date. This view contains selected standardized XBRL facts, not the entire filing text, notes, MD&A or risk disclosures.", "val-note"));
+  const bridge=quarterlyShareBridge(filing);
+  if (bridge) {
+    const block=tn("section",undefined,"health-section");
+    block.id="eps-share-bridge";
+    block.append(tn("h3","Quarterly EPS · Weighted-average shares"),
+      terminalTable(["Period","Basic","Diluted","Incremental shares","Increase over basic"],
+        [[bridge.start+" to "+bridge.end,fmt(bridge.basic),fmt(bridge.diluted),fmt(bridge.difference),
+          bridge.pct>0 && bridge.pct<0.005?"<0.01%":bridge.pct.toFixed(2)+"%"]]),
+      tn("p","SEC "+filing.form+" · "+filing.accession+" · Filed "+filing.filed+
+        ". The difference measures the EPS denominator only. Actual issuance and split-adjusted share growth require separate evidence.","val-note"));
+    host.append(block);
+  }
   const sections = [
     ["Three-month income and EPS share basis", "three_months"],
     ["Year-to-date income and cash flow", "year_to_date"],
