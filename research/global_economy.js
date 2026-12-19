@@ -265,6 +265,31 @@ function wdiUpdates(before,after,id,period,include) {
   return {changes,compared,from:prior.values().next().value?.updated,to:current.values().next().value?.updated};
 }
 
+// Published WDI endpoint comparisons. Rates and shares move in percentage
+// points. For levels the denominator is the reported positive starting value.
+function wdiChangeUnit(id) {
+  if (["NY.GDP.MKTP.KD.ZG","FP.CPI.TOTL.ZG","SL.UEM.TOTL.ZS","NE.TRD.GNFS.ZS","BN.CAB.XOKA.GD.ZS"].includes(id)) return "pp";
+  if (["NY.GDP.MKTP.CD","NY.GDP.PCAP.CD","SP.POP.TOTL","TX.VAL.MRCH.CD.WT","TM.VAL.MRCH.CD.WT"].includes(id)) return "%";
+  throw Error("Unsupported WDI change series.");
+}
+function wdiEndpoint(index,code,id,period,span) {
+  if (![0,1,3,5].includes(span)) throw Error("Invalid WDI comparison window.");
+  const read=y=>index.get(JSON.stringify([code,id,y]));
+  const current=read(period), base=span?read(String(Number(period)-span)):null;
+  const result={id,updated:current?.updated??null,baseUpdated:base?.updated??null,
+    current:current?.value??null,base:base?.value??null,value:null};
+  const fail=reason=>({...result,reason});
+  if (!Number.isFinite(result.current)) return fail(current?"End unreported":"End absent");
+  if (!span) return {...result,value:result.current};
+  if (!Number.isFinite(result.base)) return fail(base?"Start unreported":"Start absent");
+  if (!result.updated || result.updated!==result.baseUpdated) return fail("Different updates");
+  const points=wdiChangeUnit(id)==="pp";
+  if (!points && result.base<=0) return fail("Nonpositive start");
+  const difference=result.current-result.base;
+  const value=points?difference:difference/result.base*100;
+  return Number.isFinite(value)?{...result,value}:fail("Outside numeric range");
+}
+
 function wdiMembership(rows,filters) {
   if(rows.some(r=>r?.value==null)) return "Missing";
   return filters.every((f,i)=>f.dir==="min"?rows[i].value>=f.value:rows[i].value<=f.value)?"Match":"Outside";
@@ -359,6 +384,8 @@ function tradeBaseline(index,code,year,through) {
   const countryB = profileControl("economy-country-b","Comparison economy");
   const trendIndicator = profileControl("economy-trend-indicator","Historical indicator");
   const profileYear = profileControl("economy-profile-year","Profile year");
+  const profileSpan=profileControl("economy-profile-span","Compare with");
+  for(const n of [1,3,5]) profileSpan.append(new Option(n===1?"Previous year":n+" years earlier",n));
   graphiteGeography = {
     current: () => ({code: countryA.value, published, year: year.value, id: indicator.value,
       label: indicators[indicator.value]?.join(" · "), rows: records.filter(r => r.id === indicator.value && r.period === year.value)}),
@@ -463,7 +490,15 @@ function tradeBaseline(index,code,year,through) {
     screenFields.push({series,direction,threshold});
   }
   const screenRun = node("button","Run economic screen"); screenRun.type = "button"; screenRun.id = "economy-screen-run"; screenRun.className = "btn secondary";
-  screenControls.append(screenRun); screen.append(screenControls);
+  const screenTools=node("div"), screenSpan=node("select"), screenBasis=node("label","Screen on ");
+  screenTools.className="monitor-controls";
+  screenSpan.id="economy-screen-span";
+  screenSpan.append(new Option("Reported values","0"));
+  for (const n of [1,3,5]) screenSpan.append(new Option(n+"-year change",n));
+  screenBasis.append(screenSpan);
+  const screenNote=node("span");
+  screenTools.append(screenBasis,screenRun,screenNote);
+  screenControls.append(screenTools); screen.append(screenControls);
   const screenStatus = node("p"); screenStatus.id = "economy-screen-status"; screenStatus.setAttribute("role","status");
   const screenResults = node("div"); screenResults.id = "economy-screen-results"; screenResults.style.overflowX = "auto";
   screen.append(screenStatus,screenResults); profile.after(screen);
@@ -508,10 +543,26 @@ function tradeBaseline(index,code,year,through) {
   function clearScreen(message="Choose criteria and run the screen.") {
     screenStatus.textContent=message; screenResults.replaceChildren();
   }
+  function describeScreen() {
+    screenNote.textContent=published?(screenSpan.value==="0"?"Year "+year.value:
+      (Number(year.value)-Number(screenSpan.value))+" → "+year.value+" · pp for rates and shares, % change for levels"):"";
+    for(const f of screenFields) {
+      for(const option of f.series.options) {
+        if (!option.value) continue;
+        option.textContent=published && screenSpan.value!=="0" ?
+          indicators[option.value][0]+" (Δ "+wdiChangeUnit(option.value)+")":indicatorLabel(option.value);
+      }
+    }
+    clearScreen("Screen period changed. Run the screen.");
+  }
+  screenSpan.addEventListener("change",describeScreen);
   function syncResearchControls(reset=false) {
     invalidate();
     if (!records.length) members.value="";
     compare.disabled=!published;
+    screenBasis.hidden=profileSpan.parentElement.hidden=!published;
+    profileSpan.disabled=screenSpan.disabled=!published;
+    if (reset) { screenSpan.value="0"; profileSpan.value="1"; }
     score.hidden=!records.some(r=>Object.hasOwn(countryFundamentals,r.id));
     hint.textContent=score.hidden?
       "Use the published WDI snapshot and profile year. Leave the list blank for the profile economies or enter ISO3 codes. No index membership implied. Investment scoring requires additional data.":
@@ -531,7 +582,7 @@ function tradeBaseline(index,code,year,through) {
       if (reset) { f.threshold.value=""; f.direction.value="min"; }
       for (const c of Object.values(f)) c.disabled=!records.length;
     }
-    renderCountryProfile(); clearScreen(records.length?"Choose criteria and run the screen.":guidance);
+    describeScreen(); renderCountryProfile(); clearScreen(records.length?"Choose criteria and run the screen.":guidance);
   }
   function svgNode(tag, attrs, text) {
     const el=document.createElementNS("http://www.w3.org/2000/svg",tag);
@@ -545,8 +596,17 @@ function tradeBaseline(index,code,year,through) {
     const codes=[countryA.value,...(countryB.value && countryB.value!==countryA.value?[countryB.value]:[])];
     const names=new Map(importedCountries().map(r=>[r.code,r.name]));
     const index=observedIndex(), ids=Object.keys(indicators).filter(id=>!(id in countryFundamentals)||records.some(r=>r.id===id));
+    const span=Number(profileSpan.value);
+    const start=Number(profileYear.value)-span;
+    const signedChange=(n,id)=>n==null?"—":n.toLocaleString("en-US",{maximumFractionDigits:4,signDisplay:"exceptZero"})+" "+wdiChangeUnit(id);
     const rows=ids.map(id=>{
       const values=codes.map(code=>lookup(index,code,id,profileYear.value));
+      if (published) {
+        const compared=codes.map(code=>wdiEndpoint(index,code,id,profileYear.value,span));
+        const updates=new Set(compared.flatMap(r=>[r.baseUpdated,r.updated]).filter(Boolean));
+        return [indicatorLabel(id),...values.map(r=>r?valueText(r):"Absent"),
+          ...compared.map(r=>signedChange(r.value,id)),[...updates].join(" / ")||"—"];
+      }
       const update=values.find(Boolean)?.updated||"Not imported";
       return [indicatorLabel(id),...values.map(valueText),update];
     });
@@ -594,7 +654,13 @@ function tradeBaseline(index,code,year,through) {
         baseline.append(review);
       }
     }
-    appendTable(profileTable,"Same-year economy profiles",["Indicator",...codes.map(c=>names.get(c)),"Source update"],rows);
+    if (published) {
+      const note=node("p",start+" → "+profileYear.value+" · Endpoint changes in percentage points (pp) for rates and shares, percent for levels. A dash indicates missing endpoints or an invalid base. Current WDI revisions only.");
+      note.className="val-note";
+      profileTable.append(note);
+    }
+    appendTable(profileTable,"Same-year economy profiles",["Indicator",...codes.map(c=>names.get(c)),
+      ...(published?codes.map(c=>c+" Δ "+span+"Y"):[]),"Source update"],rows);
     const id=trendIndicator.value;
     if (!id) return;
     const observed=records.filter(r=>codes.includes(r.code)&&r.id===id);
@@ -646,10 +712,13 @@ function tradeBaseline(index,code,year,through) {
     }
     if (!filters.length) { clearScreen("Select at least one indicator and threshold."); return; }
     const index=observedIndex(), list=importedCountries();
-    const matches=[]; let missing=0,failed=0;
+    const span=published?Number(screenSpan.value):0;
+    const series=(idx,code)=>filters.map(f=>wdiEndpoint(idx,code,f.id,year.value,span));
+    const matches=[], audited=[]; let missing=0,failed=0;
     for (const c of list) {
-      const rows=filters.map(f=>lookup(index,c.code,f.id,year.value));
+      const rows=series(index,c.code);
       const state=wdiMembership(rows,filters);
+      if (published) audited.push({code:c.code,name:c.name,state,observations:rows});
       if (state==="Missing") { missing++; continue; }
       if (state==="Outside") { failed++; continue; }
       matches.push([c.name,c.code,...rows.map(valueText)]);
@@ -659,8 +728,7 @@ function tradeBaseline(index,code,year,through) {
       const prior=observedIndex(previousPublic), changes=[];
       const codes=new Set([...previousPublic,...records].map(r=>r.code));
       for(const code of [...codes].sort()) {
-        const series=idx=>filters.map(f=>lookup(idx,code,f.id,year.value));
-        const a=series(prior), b=series(index);
+        const a=series(prior,code), b=series(index,code);
         const from=wdiMembership(a,filters), to=wdiMembership(b,filters);
         if(from===to || (from!=="Match" && to!=="Match")) continue;
         const cells=rows=>rows.map(r=>r?.value==null?"—":String(r.value)+" · "+r.updated).join(" / ");
@@ -671,9 +739,45 @@ function tradeBaseline(index,code,year,through) {
         ["ISO3","Previous","Current","Previous values · update","Current values · update"],changes);
     }
 
-    appendTable(screenResults,"Economic screen results",["Economy","Code",...filters.map(f=>indicatorLabel(f.id)+(f.dir==="min"?" ≥ ":" ≤ ")+f.value)],matches);
+    const labels=filters.map(f=>(span?indicators[f.id][0]+" (Δ "+wdiChangeUnit(f.id)+")":indicatorLabel(f.id))+
+      (f.dir==="min"?" ≥ ":" ≤ ")+f.value);
+    appendTable(screenResults,"Economic screen results",["Economy","Code",...labels],matches);
+    if (!published) return;
+    const criteria=filters.map(f=>({...f,label:indicators[f.id][0],sourceUnit:indicators[f.id][1],
+      unit:span?wdiChangeUnit(f.id):indicators[f.id][1],source:"https://data.worldbank.org/indicator/"+f.id}));
+    const audit={source:"World Bank WDI · current revisions",reportDate:report.as_of,
+      start:span?String(Number(year.value)-span):null,end:year.value,criteria,economies:audited};
+    const updates=[...new Set(audited.flatMap(r=>r.observations.map(o=>o.updated)).filter(Boolean))].sort();
+    screenStatus.append(" WDI update "+(updates.join(", ")||"unavailable")+". ");
+    const download=tb("Export screen JSON",()=>saveDownload(JSON.stringify(audit,null,2),
+      "wdi-screen-"+audit.end+".json","application/json"));
+    download.id="economy-screen-export";
+    screenStatus.append(download);
+    for (const tr of screenResults.lastElementChild.tBodies[0].rows) {
+      const code=tr.cells[1].textContent;
+      const open=tb(code,()=>{
+        countryA.value=code;
+        if(countryB.value===code) countryB.value="";
+        profileYear.value=audit.end;
+        trendIndicator.value=filters[0].id;
+        if (span) profileSpan.value=String(span);
+        invalidate();
+        renderCountryProfile();
+        countryA.focus();
+        profile.scrollIntoView({block:"start"});
+      });
+      open.title="Open "+code+" profile";
+      tr.cells[1].replaceChildren(open);
+    }
+    if (missing) {
+      const gaps=node("details");
+      gaps.append(node("summary","Review "+missing+" economies with unavailable inputs"));
+      appendTable(gaps,"Unavailable screen inputs",["ISO3",...labels],audited.filter(r=>r.state==="Missing")
+        .map(r=>[r.code,...r.observations.map(o=>o.reason||valueText(o))]));
+      screenResults.append(gaps);
+    }
   }
-  for (const c of [countryA,countryB,trendIndicator,profileYear]) c.addEventListener("change",renderCountryProfile);
+  for (const c of [countryA,countryB,trendIndicator,profileYear,profileSpan]) c.addEventListener("change",renderCountryProfile);
   for (const f of screenFields) for (const c of Object.values(f)) c.addEventListener("input",()=>clearScreen("Criteria changed. Run the screen."));
   screenRun.addEventListener("click",runEconomicScreen);
   syncResearchControls(true);
@@ -795,8 +899,8 @@ function tradeBaseline(index,code,year,through) {
     input.disabled=loading;
   });
   byId("economy-clear").addEventListener("click",clear);
-  indicator.addEventListener("change",() => { updateYears(); renderEconomyComparison(); clearScreen("Comparison changed. Run the screen."); });
-  year.addEventListener("change",()=>{ renderEconomyComparison(); clearScreen("Year changed. Run the screen."); });
+  indicator.addEventListener("change",() => { updateYears(); renderEconomyComparison(); describeScreen(); clearScreen("Comparison changed. Run the screen."); });
+  year.addEventListener("change",()=>{ renderEconomyComparison(); describeScreen(); clearScreen("Year changed. Run the screen."); });
   search.addEventListener("input",renderEconomyComparison);
   sort.addEventListener("change",renderEconomyComparison);
   function applyBatch(parsed,publicData) {
