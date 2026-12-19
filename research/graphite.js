@@ -424,7 +424,7 @@ function initReturnAnalysis() {
     tn("p","Volatility and tracking error use sample standard deviation × √252. Sharpe uses mean excess return over the daily equivalent of the annual hurdle. Sortino uses the root mean square of negative excess returns across all observations. Both ratios scale by √252. Drawdown includes the initial investment as a peak. VaR uses nearest rank on losses. Expected shortfall averages the worst tail with a fractional boundary when needed."));
   panel.append(tn("h2","Return history · local analysis"),
     tn("p","Separate from the paper ledger. Import daily returns to measure risk. No file leaves this tab.","val-note"),form,method,note,grid,rolling);
-  $("view-risk").append(panel);
+  $("view-risk").append(panel,optionRiskPanel());
   clear();
 }
 
@@ -606,4 +606,213 @@ function addHedgeCandidates(host,data) {
     tn("p","Supply local percentage returns aligned to portfolio sessions in the same currency. Header example date,AAA,BBB. Leave missing returns blank. Each overlay uses a fixed weight capped at ±100% of NAV. Negative weights indicate shorts. Rank uses calibration variance reduction only. Gross scenarios omit costs, financing and availability.","val-note"),
     form,output);
   host.append(panel);
+}
+
+function optionRisk(p,through,spotPct=0,volPoints=0) {
+  function check(ok,message){if(!ok) throw Error(message);}
+  const text=s=>typeof s==="string" && s.trim()!=="" && s.length<=180;
+  const day=s=>text(s) && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().startsWith(s);
+  const range=(x,lo,hi)=>Number.isFinite(x) && x>=lo && x<=hi;
+  check(day(through) && day(p?.date) && day(p.known) && p.date<=p.known && p.known<=through &&
+    [p.instrument,p.source,p.marketClose].every(text) && typeof p.currency==="string" &&
+    /^[A-Z]{3}$/.test(p.currency) && p.exercise==="European" && range(p.spot,0.001,1e7) &&
+    range(p.ratePct,-20,50) && range(p.dividendPct,0,50) && Array.isArray(p.quotes) &&
+    p.quotes.length>0 && p.quotes.length<=250,
+    "Use one known European close with spot, currency, rates and 1–250 sourced contracts.");
+  check(range(spotPct,-95,200) && range(volPoints,-100,100),"Check spot shock (−95 to 200%) and vol shock (±100 points).");
+  const S=p.spot,r=p.ratePct/100,q=p.dividendPct/100;
+  const pdf=x=>Math.exp(-x*x/2)/Math.sqrt(2*Math.PI);
+  function cdf(x) {
+    if(Math.abs(x)>=8) return x>0?1:0;
+    let term=x,sum=x;
+    for(let i=3;i<=301;i+=2) {
+      term*=x*x/i;
+      if(sum===sum+term) break;
+      sum+=term;
+    }
+    return Math.max(0,Math.min(1,0.5+sum*pdf(x)));
+  }
+  function model(spot,K,t,sign,v) {
+    const root=Math.sqrt(t),df=Math.exp(-r*t),carry=Math.exp(-q*t);
+    const d1=(Math.log(spot/K)+(r-q+v*v/2)*t)/(v*root),d2=d1-v*root;
+    const a=sign*carry*cdf(sign*d1),b=sign*df*cdf(sign*d2);
+    return {price:spot*a-K*b,delta:a,gamma:carry*pdf(d1)/(spot*v*root),
+      vega:spot*carry*pdf(d1)*root/100,theta:(-spot*carry*pdf(d1)*v/(2*root)+q*spot*a-r*K*b)/365,
+      rho:K*t*b/100};
+  }
+  const ids=new Set(),chains=new Map(),pairs=new Map(),lines=[];
+  for(const c of p.quotes) {
+    check(text(c?.id) && !ids.has(c.id) && ["Call","Put"].includes(c.side) && day(c.expiry) &&
+      c.expiry>p.date && range(c.strike,0.001,1e7) && range(c.bid,0,1e8) && range(c.ask,c.bid,1e8) &&
+      Number.isSafeInteger(c.quantity) && Math.abs(c.quantity)<=1e7 &&
+      Number.isSafeInteger(c.multiplier) && range(c.multiplier,1,1e6),
+      "Verify contract ID, expiry, side, strike, uncrossed bid and ask, signed lots and multiplier.");
+    ids.add(c.id);
+    const t=(Date.parse(c.expiry)-Date.parse(p.date))/31536000000;
+    check(t<=10,"Use expiries within ten years.");
+    const k=c.strike,spotPV=S*Math.exp(-q*t),strikePV=k*Math.exp(-r*t);
+    const sign=c.side==="Call"?1:-1,mark=(c.bid+c.ask)/2;
+    const line={c,sign,t,k,mark,forward:spotPV-strikePV,flags:[]};
+    if(mark<=Math.max(0,sign*line.forward) || mark>=(sign===1?spotPV:strikePV)) line.flags.push("Boundary or outside");
+    const key=c.expiry+c.side;
+    if(!chains.has(key)) chains.set(key,[]);
+    chains.get(key).push(line);
+    const pair=c.expiry+"/"+k;
+    if(!pairs.has(pair)) pairs.set(pair,[]);
+    pairs.get(pair).push(line);
+    lines.push(line);
+  }
+  for(const group of chains.values()) {
+    group.sort((a,b)=>a.k-b.k);
+    for(let i=1;i<group.length;i++) {
+      const a=group[i-1],b=group[i];
+      check(a.k!==b.k,"Duplicate strike within expiry and side.");
+      const slope=(b.mark-a.mark)/(b.k-a.k);
+      b.slope=slope;
+      if(slope*b.sign>1e-8 || Math.abs(slope)>Math.exp(-r*b.t)+1e-8)
+        for(const x of [a,b]) x.flags.push("Vertical spread");
+      if(i>=2 && slope<a.slope-1e-8)
+        for(const x of [group[i-2],a,b]) x.flags.push("Convexity");
+    }
+  }
+  for(const pair of pairs.values()) if(pair.length===2) {
+    const [call,put]=pair.sort((a,b)=>b.sign-a.sign);
+    if(call.c.bid-put.c.ask>call.forward+1e-7 || call.c.ask-put.c.bid<call.forward-1e-7)
+      for(const x of pair) x.flags.push("Parity");
+  }
+  const total={delta:0,gamma:0,vega:0,theta:0,rho:0,pnl:0};
+  let held=0,valid=0,blocked=false,scenario=true;
+  for(const line of lines) {
+    const {c,t,k,sign,mark,flags}=line;
+    const lots=c.quantity*c.multiplier;
+    if(lots) held++;
+    const calc=v=>model(S,k,t,sign,v);
+    if(!flags.length && (calc(0.0001).price>=mark || calc(5).price<=mark)) flags.push("Outside IV range");
+    if(flags.length) {if(lots) blocked=true;continue;}
+    let low=0.0001,high=5;
+    for(let i=0;i<60;i++) {
+      const mid=(low+high)/2;
+      if(calc(mid).price<mark) low=mid;else high=mid;
+    }
+    const v=(low+high)/2,g=calc(v);
+    if(g.vega<1e-9 || Math.abs(g.price-mark)>1e-7) {
+      flags.push("Unstable inversion");if(lots) blocked=true;continue;
+    }
+    valid++;
+    line.iv=100*v;line.g=g;
+    for(const key of ["delta","gamma","vega","theta","rho"]) total[key]+=lots*g[key];
+    const shocked=v+volPoints/100;
+    if(shocked<=0) {if(lots) scenario=false;}
+    else {
+      line.pnl=lots*(model(S*(1+spotPct/100),k,t,sign,shocked).price-mark);
+      total.pnl+=line.pnl;
+    }
+  }
+  if(!scenario) total.pnl=null;
+  const skew=[];
+  for(const group of chains.values()) {
+    const first=group[0],last=group[group.length-1];
+    skew.push([first.c.expiry,first.c.side,group.length,group.filter(x=>x.g).length,first.k,last.k,
+      group.length>=2 && first.g && last.g?last.iv-first.iv:null]);
+  }
+  const realized=[];
+  if(p.windows!==undefined) {
+    check(Array.isArray(p.windows) && p.windows.length<=40,"Use up to 40 realized windows.");
+    const ends=new Set();
+    for(const w of p.windows) {
+      check(day(w?.known),"Verify window knowledge dates.");
+      if(w.known>through) continue;
+      check(text(w.source) && w.instrument===p.instrument && w.marketClose===p.marketClose &&
+        day(w.expiry) && w.expiry>p.date && w.expiry<=w.known && !ends.has(w.expiry) &&
+        w.complete===true && Array.isArray(w.closes) && w.closes.length>=3 && w.closes.length<=4000 &&
+        w.closes[0]?.date===p.date && w.closes[0]?.value===S &&
+        w.closes[w.closes.length-1]?.date===w.expiry,"Require complete same-instrument closes from quote through expiry.");
+      ends.add(w.expiry);
+      let sum=0,previous;
+      for(const d of w.closes) {
+        check(day(d?.date) && range(d.value,0.001,1e7) && (!previous || d.date>previous.date),"Check ordered positive closes.");
+        if(previous) sum+=Math.log(d.value/previous.value)**2;
+        previous=d;
+      }
+      const matched=lines.filter(x=>p.known===p.date && x.c.expiry===w.expiry && x.g);
+      for(const x of matched) {
+        const rv=100*Math.sqrt(sum/x.t);
+        realized.push([x.c.id,w.expiry,x.iv,rv,x.iv-rv,w.closes.length-1,w.known,w.source]);
+      }
+    }
+  }
+  lines.sort((a,b)=>a.c.expiry.localeCompare(b.c.expiry)||a.c.side.localeCompare(b.c.side)||a.k-b.k);
+  return {lines,valid,skew,realized,held,total:held && !blocked?total:null};
+}
+
+function optionRiskPanel() {
+  const panel=tn("details",undefined,"health-section"),controls=tn("div",undefined,"monitor-controls");
+  panel.id="option-risk";
+  const file=tn("input"),cut=tn("input"),move=tn("input"),vol=tn("input");
+  file.type="file";file.accept=".json";cut.type="date";cut.value=cut.max=report.as_of;
+  cut.style.minWidth="145px";file.style.minWidth="225px";
+  for(const input of [move,vol]) {input.type="number";input.step="any";input.value="0";input.style.width="7em";}
+  const status=tn("p","","val-note"),output=tn("div");
+  status.setAttribute("role","status");
+  for(const [name,el] of [["Option JSON",file],["Known through",cut],["Spot move %",move],["Vol points",vol]]) {
+    const label=tn("label",name+" ");el.setAttribute("aria-label",name);label.append(el);controls.append(label);
+  }
+  let token=0,p;
+  function draw() {
+    status.textContent="";output.replaceChildren();
+    if(!p) return;
+    try {
+      if(!cut.validity.valid) throw Error("Choose a cutoff through "+report.as_of+".");
+      const {lines,valid,skew,realized,held,total}=optionRisk(p,cut.value,move.valueAsNumber,vol.valueAsNumber);
+      const fmt=x=>typeof x==="number"?x.toLocaleString("en-US",{maximumFractionDigits:6}):x;
+      status.textContent=[p.instrument,p.date,p.marketClose,p.source,"Known "+p.known,"Spot "+fmt(p.spot)+" "+p.currency,
+        "Rate "+p.ratePct+"%","Dividend "+p.dividendPct+"%",valid+"/"+lines.length+" IVs"].join(" · ");
+      const labels=["Delta","Gamma","Vega / pt","Theta / day","Rho / pt"];
+      const greeks=g=>[g?.delta,g?.gamma,g?.vega,g?.theta,g?.rho];
+      function table(title,headers,rows) {
+        if(!rows.length) return;
+        const box=tn("div");
+        function page(i) {
+          box.replaceChildren(tn("h4",title),terminalTable(headers,rows.slice(i,i+10).map(r=>r.map(fmt))));
+          if(i) box.append(tb("Previous",()=>page(i-10)));
+          if(i+10<rows.length) box.append(tb("Next",()=>page(i+10)));
+        }
+        page(0);output.append(box);
+      }
+      if(total) table("Portfolio · "+p.currency,["Held lines",...labels,"Shock P&L"],[[held,...greeks(total),total.pnl]]);
+      else output.append(tn("p",held?"Portfolio withheld · check held lines.":"No positions in this sample.","val-note"));
+      if(total && total.pnl===null) output.append(tn("p","Shock withheld · nonpositive scenario volatility.","val-note"));
+      table("European midpoints",["ID","Expiry","Side","Strike","K / S","Bid","Ask","Mid","IV %","Checks"],
+        lines.map(x=>[x.c.id,x.c.expiry,x.c.side,x.k,x.k/p.spot,x.c.bid,x.c.ask,x.mark,x.iv,
+          [...new Set(x.flags)].join(", ")||"No flag"]));
+      table("Sensitivities per underlying unit · shock P&L per position",
+        ["ID","Lots","Multiplier",...labels,"Shock P&L"],lines.map(x=>[x.c.id,x.c.quantity,x.c.multiplier,...greeks(x.g),x.pnl]));
+      table("Skew · high minus low strike IV",["Expiry","Side","Quoted","Solved","Low K","High K","Gap pp"],skew);
+      table("Matched outcomes",["ID","Expiry","IV %","Realized %","IV − RV pp","Returns","Known","Source"],realized);
+      if(!realized.length) output.append(tn("p","No matched realized window through "+cut.value+".","val-note"));
+    } catch(e) {output.replaceChildren();status.textContent=e.message;}
+  }
+  function clear(){token++;file.value="";p=null;draw();}
+  file.onchange=async()=>{
+    const item=file.files[0];clear();const seq=token;
+    if(!item) return;
+    try {
+      if(item.size>5000000) throw Error();
+      const data=JSON.parse(await item.text());
+      if(seq!==token) return;
+      if(!data || typeof data!=="object") throw Error();
+      p=data;draw();
+    } catch {if(seq===token) status.textContent="Use an option snapshot up to 5 MB.";}
+  };
+  cut.oninput=move.oninput=vol.oninput=draw;controls.append(tb("Clear options",clear));
+  const help=tn("details");
+  help.append(tn("summary","Option fields and units"),
+    tn("p","Provide instrument, currency, date, known, marketClose, source, spot, ratePct, dividendPct, exercise (European) and quotes. Each quote needs id, expiry, side (Call or Put), strike, bid, ask, signed quantity and multiplier.","val-note"),
+    tn("p","Optional windows need instrument, marketClose, source, known, expiry, complete (true) and consecutive closes with date and value. Realized volatility uses squared log returns over actual years. Supply consistent units and complete calendars.","val-note"),
+    tn("p","Delta and gamma measure sensitivity to unit spot moves. Vega and rho use one percentage point. Theta uses a calendar day. Instantaneous scenario reprices each contract with flat additive volatility shifts. Midpoint tests cover bounds, verticals, convexity and paired parity only.","val-note"));
+  panel.append(tn("summary","Options · implied volatility, portfolio Greeks and matched outcomes"),
+    tn("p","Private snapshot · European Black–Scholes–Merton, ACT/365, flat continuous rates and yield. Discrete payouts, exercise features, trading costs and liquidity can materially change results.","val-note"),
+    controls,help,status,output);
+  return panel;
 }
