@@ -2,6 +2,58 @@
 // The report builder inlines this module into a shared non-strict script.
 // A bare block can leak function declarations (Annex B) into the dashboard scope.
 let graphiteGeography;
+function energyAssets(packet,through) {
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  const text=s=>typeof s==="string" && s.trim()===s && s.length>0 && s.length<=160;
+  const point=p=>Array.isArray(p) && p.length===2 && p.every(Number.isFinite) && Math.abs(p[0])<=180 && Math.abs(p[1])<=90;
+  if (!day(through) || !Array.isArray(packet?.assets) || !Array.isArray(packet.links) ||
+      !packet.assets.length || packet.assets.length+packet.links.length>10000)
+    throw Error("Use a dated extract up to 10,000 asset and link versions.");
+  function snapshot(rows) {
+    const groups=new Map(),seen=new Set();
+    for(const r of rows) {
+      if (!day(r?.known)) throw Error("Check release dates.");
+      if (r.known>through) continue;
+      if (!text(r.id) || !text(r.source) || !day(r.start) || (r.end!==null && (!day(r.end)||r.end<=r.start)))
+        throw Error("Check identifier, effective interval and source.");
+      const key=JSON.stringify([r.id,r.known]);
+      if (seen.has(key)) throw Error("Duplicate record and release date.");
+      seen.add(key);
+      if (!groups.has(r.id)||groups.get(r.id).known<r.known) groups.set(r.id,r);
+    }
+    return [...groups.values()].filter(r=>r.start<=through && (!r.end || through<r.end));
+  }
+  const assets=new Map(),names=new Map();
+  for (const a of snapshot(packet.assets)) {
+    if (!["Refinery","Pipeline","Offshore"].includes(a.kind) || !text(a.name) ||
+        !Array.isArray(a.aliases) || a.aliases.length>20 || !a.aliases.every(text) ||
+        !Array.isArray(a.coordinates) || (a.kind==="Pipeline"?a.coordinates.length<2 || a.coordinates.length>2000:a.coordinates.length!==1) ||
+        !a.coordinates.every(point)) throw Error("Check asset name, aliases, type and WGS84 geometry.");
+    for (const alias of [a.name,...a.aliases]) {
+      const norm=alias.toLowerCase();
+      if (!names.has(norm)) names.set(norm,new Set());
+      names.get(norm).add(a.id);
+    }
+    assets.set(a.id,{...a,relationships:[]});
+  }
+  let unmatched=0;
+  const observed=new Set();
+  for (const r of snapshot(packet.links)) {
+    if (!text(r.asset) || !text(r.company) || !text(r.cik) || !/^\d{10}$/.test(r.cik) || !Number(r.cik) ||
+        !["Owner","Operator"].includes(r.role)) throw Error("Check stable asset ID, company, CIK and link role.");
+    const key=JSON.stringify([r.asset,r.cik,r.role]);
+    if (observed.has(key)) throw Error("Repeated active issuer relationship.");
+    observed.add(key);
+    if (!assets.has(r.asset)) {unmatched++;continue;}
+    assets.get(r.asset).relationships.push(r);
+  }
+  const list=[...assets.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+  for(const a of list) a.ambiguous=[a.name,...a.aliases].some(v=>names.get(v.toLowerCase()).size>1);
+  return {list,unmatched};
+}
+
+
 const countryFundamentals={
   "GC.DOD.TOTL.GD.ZS":["Central government debt","% of GDP"],
   "GC.BAL.CASH.GD.ZS":["Cash surplus or deficit","% of GDP"],
@@ -267,6 +319,7 @@ function countryEdges(batch,cutoff,countries) {
   screen.append(screenStatus,screenResults); profile.after(screen);
   initCountryEdges(screen,economies);
   initCustomsDistricts(economies);
+  initEnergyAssets();
   const formatter = new Intl.NumberFormat("en-US",{maximumFractionDigits:4});
   const valueText = row => row == null ? "Not imported" : row.value === null ? "Not reported" : formatter.format(row.value);
   const indicatorLabel = id => indicators[id][0] + " (" + indicators[id][1] + ")";
@@ -751,4 +804,91 @@ function initCustomsDistricts(countries) {
   panel.append(help);
   $("atlas-detail").before(panel);
   rebuild();
+}
+
+function initEnergyAssets() {
+  const map=$("atlas-map"), cutoff=$("atlas-through");
+  if (!map || !cutoff) return;
+  const panel=tn("details"), controls=tn("div",undefined,"monitor-controls"), file=tn("input"), query=tn("input");
+  panel.id="energy-assets";
+  const status=tn("p","","val-note"), results=tn("div"), detail=tn("div");
+  status.setAttribute("role","status");
+  file.type="file";file.accept=".json";query.type="search";
+  file.setAttribute("aria-label","Energy assets JSON");query.setAttribute("aria-label","Filter assets or CIK");
+  query.placeholder="Asset, alias, company or CIK";
+  let token=0, packet, selected, offset=0;
+  function overlay() {
+    const previous=$("atlas-energy-selection");
+    if (!selected || $("atlas-layer").value!=="World" || !panel.open) {previous?.remove();return;}
+    if (previous) return;
+    const node=(tag,attrs)=>{
+      const el=document.createElementNS(map.namespaceURI,tag);
+      for(const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
+      return el;
+    };
+    const group=node("g",{id:"atlas-energy-selection","pointer-events":"none"});
+    const label=node("title",{});label.textContent=selected.kind+" · "+selected.name;group.append(label);
+    let last;
+    for(const [lon,lat] of selected.coordinates) {
+      if (last) {
+        const delta=((lon-last[0]+540)%360)-180;
+        const shifts=Math.abs(lon-last[0])>180?[-360,0,360]:[0];
+        for(const shift of shifts) group.append(node("line",{x1:180+last[0]+shift,y1:90-last[1],
+          x2:180+last[0]+delta+shift,y2:90-lat,stroke:"var(--focus)","stroke-width":.55}));
+      } else group.append(node("circle",{cx:180+lon,cy:90-lat,r:1.3,fill:"var(--focus)"}));
+      last=[lon,lat];
+    }
+    map.append(group);
+  }
+  new MutationObserver(overlay).observe(map,{childList:true});
+  panel.ontoggle=overlay;
+  function inspect(a) {
+    selected=a;$("atlas-energy-selection")?.remove();overlay();
+    detail.replaceChildren(tn("p",[a.id,a.name,a.kind,a.start+" → "+(a.end||"open"),"Known "+a.known,a.source,
+      a.aliases.join(", "),a.ambiguous?"Shared name · check ID":"",a.coordinates.length+" vertices",
+      "First lon/lat "+a.coordinates[0].join(", ")].filter(Boolean).join(" · ")));
+    if (!a.relationships.length) detail.append(tn("p","No active sourced link."));
+    else detail.append(terminalTable(["Company","CIK","Role","From","Until exclusive","Known","Source"],
+      a.relationships.map(r=>[r.company,r.cik,r.role,r.start,r.end||"Open",r.known,r.source])));
+  }
+  function draw() {
+    selected=null;overlay();results.replaceChildren();detail.replaceChildren();status.textContent="";
+    if (!packet) return;
+    try {
+      if (!cutoff.value || cutoff.value>report.as_of) throw Error("Check Atlas Through date.");
+      const {list,unmatched}=energyAssets(packet,cutoff.value);
+      const term=query.value.toLowerCase().trim();
+      const visible=list.filter(a=>[a.name,a.kind,a.id,...a.aliases,...a.relationships.flatMap(r=>[r.company,r.cik])]
+        .some(s=>s.toLowerCase().includes(term)));
+      status.textContent=visible.length+" / "+list.length+" assets · "+unmatched+" unmatched relationships · Through "+cutoff.value;
+      if (!visible.length) return;
+      results.append(terminalTable(["Inspect","Asset ID","Type","Links","Known","Source"],
+        visible.slice(offset,offset+15).map(a=>[tb(a.name,()=>inspect(a)),a.id,a.kind,a.relationships.length,a.known,a.source])));
+      if (offset) results.append(tb("Previous assets",()=>{offset-=15;draw();}));
+      if (offset+15<visible.length) results.append(tb("More assets",()=>{offset+=15;draw();}));
+    } catch(e){status.textContent=e.message;}
+  }
+  function refresh(){offset=0;draw();}
+  function clear(){token++;packet=null;file.value=query.value="";refresh();}
+  file.onchange=async()=>{
+    const seq=++token,item=file.files[0];packet=null;query.value="";refresh();
+    if (!item) return;
+    try {
+      if (item.size>5000000) throw Error("Use an extract up to 5 MB.");
+      const raw=await item.text();
+      if (seq!==token) return;
+      packet=JSON.parse(raw);
+      if (!packet) throw Error("Empty extract.");
+      refresh();
+    } catch(e){if (seq===token) status.textContent=e instanceof SyntaxError?"Invalid energy asset JSON.":e.message;}
+  };
+  cutoff.addEventListener("input",refresh);query.oninput=refresh;
+  $("atlas-clear").addEventListener("click",clear);
+  controls.append(file,query,tb("Clear facilities",clear));
+  const help=tn("details");
+  help.append(tn("summary","Energy record fields"),tn("p","Local assets and links arrays. Both require id, known, start, end (exclusive or null) and source. Assets require kind (Refinery, Offshore or Pipeline), name, aliases and WGS84 coordinates as [longitude, latitude] pairs. Links require asset (ID), company, cik and role (Owner or Operator). Version the same record ID when correcting or closing a record.","val-note"));
+  panel.append(tn("summary","Energy facilities and issuer relationships"),controls,
+    tn("p","Select a facility to mark it on World. Shapes follow supplied coordinates. Names never establish ownership. Check individual sources and effective dates.","val-note"),
+    status,results,detail,help);
+  $("atlas-detail").before(panel);
 }
