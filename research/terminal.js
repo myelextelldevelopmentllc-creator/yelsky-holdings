@@ -129,6 +129,11 @@ function renderTerminalSearch() {
     );
 }
 function terminalSelect(row) {
+  if (terminalState.selected !== row && terminalState.chartKind === "fundamental") {
+    terminalState.chart = terminalState.history = terminalState.historyRow = null;
+    $("terminal-chart").replaceChildren();
+    $("terminal-chart-status").textContent = "Load history for the selected issuer.";
+  }
   terminalState.selected = row;
   terminalState.request++;
   $("terminal-selected").textContent =
@@ -136,6 +141,7 @@ function terminalSelect(row) {
   renderTerminalSnapshot();
   renderTerminalFiling();
   renderTerminalCheck();
+  if (terminalState.tab === "charts") refreshGraphitePlots();
   renderBrainCompany();
   terminalShell?.changed();
 }
@@ -151,6 +157,7 @@ function terminalTab(name) {
     .forEach((b) =>
       b.setAttribute("aria-pressed", String(b.dataset.terminalTab === name)),
     );
+  if (name === "charts") refreshGraphitePlots();
   if (name === "compare") renderTerminalCompare();
   if (name === "filing") renderTerminalFiling();
   if (name === "brain") renderBrainCompany();
@@ -381,6 +388,7 @@ async function terminalLoadHistory(row) {
       throw Error("History does not match the current snapshot.");
     terminalState.history = data.history;
     terminalState.historyRow = row;
+    refreshGraphitePlots();
     terminalFinancialChart();
   } catch (e) {
     if (token === terminalState.request) status.textContent = e.message;

@@ -3480,3 +3480,9 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 #view-atlas .monitor-header,#view-risk .monitor-controls {display:flex; flex-wrap:wrap; gap:6px; align-items:center}
 #view-atlas label,#view-risk label {min-width:0}
 #view-risk input {width:90px}
+#gp {padding:8px; border:1px solid var(--border-strong); margin-bottom:14px; background:var(--surface)}
+#gp .gp-tools {display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin-bottom:6px}
+#gp .gp-tools label {display:grid;gap:3px;font-size:12px;min-width:0}
+#gp :is(select,input,output) {max-width:100%;min-width:0;overflow-wrap:anywhere}
+#gp :is(svg,input[type="range"]) {display:block;width:100%}
+#gp-source,#gp-plot {overflow-wrap:anywhere;font-size:13px;font-variant-numeric:tabular-nums}

@@ -519,6 +519,7 @@ function renderMacro() {
 
 // Production monitor. Keep the same security keys, research history and saved models.
 function initIssuerMonitor() {
+  initGraphitePlots();
   const monitor = $("issuer-monitor");
   const search = $("monitor-search"), sort = $("monitor-sort");
   const functions = $("graphite-functions");
