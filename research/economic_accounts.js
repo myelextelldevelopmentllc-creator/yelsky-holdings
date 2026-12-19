@@ -36,7 +36,8 @@ const aggregateTools=(()=>{
     }
     const status=tn("p","","val-note"), table=tn("div"), guide=tn("p","","val-note");
     status.setAttribute("role","status");
-    let packet,token=0,offset=0,study;
+    const citations=tn("div",undefined,"monitor-controls");
+    let packet,token=0,offset=0,study,archive=false;
     function draw() {
       table.replaceChildren();
       if (!study) return;
@@ -50,17 +51,48 @@ const aggregateTools=(()=>{
     }
     function update() {
       study=null;offset=0;status.textContent="";draw();
+      citations.replaceChildren();
+      citations.hidden=true;
       guide.textContent=options[mode.value];
       if (!packet) return;
       try {
         check(date.validity.valid && day(date.value),"Choose a valid cutoff.");
         check(packet.analysis===mode.value,"Select the matching analysis or replace this extract.");
-        study=calculate(packet,date.value);draw();
+        study=calculate(packet,date.value);
+        if (archive) {
+          const eligible=packet.publications.filter(item=>item.issued<=date.value);
+          study.note="USDA historical releases · "+study.note;
+          if (eligible.length) {
+            citations.hidden=false;
+            citations.append(tn("span","Source reports"));
+            for(const item of eligible) {
+              const link=tn("a",item.vintage+" ↗");
+              link.href=item.url;
+              link.target="_blank";
+              link.rel="noopener noreferrer";
+              citations.append(link);
+            }
+            const note=mode.value==="Crop balance"?
+              "Selected editions only. Changes compare the earliest and latest eligible editions shown.":
+              "Net sales use current marketing year totals. Dec 7, 2023 uses reported new sales less purchases and cancellations. "+
+              "Rounding can leave a residual. Sales outstanding do not predict shipments.";
+            citations.append(tn("span",note,"val-note"));
+          } else study.note="No archived wheat report was published by this date.";
+        } else study.note="Private extract · "+study.note;
+        draw();
       } catch(e) {status.textContent=e.message;}
     }
-    function clear(){token++;file.value="";packet=null;query.value="";update();}
+    function clear(){token++;file.value="";packet=null;archive=false;query.value="";update();}
+    function showArchive(name) {
+      clear();
+      mode.value=name;
+      local.open=false;
+      packet=wheatArchive(name);
+      archive=true;
+      update();
+    }
     file.onchange=async()=>{
-      const seq=++token,item=file.files[0];packet=null;query.value="";update();
+      const seq=++token,item=file.files[0];packet=null;archive=false;query.value="";update();
       if (!item) return;
       local.open=true;
       try {
@@ -72,7 +104,11 @@ const aggregateTools=(()=>{
         packet=data;mode.value=data.analysis;update();
       } catch(e) {if (seq===token) status.textContent=e instanceof SyntaxError?"Invalid aggregate JSON.":e.message;}
     };
-    mode.onchange=clear;date.oninput=update;query.oninput=()=>{offset=0;draw();};
+    mode.onchange=()=>{
+      if (id==="release-analysis" && ["Crop balance","Export sales"].includes(mode.value)) showArchive(mode.value);
+      else clear();
+    };
+    date.oninput=update;query.oninput=()=>{offset=0;draw();};
     form.append(tb("Clear extract",clear));
     const detail=tn("details");
     detail.append(tn("summary","File structure"),tn("p",hint+" Each row needs known (first available ISO date) and source. Revisions replace earlier versions of the same observation. Local files only.","val-note"));
@@ -87,9 +123,15 @@ const aggregateTools=(()=>{
       }
     });
     local.append(detail);
-    panel.append(tn("summary",title),published,
-      tn("p","Published observations open without a file. The analyses below require private inputs with release dates.","val-note"),
-      form,guide,local,status,table);
+    const actions=tn("div",undefined,"monitor-controls");
+    actions.append(published);
+    if (id==="release-analysis") {
+      actions.append(tb("USDA wheat balance",()=>showArchive("Crop balance")),
+        tb("USDA wheat sales",()=>showArchive("Export sales")));
+    }
+    panel.append(tn("summary",title),actions,
+      tn("p","Published observations open without a file. Private extracts require release dates.","val-note"),
+      form,guide,local,status,citations,table);
     $("global-economy").before(root);update();
   }
   return {text,day,number,check,fields,latest,mount};
