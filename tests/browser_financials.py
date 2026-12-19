@@ -11,6 +11,7 @@ from playwright.sync_api import sync_playwright, expect
 def fixture(path):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from test_sec_market_caps import SecCapTests
+    from research.database import import_companyfacts
     from research.report import build_report
     from research.screening import run_screens
     case = SecCapTests()
@@ -18,6 +19,12 @@ def fixture(path):
     try:
         db = case.db
         db.execute("UPDATE listing_observations SET classification='sec_issuer'")
+        # Exercise the full six-year, newest-first history emitted by annual_metrics.
+        older = [{"start": f"{year-1}-10-01", "end": f"{year}-09-30", "val": 75 + (year-2021)*5,
+                  "accn": f"fixture-{year}", "form": "10-K", "filed": f"{year}-11-01"}
+                 for year in range(2021, 2025)]
+        facts = {"cik": 320193, "facts": {"us-gaap": {"Revenues": {"units": {"USD": older}}}}}
+        import_companyfacts(db, facts, case.meta(facts))
         run_screens(db, Path("config/screens.json"), "2026-11-17", case.case.path / "screens.csv")
         result = build_report(db, path / "index.html", "2026-11-17", external_data=True)
         html = path / "index.html"
@@ -31,6 +38,18 @@ def fixture(path):
 def check_plots(page):
     from datetime import date, timedelta
     expect(page.locator("#gp-plot svg")).to_be_visible()
+    dates = [f"{year}-09-30" for year in range(2021, 2027)]
+    expect(page.locator("#gp-history tbody tr td:first-child")).to_have_text(dates[:0:-1])
+    expect(page.locator("#gp-plot output strong")).to_have_text(dates[-1])
+    expect(page.locator("#gp-plot output b")).to_have_text("120")
+    with page.expect_download() as download:
+        page.locator("#gp-output").click()
+    with open(download.value.path(), encoding="utf-8-sig") as stream:
+        years = list(csv.DictReader(stream))
+    assert [item["label"] for item in years] == dates
+    assert [float(item["value"]) for item in years] == [75, 80, 85, 90, 100, 120]
+    print("GP fiscal summary, latest observation and six-year chronological export passed")
+
     def upload(kind, data):
         page.locator("#gp-" + kind).set_input_files({"name":kind+".csv","mimeType":"text/csv","buffer":data.encode()})
         expect(page.locator("#gp-load")).to_contain_text(kind+".csv")

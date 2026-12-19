@@ -1,6 +1,31 @@
 /* Imperial Graphite v1. Both workspace layouts share the same visual system. */
 :root {
   --toolbar: #382d48;
+  --carbon: #080809;
+  --anthracite: #242429;
+  --grid: #272729;
+  --pewter: #96939d;
+  --steel: #829cb4;
+  --brass: #c4a36c;
+  --gain: #83b39a;
+  --loss: #c38189;
+  --body-up: #174d32;
+  --body-down: #5b2028;
+  --body-flat: var(--anthracite);
+  --wick-up: #668d74;
+  --wick-down: #a15c65;
+  --wick-flat: var(--pewter);
+  --edge-up: #315b43;
+  --edge-down: #70343d;
+  --relationship: #395454;
+  --positive: #102c20;
+  --negative: #351317;
+  --positive-scale: #101d16, var(--positive), #123d28, var(--body-up), #1d6040;
+  --negative-scale: #211315, var(--negative), #48191f, var(--body-down), #702932;
+  --control: 25px;
+  --gap: 3px;
+  --figures: "Iosevka","DejaVu Sans Mono","Liberation Mono",monospace;
+  --ui: "Iosevka Aile","Roboto Condensed","DejaVu Sans Condensed","Liberation Sans",sans-serif;
   --selected: #34516a;
   --field: #aa96c5;
   --chrome: #111113;
@@ -3410,15 +3435,15 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
   }
   :root :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .sidebar :focus-visible, .shell-bar :focus-visible { outline-color: #e5d2fa; }
-  :root[data-theme="dark"] :is(input[type="search"], #terminal-command-query,
+  :root[data-theme="dark"]:not([data-graphite]) :is(input[type="search"], #terminal-command-query,
     #terminal-search, #shell-template-name):enabled {
     background: var(--field);
     border-color: var(--chrome-label);
     color: #141119;
     caret-color: #080809;
   }
-  :root[data-theme="dark"] input[type="search"]::placeholder,
-  :root[data-theme="dark"] :is(#terminal-command-query, #terminal-search, #shell-template-name)::placeholder {
+  :root[data-theme="dark"]:not([data-graphite]) input[type="search"]::placeholder,
+  :root[data-theme="dark"]:not([data-graphite]) :is(#terminal-command-query, #terminal-search, #shell-template-name)::placeholder {
     color: #32273f;
     opacity: 1;
   }
@@ -3432,18 +3457,6 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 }
 
 /* Imperial Graphite · SEC financial workstation */
-[data-graphite] :is(.health-section,.health-card,.metric-card,.panel,.hero,.page-heading,.topline,.shell-bar) {
-  box-shadow:none; border-radius:2px; padding:10px; margin-block:6px;
-}
-[data-graphite] :is(.page-heading,.hero) h1 {font-size:1.15rem; letter-spacing:0; line-height:1.25}
-[data-graphite] .main {padding:6px 12px 24px; min-width:0}
-[data-graphite] #graphite-functions {display:flex; flex-wrap:wrap; gap:2px; margin:4px 0}
-[data-graphite] #graphite-functions button {
-  background:var(--toolbar); color:#eee9f4; padding:5px 8px; flex:1; border:1px solid #615673;
-  display:block; font:bold 13px/18px monospace; min-height:36px; border-radius:1px;
-}
-[data-graphite] #graphite-functions button:is(:hover,:focus-visible) {background:var(--selected)}
-#graphite-functions small {display:block; font-weight:400; color:#e0d7eb}
 #market-board {margin:4px 0;padding:8px 10px}
 #market-board iframe {display:block;width:100%;height:clamp(510px,69vh,850px);border:0;margin-top:8px}
 #market-board .monitor-controls {display:flex;flex-wrap:wrap;gap:4px}
@@ -3469,8 +3482,6 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 #issuer-monitor td span {display:inline-block; max-width:clamp(9rem,15vw,24rem); vertical-align:middle; overflow:hidden; text-overflow:ellipsis}
 #issuer-monitor td button {min-width:62px; margin-right:6px; color:var(--accent); font-weight:bold; background:var(--surface-2)}
 @media(max-width:700px) {
-  [data-graphite] #graphite-functions button {flex:1 1 29%; padding:3px; min-width:58px}
-  [data-graphite] #graphite-functions small {font-size:10px}
   #issuer-monitor td span {display:none}
   #issuer-monitor td button {min-height:40px; margin:0}
   [data-graphite] .main {padding:4px}
@@ -3534,3 +3545,291 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 #official-series .health-card a {display:block;margin-top:10px;font-size:12px}
 .source-line {display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;border-top:1px solid var(--border);padding:6px 0}
 .source-line span {color:var(--text)}
+
+/* Imperial Graphite · institutional SEC workspace. Shared primitives. */
+:root[data-graphite] {font:13px/18px var(--ui);font-variant-numeric:tabular-nums}
+:root[data-graphite][data-theme="dark"] {
+  --bg:var(--carbon);--surface:var(--chrome);--surface-2:var(--anthracite);
+  --border-strong:var(--border);--text:var(--ink);--muted:var(--pewter);
+  --accent:var(--steel);--accent-soft:var(--selected);--focus:var(--field);
+  --gold:var(--brass);--gold-soft:var(--anthracite);--teal:var(--steel)
+}
+:root[data-graphite] :is(.health-section,.health-card,.metric-card,.panel,.hero,.page-heading,.topline,.shell-bar,.connected-panel,.exposure-card,.exposure-edge,.brain-layout>*,.identity-filing) {
+  box-shadow:none;border-radius:1px;padding:6px 8px;margin-block:var(--gap);min-width:0
+}
+[data-graphite] :is(.hero,.page-heading) h1 {font-size:15px;letter-spacing:0;line-height:20px}
+[data-graphite] :is(h1,h2,h3,p,.eyebrow,.val-note) {margin-block:3px;line-height:18px}
+[data-graphite] :is(h2,h3){font-size:14px;letter-spacing:0}
+[data-graphite] :is(.val-note,.eyebrow,small){font-size:12px;letter-spacing:0}
+[data-graphite] .app {display:block}
+[data-graphite] .main {padding:0 6px 26px;min-width:0;max-width:none}
+[data-graphite] :is(.health-grid,.desk-columns,.brain-layout,.scan-grid,.filters) {gap:var(--gap);margin-block:var(--gap)}
+[data-graphite] .main :is(button.btn,button.icon-button,.terminal-tabs button,.shell-switch,input:not([type=checkbox],[type=radio],[type=range],[type=file]),select),
+[data-graphite] #shell-tools .shell-bar :is(button,select), [data-graphite] #issuer-monitor :is(button,input,select),
+[data-graphite] #gp button {
+  font:13px/17px var(--ui);border:1px solid var(--border);border-radius:2px;padding:3px 8px;
+  min-height:var(--control);height:auto;box-shadow:none;background:var(--surface-2);color:var(--ink);margin-block:0;
+  letter-spacing:0;min-width:0;text-transform:none
+}
+[data-graphite] .main :is(input[type=search],input[type=text],input[type=number]):enabled {
+  background:var(--bg);border-color:var(--muted);color:var(--ink);caret-color:var(--ink)
+}
+[data-graphite] .main :is(input,select):focus-visible {outline:2px solid var(--focus);outline-offset:1px;box-shadow:none}
+[data-graphite] .main :is(input,textarea)::placeholder {color:var(--muted);opacity:1}
+[data-graphite] .main :is(button:not(:disabled),summary):hover {border-color:var(--accent);text-decoration:underline}
+[data-graphite] .main :is(button.btn,.terminal-tabs button)[aria-pressed=true],
+[data-graphite] #market-board button[aria-pressed=true] {background:var(--selected);color:var(--chrome-text);border-bottom:2px solid var(--chrome-text)}
+[data-graphite] .main :is(table td,table th) {padding:2px 7px;line-height:18px;font-size:13px;font-variant-numeric:tabular-nums}
+[data-graphite] .main :is(table th,.health-card h3) {font:600 13px/18px var(--ui);background:var(--surface-2);letter-spacing:0;text-transform:none;color:var(--ink)}
+[data-graphite] .main .tablewrap {border-radius:1px;max-width:100%;overflow:auto}
+[data-graphite] .main a:not(.identity,.btn,.active) {color:var(--accent)}
+[data-graphite] :is(.main .kv strong, .numeric, #gp-history td,#issuer-monitor td) {font-family:var(--figures)}
+[data-graphite] :is(.main .kv) {padding:3px 6px;margin:0;gap:6px;line-height:18px;font-size:13px}
+[data-graphite][data-density=compact] .main :is(table td,table th,.kv) {padding-block:0}
+[data-graphite] :is(.main .kv strong) {font-size:13px;text-align:right}
+[data-graphite] .research-status {
+  position:fixed;bottom:0;left:0;right:0;z-index:10;display:flex;gap:24px;
+  background:var(--surface);color:var(--muted);padding:2px 9px;border-top:1px solid var(--border);
+  font:12px/18px var(--figures);overflow:auto;white-space:nowrap
+}
+[data-graphite] .research-status span:first-child{color:var(--ink)}
+/* Reuse the existing navigation tree so bookmarks and the keyboard directory agree. */
+[data-graphite] .main .topline {
+  display:flex;position:relative;align-items:center;flex-wrap:wrap;gap:5px;height:auto;min-height:37px;
+  padding:4px 0;margin:0;background:var(--bg);border-bottom:1px solid var(--border)
+}
+[data-graphite] .main .sidebar {display:flex;flex-flow:row;align-items:center;position:relative;
+  gap:8px;overflow:visible;width:auto;height:auto;max-height:none;padding:0 5px 0 0;border:0;background:var(--bg)}
+[data-graphite] .main .sidebar .identity {padding:0 5px;margin:0;color:var(--ink)}
+[data-graphite] .identity strong {font:600 16px/24px var(--ui);letter-spacing:.21em}
+[data-graphite] :is(.identity .mark,.identity small,.side-foot,.nav-icon,.topline .breadcrumb,.shell-edition strong,#shell-brain) {display:none}
+[data-graphite] #shell-mobile-nav {display:inline-flex;align-items:center}
+[data-graphite] #shell-sidebar-nav {display:none}
+[data-graphite] #shell-mobile-nav[aria-expanded=true]+#shell-sidebar-nav {
+  display:flex;flex-direction:column;position:absolute;top:calc(100% + 5px);left:0;width:min(330px,94vw);max-height:80dvh;
+  overflow:auto;z-index:40;padding:7px;gap:5px;background:var(--paper);color:var(--ink);border:1px solid var(--muted)
+}
+[data-graphite] #shell-sidebar-nav :is(.side-nav,.side-section,.side-bottom) {display:block;margin:0;padding:0}
+[data-graphite] #shell-sidebar-nav .side-nav a {display:flex;padding:4px 6px;font-size:13px}
+[data-graphite] #shell-sidebar-nav details:not([open]) nav {display:none}
+[data-graphite] #shell-sidebar-nav summary {padding:5px;color:var(--ink)}
+[data-graphite] .topline .global-search-wrap {flex:1 1 125px;max-width:390px;width:auto;min-width:120px;margin-left:auto}
+[data-graphite] .main .global-search {padding:0;gap:3px;min-height:0;height:auto;background:none;border:0}
+[data-graphite] .global-search span {display:none}
+[data-graphite] .main .global-search input {width:100%;padding:3px 7px}
+[data-graphite] #graphite-functions {display:flex;flex-wrap:wrap;gap:2px;margin:0;align-items:center}
+[data-graphite] .main #graphite-functions button {
+  font:600 13px/18px var(--ui);padding:3px 6px;display:flex;align-items:center;
+  gap:4px;border:0;border-radius:1px;background:var(--bg);color:var(--muted)
+}
+[data-graphite] #graphite-functions small {font:13px/18px var(--ui);color:var(--ink)}
+[data-graphite] .main #graphite-functions button[aria-pressed=true] {background:var(--selected);color:var(--chrome-text);box-shadow:inset 0 -2px var(--chrome-text)}
+[data-graphite] #graphite-functions [aria-pressed=true] small {color:var(--chrome-text)}
+[data-graphite] #shell-tools {margin:0 0 3px;border:0}
+[data-graphite] #shell-tools .shell-bar {margin:0;padding:2px 6px;gap:5px;background:var(--toolbar);border:0;color:var(--chrome-text)}
+[data-graphite] .shell-edition span {font:13px/18px var(--ui);color:var(--chrome-text)}
+[data-graphite] #shell-navigation>summary {padding:3px 9px;color:var(--chrome-text);font-size:13px}
+[data-graphite] #shell-navigation[open] {flex-basis:100%;background:var(--surface);color:var(--ink)}
+[data-graphite] #shell-navigation[open]>summary {background:var(--selected)}
+[data-graphite] #shell-status:empty {display:none}
+[data-graphite] .main #issuer-monitor :is(.monitor-controls,.monitor-header,.monitor-footer) {gap:4px;padding:3px 7px}
+[data-graphite] #issuer-monitor td :is(span,button) {font-family:var(--ui)}
+[data-graphite] #issuer-monitor td button {padding:0 4px;min-height:20px;color:var(--accent);font-size:12px}
+[data-graphite] #issuer-monitor td:first-child button:first-child {min-width:58px;font-family:var(--figures);font-weight:bold}
+[data-graphite] #market-board {padding:3px 7px}
+[data-graphite] :is(#issuer-monitor,#market-board) {margin-block:var(--gap)}
+[data-graphite] :is(#view-terminal>.page-heading,#view-desk>.page-heading,[data-terminal-panel=charts]>h2) {display:none}
+/* Linked equity and historical price presentation */
+[data-graphite] #view-terminal .equity-context {padding:0;display:flex;flex-wrap:wrap;align-items:center;gap:3px}
+[data-graphite] .function-strip {display:flex;align-items:center;background:var(--toolbar);color:var(--chrome-text);gap:5px;flex-wrap:wrap;width:100%;padding:2px}
+[data-graphite] .function-strip>strong {margin-left:auto;padding:0 7px;font:600 14px/20px var(--ui)}
+[data-graphite] .security-picker>summary {background:var(--field);color:var(--carbon);padding:3px 12px;cursor:pointer;font:bold 14px/19px var(--figures)}
+[data-graphite] .security-picker[open] {width:100%;padding:4px;background:var(--paper);color:var(--ink)}
+[data-graphite] .security-picker[open]>summary {width:fit-content}
+[data-graphite] .security-picker label {display:flex;gap:6px;align-items:center;margin:5px 0;flex-wrap:wrap}
+[data-graphite] .main #terminal-search {flex:1 1 200px;width:auto}
+[data-graphite] .main .terminal-tabs {display:flex;gap:3px;flex-wrap:wrap;margin:0;padding:0;align-items:center}
+[data-graphite] .terminal-toolbox>summary {border:1px solid var(--muted);padding:2px 8px;border-radius:1px}
+[data-graphite] .terminal-toolbox[open] {display:flex;gap:4px;flex-wrap:wrap}
+[data-graphite] .terminal-toolbox[open]>summary {margin:0}
+[data-graphite] .terminal-toolbox>div {gap:3px}
+[data-graphite] .main #terminal-selected {font-size:14px;margin:3px 6px;overflow-wrap:anywhere;flex:1 1 auto}
+[data-graphite] #issuer-market {padding:0 4px 3px;display:flex;align-items:center;gap:4px;flex-wrap:wrap;border:0;margin:0;flex-basis:100%}
+[data-graphite] #issuer-market :is(#owner-price,#personal-stream) {display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0;border:0;padding:0}
+[data-graphite] #personal-stream[open] {flex-basis:100%}
+[data-graphite] #issuer-market :is(.feed-grid:empty,output:empty,div:empty) {display:none}
+[data-graphite] #issuer-market .feed-grid:not(:empty) {flex-basis:100%;order:3}
+[data-graphite] #issuer-market :is(#owner-price output,#owner-price div) {min-width:0;overflow-wrap:anywhere}
+[data-graphite] #issuer-market .val-note {margin:0}
+[data-graphite] [data-terminal-panel=charts] {padding:0;margin:0;background:var(--bg);border:0}
+[data-graphite] #gp {padding:0;margin:0 0 5px;display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap);min-width:0}
+[data-graphite] #gp .gp-tools {display:flex;align-items:center;gap:4px;padding:3px;margin:0}
+[data-graphite] #gp .gp-tools label {display:flex;align-items:center;gap:4px;padding:0 3px;color:var(--muted)}
+[data-graphite] #gp .gp-tools select {width:auto;max-width:100%;margin:0;padding:2px 6px;border-radius:2px;background:var(--surface-2);border:1px solid var(--border);font:13px/18px var(--ui)}
+[data-graphite] #gp .gp-tools select:enabled {color:var(--ink)}
+[data-graphite] #gp .gp-tools select:disabled {color:var(--muted);border-style:dashed}
+[data-graphite] #gp .gp-tools select:focus-visible {outline:2px solid var(--focus)}
+[data-graphite] #view-terminal #gp-plot input[type=range] {padding:0}
+[data-graphite] .main [data-terminal-panel=charts].health-section {margin:0;background:var(--bg);padding:0}
+[data-graphite] #macro-panel {margin:3px 0}
+[data-graphite] #macro-panel .macro-heading {margin-bottom:4px}
+[data-graphite] #macro-panel .chart-empty {margin:0;padding:3px 0;min-height:0}
+[data-graphite] #macro-panel .macro-chart-grid:has(>.chart-empty) {display:block}
+[data-graphite] #macro-panel .macro-heading h2 {font-size:14px}
+[data-graphite] #desk-indicators .health-card strong, [data-graphite] #terminal-snapshot .health-card strong {font:600 16px/19px var(--figures);margin:2px 0}
+[data-graphite] .main #view-terminal .health-card {min-height:0}
+[data-graphite] .shell-edition #view-name {display:inline;font-size:14px;letter-spacing:0;color:var(--chrome-text)}
+[data-graphite] #terminal-command-results [aria-selected=true] {background:var(--selected);color:var(--chrome-text)}
+[data-graphite] .main .side-nav a.active {color:var(--chrome-text);background:var(--selected)}
+[data-graphite] .main :is(.terminal-search-results,.terminal-tabs) button {white-space:normal;overflow-wrap:anywhere}
+[data-graphite] #view-terminal #terminal-search {padding:4px 7px;font:13px/17px var(--ui);border-radius:2px}
+[data-graphite] #gp>details {margin:2px 8px 2px auto;min-width:0}
+[data-graphite] #gp>details[open] {flex-basis:100%;padding:4px}
+[data-graphite] #gp>details summary {color:var(--accent);cursor:pointer}
+[data-graphite] #gp-layout {display:grid;flex-basis:100%;grid-template-columns:minmax(0,1fr) 6px max(294px,var(--facts-width,25%));gap:0;min-width:0}
+[data-graphite] :is(.gp-main,#gp-facts,#gp-history) {min-width:0;background:var(--bg);border:1px solid var(--border)}
+[data-graphite] #gp-facts {overflow:auto}
+[data-graphite] #gp-divider {cursor:col-resize;touch-action:none;background:var(--border);border-inline:2px solid var(--bg)}
+[data-graphite] #gp-divider:is(:focus-visible,:hover) {background:var(--focus)}
+[data-graphite] #gp-layout:has(#gp-facts[hidden]) #gp-divider,
+[data-graphite] #gp.expanded #gp-divider {display:none}
+[data-graphite] #view-atlas h1 {font-size:15px;margin:0}
+[data-graphite] #atlas-map {max-height:calc(100dvh - 280px);min-height:180px}
+[data-graphite] #gp-facts>strong {display:block;padding:5px 6px;overflow-wrap:anywhere}
+[data-graphite] #gp-facts button {margin:5px 3px}
+[data-graphite] #gp-layout:has(#gp-facts[hidden]),[data-graphite] #gp.expanded #gp-layout {grid-template-columns:minmax(0,1fr)}
+[data-graphite] #gp-source {padding:3px 7px;background:var(--surface-2);margin:0;line-height:18px}
+[data-graphite] #gp h3 {padding:3px 7px;background:var(--surface-2);margin:0;font-size:13px}
+[data-graphite] #gp-history {flex-basis:100%}
+[data-graphite] #gp-history:empty {display:none}
+[data-graphite] #gp-history :is(td,th) {text-align:right}
+[data-graphite] #gp-history :is(td,th):first-child {text-align:left}
+[data-graphite] #gp-history table {width:100%;border-collapse:collapse}
+[data-graphite] #gp-plot output {display:flex;gap:4px 16px;flex-wrap:wrap;align-items:center;padding:5px 8px;font:13px/20px var(--figures)}
+[data-graphite] #gp-plot output b {font-size:16px}
+[data-graphite] #gp-plot :is(.gain,.loss,.study) {font-weight:bold}
+[data-graphite][data-theme=dark] #gp-plot .gain {color:var(--gain)}
+[data-graphite][data-theme=dark] #gp-plot .loss {color:var(--loss)}
+[data-graphite] #gp-plot .study {color:var(--gold)}
+[data-graphite] #gp-plot svg {font-family:var(--figures);cursor:crosshair;margin:0;max-height:none;background:var(--bg)}
+[data-graphite] #gp-plot input[type=range] {accent-color:var(--accent);margin:0;height:16px}
+[data-graphite] #gp-plot .val-note {padding:1px 6px}
+[data-graphite] #gp.expanded {position:fixed;inset:0;z-index:60;background:var(--bg);overflow:auto;align-content:start}
+[data-graphite] #gp.expanded :is(#gp-facts,#gp-history) {display:none}
+[data-graphite] #terminal-filing .health-section {padding:4px 6px}
+[data-graphite] #terminal-filing td:nth-child(2) {text-align:right;font-family:var(--figures)}
+[data-graphite] #terminal-filing h3 {background:var(--surface-2);padding:3px 5px}
+[data-graphite] :is(#private-feed-settings,#provider-status) input {max-width:100%}
+@media(min-width:1180px) {
+  [data-graphite] #terminal-filing {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;align-items:start}
+  [data-graphite] #terminal-filing>.health-section:first-of-type {grid-row:1/span 4;grid-column:2}
+  [data-graphite] #terminal-filing>.health-section:nth-of-type(n+2) {grid-column:1/-1}
+  [data-graphite] #terminal-filing {align-content:start}
+}
+@media(max-width:1530px) {
+  [data-graphite] .main #graphite-functions button {font-size:0;gap:0;padding-inline:7px}
+}
+@media(max-width:1190px) {
+  [data-graphite] .main #graphite-functions {order:5;width:100%}
+  [data-graphite] .main #graphite-functions button {font-size:12px;gap:4px}
+}
+@media(max-width:920px) {
+  [data-graphite] #gp-layout {grid-template-columns:minmax(0,1fr)}
+  [data-graphite] #gp-divider {display:none}
+  [data-graphite] .main #graphite-functions button {font-size:0;gap:0}
+  [data-graphite] #gp .gp-tools label {flex-wrap:wrap}
+  [data-graphite] .research-status {position:static;flex-wrap:wrap;white-space:normal;gap:2px 14px}
+  [data-graphite] .main {padding:0 3px 8px}
+  [data-graphite] #shell-tools .shell-bar {gap:3px}
+  [data-graphite] .function-strip>strong {display:none}
+  [data-graphite] #issuer-monitor td button {min-height:32px}
+}
+@media(max-width:600px) {
+  [data-graphite] #view-terminal .health-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  [data-graphite] .main #graphite-functions {flex-wrap:nowrap;overflow-x:auto}
+  [data-graphite] .main #graphite-functions button {min-height:34px;flex-shrink:0}
+  [data-graphite] .topline .global-search-wrap {order:4;flex-basis:100%;max-width:none}
+  [data-graphite] .main #terminal-command-open {margin-left:auto}
+  [data-graphite] .shell-edition {width:100%}
+  [data-graphite] #gp .gp-tools label {max-width:100%}
+  [data-graphite] .main .equity-context .terminal-tabs button {flex:0 1 auto}
+}
+
+/* Desk, official releases and portfolio analytics share compact table geometry. */
+[data-graphite] :is(.desk-overview,.macro-workspace,.risk-panels) {display:grid;gap:var(--gap);align-items:start;min-width:0}
+[data-graphite] .desk-overview {grid-template-columns:repeat(4,minmax(0,1fr));align-items:stretch}
+[data-graphite] .macro-workspace {grid-template-columns:repeat(2,minmax(0,1fr))}
+[data-graphite] .desk-overview .health-section {max-height:260px;overflow:auto}
+[data-graphite] .desk-overview .news-item {padding:4px;margin:0}
+[data-graphite] .desk-overview .news-item a {font-size:13px;line-height:18px}
+[data-graphite] .desk-overview .desk-watchlist-row {padding:2px;gap:4px}
+[data-graphite] :is(.desk-overview,.macro-workspace,.risk-panels,#risk-history) :is(h2,h3),
+[data-graphite] #view-risk h1 {
+  font:600 14px/18px var(--ui);letter-spacing:0;background:var(--surface-2);margin:0 0 4px;padding:3px 6px;color:var(--ink)
+}
+[data-graphite] :is(#view-desk > details:not(#market-board),#risk-history details) {padding:4px 6px;margin:3px 0;border:1px solid var(--border)}
+[data-graphite] .main summary {cursor:pointer}
+[data-graphite] #official-series .health-grid {display:block;margin:4px 0;max-height:62vh;overflow:auto}
+[data-graphite] #official-series .health-grid:empty {display:none}
+[data-graphite] #official-series .health-grid .health-card {
+  display:grid;grid-template-columns:minmax(110px,1.6fr) minmax(80px,.95fr) minmax(85px,1.55fr) minmax(80px,1fr);
+  align-items:baseline;gap:2px 8px;margin:0;padding:3px 5px;border:0;border-bottom:1px solid var(--border);
+  font:13px/18px var(--ui);overflow-wrap:anywhere
+}
+[data-graphite] #official-series .health-grid .health-card>span {grid-column:1;grid-row:1;font-size:13px}
+[data-graphite] #official-series .health-grid .health-card>strong {grid-column:2;grid-row:1;font:600 13px/18px var(--figures);text-align:right;margin:0}
+[data-graphite] #official-series .health-grid .metric-period {grid-column:3;grid-row:1;margin:0}
+[data-graphite] #official-series .health-grid .health-card>a {grid-column:4;grid-row:1;margin:0}
+[data-graphite] #official-series .health-grid .health-card>:is(details,p:not(.metric-period)) {grid-column:1/-1;margin:0;font-size:12px}
+[data-graphite] #official-series .health-grid .health-card details[open] {padding:4px;background:var(--bg)}
+[data-graphite] #official-series .health-grid summary {color:var(--accent)}
+[data-graphite] #treasury-curve {display:grid;grid-template-columns:minmax(155px,1fr) minmax(220px,1.7fr);gap:0 8px;padding:5px 7px}
+[data-graphite] #treasury-curve>* {grid-column:1}
+[data-graphite] #treasury-curve strong {font-size:16px}
+[data-graphite] #treasury-curve .source-line {padding:1px 0}
+[data-graphite] #treasury-curve .yield-profile {grid-column:2;grid-row:1/span 7;align-self:center}
+[data-graphite] #treasury-curve .yield-profile svg {display:block;font:16px var(--ui);width:100%;max-width:480px;margin:auto}
+[data-graphite] #treasury-curve p:last-child {grid-column:1/-1}
+[data-graphite] #global-economy :is(.filters,.economy-profile-controls,.economy-screen-controls) {padding:4px 0;gap:4px}
+[data-graphite] #global-economy :is(#economy-results,#economy-profile-table,#economy-screen-results) {max-height:320px;overflow:auto}
+[data-graphite] #global-economy th {position:sticky;top:0}
+[data-graphite] #global-economy td:not(:first-child) {text-align:right}
+[data-graphite] .risk-panels {grid-template-columns:repeat(2,minmax(0,1fr));margin:4px 0}
+[data-graphite] .risk-panels>section {border:1px solid var(--border);min-width:0;background:var(--bg)}
+[data-graphite] .risk-panels p {padding:3px 6px}
+[data-graphite] #view-risk .terminal-table :is(th,td) {text-align:right;min-width:unset;white-space:nowrap}
+[data-graphite] #view-risk .terminal-table :is(th,td):first-child {text-align:left}
+[data-graphite] #view-risk .terminal-table td:not(:first-child) {font-family:var(--figures)}
+[data-graphite] #view-risk .monitor-controls {margin:4px 0;gap:4px;flex-wrap:wrap}
+[data-graphite] #view-risk :is(label,input) {min-width:0;max-width:100%}
+[data-graphite] #view-risk #risk-import {width:260px}
+[data-graphite] #view-risk meter {width:100%;min-width:70px;height:12px}
+[data-graphite] #view-risk meter::-webkit-meter-bar {background:var(--surface-2);border:0}
+[data-graphite] #view-risk meter::-webkit-meter-optimum-value {background:var(--accent)}
+[data-graphite] #risk-table>h2 {font:600 17px/24px var(--figures)}
+[data-graphite] #risk-drawdown :is(svg,input,output) {display:block;width:100%;margin:0;font:12px var(--figures)}
+[data-graphite] #risk-drawdown output {padding:4px 8px}
+[data-graphite] #risk-drawdown output b {margin-left:12px;color:var(--gold)}
+[data-graphite] #risk-history .risk-panels {grid-template-columns:minmax(230px,1fr) minmax(275px,1fr) minmax(340px,2fr)}
+[data-graphite] #view-universe .scan-heading {display:flex;justify-content:space-between;gap:4px;align-items:center;flex-wrap:wrap}
+[data-graphite] .main #view-universe .scan-heading h1 {font-size:15px;line-height:20px;margin:0;letter-spacing:0}
+[data-graphite] #view-universe :is(.hero,.scan-grid,.panel-toolbar,.filters,.strategy-grid,.pagination,.snapshot-strip) {gap:4px;margin-block:4px;padding:5px}
+[data-graphite] .main :is(.metric-card,.strategy) {padding:5px 8px;border-radius:1px;box-shadow:none;min-height:0}
+[data-graphite] .main :is(.hero p,.strategy small,.metric-card small) {font-size:12px;line-height:16px;margin:2px 0}
+[data-graphite] .main .metric-card strong {font:600 16px/20px var(--figures);margin:0}
+[data-graphite] :is(.brain-layout>*,.val-panel,.val-controls,.scan-checks,.calendar-toolbar) {gap:4px;margin-block:4px;padding:6px;border-radius:1px;box-shadow:none}
+[data-graphite] :is(.val-panel,.brain-layout,.scan-grid,.calendar-toolbar,.scan-checks) label {font-size:13px;line-height:18px;margin-bottom:3px}
+[data-graphite] .main #view-models :is(.val-button,.val-controls select,.val-controls input) {border-radius:1px;padding:3px 6px;min-height:25px;font:13px/18px var(--ui)}
+@media(max-width:1120px) {
+  [data-graphite] .desk-overview {grid-template-columns:repeat(2,minmax(0,1fr))}
+  [data-graphite] .macro-workspace {grid-template-columns:minmax(0,1fr)}
+  [data-graphite] #risk-history .risk-panels {grid-template-columns:repeat(2,minmax(0,1fr))}
+  [data-graphite] #risk-history .risk-panels>section:last-child {grid-column:1/-1}
+}
+@media(max-width:740px) {
+  [data-graphite] :is(.risk-panels,.desk-overview), [data-graphite] #risk-history .risk-panels {grid-template-columns:minmax(0,1fr)}
+  [data-graphite] #treasury-curve {display:block}
+  [data-graphite] #official-series .health-grid .health-card {grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  [data-graphite] #official-series .health-grid .metric-period {grid-column:1;grid-row:2}
+  [data-graphite] #official-series .health-grid .health-card>a {grid-column:2;grid-row:2}
+}

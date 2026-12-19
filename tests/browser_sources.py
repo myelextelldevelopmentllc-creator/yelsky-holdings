@@ -14,6 +14,10 @@ def fixture(route):
     headers={"Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"Authorization"}
     if route.request.method=="OPTIONS":
         return route.fulfill(status=204,headers=headers)
+    if route.request.url in (host+"uk-register",host+"availability"):
+        for token,code in (("b",401),("c",403)):
+            if route.request.headers.get("authorization")=="Bearer "+token*64:
+                return route.fulfill(status=code,headers=headers,body="private rejection detail")
     if route.request.url == host+"uk-register":
         assert route.request.headers.get("authorization")=="Bearer "+"a"*64
         action=route.request.post_data_json["action"]
@@ -42,14 +46,51 @@ def check(browser,width):
         page.route(host+"**",fixture)
     page.goto(url+"#storage",wait_until="domcontentloaded",timeout=90000)
     panel = page.locator("#provider-status")
-    panel.locator("summary").click(timeout=130000)
+    panel.locator("summary").first.click(timeout=130000)
     inspect=panel.get_by_text("Check connections",exact=True)
     inspect.click()
-    expect(panel).to_contain_text("Enroll this browser")
+    expect(panel).to_contain_text("Public coverage only",timeout=16000)
+    assert panel.locator(".source-line").count()>0
+    assert page.evaluate("localStorage.getItem('yelsky.quote.device')") is None
     if not online:
-        page.evaluate("localStorage.setItem('yelsky.quote.device','b'.repeat(64))")
-        inspect.click()
-        expect(panel).to_contain_text("Approval required")
+        settings=page.locator("#private-feed-settings")
+        settings.locator("summary").click()
+        settings.get_by_text("Set up private feeds",exact=True).click()
+        code=settings.locator("input")
+        expect(code).to_be_visible()
+        assert page.evaluate("localStorage.getItem('yelsky.quote.device')")!=code.input_value()
+        settings.get_by_text("Forget price access").click()
+        assert page.evaluate("localStorage.getItem('yelsky.quote.device')") is None
+        page.evaluate("location.hash='identity'")
+        field=page.locator("#uk-query")
+        field.fill("A & B")
+        field.press("Enter")
+        expect(page.locator("#uk-register [role=status] a")).to_have_attribute("href",
+            "https://find-and-update.company-information.service.gov.uk/search/companies?q=A%20%26%20B")
+        field.fill("00445790")
+        page.locator("#uk-register").get_by_text("Look up number").click()
+        expect(page.locator("#uk-register [role=status] a")).to_have_count(3)
+        for token in ("b","c"):
+            page.evaluate("v=>localStorage.setItem('yelsky.quote.device',v.repeat(64))",token)
+            field.fill("A & B")
+            field.press("Enter")
+            links=page.locator("#uk-register [role=status] a")
+            expect(links).to_have_attribute("href",
+                "https://find-and-update.company-information.service.gov.uk/search/companies?q=A%20%26%20B")
+            field.fill("00445790")
+            page.locator("#uk-register").get_by_text("Look up number").click()
+            expect(links).to_have_count(3)
+            expect(links.last).to_have_attribute("href",
+                "https://find-and-update.company-information.service.gov.uk/company/00445790/charges")
+            page.evaluate("location.hash='storage'")
+            panel.locator("summary").first.click()
+            inspect.click()
+            expect(panel).to_contain_text("Public coverage only")
+            expect(panel).to_contain_text("2025Q2")
+            for value in ("private rejection detail","Owner approval required for this browser",token*64):
+                expect(page.locator("body")).not_to_contain_text(value)
+            if token=="b":
+                page.evaluate("location.hash='identity'")
         page.evaluate("localStorage.setItem('yelsky.quote.device','a'.repeat(64))")
         inspect.click()
         expect(panel).to_contain_text("2 of 3")

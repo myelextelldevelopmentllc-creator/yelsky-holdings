@@ -120,15 +120,21 @@
 <h2>Chart studio</h2>
 <section id="gp" hidden>
 <div class="gp-tools">
-<label>GP view<select id="gp-mode"></select></label>
+<label>View<select id="gp-mode"></select></label>
 <label>Interval<select id="gp-interval"><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option></select></label>
-<label>Trading observations<select id="gp-window"><option value="0">All</option><option value="20">20</option><option value="60">60</option><option value="252">252</option></select></label>
+<label>Sessions<select id="gp-window"><option value="0">All</option><option value="20">20</option><option value="60">60</option><option value="252">252</option></select></label>
+<label>Average<select id="gp-average"><option value="0">Off</option><option value="5" selected>5 bars</option><option value="20">20 bars</option><option value="50">50 bars</option></select></label>
+<button id="gp-back" type="button" aria-label="Earlier sessions">Earlier</button><button id="gp-forward" type="button" aria-label="Later sessions">Later</button>
+<button id="gp-expand" aria-pressed="false" type="button">Expand</button>
 <button class="btn secondary" id="gp-output" type="button">Output CSV</button></div>
 <details><summary>Local market data</summary>
 <p class="val-note">Import USD data for the selected ticker. Price and benchmark files must share the same adjustment basis and contain date,open,high,low,close,volume. Curve files use date,months,yield_pct for one issuer, currency and date. Dates use YYYY-MM-DD. Files stay in this tab.</p>
 <div class="gp-tools"><label>Selected ticker<input type="file" accept=".csv" id="gp-price"></label><label>Reference series<input type="file" accept=".csv" id="gp-benchmark"></label><label>Sovereign curve<input type="file" accept=".csv" id="gp-curve"></label></div>
 <p id="gp-load" role="status"></p></details>
-<p id="gp-source" role="status"></p><div id="gp-plot"></div></section>
+<div id="gp-layout">
+<div class="gp-main"><p id="gp-source" role="status"></p><div id="gp-plot"></div></div>
+<aside id="gp-facts" aria-label="Selected company"></aside>
+</div><div id="gp-history"></div></section>
 <h3 id="gp-studies">Single-series studies</h3><p class="val-note">Load a company’s reported annual history from Snapshot, or import your own date,value CSV. Imported data stays in memory and is never uploaded. Technical indicators require a daily positive-price series; identifying data as daily does not verify its origin or adjustment policy.</p>
 <div class="scan-grid"><label>Financial metric<select id="terminal-financial-metric"><option value="revenue">Revenue</option><option value="operating_income">Operating income</option><option value="net_income">Net income</option><option value="operating_cash">Operating cash flow</option><option value="capex">Capital expenditure</option><option value="free_cash_flow">Free cash flow</option><option value="assets">Assets</option><option value="liabilities">Liabilities</option></select></label><label>Compare annual history<select id="terminal-chart-peer"><option value="">No comparison</option></select></label><label>Range<select id="terminal-range"><option value="all">All available</option><option value="1">1 year</option><option value="3">3 years</option><option value="5">5 years</option><option value="10">10 years</option></select></label><label>Transformation<select id="terminal-transform"><option value="raw">As reported</option><option value="performance">Rebased performance (%)</option><option value="drawdown">Drawdown from peak (%)</option><option value="yoy">Same-date YoY growth (%)</option></select></label><label>Indicator<select id="terminal-indicator"><option value="none">None</option><option value="sma">SMA</option><option value="ema">EMA</option><option value="rsi">RSI (Wilder)</option><option value="macd">MACD (12/26)</option><option value="roc">Rate of change (%)</option><option value="volatility">Annualized daily volatility (%)</option><option value="bb-upper">Bollinger upper band (2σ)</option><option value="bb-lower">Bollinger lower band (2σ)</option></select></label><label>Indicator observations<input id="terminal-period" type="number" min="2" max="250" step="1" value="14"></label></div>
 <details><summary>Import custom observations</summary><div class="scan-grid"><label>Data type<select id="terminal-import-kind"><option value="custom">Custom observations</option><option value="daily_price">Daily prices (user verified)</option></select></label><label>Units<input id="terminal-import-unit" maxlength="40" value="USD"></label><label>CSV (date,value)<input id="terminal-import" type="file" accept=".csv,text/csv"></label></div></details>

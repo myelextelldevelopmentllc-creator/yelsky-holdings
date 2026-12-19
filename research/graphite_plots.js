@@ -71,6 +71,34 @@ function initGraphitePlots() {
   const mode = $("gp-mode"), interval = $("gp-interval"), range = $("gp-window");
   const host = $("gp-plot"), output = $("gp-output"), status = $("gp-source");
   const inputs = new Map();
+  initEquityDivider();
+  const average=$("gp-average"),back=$("gp-back"),forward=$("gp-forward"),expand=$("gp-expand");
+  let offset=0, previousContext="", repaint;
+  function zoom(on) {
+    $("gp").classList.toggle("expanded",on);
+    expand.setAttribute("aria-pressed",String(on));
+    expand.textContent=on?"Restore":"Expand";
+    if(!on && expand.offsetWidth) expand.focus({preventScroll:true});
+    // Do not leave background navigation reachable under the expanded chart.
+    for(const node of document.querySelectorAll(".topline,#shell-tools,#shell-inspector,.equity-context,[data-terminal-panel=charts]>:not(#gp),.research-status"))
+      node.inert=on;
+    repaint?.();
+  }
+  expand.onclick=()=>zoom(!$("gp").classList.contains("expanded"));
+  document.addEventListener("keydown",event=>{
+    if(event.key==="Escape" && $("gp").classList.contains("expanded")) zoom(false);
+  });
+  const observer=new ResizeObserver(()=>{
+    if(repaint && host.clientWidth>0) repaint();
+  });
+  observer.observe(host);
+  average.onchange=()=>refreshGraphitePlots();
+  function pan(direction) {
+    offset=Math.max(0,offset+direction*Math.ceil(Number(range.value)/2));
+    refreshGraphitePlots();
+  }
+  back.onclick=()=>pan(1);
+  forward.onclick=()=>pan(-1);
   for (const view of ["Financials","Candles","OHLC","Line","Area","Volume","Relative","Sovereign curve",
     "Sector","Correlation","Drawdown","Allocation","Economics","Factors"]) mode.add(new Option(view, view));
   for (const kind of ["price","benchmark","curve"]) {
@@ -85,6 +113,7 @@ function initGraphitePlots() {
         if (file.size > 2000000) throw Error("Maximum file size is 2 MB.");
         const points = GraphitePlots.parse(await file.text(),kind === "curve",report.as_of);
         if (version !== id) return;
+        offset=0;
         inputs.set(key,{name:file.name,points});
         $("gp-load").textContent = file.name + " · " + points.length + " rows for " + key;
         if (kind === "curve") mode.value = "Sovereign curve";
@@ -99,8 +128,11 @@ function initGraphitePlots() {
     const history = terminalState.historyRow === row ? terminalState.history : null;
     if (view === "Financials") {
       const key = $("terminal-financial-metric").value;
-      return ["SEC fiscal years · " + key + " · USD", (history || []).filter(h => Number.isFinite(h.values?.[key]))
-        .map(h => ({date:h.period_end,value:h.values[key]})), "Select a company and load financial history."];
+      // SEC history is newest first. Plot and export in ascending time without mutating it.
+      const annual = (history || []).filter(h => Number.isFinite(h.values?.[key]))
+        .map(h => ({date:h.period_end,value:h.values[key]}));
+      return ["SEC fiscal years · " + key + " · USD", TerminalMath.series(annual),
+        "Select a company and load financial history."];
     }
     if (view === "Economics") {
       const {rows,label,year} = graphiteGeography.current();
@@ -138,8 +170,14 @@ function initGraphitePlots() {
     }
     const source = row && inputs.get(securityKey(row));
     if (!source) return ["Local USD price data",[], "Import OHLCV for this ticker. Published quotes are unavailable."];
-    const bars = input => GraphitePlots.resample(input.points.slice(-Number(range.value)), interval.value);
-    const series = bars(source), unit = source.name + " · " + interval.value;
+    const windowSize=Number(range.value);
+    const canPan=["Candles","OHLC","Line","Area","Volume"].includes(view)&&windowSize>0;
+    const maxOffset=canPan?Math.max(0,source.points.length-windowSize):0;
+    offset=Math.min(offset,maxOffset);
+    back.disabled=offset===maxOffset;
+    forward.disabled=!offset;
+    const bars = input => GraphitePlots.resample(input.points.slice(-windowSize-offset,offset?-offset:undefined),interval.value);
+    const series = bars(source), unit = "Local CSV · " + source.name + " · " + interval.value;
     if (["Correlation","Relative"].includes(view)) {
       const reference = inputs.get("benchmark");
       if (!reference) return [unit,[], "Import a reference series on the same adjustment basis."];
@@ -162,16 +200,31 @@ function initGraphitePlots() {
       })];
   }
   refreshGraphitePlots = () => {
-    output.disabled = true;
+    output.disabled = back.disabled = forward.disabled = true;
+    repaint=null;
     host.replaceChildren();
     const view = mode.value, row = terminalState.selected;
+    const key=[row&&securityKey(row),view,interval.value,range.value].join("/");
+    if(key!==previousContext) offset=0;
+    previousContext=key;
+    average.disabled=!["Candles","OHLC","Line","Area"].includes(view);
+    renderEquityFacts(row);
     interval.disabled = range.disabled = !["Candles","OHLC","Line","Area","Volume","Relative","Correlation","Drawdown"].includes(view);
     try {
       const [source,points,missing] = dataset(view,row);
       const context = ["Sector","Allocation","Economics","Sovereign curve"].includes(view) ? "" : row?.ticker || "";
       status.textContent = [view,context,source,points.length+" observations",points.length ? "" : missing].filter(Boolean).join(" · ");
       if (!points.length) return;
-      drawGraphitePlot(host,points,view);
+      let width,expanded;
+      repaint=()=>{
+        const full=$("gp").classList.contains("expanded");
+        if(width===host.clientWidth && expanded===full) return;
+        width=host.clientWidth;
+        expanded=full;
+        host.replaceChildren();
+        drawGraphitePlot(host,points,view,average.disabled?0:Number(average.value),full);
+      };
+      repaint();
       output.disabled = false;
       output.onclick = () => terminalCSV([["cutoff","view","symbol","source","label","value","open","high","low","close","volume"],
         ...points.map(p=>[report.as_of,view,context,source,p.date,p.value,p.open,p.high,p.low,p.close,p.volume])],
@@ -183,77 +236,201 @@ function initGraphitePlots() {
   refreshGraphitePlots();
 }
 
-function drawGraphitePlot(host, points, view) {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns,"svg");
-  svg.setAttribute("viewBox","0 0 920 300");
+// Persist a layout preference only. Never store chart inputs or a device grant.
+function initEquityDivider() {
+  const layout=$("gp-layout"), grip=tn("div"), key="yelsky.gp.factsPercent";
+  grip.id="gp-divider";
+  grip.tabIndex=0;
+  grip.title="Drag to resize. Left or right arrows adjust the company panel. Home resets.";
+  grip.setAttribute("role","separator");
+  grip.setAttribute("aria-label","Company panel width");
+  grip.setAttribute("aria-controls","gp-facts");
+  grip.setAttribute("aria-orientation","vertical");
+  grip.setAttribute("aria-valuemin","20");
+  grip.setAttribute("aria-valuemax","42");
+  $("gp-facts").before(grip);
+  let percent;
+  const apply=value=>{
+    percent=Math.max(20,Math.min(42,Math.round(value)));
+    layout.style.setProperty("--facts-width",percent+"%");
+    grip.setAttribute("aria-valuenow",percent);
+    grip.setAttribute("aria-valuetext",percent+" percent, minimum 294 pixels");
+  };
+  const saved=Number(readPreference(key,"25"));
+  apply(Number.isFinite(saved)?saved:25);
+  grip.onkeydown=event=>{
+    if(!["ArrowLeft","ArrowRight","Home"].includes(event.key)) return;
+    event.preventDefault();
+    apply(event.key==="Home"?25:percent+(event.key==="ArrowLeft"?1:-1));
+    writePreference(key,String(percent));
+  };
+  grip.onpointerdown=event=>{
+    if(event.button===0) grip.setPointerCapture(event.pointerId);
+  };
+  grip.onpointermove=event=>{
+    if(!grip.hasPointerCapture(event.pointerId)) return;
+    const area=layout.getBoundingClientRect();
+    apply((area.right-event.clientX)*100/area.width);
+  };
+  grip.onlostpointercapture=()=>writePreference(key,String(percent));
+}
+
+function renderEquityFacts(row) {
+  const facts=$("gp-facts"), summary=$("gp-history");
+  facts.replaceChildren();
+  summary.replaceChildren();
+  facts.hidden=!row;
+  if(!row) return;
+  const metrics=row.metrics||{}, cap=row.reported_shares;
+  const eligible=cap?.shares_date && cap.shares_date<=cap.shares_filed && cap.shares_filed<=report.as_of;
+  const values=[
+    ["SEC CIK",row.cik],["SIC",row.sic],["Fiscal year end",row.period_end],
+    ["Revenue",money(metrics.revenue)],["Operating income",money(metrics.operating_income)],
+    ["Operating margin",metrics.revenue>0 && Number.isFinite(metrics.operating_income)?
+      percent(metrics.operating_income/metrics.revenue):null],
+    ["Net income",money(metrics.net_income)],["Free cash flow",money(metrics.free_cash_flow)],
+    ["Assets",money(metrics.assets)],["Liabilities",money(metrics.liabilities)]
+  ];
+  facts.append(tn("h3","Company   /   FY · USD"),tn("strong",row.name));
+  for(const [k,v] of values) facts.append(line(k,v||"—"));
+  facts.append(tn("h3","Filing evidence"),
+    line("Shares",eligible?fmt(cap.shares):"—"),
+    line("Observed",eligible?cap.shares_date:"—"), line("Filed",eligible?cap.shares_filed:"—"),
+    tb("View SEC facts",()=>terminalTab("filing")),tb("Compare peers",()=>terminalTab("compare")));
+  const history=terminalState.historyRow===row?terminalState.history?.slice(0,5):null;
+  if(!history?.length) {
+    summary.append(tb("Load fiscal history",()=>terminalLoadHistory(row)));
+    return;
+  }
+  const fields=["revenue","operating_income","net_income","operating_cash","capex","free_cash_flow"];
+  summary.append(tn("h3","Financial summary   /   SEC fiscal years · USD"),
+    terminalTable(["Period end",...fields.map(key=>labels[key])],
+      history.map(item=>[item.period_end,...fields.map(key=>money(item.values[key]))])));
+}
+
+function drawGraphitePlot(host, points, view, period, expanded) {
+  const ns="http://www.w3.org/2000/svg";
+  const svg=document.createElementNS(ns,"svg");
+  const width=Math.max(260,host.clientWidth);
+  const height=host.id==="risk-drawdown"?245:expanded?Math.max(320,innerHeight-210):Math.max(340,Math.min(640,innerHeight*.46));
+  const right=width-81, left=8, top=22, bottom=height-27;
+  const step=(right-left)/points.length;
+  const price=["Candles","OHLC","Area","Line"].includes(view);
+  const ohlc=view==="Candles"||view==="OHLC";
+  const columns=["Volume","Financials","Allocation","Economics","Factors","Sector","Correlation"].includes(view);
+  const base=price?Math.floor(height*.73):bottom;
+  const format=n=>n.toLocaleString("en-US",{maximumFractionDigits:6});
+  const compact=new Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:3});
+  svg.setAttribute("viewBox",[0,0,width,height].join(" "));
   svg.setAttribute("role","img");
   svg.setAttribute("aria-label",view+" · equally spaced observations");
-  const elem = (tag, attrs, text) => {
-    const n = document.createElementNS(ns,tag);
-    for (const [k,v] of Object.entries(attrs)) n.setAttribute(k,v);
-    if (text !== undefined) n.textContent = text;
-    svg.append(n);
-    return n;
+  const elem=(tag,attrs,text)=>{
+    const el=document.createElementNS(ns,tag);
+    for(const [name,value] of Object.entries(attrs)) el.setAttribute(name,value);
+    if(text!==undefined) el.textContent=text;
+    svg.append(el);
+    return el;
   };
-  const ohlc = view === "Candles" || view === "OHLC";
-  const columns = ["Volume","Financials","Allocation","Economics","Factors","Sector","Correlation"].includes(view);
-  let lo = Math.min(...points.map(p=>ohlc?p.low:p.value));
-  let hi = Math.max(...points.map(p=>ohlc?p.high:p.value));
-  if (columns) { lo = Math.min(0,lo); hi = Math.max(0,hi); }
-  if (view === "Correlation") { lo = -1; hi = 1; }
-  if (hi === lo) { hi += 1; lo -= 1; }
-  const x = i => 8 + 810*(i+.5)/points.length, y = n => 255 - 236*(n-lo)/(hi-lo);
-  const w = Math.max(.1,Math.min(32, 620/points.length));
-  const line = (x1,y1,x2,y2,stroke) => elem("line",{x1,y1,x2,y2,stroke});
-  for (let i=0;i<=4;i++) {
-    const tick = lo + (hi-lo)*i/4;
-    line(8,y(tick),818,y(tick),"var(--border)");
-    elem("text",{x:828,y:y(tick)+4,fill:"currentColor","font-size":12},
-      new Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:3}).format(tick));
+  const rule=(x1,y1,x2,y2,stroke="var(--grid)")=>elem("line",{x1,y1,x2,y2,stroke});
+  const label=(x,y,value,anchor="start",fill="currentColor")=>elem("text",
+    {x,y,"text-anchor":anchor,fill,"font-size":12},value);
+  let lo=Math.min(...points.map(p=>ohlc?p.low:p.value));
+  let hi=Math.max(...points.map(p=>ohlc?p.high:p.value));
+  if(columns) {lo=Math.min(0,lo);hi=Math.max(0,hi);}
+  if(view==="Drawdown"){hi=0;if(lo===0) lo=-1;}
+  if(view==="Correlation"){lo=-1;hi=1;}
+  if(lo===hi){hi+=1;lo-=1;}
+  if(price){const pad=(hi-lo)*.05;lo-=pad;hi+=pad;}
+  const x=i=>left+step*(i+.5), y=n=>base-(base-top)*(n-lo)/(hi-lo);
+  const w=Math.min(34,step*.68), volMax=price?Math.max(...points.map(p=>p.volume)):0;
+  const ticks=Math.min(8,Math.floor((base-top)/45));
+  const lastY=price?y(points.at(-1).close):Infinity;
+  for(let i=0;i<=ticks;i++){
+    const tick=lo+(hi-lo)*i/ticks;
+    rule(left,y(tick),right,y(tick));
+    if(Math.abs(y(tick)-lastY)>16) label(width-4,y(tick)+4,view==="Drawdown"?tick.toFixed(2)+"%":compact.format(tick),"end");
   }
-  if (lo < 0 && hi > 0) line(8,y(0),818,y(0),"var(--muted)");
-  if (ohlc || columns) {
-    points.forEach((p,i)=>{
-      const up = p.close >= p.open, color = up ? "#83b39a" : "#c38189", cx = x(i);
-      if (ohlc) {
-        line(cx,y(p.high),cx,y(p.low),color);
-        if (view === "OHLC") {
-          line(cx-w/2,y(p.open),cx,y(p.open),color);
-          line(cx,y(p.close),cx+w/2,y(p.close),color);
-        } else elem("rect",{x:cx-w/2,y:y(Math.max(p.open,p.close)),width:w,
-          height:Math.max(.9,Math.abs(y(p.open)-y(p.close))),stroke:color,fill:up?"#174d32":"#5b2028"});
-      } else elem("rect",{x:cx-w/2,y:Math.min(y(0),y(p.value)),width:w,
-          height:Math.abs(y(0)-y(p.value)),fill:view==="Volume"?color:"var(--accent)"});
-    });
-  } else {
-    const d = points.map((p,i)=>(i?"L":"M")+x(i)+","+y(p.value)).join("");
-    if (view === "Area") elem("path",{d:d+"L"+x(points.length-1)+",255L"+x(0)+",255Z",fill:"#174d32"});
-    elem("path",{d,fill:"none",stroke:"currentColor","stroke-width":2});
-    if (points.length<=60) points.forEach((p,i)=>elem("circle",{cx:x(i),cy:y(p.value),r:3,fill:"var(--accent)"}));
+  if(lo<0&&hi>0) rule(left,y(0),right,y(0),"var(--muted)");
+  const count=Math.max(2,Math.min(points.length,Math.floor((right-left)/112)));
+  for(let j=0;j<count;j++){
+    const i=Math.round(j*(points.length-1)/(count-1));
+    if(!i&&j) continue;
+    rule(x(i),top,x(i),base);
+    const date=String(points[i].date);
+    label(!j?left:j===count-1?right:x(i),height-6,date.length>14?date.slice(0,12)+"…":date,
+      !j?"start":j===count-1?"end":"middle","var(--muted)");
   }
-  for (const i of new Set([0,points.length-1]))
-    elem("text",{x:i?818:8,y:281,"text-anchor":i?"end":"start",fill:"currentColor","font-size":12},points[i].date);
-  const cursor = line(0,18,0,255,"var(--gold)");
-  const slider = tn("input"), text = tn("output");
-  slider.type = "range";
-  slider.min = 0;
-  slider.max = points.length-1;
-  slider.value = points.length-1;
-  slider.setAttribute("aria-label","Inspect GP observation");
-  const update = () => {
-    const i = Number(slider.value), p = points[i];
-    cursor.setAttribute("x1",x(i)); cursor.setAttribute("x2",x(i));
-    text.textContent = p.date + " · " + (ohlc ?
-      ["open","high","low","close","volume"].map(k=>k+" "+p[k]).join(" · ") : p.value.toLocaleString("en-US",{maximumFractionDigits:8}));
-    slider.setAttribute("aria-valuetext",text.textContent);
+  if(price) {
+    rule(left,base+7,right,base+7);
+    label(left,base+20,"Volume · shares","start","var(--muted)");
+    label(width-4,base+26,compact.format(volMax),"end");
+    label(width-4,bottom,"0","end");
+  }
+  points.forEach((p,i)=>{
+    const cx=x(i), dir=p.close===p.open?"flat":p.close>p.open?"up":"down";
+    const color="var(--wick-"+dir+")", fill="var(--body-"+dir+")";
+    if(price&&volMax) {
+      const h=(bottom-base-24)*p.volume/volMax;
+      elem("rect",{x:cx-w/2,y:bottom-h,width:w,height:h,fill,stroke:color,"stroke-width":.45});
+    }
+    if(ohlc) {
+      rule(cx,y(p.high),cx,y(p.low),color);
+      if(view==="OHLC"){
+        rule(cx-w/2,y(p.open),cx,y(p.open),color);
+        rule(cx,y(p.close),cx+w/2,y(p.close),color);
+      } else elem("rect",{x:cx-w/2,y:y(Math.max(p.open,p.close)),width:w,
+        height:Math.max(.7,Math.abs(y(p.open)-y(p.close))),stroke:color,fill});
+    } else if(columns) elem("rect",{x:cx-w/2,y:Math.min(y(0),y(p.value)),width:w,
+      height:Math.abs(y(0)-y(p.value)),fill:view==="Volume"?fill:"var(--accent)"});
+  });
+  if(!ohlc&&!columns) {
+    const d=points.map((p,i)=>(i?"L":"M")+x(i)+","+y(p.value)).join("");
+    if(view==="Area") elem("path",{d:d+"L"+x(points.length-1)+","+base+"L"+x(0)+","+base+"Z",fill:"var(--selected)","fill-opacity":.42});
+    elem("path",{d,fill:"none",stroke:"currentColor","stroke-width":1.25});
+    if(points.length<=60) points.forEach((p,i)=>elem("circle",{cx:x(i),cy:y(p.value),r:2.4,fill:"var(--accent)"}));
+  }
+  const ma=[];
+  if(period && points.length>=period) {
+    // Compute only complete trailing windows of the displayed, resampled bars.
+    for(let i=period-1;i<points.length;i++)
+      ma[i]=points.slice(i-period+1,i+1).reduce((sum,p)=>sum+p.close,0)/period;
+    elem("path",{d:ma.map((n,i)=>(i===period-1?"M":"L")+x(i)+","+y(n)).join(""),
+      stroke:"var(--gold)","stroke-width":1.4,fill:"none","data-study":"sma"});
+  }
+  if(price){
+    const close=points.at(-1).close, py=y(close);
+    rule(left,py,right,py,"var(--accent)").setAttribute("stroke-dasharray","5 4");
+    elem("rect",{x:right,y:py-9,width:81,height:18,fill:"var(--selected)"});
+    label(width-4,py+4,compact.format(close),"end","var(--chrome-text)");
+  }
+  const cursor=rule(0,top,0,bottom,"var(--muted)"), cross=rule(left,0,right,0,"var(--muted)");
+  cross.setAttribute("stroke-dasharray","2 5");
+  const slider=tn("input"), text=tn("output");
+  slider.type="range";
+  slider.min=0;
+  slider.max=points.length-1;
+  slider.value=points.length-1;
+  slider.setAttribute("aria-label",view==="Drawdown"?"Inspect portfolio drawdown":"Inspect GP observation");
+  const update=()=>{
+    const i=Number(slider.value),p=points[i];
+    cursor.setAttribute("x1",x(i));cursor.setAttribute("x2",x(i));
+    cross.setAttribute("y1",y(p.value));cross.setAttribute("y2",y(p.value));
+    text.replaceChildren(tn("strong",p.date),tn("b",view==="Drawdown"?p.value.toFixed(2)+"%":format(p.value)));
+    if(price){
+      const change=i?p.close-points[i-1].close:null;
+      if(change!==null) text.append(tn("span",(change>0?"+":"")+format(change)+" vs prior close",
+        change>0?"gain":change<0?"loss":""));
+      for(const key of ["open","high","low","close","volume"]) text.append(tn("span",key+" "+format(p[key])));
+      if(period) text.append(tn("span","SMA ("+period+") "+(ma[i]===undefined?"—":format(ma[i])),"study"));
+    }
+    slider.setAttribute("aria-valuetext",Array.from(text.children,c=>c.textContent).join(" · "));
   };
-  slider.oninput = update;
+  slider.oninput=update;
   svg.addEventListener("pointermove",event=>{
-    const point = new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.getScreenCTM().inverse());
-    slider.value = Math.floor((point.x-8)/810*points.length);
+    const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    slider.value=Math.max(0,Math.min(points.length-1,Math.floor((point.x-left)/step)));
     update();
   });
   update();
-  host.append(svg,slider,text,tn("p","Observation spacing · no interpolation of missing dates. Use the slider or arrow keys to inspect each value.","val-note"));
+  host.append(text,svg,slider,tn("p","Equal observation spacing · gaps omitted · inspect with pointer or arrow keys.","val-note"));
 }
