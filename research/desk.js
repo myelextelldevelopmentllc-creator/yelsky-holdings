@@ -579,6 +579,7 @@ function initMarketBoard() {
 
 function initIssuerMonitor() {
   initGraphitePlots();
+  initReturnAnalysis();
   initConnected();
   initMarketBoard();
   const monitor = $("issuer-monitor");
@@ -621,11 +622,13 @@ function initIssuerMonitor() {
   ];
   for (const [code, label, run] of actions) {
     const b = tb(code, run);
+    b.dataset.function = code;
     b.title = label;
     b.setAttribute("aria-label", code + " · " + label);
     b.append(tn("small", label));
     functions.append(b);
   }
+  initInstitutionalShell(functions);
   function filter() {
     const term = search.value.trim().toUpperCase(), key = sort.value;
     matches = report.rows.filter(r => (r.ticker + " " + r.name + " " + r.cik).toUpperCase().includes(term));
@@ -687,4 +690,95 @@ function initIssuerMonitor() {
   $("monitor-prev").onclick = () => { page--; draw(); };
   $("monitor-next").onclick = () => { page++; draw(); };
   filter();
+}
+
+// SEC workspaces share the existing route registry, selection and saved layouts.
+function initInstitutionalShell(functions) {
+  const top=document.querySelector(".topline"), side=document.querySelector(".sidebar");
+  const nav=$("shell-mobile-nav"), directory=$("shell-sidebar-nav");
+  nav.hidden=false;
+  nav.textContent="Menu";
+  directory.prepend($("shell-switch"));
+  top.prepend(side,functions);
+  const close=()=>nav.setAttribute("aria-expanded","false");
+  document.addEventListener("click",e=>{if(!side.contains(e.target)) close();});
+  side.addEventListener("focusout",e=>{if(e.relatedTarget&&!side.contains(e.relatedTarget)) close();});
+  const bar=document.querySelector(".shell-bar");
+  document.querySelector(".shell-edition").prepend($("view-name"));
+  const shelf=$("shell-navigation");
+  shelf.querySelector("summary").textContent="Workspaces";
+  bar.append(shelf);
+  const size=tb("Density",()=>$("density-toggle").click());
+  size.title="Switch between compact and comfortable rows";
+  directory.append(size);
+  const links=tn("details"), intro=document.querySelector("#view-desk .page-heading");
+  links.append(tn("summary","Research guide and project notes"));
+  for(const node of [intro,...document.querySelectorAll("#view-desk > .research-path,#view-desk > .val-note")])
+    links.append(node);
+  // Keep the market monitor, watchlist and official releases independently navigable.
+  const overview=tn("div",undefined,"desk-overview"),macro=tn("div",undefined,"macro-workspace");
+  overview.append($("desk-watchlist").parentElement,$("desk-events").parentElement,
+    $("desk-industries").parentElement,$("desk-benchmarks").parentElement);
+  for(const group of document.querySelectorAll("#view-desk>.desk-columns")) group.remove();
+  const historical=tn("details");
+  historical.append(tn("summary","Historical macro snapshot · "+(report.macro?.status||"unconfigured")),$("macro-panel"));
+  macro.append($("official-series"),$("global-economy"));
+  $("view-desk").append(overview,macro,historical,links);
+  for(const [id,label] of [["desk-watchlist","Watchlist"],["desk-events","Filing events"],
+    ["desk-industries","SIC coverage"],["desk-benchmarks","Benchmark closes"]])
+    $(id).parentElement.querySelector("h2").textContent=label;
+  const guide=document.querySelector("#view-news .page-heading h1");
+  guide.textContent="News and filing events";
+  $("universe-heading").closest(".hero").classList.add("scan-heading");
+  const tidyScan=()=>{
+    const heading=$("universe-heading");
+    const text=watchlistOnly?"Watchlist":"Equity screening";
+    if(heading.textContent!==text) heading.textContent=text;
+  };
+  new MutationObserver(tidyScan).observe($("universe-heading"),{childList:true});
+  tidyScan();
+
+  const selected=$("terminal-selected"), context=selected.parentElement;
+  context.classList.add("equity-context");
+  const search=tn("details",undefined,"security-picker");
+  const summary=tn("summary","Security");
+  search.append(summary,context.querySelector("label"),$("terminal-search-count"),context.querySelector("details"));
+  search.lastElementChild.open=true;
+  search.ontoggle=()=>{if(search.open) $("terminal-search").focus();};
+  search.addEventListener("keydown",e=>{
+    if(e.key==="Escape"){search.open=false;summary.focus();}
+  });
+  const strip=tn("div",undefined,"function-strip"), title=tn("strong");
+  strip.append(search,context.querySelector(".terminal-tabs"),title);
+  context.prepend(strip);
+  const toolbox=strip.querySelector(".terminal-toolbox");
+  toolbox.querySelector("summary").textContent="Tools";
+  strip.addEventListener("click",e=>{
+    if(e.target.closest("[data-terminal-tab]")) toolbox.open=false;
+  });
+  const status=tn("footer",undefined,"research-status");
+  status.append(tn("span","YELSKY   /   SEC EDGAR"),tn("span","Facts through "+(report.latest_fact_date||"—")),
+    tn("span","Screen cutoff "+report.as_of),tn("span",fmt(report.sec_issuers)+" issuers"),
+    tn("span","Current ticker associations"));
+  $("shell-layout").after(status);
+  const active={desk:"MON",exposure:"SPLC",atlas:"ATLAS",universe:"EQS",brain:"BRAIN",risk:"RISK",models:"MODEL"};
+  function contextState() {
+    const row=terminalState.selected, tab=terminalState.tab;
+    const route=normalizeView(location.hash);
+    const code=route==="terminal"?({filing:"FA",charts:"GP"})[tab]:active[route];
+    for(const b of functions.children) b.setAttribute("aria-pressed",String(b.dataset.function===code));
+    summary.textContent=row?row.ticker+" · "+row.exchange:"Select security";
+    title.textContent=tab==="charts"?"GP   /   Chart studio":
+      document.querySelector('[data-terminal-tab="'+tab+'"]')?.textContent||"Research";
+    if((tab!=="charts"||route!=="terminal")&&$("gp").classList.contains("expanded")) $("gp-expand").click();
+  }
+  new MutationObserver(()=>{search.open=false;contextState();}).observe(selected,{childList:true});
+  const tabs=new MutationObserver(()=>{
+    toolbox.open=false;
+    contextState();
+  });
+  for(const item of document.querySelectorAll("[data-terminal-panel]"))
+    tabs.observe(item,{attributes:true,attributeFilter:["hidden"]});
+  new MutationObserver(contextState).observe($("view-name"),{childList:true});
+  contextState();
 }

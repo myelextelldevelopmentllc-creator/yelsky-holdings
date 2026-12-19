@@ -47,10 +47,10 @@ with sync_playwright() as pw:
         expect(panel.locator("iframe")).to_have_count(0)
         page.locator("#uk-query").fill("Tesco")
         page.locator("#uk-query").press("Enter")
-        expect(page.locator("#uk-register")).to_contain_text("Enroll this browser")
+        expect(page.locator("#uk-register [role=status] a")).to_have_attribute("href","https://find-and-update.company-information.service.gov.uk/search/companies?q=Tesco")
         page.evaluate("location.hash='storage'")
         expect(page.locator("#uk-query")).to_have_value("")
         assert not errors,errors
-        print(width,"vessel particulars, in-tab history, MMSI, port, owner guard and clearing passed",flush=True)
+        print(width,"vessel particulars, in-tab history, MMSI, port, public company lookup and clearing passed",flush=True)
         page.close()
     browser.close()
