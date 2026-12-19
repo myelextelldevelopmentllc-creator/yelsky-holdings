@@ -6,12 +6,11 @@ It returns event history rather than choosing one source's latest status.
 """
 from __future__ import annotations
 
-from .reviewed_temporal import register_utc_key, utc_key
+from .reviewed_temporal import register_utc_key, reviewed_instant, utc_key
 
 import hashlib
 import json
 import sqlite3
-from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 
@@ -33,13 +32,8 @@ DDL = (
 
 
 def _timestamp(value: str, field: str) -> str:
-    try:
-        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    except (AttributeError, TypeError, ValueError) as exc:
-        raise ValueError(f'{field}_invalid') from exc
-    if parsed.tzinfo is None:
-        raise ValueError(f'{field}_timezone_required')
-    return parsed.astimezone(timezone.utc).isoformat()
+    return reviewed_instant(value, invalid=f"{field}_invalid",
+                            naive=f"{field}_timezone_required").isoformat()
 
 
 def migrate(db: sqlite3.Connection) -> int:
