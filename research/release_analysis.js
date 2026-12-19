@@ -431,7 +431,9 @@ function cropTrade(p,cutoff) {
     check(start>priorEnd,"Overlapping marketing years.");
     priorEnd=end;
   }
-  const rows=[];
+  const rows=[],history=[];
+  const changes=(current,prior,keys)=>keys.map(key=>
+    prior && current[key]!==null && prior[key]!==null?current[key]-prior[key]:null);
   const ratios=r=>{
     const complete=[r.opening,r.production,r.imports,r.domestic,r.exports,r.ending].every(number);
     const supply=complete?r.opening+r.production+r.imports:null;
@@ -451,6 +453,22 @@ function cropTrade(p,cutoff) {
       new Set(versions.map(x=>x.vintage)).size===versions.length,"Resolve duplicate release dates or vintage IDs.");
     const evidence=x=>[x.vintage,x.issued,x.known,x.source].join(" · ");
     const revision=versions.length>1?evidence(first):null;
+    // Same observation only. A release can become known after its issue date.
+    let prior;
+    for(const item of versions) {
+      const context=[key,item.vintage,item.issued,item.known,prior?.vintage??null];
+      if(balance) {
+        const {ratio,residual}=ratios(item);
+        const priorRatio=prior?ratios(prior).ratio:null;
+        history.push([...context,item.status,item.ending,residual,ratio,
+          ratio!==null && priorRatio!==null?ratio-priorRatio:null,
+          ...changes(item,prior,["opening","production","imports","domestic","exports","ending"]),item.source]);
+      } else {
+        history.push([...context,item.netSales,item.shipped,item.outstanding,
+          ...changes(item,prior,["netSales","shipped","outstanding"]),item.seasonStart,item.source]);
+      }
+      prior=item;
+    }
     if(balance) {
       const current=ratios(r),original=ratios(first);
       const delta=revision && current.ratio!==null && original.ratio!==null?current.ratio-original.ratio:null;
@@ -462,13 +480,22 @@ function cropTrade(p,cutoff) {
       const gap=r.netSales!==null && r.shipped!==null?r.netSales-r.shipped:null;
       const change=matched && r.outstanding!==null && previous.outstanding!==null?r.outstanding-previous.outstanding:null;
       rows.push([r.seasonStart,r.seasonEnd,key,r.netSales,r.shipped,r.outstanding,gap,change,
-        gap!==null && change!==null?change-gap:null,evidence(r),revision]);
+        gap!==null && change!==null?change-gap:null,evidence(r),revision,matched?evidence(previous):null]);
     }
     previous=r;
   }
-  return {headers:balance?
+  const historyView={
+    headers:[balance?"Season start":"Week end","Vintage","Issued","Known","Prior vintage",
+      ...(balance?["Status","Ending","Residual","Stocks / use %","Δ pp","Δ opening","Δ output",
+        "Δ imports","Δ domestic","Δ exports","Δ ending"]:
+        ["Net sales","Shipped","Outstanding","Δ sales","Δ shipped","Δ outstanding","Season start"]),"Source"],
+    rows:history,
+    note:"Changes compare consecutive eligible publications for the same "+(balance?"marketing year":"week")+
+      ". A dash indicates missing data or no valid comparison."
+  };
+  return {historyView,headers:balance?
     ["Start","End","Status","Opening","Output","Imports","Domestic","Exports","Ending","Residual","Use","Stocks / use %","Δ pp vs first","Latest · issued / known / source","First supplied"]:
-    ["Start","End","Week end","Net sales","Shipped","Outstanding","Sales − shipped","7d change","Unexplained","Latest · issued / known / source","First supplied"],
+    ["Start","End","Week end","Net sales","Shipped","Outstanding","Sales − shipped","7d change","Unexplained","Latest · issued / known / source","First supplied","Prior week · issued / known / source"],
     rows,note:[p.commodity,p.area,balance?p.useBasis:p.destination,p.unit,p.definition,p.adjustment,balance?
       "Ratios require complete balanced rows and positive use. Revisions compare supplied vintages.":
       "Unexplained = change in outstanding − (net sales − shipped). No cargo inference."].join(" · ")};

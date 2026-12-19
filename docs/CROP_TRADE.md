@@ -1,8 +1,12 @@
 # Agricultural balance and export releases
 
-YEL-MACRO-073 and YEL-MACRO-074. Open Macro → Economy and import one authorized aggregate JSON object under release analysis. No API access or retention. Use analysis, commodity, area, unit, definition, adjustment and up to 10,000 rows (5 MB). Use a single set of definitions, origin, reporting convention and quantity units. Missing numbers must be null.
+YEL-MACRO-073 and YEL-MACRO-074. Open Macro → Economy and select USDA wheat balance or USDA wheat sales in release analysis. Selected historical WASDE and FAS reports open directly with dated source links. These editions do not provide continuous or live coverage. For other coverage, you can open one authorized aggregate JSON object under Use a private research file. No API access or retention. Use analysis, commodity, area, unit, definition, adjustment and up to 10,000 rows (5 MB). Use a single set of definitions, origin, reporting convention and quantity units. Missing numbers must be null.
 
 Each row has source, vintage ID, issued publication date, known date, seasonStart and seasonEnd. Use YYYY-MM-DD and the actual inclusive marketing year, including for forecasts. Supply full comparable replacements. The cutoff excludes unavailable releases. Among eligible versions, newest publication wins. Duplicate publication days and ambiguous revisions are rejected. Earlier evidence identifies the first supplied eligible version, which may omit an earlier publication.
+
+## Release history
+
+Choose Release history to inspect all editions available by Known through. The table compares each publication to the preceding eligible edition for that same marketing year or export week. Blank comparisons display a dash. The history preserves delayed availability and missing values. Latest observations returns to the summary, where the export reconciliation identifies the exact prior-week edition used. Switching between these views resets the row search.
 
 ## Crop balance
 
