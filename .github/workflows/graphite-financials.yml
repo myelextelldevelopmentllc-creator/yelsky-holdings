@@ -56,6 +56,7 @@ jobs:
         run: |
           jq -e '.source_commit == env.SOURCE_COMMIT' data/sec-build/sources.json
           python -m research.graphite_public
+          python -m scripts.world_indicators
           du -sh data/site
       - name: Test actual report in Chromium
         run: |
