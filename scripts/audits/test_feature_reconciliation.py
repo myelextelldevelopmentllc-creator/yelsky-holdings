@@ -167,4 +167,23 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(Counter(by_id[fid]["Gate"] for fid in covered),
                          {"Standard": 15, "Provider review": 135, "Security review": 3})
         self.assertEqual(Counter(r["Implementation"] for r in self.rows),
-                         {"Implemented": 31, "Partial": 328, "Offline": 25, "Open PR": 124, "Missing": 20})
+                         {"Implemented": 31, "Partial": 327, "Offline": 25, "Open PR": 125, "Missing": 20})
+
+    def test_desktop_partial_followup(self):
+        suites = {
+            "panel_dock": ("#246", "cjs", "YEL-UI-004 YEL-UI-005 YEL-UI-006 YEL-UI-007 YEL-UI-020 YEL-UI-021"),
+            "identifier_desk": ("#243", "cjs", "YEL-UI-028 YEL-EQUITY-037 YEL-UI-027"),
+            "charge_review": ("#238", "mjs", "YEL-UI-029 YEL-DEALS-030"),
+            "period_bridge": ("#242", "cjs", "YEL-TERMINAL-014 YEL-TERMINAL-015 YEL-TERMINAL-016 YEL-TERMINAL-017 YEL-UI-008"),
+            "source_spread": ("#241", "cjs", "YEL-UI-031"),
+        }
+        seen = set()
+        for name, (pr, ext, ids) in suites.items():
+            matches = [r for r in self.rows if f"tests/browser_{name}.py" in r["Tests"].split()]
+            self.assertCountEqual([r["ID"] for r in matches], ids.split())
+            for row in matches:
+                self.assertIn(pr, row["OpenPRs"].split())
+                self.assertIn(f"tests/test_{name}.{ext}", row["Tests"].split())
+                self.assertEqual(row["Implementation"], "Open PR" if row["ID"] == "YEL-UI-005" else "Partial")
+                seen.add(row["ID"])
+        self.assertEqual(len(seen), 17)
