@@ -2007,6 +2007,7 @@ function issuerAccountsPanel(row) {
   before.value=before.max=report.as_of;
   function control(text,input) {
     const label=tn("label",text);
+    input.setAttribute("aria-label",text);
     label.append(input);
     form.append(label);
   }
@@ -2106,7 +2107,8 @@ function issuerAccountsPanel(row) {
         return [r.period,...[r.margin,r.turnover,r.multiplier,r.roa,r.roe].map(number),evidence];
       });
       const table=terminalTable(["Fiscal end","Net margin %","Turnover ×","Equity multiplier ×","ROA %","ROE %","Evidence"],rows);
-      for(const tr of table.querySelectorAll("tbody tr"))
+      // The nested SEC evidence table has only four columns.
+      for(const tr of table.querySelectorAll(":scope > table > tbody > tr"))
         for(let i=1;i<=5;i++) tr.cells[i].style.textAlign="right";
       output.append(table);
     }

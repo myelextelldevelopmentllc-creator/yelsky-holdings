@@ -84,16 +84,19 @@ def check_filing_layout(browser, root, port, screenshots):
     panel = page.locator("#issuer-accounts")
     panel.locator("summary").first.click()
     expect(panel).to_contain_text("2 eligible fiscal ends")
-    panel.get_by_label("Statement", exact=True).select_option(label="ROE drivers")
+    panel.get_by_role("combobox", name="Statement", exact=True).select_option(label="ROE drivers")
     cutoff = panel.get_by_label("Filings before")
     for width in (1280,1440,1920,2560,3440):
         page.set_viewport_size({"width":width,"height":960})
         cutoff.fill("2026-11-02")
+        expect(panel.get_by_role("status")).to_contain_text("2 eligible fiscal ends")
         cells = panel.locator("tbody tr").first.locator(":scope > td")
         for i, value in enumerate(["2026-09-30","6","2","2","12","24"]):
             expect(cells.nth(i)).to_have_text(value)
         panel.get_by_text("Six SEC inputs", exact=True).click()
         expect(panel.locator("a")).to_have_count(6)
+        expect(panel.locator("details tbody tr")).to_have_count(6)
+        expect(panel.locator("details tbody tr").first.locator("td")).to_have_count(4)
         expect(panel.locator("a").last).to_have_attribute("href",
             "https://www.sec.gov/Archives/edgar/data/320193/000032019325000001/0000320193-25-000001-index.htm")
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
