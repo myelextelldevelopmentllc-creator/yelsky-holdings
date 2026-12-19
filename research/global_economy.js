@@ -2,6 +2,61 @@
 // The report builder inlines this module into a shared non-strict script.
 // A bare block can leak function declarations (Annex B) into the dashboard scope.
 let graphiteGeography;
+function customsDistricts(packet, through, countries) {
+  const valid = s => typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  const text = s => typeof s==="string" && s.trim() && s.length<=200;
+  if (!valid(through) || packet?.source!=="USITC DataWeb" || packet.unit!=="USD" ||
+      !["general imports","imports for consumption","domestic exports","total exports"].includes(packet.flow) ||
+      !text(packet.basis) || !text(packet.edition) || !Array.isArray(packet.rows) ||
+      !packet.rows.length || packet.rows.length>20000)
+    throw Error("Check source, flow, valuation basis, product edition, USD and monthly rows.");
+  const latest=new Map(), seen=new Set();
+  for (const row of packet.rows) {
+    if (!valid(row?.known)) throw Error("Each observation requires a publication date.");
+    if (row.known>through) continue;
+    if (typeof row.month!=="string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month) ||
+        row.month>=row.known.slice(0,7) || typeof row.district!=="string" ||
+        !/^\d{2}$/.test(row.district) || ["00","99"].includes(row.district) ||
+        typeof row.product!=="string" || !/^\d{6}$/.test(row.product) ||
+        !countries.has(row.partner) || row.partner==="USA" || !text(row.citation) ||
+        !(row.value===null || (Number.isSafeInteger(row.value) && row.value>=0)))
+      throw Error("Check completed month, two-digit district, HS6, partner, citation and whole USD or null.");
+    const key=[row.month,row.district,row.product,row.partner].join("/");
+    const release=key+"/"+row.known;
+    if (seen.has(release)) throw Error("Duplicate observation at one publication date.");
+    seen.add(release);
+    if (!latest.has(key) || latest.get(key).known<row.known) latest.set(key,row);
+  }
+  return [...latest.values()];
+}
+
+function customsComparison(rows, first, last, filters) {
+  if (!first || !last || first>=last) throw Error("Choose an earlier and later month.");
+  const pairs = new Map();
+  for (const row of rows) {
+    if (![first,last].includes(row.month) ||
+        ["district","partner","product"].some(k=>filters[k] && filters[k]!==row[k])) continue;
+    const key=[row.district,row.product,row.partner].join("/");
+    if (!pairs.has(key)) pairs.set(key,{district:row.district,product:row.product,partner:row.partner});
+    pairs.get(key)[row.month===first?"earlier":"later"]=row;
+  }
+  const list=[...pairs.values()];
+  let before=0, after=0, complete=0;
+  for (const pair of list) {
+    const a=pair.earlier?.value,b=pair.later?.value;
+    if (a==null || b==null) continue;
+    pair.change=b-a;
+    pair.percent=a===0 ? null : 100*pair.change/a;
+    before+=a; after+=b; complete++;
+    if (!Number.isSafeInteger(before)||!Number.isSafeInteger(after))
+      throw Error("USD total exceeds exact integer range. Narrow the selection.");
+  }
+  list.sort((a,b)=>a.district.localeCompare(b.district) || a.product.localeCompare(b.product) ||
+    a.partner.localeCompare(b.partner));
+  return {list,complete,before:complete?before:null,after:complete?after:null};
+}
+
 // Country evidence only. Select one product edition, period and reporting basis per file.
 function countryEdges(batch,cutoff,countries) {
   function check(ok) {if (!ok) throw Error("Check codes, dates, duplicate partners, units and reported totals.");}
@@ -140,6 +195,7 @@ function countryEdges(batch,cutoff,countries) {
   const screenResults = node("div"); screenResults.id = "economy-screen-results"; screenResults.style.overflowX = "auto";
   screen.append(screenStatus,screenResults); profile.after(screen);
   initCountryEdges(screen,economies);
+  initCustomsDistricts(economies);
   const formatter = new Intl.NumberFormat("en-US",{maximumFractionDigits:4});
   const valueText = row => row == null ? "Not imported" : row.value === null ? "Not reported" : formatter.format(row.value);
   const indicatorLabel = id => indicators[id][0] + " (" + indicators[id][1] + ")";
@@ -532,4 +588,88 @@ function initCountryEdges(anchor,countries) {
     tn("p","Open permitted local figures for one country, product, classification and period. Keep imports and exports separate.","val-note"),
     controls,disclosure("Trade file fields and calculation basis",help),help,status,host);
   anchor.after(panel);
+}
+
+function initCustomsDistricts(countries) {
+  const panel=tn("details"), controls=tn("div",undefined,"scan-grid"), file=tn("input");
+  const cutoff=$("atlas-through"), body=tn("div"), message=tn("p","","val-note");
+  if (!cutoff || !$("atlas-detail")) return;
+  panel.id="customs-districts";
+  message.setAttribute("role","status");
+  file.type="file"; file.accept=".json";
+  const fields={};
+  function field(name, control) {
+    const label=tn("label",name);
+    control.setAttribute("aria-label",name);
+    label.append(control); controls.append(label);
+    return control;
+  }
+  field("District trade JSON",file);
+  for (const [key,name] of Object.entries({first:"Earlier month",last:"Later month",district:"Customs district",product:"HS6",partner:"Partner economy"}))
+    fields[key]=field(name,tn("select"));
+  let packet=null, rows=[], offset=0, generation=0;
+  const amount=n=>n==null?"Unavailable":n.toLocaleString("en-US");
+  const value=r=>!r?"Absent":r.value===null?"Withheld":amount(r.value);
+  const cite=r=>r?r.known+" · "+r.citation:"—";
+  function show() {
+    body.replaceChildren();
+    if (!packet || !rows.length) return;
+    try {
+      const f=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));
+      const {list,complete,before,after}=customsComparison(rows,f.first,f.last,f);
+      message.textContent=[packet.source,packet.flow,packet.basis,packet.edition,"Known through "+cutoff.value,
+        complete+" / "+list.length+" matched pairs","Matched USD "+amount(before)+" → "+amount(after)].join(" · ");
+      if (!list.length) return;
+      const cells=list.slice(offset,offset+20).map(p=>[p.district,p.product,p.partner,value(p.earlier),value(p.later),
+        amount(p.change),p.percent==null?"—":p.percent.toFixed(2)+"%",cite(p.earlier),cite(p.later)]);
+      body.append(terminalTable(["District","HS6","Partner",f.first+" USD",f.last+" USD","Change USD","Change %","Earlier source","Later source"],cells));
+      if (offset) body.append(tb("Previous districts",()=>{offset-=20;show();}));
+      if (offset+20<list.length) body.append(tb("Next districts",()=>{offset+=20;show();}));
+    } catch(e) { message.textContent=e.message; }
+  }
+  function rebuild() {
+    body.replaceChildren(); message.textContent=""; rows=[]; offset=0;
+    for (const menu of Object.values(fields)) { menu.replaceChildren(); menu.disabled=true; }
+    if (!packet) return;
+    try {
+      if (!cutoff.value || cutoff.value>report.as_of) throw Error("Check the Atlas Through date.");
+      rows=customsDistricts(packet,cutoff.value,countries);
+      if (!rows.length) throw Error("No observations published through the Atlas date.");
+      const months=[...new Set(rows.map(r=>r.month))].sort();
+      for (const [key,menu] of Object.entries(fields)) {
+        const period=["first","last"].includes(key);
+        const values=period?months:[...new Set(rows.map(r=>r[key]))].sort();
+        if (!period) menu.add(new Option("All",""));
+        for (const val of values) menu.add(new Option(val,val));
+        menu.disabled=false;
+      }
+      fields.first.value=months.at(-2)||months[0];
+      fields.last.value=months.at(-1);
+      show();
+    } catch(e) { message.textContent=e.message; }
+  }
+  for (const menu of Object.values(fields)) menu.onchange=()=>{offset=0;show();};
+  function clear() { generation++; file.value=""; packet=null; rebuild(); }
+  file.onchange=async()=>{
+    const current=++generation, item=file.files[0];
+    packet=null;rebuild();
+    if (!item) return;
+    try {
+      if (item.size>5000000) throw Error("Use a file up to 5 MB.");
+      const source=await item.text();
+      if (current!==generation) return;
+      packet=JSON.parse(source);
+      rebuild();
+    } catch(e) { if (current===generation) message.textContent=e instanceof SyntaxError?"Invalid trade JSON.":e.message; }
+  };
+  cutoff.addEventListener("input",rebuild);
+  $("atlas-clear").addEventListener("click",clear);
+  panel.append(tn("summary","US customs districts · monthly merchandise trade"),
+    tn("p","Local USITC DataWeb extracts. Atlas Through selects the latest known release per cell. Customs districts do not identify ports or vessels. Totals cover only pairs with both amounts reported.","val-note"),
+    controls,tb("Clear district trade",clear),message,body);
+  const help=tn("details");
+  help.append(tn("summary","District data fields"),tn("p","File fields are source (USITC DataWeb), flow (general imports, imports for consumption, domestic exports or total exports), edition, basis, unit (USD), and rows. Each row needs month (YYYY-MM), district (two digits), product (HS6), partner (ISO3), value (whole dollars or null), known (YYYY-MM-DD), and citation. Up to 20,000 rows. Use one basis and product edition.","val-note"));
+  panel.append(help);
+  $("atlas-detail").before(panel);
+  rebuild();
 }
