@@ -321,12 +321,28 @@ def tracking(page):
         page.locator("#live-traffic").get_by_text("Locate on world map").click()
         expect(page.locator("#live-traffic iframe")).to_have_attribute("src",HOST+"maritime?mmsi=230123456")
     if not online:
+        # Simulate five minutes of provider backoff without real requests or a sleep.
+        budget_requests = []
+        def count_flights(req):
+            if req.url.startswith(HOST+"flights"):
+                budget_requests.append(req.url)
+        page.on("request", count_flights)
+        page.evaluate("() => { window.realFlightNow = Date.now; Date.now = () => window.realFlightNow() - 301000; }")
         page.route(HOST+"flights?**",lambda r:r.fulfill(status=503,headers={"Access-Control-Allow-Origin":"*",
             "Access-Control-Expose-Headers":"X-Feed-Status, Retry-After","Retry-After":"300","X-Feed-Status":"http-429"}),times=1)
         page.locator("#world-flights").press("Enter")
         expect(page.locator("#flight-map-alternative")).to_have_attribute("href","https://adsb.lol/?lat=40.6&lon=-73.8&zoom=7")
         expect(page.locator("#live-traffic")).to_contain_text("Try again after")
         expect(page.locator("#live-traffic svg")).to_have_count(0)
+        page.locator("#track-flights").click()
+        expect(page.locator("#flight-map-alternative")).to_have_attribute("href","https://adsb.lol/?lat=60&lon=25&zoom=7")
+        page.locator("#live-traffic").get_by_text("Stop",exact=True).click()
+        page.locator("#world-flights").click()
+        expect(page.locator("#flight-map-alternative")).to_have_attribute("href","https://adsb.lol/?lat=40.6&lon=-73.8&zoom=7")
+        assert len(budget_requests)==1, budget_requests
+        page.remove_listener("request", count_flights)
+        page.evaluate("() => { Date.now = window.realFlightNow; delete window.realFlightNow; }")
+        print("Flight quota held across centers and Stop until Retry-After",flush=True)
     assert page.locator("#flight-center option").count()>800
     page.locator("#world-flights").focus()
     page.locator("#world-flights").press("Enter")
