@@ -50,7 +50,12 @@ def check(browser,width):
     area=page.locator("#official-series")
     expect(area.locator("[data-series]").first).to_be_visible(timeout=20000)
     rows=area.locator("[data-series]").count()
-    assert 3<=rows<=8,rows
+    assert 3<=rows<=17,rows
+    select=area.get_by_label("Indicator group")
+    select.select_option(label="Jobs and wages")
+    expect(area.locator('[data-metric="gdp"]')).to_be_hidden()
+    expect(area.locator('[data-metric="openings"]')).to_be_visible()
+    select.select_option(label="All indicators")
     if not online:
         expect(area).to_contain_text("refresh overdue")
         expect(area).to_contain_text("Unavailable in this refresh")
@@ -62,7 +67,7 @@ def check(browser,width):
         expect(area).to_contain_text("Indicator refresh unavailable")
         expect(area.locator("[data-series]")).to_have_count(0)
     else:
-        assert area.locator("a").count()==8
+        assert area.locator("a").count()==17
         expect(area).not_to_contain_text("overdue")
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     assert not errors,errors

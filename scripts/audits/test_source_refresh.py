@@ -34,7 +34,7 @@ class Sources(TestCase):
     @mock.patch.dict(os.environ, {"BLS_API_KEY":"private"})
     def test_series(self):
         rows = [{"seriesID":key, "data":[{"year":"2025", "period":"M02", "value":"3.8",
-                  "note":"private"}]} for key in ["CUUR0000SA0","CES0000000001","LNS14000000"]]
+                  "note":"private"}]} for key in r.LABOR]
         body = {"status":"REQUEST_SUCCEEDED", "Results":{"series":rows}}
         with mock.patch.object(r,"fetch",return_value=body):
             status, data = r.run("BLS")
@@ -46,6 +46,16 @@ class Sources(TestCase):
 
     def test_redirect_does_not_forward_auth(self):
         self.assertIsNone(r.NoRedirect().redirect_request(None, None, 302, "", {}, "https://example.org"))
+
+    @mock.patch.dict(os.environ, {"CENSUS_API_KEY":"private"})
+    def test_housing(self):
+        data = [[*r.HOUSEHOLDS,"us"],["123","55000","380000","1100","55","1"]]
+        with mock.patch.object(r,"fetch",return_value=data):
+            status,rows = r.run("Census")
+            self.assertEqual(status,"series")
+            self.assertEqual(rows["rent"],[("2024",1100)])
+            data[1][3]="-666666666"
+            self.assertEqual(r.run("Census"),("schema",{}))
 
     def test_upload_fails_closed(self):
         from scripts.publish_sources import validate

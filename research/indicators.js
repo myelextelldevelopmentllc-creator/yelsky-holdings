@@ -5,6 +5,15 @@ function initSourceDesk() {
     unemployment:["Unemployment rate","% · seasonally adjusted","BLS · LNS14000000","https://data.bls.gov/timeseries/LNS14000000"],
     payroll:["Nonfarm payrolls","thousand jobs · seasonally adjusted","BLS · CES0000000001","https://data.bls.gov/timeseries/CES0000000001"],
     CPI:["Consumer price index","1982–84 = 100 · unadjusted","BLS · CUUR0000SA0","https://data.bls.gov/timeseries/CUUR0000SA0"],
+    PPI:["Producer prices · all commodities","1982 = 100 · unadjusted","BLS · WPU00000000","https://data.bls.gov/timeseries/WPU00000000"],
+    earnings:["Private hourly earnings","USD · seasonally adjusted","BLS · CES0500000003","https://data.bls.gov/timeseries/CES0500000003"],
+    openings:["Job openings","thousands · last business day · SA","BLS · JOLTS","https://data.bls.gov/timeseries/JTS000000000000000JOL"],
+    hires:["Hires","thousands during month · SA","BLS · JOLTS","https://data.bls.gov/timeseries/JTS000000000000000HIL"],
+    quits:["Quits","thousands during month · SA","BLS · JOLTS","https://data.bls.gov/timeseries/JTS000000000000000QUL"],
+    layoffs:["Layoffs and discharges","thousands during month · SA","BLS · JOLTS","https://data.bls.gov/timeseries/JTS000000000000000LDL"],
+    home:["Median owner-occupied home value","2024 USD · 5-year estimate","Census · ACS B25077","https://data.census.gov/table/ACSDT5Y2024.B25077"],
+    rent:["Median monthly gross rent","2024 USD · 5-year estimate","Census · ACS B25064","https://data.census.gov/table/ACSDT5Y2024.B25064"],
+    units:["Housing units","units · 5-year estimate","Census · ACS B25001","https://data.census.gov/table/ACSDT5Y2024.B25001"],
     power:["Residential electricity","cents per kWh","EIA · Retail sales","https://www.eia.gov/electricity/data/browser/"],
     population:["Population","people · 5-year estimate","Census · ACS B01003","https://data.census.gov/table/ACSDT5Y2024.B01003"],
     income:["Median household income","2024 USD · 5-year estimate","Census · ACS B19013","https://data.census.gov/table/ACSDT5Y2024.B19013"],
@@ -12,6 +21,18 @@ function initSourceDesk() {
   };
   const wrap=tn("section",undefined,"health-section"), grid=tn("div",undefined,"health-grid");
   wrap.id="official-series";
+  const filter=tn("select");
+  filter.setAttribute("aria-label","Indicator group");
+  const groups={"All indicators":Object.keys(metrics),
+    "Output and prices":["gdp","CPI","PPI","power"],
+    "Jobs and wages":["unemployment","payroll","earnings","openings","hires","quits","layoffs"],
+    "People and housing":["population","income","units","home","rent"],
+    "Environment":["power","cme"]};
+  for(const group of Object.keys(groups)) filter.append(tn("option",group));
+  filter.onchange=()=>{
+    for(const card of grid.children) card.hidden=!groups[filter.value].includes(card.dataset.metric);
+  };
+  filter.hidden=true;
   const status=tn("p","Load the latest published periods from US government sources.","val-note");
   status.setAttribute("role","status");
   const number=new Intl.NumberFormat("en-US",{maximumFractionDigits:4});
@@ -23,6 +44,7 @@ function initSourceDesk() {
   }
   const load=tb("Load indicators",async()=>{
     load.disabled=true;
+    filter.hidden=true;
     status.textContent="Checking US economic and environmental releases…";
     grid.replaceChildren();
     try {
@@ -34,6 +56,7 @@ function initSourceDesk() {
       for(const [id,[title,unit,label,href]] of Object.entries(metrics)) {
         const rows=series[id], card=tn("article",undefined,"health-card");
         const link=connectedLink(label+" ↗",href);
+        card.dataset.metric=id;
         card.append(tn("span",title));
         if(Array.isArray(rows)&&rows.length&&rows.length<=6&&rows.every(row=>
           Array.isArray(row)&&row.length===2&&/^20\d\d(?:Q[1-4]|-\d\d(?:-\d\d)?)?$/.test(row[0])&&Number.isFinite(row[1]))) {
@@ -55,8 +78,10 @@ function initSourceDesk() {
         card.append(link);
         grid.append(card);
       }
+      filter.hidden=false;
+      filter.onchange();
       status.textContent=count+" of "+Object.keys(metrics).length+" series · checked "+stamp+
-        ". Periods may differ. Revised values are excluded from dated equity screens.";
+        ". SA means seasonally adjusted. Periods may differ. Revised values are excluded from dated equity screens.";
     } catch {
       grid.replaceChildren();
       status.textContent="Indicator refresh unavailable. Try again later.";
@@ -66,7 +91,7 @@ function initSourceDesk() {
     }
   });
   load.id="load-series";
-  wrap.append(tn("div","MACRO / UNITED STATES","eyebrow"),tn("h2","Economic and environmental indicators"),load,status,grid);
+  wrap.append(tn("div","MACRO / UNITED STATES","eyebrow"),tn("h2","Economic and environmental indicators"),load,filter,status,grid);
   $("global-economy").before(wrap);
   const panel=tn("details",undefined,"connected-panel");
   panel.id="provider-status";

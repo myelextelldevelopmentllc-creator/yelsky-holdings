@@ -9,7 +9,7 @@ on:
         type: boolean
         default: false
       recovery:
-        description: Check only the six previously unsuccessful providers, without publishing
+        description: Check only the recovery and extended series providers, without publishing
         type: boolean
         default: false
 permissions:
