@@ -348,7 +348,9 @@ function initReturnAnalysis() {
   rate.id="risk-hurdle";rate.type="number";rate.step="any";rate.value="0";
   load.id="risk-import";load.type="file";load.accept=".csv";load.setAttribute("aria-label","Daily returns CSV");
   let version=0, input="", observer;
+  const rolling=tn("div");
   function resetResults() {
+    rolling.replaceChildren();
     observer?.disconnect();
     observer=null;
     grid.replaceChildren();
@@ -376,6 +378,7 @@ function initReturnAnalysis() {
       chart.id="risk-drawdown";
       plot.append(tn("h3","Drawdown from peak · %"),chart);
       grid.append(metrics,tails,plot);
+      addRollingRisk(rolling,r.data);
       const values=r.data.map(p=>({date:p.day,value:p.draw*100}));
       let width=0;
       function renderChart() {
@@ -419,7 +422,109 @@ function initReturnAnalysis() {
     tn("p","CSV header date,return_pct or date,return_pct,benchmark_pct. Supply 30–10,000 consecutive trading sessions in ascending YYYY-MM-DD order, with simple returns in percentage points adjusted for external cash flows. No calendar checks or gap filling. Dates cannot exceed the report cutoff."),
     tn("p","Volatility and tracking error use sample standard deviation × √252. Sharpe uses mean excess return over the daily equivalent of the annual hurdle. Sortino uses the root mean square of negative excess returns across all observations. Both ratios scale by √252. Drawdown includes the initial investment as a peak. VaR uses nearest rank on losses. Expected shortfall averages the worst tail with a fractional boundary when needed."));
   panel.append(tn("h2","Return history · local analysis"),
-    tn("p","Separate from the paper ledger. Import daily returns to measure risk. No file leaves this tab.","val-note"),form,method,note,grid);
+    tn("p","Separate from the paper ledger. Import daily returns to measure risk. No file leaves this tab.","val-note"),form,method,note,grid,rolling);
   $("view-risk").append(panel);
   clear();
+}
+
+// Session bootstrap of the supplied portfolio. Deterministic seed for replay.
+function returnBootstrap(data, horizon, seed) {
+  if (!Number.isInteger(seed) || seed<1 || seed>4294967295 ||
+      !Number.isInteger(horizon) || horizon<1 || horizon>252)
+    throw Error("Use 1–252 sessions and an integer seed from 1 to 4294967295.");
+  const samples=[];
+  for(let i=0;i<2000;i++) {
+    let wealth=1;
+    for(let j=0;j<horizon;j++) {
+      seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+      wealth*=1+data[Math.floor(seed*data.length/4294967296)].r;
+    }
+    if(!(wealth>0 && Number.isFinite(100*wealth))) throw Error("Simulation exceeds numeric range.");
+    samples.push(wealth-1);
+  }
+  samples.sort((a,b)=>a-b);
+  return {p05:samples[99],p50:samples[999],p95:samples[1899],loss:samples.filter(x=>x<0).length/2000};
+}
+
+// A two-sleeve minimum-variance exercise and a separate benchmark hedge.
+// Compute weights on the previous window, then apply that day's realized returns.
+function rollingRisk(data,lookback,bps) {
+  if(!Number.isInteger(lookback) || lookback<20 || lookback>252 || lookback>=data.length)
+    throw Error("Use 20–252 training sessions with at least one later observation.");
+  if(!Number.isFinite(bps) || bps<0 || bps>1000) throw Error("Use 0–1,000 bp of one-way costs.");
+  if(data.some(p=>!Number.isFinite(p.b))) throw Error("Include benchmark_pct for walk-forward analysis.");
+  let wealth=1, unhedged=1, hedge=1, drift=1, portfolio=0, benchmark=0, costs=0, turns=0;
+  const path=[];
+  for(let i=lookback;i<data.length;i++) {
+    let mr=0, mb=0, cov=0, vr=0, vb=0;
+    for(let k=i-lookback;k<i;k++) {mr+=data[k].r;mb+=data[k].b;}
+    mr/=lookback;
+    mb/=lookback;
+    for(let k=i-lookback;k<i;k++) {
+      const ar=data[k].r-mr, ab=data[k].b-mb;
+      cov+=ar*ab;
+      vr+=ar*ar;
+      vb+=ab*ab;
+    }
+    const spread=vr+vb-2*cov;
+    const pct=spread>1e-16?Math.max(0,Math.min(1,(vb-cov)/spread)):null;
+    const beta=vb>1e-16?cov/vb:null;
+    // If the spread has zero variance all weights tie. Avoid hypothetical trading.
+    const w=pct??drift, turn=Math.abs(w-drift);
+    const {r,b,day}=data[i], fee=wealth*turn*bps/10000;
+    const invested=wealth-fee, p=invested*w*(1+r), q=invested*(1-w)*(1+b);
+    portfolio+=invested*w*r;
+    benchmark+=invested*(1-w)*b;
+    costs+=fee;
+    turns+=turn;
+    wealth=p+q;
+    drift=p/wealth;
+    unhedged*=1+r;
+    const gross=beta===null?null:1+r-beta*b;
+    hedge=hedge!==null && gross>0 && Number.isFinite(hedge*gross)?hedge*gross:null;
+    if(!(wealth>0 && unhedged>0 && Number.isFinite(wealth+unhedged+costs+Math.abs(portfolio)+Math.abs(benchmark))))
+      throw Error("Return path exceeds numeric range.");
+    path.push({day,through:data[i-1].day,beta,target:pct,weight:w,turn,net:wealth-1});
+  }
+  return {path,unhedged:unhedged-1,hedged:hedge===null?null:hedge-1,portfolio,benchmark,costs,turns,net:wealth-1};
+}
+
+function addRollingRisk(host,data) {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="rolling-risk";
+  const inputs=[], result=tn("div");
+  result.setAttribute("role","status");
+  for(const [name,value] of [["Training sessions",20],["One-way cost (bp)",0],["Simulation sessions",21],["Seed",12345]]) {
+    const label=tn("label",name+" "), input=tn("input");
+    input.type="number";input.step=inputs.length===1?"any":"1";input.value=String(value);
+    input.oninput=()=>result.replaceChildren();
+    label.append(input);
+    controls.append(label);
+    inputs.push(input);
+  }
+  const pct=n=>Number.isFinite(n)?(n*100).toFixed(3)+"%":"—";
+  function run() {
+    result.replaceChildren();
+    const [lookback,bps,horizon,seed]=inputs.map(x=>x.valueAsNumber);
+    try {
+      const s=returnBootstrap(data,horizon,seed);
+      result.append(tn("h3","Portfolio simulation · 2,000 paths · "+horizon+" sessions"),
+        terminalTable(["5th percentile","Median","95th percentile","Loss frequency"],[[s.p05,s.p50,s.p95,s.loss].map(pct)]),
+        tn("p","Monte Carlo resamples individual observed sessions with replacement. No serial dependence or unseen shocks. Results describe scenarios only.","val-note"));
+      const r=rollingRisk(data,lookback,bps);
+      result.append(tn("h3","Walk-forward · "+r.path[0].day+" to "+r.path.at(-1).day+" · "+r.path.length+" test sessions"),
+        terminalTable(["Original","Hedged gross","Portfolio contribution","Benchmark contribution","Cost impact","Blend net","Turnover"],
+          [[r.unhedged,r.hedged,r.portfolio,r.benchmark,-r.costs,r.net,r.turns].map(pct)]),
+        tn("p","Daily long-only minimum variance blend starts fully in the portfolio. One-way turnover uses drifted weights. Contributions plus signed costs reconcile to net return. The separate beta hedge assumes a zero-cost benchmark overlay. Missing beta or exhausted hedge wealth suppresses its result.","val-note"),
+        tn("h3","Latest steps · prior-window estimates"),
+        terminalTable(["Session","Training end","Beta","Portfolio weight","Benchmark weight","One-way turnover","Net to date"],
+          r.path.slice(-10).reverse().map(p=>[p.day,p.through,p.beta===null?"—":p.beta.toFixed(4),
+            pct(p.weight)+(p.target===null?" · held":""),pct(1-p.weight),pct(p.turn),pct(p.net)])));
+    } catch(e) {result.append(tn("p",e.message));}
+  }
+  controls.append(tb("Run scenarios",run));
+  panel.append(tn("summary","Monte Carlo and walk-forward risk"),
+    tn("p","Research only · Local returns through "+data.at(-1).day+". Supply paired benchmark returns for the allocation and hedge comparison.","val-note"),
+    controls,result);
+  host.append(panel);
 }
