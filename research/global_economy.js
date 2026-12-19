@@ -929,6 +929,57 @@ function globalRelease(packet,through,countries) {
   }
   const cite=r=>r?[r.published,r.known,r.citation].join(" / "):null;
   function table(headers,rows,note) {return {headers,rows,note:label+" · "+note};}
+  if(mode==="Commercial fleet" || mode==="Flight archive") {
+    check(packet.permitted===true && packet.commercialOnly===true && text(packet.edition),
+      "Use permitted historical commercial-only records with a register edition.");
+    const imo=s=>text(s) && /^[1-9]\d{6}$/.test(s) &&
+      [...s.slice(0,6)].reduce((sum,v,i)=>sum+Number(v)*(7-i),0)%10===Number(s[6]);
+    const roles=["Registered owner","Disclosed beneficial owner","Operator","Manager","Charterer","Cargo party"];
+    const aviation=mode==="Flight archive";
+    const data=latest(r=>{
+      check(text(r.id) && day(r.date) && r.date<r.published && r.public===true,
+        "Use dated public commercial reports published after the observation day.");
+      if(aviation) {
+        check(text(r.registration) && text(r.aircraftType) && text(r.carrier) && utc(r.observed) &&
+          r.observed.startsWith(r.date+"T") && ["Barometric","Geometric"].includes(r.altitudeBasis) &&
+          unit==="ft / kt / deg" && cell(r.altitudeFt) && cell(r.speedKt) && cell(r.trackDeg) &&
+          (r.speedKt===null || r.speedKt>=0) && (r.trackDeg===null || r.trackDeg>=0 && r.trackDeg<360),
+          "Check commercial registration, observation, altitude basis, knots and true track.");
+        return [r.registration,r.observed];
+      }
+      check(imo(r.imo) && text(r.flag) && /^[A-Z]{2}$/.test(r.flag) && text(r.registry) &&
+        ["tonnes","TEU","m³"].includes(unit) && cell(r.capacity) && (r.capacity===null || r.capacity>=0) &&
+        text(r.capacityBasis) && Array.isArray(r.parties) && r.parties.length<=24 &&
+        r.parties.every(x=>roles.includes(x?.role) && x.organization===true && text(x.name) && text(x.evidence) &&
+          day(x.start) && x.start<=r.date && (x.end===null || day(x.end) && x.end>=r.date)),
+        "Check IMO checksum, flag, capacity basis and effective public organization roles.");
+      check((r.cargoClass===null || text(r.cargoClass)) && (r.low===null && r.high===null ||
+        r.cargoClass!==null && numeric(r.low) && numeric(r.high) && r.low>=0 && r.high>=r.low &&
+        ["tonnes","TEU","m³"].includes(r.cargoUnit) && text(r.cargoMethod)),
+        "Check disclosed cargo class, units and supplied quantity bounds.");
+      check(r.notice===null || r.notice.imo===r.imo && text(r.notice.authority) && text(r.notice.listVersion) &&
+        text(r.notice.reference) && text(r.notice.status) && day(r.notice.date) && r.notice.date<=r.date,
+        "Require a dated notice on the exact IMO number.");
+      return [r.imo,r.date];
+    });
+    if(aviation) return table(["Observed UTC","Registration","Aircraft type","Carrier","Altitude ft","Basis","Speed kt","Track ° true","Published / known / source"],
+      data.map(r=>[r.observed,r.registration,r.aircraftType,r.carrier,r.altitudeFt,r.altitudeBasis,r.speedKt,r.trackDeg,cite(r)]),
+      packet.edition+" · Historical commercial aircraft only. Ground track and heading differ. No locations or live trajectories.");
+    const entries=[];
+    for(const r of data) {
+      const n=r.notice;
+      for(const role of r.parties.length?r.parties:[null]) {
+        check(entries.length<30000,"Narrow the fleet sample.");
+        entries.push([r.date,r.imo,r.flag,r.registry,role?.role??null,role?.name??null,
+          role?[role.start,role.end??"open",role.evidence].join(" · "):null,cite(r),r.capacity,r.capacityBasis,
+          r.cargoClass,r.low,r.high,r.low===null?null:r.cargoUnit+" · "+r.cargoMethod,
+          n?[n.authority,n.reference,n.date,n.listVersion,n.status].join(" · "):"No evidence supplied"]);
+      }
+    }
+    return table(["As of","IMO","Flag","Registry","Role","Organization","Interval / evidence","Published / known / source",
+      "Capacity","Basis","Cargo","Low","High","Cargo unit / method","Notice evidence"],entries,
+      packet.edition+" · One row per role. Capacity repeats. No cargo inference, legal determination or clearance.");
+  }
   if(["Ports","Corridors","Fleet","Liner","Air routes","Air operations","Visitors","Transport fuel",
       "Airline costs","Freight rates","Mode shift","Fishing effort","Seafood","Sourcing"].includes(mode)) {
     check(packet.permitted===true && packet.aggregate===true && text(packet.edition),
@@ -1357,6 +1408,7 @@ function initGlobalReleases(countries) {
   help.append(tn("summary","File fields and methods"));
   for(const line of [
     "Supply mode, source, basis, unit and rows. Each row needs published, known and citation. Dates YYYY-MM-DD. Use null for unavailable numbers.",
+    "Commercial fleet or Flight archive · permitted and commercialOnly true, edition. Rows require id, date, public true, published after date. Fleet · imo, flag, registry, capacity, capacityBasis, parties, cargoClass, low, high, cargoUnit, cargoMethod, notice. Flight · registration, aircraftType, carrier, observed UTC, altitudeFt, altitudeBasis, speedKt, trackDeg.",
     "Monthly transport · permitted and aggregate true, edition, month YYYY-MM. Ports · port, terminal, infrastructure, owner, cargo, arrivals, departures, sample, queued, waitHours total, throughput, portTotal, capacity.",
     "Corridors · origin, destination, commodity, observed, method, low, estimate, high. Fleet · region, fleet, commodity, available, operating, covered, eligibleDays, method, low, estimate, high. Liner · scope, origin, partner, value.",
     "Air routes · origin, destination, carrier, flights, cargoFlights, seats, asm, rpm. Air operations · airport, carrier, scheduled, cancelled, diverted, late, weather, carrierDelay, other. Visitors · region, origin, visits, overnight, nights.",
