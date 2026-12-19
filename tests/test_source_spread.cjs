@@ -1,0 +1,30 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const src=fs.readFileSync("research/graphite_plots.js","utf8");
+const compare=vm.runInNewContext(src.slice(src.indexOf("function sourceSpread("))+";sourceSpread");
+const basis={instrument:"Example",venue:"XNAS",currency:"USD",unit:"share",adjustment:"raw",closeType:"official"};
+const when=n=>"2026-10-02T20:"+String(n).padStart(2,"0")+":00Z";
+const a={...basis,session:"Fri",close:when(0),known:when(1),published:when(1),version:1,withdrawn:false,source:"A",price:100};
+const b={...a,known:when(2),source:"B",price:101};
+const p={...basis,permitted:true,sources:["A","B"],sessions:[{id:"Fri",close:when(0)}],rows:[a,b]};
+const result=(items=[a,b],time=when(5),delay=2)=>compare({...p,rows:items},time,delay)[0];
+assert.equal(result().bps,100);
+assert.equal(result([a,{...b,price:99}]).bps,-100);
+assert.equal(result([a,{...b,price:100}]).delta,0);
+assert.equal(result([]).b.state,"Missing");
+assert.equal(result([a,b],when(1)).b.state,"Missing");
+assert.equal(result([a,b],when(2),1).b.state,"Late");
+for (const change of [{instrument:"Other"},{venue:"XNYS"},{currency:"EUR"},{unit:"lot"},{adjustment:"split"},
+ {closeType:"settlement"},{close:when(1)},{withdrawn:true},{price:0},{price:-1},{price:null}])
+  assert.equal(result([a,{...b,...change}]).delta,null);
+const revision={...b,version:2,price:96,published:when(3),known:when(4)};
+assert.equal(result([revision,b,a],when(3),5).bps,100);
+assert.equal(result([revision,b,a],when(4),5).bps,-400);
+assert.equal(result([a,b,{...revision,withdrawn:true}],when(4),5).b.state,"Withdrawn");
+assert.throws(()=>result([a,revision]));
+assert.throws(()=>result([a,b,b]));
+assert.throws(()=>result([a,{...b,known:when(0)}]));
+assert.throws(()=>compare({...p,permitted:false},when(5),5));
+assert.throws(()=>compare({...p,adjustment:"split"},when(5),5));
+const adjusted={...p,adjustment:"split",factorSet:"2026",rows:[a,b].map(r=>({...r,adjustment:"split",factorSet:r.source==="A"?"2026":"2025"}))};
+assert.equal(compare(adjusted,when(5),5)[0].delta,null);
+console.log("Close matching, missing, delay, divergence, revisions, cancellations, permissions and adjustment isolation passed.");

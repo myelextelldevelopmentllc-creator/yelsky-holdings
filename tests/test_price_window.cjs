@@ -1,0 +1,25 @@
+const assert = require("node:assert/strict"), fs = require("node:fs"), vm = require("node:vm");
+const calc = vm.runInNewContext(fs.readFileSync("research/graphite_plots.js","utf8")+";GraphitePlots.dailyStudies");
+const bar = (date,close) => ({date,close,high:close+1,low:close-1});
+const data = Array.from({length:32},(_,i)=>bar(new Date(Date.UTC(2024,0,i+1)).toISOString().slice(0,10),100+i%2));
+const at = i=>calc(data,data,data[i].date);
+assert.equal(at(12).atr,null);
+assert.equal(at(13).atr,2);
+assert.equal(at(29).beta,null);
+assert.equal(at(30).beta,1);
+assert.equal(calc(data,data.filter((_,i)=>i!==8),data.at(-1).date).n,29);
+assert.equal(calc(data,data.map(p=>bar(p.date,10)),data.at(-1).date).beta,null);
+data[14]=bar(data[14].date,110);
+assert.equal(at(14).atr,(13*2+10)/14);
+assert.equal(at(13).high.high,102);
+const history=[bar("2024-01-02",1000),bar("2024-01-03",110),bar("2024-02-29",121),
+  bar("2024-03-31",150),bar("2024-05-31",99),bar("2024-12-31",100)];
+const d=calc(history,[],history.at(-1).date);
+assert.equal(d.start,"2024-01-02");
+assert.equal(d.high.high,151);
+assert.equal(d.low.low,98);
+assert.equal(d.short,false);
+assert.ok(Math.abs(d.season[1][0]-10)<1e-9);
+assert.equal(d.season.flat().length,1);
+assert.equal(calc(history,[],"2024-01-01"),null);
+console.log("ATR seed and gap, matched beta, 364-day range, sparse and partial months passed");
