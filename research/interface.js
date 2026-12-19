@@ -1838,7 +1838,7 @@ function issuerLookup(panel) {
     }
     const rows=report.rows.filter(r=>cik ? r.cik===cik : r.ticker===key);
     state.textContent="SEC snapshot · "+report.as_of+" · "+(rows.length ?
-      rows.length+" listing matches. Preview opens the local batch. External lookup requires separate consent on an authorized device." :
+      rows.length+(rows.length===1?" listing match":" listing matches")+". Preview opens the local batch. External lookup requires separate consent on an authorized device." :
       "No match in this snapshot.");
     if (!rows.length) return;
     table.append(terminalTable(["Ticker","Issuer","Venue","CIK","OpenFIGI"],rows.map(r=>{

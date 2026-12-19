@@ -37,6 +37,7 @@ with sync_playwright() as pw:
             expect(rows).to_have_count(0)
             field.press("Enter")
             expect(rows).to_have_count(1)
+            expect(desk).to_contain_text("1 listing match.")
             expect(rows).to_contain_text("MSFT")
             expect(rows.locator("a")).to_have_attribute("href", "https://www.sec.gov/edgar/browse/?CIK=0000789019")
             if archive:
