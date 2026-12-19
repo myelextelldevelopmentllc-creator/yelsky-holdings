@@ -37,7 +37,28 @@ for i, (name, kind, out) in enumerate([
         reviewed_at="2026-04-01T12:00:00Z", decision="rejected" if i==12 else "confirmed",
         evidence_url=f"https://example.invalid/filing/{i}",evidence_label=f"Synthetic filing · Exhibit {i}",
         reviewer="Test analyst",note="Synthetic UI verification only"))
+# Local timestamps fall a day later than the UTC reporting dates.
+records[0].update(observed_at="2026-03-03T00:30:00+02:00",reviewed_at="2026-04-02T00:30:00+02:00")
 ledger = dict(format="yelsky-disclosed-relationships-v1",decisions=records)
+
+def contrast(node):
+    # Canvas resolves both color-mix() and rgb() to sRGB channels.
+    return node.evaluate("""el => {
+      const ctx = document.createElement("canvas").getContext("2d");
+      function luminance(color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(0,0,1,1);
+        const [r,g,b] = Array.from(ctx.getImageData(0,0,1,1).data, c => {
+          const x = c / 255;
+          return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4;
+        });
+        return .2126*r + .7152*g + .0722*b;
+      }
+      const style = getComputedStyle(el);
+      const a = luminance(style.color), b = luminance(style.backgroundColor);
+      return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+    }""")
+
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
@@ -77,6 +98,18 @@ with sync_playwright() as pw:
             sheet.get_by_text("Calculate reviewed share").click()
             sheet.get_by_text("Add share to preview").click()
 
+        share("Pine River Transit","1000000")
+        hundred = box.locator("button[aria-pressed=true]")
+        expect(hundred).to_contain_text("100.00%")
+        for theme in ("dark","light"):
+            expect(page.locator("html")).to_have_attribute("data-theme",theme)
+            assert contrast(hundred) >= 4.5
+            assert contrast(box.locator("summary")) >= 4.5
+            page.locator("#theme-toggle").click()
+        box.get_by_text("Clear shares",exact=True).click()
+        expect(sheet).to_be_empty()
+        expect(box).not_to_contain_text("Illustration 5")
+        expect(box.locator("svg path:not([stroke-dasharray])")).to_have_count(0)
         share("Ridgeline Motors","125000")
         share("Pine River Transit","325000")
         expect(box.locator("aside")).to_contain_text("32.50%")
@@ -102,6 +135,10 @@ with sync_playwright() as pw:
         box.get_by_label("Color and width").select_option("revenue")
         d = box.get_by_label("Preview through UTC")
         today = d.input_value()
+        box.get_by_label("Filter register").fill("")
+        d.fill("2026-04-01")
+        box.locator("table").get_by_role("button",name="Pine River Transit",exact=True).click()
+        expect(box.locator("aside")).to_contain_text("Reviewed 2026-04-01 UTC")
         d.fill("2026-03-31")
         expect(box.locator("table")).to_have_count(0)
         expect(page.locator("#exposure-edges")).to_be_empty()
@@ -110,14 +147,22 @@ with sync_playwright() as pw:
         d.fill("2026-03-07")
         expect(box.locator("svg path:not([stroke-dasharray])")).to_have_count(0)
         expect(box.locator("[data-peers]")).to_have_count(0)
+        d.fill("2026-03-02")
+        expect(box.locator("aside")).to_contain_text("observed 2026-03-02 UTC")
+        expect(box.locator("button[aria-pressed=true]")).to_contain_text("2026-03-02")
+        expect(box.locator("tbody tr")).to_have_count(1)
+        expect(box.locator("tbody tr")).to_contain_text("2026-03-02")
         d.fill(today)
+        share("Pine River Transit","325000")
+        expect(sheet).to_contain_text("Illustration 5")
         box.locator("summary").click()
+        expect(sheet).to_be_empty()
         expect(box.locator("table")).to_have_count(0)
         box.locator("summary").click()
         expect(box.locator("svg path:not([stroke-dasharray])")).to_have_count(0)
         page.locator("#exposure-clear").click()
         expect(box.locator("table")).to_have_count(0)
         assert not errors,errors
-        print(width,"default, direct links, peer lane, dates, weights, inspector, register and clear passed",flush=True)
+        print(width,"default, direct links, peer lane, UTC, weights, contrast, inspector, register and private clearing passed",flush=True)
         page.close()
     browser.close()

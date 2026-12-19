@@ -419,12 +419,17 @@
   const prev = action(finder,"Previous",()=>{ offset-=10; drawPreview(); });
   const next = action(finder,"Next",()=>{ offset+=10; drawPreview(); });
   finder.append(tally);
-  action(toolbar,"Clear shares",()=>{ measures.clear(); drawPreview(); });
+  function clearShares() {
+    measures.clear();
+    basisId = null;
+    worksheet.replaceChildren();
+  }
+  action(toolbar,"Clear shares",()=>{ clearShares(); drawPreview(); });
   preview.append(previewTitle,toolbar,view,finder,register);
   preview.ontoggle = () => {
     if (!preview.open) {
-      measures.clear();
-      chosen = basisId = null;
+      clearShares();
+      chosen = null;
       search.value = "";
     }
     worksheet.querySelector("[data-add-share]")?.remove();
@@ -439,7 +444,8 @@
     for (const label of bar.querySelectorAll("label"))
       label.style.cssText = "display:flex;gap:5px;align-items:center";
   }
-  previewTitle.style.cssText = "padding:6px 8px;background:var(--toolbar);font-weight:700";
+  previewTitle.style.cssText = "padding:6px 8px;background:var(--toolbar);color:var(--chrome-text);font-weight:700";
+  const utcDay = value => new Date(instant(value)).toISOString().slice(0,10);
   const partyName = node => node.kind==="issuer" ? node.name : node.legal_name;
   function block(parent,tag,text,style) {
     const node = element(tag,text);
@@ -521,14 +527,16 @@
       b.setAttribute("aria-pressed",String(row===selected));
       b.title = label(row.party)+" · "+row.edge.evidence_label;
       const ratio = row.measure?.ratio;
+      // Accent-soft follows the live theme. Keep even a full share legible against its ink.
+      const steel = "color-mix(in srgb, var(--selected) 40%, var(--accent-soft))";
       const fill = ratio==null ? "var(--surface)" :
-        "color-mix(in srgb, var(--selected) "+(ratio*100)+"%, var(--surface))";
+        "color-mix(in srgb, "+steel+" "+(ratio*100)+"%, var(--surface))";
       b.style.cssText = "display:flex;align-items:center;gap:5px;text-align:left;min-width:0;overflow:hidden;background:"+fill+
         ";color:var(--ink);border:"+(row===selected?"2px solid var(--focus)":border);
       const info = block(b,"span",null,"min-width:0;flex:1");
       const ellipsis = "display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
       block(info,"strong",partyName(row.party),ellipsis);
-      block(info,"span",row.edge.kind.replaceAll("_"," ")+" · "+row.edge.observed_at.slice(0,10),ellipsis+";font-size:12px");
+      block(info,"span",row.edge.kind.replaceAll("_"," ")+" · "+utcDay(row.edge.observed_at),ellipsis+";font-size:12px");
       return b;
     }
     function side(items,left) {
@@ -573,9 +581,9 @@
     const {edge,measure} = selected;
     block(details,"div",selected.lane+" · confirmed locally",strip);
     block(details,"p",label(edge.source)+" → "+label(edge.target),"font-weight:bold");
-    details.append(element("p",edge.kind.replaceAll("_"," ")+" · observed "+edge.observed_at.slice(0,10)));
+    details.append(element("p",edge.kind.replaceAll("_"," ")+" · observed "+utcDay(edge.observed_at)+" UTC"));
     citation(details,edge.evidence_label,edge.evidence_url);
-    block(details,"p","Reviewed "+edge.reviewed_at.slice(0,10)+" · "+edge.reviewer,"color:var(--muted)");
+    block(details,"p","Reviewed "+utcDay(edge.reviewed_at)+" UTC · "+edge.reviewer,"color:var(--muted)");
     if (measure) {
       const {v,percent} = measure;
       block(details,"div","Analyst calculation · "+percent,strip);
@@ -604,7 +612,7 @@
     register.style.overflow = "auto";
     register.append(table);
     const head = table.createTHead().insertRow();
-    for (const title of ["Counterparty","Role","Relationship","Share","Evidence","Observed","Source"])
+    for (const title of ["Counterparty","Role","Relationship","Share","Evidence","Observed UTC","Source"])
       head.append(element("th",title));
     const body = table.createTBody();
     for (const r of list.slice(offset,offset+10)) {
@@ -612,7 +620,7 @@
       if (r===selected) tr.style.background="var(--surface-2)";
       action(tr.insertCell(),partyName(r.party),()=>inspect(r));
       for (const value of [r.lane,r.edge.kind.replaceAll("_"," "),r.measure?.percent || "—",
-        r.measure?"Reviewed calculation":"Relationship only",r.edge.observed_at.slice(0,10)])
+        r.measure?"Reviewed calculation":"Relationship only",utcDay(r.edge.observed_at)])
         tr.insertCell().textContent=value;
       citation(tr.insertCell(),"Open citation ↗",r.edge.evidence_url);
     }
@@ -844,7 +852,7 @@
   });
   $("exposure-clear").addEventListener("click", () => {
     imported.edges = []; imported.focal = ""; decisions.clear();
-    measures.clear();
+    clearShares();
     search.value = "";
     journal.length = 0; // Explicit clear discards the local handoff, not private history.
     try { localStorage.removeItem(KEY); } catch {}
