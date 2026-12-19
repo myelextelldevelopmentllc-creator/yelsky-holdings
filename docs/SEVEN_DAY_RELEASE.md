@@ -52,3 +52,29 @@ The December 13 master implementation audit mapped 170 IDs to related implementa
 - Require source-specific evidence before enabling AI retrieval, uploads or recommendations. Verify private account separation and cited abstention behavior.
 
 The public preview is a design reference. Preserve the existing application as a rollback artifact during migration, then retire its visual entry points once equivalent essential flows pass in the redesigned app.
+
+## December 19 Graphite release evidence
+
+Use the [production app](https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev/) and its [manifest](https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev/refresh.json) for current coverage. The [staging address](https://yelsky-graphite.myel-extelldevelopmentllc.workers.dev/) has separate browser storage. The fictional demo and historical designs are separate development references.
+
+### Source and availability
+
+[Import 50436910343](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50436910343) used the SEC ticker map, submissions and company facts. The December 19 UTC cutoff includes eligible filings before that date. Latest eligible fact and filing dates were both December 17. The raw import contained 6,460,440 selected fact rows. It matched 4,471 distinct issuers and 5,818 ticker associations to submissions with eligible USD facts. The historical universe is incomplete and these associations do not certify security type. Multiple symbols may represent one issuer.
+
+The quality screen scored 771 ticker rows and growth scored 2,063. Price-dependent value, deep value and GARP had zero scores available. Missing closes and capitalization should be blank in downloads. Keep exchange data, pricing and news isolated pending provider-specific rights. For any new data source, preserve observation, publication and availability times, identify the reporting basis, and test missing and conflicting records.
+
+**Microsoft check.** Enter MSFT in the financial monitor. Expect 7,426,194,552 reported common shares observed October 22, filed October 28 for the quarter ended September 30, 2026. The [SEC index](https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/0001193125-26-436133-index.htm) belongs to that observation. Selecting Apple clears Microsoft's link. The report uses a previous-day eligibility rule. The October 28 filing first qualifies for the October 29 decision snapshot. Price estimates and reported shares have separate provenance.
+
+### Acceptance record
+
+| Scope | Verified evidence | Remaining work |
+|---|---|---|
+| Worker and data | [First production release](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50439125980) replaced the previous UI on the original hostname at 4be0522. Desktop and mobile Chromium exercised the monitor, export, SEC link, chart, scan and issuer switch. | Check the next scheduled import and remeasure cold starts. |
+| Private records | The previous Worker had no D1 binding. Anonymous records access returned 503 and the disabled document proxy returned 403. Local notes retain their original browser keys. | Configure owner authentication and storage before claiming cross-device sync. Verify writes, second-account denial and restore without sending private records into public artifacts. |
+| Charts | #185 introduced 14 GP views. Browser fixtures exercised daily inputs, weekly aggregation, matched returns, keyboard inspection and CSV. | Validate licensed historical prices, curve sources and adjustments. Sector counts measure issuer coverage. They cannot substitute for sector returns. |
+| Atlas | [Production release #186](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50439790064) adds ten map and ledger views. Natural Earth v5.1.2 provides 1,081 reference ports, 893 airports and 15 named elevation points. Tests separate local observation dates from knowledge dates and zero from missing WDI data. | Resolve licensed traffic and commodity data, geographic completeness, terrain analysis and historical economic vintages. |
+| Risk and evidence | #183 freezes a paper scenario across company drilldown. The user must explicitly rebuild to include new transactions. The scenario uses cash plus cost if any open holding lacks a price. | Verify dated marks, total-return adjustment, delisted membership, cross-currency treatment and full scenario coverage. |
+| EQS export | #187 preserves the first 18 columns and adds CIK, cap amount, date, status, research mode and saved scores and ranks for three strategies. The fixture compares the exported rows to the source objects. | Obtain the V8 reference CSV for a complete header, order and value comparison. Preserve explicit reasons where the source can identify them. |
+| Release process | #180–184 isolate the EDGAR build from other providers. A workflow checks the staged manifest and exact main revision, promotes the verified artifact and checks the production UI. The first prior version was ca38475c-1c4c-4817-8e75-8061ef3b4e96. | Rollback logic has fixture coverage. No production rollback was needed in the first cutover. Human QA and complete blueprint acceptance remain open. |
+
+The scheduled run starts Tuesday through Saturday at 09:25 UTC. Each run checks coverage and recent filing dates. If a build fails before promotion the previous release remains in place. Review failed runs and source dates before replaying that day's build. The manual SEC run only prepares the private input. A separate candidate run consumes it and a successful candidate on the same main commit can then be promoted. A manual production run with no candidate only checks existing bindings and rollback state.
