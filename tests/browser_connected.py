@@ -21,7 +21,7 @@ def fixture(route):
                "Access-Control-Allow-Methods":"GET, PUT, DELETE"}
     if request.method == "OPTIONS":
         return route.fulfill(status=204,headers=headers)
-    if path == "market":
+    if path in ("board","market"):
         return route.fulfill(body="<p>Fixture</p>",content_type="text/html")
     status = 200
     if path == "vault":
@@ -158,6 +158,13 @@ def automatic(first,second):
 
 def market(page):
     page.evaluate("location.hash='desk'")
+    page.locator("#market-board summary").click()
+    for view in ("stocks","sectors","crypto","fx","calendar","chart"):
+        page.locator(f'#market-board [data-market="{view}"]').click()
+        expect(page.locator("#market-board iframe")).to_have_count(1)
+        assert "view="+view in page.locator("#market-board iframe").get_attribute("src")
+    page.locator("#market-board summary").click()
+    expect(page.locator("#market-board iframe")).to_have_count(0)
     page.locator("#monitor-search").fill("AAPL")
     assert not page.locator("#issuer-market iframe").count()
     page.locator("#monitor-body tr").first.get_by_text("Market",exact=True).click()
@@ -208,6 +215,10 @@ def market(page):
     page.locator("#monitor-body button").first.click()
     expect(page.locator("#issuer-market iframe")).to_have_count(0)
     expect(page.locator("#issuer-market")).to_contain_text("MSFT")
+    page.locator("#market-chart").click()
+    expect(page.locator("#market-board iframe")).to_have_count(1)
+    assert "%3AMSFT" in page.locator("#market-board iframe").get_attribute("src")
+    print("Six market views and chart handoff passed")
     page.evaluate("location.hash='news'")
     page.locator("#market-news button").click()
     expect(page.locator("#market-news iframe")).to_have_count(1)

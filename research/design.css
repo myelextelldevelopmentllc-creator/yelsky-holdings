@@ -3444,6 +3444,10 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 }
 [data-graphite] #graphite-functions button:is(:hover,:focus-visible) {background:var(--selected)}
 #graphite-functions small {display:block; font-weight:400; color:#e0d7eb}
+#market-board {margin:4px 0;padding:8px 10px}
+#market-board iframe {display:block;width:100%;height:clamp(510px,69vh,850px);border:0;margin-top:8px}
+#market-board .monitor-controls {display:flex;flex-wrap:wrap;gap:4px}
+#market-board button[aria-pressed=true]{background:var(--accent);color:var(--paper)}
 #issuer-monitor {margin:6px 0; border:1px solid var(--border-strong); background:var(--paper); min-width:0}
 #issuer-monitor :is(.monitor-controls,.monitor-header,.monitor-footer) {
   display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:6px 9px;

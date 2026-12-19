@@ -87,3 +87,16 @@ assert.equal((await store.fetch(req)).status,200);
 assert.equal((await store.fetch(new Request("https://example.org/flights?lat=0&lon=0"))).headers.get("X-Feed-Status"),"flight-quota");
 globalThis.fetch=upstream;
 console.log("Worldwide flight bounds, date line, provider host, area isolation and shared quota passed");
+const {board}=await import("../cloudflare/connected.mjs");
+const panel=query=>board(new URL("https://example.test/board?"+query));
+assert.equal(panel("view=__proto__").status,400);
+assert.equal(panel("view=chart&symbol=NASDAQ:MSFT%3C").status,400);
+assert.equal(panel("view=crypto&symbol=NASDAQ:MSFT").status,400);
+for(const view of ["stocks","sectors","fx","crypto","chart","calendar"]) {
+  const r=panel("view="+view);
+  assert.equal(r.status,200);
+  assert.match(r.headers.get("Content-Security-Policy"),/frame-ancestors/);
+  assert.match(await r.text(),/by TradingView/);
+}
+assert.match(await panel("view=chart&symbol=NYSE:IBM").text(),/NYSE:IBM/);
+console.log("Six board views, chart identity, CSP, attribution and input checks passed");
