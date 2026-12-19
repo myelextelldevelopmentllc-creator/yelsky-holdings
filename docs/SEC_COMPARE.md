@@ -18,3 +18,18 @@ This is a local text reader with heading heuristics. It validates issuer, filing
 - `node tests/test_sec_compare.cjs` passed, including mismatched CIK, cutoff, amendments, exhibit exclusion, primary sequence, duplicate headings and repeated lines.
 - `python3 tests/browser_financials.py --fixture data/issuer-fixture`, serve over loopback, then `python3 tests/browser_sec_compare.py http://127.0.0.1:9152/` passed at 1280, 1440, 1920, 2560 and 3440 px. [Synthetic 1440 px example](design/review/sec-compare.png).
 - Independent QA and a broader real submission corpus remain outstanding. No release decision.
+
+## Annual XBRL notes
+
+The same submission selector supports a separate Annual XBRL notes action. This requires a 10-K or 10-K/A primary inline document that parses as XML, within the existing decision cutoff. Keep submissions separate when checking amendments. No inferred adjustments, consolidation of multiple filings, or changes to the core accounting pipelines.
+
+| ID | Supported evidence |
+|---|---|
+| YEL-TERMINAL-005 | Business segments on StatementBusinessSegmentsAxis with member detail and consolidated residual. |
+| YEL-TERMINAL-006 | Geographic revenue on StatementGeographicalAxis. Separate reconciliation for each concept and fiscal window. |
+| YEL-TERMINAL-026 | Instant consolidated long-term debt principal maturity buckets, next twelve months through after year five. Does not imply full debt coverage. |
+| YEL-TERMINAL-028 | Annual consolidated ShareBasedCompensation. Award-type breakdowns and roll-forwards remain outside this scope. |
+
+Only matched issuer contexts, USD measures, period-end instants or 350–380 day periods and supported standard concepts are considered. Unsupported axes, compound units, typed dimensions, scenarios, nil, continuations, nested markup and unknown number formats are excluded. The primary XML is limited to 12 million characters and 180,000 elements. DTDs, entity declarations and stylesheet instructions are rejected. Values are scaled USD. Context IDs and the accession identify the underlying facts. Review overlaps, eliminations, custom tags, omitted facts and rounding in the source. A zero residual alone cannot establish full coverage.
+
+`python3 tests/browser_sec_notes.py http://127.0.0.1:9152/` passed at 1280, 1440, 1920, 2560 and 3440 px. It checks both bridges, missing totals, conflicting facts, non-USD, time contexts, unsupported dimensions, identifier scheme, DTD rejection and filing cutoff. The text comparison and Node tests were rerun successfully. [Synthetic annual notes](design/review/sec-notes.png). Real-filing corpus checks and independent QA remain open.

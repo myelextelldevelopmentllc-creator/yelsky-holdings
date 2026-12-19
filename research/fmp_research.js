@@ -305,7 +305,7 @@ function renderExtendedResearch(host, row, onSections) {
 }
 
 // SEC complete submissions are untrusted local text. Never mount their HTML.
-function secSubmissionReview(source, issuer, cutoff) {
+function secSubmissionReview(source, issuer, cutoff, notesOnly = false) {
   if (typeof source !== "string" || source.length > 25000000)
     throw Error("Use a complete EDGAR submission up to 25 MB.");
   const header = source.match(/<SEC-HEADER>([\s\S]*?)<\/SEC-HEADER>/i)?.[1];
@@ -337,6 +337,10 @@ function secSubmissionReview(source, issuer, cutoff) {
   if (primary.length !== 1) throw Error("Expected one matching primary filing document.");
   const raw = primary[0].match(/<TEXT>([\s\S]*?)<\/TEXT>/i)?.[1];
   if (!raw) throw Error("Primary document has no text.");
+  if (notesOnly) {
+    if (!form.startsWith("10-K")) throw Error("Annual notes require a 10-K or 10-K/A.");
+    return {cik, accession, form, period, filed, url, notes:annualSecNotes(raw,cik,period)};
+  }
   const clean = raw.replace(/<(script|style|ix:header|ix:hidden)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
     .replace(/<\/?(?:p|div|li|br|h[1-6]|tr|table)\b[^>]*>/gi, "\n")
     .replace(/<[^<>]+>/g, " ").replace(/&(?:nbsp|#160|#xa0);/gi, " ")
@@ -413,7 +417,7 @@ function renderSecComparison(host, row, cutoff) {
   let generation = 0;
   function clear() { generation++; output.replaceChildren(); }
   files.onchange = through.oninput = clear;
-  const run = action("Read filing sections", async () => {
+  async function read(notesOnly) {
     clear();
     const ticket = generation;
     try {
@@ -426,11 +430,16 @@ function renderSecComparison(host, row, cutoff) {
       for (const file of selected) {
         const text = await file.text();
         if (ticket !== generation) return;
-        const r = secSubmissionReview(text, row.cik, through.value);
+        const r = secSubmissionReview(text, row.cik, through.value, notesOnly);
         if (reports.some(s => s.accession === r.accession)) throw Error("Duplicate accession.");
         reports.push(r);
       }
       reports.sort((a,b) => a.filed.localeCompare(b.filed) || a.accession.localeCompare(b.accession));
+      if (notesOnly) {
+        output.append(valElement("p","Reported USD facts only. Check members for overlap, omissions and eliminations. Maturity buckets may be incomplete. Each filing stands alone.","val-note"),
+          ...reports.map(renderNoteTables));
+        return;
+      }
       const topics = new Set(reports.flatMap(r => r.items.map(s => s.topic)));
       const select = valElement("select"), result = valElement("div");
       select.setAttribute("aria-label", "Disclosure topic");
@@ -488,8 +497,134 @@ function renderSecComparison(host, row, cutoff) {
     } catch (e) {
       if (ticket === generation) output.replaceChildren(valElement("p",e.message,"val-alert"));
     }
-  });
+  }
   box.append(valElement("summary","SEC filing comparison · risks, legal proceedings, auditors and 8-K items"),
     valElement("p",row.ticker+" · Select local complete submission .txt files for one issuer. Review extracted passages at the source. Heading matches are leads only. Formatting changes can produce differences. No uploads or exports.","val-note"),
-    grid,run,output);
+    grid,action("Read filing sections",() => read(false)),
+    action("Annual XBRL notes",() => read(true)),
+    valElement("p","10-K inline XHTML · segment and geographic revenue, debt maturities and stock compensation · USD","val-note"),output);
+}
+// Parse only the primary XML-compatible annual inline document. Never create a
+// browsing context for a filing or import any of its nodes into the dashboard.
+function annualSecNotes(raw, cik, period) {
+  if (raw.length > 12000000 || /<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(raw))
+    throw Error("Use an XML-compatible primary document under 12 MB without DTDs.");
+  const doc = new DOMParser().parseFromString(raw.trim(), "application/xml");
+  if (doc.getElementsByTagName("parsererror").length || doc.getElementsByTagName("*").length > 180000)
+    throw Error("Unsupported annual XML document. Review the original notes.");
+  const instance = "http://www.xbrl.org/2003/instance";
+  const ix = "http://www.xbrl.org/2013/inlineXBRL";
+  const dim = "http://xbrl.org/2006/xbrldi";
+  const nodes = (root,ns,key) => [...root.getElementsByTagNameNS(ns,key)];
+  function single(root,ns,key) {
+    const list = nodes(root,ns,key);
+    return list.length===1 ? list[0].textContent.trim() : null;
+  }
+  function resolve(el,name) {
+    const match = /^([\w.-]+):([\w.-]+)$/.exec(name || "");
+    return match ? [el.lookupNamespaceURI(match[1]),match[2]] : [null,null];
+  }
+  const gaap = /^https?:\/\/fasb\.org\/us-gaap\/20\d\d(?:-\d\d-\d\d)?$/;
+  const axisNS = /^https?:\/\/fasb\.org\/(?:us-gaap|srt)\/20\d\d(?:-\d\d-\d\d)?$/;
+  const ids = new Set(), dollars = new Set(), contexts = new Map();
+  function unique(el) {
+    const id = el.getAttribute("id");
+    if (!id || ids.has(id)) throw Error("Missing or duplicated XBRL context or unit.");
+    ids.add(id);
+    return id;
+  }
+  for (const unit of nodes(doc,instance,"unit")) {
+    const id = unique(unit), measures = nodes(unit,instance,"measure");
+    if (measures.length !== 1 || unit.children.length !== 1 || measures[0].parentNode !== unit) continue;
+    const [ns,code] = resolve(measures[0],measures[0].textContent.trim());
+    if (ns === "http://www.xbrl.org/2003/iso4217" && code === "USD") dollars.add(id);
+  }
+  for (const ctx of nodes(doc,instance,"context")) {
+    const id = unique(ctx), ident = nodes(ctx,instance,"identifier");
+    if (ident.length !== 1 || !/^https?:\/\/www\.sec\.gov\/CIK$/.test(ident[0].getAttribute("scheme")) ||
+        ident[0].textContent.trim() !== cik || nodes(ctx,instance,"scenario").length ||
+        nodes(ctx,dim,"typedMember").length) continue;
+    const start = single(ctx,instance,"startDate"), end = single(ctx,instance,"endDate");
+    const instant = single(ctx,instance,"instant");
+    const days = (Date.parse(period)-Date.parse(start))/86400000+1;
+    const annual = end === period && /^\d{4}-\d\d-\d\d$/.test(start) && days >= 350 && days <= 380 &&
+      new Date(start).toISOString().slice(0,10) === start && !instant;
+    if (!annual && (instant !== period || start || end)) continue;
+    const members = nodes(ctx,dim,"explicitMember"), segments = nodes(ctx,instance,"segment");
+    if (members.length > 1 || segments.length !== members.length ||
+        segments.some(s => s.children.length !== 1 || members[0].parentNode !== s)) continue;
+    let group = "Consolidated", member = "", namespace = "";
+    if (members.length) {
+      const m = members[0], [ns,axis] = resolve(m,m.getAttribute("dimension"));
+      if (!axisNS.test(ns) || !["StatementBusinessSegmentsAxis","StatementGeographicalAxis"].includes(axis)) continue;
+      group = axis === "StatementBusinessSegmentsAxis" ? "Business segments" : "Geographic revenue";
+      [namespace,member] = resolve(m,m.textContent.trim());
+      if (!namespace || !member) continue;
+    }
+    contexts.set(id,{annual,start,group,member,namespace});
+  }
+  const revenue = ["RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"];
+  const debt = ["NextTwelveMonths","YearTwo","YearThree","YearFour","YearFive","AfterYearFive"]
+    .map(s => "LongTermDebtMaturitiesRepaymentsOfPrincipalIn" + s);
+  debt[5] = "LongTermDebtMaturitiesRepaymentsOfPrincipalAfterYearFive";
+  const facts = new Map();
+  for (const f of nodes(doc,ix,"nonFraction")) {
+    const [ns,tag] = resolve(f,f.getAttribute("name"));
+    const context = f.getAttribute("contextRef"), c = contexts.get(context);
+    if (!gaap.test(ns) || !c || !dollars.has(f.getAttribute("unitRef"))) continue;
+    const turnover = revenue.includes(tag), comp = tag === "ShareBasedCompensation";
+    if (turnover ? !c.annual : c.member || (comp ? !c.annual : !debt.includes(tag) || c.annual)) continue;
+    const format = f.getAttribute("format"), scale = f.getAttribute("scale") ?? "0";
+    const [registry,style] = resolve(f,format);
+    const text = f.textContent.trim(), sign = f.getAttribute("sign");
+    if (f.hasAttributeNS("http://www.w3.org/2001/XMLSchema-instance","nil") ||
+        f.hasAttribute("continuedAt") || f.children.length ||
+        (format && (!/^https?:\/\/www\.xbrl\.org\/inlineXBRL\/transformation\//.test(registry) ||
+          !["num-dot-decimal","numdotdecimal"].includes(style))) ||
+        !/^-?\d{1,2}$/.test(scale) || Math.abs(Number(scale)) > 12 ||
+        !/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(text) ||
+        (sign !== null && sign !== "-")) continue;
+    const value = Number(text.replaceAll(",","")) * 10 ** Number(scale) * (sign === "-" ? -1 : 1);
+    if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) continue;
+    const key = JSON.stringify([tag,c.start,c.group,c.namespace,c.member]);
+    if (facts.has(key) && facts.get(key).value !== value)
+      throw Error("Conflicting values for a disclosure. Inspect the source.");
+    facts.set(key,{...c,context,tag,value});
+  }
+  const rows = [...facts.values()];
+  if (!rows.length || rows.length > 400) throw Error("No supported annual USD notes or too many values. Check the filing.");
+  const bridges = [];
+  for (const tag of revenue) {
+    const entries = rows.filter(f => f.tag === tag);
+    for (const start of new Set(entries.map(f => f.start))) {
+      const same = entries.filter(f => f.start === start);
+      const total = same.find(f => !f.member)?.value;
+      for (const group of ["Business segments","Geographic revenue"]) {
+        const parts = same.filter(f => f.group === group);
+        if (!parts.length) continue;
+        const sum = parts.reduce((n,f) => n+f.value,0);
+        if (Math.abs(sum)>Number.MAX_SAFE_INTEGER) throw Error("Component sum exceeds the supported range.");
+        bridges.push({tag,start,group,sum,total,gap:total === undefined ? null : total-sum});
+      }
+    }
+  }
+  return {rows,bridges};
+}
+
+function renderNoteTables(r) {
+  const box = valElement("div");
+  const money = v => v == null ? "Unavailable" : v.toLocaleString("en-US",{maximumFractionDigits:4});
+  const link = valElement("a", r.accession);
+  link.href=r.url; link.target="_blank"; link.rel="noopener noreferrer";
+  const title = valElement("p",r.form + " · filed " + r.filed + " · period ended " + r.period + " · ");
+  title.append(link);
+  box.append(title);
+  for (const b of r.notes.bridges)
+    box.append(valElement("p", b.group+" · "+b.tag+" · from "+b.start+" · disclosed sum USD "+money(b.sum)+
+      " · consolidated "+money(b.total)+" · residual "+money(b.gap),"val-note"));
+  box.append(renderFinancialTable({title:"Annual USD notes · unreported buckets remain unknown",
+    headers:["Disclosure","Member / scope","Start","USD","XBRL context"],
+    rows:r.notes.rows.map(f => [f.tag, f.member ? f.group+" · "+f.member : "Consolidated",
+      f.start ?? "At period end", money(f.value), "ID · " + f.context])}));
+  return box;
 }
