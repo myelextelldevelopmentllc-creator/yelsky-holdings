@@ -3833,3 +3833,24 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
   [data-graphite] #official-series .health-grid .metric-period {grid-column:1;grid-row:2}
   [data-graphite] #official-series .health-grid .health-card>a {grid-column:2;grid-row:2}
 }
+
+[data-graphite] #issuer-coverage .monitor-controls {display:flex;flex-wrap:wrap;gap:4px;margin:5px 0;align-items:center}
+[data-graphite] #issuer-coverage .monitor-controls > * {min-width:0;max-width:100%}
+[data-graphite] #issuer-coverage .tablewrap {overflow:auto}
+[data-graphite] #issuer-coverage :is(td,th) {white-space:nowrap;text-align:left}
+[data-graphite] #issuer-coverage td:nth-child(2) {white-space:normal;min-width:165px;max-width:280px;overflow-wrap:anywhere}
+[data-graphite] #issuer-coverage td:nth-child(6) {white-space:normal;min-width:180px;max-width:320px}
+[data-graphite] #issuer-coverage td:is(:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(7),:nth-child(8)) {font-family:var(--figures);text-align:right}
+[data-graphite] #issuer-coverage .terminal-table button {color:var(--accent);min-height:20px;padding:0 4px;margin-right:3px}
+[data-graphite] #view-data .health-card strong {font:600 16px/20px var(--figures)}
+[data-graphite] #view-data .health-card :is(span,p) {font:12px/18px var(--ui)}
+@media(max-width:740px) {
+  [data-graphite] #issuer-coverage :is(table,tbody,tr) {display:block;width:100%;min-width:0}
+  [data-graphite] #issuer-coverage thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  [data-graphite] #issuer-coverage tr {border-top:1px solid var(--border);padding:3px 0}
+  [data-graphite] .main #issuer-coverage .terminal-table td {
+    display:grid;grid-template-columns:minmax(90px,39%) minmax(0,1fr);gap:6px;width:auto;min-width:0;max-width:none;
+    white-space:normal;overflow-wrap:anywhere;text-align:right;border:0;padding:1px 3px
+  }
+  [data-graphite] #issuer-coverage td::before {content:attr(data-heading);text-align:left;color:var(--muted);font:12px/18px var(--ui)}
+}

@@ -152,12 +152,131 @@ function interfaceNode(tag, text, className) {
   if (className) node.className = className;
   return node;
 }
+// Counts use distinct issuers, never the number of tickers for a company.
+function renderIssuerCoverage(host) {
+  const panel = tn("section", undefined, "health-section");
+  panel.id = "issuer-coverage";
+  const fields = ["revenue", "operating_income", "net_income", "operating_cash", "capex"];
+  const dateValid = value => typeof value === "string" && /^\d{4}-\d\d-\d\d$/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
+  const eligible = (period, filed) => dateValid(period) && dateValid(filed)
+    && period <= filed && filed < report.as_of;
+  const companies = new Map();
+  for (const row of report.rows) {
+    if (!companies.has(row.cik)) companies.set(row.cik, []);
+    companies.get(row.cik).push(row);
+  }
+  const entries = Array.from(companies.values(), listings => {
+    const row = listings[0], cap = row.reported_shares, q = row.quarterly_filing;
+    const tickers = listings.map(r => r.ticker).join(", ");
+    const valid = fields.filter(key => {
+      const proof = row.evidence?.[key];
+      return Number.isFinite(row.metrics?.[key]) && eligible(row.period_end, proof?.filed)
+        && proof.tag && proof.accession;
+    });
+    const quarter = q?.status === "available" && eligible(q.period_end, q.filed)
+      && q.accession && ["10-Q","10-Q/A"].includes(q.form) ? q.filed : "";
+    const shares = Number.isSafeInteger(cap?.shares) && cap.shares > 0
+      && eligible(cap.shares_date, cap.shares_filed) ? cap.shares_filed : "";
+    let index = "";
+    if (shares && /^[0-9]{10}$/.test(row.cik) && +row.cik > 0 &&
+        /^[0-9]{10}-[0-9]{2}-[0-9]{6}$/.test(cap.accession)) {
+      const expected = "https://www.sec.gov/Archives/edgar/data/" + Number(row.cik) + "/" +
+        cap.accession.replaceAll("-", "") + "/" + cap.accession + "-index.htm";
+      if (cap.filing_url === expected || cap.filing_url === expected + "l") index = cap.filing_url;
+    }
+    return {row, tickers, valid, quarter, shares, index, listings,
+      search: [row.cik, ...listings.map(r => r.ticker+" "+r.name)].join(" ").toLowerCase()};
+  });
+  const options = [
+    ["All issuers", () => true],
+    ["Incomplete annual fields", item => item.valid.length < fields.length],
+    ["No eligible 10-Q", item => !item.quarter],
+    ["No reported shares", item => !item.shares],
+    ["Shares without valid link", item => item.shares && !item.index],
+    ["Multiple tickers", item => item.listings.length > 1]
+  ];
+  const controls = tn("div", undefined, "monitor-controls");
+  const search = tn("input"), scope = tn("select"), status = tn("span"), table = tn("div");
+  search.type = "search";
+  search.placeholder = "Company, ticker or CIK";
+  search.setAttribute("aria-label", "Find issuer coverage");
+  scope.setAttribute("aria-label", "Coverage filter");
+  for (const [label, test] of options) scope.add(new Option(label+" ("+fmt(entries.filter(test).length)+")"));
+  status.setAttribute("role","status");
+  let offset = 0, matches = [];
+  const size = 12;
+  const prev = tb("Previous", () => { offset -= size; draw(); });
+  const next = tb("Next", () => { offset += size; draw(); });
+  const output = tb("Export coverage", () => {
+    const rows = matches.map(({row,tickers,valid,quarter,shares,index}) => [
+      row.cik, tickers, row.name, valid.length ? row.period_end : "",
+      ...fields.map(key => valid.includes(key) ? "reported" : "unavailable"),
+      quarter, shares, index, report.as_of, report.snapshot_id
+    ]);
+    terminalCSV([["CIK","tickers","issuer","annual_period",...fields,"quarter_filed","shares_filed",
+      "share_filing_url","cutoff","snapshot_id"],...rows], "issuer-coverage-"+report.as_of+".csv");
+  });
+  function draw() {
+    prev.disabled = offset === 0;
+    next.disabled = offset + size >= matches.length;
+    output.disabled = !matches.length;
+    status.textContent = matches.length
+      ? fmt(offset+1)+"–"+fmt(Math.min(offset+size,matches.length))+" of "+fmt(matches.length)+" issuers"
+      : "No matching issuers";
+    table.replaceChildren();
+    if (!matches.length) return;
+    const rows = matches.slice(offset,offset+size).map(({row,tickers,valid,quarter,shares,index,listings}) => {
+      const symbols = tn("div");
+      for (const listing of listings) {
+        symbols.append(tb(listing.ticker, () => {
+          navigateWorkspace("terminal");
+          terminalSelect(listing);
+          terminalTab("filing");
+        }));
+      }
+      const link = index ? tn("a","SEC index ↗") : (shares ? "No valid link" : "—");
+      if (index) {
+        link.href = index;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.setAttribute("aria-label", tickers+" share-count filing index");
+      }
+      const missing = fields.filter(key => !valid.includes(key)).map(key => labels[key]);
+      return [symbols, row.name, row.cik, valid.length ? row.period_end : "—", valid.length+"/5",
+        missing.length ? missing.join(", ") : "None", quarter || "—", shares || "—", link];
+    });
+    const headings = ["Ticker","Issuer","CIK","FY end","Fields","Missing annual fields",
+      "10-Q filed","Shares filed","Share source"];
+    const result = terminalTable(headings, rows);
+    for (const cell of result.querySelectorAll("tbody td"))
+      cell.dataset.heading = headings[cell.cellIndex];
+    table.append(result);
+  }
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    const test = options[scope.selectedIndex][1];
+    matches = entries.filter(item => item.search.includes(query) && test(item));
+    offset = 0;
+    draw();
+  }
+  search.oninput = scope.onchange = filter;
+  controls.append(search, scope, prev, next, output, status);
+  panel.append(tn("h2","SEC issuer coverage · filings before "+report.as_of),
+    tn("p","One row per CIK. Fields count dated annual revenue, operating income, net income, operating cash flow and capital expenditure. A dash means unavailable. Select a ticker for filing details.","val-note"),
+    controls, table);
+  host.append(panel);
+  filter();
+}
+
 function renderDataHealth() {
   const host = $("data-health");
+  if (report.sec_issuers) $("view-data").querySelector(".page-heading h1").textContent = "Data and coverage";
   host.replaceChildren();
   host.append(interfaceNode("p", "Application build: " +
     (report.build_commit ? report.build_commit.slice(0, 7) : "local or unavailable") +
     " · financial cutoff: " + report.as_of + ". Compare this build with the latest merged commit before assuming a feature is deployed.", "val-note"));
+  if (report.sec_issuers) renderIssuerCoverage(host);
   const pilotSection = interfaceNode("section", undefined, "health-section");
   pilotSection.append(interfaceNode("h2", "API Control Center · pilot status"));
   for (const pilot of report.provider_pilots || []) {
@@ -172,7 +291,7 @@ function renderDataHealth() {
       (pilot.refresh_reason ? " · " + pilot.refresh_reason : "") +
       (pilot.attribution ? " · " + pilot.attribution : ""), "val-note"));
   }
-  host.append(pilotSection);
+  if (report.provider_pilots?.length) host.append(pilotSection);
   const relationships = report.relationship_pilot || {};
   const graphSection = interfaceNode("section", undefined, "health-section");
   graphSection.append(interfaceNode("h2", "Evidence graph pilot"));
