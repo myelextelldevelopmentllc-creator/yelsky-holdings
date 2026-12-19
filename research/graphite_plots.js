@@ -104,6 +104,25 @@ const GraphitePlots = (() => {
   return {parse, resample, relative, dailyStudies};
 })();
 
+// The public snapshot contains revised observations, not historical vintages.
+function gpTreasuryDates({series,checked},now=Date.now()) {
+  const instant=Date.parse(checked);
+  if (typeof checked!=="string" || !/^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(checked) ||
+      !Number.isFinite(instant) || instant>now ||
+      new Date(checked.slice(0,10)).toISOString().slice(0,10)!==checked.slice(0,10))
+    throw Error("Invalid publication check time.");
+  const clean=checkedDailySeries(series,checked);
+  const tenors=[["t3m","DGS3MO","3 mo"],["t2y","DGS2","2 yr"],["t10y","DGS10","10 yr"],["t30y","DGS30","30 yr"]];
+  const columns=tenors.map(([key])=>new Map(clean[key] || []));
+  const dates=new Map();
+  for (const date of [...columns[0].keys()].reverse()) {
+    if (columns.every(col=>col.has(date))) {
+      dates.set(date,tenors.map(([,id,label],i)=>({date:label,value:columns[i].get(date),id})));
+    }
+  }
+  return {checked:new Date(instant).toISOString(),dates};
+}
+
 let refreshGraphitePlots = () => {};
 function initGraphitePlots() {
   mountConstituents();
@@ -113,6 +132,41 @@ function initGraphitePlots() {
   const mode = $("gp-mode"), interval = $("gp-interval"), range = $("gp-window");
   const host = $("gp-plot"), output = $("gp-output"), status = $("gp-source");
   const inputs = new Map();
+  const tools=tn("div",undefined,"gp-tools"), day=tn("select"), origin=tn("select");
+  const privateCurve=new Option("Private CSV","private");
+  origin.id="gp-curve-origin";
+  day.id="gp-curve-date";
+  origin.add(new Option("US Treasury","public"));
+  origin.add(privateCurve);
+  privateCurve.disabled=true;
+  const curveLabel=tn("label","Curve"), dateLabel=tn("label","Observed");
+  curveLabel.append(origin);
+  dateLabel.append(day);
+  let treasury, loading=false, attempted=false;
+  const reload=tb("Refresh Treasury",async()=>{
+    if (loading) return;
+    attempted=loading=true;
+    treasury=undefined;
+    day.replaceChildren();
+    refreshGraphitePlots();
+    try {
+      const res=await fetch(priceHost+"/series",{credentials:"omit",redirect:"error",cache:"no-store",
+        referrerPolicy:"no-referrer",signal:AbortSignal.timeout(12000)});
+      if (!res.ok) throw Error();
+      treasury=gpTreasuryDates(await res.json());
+      for (const date of treasury.dates.keys()) day.add(new Option(date,date));
+    } catch {
+      treasury=undefined;
+    } finally {
+      loading=false;
+      if (mode.value==="Sovereign curve" && origin.value==="public") refreshGraphitePlots();
+    }
+  });
+  reload.id="gp-curve-refresh";
+  tools.append(curveLabel,dateLabel,reload);
+  status.before(tools);
+  day.onchange=origin.onchange=()=>refreshGraphitePlots();
+
   initEquityDivider();
   const average=$("gp-average"),back=$("gp-back"),forward=$("gp-forward"),expand=$("gp-expand");
   let offset=0, previousContext="", repaint;
@@ -158,7 +212,11 @@ function initGraphitePlots() {
         offset=0;
         inputs.set(key,{name:file.name,points});
         $("gp-load").textContent = file.name + " · " + points.length + " rows for " + key;
-        if (kind === "curve") mode.value = "Sovereign curve";
+        if (kind === "curve") {
+          privateCurve.disabled=false;
+          origin.value="private";
+          mode.value="Sovereign curve";
+        }
         if (kind === "price" && row === terminalState.selected) mode.value = "Candles";
         refreshGraphitePlots();
       } catch (error) {
@@ -241,6 +299,15 @@ function initGraphitePlots() {
       Object.entries(row?.screens.quality?.components || {}).filter(([,v])=>Number.isFinite(v.percentile))
         .map(([date,v])=>({date,value:v.percentile})), "No quality factor coverage for this company."];
     if (view === "Sovereign curve") {
+      if (origin.value==="public") {
+        if (!treasury) return ["US Treasury",[],loading?"Loading published rates…":"Rates unavailable. Try Refresh Treasury."];
+        const points=treasury.dates.get(day.value) || [];
+        const overdue=Date.now()-Date.parse(treasury.checked)>36*3600000;
+        const source=["Federal Reserve via FRED · US Treasury · % per annum",day.value,
+          "current revisions · independent of SEC cutoff","checked "+treasury.checked,
+          overdue?"refresh overdue":""].filter(Boolean).join(" · ");
+        return [source,points,"No common observation date for all four maturities."];
+      }
       const curve = inputs.get("curve");
       return ["Local yield % · " + (curve ? curve.name + " · " + curve.points[0].date : ""),
         (curve?.points || []).map(p=>({date:p.months+" mo",value:p.yield_pct})), "Import one dated sovereign curve."];
@@ -282,6 +349,15 @@ function initGraphitePlots() {
     repaint=null;
     host.replaceChildren();
     const view = mode.value, row = terminalState.selected;
+    tools.hidden=view!=="Sovereign curve";
+    const published=!tools.hidden && origin.value==="public";
+    dateLabel.hidden=reload.hidden=!published;
+    day.disabled=!day.options.length;
+    reload.disabled=loading;
+    if (published && !attempted) {
+      reload.click();
+      return;
+    }
     const key=[row&&securityKey(row),view,interval.value,range.value].join("/");
     if(key!==previousContext) offset=0;
     previousContext=key;
@@ -304,6 +380,20 @@ function initGraphitePlots() {
       };
       repaint();
       output.disabled = false;
+      if (published) {
+        const observed=day.value, checked=treasury.checked;
+        for (const {id} of points) {
+          const link=tn("a",id);
+          link.href="https://fred.stlouisfed.org/series/"+id;
+          link.target="_blank";
+          link.rel="noopener noreferrer";
+          status.append(" · ",link);
+        }
+        output.onclick=()=>terminalCSV([["observed","checked_utc","source","series","maturity","yield_pct_per_annum"],
+          ...points.map(p=>[observed,checked,"https://fred.stlouisfed.org/series/"+p.id,p.id,p.date,p.value])],
+          "us-treasury-"+observed+".csv");
+        return;
+      }
       output.onclick = () => terminalCSV([["cutoff","view","symbol","source","label","value","open","high","low","close","volume"],
         ...points.map(p=>[report.as_of,view,context,source,p.date,p.value,p.open,p.high,p.low,p.close,p.volume])],
         "graphite-"+view.toLowerCase().replaceAll(" ","-")+".csv");

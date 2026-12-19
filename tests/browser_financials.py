@@ -50,6 +50,43 @@ def check_plots(page):
     assert [float(item["value"]) for item in years] == [75, 80, 85, 90, 100, 120]
     print("GP fiscal summary, latest observation and six-year chronological export passed")
 
+    # Intercept only the public aggregate during the synthetic GP exercise.
+    endpoint = "https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev/series"
+    calls = []
+    def rates(route):
+        calls.append(route.request.url)
+        assert route.request.method == "GET"
+        assert not {"cookie", "authorization", "referer"}.intersection(route.request.headers)
+        series = {key: [["2025-01-02", i], ["2025-01-03", i+1]]
+                  for i, key in enumerate(("t3m", "t2y", "t10y", "t30y"))}
+        series["t3m"].append(["2025-01-06", 9])
+        route.fulfill(status=503 if len(calls) == 2 else 200,
+                      headers={"Access-Control-Allow-Origin": "*"},
+                      json={"series": series, "checked": "2025-01-06T17:00:00Z"})
+    page.route(endpoint, rates)
+    page.locator("#gp-mode").select_option("Sovereign curve")
+    expect(page.locator("#gp-curve-date")).to_have_value("2025-01-03")
+    expect(page.locator("#gp-source a")).to_have_count(4)
+    expect(page.locator("#gp-source")).to_contain_text("refresh overdue")
+    page.locator("#gp-curve-date").select_option("2025-01-02")
+    with page.expect_download() as download:
+        page.locator("#gp-output").click()
+    with open(download.value.path(), encoding="utf-8-sig") as stream:
+        rates_csv = list(csv.DictReader(stream))
+    assert [r["series"] for r in rates_csv] == ["DGS3MO", "DGS2", "DGS10", "DGS30"]
+    assert [float(r["yield_pct_per_annum"]) for r in rates_csv] == [0, 1, 2, 3]
+    assert all(r["observed"] == "2025-01-02" and r["source"].endswith("/"+r["series"]) for r in rates_csv)
+    page.locator("#gp-curve-refresh").click()
+    expect(page.locator("#gp-source")).to_contain_text("Rates unavailable")
+    expect(page.locator("#gp-output")).to_be_disabled()
+    expect(page.locator("#gp-plot svg")).to_have_count(0)
+    expect(page.locator("#gp-source a")).to_have_count(0)
+    page.locator("#gp-curve-refresh").click()
+    expect(page.locator("#gp-curve-date")).to_have_value("2025-01-03")
+    assert calls == [endpoint]*3
+    page.unroute(endpoint, rates)
+    print("GP Treasury common dates, source links, CSV, outage and recovery passed")
+
     def upload(kind, data):
         page.locator("#gp-" + kind).set_input_files({"name":kind+".csv","mimeType":"text/csv","buffer":data.encode()})
         expect(page.locator("#gp-load")).to_contain_text(kind+".csv")
@@ -58,6 +95,12 @@ def check_plots(page):
     upload("price", series)
     upload("benchmark", series)
     upload("curve", "date,months,yield_pct\n2026-01-01,3,2.75\n2026-01-01,120,4")
+    expect(page.locator("#gp-curve-origin")).to_have_value("private")
+    expect(page.locator("#gp-source")).to_contain_text("curve.csv")
+    page.locator("#gp-curve-origin").select_option("public")
+    expect(page.locator("#gp-source")).to_contain_text("2025-01-03")
+    page.locator("#gp-curve-origin").select_option("private")
+    expect(page.locator("#gp-source")).to_contain_text("curve.csv")
     mode = page.locator("#gp-mode")
     assert mode.locator("option").count() == 14
     for view in ("Financials","Candles","OHLC","Line","Area","Volume","Relative","Sovereign curve",
