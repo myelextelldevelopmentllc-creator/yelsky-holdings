@@ -156,15 +156,25 @@ function initTerminalShell() {
     host.append(tn("h3", row.ticker + " / " + row.exchange), tn("p", row.name),
       tn("strong", Number.isFinite(value) ? new Intl.NumberFormat("en-US",
         {style: "currency", currency: "USD", maximumFractionDigits: 2}).format(value) : "Unavailable", "shell-observation"));
+    const observed = Number.isFinite(value);
+    // This legacy published report does not carry a reviewed dual-cutoff receipt.
+    // Do not turn a period, filing date or snapshot ID into an availability timestamp.
     const fields = [
-      ["Source", price ? quote?.source : proof ? "SEC companyfacts" : null],
-      [price ? "Price date" : "Financial period end", price ? quote?.as_of : row.period_end],
-      ["Decision cutoff", report.as_of],
-      ["Units", "USD"],
+      ["Source", observed ? (price ? quote?.source : proof ? "SEC companyfacts" : null) : null],
+      [price ? "Price date" : "Financial period end", observed ? (price ? quote?.as_of : row.period_end) : null],
+      ["Report cutoff (date only)", report.as_of],
+      ["Units", observed ? (price ? "USD per share" : "USD") : null],
     ];
-    if (price) fields.push(["Price basis", priceAdjustmentLabels[quote?.adjustment_policy]]);
-    else fields.push(["SEC tag", proof?.tag], ["Filed", proof?.filed], ["Accession", proof?.accession]);
-    fields.push(["Snapshot", report.snapshot_id]);
+    if (price) {
+      fields.push(["Price basis", observed ? priceAdjustmentLabels[quote?.adjustment_policy] : null],
+        ["Eligibility rule", "Published daily close; not an intraday or execution quote"]);
+    } else {
+      fields.push(["SEC tag", observed ? proof?.tag : null], ["Filed (date only)", observed ? proof?.filed : null],
+        ["Accession", observed ? proof?.accession : null],
+        ["Eligibility rule", "Legacy annual US-GAAP facts: eligible from the calendar day after filing"]);
+    }
+    fields.push(["Public availability timestamp", null], ["First known locally timestamp", null],
+      ["Historical replay", "Not verified by this published snapshot"], ["Snapshot", report.snapshot_id]);
     const details = tn("dl");
     for (const [field, fact] of fields)
       details.append(tn("dt", field), tn("dd", fact || "Unavailable"));
