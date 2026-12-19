@@ -210,10 +210,12 @@ function initGraphitePlots() {
         "Select a company and load financial history."];
     }
     if (view === "Economics") {
-      const {rows,label,year} = graphiteGeography.current();
-      return ["Local WDI · " + (label || "") + " · " + (year || "") + " · reported values only",
-        rows.filter(r => Number.isFinite(r.value)).sort((a,b)=>b.value-a.value)
-          .map(r => ({date:r.code,value:r.value})), "Import WDI observations in Macro."];
+      const {rows,label,year,published} = graphiteGeography.current();
+      const source=published===true?"Published WDI":published===false?"Private WDI":"WDI";
+      const receipt=rows.length ? [source,label,year,"source updated "+rows[0].updated,"reported values only"].join(" · ") : "World Bank WDI";
+      return [receipt,rows.filter(r => Number.isFinite(r.value)).sort((a,b)=>b.value-a.value)
+          .map(r => ({date:r.code,value:r.value})), rows.length ?
+          "No reported values for this year. Select another year in Macro." : "Open Macro to load world indicators."];
     }
     if (view === "Allocation") {
       const book = frozenRiskBook || TerminalMath.ledger(terminalStore("ledger", []),new Map());
