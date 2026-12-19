@@ -291,6 +291,7 @@ function mountCreditReview() {
   panel.ontoggle=()=>draw(true);
   $("scan-form").before(panel);
   mountOperatingScreens(panel);
+  mountSavedUniverse(panel);
 }
 
 if(typeof report!=="undefined" && report.sec_issuers && typeof document!=="undefined")
@@ -528,4 +529,96 @@ function issuerDirectory(p,asOf) {
   });
   return table(["Issuer","Metric","Boundary","Method","Unit","Period","Value","Previous","Change",evidence,"Prior source"],
     rows.reverse(),"Previous supplied period with identical method and scope. No composite score.");
+}
+
+// Compare published observations only. Never rescore the universe, match
+// listings by ticker alone, or substitute a user-adjusted score for a missing one.
+function savedUniverse(rows,original,left,right) {
+  if(left===right) throw Error("Select two different strategies.");
+  const seen=new Set(), runs=[new Set(),new Set()];
+  const data=rows.map(row=>{
+    const screens=original.get(row)||row.screens||{};
+    const key=JSON.stringify([row.cik,row.exchange,row.ticker]);
+    if(seen.has(key)) throw Error("Duplicate listing key. Comparison withheld.");
+    seen.add(key);
+    const pair=[left,right].map((name,i)=>{
+      const s=screens[name];
+      if(s?.run_id) runs[i].add(s.run_id);
+      const ok=s?.reason==="screened" && typeof s.run_id==="string" && s.run_id.length>0 &&
+        Number.isFinite(s.score) && s.score>=0 && s.score<=100 &&
+        Number.isSafeInteger(s.rank) && s.rank>0;
+      return {score:ok?s.score:null,rank:ok?s.rank:null,group:s?.peer_cohort||"",
+        reason:ok?"":s?.reason==="screened"?"Incomplete score receipt":s?.reason||"Not run"};
+    });
+    const [a,b]=pair;
+    const cohort=a.group && a.group===b.group?a.group:"Unmatched cohort";
+    return {ticker:row.ticker,cik:row.cik,exchange:row.exchange,cohort,a,b,
+      state:a.rank&&b.rank?"Both":a.rank?"Left only":b.rank?"Right only":"Neither"};
+  });
+  if(runs.some(r=>r.size>1)) throw Error("Mixed strategy runs. Comparison withheld.");
+  return {data,runs:runs.map(set=>[...set][0]||"Unavailable")};
+}
+
+function mountSavedUniverse(anchor) {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="saved-universe";
+  const input=(label,options)=>{
+    const field=tn("label",label+" "),select=tn("select");
+    select.setAttribute("aria-label",label);
+    for(const [id,name] of options) select.add(new Option(name,id));
+    field.append(select);controls.append(field);return select;
+  };
+  const choices=["quality","growth","event_driven","quantitative","turnaround","value","deep_value","garp"]
+    .map(id=>[id,displayStrategy(id)]);
+  const a=input("First strategy",choices), b=input("Second strategy",choices);
+  b.value="growth";
+  const cohort=input("Published cohort",[["","All cohorts"]]);
+  const states=["Both","Left only","Right only","Neither"];
+  const outcome=input("Coverage",[["","All listings"],...states.map(s=>[s,s])]);
+  outcome.value="Both";
+  const filter=tn("input"), note=tn("p",undefined,"val-note"), source=tn("p",undefined,"val-note");
+  const table=tn("div",undefined,"table-wrap");
+  filter.type="search";filter.placeholder="Ticker or CIK";filter.setAttribute("aria-label","Filter saved comparisons");
+  note.setAttribute("role","status");
+  let result,offset=0;
+  const prev=tb("Previous comparisons",()=>{offset-=15;draw();});
+  const next=tb("More comparisons",()=>{offset+=15;draw();});
+  const field=x=>x.rank===null?"—":x.score.toFixed(2)+" · #"+x.rank;
+  function draw(){
+    table.replaceChildren();
+    prev.disabled=next.disabled=true;
+    if(!result) return;
+    const text=filter.value.trim().toUpperCase();
+    const selected=result.data.filter(r=>(!cohort.value||r.cohort===cohort.value) &&
+      (!text||r.ticker.startsWith(text)||String(r.cik).includes(text)));
+    const count=states.map(s=>s+" "+selected.filter(r=>r.state===s).length);
+    const visible=selected.filter(r=>!outcome.value||r.state===outcome.value)
+      .sort((x,y)=>(x.a.rank??Infinity)-(y.a.rank??Infinity)||(x.b.rank??Infinity)-(y.b.rank??Infinity)||x.ticker.localeCompare(y.ticker));
+    note.textContent=selected.length+" listings · "+count.join(" · ")+(visible.length?
+      " · showing "+(offset+1)+"–"+Math.min(offset+15,visible.length)+" of "+visible.length:" · No matching listings");
+    prev.disabled=!offset;next.disabled=offset+15>=visible.length;
+    if(visible.length) table.append(terminalTable(["Ticker","Venue","CIK","Cohort",
+      displayStrategy(a.value)+" · rank",displayStrategy(b.value)+" · rank","Coverage","Left exclusion","Right exclusion"],
+      visible.slice(offset,offset+15).map(r=>[r.ticker,r.exchange,r.cik||"—",r.cohort,
+        field(r.a),field(r.b),r.state,r.a.reason||"—",r.b.reason||"—"])));
+  }
+  function update(){
+    result=null;offset=0;source.textContent="";
+    const preferred=cohort.value;
+    cohort.replaceChildren(new Option("All cohorts",""));
+    try {
+      result=savedUniverse(report.rows,originalScreens,a.value,b.value);
+      for(const group of [...new Set(result.data.map(r=>r.cohort))].sort()) cohort.add(new Option(group,group));
+      if([...cohort.options].some(o=>o.value===preferred)) cohort.value=preferred;
+      source.textContent="SEC snapshot "+report.as_of+" · Left run "+result.runs[0]+" · Right run "+result.runs[1];
+    } catch(e) {note.textContent=e.message;}
+    draw();
+  }
+  a.onchange=b.onchange=update;
+  cohort.onchange=outcome.onchange=filter.oninput=()=>{offset=0;draw();};
+  panel.ontoggle=()=>{if(panel.open)update();};
+  controls.append(filter,prev,next);
+  panel.append(tn("summary","Compare saved strategies"),controls,note,table,source,
+    tn("p","Saved scores and original ranks for the same listing. Filters keep ranks fixed. Cohorts come from the saved runs. Listings may share an issuer. No country assignment, historical performance or investment return is implied.","val-note"));
+  anchor.before(panel);
 }
