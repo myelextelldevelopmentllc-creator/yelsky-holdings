@@ -221,6 +221,29 @@ function merchandiseComparison(index,code,year,through) {
   return {...now,change:Number.isFinite(difference)?difference:null};
 }
 
+// Compare only accepted WDI responses from this tab. A source update is
+// metadata about an edition, never a point-in-time release timestamp.
+function wdiUpdates(before,after,id,period,include) {
+  const rows=data=>new Map(data.filter(r=>r.id===id && r.period===period).map(r=>[r.code,r]));
+  const prior=rows(before), current=rows(after), changes=[];
+  let compared=0;
+  for(const code of [...new Set([...prior.keys(),...current.keys()])].sort()) {
+    const a=prior.get(code), b=current.get(code);
+    if(!include(b||a)) continue;
+    if(a && b && a.value!==null && b.value!==null) compared++;
+    if(a && b && a.value===b.value) continue;
+    const kind=!a?"Row added":!b?"Row absent":a.value===null?"Newly reported":
+      b.value===null?"Now unreported":a.updated===b.updated?"Same-date difference":"Value changed";
+    changes.push({code,a,b,kind});
+  }
+  return {changes,compared,from:prior.values().next().value?.updated,to:current.values().next().value?.updated};
+}
+
+function wdiMembership(rows,filters) {
+  if(rows.some(r=>r?.value==null)) return "Missing";
+  return filters.every((f,i)=>f.dir==="min"?rows[i].value>=f.value:rows[i].value<=f.value)?"Match":"Outside";
+}
+
 ;(() => {
   "use strict";
   const byId = id => document.getElementById(id);
@@ -256,6 +279,27 @@ function merchandiseComparison(index,code,year,through) {
     if (text !== undefined) el.textContent = text;
     return el;
   };
+  const updates=node("section");
+  updates.id="economy-updates";
+  updates.style.overflowX="auto";
+  updates.hidden=true;
+  results.before(updates);
+  let previousPublic=null;
+  function renderUpdates(include) {
+    updates.replaceChildren();
+    updates.hidden=!previousPublic;
+    if(!previousPublic) return;
+    const {changes,compared,from,to}=wdiUpdates(previousPublic,records,indicator.value,year.value,include);
+    const note=node("p","World Bank WDI · "+indicatorLabel(indicator.value)+" · "+year.value+
+      " · source updates "+(from||"—")+" → "+(to||"—")+" · "+compared+" reported pair"+(compared===1?"":"s")+" · "+
+      changes.length+" difference"+(changes.length===1?"":"s")+" since the previous load in this tab. Update dates do not establish historical availability.");
+    note.className="val-note";
+    updates.append(note);
+    const display=row=>!row?"Absent":row.value===null?"Unreported":String(row.value);
+    if(changes.length) appendTable(updates,"WDI changes since previous load",
+      ["ISO3","Previous","Current","Observation"],changes.map(r=>[r.code,display(r.a),display(r.b),r.kind]));
+  }
+
   // Keep the extended research tools in the same private, strict module.
   const profile = node("section");
   profile.id = "economy-profile";
@@ -364,7 +408,7 @@ function merchandiseComparison(index,code,year,through) {
   const formatter = new Intl.NumberFormat("en-US",{maximumFractionDigits:4});
   const valueText = row => row == null ? "Not imported" : row.value === null ? "Not reported" : formatter.format(row.value);
   const indicatorLabel = id => indicators[id][0] + " (" + indicators[id][1] + ")";
-  const observedIndex = () => new Map(records.map(r=>[JSON.stringify([r.code,r.id,r.period]),r]));
+  const observedIndex = (rows=records) => new Map(rows.map(r=>[JSON.stringify([r.code,r.id,r.period]),r]));
   const lookup = (index,code,id,period) => index.get(JSON.stringify([code,id,period]));
   function appendTable(host, title, headers, rows) {
     const table = node("table"), head = node("thead"), hr = node("tr"), body = node("tbody");
@@ -506,11 +550,28 @@ function merchandiseComparison(index,code,year,through) {
     const matches=[]; let missing=0,failed=0;
     for (const c of list) {
       const rows=filters.map(f=>lookup(index,c.code,f.id,year.value));
-      if (rows.some(r=>r?.value==null)) { missing++; continue; }
-      if (!filters.every((f,i)=>f.dir==="min"?rows[i].value>=f.value:rows[i].value<=f.value)) { failed++; continue; }
+      const state=wdiMembership(rows,filters);
+      if (state==="Missing") { missing++; continue; }
+      if (state==="Outside") { failed++; continue; }
       matches.push([c.name,c.code,...rows.map(valueText)]);
     }
     screenStatus.textContent=year.value+" · "+matches.length+" matches / "+list.length+(published?" published economies · ":" imported economies · ")+missing+" missing required observations · "+failed+" below/above criteria.";
+    if(previousPublic) {
+      const prior=observedIndex(previousPublic), changes=[];
+      const codes=new Set([...previousPublic,...records].map(r=>r.code));
+      for(const code of [...codes].sort()) {
+        const series=idx=>filters.map(f=>lookup(idx,code,f.id,year.value));
+        const a=series(prior), b=series(index);
+        const from=wdiMembership(a,filters), to=wdiMembership(b,filters);
+        if(from===to || (from!=="Match" && to!=="Match")) continue;
+        const cells=rows=>rows.map(r=>r?.value==null?"—":String(r.value)+" · "+r.updated).join(" / ");
+        changes.push([code,from,to,cells(a),cells(b)]);
+      }
+      screenStatus.textContent+=" "+changes.length+" changes in matches since the previous public load using these criteria.";
+      if(changes.length) appendTable(screenResults,"WDI threshold transitions",
+        ["ISO3","Previous","Current","Previous values · update","Current values · update"],changes);
+    }
+
     appendTable(screenResults,"Economic screen results",["Economy","Code",...filters.map(f=>indicatorLabel(f.id)+(f.dir==="min"?" ≥ ":" ≤ ")+f.value)],matches);
   }
   for (const c of [countryA,countryB,trendIndicator,profileYear]) c.addEventListener("change",renderCountryProfile);
@@ -580,8 +641,9 @@ function merchandiseComparison(index,code,year,through) {
     const selected = records.filter(r => r.id === indicator.value && r.period === year.value);
     const query = search.value.trim().toLowerCase();
     const iso = query.toUpperCase();
-    const visible = economies.has(iso) ? selected.filter(r=>r.code===iso) :
-      selected.filter(r => (r.code + " " + r.name).toLowerCase().includes(query));
+    const include = r => economies.has(iso) ? r.code===iso : (r.code+" "+r.name).toLowerCase().includes(query);
+    const visible = selected.filter(include);
+    renderUpdates(include);
     visible.sort((a,b) => {
       if (sort.value === "name") return a.name.localeCompare(b.name) || a.code.localeCompare(b.code);
       if (a.value === null || b.value === null)
@@ -614,7 +676,7 @@ function merchandiseComparison(index,code,year,through) {
   }
   function clear() {
     attempted=true; automatic=false; official.textContent="Load world indicators";
-    revision++; records = []; loading = false; published = false; official.disabled = false;
+    revision++; previousPublic=null; records = []; loading = false; published = false; official.disabled = false;
     input.value = ""; rights.checked = false; input.disabled = true;
     for (const control of [indicator,year,search,sort]) control.disabled = true;
     indicator.replaceChildren(); year.replaceChildren(); search.value = ""; sort.value = "desc";
@@ -638,11 +700,12 @@ function merchandiseComparison(index,code,year,through) {
   search.addEventListener("input",renderEconomyComparison);
   sort.addEventListener("change",renderEconomyComparison);
   function applyBatch(parsed,publicData) {
+    previousPublic=published && publicData ? records : null;
     records = parsed.rows;
     published = publicData;
     const ids = [...new Set(records.map(r => r.id))].sort();
-    setOptions(indicator,ids.map(id => [id,indicators[id][0]]),publicData ? "TX.VAL.MRCH.CD.WT" : indicator.value);
-    if (publicData) { year.replaceChildren(); search.value = ""; sort.value = "desc"; }
+    setOptions(indicator,ids.map(id => [id,indicators[id][0]]),publicData && !previousPublic ? "TX.VAL.MRCH.CD.WT" : indicator.value);
+    if (publicData && !previousPublic) { year.replaceChildren(); search.value = ""; sort.value = "desc"; }
     updateYears();
     for (const control of [indicator,year,search,sort]) control.disabled = false;
     const absent = Object.keys(indicators).filter(id => !ids.includes(id) && !(id in countryFundamentals)).map(id=>indicators[id][0]);
@@ -678,7 +741,7 @@ function merchandiseComparison(index,code,year,through) {
     loading = true; official.disabled = input.disabled = true;
     status.textContent = "Loading the published World Bank snapshot…";
     try {
-      const response=await fetch("./world-indicators.json",{credentials:"omit",redirect:"error",
+      const response=await fetch("./world-indicators.json",{cache:"no-cache",credentials:"omit",redirect:"error",
         referrerPolicy:"no-referrer",mode:"same-origin",signal:AbortSignal.timeout(30000)});
       if(!response.ok || !response.headers.get("Content-Type")?.startsWith("application/json")) throw Error();
       const body=await response.text();
@@ -691,6 +754,10 @@ function merchandiseComparison(index,code,year,through) {
           r.updated>report.as_of || r.period>=r.updated.slice(0,4))) throw Error();
       if (pages.some(([m,rows])=>Number(m.page)!==1 || Number(m.pages)!==1 ||
           Number(m.total)!==rows.length)) throw Error();
+      if(published) {
+        const dates=new Map(records.map(r=>[r.id,r.updated]));
+        if(batch.rows.some(r=>dates.has(r.id) && r.updated<dates.get(r.id))) throw Error();
+      }
       applyBatch(batch,true);
       const dates=[...new Set(batch.rows.map(r=>r.updated))].sort();
       status.textContent+=" Source updated "+dates.join(", ")+".";

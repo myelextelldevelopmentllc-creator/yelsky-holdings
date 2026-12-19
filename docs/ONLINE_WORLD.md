@@ -17,3 +17,13 @@ A missing value stays missing, while reported zero is valid. Differently dated e
 Trade dependencies offers a shortcut to this table. A private selection is preserved. Private files never populate the published comparison. Use the optional partner reader for authorized bilateral data.
 
 Run node tests/test_trade_balance.cjs and tests/browser_trade_balance.py against a loopback fixture. With --archive the December 19 site shows Canada in 2025 with exports of USD 554,636,000,000, imports of USD 577,634,000,000 and a balance of −22,998,000,000, down USD 17,644,000,000 from 2024.
+
+## Changes since the previous public load
+
+YEL-MACRO-036 and YEL-MACRO-003 use only the same-site WDI response. Choose a series, year and optional economy. Reload world indicators compares two consecutive accepted public loads in this tab. It revalidates the same URL and keeps the selected comparison when available. The table distinguishes a changed number, a difference under the same source date, an unreported value and an absent row. A source-date rollback for any overlapping indicator rejects the reload. A failed request leaves the last valid comparison intact.
+
+Run the economic threshold screen after a reload. The same year and thresholds apply to both loads. A change in membership includes the prior and current values with WDI update dates in criterion order. A missing observation stays separate from a failed threshold. Changes to criteria invalidate the results. No comparison survives a clear, a successful private import or a page reload.
+
+The tab keeps one earlier public batch in memory. The source update date cannot establish when any specific observation first became public. This comparison cannot reconstruct historical vintages for a backtest. An approved archive with actual publication timestamps and appropriate rights remains outstanding.
+
+Run node tests/test_world_updates.cjs and python3 tests/browser_world_updates.py with a loopback report URL. The optional --archive mode reloads the same December 19 copy twice and checks for zero differences. Only fixtures simulate changes and a rollback.
