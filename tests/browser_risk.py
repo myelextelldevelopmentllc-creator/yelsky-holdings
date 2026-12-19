@@ -9,10 +9,12 @@ from playwright.sync_api import sync_playwright, expect
 
 
 def check(browser, url, out, width, height, before):
-    page=browser.new_page(viewport={"width":width,"height":height})
+    page=browser.new_page(service_workers="block",viewport={"width":width,"height":height})
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
-    page.route("https://**",lambda route:route.abort())
+    # Block all network origins except the local fixture. A later exact route can supply a mock.
+    origin=urlsplit(url).netloc
+    page.route("**/*",lambda r:r.continue_() if urlsplit(r.request.url).netloc==origin else r.abort())
     fixture={"checked":"2026-11-03T11:00:00Z","series":{
         "gdp":[["2026Q1",1.5],["2026Q2",2]],"CPI":[["2026-08",190],["2026-09",200]],
         "unemployment":[["2026-08",2.3],["2026-09",2.4]],

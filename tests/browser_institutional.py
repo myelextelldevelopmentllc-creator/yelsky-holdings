@@ -10,10 +10,12 @@ from playwright.sync_api import expect, sync_playwright
 
 
 def capture(browser, width, height, args):
-    page = browser.new_page(viewport={"width":width,"height":height})
+    page = browser.new_page(service_workers="block",viewport={"width":width,"height":height})
     errors=[]
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.route("https://**", lambda r:r.abort())
+    # Block all network origins except the local fixture. A later exact route can supply a mock.
+    origin=urlsplit(args.url).netloc
+    page.route("**/*",lambda r:r.continue_() if urlsplit(r.request.url).netloc==origin else r.abort())
     page.goto(args.url)
     expect(page.locator("#monitor-body button").first).to_be_visible()
     page.evaluate("""() => {
@@ -104,10 +106,12 @@ def capture(browser, width, height, args):
 
 
 def routes(browser, width, args):
-    page=browser.new_page(viewport={"width":width,"height":900})
+    page=browser.new_page(service_workers="block",viewport={"width":width,"height":900})
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
-    page.route("https://**",lambda r:r.abort())
+    # Block all network origins except the local fixture. A later exact route can supply a mock.
+    origin=urlsplit(args.url).netloc
+    page.route("**/*",lambda r:r.continue_() if urlsplit(r.request.url).netloc==origin else r.abort())
     page.goto(args.url)
     expect(page.locator("#monitor-body button").first).to_be_visible()
     for key in ("desk","terminal","universe","watchlist","brain","investments","news","models",
