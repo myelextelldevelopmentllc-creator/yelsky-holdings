@@ -109,6 +109,20 @@ function showDailySpreads(panel,series,rates,stamp) {
       ["Observation","WTI","Brent","Henry Hub","Brent − WTI"],rows));
 }
 
+// A release table is separately dated. Do not splice it into a refresh or
+// substitute the BLS city-average series for national residential prices.
+function residentialDisplay(rows,checked,today,table) {
+  const time=Date.parse(checked);
+  const through=Number.isFinite(time)?new Date(time).toISOString().slice(0,7):"";
+  const eligible=Array.isArray(rows) && rows.length>0 && rows.length<=6 && rows.every((row,i)=>
+    Array.isArray(row) && row.length===2 && typeof row[0]==="string" &&
+    /^20\d\d-(0[1-9]|1[0-2])$/.test(row[0]) && row[0]<=through && row[0]<=today.slice(0,7) &&
+    (!i || row[0]>rows[i-1][0]) && Number.isFinite(row[1]) && row[1]>0 && row[1]<1000);
+  if(today>=table.release && (!eligible || rows.at(-1)[0]<table.points.at(-1)[0]))
+    return {reference:true,rows:table.points};
+  return {reference:false,rows:eligible?rows:[]};
+}
+
 function initSourceDesk() {
   initUkRegister();
   const metrics={
@@ -231,16 +245,51 @@ function initSourceDesk() {
     return new Date(time).toISOString().slice(0,16).replace("T"," ")+" UTC"+
       (Date.now()-time>36*3600000?" · refresh overdue":"");
   }
-  const load=tb("Load indicators",async()=>{
-    load.disabled=true;
+  function addMetric(id,rows,reference,today) {
+    const [title,unit,label,href]=metrics[id];
+    const card=tn("article",undefined,"health-card");
+    const link=reference?connectedLink("EIA · Table 5.3 ↗",monthlyPower.source):connectedLink(label+" ↗",href);
+    card.dataset.metric=id;
+    card.append(tn("span",title));
+    if(Array.isArray(rows)&&rows.length&&rows.length<=6&&rows.every(row=>
+      Array.isArray(row)&&row.length===2&&/^20\d\d(?:Q[1-4]|-\d\d(?:-\d\d)?)?$/.test(row[0])&&Number.isFinite(row[1]))) {
+      const [period,value]=rows.at(-1);
+      if(reference) {
+        card.dataset.reference="power";
+        card.append(tn("p","Published table · "+monthlyPower.release+" · preliminary · "+
+          (today>=monthlyPower.next?"historical reference · newer issue due":"next release scheduled "+monthlyPower.next)));
+      } else card.dataset.series=id;
+      card.append(tn("strong",number.format(value)),tn("p",period+" · "+unit,"metric-period"));
+      if(rows.length>1) {
+        const history=tn("details");
+        history.append(tn("summary","Compare "+rows.length+" periods"));
+        const prior=rows.at(-2);
+        history.append(tn("p","Change from "+prior[0]+" · "+number.format(value-prior[1])+
+          (unit.startsWith("%")?" percentage points":" "+unit)));
+        for(const [date,n] of rows.slice().reverse()) {
+          const row=tn("div",undefined,"source-line");
+          row.append(tn("span",date),tn("b",number.format(n)));
+          history.append(row);
+        }
+        card.append(history);
+      }
+    } else card.append(tn("p","Unavailable in this refresh"));
+    card.append(link);
+    grid.append(card);
+    return card.dataset.series===id;
+  }
+  function clearMetrics() {
     filter.hidden=true;
-    curve.hidden=true;
-    status.textContent="Checking US economic and environmental releases…";
     grid.replaceChildren();
     for (const panel of [labor,rates,moves,energy,curve]) {
       panel.hidden=true;
       panel.replaceChildren();
     }
+  }
+  const load=tb("Load indicators",async()=>{
+    load.disabled=true;
+    status.textContent="Checking US economic and environmental releases…";
+    clearMetrics();
     try {
       const res=await fetch(priceHost+"/series",{credentials:"omit",redirect:"error",cache:"no-store",
         referrerPolicy:"no-referrer",signal:AbortSignal.timeout(12000)});
@@ -249,41 +298,11 @@ function initSourceDesk() {
       if (!raw || Array.isArray(raw) || typeof raw!=="object") throw Error();
       const series=checkedDailySeries(raw,checked);
       const today=new Date().toISOString().slice(0,10);
-      const usePublishedTable=today>=monthlyPower.release&&
-        (!Array.isArray(series.power)||!series.power.length||series.power.at(-1)[0]<monthlyPower.points.at(-1)[0]);
+      const choice=residentialDisplay(series.power,checked,today,monthlyPower);
+      const usePublishedTable=choice.reference;
       let count=0;
-      for(const [id,[title,unit,label,href]] of Object.entries(metrics)) {
-        const reference=id==="power"&&usePublishedTable;
-        const rows=reference?monthlyPower.points:series[id], card=tn("article",undefined,"health-card");
-        const link=reference?connectedLink("EIA · Table 5.3 ↗",monthlyPower.source):connectedLink(label+" ↗",href);
-        card.dataset.metric=id;
-        card.append(tn("span",title));
-        if(Array.isArray(rows)&&rows.length&&rows.length<=6&&rows.every(row=>
-          Array.isArray(row)&&row.length===2&&/^20\d\d(?:Q[1-4]|-\d\d(?:-\d\d)?)?$/.test(row[0])&&Number.isFinite(row[1]))) {
-          const [period,value]=rows.at(-1);
-          if(reference) {
-            card.dataset.reference="power";
-            card.append(tn("p","Published table · "+monthlyPower.release+" · preliminary · "+
-              (today>=monthlyPower.next?"check for a newer issue":"next release scheduled "+monthlyPower.next)));
-          } else card.dataset.series=id;
-          card.append(tn("strong",number.format(value)),tn("p",period+" · "+unit,"metric-period"));
-          if(rows.length>1) {
-            const history=tn("details");
-            history.append(tn("summary","Compare "+rows.length+" periods"));
-            const prior=rows.at(-2);
-            history.append(tn("p","Change from "+prior[0]+" · "+number.format(value-prior[1])+
-              (unit.startsWith("%")?" percentage points":" "+unit)));
-            for(const [date,n] of rows.slice().reverse()) {
-              const row=tn("div",undefined,"source-line");
-              row.append(tn("span",date),tn("b",number.format(n)));
-              history.append(row);
-            }
-            card.append(history);
-          }
-          if(!reference) count++;
-        } else card.append(tn("p","Unavailable in this refresh"));
-        card.append(link);
-        grid.append(card);
+      for(const id of Object.keys(metrics)) {
+        if(addMetric(id,id==="power"?choice.rows:series[id],id==="power"&&usePublishedTable,today)) count++;
       }
       renderCurve(series);
       showDailySpreads(rates,series,true,stamp);
@@ -298,8 +317,14 @@ function initSourceDesk() {
         (usePublishedTable?". Residential electricity uses a separately dated EIA table":"")+
         ". SA means seasonally adjusted. Periods may differ. Revised values are excluded from dated equity screens.";
     } catch {
-      grid.replaceChildren();
+      clearMetrics();
       status.textContent="Indicator refresh unavailable. Try again later.";
+      const today=new Date().toISOString().slice(0,10);
+      if(today>=monthlyPower.release) {
+        addMetric("power",monthlyPower.points,true,today);
+        grid.setAttribute("aria-label","EIA historical reference");
+        status.textContent+=" Showing only the dated EIA residential table. No automated series loaded.";
+      }
     } finally {
       load.textContent="Refresh indicators";
       load.disabled=false;
