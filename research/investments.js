@@ -18,6 +18,9 @@ function renderInvestmentJournal() {
   const host=$('investment-records'),select=$('investment-fill-decision');
   host.replaceChildren();select.replaceChildren();
   if (terminalState.selected) $('investment-security').value=securityKey(terminalState.selected);
+  $('proxy-review')?.syncIssuer();
+  $('grant-review')?.syncIssuer();
+  $('issuer-disclosures')?.syncIssuer();
   let records;
   try { records=investmentRecords(); }
   catch (error) { host.append(tn('p',error.message,'val-alert'));return; }
@@ -53,6 +56,9 @@ function renderInvestmentJournal() {
 }
 function initInvestmentJournal() {
   terminalSecurityOptions($('investment-security'));
+  initProxyReview();
+  initGrantReview();
+  initIssuerDisclosures();
   $('investment-from-brain').onclick=()=>{
     const status=$('investment-status'),row=terminalState.selected;
     if (!row) { status.textContent='Select a company in Research terminal first.';return; }
@@ -63,6 +69,9 @@ function initInvestmentJournal() {
       state:note.evaluation?.state || null,model_source:note.evaluation?.model_source || null,
       base:note.evaluation?.assumptions?.base ?? null,bear:note.evaluation?.assumptions?.bear ?? null};
     $('investment-security').value=securityKey(row);
+    $('proxy-review').syncIssuer();
+    $('grant-review').syncIssuer();
+    $('issuer-disclosures').syncIssuer();
     $('investment-choice').value='watch';
     $('investment-thesis').value=note.thesis || '';
     $('investment-trigger').value=note.missing || '';
@@ -132,4 +141,919 @@ function initInvestmentJournal() {
       renderInvestmentJournal();
     } catch(error) { status.textContent=error.message; }
   };
+}
+
+// Local diligence only. Never parse a filing as active HTML or include it in a decision.
+function definitiveProxy(source, issuer, through) {
+  const date = s => typeof s === "string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10) === s;
+  if (!date(through) || typeof source !== "string" || source.length > 25000000)
+    throw Error("Check the filing cutoff and 25 MB submission limit.");
+  const header = source.match(/<SEC-HEADER>([\s\S]*?)<\/SEC-HEADER>/i)?.[1];
+  if (!header) throw Error("Use a complete EDGAR submission text file.");
+  const lines = header.split(/\r?\n/).map(line => line.trim());
+  function field(label) {
+    const matches = lines.filter(line => line.startsWith(label + ":"));
+    if (matches.length !== 1) throw Error("Missing or ambiguous " + label + ".");
+    return matches[0].slice(label.length + 1).trim();
+  }
+  const cik = field("CENTRAL INDEX KEY"), accession = field("ACCESSION NUMBER");
+  if (!/^\d{10}$/.test(cik) || !Number(cik) || cik !== String(issuer).padStart(10,"0"))
+    throw Error("The filing issuer must match the selected company.");
+  const form = field("CONFORMED SUBMISSION TYPE");
+  if (!/^DEF 14A(?:\/A)?$/.test(form)) throw Error("Use a definitive DEF 14A or DEF 14A/A proxy.");
+  const stamp = field("FILED AS OF DATE");
+  const filed = stamp.replace(/^(\d{4})(\d\d)(\d\d)$/, "$1-$2-$3");
+  if (!date(filed) || filed > through) throw Error("Invalid filing date or after the cutoff.");
+  if (!/^\d{10}-\d{2}-\d{6}$/.test(accession)) throw Error("Invalid SEC accession.");
+  const url = "https://www.sec.gov/Archives/edgar/data/" + Number(cik) + "/" +
+    accession.replaceAll("-","") + "/" + accession + "-index.htm";
+  const docs = source.split(/<DOCUMENT>/i).slice(1).map(d => d.split(/<\/DOCUMENT>/i,1)[0]);
+  const primary = docs.filter(d => d.match(/^[ \t]*<TYPE>([^\r\n]+)/im)?.[1].trim() === form &&
+    /^[ \t]*<SEQUENCE>1[ \t]*\r?$/im.test(d));
+  const raw = primary.length === 1 && primary[0].match(/<TEXT>([\s\S]*?)<\/TEXT>/i)?.[1];
+  if (!raw) throw Error("Expected one matching primary proxy with text.");
+  const body = raw.replace(/<!--[\s\S]*?-->/g," ")
+    .replace(/<(script|style|ix:header|ix:hidden)\b[^>]*>[\s\S]*?<\/\1\s*>/gi," ");
+  function clean(text) {
+    return text.replace(/<[^<>]*>/g," ").replace(/&(?:nbsp|#160|#xa0);/gi," ")
+      .replace(/&(?:rsquo|#8217);/gi,"’").replace(/&(?:ndash|#8211);/gi,"–")
+      .replace(/&(?:mdash|#8212);/gi,"—").replace(/&amp;/gi,"&")
+      .replace(/\s+/g," ").trim();
+  }
+  const topics = [
+    ["Management and board",/\b(?:director nominees?|election of directors|board of directors|directors? since|executive officers?|principal occupation|director qualifications)\b/i],
+    ["Executive compensation",/\b(?:summary compensation|named executive officers?|executive compensation|compensation discussion|pay versus performance|stock awards|option awards|salary)\b/i],
+    ["Governance",/\b(?:corporate governance|director independence|independent directors?|compensation committee|governance committee|audit committee|nominating committee|board leadership|board oversight|related (?:party|person) transactions|code of ethics|voting (?:rights|standard))\b/i],
+  ];
+  const sections = topics.map(([name]) => ({name,tables:[],passages:[]}));
+  // Preserve the original row and unit labels. Do not assign values from merged
+  // cells to a guessed column, aggregate pay or promote a nominee to director.
+  const tags = /<\/?(?:table|tr|td|th)\b[^<>]*>/gi;
+  let depth = 0, number = 0, start = 0, row, rows, cellStart, preceding = "", count = 0, merged;
+  for (const token of body.matchAll(tags)) {
+    if (++count > 180000) throw Error("Too many table elements.");
+    const tag = token[0].match(/^<\/?(\w+)/)[1].toLowerCase();
+    const closing = token[0][1] === "/";
+    if (tag === "table") {
+      if (!closing) {
+        if (depth) merged=true;
+        if (!depth++) {
+          preceding = clean(body.slice(Math.max(start,token.index-650),token.index)).slice(-240);
+          rows = []; number++; row = null; merged = false;
+        }
+      } else if (depth && !--depth) {
+        start = token.index + token[0].length;
+        if (rows.length < 2) continue;
+        const head = rows.slice(0,4).flat().join(" ").slice(0,1500);
+        for (const [i,[,pattern]] of topics.entries()) {
+          if (!pattern.test(head) && !pattern.test(preceding)) continue;
+          if (sections[i].tables.length >= 60 || rows.length > 500)
+            throw Error("Too many candidate tables or rows. Check the source directly.");
+          sections[i].tables.push({number,preceding,rows,merged});
+        }
+      }
+    } else if (depth === 1) {
+      if (tag === "tr") {
+        if (!closing) { row = []; cellStart = null; }
+        else if (row) { if (row.some(Boolean)) rows.push(row); row = null; }
+      } else if (row) {
+        if (!closing) {
+          cellStart = token.index + token[0].length;
+          if (/\b(?:colspan|rowspan)\s*=/i.test(token[0])) merged=true;
+        }
+        else if (cellStart != null) {
+          row.push(clean(body.slice(cellStart,token.index)));
+          cellStart = null;
+        }
+      }
+    }
+  }
+  const paragraphs = body.replace(/<\/?(?:div|p|h[1-6]|li|br|tr)\b[^<>]*>/gi,"\n").split(/\r?\n/);
+  for (let i=0; i<paragraphs.length; i++) {
+    const line = clean(paragraphs[i]);
+    if (line.length < 35 || /<\/?t[dh]\b/i.test(paragraphs[i])) continue;
+    for (const [j,[,pattern]] of topics.entries())
+      if (pattern.test(line)) sections[j].passages.push({line:i+1,text:line});
+  }
+  return {cik,accession,form,filed,url,sections};
+}
+
+// Extract literal fields from aligned proxy tables. Never fill a blank person from another row.
+function proxyFields(table,topic,filing) {
+  const [headers,...rows]=table.rows;
+  if (table.merged || !headers || headers.length>20 || rows.some(r=>r.length!==headers.length)) return [];
+  const normalized=headers.map(h=>h.trim().toLowerCase().replace(/\s+/g," "));
+  function unique(pattern) {
+    const indices=normalized.flatMap((h,i)=>pattern.test(h)?[i]:[]);
+    return indices.length===1?indices[0]:-1;
+  }
+  const person=unique(/^(?:name|nominee|director|director nominee|name and (?:role|principal position|position)|executive officer)$/);
+  if (person<0) return [];
+  const fieldNames={
+    "Management and board":[/^(?:principal occupation|position|role|title|director since|age|term expires|board position)$/],
+    "Executive compensation":[/^(?:salary|bonus|stock awards|option awards|non-equity incentive plan compensation|all other compensation|total)\s*\((?:\$|usd)\)$/],
+    "Governance":[/^(?:independent|independence|director independence|(?:audit|compensation|nominating|governance|nominating and governance) committee)$/]
+  }[topic];
+  if (!fieldNames || new Set(normalized.filter(Boolean)).size!==normalized.filter(Boolean).length) return [];
+  const pay=topic==="Executive compensation";
+  const fiscal=unique(/^(?:year|fiscal year|fy)$/);
+  if (pay && (fiscal<0 || !/summary compensation/i.test(table.preceding) ||
+      /thousands|millions|000s|in units/i.test(table.preceding))) return [];
+  const out=[];
+  rows.forEach((row,i)=>{
+    const name=row[person];
+    if (!name || name.length>150 || !/[A-Za-z]/.test(name) || /^(?:total|all directors|group|name)\b/i.test(name)) return;
+    if (pay && (!/^\d{4}$/.test(row[fiscal]) || row[fiscal]>filing.slice(0,4))) return;
+    for (let j=0;j<headers.length;j++) {
+      if (!fieldNames.some(re=>re.test(normalized[j]))) continue;
+      let value=row[j];
+      if (!value || /^[—–-]$/.test(value)) continue;
+      if (pay) {
+        if (!/^\$?\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(value)) continue;
+        const amount=Number(value.replace(/[$,\s]/g,""));
+        if (!Number.isSafeInteger(Math.round(amount*100))) continue;
+        value=amount.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+      }
+      if (normalized[j]==="director since" && (!/^\d{4}$/.test(value) || value>filing.slice(0,4))) continue;
+      out.push([name,headers[person],pay?row[fiscal]:"—",headers[j],value,pay?(normalized[j].endsWith("(usd)")?"USD":"$ as filed"):"As filed",table.number,i+2,j+1]);
+    }
+  });
+  return out;
+}
+
+function initProxyReview() {
+  const panel = tn("details"), issuer = $("investment-security"), caption = tn("p","","val-note");
+  panel.id = "proxy-review";
+  const inputs = tn("div",undefined,"scan-grid"), files = tn("input"), through = tn("input");
+  const output = tn("div"), message = tn("p","","val-note");
+  const max = new Date(Date.parse(report.as_of) - (report.sec_issuers ? 86400000 : 0)).toISOString().slice(0,10);
+  files.type="file"; files.accept=".txt"; files.multiple=true;
+  through.type="date"; through.max=through.value=max;
+  for (const [title,control] of [["EDGAR proxy files",files],["Filed through",through]]) {
+    const label = tn("label",title);
+    control.setAttribute("aria-label",title);
+    label.append(control); inputs.append(label);
+  }
+  message.setAttribute("role","status");
+  let key = null, generation = 0;
+  function clear() { generation++; output.replaceChildren(); message.textContent=""; }
+  function reset() { clear(); files.value=""; }
+  panel.syncIssuer = () => {
+    if (key === issuer.value) return;
+    reset();
+    key = issuer.value;
+    const company = report.rows.find(r => securityKey(r) === key);
+    caption.textContent = company ? company.ticker + " · CIK " + company.cik +
+      " · Local proxy evidence only. Change Company in the journal to switch issuers." : "Choose a journal company.";
+  };
+  files.onchange = through.oninput = clear;
+  issuer.addEventListener("change",panel.syncIssuer);
+  async function read() {
+    panel.syncIssuer();
+    clear();
+    const ticket=generation, company=report.rows.find(r => securityKey(r) === key);
+    try {
+      if (!company || !through.value || through.value > max) throw Error("Choose a company and cutoff through "+max+".");
+      const selected = [...files.files], reports = [];
+      if (!selected.length || selected.length>6 || selected.some(f=>f.size>25000000) ||
+          selected.reduce((n,f)=>n+f.size,0)>50000000) throw Error("Select 1–6 files up to 25 MB each and 50 MB combined.");
+      for (const file of selected) {
+        const text=await file.text();
+        if (ticket !== generation || key !== issuer.value) return;
+        const proxy=definitiveProxy(text,company.cik,through.value);
+        if (reports.some(p=>p.accession===proxy.accession)) throw Error("Duplicate proxy accession.");
+        reports.push(proxy);
+      }
+      reports.sort((a,b)=>b.filed.localeCompare(a.filed)||a.accession.localeCompare(b.accession));
+      const topic = tn("select"), query = tn("input"), result = tn("div");
+      const view=tn("select");
+      view.setAttribute("aria-label","Disclosure view");
+      for (const label of ["Source passages","Structured fields"]) view.add(new Option(label));
+      topic.setAttribute("aria-label","Proxy topic");
+      query.type="search"; query.placeholder="Person, role, committee or fiscal year";
+      query.setAttribute("aria-label","Filter disclosures");
+      for (const section of reports[0].sections) topic.add(new Option(section.name, section.name));
+      function show() {
+        result.replaceChildren();
+        const term=query.value.toLowerCase().trim();
+        for (const r of reports) {
+          const section = r.sections[topic.selectedIndex];
+          const title = tn("h3",r.form+" · filed "+r.filed+" · ");
+          title.append(connectedLink(r.accession,r.url));
+          result.append(title);
+          if (view.selectedIndex===1) {
+            const fields=section.tables.flatMap(t=>proxyFields(t,section.name,r.filed)).filter(row=>
+              !term || row.slice(0,6).join(" ").toLowerCase().includes(term));
+            const group=tn("div");
+            result.append(group);
+            let start=0;
+            function displayFields() {
+              group.replaceChildren(tn("p",fields.length+" matching fields · single headers only · no inferred roles, committee membership or pay totals.","val-note"));
+              if (!fields.length) {
+                group.append(tn("p","No supported fields. Check source passages for merged cells, units, footnotes and omitted data."));
+                return;
+              }
+              group.append(terminalTable(["Name as filed","Name column","Fiscal year","Field","Value","Units","Table","Row","Column"],fields.slice(start,start+15)));
+              if (start) group.append(tb("Previous fields",()=>{start-=15;displayFields();}));
+              if (start+15<fields.length) group.append(tb("Next fields",()=>{start+=15;displayFields();}));
+            }
+            displayFields();
+            continue;
+          }
+          const tables=section.tables.filter(t=>!term||t.rows.some(row=>row.join(" ").toLowerCase().includes(term)));
+          const lines=section.passages.filter(p=>p.text.toLowerCase().includes(term));
+          result.append(tn("p",tables.length+" matching tables · "+lines.length+" matching passages","val-note"));
+          if (!tables.length && !lines.length)
+            result.append(tn("p","No match in extracted text. Check the primary document for omitted disclosures.","val-note"));
+          const entries = [...tables, ...lines];
+          let offset=0;
+          const more = tb("Show next 8 results",append);
+          function append() {
+            more.remove();
+            for (const item of entries.slice(offset,offset+8)) {
+              if (item.rows) {
+                const details = tn("details");
+                details.append(tn("summary","Source table "+item.number+" · "+item.rows.length+" rows"),
+                  tn("p",item.preceding,"val-note"));
+                function display() {
+                  if (!details.open || details.querySelector("table")) return;
+                  const width=Math.max(...item.rows.map(r=>r.length));
+                  // Cells can span columns. Show source order instead of implying alignment.
+                  const aligned = item.rows.every(r=>r.length===width) && width<=14 && !item.merged;
+                  details.append(aligned ? terminalTable(item.rows[0],item.rows.slice(1)) :
+                    terminalTable(["Source row","Cells in source order"],item.rows.map((r,i)=>[i+1,r.join("  |  ")])));
+                }
+                details.ontoggle = display;
+                result.append(details);
+                if (item===tables[0]) { details.open=true; display(); }
+              } else {
+                const p=tn("p","Line "+item.line+" · "+item.text);
+                p.style.overflowWrap="anywhere";
+                result.append(p);
+              }
+            }
+            offset+=8;
+            if (offset<entries.length) result.append(more);
+          }
+          append();
+        }
+      }
+      view.onchange=topic.onchange=query.oninput=show;
+      message.textContent="Review candidate matches in the filing. Amounts retain source units. Nominees may not be elected. Amendments are shown separately.";
+      const controls=tn("div",undefined,"scan-grid");
+      controls.append(topic,view,query);
+      output.append(controls,result);
+      show();
+    } catch (e) {
+      if (ticket===generation) { output.replaceChildren(); message.textContent=e.message; }
+    }
+  }
+  panel.append(tn("summary","Proxy review · board, executive compensation and governance"),caption,inputs,
+    tb("Read definitive proxies",read),tb("Clear proxy files",reset),message,output);
+  $("investment-from-brain").before(panel);
+  panel.syncIssuer();
+}
+
+// Identify the corporate assignee at grant time, not the present patent owner.
+function issuerGrants(packet, cik, through) {
+  const date = s => typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
+  const validCik = s => typeof s==="string" && /^\d{10}$/.test(s) && Number(s)>0;
+  const text = s => typeof s==="string" && s.length<=500 && s.trim() && s===s.trim();
+  const bounded = rows => Array.isArray(rows) && rows.length<=5000;
+  if (!validCik(cik) || !date(through) || !bounded(packet?.patents) || !bounded(packet?.links))
+    throw Error("Check the issuer, filing cutoff and two arrays of at most 5,000 entries.");
+  const index=new Map();
+  for (const link of packet.links) {
+    if (!text(link?.assignee_id) || !validCik(link.cik) || !text(link.reviewer) ||
+        link.decision!=="confirmed" || !date(link.known) || !date(link.start) ||
+        (link.end!==null && (!date(link.end) || link.end<=link.start)) || !text(link.url))
+      throw Error("Use confirmed, dated organization links with a reviewer and source.");
+    const url = new URL(link.url);
+    if (url.protocol!=="https:" || url.username || url.password) throw Error("Use HTTPS links without credentials.");
+    if (link.known>through) continue;
+    if (!index.has(link.assignee_id)) index.set(link.assignee_id,[]);
+    const history=index.get(link.assignee_id);
+    if (history.length>=50) throw Error("Limit each assignee to 50 resolved intervals.");
+    if (history.some(h=>(!h.end || link.start<h.end) && (!link.end || h.start<link.end)))
+      throw Error("Overlapping assignee links. Resolve the issuer and effective dates first.");
+    history.push(link);
+  }
+  const seen=new Set(), rows=[];
+  let eligible=0, unresolved=0;
+  for (const grant of packet.patents) {
+    const id=grant?.patent_id;
+    if (typeof id!=="string" || !/^[1-9]\d{5,7}$/.test(id) ||
+        !date(grant.patent_date) || !date(grant.known) || grant.known<grant.patent_date)
+      throw Error("Use US utility grant numbers and valid grant and evidence dates.");
+    if (grant.known>through) continue;
+    if (seen.has(id)) throw Error("Duplicate grant number. Reconcile versions first.");
+    seen.add(id); eligible++;
+    if (!text(grant.patent_title) || !Array.isArray(grant.assignees) || grant.assignees.length>50)
+      throw Error("Supply a title and a list of corporate assignees.");
+    const matches=[], ids=new Set();
+    let unknown=!grant.assignees.length;
+    for (const a of grant.assignees) {
+      if (!text(a?.assignee_id) || !text(a.assignee_organization) || ids.has(a.assignee_id))
+        throw Error("Require distinct assignee IDs and organization names.");
+      ids.add(a.assignee_id);
+      const link=index.get(a.assignee_id)?.find(l=>l.start<=grant.patent_date && (!l.end || grant.patent_date<l.end));
+      if (!link) unknown=true;
+      if (link?.cik===cik) matches.push({name:a.assignee_organization,link});
+    }
+    if (unknown) unresolved++;
+    if (matches.length) rows.push({id,title:grant.patent_title,issued:grant.patent_date,
+      known:grant.known,matches,assignees:grant.assignees.length,unknown});
+  }
+  rows.sort((a,b)=>b.issued.localeCompare(a.issued) || a.id.localeCompare(b.id));
+  return {eligible,unresolved,rows};
+}
+
+function initGrantReview() {
+  const panel=tn("details"), issuer=$("investment-security"), grid=tn("div",undefined,"scan-grid");
+  const caption=tn("p","","val-note"), file=tn("input"), cutoff=tn("input"), results=tn("div");
+  panel.id="grant-review";
+  file.type="file"; file.accept=".json";
+  cutoff.type="date";
+  cutoff.max=cutoff.value=new Date(Date.parse(report.as_of)-(report.sec_issuers?86400000:0)).toISOString().slice(0,10);
+  for (const [name,control] of [["Utility grants JSON",file],["Evidence through",cutoff]]) {
+    const label=tn("label",name);
+    control.setAttribute("aria-label",name);
+    label.append(control); grid.append(label);
+  }
+  let key=null, version=0;
+  function clear() { version++; results.replaceChildren(); }
+  function reset() { clear(); file.value=""; }
+  panel.syncIssuer=()=>{
+    if (issuer.value===key) return;
+    reset(); key=issuer.value;
+    const row=report.rows.find(r=>securityKey(r)===key);
+    caption.textContent=row ? row.ticker+" · CIK "+row.cik+" · US utility grants by documented assignee at issue. Current ownership may differ." : "Select a company.";
+  };
+  issuer.addEventListener("change",panel.syncIssuer);
+  file.onchange=cutoff.oninput=clear;
+  async function read() {
+    panel.syncIssuer();
+    clear();
+    const current=version, item=file.files[0], row=report.rows.find(r=>securityKey(r)===key);
+    try {
+      if (!row || !item || item.size>5000000 || !cutoff.value || cutoff.value>cutoff.max)
+        throw Error("Select a company, local JSON up to 5 MB and a date through "+cutoff.max+".");
+      const source=await item.text();
+      if (current!==version || key!==issuer.value) return;
+      const review=issuerGrants(JSON.parse(source),String(row.cik).padStart(10,"0"),cutoff.value);
+      const search=tn("input"), table=tn("div"), summary=tn("p","","val-note");
+      search.type="search"; search.placeholder="Number, title or linked organization";
+      search.setAttribute("aria-label","Filter patents");
+      let offset=0;
+      function draw() {
+        const q=search.value.trim().toLowerCase();
+        const rows=review.rows.filter(r=>[r.id,r.title,...r.matches.map(a=>a.name)].some(s=>s.toLowerCase().includes(q)));
+        summary.textContent=rows.length+" filtered · "+review.rows.length+" issuer grants of "+review.eligible+
+          " eligible records · "+review.unresolved+" with unresolved assignees in file · "+cutoff.value;
+        table.replaceChildren();
+        if (!rows.length) { table.append(tn("p","No matching grant in the supplied evidence.","val-note")); return; }
+        const cells=rows.slice(offset,offset+15).map(r=>{
+          const evidence=tn("div");
+          for (const {name,link} of r.matches) {
+            const line=tn("p");
+            line.append(connectedLink(name+" · "+link.assignee_id,link.url),
+              document.createTextNode(" · "+link.reviewer+" · known "+link.known));
+            evidence.append(line);
+          }
+          return [connectedLink("US "+r.id,"https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/"+r.id),
+            r.issued,r.known,r.title,evidence,r.matches.length+" / "+r.assignees+(r.unknown?" · incomplete":"")];
+        });
+        table.append(terminalTable(["Grant","Issued","Known","Title","Organization · evidence","Linked / listed"],cells));
+        if (offset) table.append(tb("Previous grants",()=>{offset-=15;draw();}));
+        if (offset+15<rows.length) table.append(tb("Next grants",()=>{offset+=15;draw();}));
+      }
+      search.oninput=()=>{offset=0;draw();};
+      results.append(search,summary,table);
+      draw();
+    } catch (e) {
+      if (version===current) results.replaceChildren(tn("p",e instanceof SyntaxError?"Invalid JSON. Check the grant packet.":e.message,"val-alert"));
+    }
+  }
+  const fields=tn("details");
+  fields.append(tn("summary","Required fields"),
+    tn("p","Provide patents with patent_id, patent_date, known, patent_title and assignees (assignee_id, assignee_organization). Include links with assignee_id, cik, start, end (exclusive or null), known, decision (confirmed), reviewer and url. ISO dates and text IDs. Organization evidence only. Files stay local.","val-note"));
+  panel.append(tn("summary","Patents · issuer and assignee evidence"),caption,grid,fields,
+    tb("Review grants",read),tb("Clear grant file",reset),results);
+  $("investment-from-brain").before(panel);
+  panel.syncIssuer();
+}
+
+// Review complete source versions. Never combine a corrected balance with its predecessor.
+function issuerDisclosures(data,cik,through,history=false) {
+  const text=v=>typeof v==="string" && v.trim()===v && v.length>0 && v.length<=240;
+  const day=v=>text(v) && /^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v)) &&
+    new Date(v).toISOString().slice(0,10)===v;
+  const money=v=>v===null || Number.isFinite(v) && v>=0 && v<=1e15;
+  function check(ok,reason) { if(!ok) throw Error(reason); }
+  function fields(r,names,test=text) {
+    for(const name of names.split(" ")) check(test(r[name]),"Check "+name+" in the disclosure.");
+  }
+  const types={
+    "Appointments":["Organization","Public ID","Party","Role","Mandate","Committee","From","Through","Scope","Link basis"],
+    "Workforce":["Period","Scope","Region","Measure","Status","Count","Revision"],
+    "Interests":["Type","Public ID","Instrument","As of","Action","Basis","Disclosure","Shares","After","Stake %","Reported range","Mapped"],
+    "Procurement":["Type","Agency","Reference","NAICS","Status","Deadline / award","Check / recipient","Relevance / program","Currency","Total","Change¹"],
+    "Public affairs":["Type","Organization","Authority","Issue / recipient group","Start","End","Currency","Amount","Revision"],
+    "Holdings":["As of","Public","Lag days","Type","Portfolio","Instrument","Weight %","Shares","Evidence basis"],
+    "Audit fees":["Auditor","Period start","Period end","Currency","Audit","Audit related","Tax","Other","Non-audit %¹","Engagement"],
+    "Funding":["Type","Agency","Recipient ID","Recipient","Program","Award date","Currency","Current total","Status"],
+    "Restructuring":["Action","Counterparty","Stage","Stage date","Terms","Change from prior"],
+    "Capital":["Instrument","Balance date","Currency","Issued","Outstanding","Trigger terms","Loss absorption"]
+  };
+  check(data && Object.hasOwn(types,data.analysis) && text(data.analysis) && day(through) &&
+    Array.isArray(data.rows) && data.rows.length>0 && data.rows.length<=3000,"Choose one analysis and 1–3,000 disclosure rows.");
+  check(typeof cik==="string" && /^\d{10}$/.test(cik) && data.cik===cik,"The extract CIK must match the selected issuer.");
+  check(text(data.entity) && text(data.linkSource) && day(data.linkKnown),"Document the issuer identifier link and knowledge date.");
+  const {analysis}=data, groups=new Map();
+  const local=["Appointments","Workforce","Interests","Procurement","Public affairs"].includes(analysis);
+  if(local) check(data.permitted===true && data.publicOnly===true,
+    "Confirm processing permission and public-only records. Exclude private details.");
+  const unique=new Set(), boards=new Map(),trades=new Map(), summary=[];
+  if(data.linkKnown<=through) for(const r of data.rows) {
+    check(day(r?.known),"Supply the knowledge date.");
+    if (r.known>through) continue;
+    fields(r,"id version source");
+    check(r.entity===data.entity && day(r.filed) && r.filed<=r.known &&
+      Number.isInteger(r.sequence) && r.sequence>=1 && r.sequence<=3000,"Check entity, filing date and version sequence.");
+    if(!local && analysis!=="Restructuring") check(text(r.currency) && /^[A-Z]{3}$/.test(r.currency),"Supply a three-letter currency.");
+    if(!groups.has(r.id)) groups.set(r.id,[]);
+    groups.get(r.id).push(r);
+  }
+  const results=[], totals=new Map(), portfolios=new Map(), overlaps=[];
+  let count=0;
+  for(const versions of groups.values()) {
+    versions.sort((a,b)=>a.sequence-b.sequence);
+    const seen=new Set();
+    let prev;
+    for(const r of versions) {
+      const current=r===versions.at(-1);
+      check(r.sequence===(prev?.sequence??0)+1 && !seen.has(r.version) &&
+        (prev?r.replaces===prev.version && prev.filed<=r.filed:r.replaces===null),
+        "Ambiguous or incomplete history. Include prior versions in sequence with explicit replacements.");
+      seen.add(r.version);
+      let values;
+      if(local) check((!prev || prev.known<=r.known) && r.known>=data.linkKnown,
+        "Verify link availability and chronological receipt order.");
+      if(analysis==="Appointments") {
+        fields(r,"partyId party role mandate organization");
+        check(["Director","Executive","Auditor","Legal advisor","Financial advisor","Lender"].includes(r.role)
+          && r.verified===true && day(r.start) && day(r.confirmedThrough) && r.start<=r.confirmedThrough &&
+          r.confirmedThrough<=r.filed && (r.end===null || r.end===r.confirmedThrough)
+          && (r.committee===null || r.role==="Director" && text(r.committee))
+          && (r.organization===r.entity || r.role==="Director" && text(r.linkEvidence)) &&
+          (!prev || r.organization===prev.organization && r.partyId===prev.partyId && r.role===prev.role),
+          "Check verified professional identity, outside board evidence, role and effective interval.");
+        values=[r.organization,r.partyId,r.party,r.role,r.mandate,r.committee,r.start,r.confirmedThrough,
+          r.end?"Ended":"Last confirmed",r.organization===r.entity?data.linkSource:r.linkEvidence];
+        if(current && r.role==="Director") {
+          const list=boards.get(r.partyId)??[];
+          check(list.length<60,"Limit each director to 60 appointments.");
+          list.push(r);
+          boards.set(r.partyId,list);
+        }
+      } else if(analysis==="Workforce") {
+        fields(r,"scope geography");
+        check(day(r.period) && r.period<=r.filed && ["Headcount","FTE"].includes(r.basis) &&
+          ["Reported","Suppressed","Unavailable"].includes(r.status) &&
+          (r.status==="Reported"?money(r.count) && r.count!==null &&
+            (r.basis==="FTE" || Number.isSafeInteger(r.count)):r.count===null) &&
+          (!prev || ["period","basis","scope","geography"].every(k=>prev[k]===r[k])),
+          "Check period, workforce measure and suppression. Supply aggregate counts only.");
+        values=[r.period,r.scope,r.geography,r.basis,r.status,r.count,
+          prev && prev.count!==null && r.count!==null?r.count-prev.count:null];
+      } else if(analysis==="Interests") {
+        fields(r,"partyId instrument basis");
+        check(["Insider","Major holder","Congress"].includes(r.kind) && day(r.date) && r.date<=r.filed &&
+          day(r.mapped) && r.mapped<=r.known && ["Buy","Sell","Position","Other"].includes(r.action) &&
+          (!prev || ["partyId","instrument","kind"].every(k=>r[k]===prev[k])),
+          "Check source class, instrument mapping, transaction and public party ID.");
+        const congress=r.kind==="Congress", major=r.kind==="Major holder";
+        if(congress) {
+          check(["House","Senate"].includes(r.chamber) && money(r.low) && money(r.high) &&
+            r.low!==null && (r.high===null || r.high>=r.low),"Check chamber and disclosed bounds.");
+        } else if(major) {
+          check(r.action==="Position" && Number.isFinite(r.percent) && r.percent>=0 &&
+            r.percent<=100 && text(r.intent),"Supply the reported stake and stated intent.");
+        } else {
+          check(typeof r.openMarket==="boolean" && money(r.after) && money(r.quantity) &&
+            (!["Buy","Sell"].includes(r.action) || r.quantity>0),"Check share movement, trading basis and reported balance.");
+        }
+        values=[r.kind,r.partyId,r.instrument,r.date,r.action,r.basis,
+          congress?r.chamber:major?r.intent:r.openMarket?"Open market":"Other basis",
+          !major && !congress?r.quantity:null,!major && !congress?r.after:null,major?r.percent:null,
+          congress?r.currency+" "+r.low+" – "+(r.high??"upper unavailable"):null,r.mapped];
+        if(current && r.kind==="Insider" && r.openMarket && ["Buy","Sell"].includes(r.action)) {
+          const key=JSON.stringify([r.instrument,r.action]);
+          const list=trades.get(key)??[];
+          list.push(r);
+          trades.set(key,list);
+        }
+      } else if(analysis==="Procurement") {
+        fields(r,"agency reference");
+        const notice=r.kind==="Notice";
+        const identifier=JSON.stringify([r.kind,r.agency,r.reference]);
+        check((notice || r.kind==="Contract") && (!prev || ["kind","agency","reference"].every(k=>prev[k]===r[k])) &&
+          (!current || !unique.has(identifier)),"Duplicate reference or changed agency. Use one version chain per reference.");
+        if(current) unique.add(identifier);
+        if(notice) {
+          check(text(r.naics) && /^\d{6}$/.test(r.naics) && (r.deadline===null || day(r.deadline)) &&
+            ["Open","Closed","Cancelled","Archived"].includes(r.status) && text(r.relevance),
+            "Supply NAICS, deadline or null, analyst relevance and published notice status.");
+          const change=prev?["status","deadline","naics"].filter(k=>r[k]!==prev[k]).join(", ")||"No tracked change":"Initial";
+          values=[r.kind,r.agency,r.reference,r.naics,r.status,r.deadline,
+            r.deadline && r.status==="Open" && r.deadline<through?"Past date · verify status":null,
+            r.relevance,null,null,change];
+        } else {
+          fields(r,"recipientId program currency");
+          check(/^[A-Z]{3}$/.test(r.currency) && day(r.awarded) && r.awarded<=r.filed && money(r.amount) &&
+            ["Active","Completed","Cancelled"].includes(r.status) &&
+            (!prev || prev.recipientId===r.recipientId && prev.currency===r.currency),
+            "Check award date, status, recipient and full contract total.");
+          values=[r.kind,r.agency,r.reference,null,r.status,r.awarded,r.recipientId,r.program,r.currency,r.amount,
+            prev && prev.amount!==null && r.amount!==null?r.amount-prev.amount:null];
+        }
+      } else if(analysis==="Public affairs") {
+        fields(r,"organizationId authority topic currency");
+        check(["Lobbying","Committee aggregate"].includes(r.kind) && /^[A-Z]{3}$/.test(r.currency)
+          && day(r.start) && day(r.end) && r.start<=r.end && r.end<=r.filed &&
+          (r.kind==="Lobbying" || r.aggregate===true) && money(r.amount) &&
+          (!prev || ["currency","organizationId","kind","authority","start","end"].every(k=>r[k]===prev[k])),
+          "Check organization-level totals, authority, currency and reported interval.");
+        values=[r.kind,r.organizationId,r.authority,r.topic,r.start,r.end,r.currency,r.amount,
+          prev && prev.amount!==null && r.amount!==null?r.amount-prev.amount:null];
+      } else if(analysis==="Holdings") {
+        fields(r,"portfolio classification basis instrument");
+        check(["Index","Institution","Hedge fund","ETF"].includes(r.kind) && r.public===true &&
+          day(r.period) && r.period<=r.filed && day(r.released) && r.filed<=r.released && r.released<=r.known &&
+          day(r.mapped) && r.mapped<=r.known && r.mapped>=data.linkKnown &&
+          (!prev || prev.portfolio===r.portfolio && prev.kind===r.kind && prev.period===r.period &&
+            prev.instrument===r.instrument && prev.known<=r.known && prev.released<=r.released),
+          "Check public release, mapping date and portfolio identity.");
+        check(typeof r.complete==="boolean" && Array.isArray(r.positions) && r.positions.length,
+          "Supply positions and a completeness flag.");
+        const weights=new Map();
+        let sum=0,shares=null;
+        for(const h of r.positions) {
+          check(++count<=25000 && text(h?.security) && !weights.has(h.security) &&
+            Number.isFinite(h.weightPct) && h.weightPct>=0 && h.weightPct<=100 && money(h.shares),
+            "Use at most 25,000 positions with unique security IDs, long weights and shares or null.");
+          weights.set(h.security,h.weightPct);
+          sum+=h.weightPct;
+          if(h.security===r.instrument) shares=h.shares;
+        }
+        check(sum<=100.0001 && (!r.complete || Math.abs(100-sum)<=0.0001),
+          "Check weight coverage. Complete samples must total 100%.");
+        const lag=(Date.parse(r.released)-Date.parse(r.period))/86400000;
+        values=[r.period,r.released,lag,r.kind,r.portfolio,r.instrument,weights.get(r.instrument)??null,shares,
+          [r.classification,r.basis,r.currency,"Mapped "+r.mapped,r.complete?"Complete per input":"Partial"].join(" · ")];
+        if(current) {
+          const key=JSON.stringify([r.portfolio,r.period]);
+          check(!portfolios.has(key) && portfolios.size<30,"Supply at most 30 distinct portfolio and period pairs.");
+          portfolios.set(key,{r,weights});
+        }
+      } else if(analysis==="Audit fees") {
+        fields(r,"auditor engagement");
+        fields(r,"audit related tax other",money);
+        check(day(r.start) && day(r.end) && r.start<=r.end && r.end<=r.filed,"Verify the fee reporting period.");
+        const total=[r.audit,r.related,r.tax,r.other].every(n=>n!==null)?r.audit+r.related+r.tax+r.other:null;
+        values=[r.auditor,r.start,r.end,r.currency,r.audit,r.related,r.tax,r.other,
+          total>0?100*(r.tax+r.other)/total:null,r.engagement];
+      } else if(analysis==="Funding") {
+        fields(r,"agency recipientId recipient program");
+        check(["Grant","Contract"].includes(r.kind) && day(r.awarded) && r.awarded<=r.filed && money(r.amount) &&
+          ["Active","Completed","Cancelled"].includes(r.status),"Check award date, type, status and total.");
+        values=[r.kind,r.agency,r.recipientId,r.recipient,r.program,r.awarded,r.currency,r.amount,r.status];
+        if(current) {
+          const terms=[r.kind,r.agency,r.recipientId,r.program,r.awarded.slice(0,4),r.currency,r.status];
+          const key=JSON.stringify(terms);
+          if(!totals.has(key)) totals.set(key,{terms,total:0,count:0,reported:0});
+          const g=totals.get(key);
+          g.count++;
+          if(r.amount!==null) {g.total+=r.amount; g.reported++;}
+        }
+      } else if(analysis==="Restructuring") {
+        fields(r,"counterparty terms");
+        check(["Merger","Split","Split-merger","Share exchange","Share transfer"].includes(r.action) &&
+          ["Announced","Approved","Completed","Cancelled","Proposed"].includes(r.stage) &&
+          day(r.stageDate) && r.stageDate<=r.filed,"Check corporate action, reported stage and date.");
+        values=[r.action,r.counterparty,r.stage,r.stageDate,r.terms,!prev?"Initial":
+          [r.stage!==prev.stage?"Stage":"",r.terms!==prev.terms?"Terms":"",r.counterparty!==prev.counterparty?"Party":"",
+            r.action!==prev.action?"Action":"",r.stageDate!==prev.stageDate?"Date":""].filter(Boolean).join(" + ")||"No field change"];
+      } else {
+        fields(r,"instrument");
+        fields(r,"issued outstanding",money);
+        check(day(r.balanceDate) && r.balanceDate<=r.filed && (r.trigger===null || text(r.trigger)) &&
+          (r.absorption===null || text(r.absorption)),"Check the reported balance date and terms.");
+        values=[r.instrument,r.balanceDate,r.currency,r.issued,r.outstanding,r.trigger,r.absorption];
+      }
+      if(current || history) results.push([r.id,r.version,current?"Latest":"Earlier",...values,r.filed,r.known,r.source]);
+      prev=r;
+    }
+  }
+  for(const list of boards.values()) {
+    for(const a of list.filter(r=>r.organization===r.entity)) for(const b of list) {
+      if(b.organization===b.entity) continue;
+      const start=a.start>b.start?a.start:b.start;
+      const end=a.confirmedThrough<b.confirmedThrough?a.confirmedThrough:b.confirmedThrough;
+      if(start<=end) {
+        check(summary.length<3000,"Refine the date range or director list.");
+        summary.push([a.partyId,a.id,b.id,b.organization,start,end]);
+      }
+    }
+  }
+  for(const list of trades.values()) {
+    list.sort((a,b)=>a.date.localeCompare(b.date));
+    const holders=new Map();
+    for(let i=0,j=0;i<list.length;i++) {
+      const row=list[i];
+      const start=new Date(Date.parse(row.date)-29*86400000).toISOString().slice(0,10);
+      while(j<i && list[j].date<start) {
+        const id=list[j++].partyId;
+        if(holders.get(id)===1) holders.delete(id);
+        else holders.set(id,holders.get(id)-1);
+      }
+      holders.set(row.partyId,(holders.get(row.partyId)??0)+1);
+      if(list[i+1]?.date!==row.date && holders.size>=2)
+        summary.push([row.instrument,row.action,start,row.date,holders.size,i-j+1]);
+    }
+  }
+  const samples=[...portfolios.values()];
+  for(let i=0;i<samples.length;i++) for(const b of samples.slice(i+1)) {
+    const a=samples[i],x=a.r,y=b.r;
+    if(x.period!==y.period || x.kind==="Index" || y.kind==="Index") continue;
+    const comparable=x.complete && y.complete && x.currency===y.currency && x.basis===y.basis &&
+      x.instrument===y.instrument;
+    let common=0,share=0;
+    if(comparable) for(const [key,w] of a.weights) {
+      const other=b.weights.get(key);
+      if(w>0 && other>0) {common++;share+=Math.min(w,other);}
+    }
+    overlaps.push([x.period,x.portfolio,y.portfolio,comparable?common:null,comparable?Math.min(100,share):null,
+      comparable?x.basis+" · "+x.currency:"Withheld · verify basis or coverage"]);
+  }
+  results.sort((a,b)=>b.at(-3).localeCompare(a.at(-3)) || a[0].localeCompare(b[0]));
+  return {headers:["Record","Version","View",...types[analysis],"Filed","Known","Source"],rows:results,
+    local,overlaps,summary,link:data.linkKnown<=through?[data.entity,data.linkSource,data.linkKnown].join(" · "):null,
+    totals:[...totals.values()].map(g=>[...g.terms,g.reported+"/"+g.count,
+      g.count===g.reported && g.total<=Number.MAX_SAFE_INTEGER?g.total:null])};
+}
+
+function initIssuerDisclosures() {
+  const issuer=$("investment-security"), panel=tn("details"), grid=tn("div",undefined,"scan-grid");
+  panel.id="issuer-disclosures";
+  grid.style.gridTemplateColumns="minmax(230px,1.4fr) minmax(160px,1fr) 1fr auto auto";
+  grid.style.alignItems="center";
+  const caption=tn("p","","val-note"), file=tn("input"), cutoff=tn("input"), history=tn("input"), filter=tn("input");
+  file.type="file"; file.accept=".json"; cutoff.type="date"; history.type="checkbox"; filter.type="search";
+  cutoff.max=cutoff.value=new Date(Date.parse(report.as_of)-(report.sec_issuers?86400000:0)).toISOString().slice(0,10);
+  for(const [name,input] of [["Disclosure JSON",file],["Known through",cutoff],["Find disclosures",filter],["Show earlier versions",history]]) {
+    const label=tn("label",name+" ");
+    label.style.marginInlineEnd="0.65em";
+    if(input===history) {label.style.display="flex";label.style.alignItems="center";input.style.width="1em";input.style.minHeight="auto";}
+    input.setAttribute("aria-label",name);
+    label.append(input); grid.append(label);
+  }
+  const results=tn("div"), status=tn("p","","val-note");
+  status.setAttribute("role","status");
+  let data=null, serial=0, key=null, cik=null, offset=0;
+  function draw() {
+    results.replaceChildren();
+    status.textContent="";
+    if(!data) return;
+    try {
+      if(!cutoff.value || !cutoff.validity.valid) throw Error("Choose a date through "+cutoff.max+".");
+      const report=issuerDisclosures(data,cik,cutoff.value,history.checked);
+      if(!report.link) {status.textContent="Issuer evidence unavailable at this cutoff.";return;}
+      const q=filter.value.trim().toLowerCase();
+      const includes=row=>row.some(x=>String(x??"").toLowerCase().includes(q));
+      const rows=report.rows.filter(includes), totals=report.totals.filter(includes);
+      const format=row=>row.map(v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:6}):v);
+      status.textContent=data.analysis+" · "+rows.length+" matching disclosures · "+report.link;
+      if(rows.length>offset) {
+        const cells=rows.slice(offset,offset+12).map(row=>{
+          const citation=tn("div");
+          citation.append(tn("div",row.at(-1)),tn("div","Filed "+row.at(-3)),tn("div","Known "+row.at(-2)));
+          const values=format(row.slice(0,-3));
+          if(report.local) values.splice(3,0,citation);
+          else values.push(citation);
+          return values;
+        });
+        const headings=report.headers.slice(0,-3);
+        headings.splice(report.local?3:headings.length,0,"Evidence");
+        results.append(terminalTable(headings,cells));
+      }
+      if(["Appointments","Interests"].includes(data.analysis)) {
+        const board=data.analysis==="Appointments";
+        const subset=report.summary.filter(includes);
+        results.append(tn("h4",board?"Director overlaps · confirmed intervals":"Open-market clusters · 30 days ending on trade date"),
+          tn("p",subset.length+(subset.length===1?" match":" matches")+" · latest versions only · summary filtered separately. "+
+            (board?"Professional IDs and reported dates only.":"At least two distinct public insider IDs per instrument and direction. No coordination inferred."),"val-note"));
+        if(subset.length>offset) results.append(terminalTable(board?
+          ["Director","Issuer record","External record","Organization","From","Through"]:
+          ["Instrument","Side","From","Through","Insiders","Trades"],subset.slice(offset,offset+12)));
+      }
+      if(data.analysis==="Procurement") results.append(tn("p","¹ Notice fields changed or contract total revision. Notice relevance is analyst-supplied. Verify deadlines and times with the agency.","val-note"));
+      if(data.analysis==="Holdings") {
+        results.append(tn("p","Reported long weights only. Blank weight means absent from supplied lines. Partial reports cannot establish absence or portfolio overlap. Verify effective dates, mapping and classification evidence.","val-note"));
+        const pairs=report.overlaps.filter(includes);
+        if(pairs.length) {
+          const box=tn("div");
+          function page(i) {
+            box.replaceChildren(tn("h4","Latest comparable reports · portfolio overlap"),
+              terminalTable(["As of","Portfolio A","Portfolio B","Common securities","Overlap %","Basis"],
+                pairs.slice(i,i+10).map(format)));
+            if(i) box.append(tb("Previous pairs",()=>page(i-10)));
+            if(i+10<pairs.length) box.append(tb("More pairs",()=>page(i+10)));
+          }
+          page(0);results.append(box);
+        }
+      }
+      if(data.analysis==="Audit fees") results.append(tn("p","¹ Tax and other fees / all four reported categories. Review the source classification. No independence determination.","val-note"));
+      if(data.analysis==="Capital") results.append(tn("p","Contract language only. Trigger activation and conversion are unverified.","val-note"));
+      if(totals.length) results.append(tn("h4","Award totals · latest versions by award year · group filter"),
+        terminalTable(["Type","Agency","Recipient ID","Program","Year","Currency","Status","Reported","Total"],
+          totals.slice(offset,offset+12).map(format)));
+      if(offset) results.append(tb("Previous records",()=>{offset-=12;draw();}));
+      if(offset+12<Math.max(rows.length,totals.length,report.summary.filter(includes).length)) results.append(tb("More records",()=>{offset+=12;draw();}));
+    } catch(e) {results.replaceChildren();status.textContent=e.message;}
+  }
+  function clear() {
+    serial++; data=null; offset=0; filter.value=""; history.checked=false; file.value=""; draw();
+  }
+  panel.syncIssuer=()=>{
+    if(key===issuer.value) return;
+    clear(); key=issuer.value;
+    resetPair();
+    const row=report.rows.find(r=>securityKey(r)===key);
+    cik=row?String(row.cik).padStart(10,"0"):null;
+    caption.textContent=row?row.ticker+" · "+cik+" · Private evidence, separate from journal entries.":"Select an issuer.";
+    file.disabled=!row;
+  };
+  file.onchange=async()=>{
+    const item=file.files[0];
+    clear();
+    const id=serial;
+    if(!item || !cik) return;
+    try {
+      if(item.size>5000000) throw Error();
+      const parsed=JSON.parse(await item.text());
+      if(id!==serial || key!==issuer.value) return;
+      if(!parsed) throw Error();
+      data=parsed; draw();
+    } catch {if(id===serial) status.textContent="Use disclosure JSON up to 5 MB.";}
+  };
+  cutoff.oninput=history.onchange=filter.oninput=()=>{offset=0;draw();};
+  issuer.addEventListener("change",panel.syncIssuer);
+  window.addEventListener("pagehide",clear);
+  const help=tn("details");
+  help.append(tn("summary","Extract fields"),
+    tn("p","Use analysis, cik, entity, linkKnown, linkSource and rows. Each row needs entity, id, sequence from 1, version, replaces (prior version or null), filed, known and source. Dates use YYYY-MM-DD. Use full replacements and currency codes for amounts.","val-note"),
+    tn("p","Appointments, Workforce, Interests, Procurement and Public affairs require permitted and publicOnly set to true. No personal contact details. Supply public role or organization IDs only.","val-note"),
+    tn("p","Appointments · partyId, party, role, mandate, committee or null, organization, verified, start, confirmedThrough, end or null, linkEvidence for external boards. Workforce · period, scope, geography, basis, status, count.","val-note"),
+    tn("p","Interests · kind (Insider, Major holder, Congress), partyId, instrument, mapped, date, action, basis and respectively openMarket / quantity / after, percent / intent or chamber / low / high / currency.","val-note"),
+    tn("p","Procurement · kind, agency, reference, status and Notice (naics, deadline, relevance) or Contract (recipientId, awarded, currency, amount, program). Public affairs · kind (Lobbying, Committee aggregate), organizationId, authority, topic, start, end, currency, amount, aggregate.","val-note"),
+    tn("p","Holdings · public true, portfolio, period, released, mapped, instrument, kind (Index, Institution, Hedge fund or ETF), classification source, basis, currency, complete flag and positions (security, weightPct, shares or null). Supply a stable security ID matching the selected issuer for instrument. Use full long-only reports for overlap.","val-note"),
+    tn("p","Audit fees · auditor, engagement, start, end, audit, related, tax, other. Funding · kind (Grant or Contract), agency, recipientId, recipient, program, awarded, amount, status (Active, Completed or Cancelled).","val-note"),
+    tn("p","Restructuring · action, counterparty, stage, stageDate, terms. Capital · instrument, balanceDate, issued, outstanding, trigger, absorption. Use null for missing amounts.","val-note"));
+  grid.append(tb("Clear disclosures",clear));
+  panel.append(tn("summary","Issuer disclosures · ownership, roles, public affairs and finance"),caption,grid,
+    help,status,results);
+  const resetPair=interestWorksheet(panel,cutoff,()=>cik);
+  $("investment-from-brain").before(panel);
+  panel.syncIssuer();
+}
+
+// Read-only filing references for an analyst to inspect. The presence of an
+// issuer in the report, or of an accession, is never ownership evidence.
+function interestReceipts(rows,ciks,through) {
+  const items=new Map();
+  for(const row of rows){
+    const cik=String(row.cik).padStart(10,"0");
+    if(!/^\d{10}$/.test(cik)||!Number(cik)||!ciks.includes(cik)) continue;
+    const add=(acc,day)=>{
+      if(typeof acc!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(acc) || !Number(acc.slice(0,10)) ||
+         !Number(acc.slice(-6)) || !/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(Date.parse(day)) ||
+         !new Date(day).toISOString().startsWith(day) || day>through) return;
+      const key=cik+"/"+acc, old=items.get(key);
+      if(old===null) return;
+      if(old && old.day!==day) {items.set(key,null);return;}
+      items.set(key,{key,cik,day,acc,url:"https://www.sec.gov/Archives/edgar/data/"+
+        Number(cik)+"/"+acc.replaceAll("-","")+"/"+acc+"-index.htm"});
+    };
+    add(row.reported_shares?.accession,row.reported_shares?.shares_filed);
+    add(row.quarterly_filing?.accession,row.quarterly_filing?.filed);
+    for(const e of [...Object.values(row.evidence||{}),...(row.event_evidence||[])])
+      add(e?.accession,e?.filed||e?.filing_date);
+  }
+  return [...items.values()].filter(Boolean).sort((a,b)=>b.day.localeCompare(a.day)||a.key.localeCompare(b.key));
+}
+
+function interestTimeline(points,receipts,through) {
+  const latest=new Map(),seen=new Set();
+  for(const p of points) {
+    const receipt=receipts.find(r=>r.key===p.key);
+    if(!receipt || receipt.day>through) continue;
+    if(!/^\d{4}-\d\d-\d\d$/.test(p.date)||!Number.isFinite(Date.parse(p.date))||
+       !new Date(p.date).toISOString().startsWith(p.date)||p.date>receipt.day ||
+       ![p.from,p.to].every(v=>/^\d{10}$/.test(v)&&Number(v)) || p.from===p.to ||
+       ![p.from,p.to].includes(receipt.cik) || !p.locator.trim() ||
+       !["Direct equity","Direct voting","Control obtained","Control lost"].includes(p.scope))
+      throw Error("Check the pair, source location and observation date on or before the filing.");
+    const control=p.scope.startsWith("Control");
+    if(control ? p.percent!=="" : !/^(?:0|[1-9]\d{0,2})(?:\.\d{1,8})?$/.test(p.percent)||Number(p.percent)>100)
+      throw Error("Use a reported percentage from 0 to 100 for equity or voting. Leave it blank for control events.");
+    const key=[p.from,p.to,p.date,control?"Control":p.scope].join("/");
+    const old=latest.get(key);
+    if(seen.has(key+"/"+receipt.day)) throw Error("Resolve same-day duplicates before recording this point.");
+    seen.add(key+"/"+receipt.day);
+    if(!old || old.receipt.day<receipt.day) latest.set(key,{...p,receipt});
+  }
+  const rows=[...latest.values()];
+  for(const p of rows) p.reciprocal=p.scope==="Direct equity" && Number(p.percent)>0 &&
+    rows.some(r=>r.from===p.to&&r.to===p.from&&r.date===p.date&&r.scope===p.scope&&Number(r.percent)>0);
+  return rows.sort((a,b)=>b.date.localeCompare(a.date)||b.receipt.day.localeCompare(a.receipt.day));
+}
+
+function interestWorksheet(host,through,issuer) {
+  const panel=tn("details"), form=tn("div",undefined,"monitor-controls");
+  panel.id="interest-history";
+  function field(name,options){
+    const label=tn("label",name+" "), el=tn(Array.isArray(options)?"select":"input");
+    if(Array.isArray(options)) for(const value of options) el.add(new Option(value));
+    else el.type=options;
+    el.setAttribute("aria-label",name);
+    label.append(el);form.append(label);return el;
+  }
+  const other=field("Other CIK","search"), direction=field("Holding direction",["Selected → other","Other → selected"]),
+    source=field("Published filing",[]), date=field("Observation date","date"),
+    scope=field("Disclosure type",["Direct equity","Direct voting","Control obtained","Control lost"]),
+    percent=field("Reported %","text"), purpose=field("Disclosed purpose","text"), locator=field("Filing location","text");
+  other.maxLength=10;purpose.maxLength=locator.maxLength=140;percent.maxLength=12;
+  const info=tn("p",undefined,"val-note"), status=tn("p",undefined,"val-note"), results=tn("div",undefined,"table-wrap");
+  status.setAttribute("role","status");
+  let points=[], receipts=[],pair=[];
+  function link(r) {
+    const a=tn("a",r.acc+" ↗");a.href=r.url;a.rel="noopener noreferrer";a.target="_blank";return a;
+  }
+  function render(){
+    results.replaceChildren();
+    if(!pair.length) return;
+    const visible=interestTimeline(points,receipts,through.value);
+    if(!visible.length) return;
+    results.append(terminalTable(["Observed","From CIK","To CIK","Disclosure","%","Purpose","Filed","Evidence","Location","Reciprocal equity"],
+      visible.map(r=>[r.date,r.from,r.to,r.scope,r.percent||"—",r.purpose||"—",r.receipt.day,link(r.receipt),r.locator,r.reciprocal?"Same date":"—"])));
+  }
+  function draft(){
+    date.value=percent.value=purpose.value=locator.value="";
+    direction.selectedIndex=scope.selectedIndex=0;
+    percent.disabled=false;
+  }
+  function sync(){
+    draft();pair=[];receipts=[];info.replaceChildren();results.replaceChildren();
+    source.replaceChildren();status.textContent="";
+    const first=issuer(), second=other.value.trim().padStart(10,"0");
+    if(!panel.open || !first || !other.value.trim()) return;
+    const entity=report.rows.find(r=>String(r.cik).padStart(10,"0")===second);
+    if(!through.value || !through.validity.valid || !/^\d{10}$/.test(first) || !Number(first) || first===second || !/^\d{10}$/.test(second) || !Number(second) || !entity){
+      status.textContent="Choose a different published CIK and a valid knowledge date.";return;
+    }
+    pair=[first,second];
+    receipts=interestReceipts(report.rows,pair,through.value);
+    for(const r of receipts) source.add(new Option(r.day+" · "+r.cik+" · "+r.acc,r.key));
+    info.append(entity.name+" · "+receipts.length+" filing references through "+through.value+". ");
+    const ref=tn("span");
+    const current=()=>{ref.replaceChildren();const r=receipts[source.selectedIndex];if(r)ref.append(link(r));};
+    source.onchange=()=>{draft();current();};
+    current();info.append(ref);
+    render();
+  }
+  function reset(){points=[];other.value="";sync();}
+  other.oninput=()=>{points=[];sync();};
+  through.addEventListener("input",sync);
+  scope.onchange=()=>{percent.disabled=scope.value.startsWith("Control");percent.value="";};
+  panel.ontoggle=sync;
+  form.append(tb("Record point",()=>{
+    if(!pair.length || !source.value){status.textContent="Select a published citation first.";return;}
+    if(points.length>=100){status.textContent="Limit of 100 points per pair.";return;}
+    const [from,to]=direction.selectedIndex===0?pair:[pair[1],pair[0]];
+    const point={from,to,scope:scope.value,date:date.value,key:source.value,percent:percent.value.trim(),
+      locator:locator.value.trim(),purpose:purpose.value.trim()};
+    try{
+      interestTimeline([...points,point],receipts,through.value);
+      points.push(point);render();draft();status.textContent="Unverified analyst entry. No graph change.";
+    } catch(e){status.textContent=e.message;}
+  }),tb("Clear pair",reset));
+  panel.append(tn("summary","Corporate interests over time"),
+    tn("p","Use the selected issuer and Known through above. Changing either company clears the worksheet. Inspect the filing before entering public corporate evidence. Entries stay in this tab. Same-date percentages never establish control. Later filings replace earlier entries for the same date, direction and type.","val-note"),
+    form,info,status,results);
+  host.append(panel);
+  window.addEventListener("pagehide",reset);
+  return reset;
 }
