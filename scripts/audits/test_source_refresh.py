@@ -1,0 +1,48 @@
+"""Run with python -m unittest scripts.audits.test_source_refresh."""
+import json
+import os
+from unittest import TestCase, mock
+
+from scripts import source_refresh as r
+
+
+class Sources(TestCase):
+    @mock.patch.dict(os.environ, {}, clear=True)
+    def test_absent(self):
+        with mock.patch.object(r,"fetch") as fetch:
+            self.assertEqual(r.run("EIA"), ("absent", {}))
+            os.environ["FINRA_CLIENT_ID"] = "only-one"
+            self.assertEqual(r.run("FINRA"), ("absent", {}))
+            fetch.assert_not_called()
+
+    @mock.patch.dict(os.environ, {"BLS_API_KEY":"private", "FINNHUB_API_KEY":"private"})
+    def test_redaction(self):
+        with mock.patch.object(r,"fetch",side_effect=ValueError("secret")):
+            self.assertEqual(r.run("BLS"), ("schema",{}))
+        with mock.patch.object(r,"fetch",return_value={"c":1234.5, "t":50,"secret":"private"}):
+            self.assertEqual(r.run("Finnhub"), ("sample",{}))
+
+    def test_periods(self):
+        for bad in [None, True, float("nan"), "Inf", "no", 9e18]:
+            with self.assertRaises(ValueError):
+                r.sample([("2024-03",bad)])
+        for bad in ["2034-00", "2024-13", "secret"]:
+            with self.assertRaises(ValueError):
+                r.sample([(bad,123)])
+        self.assertEqual(r.sample([("2024-02",3), ("2024-01","2")]),[("2024-01",2),("2024-02",3)])
+
+    @mock.patch.dict(os.environ, {"BLS_API_KEY":"private"})
+    def test_series(self):
+        rows = [{"seriesID":key, "data":[{"year":"2025", "period":"M02", "value":"3.8",
+                  "note":"private"}]} for key in ["CUUR0000SA0","CES0000000001","LNS14000000"]]
+        body = {"status":"REQUEST_SUCCEEDED", "Results":{"series":rows}}
+        with mock.patch.object(r,"fetch",return_value=body):
+            status, data = r.run("BLS")
+            self.assertEqual(status, "series")
+            self.assertEqual(data["unemployment"], [("2025-02",3.8)])
+            self.assertNotIn("private",json.dumps(data))
+            rows.pop()
+            self.assertEqual(r.run("BLS"), ("schema",{}))
+
+    def test_redirect_does_not_forward_auth(self):
+        self.assertIsNone(r.NoRedirect().redirect_request(None, None, 302, "", {}, "https://example.org"))
