@@ -108,3 +108,12 @@ for(const procedure of [
   assert.equal(line(procedure).signal,"Check qualification");
 }
 assert.equal(line("Our audit confirmed material weaknesses existed.").signal,"Negative wording");
+
+const termination=line("The company issued a news release announcing that its consent order with the Office of the Comptroller of the Currency had terminated.");
+assert.equal(termination.topic,"Regulatory");
+assert.equal(termination.detail,"Office of the Comptroller of the Currency");
+assert.equal(termination.cue,"Termination language");
+assert.equal(line("We issued a press release about an OCC consent order.").cue,"Disposition unspecified");
+assert.equal(line("We issued a press release stating the OCC terminated a consent order and issued another.").cue,"Disposition uncertain");
+assert.equal(line("We issued a news release announcing we entered into a consent order with the OCC.").cue,"Initiation language");
+assert.equal(line("The Office of the Comptroller of the Currency issued a news release."),undefined);

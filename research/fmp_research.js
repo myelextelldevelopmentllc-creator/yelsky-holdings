@@ -735,7 +735,9 @@ function disclosureCue(line,topic) {
   const denied=/\b(not|never|no|neither|without|denied)\b/i.test(line);
   if(topic==="Regulatory") {
     const ended=/\b(terminat(?:e|ed|ing|ion)|rescind(?:ed)?|lifted|withdrawn|dismissed|vacated)\b/i.test(line);
-    const opened=/\b(issued|issuance|entered into|initiated|commenced|imposed|opened)\b/i.test(line);
+    // Announcing an event does not itself initiate a regulatory action.
+    const action=line.replace(/\bissued (?:an? |the )?(?:news|press) release\b/gi," ");
+    const opened=/\b(issued|issuance|entered into|initiated|commenced|imposed|opened)\b/i.test(action);
     const conditionalEnd=/\b(?:until|unless|subject to|request(?:ed|ing)?|seeking|seek)\b/i.test(line);
     if(denied || possible || ended && (opened || conditionalEnd)) return "Disposition uncertain";
     return ended?"Termination language":opened?"Initiation language":"Disposition unspecified";
@@ -913,7 +915,7 @@ function filingPassages(lines,documentName,contract=false) {
     if (heading) section=heading[0];
     const uncertain=/\b(?:may|might|could|would|if|possible|hypothetical|potential|risk of)\b/i.test(line);
     const negated=/\b(?:not|no|never|denied|without|neither|withdrawn|rescinded)\b/i.test(line);
-    const actor=line.match(/\b(?:SEC|DOJ|FTC|FDA|EPA|CFPB|OCC|Federal Reserve|Department of Justice|Securities and Exchange Commission)\b/i)?.[0];
+    const actor=line.match(/\b(?:SEC|DOJ|FTC|FDA|EPA|CFPB|OCC|Office of the Comptroller of the Currency|Federal Reserve|Department of Justice|Securities and Exchange Commission)\b/i)?.[0];
     const effective=passageDate(line);
     const context=[];
     for(let i=index+1;i<=index+2 && i<lines.length;i++) {
