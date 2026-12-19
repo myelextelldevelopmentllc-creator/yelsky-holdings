@@ -138,6 +138,7 @@ function renderIdentityReview() {
   if (!candidateSelect || candidateSelect.dataset.ready) return;
   candidateSelect.dataset.ready = "true";
   mountListingAudit(candidateSelect.closest(".identity-review"));
+  if (report.sec_issuers) mountEntityCrosswalk($("listing-audit"));
   populateIdentityIssuerSelect();
   document.getElementById("identity-import").addEventListener("change", async (event) => {
     const file = event.target.files?.[0];
@@ -385,4 +386,172 @@ function mountListingAudit(anchor) {
     controls,status,output);
   panel.append(history);
   anchor.before(panel);
+}
+
+// Current SEC associations only. The CIK identifies a filer. Venue and ticker
+// are observations, never permanent instrument IDs or proof of class identity.
+function entityCrosswalk(snapshot, filters = {}) {
+  const {as_of:asOf, snapshot_id:snapshotId, rows} = snapshot;
+  if (!Number.isInteger(snapshot.sec_issuers) || snapshot.sec_issuers < 1 || !Array.isArray(rows) ||
+      typeof snapshotId !== "string" || !/^[a-f0-9]{64}$/.test(snapshotId) ||
+      typeof asOf !== "string" || !/^\d{4}-\d\d-\d\d$/.test(asOf) ||
+      !Number.isFinite(Date.parse(asOf)) || new Date(asOf).toISOString().slice(0,10) !== asOf)
+    throw Error("A dated SEC listing snapshot is required.");
+  const {mode="all", field="any", identifier="", sic="", venue=""} = filters;
+  if (!["all","multiple","review","missing"].includes(mode) || !["any","cik","ticker","name"].includes(field) ||
+      typeof identifier !== "string" || identifier.length > 100 ||
+      typeof sic !== "string" || (sic && !/^\d{2,4}$/.test(sic)) ||
+      typeof venue !== "string" || (venue && !/^[A-Z]{1,10}$/.test(venue)))
+    throw Error("Use a published venue and a two to four digit SIC prefix.");
+  const term = identifier.trim().toUpperCase();
+  const id = ["any","cik"].includes(field) && /^\d+$/.test(term) ? term.padStart(10, "0") : null;
+  if (term && field === "cik" && !id) throw Error("Use a numeric CIK.");
+  if (term && field === "name" && term.length < 3) throw Error("Use at least three characters of the registrant name.");
+  if (id && (id.length !== 10 || !Number(id))) throw Error("Use a positive CIK of up to ten digits.");
+  const groups = new Map(), symbols = new Map(), names = new Map();
+  const clean = value => typeof value === "string" ? value.trim() : "";
+  function associate(index, key, cik) {
+    if (!key) return;
+    if (!index.has(key)) index.set(key, new Set());
+    index.get(key).add(cik);
+  }
+  let excluded = 0;
+  for (const row of rows) {
+    const cik = row?.cik, ticker = row?.ticker, exchange = row?.exchange;
+    if (typeof cik !== "string" || !/^\d{10}$/.test(cik) || !Number(cik) ||
+        typeof ticker !== "string" || !/^[A-Z][A-Z0-9.-]{0,14}$/.test(ticker) ||
+        typeof exchange !== "string" || !/^[A-Z]{1,10}$/.test(exchange)) {
+      excluded++;
+      continue;
+    }
+    const name = clean(row.name), code = clean(row.sic);
+    const listing = {ticker, venue:exchange, name, sic:/^\d{4}$/.test(code) ? code : null};
+    if (!groups.has(cik)) groups.set(cik, []);
+    groups.get(cik).push(listing);
+    associate(symbols, ticker, cik);
+    associate(names, name.toUpperCase(), cik);
+  }
+  const issuers = [];
+  let selected = 0, related = 0;
+  for (const [cik, listings] of groups) {
+    const unique = new Set(listings.map(l => l.ticker + ":" + l.venue));
+    const flags = [];
+    if (unique.size !== listings.length) flags.push("Repeated venue and ticker");
+    if (listings.some(l => symbols.get(l.ticker).size > 1)) flags.push("Ticker shared across CIKs");
+    if (listings.some(l => names.get(l.name.toUpperCase())?.size > 1)) flags.push("Name shared across CIKs");
+    if (new Set(listings.map(l => l.name.toUpperCase()).filter(Boolean)).size > 1) flags.push("Names differ");
+    if (new Set(listings.map(l => l.sic).filter(Boolean)).size > 1) flags.push("SICs differ");
+    if (listings.some(l => !l.name)) flags.push("Name unavailable");
+    if (mode === "multiple" && unique.size < 2 || mode === "review" && !flags.length) continue;
+    for (const listing of listings) {
+      const match = !term || (id ? cik === id :
+        (field !== "name" && listing.ticker === term) ||
+        (field !== "ticker" && term.length >= 3 && listing.name.toUpperCase().includes(term)));
+      listing.matched = match && (!venue || listing.venue === venue) &&
+        (!sic || Boolean(listing.sic?.startsWith(sic))) && (mode !== "missing" || !listing.sic);
+    }
+    const count = listings.filter(l => l.matched).length;
+    if (!count) continue;
+    selected += count;
+    related += listings.length - count;
+    listings.sort((a,b) => Number(b.matched)-Number(a.matched) || a.ticker.localeCompare(b.ticker) ||
+      a.venue.localeCompare(b.venue));
+    issuers.push({cik, source:"https://www.sec.gov/edgar/browse/?CIK=" + cik,
+      distinctListings:unique.size, flags, listings});
+  }
+  issuers.sort((a,b) => b.distinctListings-a.distinctListings || a.cik.localeCompare(b.cik));
+  return {version:1, asOf, snapshotId, source:"SEC ticker associations and issuer submissions",
+    scope:"Current snapshot only. Additional rows share a CIK with a match. No security ID or continuity inferred.",
+    availableIssuers:groups.size, excluded, selected, related, issuers};
+}
+
+function mountEntityCrosswalk(anchor) {
+  const panel = identityEl("section",null,"health-section"), controls = identityEl("div",null,"monitor-controls");
+  panel.id = "entity-crosswalk";
+  const term = identityEl("input"), sic = identityEl("input"), venue = identityEl("select"), mode = identityEl("select");
+  const matchField = identityEl("select");
+  for (const [value,label] of [["any","Any field"],["ticker","Exact ticker"],["cik","Exact CIK"],["name","Name contains"]])
+    matchField.add(new Option(label,value));
+  term.type = "search";
+  term.placeholder = "CIK, ticker or name";
+  term.autocomplete = "off";
+  sic.placeholder = "2–4 digits";
+  sic.size = 9;
+  sic.inputMode = "numeric";
+  venue.add(new Option("All venues",""));
+  for (const key of [...new Set(report.rows.map(r => r?.exchange))].sort())
+    if (typeof key === "string" && /^[A-Z]{1,10}$/.test(key)) venue.add(new Option(key,key));
+  for (const [value,label] of [["all","All issuers"],["multiple","Multiple listings"],
+      ["review","Review conflicts"],["missing","Missing SIC"]]) mode.add(new Option(label,value));
+  for (const [text,field] of [["Issuer group",mode],["Match by",matchField],["Crosswalk search",term],["Venue code",venue],["SIC prefix",sic]]) {
+    const label = identityEl("label",text+" ");
+    field.setAttribute("aria-label",text);
+    label.append(field);
+    controls.append(label);
+  }
+  const status = identityEl("p",null,"val-note"), results = identityEl("div");
+  status.setAttribute("role","status");
+  const step = 8;
+  let data, offset;
+  const previous = tb("Previous groups", () => {offset -= step; draw();});
+  const next = tb("Next groups", () => {offset += step; draw();});
+  const download = tb("Export crosswalk JSON", () => {
+    if (data?.issuers.length) saveDownload(JSON.stringify(data),
+      "sec-crosswalk-" + data.asOf + ".json", "application/json");
+  });
+  function draw() {
+    results.replaceChildren();
+    const list = data.issuers.slice(offset,offset+step);
+    previous.disabled = !offset;
+    next.disabled = offset+step >= data.issuers.length;
+    download.disabled = !list.length;
+    status.textContent = data.asOf + " · " + data.issuers.length + " of " + data.availableIssuers +
+      " CIKs · " + data.selected + " matched rows · " + data.related + " other rows under those CIKs · " +
+      data.excluded + " invalid identities skipped" + (list.length ?
+        " · Groups " + (offset+1) + "–" + (offset+list.length) + " by listing count" : " · No matching issuers");
+    if (!list.length) return;
+    const rows = [];
+    for (const issuer of list) {
+      for (const listing of issuer.listings) {
+        const link = identityEl("a",issuer.cik+" ↗");
+        link.href = issuer.source;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        rows.push([link, listing.name || "Unavailable", listing.ticker, listing.venue,
+          listing.sic || "Unavailable", issuer.distinctListings, listing.matched ? "Match" : "Same CIK",
+          issuer.flags.join(" · ") || "—"]);
+      }
+    }
+    const table = terminalTable(["SEC issuer","Registrant","Ticker","Venue","SIC","Listings","Filter","Review"],rows);
+    table.style.maxHeight = "420px";
+    table.style.overflow = "auto";
+    results.append(table);
+  }
+  function update() {
+    offset = 0;
+    data = null;
+    try {
+      data = entityCrosswalk(report,{mode:mode.value, field:matchField.value, identifier:term.value, venue:venue.value, sic:sic.value.trim()});
+    } catch (e) {
+      results.replaceChildren();
+      previous.disabled = next.disabled = download.disabled = true;
+      status.textContent = e.message;
+      return;
+    }
+    draw();
+  }
+  controls.oninput = update;
+  controls.append(tb("Reset crosswalk", () => {
+    mode.value = "all";
+    matchField.value = "any";
+    term.value = venue.value = sic.value = "";
+    update();
+  }), previous, next, download);
+  panel.append(identityEl("h2","SEC issuer and listing crosswalk"), controls,
+    identityEl("p","Current SEC associations · exact CIK or ticker, or name contains three or more characters. " +
+      "Venue and SIC apply to the same row. A match keeps all listings under its CIK. " +
+      "Export includes every matching group and the snapshot ID. No instrument type or listing history inferred.","val-note"),
+    status, results);
+  anchor.after(panel);
+  update();
 }
