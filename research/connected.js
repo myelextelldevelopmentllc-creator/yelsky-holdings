@@ -74,6 +74,7 @@ function initConnected() {
   initVault();
   initSourceDesk();
   queueMicrotask(initCountryCycle);
+  queueMicrotask(initMacroEvidence);
 }
 function initTraffic() {
   const panel=tn("details",undefined,"connected-panel"), controls=tn("div",undefined,"monitor-controls");
@@ -722,4 +723,164 @@ function initCountryCycle() {
       ". Observation year is not a historical release cutoff. Annual contraction and pressure flags do not determine official recessions or crises.","val-note"),
     tn("p","Pressure counts GDP growth below zero, CPI inflation ≥10% and current account ≤−5% of GDP. Score averages peer percentile ranks for higher growth and current balance, lower unemployment and inflation closer to 2%. Analyst conventions, not forecasts.","val-note"),
     label,run,result);
+}
+
+// A file contains one published series family. No mixing frequencies or averaging medians.
+function macroEvidence(packet, cutoff) {
+  const day = d => typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  const label = s => typeof s==="string" && s===s.trim() && s.length>0 && s.length<=160;
+  const requireRow = (ok, hint) => { if (!ok) throw Error(hint); };
+  const num = v => v===null ? "Withheld" : v.toLocaleString("en-US",{maximumFractionDigits:4});
+  const count = v => v===null || (Number.isSafeInteger(v) && v>=0);
+  const {source,rows} = packet || {};
+  requireRow(day(cutoff) && Array.isArray(rows) && rows.length && rows.length<=20000,
+    "Check cutoff and provide 1–20,000 dated observations.");
+  const cli=source==="OECD CLI", weekly=source==="Dallas Fed WEI";
+  const area=["CBP","ZBP"].includes(source);
+  let headers, note;
+  if (cli || weekly) {
+    requireRow(label(packet.adjustment),"Specify seasonal treatment.");
+    note=(cli?"Monthly · amplitude-adjusted · trend = 100 · change in index points":
+      "Weekly · US activity scaled to four-quarter real GDP growth · change in percentage points")+" · "+packet.adjustment;
+    headers=["Region","Period",cli?"Index":"Growth scale %","Previous","Change","Earlier vintage","Revision"];
+  } else if (area) {
+    requireRow(label(packet.naicsEdition) && label(packet.geographyVintage) && label(packet.coverage),
+      "Supply geography vintage, NAICS edition and coverage.");
+    note=packet.coverage+" · NAICS "+packet.naicsEdition+" · boundaries "+packet.geographyVintage+
+      (source==="ZBP"?" · postal ZIP, not ZCTA":" · state or county FIPS")+" · March employment";
+    headers=["Area","Year","NAICS","Establishments","Employees","Payroll USD thousands","Employees / est."];
+  } else {
+    requireRow(source==="PSEO" && Number.isInteger(packet.dollarYear) && packet.dollarYear>=1990 &&
+      packet.dollarYear<=Number(cutoff.slice(0,4)) && label(packet.coverage),
+      "Choose OECD CLI, Dallas Fed WEI, CBP, ZBP or PSEO with base dollar year and coverage.");
+    note=packet.coverage+" · earnings and flows have separate published populations. No pooling or inferred employment rates.";
+    headers=["Institution","Cohort","CIP","Degree","Years out","Median USD "+packet.dollarYear,"Employed graduates"];
+  }
+  const series=new Map();
+  for (const input of rows) {
+    const r={...input};
+    requireRow(day(r?.release) && day(r.vintage) && r.release<=r.vintage,"Check release and known vintage dates.");
+    if (r.vintage>cutoff) continue;
+    requireRow(label(r.citation),"Include each source reference.");
+    if (area || source==="PSEO") {
+      const measures=area?["establishments","employment","payroll"]:["employed","median"];
+      requireRow(Array.isArray(r.withheld) && r.withheld.every(m=>measures.includes(m)),
+        "Declare withheld measures for each Census row, even if empty.");
+      for (const field of r.withheld) r[field]=null;
+    }
+    let keys, cells, stamp;
+    const year=Number(r.release.slice(0,4));
+    if (cli || weekly) {
+      requireRow(label(r.region) && (cli || r.region==="USA") &&
+        (r.value===null || (Number.isFinite(r.value) && Math.abs(r.value)<1e6 && (!cli || r.value>0))),
+        "Check region and index level. WEI is US only.");
+      requireRow(cli ? label(r.period) && day(r.period+"-01") && r.period<r.release.slice(0,7) :
+        day(r.period) && r.period<=r.release && new Date(r.period).getUTCDay()===6,
+        "Use a completed month or a Saturday week ending before release.");
+      stamp=cli?Number(r.period.slice(0,4))*12+Number(r.period.slice(-2)):Date.parse(r.period)/604800000;
+      keys=[r.region,r.period];
+      cells=[...keys,num(r.value)];
+    } else if (area) {
+      const format=source==="ZBP"?/^\d{5}$/:/^(\d{2}|\d{5})$/;
+      requireRow(label(r.area) && format.test(r.area) && label(r.naics) && /^(all|\d{2,6}|31-33|44-45|48-49)$/.test(r.naics)
+        && Number.isInteger(r.year) && r.year>=1960 && r.year<year &&
+        [r.establishments,r.employment,r.payroll].every(count),"Check area, industry, year, counts or suppressed nulls.");
+      keys=[r.area,r.year,r.naics];
+      cells=[...keys,num(r.establishments),num(r.employment),num(r.payroll),
+        r.establishments && r.employment!==null ? (r.employment/r.establishments).toFixed(2) : "—"];
+    } else {
+      requireRow([r.institution,r.cip,r.degree,r.cohort].every(label) &&
+        /^\d{4}-\d{4}$/.test(r.cohort) && r.cohort.slice(0,4)<=r.cohort.slice(-4) &&
+        [1,5,10].includes(r.horizon) && Number(r.cohort.slice(-4))+r.horizon<=year &&
+        count(r.median) && count(r.employed),"Check institution, CIP, degree, cohort, horizon and published amounts.");
+      keys=[r.institution,r.cohort,r.cip,r.degree,r.horizon];
+      cells=[...keys,num(r.median),num(r.employed)];
+    }
+    const key=JSON.stringify(keys);
+    if (!series.has(key)) series.set(key,[]);
+    series.get(key).push({r,cells,stamp});
+  }
+  const out=[];
+  for (const bucket of series.values()) {
+    bucket.sort((a,b)=>b.r.vintage.localeCompare(a.r.vintage));
+    requireRow(!bucket.some((v,i)=>i && v.r.vintage===bucket[i-1].r.vintage),"Duplicate observation vintage.");
+    out.push({...bucket[0],earlier:bucket[1]?.r});
+  }
+  if (cli || weekly) {
+    const byTime=new Map(out.map(v=>[JSON.stringify([v.r.region,v.stamp]),v.r]));
+    for (const {r,cells,stamp,earlier} of out) {
+      const prev=byTime.get(JSON.stringify([r.region,stamp-1]));
+      const diff=ref=>ref?.value==null || r.value===null?"—":num(r.value-ref.value);
+      cells.push(prev?num(prev.value):"Gap",diff(prev),earlier?.vintage || "—",diff(earlier));
+    }
+  }
+  out.sort((a,b)=>b.r.vintage.localeCompare(a.r.vintage) || a.cells[0].localeCompare(b.cells[0]));
+  return {note:source+" · "+note,headers:[...headers,"Release","Vintage","Source"],
+    rows:out.map(({r,cells})=>[...cells,r.release,r.vintage,r.citation])};
+}
+
+function initMacroEvidence() {
+  const host=$("country-cycle");
+  if (!host) return;
+  const root=tn("section",undefined,"health-section"), panel=tn("details"), controls=tn("div",undefined,"scan-grid");
+  root.id="macro-evidence";
+  root.style.gridColumn="1 / -1";
+  root.style.minWidth="0";
+  root.append(panel);
+  host.after(root);
+  function field(name,type) {
+    const label=tn("label",name), input=tn("input");
+    input.type=type; input.setAttribute("aria-label",name);
+    label.append(input); controls.append(label);
+    return input;
+  }
+  const file=field("Published extract JSON","file"), cutoff=field("Vintage through","date"), query=field("Filter rows","search");
+  cutoff.value=cutoff.max=report.as_of;
+  file.accept=".json";
+  const status=tn("p","","val-note"), table=tn("div");
+  status.setAttribute("role","status");
+  let packet, result, offset=0, version=0;
+  function draw() {
+    table.replaceChildren(); status.textContent="";
+    if (!result) return;
+    const term=query.value.trim().toLowerCase();
+    const rows=result.rows.filter(row=>row.some(v=>String(v).toLowerCase().includes(term)));
+    status.textContent=result.note+" · "+rows.length+" / "+result.rows.length+" observations through "+cutoff.value;
+    if (!rows.length) return;
+    table.append(terminalTable(result.headers,rows.slice(offset,offset+20)));
+    if (offset) table.append(tb("Previous observations",()=>{offset-=20;draw();}));
+    if (offset+20<rows.length) table.append(tb("More observations",()=>{offset+=20;draw();}));
+  }
+  function rebuild() {
+    offset=0; result=null; draw();
+    if (!packet) return;
+    try {
+      if (!cutoff.value || !cutoff.validity.valid) throw Error("Check vintage through date.");
+      result=macroEvidence(packet,cutoff.value);
+      draw();
+    } catch(e) {status.textContent=e.message;}
+  }
+  function reset() {version++; packet=null; query.value=""; rebuild();}
+  file.onchange=async()=>{
+    reset();
+    const token=version, item=file.files[0];
+    if (!item) return;
+    try {
+      if (item.size>5000000) throw Error("Use a file up to 5 MB.");
+      const text=await item.text();
+      if (token!==version) return;
+      packet=JSON.parse(text);
+      if (!packet) throw Error("Missing extract.");
+      rebuild();
+    } catch(e) { if (token===version) status.textContent=e instanceof SyntaxError?"Invalid extract JSON.":e.message; }
+  };
+  cutoff.oninput=rebuild;
+  query.oninput=()=>{offset=0;draw();};
+  const help=tn("details");
+  help.append(tn("summary","Extract fields"),
+    tn("p","Supply source and rows. Every row requires release, vintage (first known date for this version) and citation. Use ISO dates and null for withheld figures. Translate Census suppression flags into a withheld array of measure names on each row. Use [] only when clear. Local files only.","val-note"),
+    tn("p","OECD CLI or Dallas Fed WEI · include adjustment, then region (USA for WEI), period (YYYY-MM or Saturday date) and value. CBP or ZBP · include naicsEdition, geographyVintage and coverage, then area, year, naics, establishments, employment and payroll (thousands). PSEO · include dollarYear and coverage, then institution, cohort (YYYY-YYYY), cip, degree, horizon (1, 5 or 10), median and employed.","val-note"));
+  panel.append(tn("summary","Leading indicators · Regional business patterns · Graduate outcomes"),
+    controls,tb("Clear extract",()=>{file.value="";reset();}),status,table,help);
 }
