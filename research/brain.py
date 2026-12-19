@@ -8,6 +8,11 @@ import json
 import re
 from pathlib import Path
 from zipfile import ZipFile
+from research.brain_ingestion import (
+    BoundedPassages, MAX_ARCHIVE_COMPRESSED, MAX_DOCUMENTS, MAX_PASSAGES, SAFE_ID,
+    check_archive, checked_index, object_rows, read_file, read_member, safe_name,
+    stats_object, unique_json,
+)
 
 POLICY_FILES = {
     "01_SYSTEM_INSTRUCTIONS.md",
@@ -21,17 +26,20 @@ PAGE = re.compile(r"^## Page (\d+)\s*$", re.MULTILINE)
 
 
 def build_index(archive_path: Path) -> dict:
-    documents = []
+    documents = BoundedPassages()
     sources = []
     original_pdfs = []
+    if not archive_path.is_file() or archive_path.stat().st_size > MAX_ARCHIVE_COMPRESSED:
+        raise ValueError("Archive compressed byte budget exceeded")
     with ZipFile(archive_path) as archive:
-        archive_names = set(archive.namelist())
+        entries = check_archive(archive)
+        archive_names = set(entries)
         manifest = {}
         if "BRAIN_MANIFEST.json" in archive_names:
-            raw_manifest = archive.read("BRAIN_MANIFEST.json")
-            if len(raw_manifest) > 100_000:
-                raise ValueError("Oversized Brain manifest")
-            manifest = json.loads(raw_manifest)
+            manifest = unique_json(read_member(archive, entries["BRAIN_MANIFEST.json"], 100_000))
+            if not isinstance(manifest, dict) or not isinstance(manifest.get("corpus_manifest", {}), dict):
+                raise ValueError("Invalid Brain manifest")
+            stats_object(manifest.get("corpus_manifest", {}).get("stats", {}))
         for name in sorted(set(archive.namelist())):
             if not name.startswith("knowledge/original/") or not name.lower().endswith(".pdf"):
                 continue
@@ -39,20 +47,30 @@ def build_index(archive_path: Path) -> dict:
             if info.file_size > 100_000_000:
                 raise ValueError(f"Oversized original PDF: {name}")
             digest = hashlib.sha256()
-            with archive.open(name) as source_file:
+            actual = 0
+            with archive.open(info) as source_file:
                 while chunk := source_file.read(1024 * 1024):
+                    actual += len(chunk)
+                    if actual > info.file_size:
+                        raise ValueError("Original member size mismatch")
                     digest.update(chunk)
+            if actual != info.file_size:
+                raise ValueError("Original member size mismatch")
             original_pdfs.append({"path": name, "sha256": digest.hexdigest(), "bytes": info.file_size})
         names = [name for name in archive_names if name in POLICY_FILES or
                  (name.startswith("knowledge/extracted_pdfs/") and name.endswith(".md")) or
                  (name.startswith("knowledge/original/Notes/PDFs/") and name.endswith(".md"))]
         if not names:
             raise ValueError("Archive has no recognized research sources")
+        if len(names) > MAX_DOCUMENTS:
+            raise ValueError("Index document budget exceeded")
         for name in sorted(set(names)):
             info = archive.getinfo(name)
             if info.file_size > 5_000_000:
                 raise ValueError(f"Oversized source: {name}")
-            source = archive.read(name).decode("utf-8")
+            source = read_member(archive, info, 5_000_000).decode("utf-8")
+            if not source.strip() or "\x00" in source:
+                raise ValueError("Empty or invalid research source")
             version_id = hashlib.sha256(source.encode("utf-8")).hexdigest()
             title = source.splitlines()[0].lstrip("# ").strip()
             document_id = hashlib.sha256(name.encode()).hexdigest()[:16]
@@ -63,6 +81,7 @@ def build_index(archive_path: Path) -> dict:
                 match = re.search(r"^Source: `([^`]+)`", source, re.MULTILINE)
                 if match:
                     source_path = "knowledge/" + match.group(1)
+                    safe_name(source_path)
             sources.append({"document_id": document_id, "title": title,
                             "source_path": source_path, "extracted_path": name,
                             "version_sha256": version_id,
@@ -73,6 +92,9 @@ def build_index(archive_path: Path) -> dict:
                 (int(sections[index]), sections[index + 1])
                 for index in range(1, len(sections), 2)
             ]
+            page_ids = [page for page, _ in pages if page is not None]
+            if any(page < 1 for page in page_ids) or len(set(page_ids)) != len(page_ids):
+                raise ValueError("Invalid or duplicate page marker")
             for page, content in pages:
                 paragraphs = [part.strip() for part in re.split(r"\n\s*\n", content) if part.strip()]
                 for number, paragraph in enumerate(paragraphs):
@@ -106,11 +128,12 @@ def build_index(archive_path: Path) -> dict:
                 "original_markdown": observed_markdown,
                 "expected_source_chunks": expected.get("chunks"),
                 "indexed_passages": len(documents),
-                "manifest_version": manifest.get("version") if isinstance(manifest, dict) else None}
-    return {"format": "yelsky-brain-pilot-v1", "documents": sources,
+                "manifest_version": manifest.get("version") if isinstance(manifest, dict) else None,
+                "verification": "inventory-counts-and-computed-hashes-only; not independent source verification"}
+    return checked_index({"format": "yelsky-brain-pilot-v1", "documents": sources,
             "original_pdfs": original_pdfs,
             "coverage": coverage,
-            "passages": documents}
+            "passages": documents})
 
 
 def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: Path,
@@ -119,10 +142,20 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
                        data_root: Path | None = None,
                        supplemental_texts: list[Path] | None = None) -> dict:
     """Validate the user's full text export without copying its contents into site assets."""
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    expected = manifest["stats"]
-    records = [json.loads(line) for line in documents_path.read_text(encoding="utf-8").splitlines() if line]
-    if len(records) > 1000 or len({item.get("id") for item in records}) != len(records):
+    manifest = unique_json(read_file(manifest_path, 100_000))
+    if not isinstance(manifest, dict):
+        raise ValueError("Invalid export manifest")
+    expected = stats_object(manifest.get("stats"), ("pdfs", "md", "chunks", "pdf_pages"))
+    records = object_rows(documents_path, limit=5_000_000, max_rows=MAX_DOCUMENTS)
+    for item in records:
+        if not isinstance(item.get("id"), str) or not SAFE_ID.fullmatch(item["id"]):
+            raise ValueError("Invalid document ID")
+        safe_name(item.get("source_path"))
+        if not isinstance(item.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", item["sha256"]):
+            raise ValueError("Invalid document version hash")
+        if item.get("file_type") == ".pdf" and (type(item.get("pages")) is not int or item["pages"] < 1):
+            raise ValueError("Invalid PDF page count")
+    if len({item.get("id") for item in records}) != len(records):
         raise ValueError("Invalid or duplicate document IDs")
     by_id = {item["id"]: item for item in records}
     pdfs = [item for item in records if item.get("file_type") == ".pdf"]
@@ -130,11 +163,17 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
     if len(pdfs) != expected["pdfs"] or len(markdown) != expected["md"]:
         raise ValueError("Document inventory does not match the manifest")
     extracts = {}
+    extract_bytes = 0
+    original_bytes = 0
     for item in pdfs:
         paths = list(extracts_root.rglob(item["id"] + ".md"))
         if len(paths) != 1 or paths[0].stat().st_size > 5_000_000:
             raise ValueError("Missing, duplicate, or oversized PDF text extract: " + item["id"])
-        extracts[item["id"]] = paths[0].read_text(encoding="utf-8")
+        raw = read_file(paths[0], 5_000_000)
+        extract_bytes += len(raw)
+        if extract_bytes > 100_000_000:
+            raise ValueError("Extracted text aggregate budget exceeded")
+        extracts[item["id"]] = raw.decode("utf-8")
     original_pdfs = []
     if pdf_root:
         for item in pdfs:
@@ -142,17 +181,18 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
             if len(candidates) != 1:
                 raise ValueError("Missing or duplicate original PDF: " + item["source_path"])
             candidate = candidates[0]
-            digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+            raw = read_file(candidate, 100_000_000)
+            original_bytes += len(raw)
+            if original_bytes > 1_000_000_000:
+                raise ValueError("Original aggregate budget exceeded")
+            digest = hashlib.sha256(raw).hexdigest()
             if digest != item.get("sha256"):
                 raise ValueError("Original PDF hash mismatch: " + item["source_path"])
             original_pdfs.append({"path": item["source_path"], "sha256": digest,
                                   "bytes": candidate.stat().st_size})
-    passages = []
+    passages = BoundedPassages()
     seen = set()
-    for line in chunks_path.read_text(encoding="utf-8").splitlines():
-        if not line:
-            continue
-        chunk = json.loads(line)
+    for chunk in object_rows(chunks_path, limit=40_000_000, max_rows=MAX_PASSAGES):
         document = by_id.get(chunk.get("document_id"))
         if not document or chunk.get("source_path") != document.get("source_path"):
             raise ValueError("Chunk source does not match document inventory")
@@ -162,7 +202,7 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
             raise ValueError("Invalid or duplicate research chunk")
         seen.add(identifier)
         page = chunk.get("page")
-        if document.get("file_type") == ".pdf" and (not isinstance(page, int) or page < 1 or page > document.get("pages", 0)):
+        if document.get("file_type") == ".pdf" and (type(page) is not int or page < 1 or page > document.get("pages", 0)):
             raise ValueError("PDF chunk has an invalid page")
         publication = re.search(r"To cite this article[^\n]*\((\d{4})\)", extracts.get(document["id"], "")[:1500])
         passages.append({"document_id": document["id"], "chunk_id": identifier,
@@ -189,17 +229,26 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
                 "file_type": item.get("file_type"), "pages": item.get("pages")}
                for item in records]
     supplemental = []
+    if len(records) + len(supplemental_pdfs or []) + len(supplemental_texts or []) > MAX_DOCUMENTS:
+        raise ValueError("Index document budget exceeded")
+    if len(supplemental_pdfs or []) > 50 or len(supplemental_texts or []) > 100:
+        raise ValueError("Supplemental input count exceeded")
     if supplemental_pdfs:
         from pypdf import PdfReader
         for path in supplemental_pdfs:
             if not path.is_file() or path.stat().st_size > 25_000_000:
                 raise ValueError("Missing or oversized supplemental PDF: " + str(path))
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            raw = read_file(path, 25_000_000)
+            original_bytes += len(raw)
+            if original_bytes > 1_000_000_000:
+                raise ValueError("Original aggregate budget exceeded")
+            digest = hashlib.sha256(raw).hexdigest()
             source_path = "user_uploads/" + path.name
             if any(item["source_path"] == source_path for item in sources):
                 raise ValueError("Duplicate supplemental PDF: " + source_path)
-            reader = PdfReader(str(path))
-            if len(reader.pages) > 300:
+            import io
+            reader = PdfReader(io.BytesIO(raw), strict=True)
+            if reader.is_encrypted or len(reader.pages) > 300:
                 raise ValueError("Supplemental PDF exceeds 300 pages: " + str(path))
             document_id = "supp-" + digest[:16]
             sources.append({"document_id": document_id, "title": path.stem,
@@ -228,7 +277,11 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
             if len(candidates) != 1 or candidates[0].stat().st_size > 10_000_000:
                 raise ValueError("Missing, duplicate, or oversized data file: " + item["source_path"])
             path = candidates[0]
-            if hashlib.sha256(path.read_bytes()).hexdigest() != item.get("sha256"):
+            raw = read_file(path, 10_000_000)
+            original_bytes += len(raw)
+            if original_bytes > 1_000_000_000:
+                raise ValueError("Original aggregate budget exceeded")
+            if hashlib.sha256(raw).hexdigest() != item.get("sha256"):
                 raise ValueError("Data file hash mismatch: " + item["source_path"])
 
             def add_rows(sheet_name, sheet_number, rows):
@@ -267,11 +320,14 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
                 flush()
 
             if item["file_type"] == ".csv":
-                with path.open(encoding="utf-8-sig", newline="") as source:
-                    add_rows("CSV", 0, csv.reader(source))
+                import io
+                add_rows("CSV", 0, csv.reader(io.StringIO(raw.decode("utf-8-sig")), strict=True))
             elif item["file_type"] == ".xlsx":
                 from openpyxl import load_workbook
-                workbook = load_workbook(path, read_only=True, data_only=True, keep_links=False)
+                import io
+                with ZipFile(io.BytesIO(raw)) as archive:
+                    check_archive(archive, max_entries=1000, max_expanded=75_000_000, max_file=50_000_000)
+                workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=True, keep_links=False)
                 try:
                     for number, sheet in enumerate(workbook.worksheets):
                         add_rows(sheet.title, number, sheet.iter_rows(values_only=True))
@@ -279,7 +335,7 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
                     workbook.close()
             else:
                 import xlrd
-                workbook = xlrd.open_workbook(path, on_demand=True)
+                workbook = xlrd.open_workbook(file_contents=raw, on_demand=True)
                 try:
                     for number, sheet in enumerate(workbook.sheets()):
                         add_rows(sheet.name, number,
@@ -298,7 +354,7 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
         source_path = "user_uploads/" + path.name
         if any(item["source_path"] == source_path for item in sources):
             raise ValueError("Duplicate supplemental text: " + source_path)
-        raw = path.read_bytes()
+        raw = read_file(path, 1_000_000)
         content = raw.decode("utf-8-sig")
         digest = hashlib.sha256(raw).hexdigest()
         document_id = "supp-" + digest[:16]
@@ -317,9 +373,9 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
         supplemental_text_count += 1
     coverage["supplemental_text_files"] = supplemental_text_count
     coverage["indexed_passages"] = len(passages)
-    return {"format": "yelsky-brain-pilot-v1", "documents": sources,
+    return checked_index({"format": "yelsky-brain-pilot-v1", "documents": sources,
             "original_pdfs": original_pdfs, "supplemental_pdfs": supplemental,
-            "coverage": coverage, "passages": passages}
+            "coverage": coverage, "passages": passages})
 
 
 def main() -> None:

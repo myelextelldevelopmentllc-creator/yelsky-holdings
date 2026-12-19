@@ -31,7 +31,7 @@ function brainLibraryStatus(index, name, suffix) {
   const coverageLabel = coverage.status === "text_complete_originals_missing"
     ? "all indexed text received; original PDFs pending"
     : coverage.status === "source_files_pending" ? "PDFs verified; table files pending"
-    : coverage.status === "complete" ? "manifest PDF hashes verified" : coverage.status || "unverified";
+    : coverage.status === "complete" ? (coverage.verification ? "inventory coverage only; no independent hash verification" : "supplied manifest coverage verified") : coverage.status || "unverified";
   const privateNote = coverage.source === "private-kae"
     ? " · private KAE snapshot · expired sources excluded: " + (coverage.expired_documents || 0)
     : "";
