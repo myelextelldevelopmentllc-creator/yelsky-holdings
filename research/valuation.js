@@ -458,5 +458,141 @@ function bondWorkbench(root) {
     } catch (e) { output.textContent=e.message; }
   }
   calculate();
-  root.append(panel);
+  root.append(panel,debtDirectoryPanel());
+}
+
+function debtDirectory(rows,at,query="") {
+  function check(ok,msg) {if(!ok) throw Error(msg);}
+  const text=v=>typeof v==="string" && !!v.trim() && v.trim()===v && v.length<=200;
+  const day=d=>text(d) && /^\d{4}-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) &&
+    new Date(d).toISOString().startsWith(d);
+  const stamp=d=>text(d) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().replace(".000","")===d;
+  const money=x=>Number.isSafeInteger(x) && x>=0;
+  check(stamp(at) && Array.isArray(rows) && rows.length && rows.length<=3000,"Supply a valid UTC cutoff and 1–3,000 entries.");
+  const groups=new Map(), terms=new Map();
+  for(const r of rows) {
+    check(stamp(r?.known),"Use UTC timestamps with seconds and Z.");
+    if(r.known>at) continue;
+    check([r.id,r.instrument,r.version,r.issuer,r.source].every(text) && ["Bond","Municipal","Auction"].includes(r.type),
+      "Check instrument, issuer, source, record ID, type and version.");
+    if(!groups.has(r.id)) groups.set(r.id,[]);
+    groups.get(r.id).push(r);
+  }
+  const bonds=[],events=[],auctions=[],history=[];
+  const q=query.trim().toLowerCase();
+  for(const versions of groups.values()) {
+    versions.sort((a,b)=>a.known.localeCompare(b.known));
+    let prior;
+    const seen=new Set();
+    for(const v of versions) {
+      check(!seen.has(v.version) && (prior?v.replaces===prior.version && prior.known<v.known &&
+        prior.instrument===v.instrument && prior.type===v.type && prior.issuer===v.issuer:v.replaces===null),
+        "Check record version order and instrument identity.");
+      prior=v; seen.add(v.version);
+    }
+    const r=prior;
+    if(r.type==="Bond") {
+      check(!terms.has(r.instrument) && text(r.currency) && /^[A-Z]{3}$/.test(r.currency) && text(r.seniority) &&
+        day(r.issue) && day(r.maturity) && r.issue<r.maturity &&
+        (r.couponPct===null || Number.isFinite(r.couponPct) && r.couponPct>=0 && r.couponPct<=100),
+        "Check unique bond terms, coupon %, currency and dates.");
+      terms.set(r.instrument,r.issuer);
+    }
+    if(![r.id,r.instrument,r.issuer,r.type,r.category,r.seniority,r.currency].some(s=>text(s)&&s.toLowerCase().includes(q))) continue;
+    const common=[r.id,r.instrument,r.issuer];
+    history.push(...versions.map(v=>[v.id,v.version,v.replaces,v.known,v.source]));
+    if(r.type==="Bond") {
+      const d=at.slice(0,10);
+      bonds.push([...common,r.currency,r.seniority,r.issue,r.maturity,r.couponPct,
+        d<r.issue?"Pre-issue":d>=r.maturity?"At or past maturity":"Within term"]);
+    } else if(r.type==="Municipal") {
+      check(day(r.event) && text(r.category) && stamp(r.filed) && r.event<=r.filed.slice(0,10) && r.filed<=r.known,
+        "Check municipal event, disclosure type and filing timestamp.");
+      events.push([...common,r.category,r.event,r.filed,(Date.parse(r.filed.slice(0,10))-Date.parse(r.event))/86400000]);
+    } else {
+      check(stamp(r.announced) && r.announced<=r.known && typeof r.reopening==="boolean" && day(r.settlement),
+        "Check announcement, settlement and reopening flag.");
+      const identity=[...common,r.reopening?"Reopening":"New issue",r.settlement,r.announced];
+      if(r.results===null) {
+        check(["tendered","accepted","allocations","highYieldPct"].every(k=>r[k]==null),"Remove unpublished auction fields.");
+        auctions.push([...identity,"Pending",null,null,null,null,null,null,null]);
+        continue;
+      }
+      check(stamp(r.results) && r.announced<=r.results && r.results<=r.known &&
+        money(r.tendered) && money(r.accepted) && r.accepted>0 && r.tendered>=r.accepted &&
+        (r.highYieldPct===null || Number.isFinite(r.highYieldPct) && Math.abs(r.highYieldPct)<=100),
+        "Verify result time, comparable tendered and accepted dollars and auction high yield.");
+      const alloc=r.allocations;
+      if(alloc!==null) check(Array.isArray(alloc) && alloc.length===3 && alloc.every(money) &&
+        alloc.reduce((x,y)=>x+y,0)===r.accepted,"Competitive allocations must sum to competitive accepted dollars.");
+      auctions.push([...identity,r.results,r.tendered,r.accepted,r.tendered/r.accepted,r.highYieldPct,...(alloc??[null,null,null])]);
+    }
+  }
+  for(const row of [...events,...auctions]) check(!terms.has(row[1]) || terms.get(row[1])===row[2],"Resolve issuer mismatch.");
+  return {bonds,events,auctions,history};
+}
+
+function debtDirectoryPanel() {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="debt-directory";
+  Object.assign(controls.style,{display:"flex",flexWrap:"wrap",alignItems:"center",gap:"6px"});
+  const input=tn("input"),time=tn("input"),query=tn("input"),status=tn("p","","val-note"),out=tn("div");
+  input.type="file";input.accept=".json";query.type="search";
+  time.type="datetime-local";time.step="1";time.value=time.max=report.as_of+"T23:59:59";
+  status.setAttribute("role","status");
+  for(const [name,el] of [["Debt JSON",input],["Known by UTC",time],["Instrument or issuer",query]]) {
+    const label=tn("label",name+" ");el.setAttribute("aria-label",name);label.append(el);controls.append(label);
+  }
+  let token=0, rows;
+  function draw() {
+    status.textContent="";out.replaceChildren();
+    if(!rows) return;
+    try {
+      if(!time.validity.valid) throw Error("Choose a cutoff through "+report.as_of+".");
+      const at=time.value+(time.value.length===16?":00Z":"Z");
+      const {bonds,events,auctions,history}=debtDirectory(rows,at,query.value);
+      status.textContent=(bonds.length+events.length+auctions.length)+" records · "+at+" · local sample";
+      function table(title,headers,data) {
+        if(!data.length) return;
+        const box=tn("div");
+        function page(i) {
+          box.replaceChildren(tn("h4",title+" · "+data.length),terminalTable(headers,
+            data.slice(i,i+12).map(r=>r.map(v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:6}):v))));
+          if(i) box.append(tb("Previous",()=>page(i-12)));
+          if(i+12<data.length) box.append(tb("Next",()=>page(i+12)));
+        }
+        page(0);out.append(box);
+      }
+      const ids=["Record","Instrument","Issuer"];
+      table("Terms",[...ids,"CCY","Seniority","Issue","Maturity","Coupon %","Calendar"],bonds);
+      table("Municipal disclosures",[...ids,"Category","Event","Filed UTC","Calendar days"],events);
+      table("Treasury auctions",[...ids,"Issue","Settle","Announcement UTC","Result UTC"],auctions.map(r=>r.slice(0,7)));
+      table("Competitive bids · USD",["Record","Tendered","Accepted","Cover ×","Auction high yield %","Dealers","Direct","Indirect"],
+        auctions.filter(r=>r[7]!==null).map(r=>[r[0],...r.slice(7)]));
+      table("Sources",["Record","Version","Replaces","Known UTC","Source"],history);
+    } catch(e) {out.replaceChildren();status.textContent=e.message;}
+  }
+  function clear(){token++;input.value=query.value="";rows=null;draw();}
+  input.onchange=async()=>{
+    const file=input.files[0];clear();const id=token;
+    if(!file) return;
+    try {
+      if(file.size>5000000) throw Error();
+      const data=JSON.parse(await file.text());
+      if(id!==token) return;
+      if(!Array.isArray(data)) throw Error();
+      rows=data;draw();
+    } catch {if(id===token) status.textContent="Use a debt array up to 5 MB.";}
+  };
+  query.oninput=time.oninput=draw;
+  controls.append(tb("Clear debt",clear));
+  const help=tn("details");
+  help.append(tn("summary","Debt fields"),
+    tn("p","Array of full versions with id, version, replaces (first null), type, instrument, issuer, source and known UTC. Use YYYY-MM-DD and UTC timestamps ending in seconds and Z.","val-note"),
+    tn("p","Bond · issue, maturity, couponPct, seniority, currency. Municipal · category, event, filed UTC. Auction · announced UTC, reopening flag, settlement, results UTC (null pending), tendered, accepted, highYieldPct and allocations [dealers, direct, indirect] or null.","val-note"));
+  panel.append(tn("summary","Debt search · bonds, municipal disclosures and Treasury auctions"),
+    tn("p","Private sample · Competitive cover uses comparable competitive bids only. High yield is an auction result. Calendar dates do not confirm redemption.","val-note"),
+    controls,help,status,out);
+  return panel;
 }
