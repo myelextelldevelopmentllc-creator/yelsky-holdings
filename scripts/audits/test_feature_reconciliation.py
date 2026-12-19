@@ -34,7 +34,7 @@ class Reconciliation(unittest.TestCase):
                          {"Pending":444, "Partial":78, "Fixture verified":5, "Offline ledger tests pass":1})
         pending = [r for r in self.rows if r["Checkpoint"] == "Pending"]
         self.assertEqual(Counter(r["Implementation"] for r in pending),
-                         {"Implemented":21, "Partial":81, "Offline":24, "Open PR":114, "Missing":204})
+                         {"Implemented":21, "Partial":75, "Offline":24, "Open PR":120, "Missing":204})
         self.assertEqual(Counter(r["Priority"] for r in pending), {"P0":16, "P1":161, "P2":260, "P3":7})
 
     def test_routes_and_evidence(self):
@@ -64,7 +64,7 @@ class Reconciliation(unittest.TestCase):
             Path(t).stem.removeprefix("browser_") in suites for t in r["Tests"].split())]
         self.assertEqual(len(batch), 60)
         self.assertEqual(Counter((r["Gate"], r["Implementation"]) for r in batch), {
-            ("Standard", "Open PR"): 39, ("Standard", "Partial"): 10,
+            ("Standard", "Open PR"): 45, ("Standard", "Partial"): 4,
             ("Service access", "Partial"): 6, ("Provider review", "Partial"): 5})
         self.assertEqual(Counter(r["Gate"] for r in self.rows if r["Implementation"] == "Missing"),
                          {"Provider review": 181, "Security review": 17,
