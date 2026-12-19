@@ -57,7 +57,7 @@ Each link identifies the CI run on the listed commit. The CSV maps individual ID
 
 ### 19 December · Country comparisons and satellite notices
 
-Eight further IDs have desktop evidence since [35681a4](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/tree/5eac6eff0fb6f48d51283c6a6791e8525cd1bbdf). Only YEL-ATLAS-058 moves from Offline to Partial. The remaining 12 offline items belong to Core (3), Exposure (3) and Brain (6). Independent QA, source rights and release decisions remain open.
+Eight further IDs have desktop evidence since [35681a4](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/tree/35681a47fc204633cb5cb7000d04591be82b560e). Only YEL-ATLAS-058 moves from Offline to Partial. The remaining 12 offline items belong to Core (3), Exposure (3) and Brain (6). Independent QA, source rights and release decisions remain open.
 
 | PR | Feature IDs | Focused checks | Scope and limits |
 |---|---|---|---|
