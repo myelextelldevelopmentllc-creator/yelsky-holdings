@@ -6,7 +6,7 @@ on:
         description: Approve replaces your previous device for 30 days
         required: true
         type: choice
-        options: [approve, revoke, deploy]
+        options: [approve, revoke, deploy, register]
       device:
         description: Public approval code displayed on YOUR browser only (for approve)
         type: string
@@ -47,8 +47,13 @@ jobs:
             throw Error("Ticker lookup unverified, HTTP "+res.status);
           console.log("MSFT instrument lookup passed in an isolated handler");
           JS
+      - name: Check UK register queries without changing device approval
+        if: inputs.mode == 'register'
+        env:
+          COMPANIES_HOUSE_API_KEY: ${{ secrets.COMPANIES_HOUSE_API_KEY }}
+        run: node scripts/check_register.mjs
       - uses: cloudflare/wrangler-action@v4
-        if: inputs.mode == 'deploy'
+        if: inputs.mode == 'deploy' || inputs.mode == 'register'
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -60,6 +65,7 @@ jobs:
           DEVICE: ${{ inputs.device }}
           ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          REGISTER: ${{ inputs.mode == 'register' && secrets.COMPANIES_HOUSE_API_KEY || '' }}
           IDENTIFIERS: ${{ inputs.mode == 'deploy' && secrets.OPENFIGI_API_KEY || '' }}
           PROVIDER: ${{ inputs.mode == 'deploy' && secrets.FINNHUB_API_KEY || '' }}
         run: python3 scripts/quote_device.py
