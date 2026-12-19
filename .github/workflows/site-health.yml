@@ -21,6 +21,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Check public homepage and manifest separately
+        run: python3 scripts/web_access.py
       - name: Check published snapshot
         env:
           RESEARCH_SITE_URL: ${{ vars.RESEARCH_SITE_URL || 'https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev' }}
