@@ -324,6 +324,13 @@ function initUkRegister() {
           row("SIC codes",c.sic.join(", ")),row("Last accounts made up to",c.lastAccounts));
         const asOf=UKScreen.registerDate(data.checked);
         const deadlines=UKScreen.deadlines(c,asOf);
+        const end=c.accountsTo||c.lastAccounts;
+        const conflict=(c.accountsTo && c.lastAccounts && c.accountsTo!==c.lastAccounts) ||
+          (end && (end>asOf || (c.accountsFrom && c.accountsFrom>end)));
+        detail.append(tn("h3","Accounts coverage · "+c.id),
+          row("Reported period",conflict?"Conflicting dates · check register":end?(c.accountsFrom||"Start unavailable")+" – "+end:"Unavailable"),
+          row("Accounts type",c.accountsType),
+          tn("p","Companies House profile checked "+asOf+" UK. Period dates describe coverage only. Verify filing dates and statement values in the accounts. No market valuation is supplied.","val-note"));
         detail.append(tn("h3","Filing deadlines · "+asOf+" UK"),
           terminalTable(["Return","Due","Register flag","Date check"],deadlines.map(d=>[d.label,d.due||"Unknown",d.source,d.state])),
           tn("p","Review exceptions, extensions and recent filings at Companies House. Dates alone do not establish noncompliance.","val-note"));
@@ -338,11 +345,7 @@ function initUkRegister() {
         detail.append(tb("Company profile",()=>request("profile",value))," · ",
           connectedLink("All charges ↗",base+"company/"+value+"/charges"),
           tn("p","A registered charge indicates security over assets. It does not give the amount currently owed.","val-note"));
-        for(const c of data.charges) {
-          const title=["Charge",c.number,c.status,c.type].filter(Boolean).join(" · ");
-          detail.append(row(title,["Created "+(c.created||"unknown"),"Delivered "+(c.filed||"unknown"),
-            c.satisfied&&"Satisfied "+c.satisfied].filter(Boolean).join(" · ")));
-        }
+        detail.append(chargeReview(data,base));
       }
     } catch {
       if(!controller.signal.aborted) {clear();message.textContent="Register unavailable. Try the official site.";}
@@ -473,4 +476,60 @@ function mountForecastReview(host) {
     tn("p","Forecast minus actual. Last issue per target and lead month enters accuracy. Revisions compare consecutive issues. Scenarios do not imply probabilities.","val-note"),
     status,table,help);
   host.append(panel);
+}
+
+
+// Review only the returned company-level slice. Filtering does not trigger another request.
+function chargeReview(data,base) {
+  if (!Number.isSafeInteger(data.total) || data.total<0 || !Array.isArray(data.charges) ||
+      data.charges.length>Math.min(20,data.total) || (data.total && !data.charges.length)) throw Error();
+  const area=tn("section"), controls=tn("div",undefined,"monitor-controls"), output=tn("div");
+  area.id="uk-charge-review";
+  const status=tn("p",undefined,"val-note"), scope=tn("select"), kind=tn("select");
+  status.setAttribute("role","status");
+  const list=data.charges;
+  const kinds=[["fixed","Fixed"],["floating","Floating"],["allAssets","Floating covers all"],
+    ["negativePledge","Negative pledge"]];
+  function picker(field,title,choices) {
+    const label=tn("label",title+" ");
+    field.setAttribute("aria-label",title);
+    label.append(field);
+    field.add(new Option("All",""));
+    for (const [key,label] of choices) field.add(new Option(label,key));
+    controls.append(label);
+  }
+  picker(scope,"Charge status",Array.from(new Set(list.map(r=>r.status||"Unknown")),s=>[s,s]));
+  picker(kind,"Reported provision",kinds);
+  const previous=tb("Previous",()=>{page--;draw();}), next=tb("Next",()=>{page++;draw();});
+  const step=5;
+  let page=0;
+  function draw() {
+    const visible=list.filter(r=>(!scope.value || (r.status||"Unknown")===scope.value) &&
+      (!kind.value || r[kind.value]===true));
+    const count=visible.length;
+    previous.disabled=page===0;
+    next.disabled=(page+1)*step>=count;
+    const offset=page*step;
+    status.textContent=(count?"Showing "+(offset+1)+"–"+Math.min(offset+step,count)+" of "+count+" matching":
+      "No matching charges in this response")+" · "+list.length+" returned of "+data.total+" registered"+
+      (list.length<data.total?" · Partial coverage. See the register for remaining entries.":"");
+    output.replaceChildren();
+    if (!count) return;
+    const lines=visible.slice(offset,offset+step).map(r=>{
+      const label=["Charge",r.number,r.status,r.type].filter(Boolean).join(" · ");
+      const fields=kinds.filter(([key])=>r[key]===true).map(([,label])=>label);
+      const review=(r.created && r.filed && r.created>r.filed) ||
+        (r.created && r.satisfied && r.satisfied<r.created) || (r.status==="outstanding" && r.satisfied);
+      return [label,r.created||null,r.filed||null,r.satisfied||null,
+        fields.join(" · ")||"None indicated",review?"Check dates / status":null];
+    });
+    output.append(terminalTable(["Register status","Created","Delivered","Satisfied","Reported provisions","Review"],lines));
+  }
+  scope.onchange=kind.onchange=()=>{page=0;draw();};
+  controls.append(previous,next);
+  area.append(tn("h3","Registered charges · "+data.id),controls,status,output,
+    tn("p","Delivery is the filing submission date. Unreported provisions remain unknown. Check the original instrument for entitled parties and collateral. No balance or priority is inferred.","val-note"),
+    connectedLink("Parties and particulars at Companies House ↗",base+"company/"+data.id+"/charges"));
+  draw();
+  return area;
 }
