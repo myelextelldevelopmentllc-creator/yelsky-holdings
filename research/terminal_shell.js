@@ -2,6 +2,7 @@
 let terminalShell = null;
 
 function initTerminalShell() {
+  if (report.sec_issuers) Object.defineProperty(window,"YelskySEC",{value:publishedSEC(report)});
   const prefix = "yelsky.shell.v1.";
   const toggle = $("shell-switch");
   const mobileNav = $("shell-mobile-nav");
@@ -452,3 +453,47 @@ function initTerminalShell() {
   if (readPreference(prefix + "enabled", report.sec_issuers ? "true" : "false") === "true") enable(true, true);
 }
 
+
+// No reference to a report row crosses this boundary. Do not add market,
+// user, research or provider fields to this public SEC-only contract.
+function publishedSEC(snapshot) {
+  const issuers=new Map(), cutoff=snapshot.as_of;
+  function day(value) {
+    return typeof value==="string" && /^\d{4}-\d\d-\d\d$/.test(value) &&
+      Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
+  }
+  function normalize(value) {
+    if (typeof value!=="string" || !/^\d{1,10}$/.test(value) || !Number(value))
+      throw new TypeError("CIK must be a positive 1–10 digit string.");
+    return value.padStart(10,"0");
+  }
+  if (!snapshot.sec_issuers || !day(cutoff)) throw Error("SEC snapshot required.");
+  for (const row of snapshot.rows) {
+    const cik=normalize(row.cik);
+    if (!issuers.has(cik)) issuers.set(cik,row);
+  }
+  const keys=[...issuers.keys()].sort();
+  const metrics=Object.freeze(["revenue","operating_income","net_income","operating_cash",
+    "capex","assets","liabilities","equity","current_assets","current_liabilities","cash",
+    "interest_expense","gross_profit","cost_of_revenue","retained_earnings"]);
+  return Object.freeze({
+    version:1, source:"SEC EDGAR", cutoffExclusive:cutoff, count:keys.length, metrics,
+    list(offset=0,limit=50) {
+      if (!Number.isSafeInteger(offset) || offset<0 || !Number.isInteger(limit) || limit<1 || limit>100)
+        throw new RangeError("Use a nonnegative integer offset and a limit of 1–100.");
+      return keys.slice(offset,offset+limit);
+    },
+    annual(cik,metric) {
+      cik=normalize(cik);
+      if (!metrics.includes(metric)) throw new RangeError("Unsupported annual metric.");
+      const row=issuers.get(cik), period=row?.period_end;
+      const value=row?.metrics?.[metric], proof=row?.evidence?.[metric];
+      if (!Number.isFinite(value) || !day(period) || !day(proof?.filed) ||
+        period>proof.filed || proof.filed>=cutoff || typeof proof.tag!=="string" || !proof.tag.trim() ||
+        typeof proof.accession!=="string" || !/^\d{10}-\d{2}-\d{6}$/.test(proof.accession)) return null;
+      const accession=proof.accession;
+      return {cik,metric,period,value,unit:"USD",filed:proof.filed,tag:proof.tag,accession,
+        index:"https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm"};
+    }
+  });
+}
