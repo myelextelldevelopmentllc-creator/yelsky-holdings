@@ -890,6 +890,49 @@ function macroEvidence(packet, cutoff) {
     rows:out.map(({r,cells})=>[...cells,r.release,r.vintage,r.citation])};
 }
 
+// Manual review only. Day-level cutoff is inclusive through end of UTC day.
+// First recorded in b345b2b86e7cf6c024061ae82d3d74e4f5bd5fed.
+function sensorNotice(day, through) {
+  const valid=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  if (!valid(day) || !valid(through) || day>through) throw Error("Choose a date through the report date.");
+  const published="2026-11-17", recorded="2026-11-27", planned="2026-12-01";
+  if (day<published || day<recorded) return null;
+  return {
+    published,recorded,planned,
+    source:"https://science.nasa.gov/blogs/science-news/2026/11/17/nasas-terra-mission-to-end/",
+    phase:day<planned?"Upcoming":day===planned?"Scheduled today":"Scheduled date passed"
+  };
+}
+
+function sensorNoticePanel(through) {
+  const panel=tn("details"), label=tn("label","Notice through (UTC) "), date=tn("input");
+  panel.id="sensor-notice";
+  date.type="date";
+  date.value=date.max=through;
+  const status=tn("p","","val-note"), body=tn("div");
+  status.setAttribute("role","status");
+  label.append(date);
+  panel.append(tn("summary","Satellite mission notices · Manual review"),label,status,body);
+  function draw() {
+    body.replaceChildren();
+    let notice;
+    try {notice=sensorNotice(date.value,through);}
+    catch(e) {status.textContent=e.message;return;}
+    if (!notice) {status.textContent="No notices recorded through this date.";return;}
+    status.textContent="Terra · "+notice.phase+" · Observed end unconfirmed";
+    body.append(terminalTable(["Platform","NASA announcement","Recorded (UTC)","FIRMS planned cutoff","Last observation","Archive coverage"],
+        [["Terra",notice.published,notice.recorded,notice.planned,"Unknown","Unverified"]]),
+      connectedLink("NASA · Terra mission announcement",notice.source),
+      tn("p","The scheduled cutoff comes from an owner-supplied FIRMS notice. Verify the date, product version and archive before changing operations.","val-note"),
+      tn("p","Fire product candidates · NOAA-20 and NOAA-21 VIIRS. Availability and calibration unverified. No automatic substitution.","val-note"),
+      connectedLink("Check NASA Earthdata alerts","https://www.earthdata.nasa.gov/data/alerts-outages"));
+  }
+  date.oninput=draw;
+  draw();
+  return panel;
+}
+
 function initMacroEvidence() {
   const host=$("country-cycle");
   if (!host) return;
@@ -897,7 +940,7 @@ function initMacroEvidence() {
   root.id="macro-evidence";
   root.style.gridColumn="1 / -1";
   root.style.minWidth="0";
-  root.append(panel);
+  root.append(panel,sensorNoticePanel(report.as_of));
   host.after(root);
   function field(name,type) {
     const label=tn("label",name), input=tn("input");
