@@ -108,6 +108,7 @@ let refreshGraphitePlots = () => {};
 function initGraphitePlots() {
   mountConstituents();
   mountIntradaySample();
+  mountSourceSpread();
   $("gp").hidden = false;
   const mode = $("gp-mode"), interval = $("gp-interval"), range = $("gp-window");
   const host = $("gp-plot"), output = $("gp-output"), status = $("gp-source");
@@ -745,4 +746,131 @@ function mountIntradaySample() {
     controls,help,status,output);
   $("gp-history").after(panel);
   new MutationObserver(()=>{panel.hidden=$("gp").classList.contains("expanded");}).observe($("gp"),{attributes:true,attributeFilter:["class"]});
+}
+
+// Compare two supplied close series to an explicit list of expected sessions.
+// No venue translation, currency conversion, carry-forward or inferred schedule.
+function sourceSpread(p,cutoff,delay) {
+  const utc=x=>typeof x==="string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(x) &&
+    Number.isFinite(Date.parse(x)) && new Date(x).toISOString().replace(".000Z","Z")===x;
+  const text=x=>typeof x==="string" && x.length>0 && x.length<=100 && x===x.trim() && !/[\x00-\x1f]/.test(x);
+  const requireField=(ok,msg)=>{if (!ok) throw Error(msg);};
+  requireField(utc(cutoff) && Number.isInteger(delay) && delay>=0 && delay<=1440,"Use UTC and a maximum delay from 0 to 1440 minutes.");
+  requireField(Array.isArray(p?.sources) && p.sources.length===2 && p.sources.every(text) &&
+    p.sources[0].toLowerCase()!==p.sources[1].toLowerCase() && p.permitted===true,
+    "Two distinct sources with private comparison permission are required.");
+  const basis=["instrument","venue","currency","adjustment","unit","closeType"];
+  requireField(basis.every(k=>text(p[k])) && /^[A-Z]{3}$/.test(p.currency) &&
+    ["raw","split","total_return"].includes(p.adjustment) &&
+    (p.adjustment==="raw" || text(p.factorSet)), "Check instrument, venue, currency, units, close type and adjustment basis.");
+  if (p.adjustment!=="raw") basis.push("factorSet");
+  requireField(Array.isArray(p.sessions) && p.sessions.length>0 && p.sessions.length<=2500 &&
+    Array.isArray(p.rows) && p.rows.length<=20000,"Use 1–2,500 sessions and at most 20,000 observations.");
+  const schedule=new Map();
+  for (const s of p.sessions) {
+    requireField(text(s?.id) && utc(s.close) && !schedule.has(s.id),"Invalid or duplicate session.");
+    schedule.set(s.id,{...s,feeds:[[],[]]});
+  }
+  for (const r of p.rows) {
+    const s=schedule.get(r?.session), i=p.sources.indexOf(r?.source);
+    requireField(s && i>=0 && utc(r.known) && utc(r.published) && r.known>=r.published &&
+      Number.isSafeInteger(r.version) && r.version>0,"Check session, source, revision and UTC clocks.");
+    if (r.known<=cutoff) s.feeds[i].push(r);
+  }
+  function latest(rows,s) {
+    if (!rows.length) return {state:"Missing"};
+    rows.sort((a,b)=>a.version-b.version);
+    for (const [i,r] of rows.entries()) {
+      requireField(r.version===i+1 && (!i || rows[i-1].known<r.known),"Revision order is incomplete or ambiguous.");
+    }
+    const r=rows.at(-1);
+    const state=name=>({state:name,version:r.version,known:r.known,published:r.published});
+    if (r.withdrawn===true) return state("Withdrawn");
+    const different=basis.filter(k=>p[k]!==r[k]);
+    if (r.close!==s.close) different.push("session close");
+    if (different.length) return state("Mismatch · "+different.join(", "));
+    if (r.published<s.close || !Number.isFinite(r.price) || r.price<=0 || r.price>1e12 ||
+        r.price<1e-10 || r.withdrawn!==false) return state("Invalid close");
+    if (Date.parse(r.known)-Date.parse(s.close)>delay*60000) return state("Late");
+    return {...state("Eligible"),value:r.price};
+  }
+  return [...schedule.values()].filter(s=>s.close<=cutoff).sort((a,b)=>b.close.localeCompare(a.close)).map(s=>{
+    const [a,b]=s.feeds.map(rows=>latest(rows,s));
+    const delta=a.value!=null && b.value!=null ? b.value-a.value : null;
+    return {session:s.id,close:s.close,a,b,delta,bps:delta===null?null:delta/a.value*10000};
+  });
+}
+
+function mountSourceSpread() {
+  const panel=tn("details"), controls=tn("div",undefined,"monitor-controls"), file=tn("input");
+  panel.id="source-spread";
+  panel.style.flexBasis="100%";
+  panel.style.minWidth="0";
+  const cutoff=tn("input"), delay=tn("input"), gaps=tn("input"), status=tn("p"), output=tn("div");
+  status.setAttribute("role","status");
+  file.type="file"; file.accept=".json";
+  cutoff.type="datetime-local"; cutoff.step="1"; cutoff.value=cutoff.max=report.as_of+"T23:59:59";
+  Object.assign(delay,{type:"number",min:"0",max:"1440",value:"60"});
+  gaps.type="checkbox";
+  for (const [label,el] of [["Permitted prices",file],["Known by UTC",cutoff],["Max delay (min)",delay],["Gaps only",gaps]]) {
+    const wrapper=tn("label",label+" ");
+    el.setAttribute("aria-label",label);
+    wrapper.append(el); controls.append(wrapper);
+  }
+  let token=0, packet, offset=0;
+  function draw() {
+    output.replaceChildren();
+    status.textContent="";
+    if (!packet) return;
+    try {
+      if (!cutoff.value || !cutoff.validity.valid || !delay.value) throw Error("Choose a UTC cutoff through the report date and a delay.");
+      const time=cutoff.value+(cutoff.value.length===16?":00Z":"Z");
+      const p=packet, all=sourceSpread(p,time,Number(delay.value));
+      const pairs=all.filter(r=>r.delta!==null);
+      const rows=gaps.checked?all.filter(r=>r.delta===null):all;
+      status.textContent=[p.instrument,p.venue,p.currency+" / "+p.unit,p.closeType,p.adjustment,
+        p.adjustment==="raw"?"":p.factorSet,"A · "+p.sources[0],"B · "+p.sources[1],"Known by "+time,
+        pairs.length+" of "+all.length+" comparable",pairs.filter(x=>x.delta!==0).length+" differing",
+        (all.length-pairs.length)+" gaps"].filter(Boolean).join(" · ");
+      const fmt=n=>n==null?"—":n.toLocaleString("en-US",{maximumSignificantDigits:15});
+      const signed=n=>n>0?"+"+fmt(n):fmt(n);
+      function detail(d) {
+        if (!d.known) return d.state;
+        const item=tn("details");
+        item.append(tn("summary",d.state+" · v"+d.version),tn("div","Published "+d.published),tn("div","Known "+d.known));
+        return item;
+      }
+      if (!rows.length) output.append(tn("p",all.length?"No gaps.":"No completed sessions by this cutoff."));
+      else output.append(terminalTable(["Session","Close UTC","A","A evidence","B","B evidence","B − A","Difference (bp)"],
+        rows.slice(offset,offset+20).map(r=>[r.session,r.close,fmt(r.a.value),detail(r.a),fmt(r.b.value),detail(r.b),
+          signed(r.delta),signed(r.bps)])));
+      if (offset) output.append(tb("Previous sessions",()=>{offset-=20;draw();}));
+      if (offset+20<rows.length) output.append(tb("More sessions",()=>{offset+=20;draw();}));
+    } catch (e) {status.textContent=e.message;}
+  }
+  const update=()=>{offset=0;draw();};
+  function clear(){token++;file.value="";packet=null;update();}
+  file.onchange=async()=>{
+    const f=file.files[0];clear();const id=token;
+    if (!f) return;
+    try {
+      if (f.size>8000000) throw Error();
+      const data=JSON.parse(await f.text());
+      if (token!==id) return;
+      if (!data || typeof data!=="object") throw Error();
+      packet=data;update();
+    } catch {if (id===token) status.textContent="Use a valid JSON file up to 8 MB.";}
+  };
+  cutoff.oninput=delay.oninput=gaps.onchange=update;
+  controls.append(tb("Clear prices",clear));
+  const help=tn("details");
+  help.append(tn("summary","File fields"),
+    tn("p","Supply permitted (true), sources [A, B], instrument, venue, currency, unit, closeType and adjustment (raw, split or total_return). Include factorSet for adjusted series. Sessions in sessions have id and close. Repeat the basis and close per observation in rows."),
+    tn("p","Rows include session, source, price, version starting at 1, withdrawn (boolean), published and known. Use UTC timestamps through seconds ending in Z. Supply all revisions and expected sessions, including missing days."));
+  panel.append(tn("summary","Price sources · differences and gaps"),
+    tn("p","Private file independent of the selected ticker. Difference = (B − A) / A × 10,000 bp. Late means known after the session close plus your tolerance. No carry-forward, source ranking or automated provider requests.","val-note"),
+    controls,help,status,output);
+  $("gp-history").after(panel);
+  new MutationObserver(()=>{panel.hidden=$("gp").classList.contains("expanded");}).observe($("gp"),{attributes:true,attributeFilter:["class"]});
+  window.addEventListener("pagehide",clear);
 }
