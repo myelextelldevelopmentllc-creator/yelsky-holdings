@@ -42,6 +42,13 @@ class Sources(TestCase):
             self.assertEqual(data["unemployment"], [("2025-02",3.8)])
             self.assertNotIn("private",json.dumps(data))
             rows.pop()
+            status, partial = r.run("BLS")
+            self.assertEqual(status,"check")
+            self.assertNotIn("PPI",partial)
+            self.assertEqual(data["CPI"],partial["CPI"])
+            rows[3]["data"][0]["value"]="-"
+            self.assertNotIn("openings", r.run("BLS")[1])
+            body["message"]=["Invalid registration key"]
             self.assertEqual(r.run("BLS"), ("schema",{}))
 
     def test_redirect_does_not_forward_auth(self):

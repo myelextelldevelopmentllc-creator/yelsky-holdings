@@ -20,7 +20,9 @@ def validate(data):
     if not 0 <= age.total_seconds() <= 1200:
         raise ValueError("Stale provider report")
     expected = {metric for name, metrics in PUBLIC.items() if data["sources"][name]=="series" for metric in metrics}
-    if len(expected)<3 or set(data["series"]) != expected:
+    if data["sources"]["BLS"]=="check":
+        expected.update(set(PUBLIC["BLS"]) & data["series"].keys())
+    if not {"CPI","payroll","unemployment"}.issubset(expected) or set(data["series"]) != expected:
         raise ValueError("Insufficient public coverage")
     for status in data["sources"].values():
         if not re.fullmatch(r"[345]\d\d|series|metadata|sample|limited|rights|retiring|mapping|auth|absent|check|network|schema",status):

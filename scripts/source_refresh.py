@@ -92,14 +92,32 @@ def sample(points, pattern=MONTH):
 def public(name, key):
     year = TODAY.year
     if name == "BLS":
-        ids = LABOR
         d = fetch("https://api.bls.gov/publicAPI/v2/timeseries/data/",
-                  body={"seriesid": list(ids), "registrationkey": key,
-                        "startyear": str(year if TODAY.month > 7 else year-1), "endyear": str(year), "catalog": True})
-        if d["status"] != "REQUEST_SUCCEEDED" or d.get("message"):
+                  body={"seriesid":list(LABOR), "registrationkey":key,
+                        "startyear":str(year if TODAY.month > 7 else year-1), "endyear":str(year)})
+        if d["status"] != "REQUEST_SUCCEEDED":
             raise ValueError()
-        return {ids[s["seriesID"]]: sample((r["year"]+"-"+r["period"][1:], r["value"])
-                for r in s["data"] if r["period"] != "M13" and r["value"] not in ("-", "", None)) for s in d["Results"]["series"]}
+        for message in d.get("message") or []:
+            # A warning about a single series need not discard unrelated rows.
+            # Reject registration, quota and general errors without exposing messages.
+            if (not isinstance(message,str) or not any(code in message for code in LABOR)
+                    or re.search(r"key|registration|quota|limit|access",message,re.I)):
+                raise ValueError()
+        values = {}
+        for item in d["Results"]["series"]:
+            key_id = LABOR.get(item.get("seriesID"))
+            if key_id is None or key_id in values:
+                raise ValueError()
+            try:
+                values[key_id] = sample((r["year"]+"-"+r["period"][1:],r["value"])
+                    for r in item["data"] if re.fullmatch(r"M(0[1-9]|1[012])",r["period"])
+                    and r["value"] not in ("-", "", None))
+            except (ValueError,TypeError,LookupError):
+                continue
+        missing = sorted(set(LABOR.values()) - values.keys())
+        if missing:
+            print("Unavailable BLS metrics", *missing, flush=True)
+        return values
     if name == "BEA":
         d = fetch("https://apps.bea.gov/api/data/", {"UserID": key, "method": "GetData",
                   "datasetname": "NIPA", "TableName": "T10101", "Frequency": "Q",
@@ -239,6 +257,8 @@ def run(name):
     try:
         if name in PUBLIC:
             data = public(name, *keys)
+            if name == "BLS" and 0 < len(data) < len(LABOR):
+                return "check", data
             if set(data) != set(PUBLIC[name]):
                 raise ValueError()
             return "series", data
