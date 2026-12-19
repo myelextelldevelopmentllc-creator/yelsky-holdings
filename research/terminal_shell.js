@@ -100,6 +100,40 @@ function initTerminalShell() {
     const row = byKey.get(key) || null;
     if (terminalState.selected !== row) terminalSelect(row);
   }
+  const publications=[
+    ["MACRO","Economy","All indicators"],
+    ["WDI","World Bank · Country profiles and trade"],
+    ["RATES","Treasuries, policy and money","Rates and money","published-rates"],
+    ["LABOR","Employment, wages and JOLTS","Jobs and wages","published-labor"],
+    ["ENERGY","Crude oil, natural gas and power","Energy","published-energy"],
+    ["PRICES","GDP, CPI and producer prices","Output and prices"],
+    ["HOUSING","Population, incomes and housing","People and housing"],
+    ["ENV","Environment and solar activity","Environment"]
+  ];
+  function showPublication(code) {
+    const item=publications.find(([key])=>key===code);
+    if(!item || !report.sec_issuers) return;
+    const world=code==="WDI";
+    const area=$(world?"global-economy":"official-series");
+    const load=$(world?"economy-official":"load-series");
+    if(!area || !load) return;
+    area.tabIndex=-1;
+    area.focus({preventScroll:true});
+    area.scrollIntoView({block:"start"});
+    if(world) {
+      // Explicit WDI navigation must preserve private selections, even mid-import.
+      if(!load.disabled && !$("economy-rights").checked && !$("economy-import").files.length &&
+          !$("economy-indicator").options.length) load.click();
+      return;
+    }
+    const group=area.querySelector('select[aria-label="Indicator group"]');
+    if(!group) return;
+    group.value=item[2];
+    group.dispatchEvent(new Event("change"));
+    const detail=item[3] && $(item[3]);
+    if(detail) detail.open=true;
+    if(!load.disabled && !area.querySelector("[data-series]")) load.click();
+  }
   function visit(target, savedLayout) {
     if (target.key && !byKey.has(target.key)) {
       status("This company is unavailable in the current snapshot.");
@@ -112,7 +146,7 @@ function initTerminalShell() {
     if (report.sec_issuers && target.tab==="charts" && terminalState.selected)
       terminalLoadHistory(terminalState.selected);
     $("main-content").focus({preventScroll: true});
-    if(target.section==="macro" && target.route==="desk") $("official-series")?.scrollIntoView();
+    if(target.route==="desk" && target.publication) showPublication(target.publication);
   }
   function addEntries(host, items, describe, open, remove) {
     host.replaceChildren();
@@ -328,7 +362,7 @@ function initTerminalShell() {
   }
   const help=tn("p","","val-note"), feedback=tn("p","","val-note");
   help.id="shell-command-help";
-  help.textContent="Type ? for codes · CIK 320193 FA · TICKER@EXCHANGE GP · @pins · @recent · @saved";
+  help.textContent="Type ? for codes · ? RATES · ? WDI · CIK 320193 FA · TICKER@EXCHANGE GP · @pins · @recent · @saved";
   feedback.id="shell-command-status";
   feedback.setAttribute("role","status");
   feedback.setAttribute("aria-atomic","true");
@@ -371,8 +405,13 @@ function initTerminalShell() {
         const label=fn.code+(labels[fn.code]?" / "+labels[fn.code]:"")+" · "+fn.label;
         option(label,{route:fn.route,tab:fn.tab});
       }
-      if(report.sec_issuers && "macro economy".includes(term))
-        option("MACRO · Economy",{route:"desk",tab:null,section:"macro"});
+      // Keep unqualified ticker text available for issuer discovery.
+      if(report.sec_issuers) for(const [code,label] of publications) {
+        const word=code.toLowerCase();
+        const match=guide ? (word+" "+label.toLowerCase()).includes(term) :
+          (code==="MACRO" && "macro economy".includes(term)) || term==="macro "+word;
+        if(match) option(code+" · "+label,{route:"desk",tab:null,publication:code});
+      }
       if(term && !guide) {
         const words=term.split(/\s+/);
         const fn=words.length>1 && functions.find(f=>
