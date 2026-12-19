@@ -237,6 +237,14 @@ class Reconciliation(unittest.TestCase):
                 self.assertIn(f"tests/test_{suite}.cjs", r["Tests"].split())
                 self.assertEqual(r["Implementation"], "Open PR" if r["ID"] == "YEL-MACRO-026" else "Partial")
 
+    def test_weighted_average_comparison_preserves_share_index_evidence(self):
+        row, = [r for r in self.rows if "tests/browser_eps_share_bridge.py" in r["Tests"].split()]
+        self.assertEqual(row["ID"], "YEL-TERMINAL-027")
+        self.assertEqual(row["Implementation"], "Partial")
+        self.assertIn("#244", row["OpenPRs"].split())
+        self.assertTrue({"tests/test_terminal_filing_links.cjs", "tests/test_eps_share_bridge.cjs",
+                         "tests/test_sec_market_caps.py"}.issubset(row["Tests"].split()))
+
     def test_wdi_view_evidence(self):
         for fid, pr, check in (("YEL-MACRO-001", "#250", "atlas_sources"),
                                ("YEL-MACRO-002", "#241", "economic_series")):
