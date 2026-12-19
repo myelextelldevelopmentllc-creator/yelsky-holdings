@@ -1877,6 +1877,35 @@ function globalRelease(packet,through,countries) {
     }),[market,location,minutes+" min",start+" to "+end,...stats].join(" · "));
 }
 
+// NOAA / National Weather Service New York, CLINYC. Use the next morning's
+// completed-day reports, never the prior afternoon's partial-day editions.
+// Day, issue time UTC on the next date, average/high/low with 1991–2020 normals.
+function centralParkClimate(metric) {
+  const offset=["Average","High","Low"].indexOf(metric);
+  if(offset<0) throw Error("Choose a station temperature measure.");
+  const rows=[
+    ["11-01","06:21",51,52,59,59,42,46],
+    ["11-02","06:19",55,52,66,59,43,46],
+    ["11-03","06:18",60,52,68,58,52,46],
+    ["12-01","06:32",45,43,49,49,41,38],
+    ["12-04","06:27",54,42,59,48,48,37],
+    ["12-08","06:17",45,41,49,46,40,36],
+    ["12-11","06:22",46,40,50,46,42,35],
+    ["12-12","06:16",44,40,48,45,40,35],
+    ["12-13","06:53",49,40,56,45,41,35]
+  ].map(([day,time,...values])=>{
+    const date="2026-"+day;
+    const published=new Date(Date.parse(date)+86400000).toISOString().slice(0,10);
+    return {date,published,known:published,value:values[2*offset],normal:values[2*offset+1],
+      quality:"Accepted",revision:"Morning bulletin",
+      citation:"CLINYC · CDUS41 KOKX "+published.slice(-2)+time.replace(":","")+" UTC"};
+  });
+  return {mode:"Climate",kind:"Station",source:"NOAA NWS New York",basis:"Selected daily reports",
+    location:"Central Park, NY · NYC",unit:"°F",variable:metric+" temperature",level:"Surface",
+    history:"Station changes not evaluated",reference:"1991–2020",
+    start:rows[0].date,end:rows.at(-1).date,rows};
+}
+
 function initGlobalReleases(countries) {
   const cutoff=$("atlas-through");
   if(!cutoff || !$("atlas-detail")) return;
@@ -1886,7 +1915,15 @@ function initGlobalReleases(countries) {
   file.type="file"; file.accept=".json"; file.setAttribute("aria-label","Regional release JSON");
   query.type="search"; query.setAttribute("aria-label","Find release rows"); query.placeholder="Search loaded rows";
   status.setAttribute("role","status");
-  let packet=null, study=null, token=0, offset=0;
+  const station=tn("div",undefined,"monitor-controls"), metric=tn("select");
+  metric.setAttribute("aria-label","Central Park temperature");
+  for(const key of ["Average","High","Low"]) metric.add(new Option(key+" temperature",key));
+  const source=tn("a","NWS station history ↗");
+  source.href="https://www.weather.gov/okx/centralparkhistorical";
+  source.target="_blank";
+  source.rel="noopener noreferrer";
+  station.append(metric,source);
+  let packet=null, study=null, token=0, offset=0, archived=false;
   function draw() {
     output.replaceChildren();
     if(!study) return;
@@ -1901,14 +1938,26 @@ function initGlobalReleases(countries) {
   }
   function update() {
     study=null;offset=0;status.textContent="";output.replaceChildren();
+    station.hidden=!archived;
     if(!packet) return;
     try {
       if(!cutoff.value || !cutoff.validity.valid || cutoff.value>report.as_of) throw Error("Choose a valid Atlas date through "+report.as_of+".");
       study=globalRelease(packet,cutoff.value,countries);
+      if(archived) study.note=study.rows.length?
+        study.note+" · Gaps are unobserved here. Accepted means transcribed from a completed daily report, without independent quality control.":
+        "No selected NWS reports published by this date.";
       draw();
     } catch(e) { status.textContent=e.message; }
   }
-  function clear(){token++;packet=null;file.value=query.value="";update();}
+  function clear(){token++;packet=null;archived=false;file.value=query.value="";update();}
+  function showStation() {
+    clear();
+    archived=true;
+    local.open=false;
+    packet=centralParkClimate(metric.value);
+    update();
+  }
+  metric.onchange=showStation;
   file.onchange=async()=>{
     const item=file.files[0];clear();const id=token;
     if(!item) return;
@@ -1924,7 +1973,10 @@ function initGlobalReleases(countries) {
   query.oninput=()=>{offset=0;draw();};
   $("atlas-clear").addEventListener("click",clear);
   window.addEventListener("pagehide",clear);
-  bar.append(file,query,tb("Clear release",clear));
+  const local=tn("details");
+  local.append(tn("summary","Use a private regional file"),file,help);
+  station.hidden=true;
+  bar.append(tb("Central Park daily climate",showStation),query,tb("Clear release",clear));
   help.append(tn("summary","File fields and methods"));
   for(const line of [
     "Supply mode, source, basis, unit and rows. Each row needs published, known and citation. Dates YYYY-MM-DD. Use null for unavailable numbers.",
@@ -1942,7 +1994,7 @@ function initGlobalReleases(countries) {
     "Electricity · one market, location, currency/MWh, resolution in minutes, start and exclusive end. Use YYYY-MM-DDTHH:mmZ. Supply at, product (Day ahead, Real time or Intraday), version, price, energy, congestion and loss. SD requires a complete window."
   ]) help.append(tn("p",line,"val-note"));
   panel.append(tn("summary","Regional releases · trade, climate, electricity and transport"),
-    tn("p","Private permitted files only. Atlas Through controls release eligibility. Filtering narrows the table and keeps the full calculation sample.","val-note"),
-    bar,help,status,output);
+    tn("p","Atlas Through controls release eligibility. Filtering narrows the table and keeps the full calculation sample.","val-note"),
+    bar,station,local,status,output);
   $("atlas-detail").before(panel);
 }
