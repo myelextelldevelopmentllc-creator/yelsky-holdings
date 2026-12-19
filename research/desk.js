@@ -797,7 +797,7 @@ function activityRows(rows,cutoff) {
   const number=x=>Number.isFinite(x)?x.toLocaleString("en-US",{maximumFractionDigits:4}):"—";
   if(!day(cutoff) || !Array.isArray(rows) || !rows.length || rows.length>250)
     throw Error("Use a cutoff and 1–250 JSON records.");
-  const result={ats:[],otc:[],short:[],debt:[],block:[],registrations:[],structured:[]}, seen=new Set();
+  const result={ats:[],otc:[],short:[],debt:[],block:[],registrations:[],structured:[],shortSales:[],failures:[],positions:[]}, seen=new Set();
   const published=new Map();
   for(const [i,r] of rows.entries()) {
     const check=ok=>{if (!ok) throw Error("Check dates, units, coverage or duplicates on row "+(i+1)+".");};
@@ -808,7 +808,7 @@ function activityRows(rows,cutoff) {
     check(!seen.has(key));
     seen.add(key);
     const base=[r.id,r.universe,r.end,r.published,r.known,r.source];
-    if (["block","registrations","structured"].includes(r.kind)) {
+    if (["block","registrations","structured","shortSales","failures","positions"].includes(r.kind)) {
       // id is a stable source cell, independent of release or errata labels.
       check(day(r.start) && r.start<=r.end && text(r.definition) && text(r.version) && text(r.citation));
       const cell=JSON.stringify([r.kind,r.source,r.id,r.universe,r.start,r.end]);
@@ -868,7 +868,30 @@ function activityRows(rows,cutoff) {
       const base=[r.id,r.universe,r.end,r.published,r.known,r.source,r.start,r.version,
         r===versions.at(-1)?"Latest":"Earlier",r.citation];
       const optional=v=>v===null || count(v);
-      if(r.kind==="block") {
+      if(r.kind==="shortSales") {
+        if(r.start!==r.end || !text(r.venue) || ![r.shortShares,r.exemptShares,r.totalShares].every(optional) ||
+          (r.totalShares!==null && (r.shortShares>r.totalShares || r.exemptShares>r.totalShares ||
+            r.shortShares+r.exemptShares>r.totalShares)))
+          throw Error("Check separate short and exempt shares against reported venue volume.");
+        const shares=r.shortShares===null || r.exemptShares===null?null:r.shortShares+r.exemptShares;
+        result.shortSales.push([...base,r.venue,number(r.shortShares),number(r.exemptShares),number(r.totalShares),
+          number(r.totalShares && shares!==null?100*shares/r.totalShares:null),r.definition]);
+      } else if(r.kind==="failures") {
+        if(r.start!==r.end || !text(r.security) || !optional(r.balance) ||
+          (r.referenceUSD!==null && (!Number.isFinite(r.referenceUSD) || r.referenceUSD<=0 || r.referenceUSD>1e8)))
+          throw Error("Check settlement balance, security and USD reference price.");
+        result.failures.push([...base,r.security,number(r.balance),number(r.referenceUSD),
+          number(r.balance!==null && r.referenceUSD!==null?r.balance*r.referenceUSD:null),r.definition]);
+      } else if(r.kind==="positions") {
+        if(r.start!==r.end || ![r.contract,r.category].every(text) ||
+          !["Futures only","Futures and options"].includes(r.scope) ||
+          ![r.long,r.short,r.spreading,r.openInterest].every(optional) ||
+          (r.openInterest!==null && Math.max(r.long,r.short)+r.spreading>r.openInterest))
+          throw Error("Check position category, scope and contracts against open interest.");
+        const net=r.long===null || r.short===null?null:r.long-r.short;
+        result.positions.push([...base,r.contract,r.category,r.scope,number(r.long),number(r.short),number(r.spreading),
+          number(net),number(r.openInterest),number(r.openInterest && net!==null?100*net/r.openInterest:null),r.definition]);
+      } else if(r.kind==="block") {
         if(![r.atsTrades,r.otherTrades,r.atsShares,r.otherShares].every(optional))
           throw Error("Supply nonnegative ATS and non-ATS counts or null for suppressed cells.");
         const pct=(a,b)=>a===null || b===null || !count(a+b) || a+b===0?null:100*a/(a+b);
@@ -924,6 +947,13 @@ function initMarketActivity() {
         return cell;
       }
       for(const [kind,title,labels,format] of [
+        ["shortSales","Reported short-sale flow · venue sample, separate from short interest",
+          ["Venue","Short sh","Exempt sh","Total sh","Combined %","Basis"],r=>r.slice(10)],
+        ["failures","Failures to deliver · settlement balance, never summed across dates",
+          ["Security","Balance sh","Ref USD","Reference value USD","Basis"],r=>r.slice(10)],
+        ["positions","CFTC positioning · contracts by report category",
+          ["Contract","Category / scope","Long","Short","Spreading","Net","Open interest","Net % OI","Basis"],
+          r=>[r[10],stack(r[11],r[12]),...r.slice(13)]],
         ["block","Published block comparisons · supplied ATS and non-ATS totals",
           ["Block definition","ATS trades","Non-ATS trades","ATS % trades","ATS shares","Non-ATS shares","ATS % shares"],r=>r.slice(10)],
         ["registrations","Broker-dealer registration categories · counts may overlap",
@@ -968,7 +998,8 @@ function initMarketActivity() {
   help.append(tn("summary","File fields and methodology"));
   for(const line of [
     "Use an array with kind, source, id, universe, end, published and known. Dates use YYYY-MM-DD. Keep revisions separate. Use null for suppressed counts.",
-    "For block, registrations and structured add start, version, definition and citation. Keep a stable id per source cell. Earlier revisions remain visible.",
+    "For block, registrations, structured, shortSales, failures and positions add start, version, definition and citation. Keep a stable id per source cell. Earlier revisions remain visible.",
+    "Set start equal to end for the following snapshots. shortSales · venue, shortShares (excluding exempt), exemptShares and totalShares. failures · security, balance and referenceUSD. positions · contract, category, scope (Futures only or Futures and options), long, short, spreading and openInterest. Supply directional positions net of separate spread counts.",
     "block · atsTrades, otherTrades, atsShares and otherShares. Use other for non-ATS only. Use one threshold and universe per row. No inferred trades.",
     "registrations · registration, firms and coverage. Aggregate counts only. Overlapping registrations are never added.",
     "structured · product, issuerClass, vintage, rating, term, couponPct, price, priceBasis, volume, volumeUnit, volumeStatus (Reported, Capped or Suppressed), frequency (Daily, Weekly or Monthly). Keep missing values null.",
@@ -978,7 +1009,7 @@ function initMarketActivity() {
     "debt · Supply product, category, issues, volume, unit and sentiment. Use provider labels and null for absent measures. Keep 144A separate. No quotes or trade-level access."
   ]) help.append(tn("p",line,"val-note"));
   controls.append(tb("Clear activity",clear));
-  panel.append(tn("summary","Delayed market activity · ATS, blocks, OTC, short interest, debt and registrations"),
+  panel.append(tn("summary","Delayed market activity · off-exchange, short sales, settlement, CFTC, debt and registrations"),
     tn("p","Open authorized aggregate records for private review. Nothing is submitted, saved or matched to live prices.","val-note"),
     controls,help,status,host);
   $("market-board").after(panel);
