@@ -1,5 +1,5 @@
 // Published levels and rates share an observation month, not a release vintage.
-// Never turn a snapshot receipt into an historical revision or backtest input.
+// Never turn a snapshot receipt into a historical revision or backtest input.
 const publicLaborMeasures=[
   ["openings","Job openings","JO"],["hires","Hires","HI"],["separations","Total separations","TS"],
   ["quits","Quits","QU"],["layoffs","Layoffs and discharges","LD"],["otherSeparations","Other separations","OS"]
@@ -64,6 +64,51 @@ function showPublicLabor(panel,series,checked,stamp) {
 }
 
 // Current public releases are separate from historical equity screens.
+// Keep each published observation on its actual date, including unmatched dates.
+const dailyRateKeys=["t3m","t2y","t10y","t30y","fedFunds"];
+const dailyEnergyKeys=["wti","brent","gas"];
+
+function checkedDailySeries(series,checked) {
+  const clean={...series}, through=new Date(checked).toISOString().slice(0,10);
+  for (const key of [...dailyRateKeys,...dailyEnergyKeys]) {
+    const rows=series[key];
+    if (!Array.isArray(rows) || !rows.length || rows.length>6 || !rows.every((r,i)=>{
+      if (!Array.isArray(r) || r.length!==2 || !Number.isFinite(r[1]) || Math.abs(r[1])>1e12) return false;
+      const date=r[0];
+      return typeof date==="string" && /^20\d\d-\d\d-\d\d$/.test(date) && date<=through &&
+        Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date) &&
+        (!i || date>rows[i-1][0]);
+    })) delete clean[key];
+  }
+  return clean;
+}
+
+function showDailySpreads(panel,series,rates,stamp) {
+  const keys=rates?dailyRateKeys:dailyEnergyKeys;
+  const columns=keys.map(key=>new Map(series[key]));
+  const dates=[...new Set(columns.flatMap(column=>[...column.keys()]))].sort().reverse();
+  if (!dates.length) return;
+  const price=n=>n==null?"—":n.toFixed(2);
+  const spread=(a,b)=>{
+    if (a==null || b==null) return "—";
+    // FRED observations here have two decimals. Subtract integer bp or cents.
+    const delta=Math.round(a*100)-Math.round(b*100);
+    return (delta>0?"+":"")+(rates?delta.toString():(delta/100).toFixed(2));
+  };
+  const rows=dates.map(day=>{
+    const values=columns.map(column=>column.get(day));
+    return [day,...values.map(price),...(rates?
+      [spread(values[2],values[1]),spread(values[2],values[0]),spread(values[3],values[2])]:
+      [spread(values[1],values[0])])];
+  });
+  panel.append(tn("summary",rates?"Treasury spreads and effective federal funds":"Crude spreads and Henry Hub gas"),
+    tn("p",(rates?"Federal Reserve via FRED · Annual yields and effective rate in percent. Spreads in basis points.":
+      "EIA via FRED · Crude and spread in USD per barrel. Natural gas in USD per million Btu.")+
+      " Same-date observations only. — means unavailable. Checked "+stamp+".","val-note"),
+    terminalTable(rates?["Observation","3M %","2Y %","10Y %","30Y %","Fed funds %","10Y − 2Y bp","10Y − 3M bp","30Y − 10Y bp"]:
+      ["Observation","WTI","Brent","Henry Hub","Brent − WTI"],rows));
+}
+
 function initSourceDesk() {
   initUkRegister();
   const metrics={
@@ -115,6 +160,10 @@ function initSourceDesk() {
     "Rates and money":["t3m","t2y","t10y","t30y","fedFunds","m2"],
     "Environment":["power","cme"]};
   for(const group of Object.keys(groups)) filter.append(tn("option",group));
+  const rates=tn("details"), energy=tn("details");
+  rates.id="published-rates";
+  energy.id="published-energy";
+  rates.hidden=energy.hidden=true;
   const labor=tn("details");
   labor.id="published-labor";
   labor.hidden=true;
@@ -163,6 +212,8 @@ function initSourceDesk() {
     chart.append(svg);
   }
   filter.onchange=()=>{
+    rates.hidden=!rates.childElementCount||!groups[filter.value].includes("t10y");
+    energy.hidden=!energy.childElementCount||!groups[filter.value].includes("wti");
     labor.hidden=!labor.childElementCount||!groups[filter.value].includes("openings");
     curve.hidden=!curve.childElementCount||!groups[filter.value].includes("t10y");
     for(const card of grid.children) card.hidden=!groups[filter.value].includes(card.dataset.metric);
@@ -183,13 +234,17 @@ function initSourceDesk() {
     curve.hidden=true;
     status.textContent="Checking US economic and environmental releases…";
     grid.replaceChildren();
-    labor.hidden=true;
-    labor.replaceChildren();
+    for (const panel of [labor,rates,energy,curve]) {
+      panel.hidden=true;
+      panel.replaceChildren();
+    }
     try {
       const res=await fetch(priceHost+"/series",{credentials:"omit",redirect:"error",cache:"no-store",
         referrerPolicy:"no-referrer",signal:AbortSignal.timeout(12000)});
       if(!res.ok) throw Error();
-      const {checked,series}=await res.json(), stamp=when(checked);
+      const {checked,series:raw}=await res.json(), stamp=when(checked);
+      if (!raw || Array.isArray(raw) || typeof raw!=="object") throw Error();
+      const series=checkedDailySeries(raw,checked);
       const today=new Date().toISOString().slice(0,10);
       const usePublishedTable=today>=monthlyPower.release&&
         (!Array.isArray(series.power)||!series.power.length||series.power.at(-1)[0]<monthlyPower.points.at(-1)[0]);
@@ -228,6 +283,8 @@ function initSourceDesk() {
         grid.append(card);
       }
       renderCurve(series);
+      showDailySpreads(rates,series,true,stamp);
+      showDailySpreads(energy,series,false,stamp);
       showPublicLabor(labor,series,checked,stamp);
       // Associate only the displayed source rows with their latest release.
       grid.setAttribute("aria-label","Latest releases by indicator");
@@ -247,7 +304,7 @@ function initSourceDesk() {
   load.id="load-series";
   wrap.append(tn("div","MACRO / UNITED STATES","eyebrow"),tn("h2","Economic and environmental indicators"),load,filter,status,
     tn("p","This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.","val-note"),
-    labor,curve,grid);
+    labor,rates,energy,curve,grid);
   wrap.addEventListener("published-labor",()=>{
     filter.value="Jobs and wages";
     filter.onchange();
