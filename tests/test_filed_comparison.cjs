@@ -44,3 +44,46 @@ assert.equal(changes.rows[2][6],null);
 assert.equal(changes.rows[2][9],"Tag changed");
 assert.equal(sources.rows.filter(r=>r[2]==="ROE" && r[4]==="equity").length,3);
 assert.ok(sources.rows.every(r=>r[9].startsWith("https://www.sec.gov/Archives/")));
+
+const {statementMix,statementMixExport}=vm.runInNewContext(
+  src.slice(src.indexOf("function annualReceipts("))+";({statementMix,statementMixExport})");
+function fiscal(y) {
+  const record=period(y,y===2026?100:80,y===2026?20:12);
+  for(const [key,tag] of Object.entries({revenue:"Revenues",net_income:"NetIncomeLoss",
+      operating_cash:"NetCashProvidedByUsedInOperatingActivities",assets:"Assets",
+      equity:"StockholdersEquity",capex:"PaymentsToAcquirePropertyPlantAndEquipment"}))
+    record.evidence[key].tag=tag;
+  return record;
+}
+function mix(edit=()=>{},cut="2026-08-02",year=2025) {
+  const row=fiscal(2026), prev=fiscal(year);
+  edit(row,prev);
+  return statementMix(annualReceipts({cik:"789019",history:[row,prev]},cut),0);
+}
+const find=(data,key="net_income")=>data.series.find(r=>r.key===key);
+assert.equal(find(mix()).change,5);
+assert.equal(find(mix(),"equity").cells[0].percent,50);
+assert.equal(find(mix(),"operating_cash").cells[0].percent,30);
+assert.equal(find(mix(r=>r.values.net_income=-10)).cells[0].percent,-10);
+assert.equal(find(mix(r=>r.values.net_income=0)).cells[0].percent,0);
+assert.equal(find(mix(r=>r.values.capex=-4),"capex").cells[0].percent,null);
+assert.equal(find(mix(r=>r.values.revenue=0)).cells[0].percent,null);
+assert.equal(find(mix(r=>r.values.assets=-1),"equity").cells[0].percent,null);
+assert.equal(find(mix((r,prev)=>prev.evidence.revenue.tag="SalesRevenueNet")).reason,"Tag changed");
+assert.equal(find(mix(undefined,undefined,2024)).change,null);
+assert.equal(find(mix(undefined,"2026-08-01")).cells[0].amount.url,undefined);
+for(const patch of [{unit:"EUR"},{end:"2026-05-31"},{cik:"320193"},{start:"2026-04-01"},
+  {accession:"0001193125-26-000099"},{filed:"2026-07-30"},{tag:"Assets"},{form:"10-Q"},{taxonomy:"dei"}]) {
+  const item=find(mix(r=>Object.assign(r.evidence.net_income,patch)));
+  assert.equal(item.change,null);
+  assert.equal(item.cells[0].percent,null);
+  assert.equal(item.cells[1].percent,15);
+}
+const exported=statementMixExport(mix(),"0000789019","2026-08-02");
+assert.equal(exported.length,51);
+const net=exported.find(row=>row[3]==="net_income");
+assert.equal(net[5],20);
+assert.equal(net[7],5);
+assert.equal(net[12],"https://www.sec.gov/Archives/edgar/data/789019/000119312526000001/0001193125-26-000001-index.htm");
+assert.equal(net[16],net[12]);
+console.log("SEC common-size trends, filing pairs, sign checks, strict cutoffs and CSV evidence passed.");
