@@ -244,6 +244,7 @@ function renderTerminalFiling() {
   } else share.append(tn("p", "No SEC-based share estimate was used for this company's published market cap."));
   share.append(tn("p", "Outstanding shares are a point-in-time count. Diluted weighted-average shares are a different measure for EPS and are not a verified current diluted valuation denominator.", "val-note"));
   host.append(share);
+  if (report.sec_issuers && row.history_path) host.append(issuerAccountsPanel(row));
   if (filing.status !== "available") { host.append(tn("p", filing.reason || "No eligible 10-Q facts are available in this snapshot.")); return; }
   host.append(line("Form / accession", filing.form + " · " + filing.accession),
     line("Filed / period ended", filing.filed + " / " + (filing.period_end || "Unavailable")),
@@ -1802,4 +1803,268 @@ function initDisclosurePairs() {
     tn("p","Open permitted local extracts. Review original and English evidence side by side. Document labels come from your file. Records stay in this tab.","val-note"),
     controls,help,status,result);
   $("view-identity").append(panel);
+}
+
+// Inspect the SEC annual extract already selected by metrics.py. Field names
+// describe that extract only. They are not approved cross-taxonomy mappings.
+// Restrict accepted source pairs to research.metrics.TAGS, checked against
+// the publisher in browser_issuer_accounts.py. Never infer a field from its label.
+const issuerAccountTags={
+  "revenue":["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"],
+  "operating_income":["OperatingIncomeLoss"],
+  "net_income":["NetIncomeLoss"],
+  "operating_cash":["NetCashProvidedByUsedInOperatingActivities"],
+  "capex":["PaymentsToAcquirePropertyPlantAndEquipment"],
+  "depreciation_amortization":["DepreciationDepletionAndAmortization", "DepreciationDepletionAndAmortizationPropertyPlantAndEquipment"],
+  "assets":["Assets"],
+  "liabilities":["Liabilities"],
+  "gross_profit":["GrossProfit"],
+  "cost_of_revenue":["CostOfRevenue", "CostOfGoodsAndServicesSold"],
+  "research_development":["ResearchAndDevelopmentExpense"],
+  "selling_general_administrative":["SellingGeneralAndAdministrativeExpense"],
+  "interest_expense":["InterestExpenseNonOperating", "InterestExpense"],
+  "current_assets":["AssetsCurrent"],
+  "current_liabilities":["LiabilitiesCurrent"],
+  "property_plant_equipment":["PropertyPlantAndEquipmentNet"],
+  "retained_earnings":["RetainedEarningsAccumulatedDeficit"],
+  "investing_cash":["NetCashProvidedByUsedInInvestingActivities"],
+  "financing_cash":["NetCashProvidedByUsedInFinancingActivities"],
+  "pretax_income":["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
+  "tax_expense":["IncomeTaxExpenseBenefit"],
+  "equity":["StockholdersEquity"],
+  "cash":["CashAndCashEquivalentsAtCarryingValue"],
+  "debt_current":["LongTermDebtCurrent"],
+  "debt_noncurrent":["LongTermDebtNoncurrent"]
+};
+function issuerAccounts(row, packet, before) {
+  const validDay=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  if (!validDay(before) || !validDay(report.as_of) || before>report.as_of)
+    throw Error("Enter a filing cutoff no later than "+report.as_of+".");
+  if (!report.snapshot_id || packet?.snapshot_id!==report.snapshot_id || packet.as_of!==report.as_of ||
+      !Array.isArray(packet.history) || (packet.cik!=null && packet.cik!==row.cik))
+    throw Error("Issuer history does not match this publication.");
+  // Do not substitute the embedded latest values when no eligible year remains.
+  const history=packet.history.map(h=>{
+    const evidence={};
+    for (const [key,r] of Object.entries(h?.evidence||{})) {
+      if (r && Object.hasOwn(issuerAccountTags,key) && issuerAccountTags[key].includes(r.tag) &&
+          (r.taxonomy===undefined || r.taxonomy==="us-gaap") &&
+          (r.unit===undefined || r.unit==="USD") && (r.currency===undefined || r.currency==="USD"))
+        evidence[key]=r;
+    }
+    return {...h,evidence};
+  });
+  const years=history.length?annualReceipts({cik:row.cik,history},before)
+    .filter(y=>y.lines.some(r=>r.url)):[];
+  // PP&E payments are subtracted as positive outlays. Keep the reported
+  // sign and receipt in Cash, but never turn a negative payment into inflow.
+  for (const year of years) {
+    const payment=year.lines.find(r=>r.key==="capex")?.value;
+    if (!Number.isFinite(payment) || payment<0)
+      year.calculations.find(c=>c.name==="Free cash flow").value=null;
+  }
+  let ttm=null, eps=null;
+  const q=row.quarterly_filing;
+  if (q?.filed<before) eps=quarterlyShareBridge(q);
+  if (years.length && q?.filed<before && row.trailing?.status==="available") {
+    try {
+      const b=periodBridge({...row,history},before);
+      if (b.ttm && b.year===years[0].period) ttm=b;
+    } catch { /* The annual snapshot and interim evidence need not overlap. */ }
+  }
+  return {row,years,ttm,eps};
+}
+
+function issuerTagHistory(years,key) {
+  const facts=years.map(y=>({period:y.period,...y.lines.find(r=>r.key===key)}));
+  const tags=new Set(facts.filter(r=>r.url).map(r=>r.tag));
+  return {facts,state:tags.size>1?"Tag changed":!tags.size?"No receipt":
+    facts.some(r=>!r.url)?"Coverage gap":facts.length===1?"Single receipt":"Same tag"};
+}
+
+function issuerAccountPeer(query,selected) {
+  const text=query.trim().toUpperCase();
+  const cik=/^\d{1,10}$/.test(text)?text.padStart(10,"0"):null;
+  const matches=new Map();
+  for (const row of report.rows) {
+    if (cik?row.cik===cik:row.ticker===text) matches.set(row.cik,row);
+  }
+  if (matches.size!==1) throw Error(matches.size?"Multiple issuers. Enter a CIK.":"No published issuer matched.");
+  const peer=matches.values().next().value;
+  if (peer.cik===selected.cik) throw Error("Select a different issuer CIK.");
+  return peer;
+}
+
+async function issuerAccountHistory(row) {
+  if (!/^\d{10}$/.test(row.cik) || !Number(row.cik) || row.history_path!=="index-financials/"+row.cik+".json")
+    throw Error("No published annual history for this CIK.");
+  const response=await fetch(row.history_path,{mode:"same-origin",redirect:"error",credentials:"omit"});
+  if (!response.ok) throw Error("Annual history unavailable.");
+  return response.json();
+}
+
+function issuerAccountsPanel(row) {
+  const panel=tn("details",undefined,"health-section"), form=tn("form",undefined,"monitor-controls");
+  panel.id="issuer-accounts";
+  const search=tn("input"), before=tn("input"), view=tn("select");
+  search.type="search";
+  search.maxLength=32;
+  search.placeholder="Ticker or CIK";
+  before.type="date";
+  before.value=before.max=report.as_of;
+  function control(text,input) {
+    const label=tn("label",text);
+    label.append(input);
+    form.append(label);
+  }
+  for (const name of ["Income","Balance","Cash","Ratios","TTM and EPS"]) view.append(tn("option",name));
+  control("Statement",view);
+  control("Filings before",before);
+  control("Compare issuer",search);
+  const compare=tn("button","Compare","btn secondary");
+  compare.type="submit";
+  form.append(compare,tb("Clear peer",()=>{search.value="";resetPeer();}));
+  const status=tn("p","","val-note"), output=tn("div");
+  status.setAttribute("role","status");
+  panel.append(tn("summary","Annual accounts · Compare issuers and inspect SEC tags"),form,status,output);
+  let request=0, primary=null, peer=null, loading=false;
+  const number=v=>Number.isFinite(v)?v.toLocaleString("en-US",{maximumFractionDigits:6}):"—";
+  const heading=a=>a.row.ticker+" · "+a.row.cik;
+  const dated=a=>heading(a)+" · "+(a.years[0]?.period||"No eligible year");
+
+  function evidence(account,key) {
+    const {facts,state}=issuerTagHistory(account.years,key);
+    const box=tn("details");
+    box.append(tn("summary",state));
+    for (const r of facts) {
+      const p=tn("p",r.period+" · "+number(r.value)+" · ");
+      p.style.overflowWrap="anywhere";
+      if (r.url) p.append(r.tag+" · ",filedLink(r,r.filed+" · "+r.accession+" ↗"));
+      else p.append("No eligible receipt");
+      box.append(p);
+    }
+    return box;
+  }
+  function annual(accounts) {
+    const year=accounts.find(a=>a.years.length)?.years[0];
+    if (!year) return;
+    const ratios=view.value==="Ratios";
+    const heads=[ratios?"Calculation":"Published field · USD",...accounts.map(dated)];
+    const rows=[];
+    if (ratios) {
+      heads.push("Basis");
+      for (const c of year.calculations) {
+        rows.push([c.name+" ("+c.unit+")",...accounts.map(a=>{
+          const item=a.years[0]?.calculations.find(r=>r.name===c.name);
+          return number(item?.value);
+        }),c.formula]);
+      }
+    } else {
+      heads.push(...accounts.map(a=>a.row.ticker+" · SEC history"));
+      if (accounts.length===2) heads.push("Latest tags");
+      for (const item of year.lines.filter(r=>r.section===view.value)) {
+        const lines=accounts.map(a=>a.years[0]?.lines.find(r=>r.key===item.key));
+        const cells=[item.key.replaceAll("_"," "),...lines.map(r=>number(r?.value)),
+          ...accounts.map(a=>evidence(a,item.key))];
+        if (lines.length===2) cells.push(!lines.every(r=>r?.url)?"Missing":
+          lines[0].tag===lines[1].tag?"Same tag":"Different tags");
+        rows.push(cells);
+      }
+    }
+    const table=terminalTable(heads,rows);
+    for (const tr of table.querySelectorAll("tbody tr")) {
+      accounts.forEach((a,i)=>{tr.cells[i+1].style.textAlign="right";});
+    }
+    output.append(table);
+    if (ratios) for (const a of accounts) {
+      const y=a.years[0];
+      if (!y) continue;
+      const inputs=tn("details");
+      inputs.append(tn("summary",heading(a)+" · Annual inputs and sources"),
+        terminalTable(["Fiscal end","Input","USD","SEC tag","Filed · accession"],
+          a.years.filter(z=>z===y || z.period===y.prior).flatMap(z=>z.lines.filter(r=>r.url).map(r=>
+            [z.period,r.key,number(r.value),r.tag,filedLink(r,r.filed+" · "+r.accession+" ↗")]))));
+      output.append(inputs);
+    }
+    output.append(tn("p",ratios?
+      "Free cash flow requires a nonnegative PP&E payment. Cash preserves the signed amount. Returns use mean positive opening and closing balances. Invested capital uses long-term debt including its current portion, plus equity less cash. Effective tax is tax expense over positive pretax income, limited to 0–100%. See annual inputs for dates.":
+      "Open SEC history for amounts, original tags, filing dates and accessions by fiscal end. Balance entries are period-end values. Income and cash flows are annual. Matching tags alone do not establish comparability.","val-note"));
+  }
+  function interim(accounts) {
+    for (const a of accounts) {
+      const b=a.ttm, q=a.row.quarterly_filing, e=a.eps;
+      output.append(tn("h3",heading(a)));
+      if (b) {
+        const t=b.ttm;
+        output.append(terminalTable(["Free cash flow · USD","Annual "+b.year,"+ YTD "+b.end,
+          "− prior YTD "+t.comparable,"TTM "+b.end],
+          [["Operating cash less PP&E payments",number(t.annual),number(t.current),number(t.prior),number(t.fcf)]]));
+        const sources=tn("details");
+        sources.append(tn("summary","Cash flow inputs · SEC filings"),
+          terminalTable(["Period","Field","Tag","Filed · accession"],
+            [...b.lines.filter(l=>["operating_cash","capex"].includes(l.key)).map(l=>[b.year,l.key,l.annual]),
+              ...t.links.map(l=>[l.role==="current"?b.end:t.comparable,l.key,
+                {...l,tag:a.row.trailing.evidence[l.role][l.key==="capex"?1:0].tag}])]
+              .map(([date,key,r])=>[date,key,r.tag,filedLink(r,r.filed+" · "+r.accession+" ↗")])));
+        output.append(sources);
+      } else output.append(tn("p","No reconciled trailing cash flow at this cutoff."));
+      if (e) {
+        const url="https://www.sec.gov/Archives/edgar/data/"+Number(a.row.cik)+"/"+
+          q.accession.replaceAll("-","")+"/"+q.accession+"-index.htm";
+        output.append(terminalTable(["Quarter · EPS shares","Basic","Diluted","Difference","Filed · accession"],
+          [[e.start+" to "+e.end,number(e.basic),number(e.diluted),number(e.difference),
+            filedLink({url,tag:q.form,accession:q.accession},q.filed+" · "+q.accession+" ↗")]]));
+      } else output.append(tn("p","No matched quarterly EPS denominators at this cutoff."));
+    }
+    output.append(tn("p","Weighted-average shares measure the quarterly EPS denominator. The difference does not establish issuance or split-adjusted dilution.","val-note"));
+  }
+  function render() {
+    output.replaceChildren();
+    if (!primary) return;
+    try {
+      const accounts=[primary,peer].filter(Boolean).map(({issuer,packet})=>issuerAccounts(issuer,packet,before.value));
+      status.textContent=accounts.map(a=>heading(a)+" · "+a.years.length+" eligible fiscal ends").join("   |   ");
+      if (view.value==="TTM and EPS") interim(accounts);
+      else annual(accounts);
+      output.append(tn("p","SEC Companyfacts · US GAAP · 10-K, 10-Q and amendments · Snapshot cutoff "+report.as_of+
+        ". Latest eligible year per issuer. Dates may differ. A dash means unavailable. The cutoff filters retained receipts only. Taxonomy versions, dimensions, acceptance times and prior revisions are unavailable. No IFRS equivalence or reviewed normalization is implied.","val-note"));
+    } catch(e) { status.textContent=e.message; }
+  }
+  function resetPeer() {
+    request++;
+    peer=null;
+    render();
+  }
+  search.oninput=resetPeer;
+  before.oninput=view.onchange=render;
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    resetPeer();
+    const token=request;
+    if (!primary || !search.value.trim()) return;
+    try {
+      const issuer=issuerAccountPeer(search.value,row);
+      status.textContent="Loading "+issuer.ticker+"…";
+      const packet=await issuerAccountHistory(issuer);
+      if (request!==token || !panel.isConnected) return;
+      issuerAccounts(issuer,packet,before.value);
+      peer={issuer,packet};
+      render();
+    } catch(e) { if (request===token) status.textContent=e.message; }
+  };
+  panel.ontoggle=async()=>{
+    if (!panel.open || loading || primary) return;
+    loading=true;
+    compare.disabled=true;
+    status.textContent="Loading published SEC accounts…";
+    try {
+      const packet=await issuerAccountHistory(row);
+      if (!panel.isConnected) return;
+      primary={issuer:row,packet};
+      render();
+    } catch { status.textContent="Matching SEC history unavailable. Reopen to retry."; }
+    finally { loading=false; compare.disabled=false; }
+  };
+  return panel;
 }
