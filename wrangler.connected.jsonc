@@ -7,5 +7,5 @@
   "observability":{"enabled":false},
   "durable_objects":{"bindings":[{"name":"STORE","class_name":"GraphiteStore"}]},
   "migrations":[{"tag":"v1","new_sqlite_classes":["GraphiteStore"]}],
-  "ratelimits":[{"name":"LIMIT","namespace_id":"7031","simple":{"limit":30,"period":60}}]
+  "ratelimits":[{"name":"LIMIT","namespace_id":"7031","simple":{"limit":60,"period":60}}]
 }

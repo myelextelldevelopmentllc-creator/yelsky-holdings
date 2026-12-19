@@ -28,19 +28,46 @@ export function market(url) {
   }});
 }
 
+function maritimeMap() {
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Global AIS · MyShipTracking</title>
+<style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style>
+<body><script id="myshiptrackingscript" src="https://www.myshiptracking.com/js/widgetApi.js" async defer></script></body></html>`,{headers:{
+    "Content-Type":"text/html; charset=UTF-8","Referrer-Policy":"origin",
+    "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; script-src https://www.myshiptracking.com; frame-src https://*.myshiptracking.com https://myshiptracking.com; frame-ancestors "+sites.join(" ")+"; base-uri 'none'; form-action 'none'"
+  }});
+}
+
+export function flightArea(url) {
+  const q=url.searchParams;
+  if (!q.has("lat") && !q.has("lon")) return null;
+  const coord=(name,max)=>{
+    const raw=q.get(name);
+    if (!/^-?\d{1,3}(?:\.\d{1,6})?$/.test(raw)||Math.abs(+raw)>max) throw Error("Invalid coordinate");
+    return Math.round(+raw*10)/10;
+  };
+  const lat=coord("lat",90),lon=coord("lon",180);
+  return {lat,lon,range:150};
+}
 const region = {west:17,east:33,south:57,north:67};
 const sources = {
   vessels:{ttl:60,url:t=>"https://meri.digitraffic.fi/api/ais/v1/locations?from="+(t-300000)},
-  flights:{ttl:200,url:()=>"https://api.adsb.lol/v2/lat/60/lon/25/dist/100"},
+  flights:{ttl:200,url:(_,area)=>area?`https://api.adsb.lol/v2/lat/${area.lat}/lon/${area.lon}/dist/150`:"https://api.adsb.lol/v2/lat/60/lon/25/dist/100"},
   trains:{ttl:60,url:()=>"https://rata.digitraffic.fi/api/v1/train-locations/latest/"}
 };
-export function positions(kind,data,now) {
+export function positions(kind,data,now,area=null) {
   const rows = new Map();
   const add = (id,time,lon,lat) => {
     if (!Number.isFinite(time) || time>now+5000 || now-time>300000 ||
         !Number.isFinite(lon) || !Number.isFinite(lat) ||
-        lon<region.west || lon>region.east || lat<region.south || lat>region.north ||
+        Math.abs(lon)>180 || Math.abs(lat)>90 ||
+        (!area && (lon<region.west || lon>region.east || lat<region.south || lat>region.north)) ||
         rows.get(id)?.time>=time) return;
+    if(area) {
+      const rad=Math.PI/180;
+      const chord=Math.sin((lat-area.lat)*rad/2)**2+Math.cos(lat*rad)*Math.cos(area.lat*rad)*Math.sin((lon-area.lon)*rad/2)**2;
+      if(chord>Math.sin(area.range/3440/2)**2) return;
+    }
     rows.set(id,{id,time,lon,lat});
   };
   if (kind==="flights") {
@@ -65,20 +92,44 @@ export function positions(kind,data,now) {
 
 export class GraphiteStore {
   constructor(ctx) { this.db=ctx.storage; }
-  async traffic(kind) {
-    // One object per feed globally. Persist the retry deadline even across evictions.
-    return this.pending ??= this.refresh(kind).finally(()=>{this.pending=null;});
+  async traffic(kind,area) {
+    this.pending??=new Map();
+    const key=area?"area:"+area.lat+","+area.lon:"cache";
+    if(!this.pending.has(key)) this.pending.set(key,this.refresh(kind,area,key).finally(()=>this.pending.delete(key)));
+    return this.pending.get(key);
   }
-  async refresh(kind) {
+  async refresh(kind,area,key) {
     const now = Date.now(), source=sources[kind];
-    const prior = await this.db.get("cache");
+    const prior = await this.db.get(key);
     if (prior?.until>now && prior.status) return prior;
+    if (kind==="flights") {
+      // One global flight object. All regions share the anonymous daily allowance.
+      const allowed=await this.db.transaction(async txn=>{
+        const budget=await txn.get("flightBudget")||{reset:0,used:0};
+        if (budget.until>now) return false;
+        if (budget.reset<=now) {
+          budget.reset=(Math.floor(now/86400000)+1)*86400000;
+          budget.used=0;
+        }
+        if(budget.used>=480) return false;
+        budget.used++;
+        if(area) {
+          const slot="slot"+budget.used%48;
+          const old=await txn.get(slot);
+          if(old && old!==key) await txn.delete(old);
+          await txn.put(slot,key);
+        }
+        await txn.put("flightBudget",budget);
+        return true;
+      });
+      if(!allowed) return {status:"flight-quota"};
+    }
     const cache = {until:now+source.ttl*1000,payload:null,status:"pending"};
-    await this.db.put("cache",cache);
+    await this.db.put(key,cache);
     try {
       const timer = new AbortController();
       const abort=setTimeout(()=>timer.abort(),15000);
-      const res=await fetch(source.url(now),{redirect:"manual",signal:timer.signal,
+      const res=await fetch(source.url(now,area),{redirect:"manual",signal:timer.signal,
         headers:{"Digitraffic-User":"Yelsky/Graphite 1.0","User-Agent":"YELSKY-Site-Health/1.0",
           "Accept-Encoding":"gzip","Accept":"application/json","Cache-Control":"no-cache"}});
       clearTimeout(abort);
@@ -87,22 +138,29 @@ export class GraphiteStore {
         const retry=Number(res.headers.get("Retry-After"));
         cache.until=now+1000*Math.max(source.ttl,Number.isFinite(retry)&&retry>0 ? retry : 900);
       }
+      if(kind==="flights" && res.status===429) await this.db.transaction(async txn=>{
+        const budget=await txn.get("flightBudget");
+        await txn.put("flightBudget",{...budget,until:cache.until});
+      });
       if (res.ok) {
         const dataset=await res.json();
-        const rows=positions(kind,dataset,Date.now());
+        const rows=positions(kind,dataset,Date.now(),area);
         cache.status=rows.length?"ok":"no-recent-data";
-        if(rows.length) cache.payload={kind,rows,region,retrieved:Date.now(),interval:source.ttl};
+        if(rows.length || (area && Array.isArray(dataset.ac))) cache.payload={kind,rows,region:area||region,retrieved:Date.now(),interval:source.ttl};
       }
     } catch(error) {
       cache.status=error.name==="SyntaxError"?"invalid-json":error.name==="AbortError"?"timeout":"feed-error";
     }
-    await this.db.put("cache",cache);
+    await this.db.put(key,cache);
     return cache;
   }
   async fetch(req) {
     const kind = new URL(req.url).pathname.slice(1);
     if (Object.hasOwn(sources,kind)) {
-      const data = await this.traffic(kind);
+      let area;
+      try {area=kind==="flights"?flightArea(new URL(req.url)):null;}
+      catch {return response(400);}
+      const data = await this.traffic(kind,area);
       return data.payload ? Response.json(data.payload) :
         new Response(null,{status:503,headers:{"X-Feed-Status":data.status}});
     }
@@ -137,12 +195,13 @@ export class GraphiteStore {
 export default {
   async fetch(req,env) {
     const url=new URL(req.url), kind=url.pathname.slice(1);
+    if(kind==="maritime" && req.method==="GET") return maritimeMap();
     if (kind==="market" && req.method==="GET") return market(url);
     const origin=req.headers.get("Origin");
     const vault=kind==="vault";
     if (!sites.includes(origin) || (!vault && !Object.hasOwn(sources,kind))) return response(403);
     const headers={"Access-Control-Allow-Origin":origin,"Vary":"Origin","Cache-Control":"no-store",
-      "X-Content-Type-Options":"nosniff","Access-Control-Allow-Headers":"Authorization, If-Match, Content-Type",
+      "X-Content-Type-Options":"nosniff","Access-Control-Allow-Headers":"Authorization, If-Match, Content-Type","Access-Control-Expose-Headers":"X-Feed-Status",
       "Access-Control-Allow-Methods":vault?"GET, PUT, DELETE":"GET"};
     if(req.method==="OPTIONS") return new Response(null,{status:204,headers});
     if (!["GET",...(vault?["PUT","DELETE"]:[])].includes(req.method)) return response(405);

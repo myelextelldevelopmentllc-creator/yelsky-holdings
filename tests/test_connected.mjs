@@ -67,3 +67,23 @@ assert.equal(redirected.status,503);
 assert.equal(redirected.headers.get("X-Feed-Status"),"http-302");
 globalThis.fetch=upstream;
 console.log("Geographic train positions, compression, request coalescing, cache and rate limits passed");
+const {flightArea}=await import("../cloudflare/connected.mjs");
+const center=query=>flightArea(new URL("https://example.org/flights?"+query));
+assert.deepEqual(center("lat=-33.91&lon=151.21"),{lat:-33.9,lon:151.2,range:150});
+for(const invalid of ["lat=4","lat=91&lon=42","lat=NaN&lon=100","lat=1&lon=180.1","lat=2&lon=https://bad"])
+  assert.throws(()=>center(invalid));
+const atLine={...flight,lat:-16,lon:-179.9};
+assert.equal(positions("flights",{now,ac:[flight,atLine]},now,center("lat=-16&lon=179.6")).length,1);
+assert.equal(positions("flights",{now,ac:[flight,atLine]},now,center("lat=-30&lon=155")).length,0);
+db.delete("cache");
+globalThis.fetch=async url=>{
+  assert.equal(url,"https://api.adsb.lol/v2/lat/-16/lon/179.6/dist/150");
+  return Response.json({now,ac:[atLine]});
+};
+const req=new Request("https://example.org/flights?lat=-16&lon=179.6");
+assert.equal((await (await store.fetch(req)).json()).rows.length,1);
+db.set("flightBudget",{used:480,reset:now+300000});
+assert.equal((await store.fetch(req)).status,200);
+assert.equal((await store.fetch(new Request("https://example.org/flights?lat=0&lon=0"))).headers.get("X-Feed-Status"),"flight-quota");
+globalThis.fetch=upstream;
+console.log("Worldwide flight bounds, date line, provider host, area isolation and shared quota passed");
