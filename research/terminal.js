@@ -199,12 +199,16 @@ function renderTerminalFiling() {
       line("Split factor to price date", String(cap.split_adjustment ?? "Unavailable") + "×"),
       line("Dated unadjusted close", row.market_price?.close == null ? "Unavailable" : "$" + row.market_price.close),
       line("Estimated market cap", money(row.market_cap_usd)));
-    if (/^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/\d+\/\d{18}\/\d{10}-\d{2}-\d{6}-index\.html?$/.test(cap.filing_url)) {
-      const source = tn("a", "Open share-count filing index on SEC ↗");
-      source.href = cap.filing_url;
-      source.target = "_blank";
-      source.rel = "noopener noreferrer";
-      share.append(source);
+    if (/^\d{1,10}$/.test(row.cik) && Number(row.cik) > 0 && /^\d{10}-\d{2}-\d{6}$/.test(cap.accession || "")) {
+      const directory = cap.accession.replaceAll("-", "");
+      const index = `https://www.sec.gov/Archives/edgar/data/${Number(row.cik)}/${directory}/${cap.accession}-index.htm`;
+      if (cap.filing_url === index || cap.filing_url === index + "l") {
+        const source = tn("a", "Open share-count filing index on SEC ↗");
+        source.href = cap.filing_url;
+        source.target = "_blank";
+        source.rel = "noopener noreferrer";
+        share.append(source);
+      }
     }
     if (/^\d{10}$/.test(row.cik) && /^\d{10}-\d{2}-\d{6}$/.test(cap.accession || "")) {
       const shareStatus = tn("p", "Read the exact source filing below; its share observation may differ from the latest 10-Q.", "val-note");

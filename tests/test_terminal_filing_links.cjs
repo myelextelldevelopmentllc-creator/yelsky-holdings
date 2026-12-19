@@ -88,3 +88,18 @@ test("accept the generated .html index and reject non-SEC links", () => {
     assert.deepEqual(links(host), filing_url === index + "l" ? [filing_url] : []);
   }
 });
+
+test("the SEC issuer, accession directory and index filename must all match", () => {
+  const render = panel();
+  for (const filing_url of [
+    index.replace("/789019/", "/320193/"),
+    index.replace("000119312526436133", "000119312526123456"),
+    index.replace(accession, quarter.accession),
+    index.replace("000119312526436133", "000119312526123456").replace(accession, quarter.accession),
+    index + "?redirect=elsewhere",
+  ]) {
+    assert.deepEqual(links(render({ ...msft, market_cap_provenance: { ...cap, filing_url } })), []);
+  }
+  assert.deepEqual(links(render({ ...msft, cik: "789019" })), [index]);
+  assert.deepEqual(links(render({ ...msft, market_cap_provenance: { ...cap, estimated: false } })), []);
+});
