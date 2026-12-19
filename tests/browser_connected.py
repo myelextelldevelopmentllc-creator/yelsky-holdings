@@ -305,6 +305,13 @@ def tracking(page):
             expect(page.locator("#live-traffic")).to_contain_text(text)
         page.locator("#live-traffic").get_by_text("Locate on world map").click()
         expect(page.locator("#live-traffic iframe")).to_have_attribute("src",HOST+"maritime?mmsi=230123456")
+    if not online:
+        page.route(HOST+"flights?**",lambda r:r.fulfill(status=503,headers={"Access-Control-Allow-Origin":"*",
+            "Access-Control-Expose-Headers":"X-Feed-Status, Retry-After","Retry-After":"300","X-Feed-Status":"http-429"}),times=1)
+        page.locator("#world-flights").press("Enter")
+        expect(page.locator("#flight-map-alternative")).to_have_attribute("href","https://adsb.lol/?lat=40.6&lon=-73.8&zoom=7")
+        expect(page.locator("#live-traffic")).to_contain_text("Try again after")
+        expect(page.locator("#live-traffic svg")).to_have_count(0)
     assert page.locator("#flight-center option").count()>800
     page.locator("#world-flights").focus()
     page.locator("#world-flights").press("Enter")
