@@ -94,6 +94,34 @@ class StageOneIntegrationTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), self.legacy)
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_instrument_registration_limits_knowledge_not_economic_validity(self):
+        # An imported assignment can have an earlier review than its local registry row.
+        self.populate()
+        entities.assign_instrument_identifier(self.db, instrument_id=self.instrument,
+            scheme="ISIN", value="US0000000001", level="instrument", scope="US",
+            valid_from_status="open", valid_until_status="open", source="fixture",
+            note="Reviewed identifier", **self.evidence)
+        reads = (
+            (entities.resolve_instrument_identifier, ("ISIN", "US0000000001")),
+            (entities.resolve_listing_instruments, (self.security,)),
+            (entities.resolve_instrument_issuers, (self.instrument,)),
+            (corporate_actions.observations_for_instrument, (self.instrument,)),
+        )
+        for created, expected in (("2026-01-04T19:00:00.000001-05:00", 0),
+                                  ("invalid", 0), ("2026-01-04T19:00:00-05:00", 1)):
+            self.db.execute("UPDATE instrument_registry SET created_at=? WHERE instrument_id=?",
+                            (created, self.instrument))
+            for read, args in reads:
+                with self.subTest(created=created, query=read.__name__):
+                    rows = read(self.db, *args, **(self.temporal | dict(
+                        as_of_public=self.public, as_of_valid="2026-01-03T00:00:00Z")))
+                    self.assertEqual(len(rows), expected)
+                    if rows:
+                        self.assertEqual(rows[0]["instrument_id"], self.instrument)
+            # Independently reviewed listing evidence remains available.
+            self.assertEqual(len(listing_lifecycle.events_as_of(self.db, **self.temporal)), 1)
+            self.assertEqual(len(corporate_actions.observations_as_of(self.db, **self.cutoffs)), 1)
+
     def test_no_lookahead_unknown_mapping_or_missing_fx(self):
         self.populate()
         early = self.cutoffs | dict(as_of_known="2026-01-02T23:59:59Z")
