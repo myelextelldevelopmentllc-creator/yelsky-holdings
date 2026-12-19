@@ -147,3 +147,9 @@ const [basic]=(await (await store.fetch(ocean)).json()).rows;
 assert.ok(!basic.ship&&basic.id==="MMSI 230123456");
 globalThis.fetch=upstream;
 console.log("World AIS port and identity validation, vessel join, recency, ETA, draught, zero speed and independent fallback passed");
+const {fleetAddress}=await import("../cloudflare/connected.mjs");
+assert.match(await maritime("").text(),/mst_lat=20,mst_lng=10,mst_zoom=2/);
+assert.equal(fleetAddress("9332999,230123456 9332999"),"https://getshyppy.com/widget/fleet?imo=9332999&mmsi=230123456");
+for(const value of ["","999","999999999","230123456&title=x","9332999<script>",Array.from({length:51},(_,i)=>1000000+i).join(",")])
+  assert.equal(fleetAddress(value),"");
+console.log("Explicit world overview, mixed fleet, duplicate removal, malformed identifiers and 50-vessel limit passed");

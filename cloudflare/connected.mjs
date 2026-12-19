@@ -62,9 +62,21 @@ export function board(url) {
 }
 
 
+// Shyppy publishes a free fleet embed for up to 50 public identifiers.
+// This function also runs in the isolated map document.
+export function fleetAddress(raw) {
+  const ids=[...new Set(raw.trim().split(/[,\s]+/))];
+  if(!ids.length||ids.length>50||ids.some(id=>!/^([1-9]\d{6}|[2-7]\d{8})$/.test(id))) return "";
+  const parts=[];
+  for(const [key,len] of [["imo",7],["mmsi",9]]) {
+    const group=ids.filter(id=>id.length===len);
+    if(group.length) parts.push(key+"="+group.join(","));
+  }
+  return "https://getshyppy.com/widget/fleet?"+parts.join("&");
+}
 export function maritimeMap(url) {
   const q=url.searchParams;
-  let init="";
+  let init="var mst_lat=20,mst_lng=10,mst_zoom=2;";
   if(q.has("mmsi")) {
     if(q.size!==1||!/^[2-7]\d{8}$/.test(q.get("mmsi"))) return response(400);
     init="var mst_mmsi="+Number(q.get("mmsi"))+";";
@@ -80,10 +92,53 @@ export function maritimeMap(url) {
 
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Global AIS · MyShipTracking</title>
-<style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style>
-<body><script nonce="${nonce}">${init}</script><script id="myshiptrackingscript" src="https://www.myshiptracking.com/js/widgetApi.js" async defer></script></body></html>`,{headers:{
+<style>
+body{margin:0;background:#151a20;color:#e8ecf2;font:14px/1.4 system-ui}
+nav{display:flex;align-items:center;gap:8px;padding:6px;height:34px}
+button,input{font:inherit;color:inherit;background:#232c37;border:1px solid #65778c;border-radius:5px;padding:5px 9px}
+button{cursor:pointer}button[aria-pressed=true]{background:#cde1fa;color:#121e2b}
+input{min-width:0;flex:1}section{padding:8px}form{display:flex;gap:6px}
+iframe{display:block;width:100%!important;height:calc(100vh - 46px)!important;border:0}
+#result iframe{height:max(380px,calc(100vh - 195px))!important}
+p{margin:4px 0 8px}a{color:#a9cdfb}
+</style>
+<body><nav><button id="world" aria-pressed="true">World AIS</button><button id="fleet" aria-pressed="false">Fleet map · Shyppy</button></nav>
+<section hidden id="ships"><p>Enter up to 50 public IMO or MMSI numbers separated by commas. Show fleet sends those IDs to <a href="https://getshyppy.com/vessel-widget" target="_blank" rel="noopener noreferrer">Shyppy</a>. AIS updates every five minutes. Grey positions are over six hours old.</p>
+<form id="lookup"><input id="ids" value="${q.get("mmsi")||""}" placeholder="IMO or MMSI" aria-label="Fleet identifiers" maxlength="640" autocomplete="off"><button>Show fleet</button></form>
+<p role="status" id="notice"></p><div id="result"></div></section>
+<script nonce="${nonce}">
+${init}
+const makeAddress=(${fleetAddress.toString()});
+(()=>{
+  const byId=id=>document.getElementById(id);
+  const input=byId("ids"),result=byId("result"),notice=byId("notice");
+  function reset(){result.replaceChildren();notice.textContent="";}
+  input.oninput=reset;
+  function toggle(show){
+    reset();
+    byId("ships").hidden=!show;
+    byId("primary").hidden=show;
+    byId("world").setAttribute("aria-pressed",String(!show));
+    byId("fleet").setAttribute("aria-pressed",String(show));
+    if(show) input.focus();
+  }
+  byId("world").onclick=()=>toggle(false);
+  byId("fleet").onclick=()=>toggle(true);
+  byId("lookup").onsubmit=event=>{
+    event.preventDefault();reset();
+    const url=makeAddress(input.value);
+    if(!url){notice.textContent="Check the list. Use up to 50 seven-digit IMO or nine-digit vessel MMSI numbers.";return;}
+    const map=document.createElement("iframe");
+    map.title="Shyppy live fleet positions";
+    map.referrerPolicy="no-referrer";
+    map.src=url;
+    result.append(map);
+  };
+})();
+</script>
+<div id="primary"><script id="myshiptrackingscript" src="https://www.myshiptracking.com/js/widgetApi.js" async defer></script></div></body></html>`,{headers:{
     "Content-Type":"text/html; charset=UTF-8","Referrer-Policy":"origin",
-    "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+nonce+"' https://www.myshiptracking.com; frame-src https://*.myshiptracking.com https://myshiptracking.com; frame-ancestors "+sites.join(" ")+"; base-uri 'none'; form-action 'none'"
+    "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+nonce+"' https://www.myshiptracking.com; frame-src https://*.myshiptracking.com https://myshiptracking.com https://getshyppy.com; frame-ancestors "+sites.join(" ")+"; base-uri 'none'; form-action 'none'"
   }});
 }
 

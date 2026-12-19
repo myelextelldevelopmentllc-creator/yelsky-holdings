@@ -4,7 +4,7 @@ on:
     inputs:
       site:
         type: choice
-        options: [providers, yelsky-graphite, yelsky-holdings-research]
+        options: [providers, fleet, yelsky-graphite, yelsky-holdings-research]
         default: providers
 permissions:
   contents: read
@@ -38,6 +38,8 @@ jobs:
           python3 -m playwright install chromium
           if [[ "$SITE" == providers ]]; then
             python3 -u scripts/marine_render.py
+          elif [[ "$SITE" == fleet ]]; then
+            FLEET_LIVE=1 python3 -u scripts/fleet_ui.py
           else
             python3 -u scripts/marine_ui.py
           fi
