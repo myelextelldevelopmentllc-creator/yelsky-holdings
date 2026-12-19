@@ -14,6 +14,7 @@ function connectedLink(text, href) {
 }
 function marketPanel(host, symbol, newsOnly=false, open=false) {
   host.querySelector("#personal-stream")?.disconnect();
+  host.querySelector("#owner-price")?.disconnect();
   host.replaceChildren();
   if (!symbol && !newsOnly) {
     if (terminalState.selected) host.append(tn("p","No verified exchange symbol for this listing.","val-note"));
@@ -22,7 +23,9 @@ function marketPanel(host, symbol, newsOnly=false, open=false) {
   const body=tn("div",undefined,"feed-grid");
   const title=newsOnly ? "Stock market news" : symbol+" · Price, market cap & news";
   const button=tb(title,()=>show(!body.childElementCount));
+  const prices=symbol?pricePanel(symbol):null;
   function show(active) {
+    prices?.publicPrice(active);
     body.replaceChildren();
     button.textContent=(active?"Close ":"Open ")+title;
     button.setAttribute("aria-expanded",String(active));
@@ -40,7 +43,7 @@ function marketPanel(host, symbol, newsOnly=false, open=false) {
     body.append(connectedLink("Open directly on TradingView ↗","https://www.tradingview.com/"+source));
   }
   host.append(button,tn("small"," TradingView · delayed US prices · current provider news. Separate from dated scans and exports.","val-note"),body);
-  if (symbol) host.append(personalStream(symbol));
+  if (symbol) {body.before(prices);host.append(personalStream(symbol));}
   show(open);
 }
 function initConnected() {
@@ -55,9 +58,10 @@ function initConnected() {
   heading.after(room);
   if (report.news_status!=="available") $("news-query").closest("section").hidden=true;
   marketPanel(room,"",true);
-  $("price-connection").textContent="Market · delayed US quotes or personal stream";
+  $("price-connection").textContent="Market · owner live quotes and public displays";
   function disconnect() {
     $("personal-stream")?.disconnect();
+    $("owner-price")?.disconnect();
   }
   new MutationObserver(()=>{
     if ($("view-terminal").hidden) disconnect();
@@ -290,4 +294,104 @@ function personalStream(symbol) {
   panel.ontoggle=()=>{if (!panel.open) stop();};
   panel.disconnect=()=>stop();
   return panel;
+}
+
+// The public widget and the private price service have distinct data paths.
+// The one-time approval code cannot be used as a bearer credential.
+const priceHost="https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev";
+function pricePanel(symbol) {
+  const ticker=symbol.split(":")[1], card=tn("section",undefined,"price-card");
+  card.id="owner-price";
+  const status=tn("output"),details=tn("div"),embed=tn("div");
+  const deviceKey="yelsky.quote.device";
+  let timer,controller,running=false;
+  const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
+  function stop() {
+    clearTimeout(timer);
+    controller?.abort();
+    running=false;
+    toggle.textContent="Live price";
+    details.replaceChildren();
+    status.textContent="";
+  }
+  async function approval(device) {
+    const input=new TextEncoder().encode("yelsky-market-v1/"+device);
+    const fingerprint=hex(new Uint8Array(await crypto.subtle.digest("SHA-256",input)));
+    if(!running||!card.isConnected) return;
+    status.textContent="Owner approval required for this browser.";
+    const code=tn("input");
+    code.value=fingerprint;code.readOnly=true;
+    code.setAttribute("aria-label","Public device approval code");
+    const copy=tb("Copy approval code",async()=>{
+      try {await navigator.clipboard.writeText(fingerprint);copy.textContent="Copied";}
+      catch {code.select();}
+    });
+    details.replaceChildren(tn("p","Copy this browser’s public code. Open GitHub, select Run workflow, keep approve selected and paste the code into device. Run it, then check access here. Approval lasts 30 days and replaces your previous device."),
+      code,copy,connectedLink("Approve on GitHub ↗","https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/workflows/quote-device.yml"),
+      tb("Check access",()=>poll(device)));
+  }
+  async function poll(device) {
+    clearTimeout(timer);
+    controller?.abort();
+    if(!running||!card.isConnected||$("view-terminal").hidden) return stop();
+    if(document.hidden) {
+      status.textContent="Paused while the tab is hidden.";
+      timer=setTimeout(()=>poll(device),5000);return;
+    }
+    const current=controller=new AbortController();
+    try {
+      const result=await fetch(priceHost+"/quote/"+encodeURIComponent(ticker),{
+        credentials:"omit",redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",
+        headers:{Authorization:"Bearer "+device},signal:AbortSignal.any([current.signal,AbortSignal.timeout(12000)])});
+      if(current.signal.aborted) return;
+      if(result.status===403) return await approval(device);
+      if(!result.ok) throw Error();
+      const {price,observed,checked,symbol:returned}=await result.json();
+      if(current.signal.aborted) return;
+      if(ticker!==returned||!Number.isFinite(price)||price<=0||!Number.isFinite(observed)||
+         !Number.isFinite(checked)||observed>checked+5000||observed<=0) throw Error();
+      details.replaceChildren();
+      const recent=checked-observed<60000;
+      status.textContent=ticker+" · $"+price.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:6})+
+        (recent?" · recent quote":" · last reported price")+" · "+new Date(observed).toISOString().slice(0,19).replace("T"," ")+
+        " UTC · Finnhub · checked every 5s";
+      timer=setTimeout(()=>poll(device),5000);
+    } catch {
+      if(current.signal.aborted) return;
+      status.textContent="Price unavailable. Retrying in 30 seconds.";
+      timer=setTimeout(()=>poll(device),30000);
+    }
+  }
+  const toggle=tb("Live price",()=>{
+    if(running) return stop();
+    running=true;
+    toggle.textContent="Stop live price";
+    try {
+      let device=localStorage.getItem(deviceKey);
+      if(!/^[a-f0-9]{64}$/.test(device)) {
+        device=hex(crypto.getRandomValues(new Uint8Array(32)));
+        localStorage.setItem(deviceKey,device);
+      }
+      status.textContent="Checking owner access…";
+      poll(device);
+    } catch {stop();status.textContent="This browser must allow local storage.";}
+  });
+  const forget=tb("Forget price access",()=>{
+    stop();
+    localStorage.removeItem(deviceKey);
+    status.textContent="Browser access cleared. Revoke the previous device in GitHub if needed.";
+  });
+  card.append(embed,toggle,status,details,forget);
+  card.disconnect=stop;
+  card.publicPrice=enabled=>{
+    stop();embed.replaceChildren();
+    if(!enabled) return;
+    const frame=tn("iframe");
+    frame.title=ticker+" · StockScan";
+    frame.referrerPolicy="no-referrer";
+    frame.setAttribute("sandbox","allow-same-origin allow-scripts allow-popups allow-popups-to-escape-sandbox");
+    frame.src=priceHost+"/public/"+encodeURIComponent(ticker);
+    embed.append(frame,tn("span","StockScan · refreshes every minute · delays possible. Live price requires owner approval.","val-note"));
+  };
+  return card;
 }

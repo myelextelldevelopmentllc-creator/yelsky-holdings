@@ -161,8 +161,9 @@ def market(page):
     page.locator("#monitor-search").fill("AAPL")
     assert not page.locator("#issuer-market iframe").count()
     page.locator("#monitor-body tr").first.get_by_text("Market",exact=True).click()
-    expect(page.locator("#issuer-market iframe")).to_have_count(2)
-    assert all("NASDAQ%3AAAPL" in f.get_attribute("src") for f in page.locator("#issuer-market iframe").all())
+    expect(page.locator("#issuer-market .feed-grid iframe")).to_have_count(2)
+    expect(page.locator("#owner-price iframe")).to_have_count(1)
+    assert all("NASDAQ%3AAAPL" in f.get_attribute("src") for f in page.locator("#issuer-market .feed-grid iframe").all())
     if online:
         for name in ("quote","news"):
             frame=page.frame_locator(".feed-"+name).frame_locator("iframe").first
@@ -172,6 +173,12 @@ def market(page):
             else:
                 expect(frame.locator("a[href]").first).to_be_attached(timeout=20000)
     if not online:
+        owner=page.locator("#owner-price")
+        owner.get_by_text("Live price",exact=True).click()
+        expect(owner.locator("output")).to_contain_text("last reported price")
+        expect(owner.locator("output")).to_contain_text("$212.45")
+        owner.get_by_text("Stop live price").click()
+        expect(owner.locator("output")).to_be_empty()
         def personal(route):
             assert "syntheticstreamtoken" not in route.request.url
             assert route.request.headers["x-finnhub-token"] == "syntheticstreamtoken"
@@ -238,6 +245,11 @@ with sync_playwright() as playwright:
         pages.append(page)
         if not online:
             page.route(HOST+"**",fixture)
+            page.route("https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev/public/**",
+                       lambda r:r.fulfill(body="Quote",content_type="text/html"))
+            page.route("https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev/quote/**",
+                       lambda r:r.fulfill(json={"symbol":"AAPL","price":212.45,"observed":int(time.time()*1000)-120000,
+                                               "checked":int(time.time()*1000)},headers={"Access-Control-Allow-Origin":"*"}))
         page.on("dialog",lambda dialog:dialog.accept())
         page.on("pageerror",lambda error:errors.append(error.name))
         page.goto(URL,timeout=90000)
