@@ -98,6 +98,7 @@ function renderEarningsCalendar() {
   );
 }
 function renderExtendedResearch(host, row, onSections) {
+  renderSecComparison(host, row, report.as_of);
   host.append(
     valElement("h3", "FMP fundamentals, estimates & transcripts"),
     valElement(
@@ -301,4 +302,194 @@ function renderExtendedResearch(host, row, onSections) {
     ],
   });
   onSections(sections);
+}
+
+// SEC complete submissions are untrusted local text. Never mount their HTML.
+function secSubmissionReview(source, issuer, cutoff) {
+  if (typeof source !== "string" || source.length > 25000000)
+    throw Error("Use a complete EDGAR submission up to 25 MB.");
+  const header = source.match(/<SEC-HEADER>([\s\S]*?)<\/SEC-HEADER>/i)?.[1];
+  if (!header) throw Error("Missing SEC header. Use the complete submission text file.");
+  function field(label) {
+    const lines = header.split(/\r?\n/).map(s => s.trim()).filter(s => s.startsWith(label + ":"));
+    if (lines.length !== 1) throw Error("Missing or ambiguous " + label + ".");
+    return lines[0].slice(label.length + 1).trim();
+  }
+  function date(s) {
+    const iso = s.replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || !Number.isFinite(Date.parse(iso)) ||
+        new Date(iso).toISOString().slice(0,10) !== iso) throw Error("Invalid filing date.");
+    return iso;
+  }
+  const cik = field("CENTRAL INDEX KEY"), accession = field("ACCESSION NUMBER");
+  if (!/^\d{10}$/.test(cik) || cik !== String(issuer).padStart(10,"0") || !Number(cik))
+    throw Error("This submission does not identify the selected issuer.");
+  if (!/^\d{10}-\d{2}-\d{6}$/.test(accession)) throw Error("Invalid accession.");
+  const form = field("CONFORMED SUBMISSION TYPE");
+  if (!/^(10-K|10-Q|8-K)(\/A)?$/.test(form)) throw Error("Use a 10-K, 10-Q, 8-K or amendment.");
+  const filed = date(field("FILED AS OF DATE")), period = date(field("CONFORMED PERIOD OF REPORT"));
+  if (filed > date(cutoff) || period > filed) throw Error("Outside the filing cutoff or inconsistent period.");
+  const url = "https://www.sec.gov/Archives/edgar/data/" + Number(cik) + "/" +
+    accession.replaceAll("-", "") + "/" + accession + "-index.htm";
+  const documents = source.split(/<DOCUMENT>/i).slice(1);
+  const primary = documents.filter(doc => doc.match(/^\s*<TYPE>([^\r\n]+)/im)?.[1].trim() === form &&
+    /^\s*<SEQUENCE>1\s*$/im.test(doc));
+  if (primary.length !== 1) throw Error("Expected one matching primary filing document.");
+  const raw = primary[0].match(/<TEXT>([\s\S]*?)<\/TEXT>/i)?.[1];
+  if (!raw) throw Error("Primary document has no text.");
+  const clean = raw.replace(/<(script|style|ix:header|ix:hidden)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<\/?(?:p|div|li|br|h[1-6]|tr|table)\b[^>]*>/gi, "\n")
+    .replace(/<[^<>]+>/g, " ").replace(/&(?:nbsp|#160|#xa0);/gi, " ")
+    .replace(/&(?:#8217|rsquo);/gi, "'").replace(/&amp;/gi, "&");
+  const lines = clean.split(/\r?\n/).map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+  if (lines.length > 150000) throw Error("Too many document lines for this view.");
+  const kinds = form.startsWith("8-K") ? {
+    "1.03": ["Bankruptcy or receivership", /bankruptcy|receivership/i],
+    "4.01": ["Auditor changes", /accountant|auditor/i],
+    "5.02": ["Directors and officers", /director|officer|compensatory/i],
+  } : {
+    "1A": ["Risk factors", /risk factors/i],
+    [form.startsWith("10-K") ? "3" : "1"]: ["Legal proceedings", /legal proceedings/i],
+    ...(form.startsWith("10-K") ? {"9": ["Auditor changes", /accountant/i]} : {}),
+  };
+  const sections = [];
+  let current;
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i].match(/^item\s+(\d{1,2}(?:\.\d{2}|[a-z])?)(?=[\s.\-:–—]|$)/i);
+    if (match || /^(?:part [ivx]+\b|signatures?$|exhibit index$)/i.test(lines[i])) {
+      current = null;
+      if (!match) continue;
+      const item = match[1].toUpperCase(), spec = kinds[item];
+      if (!spec || !spec[1].test((lines[i] + " " + (lines[i+1] || "")).slice(0,250))) continue;
+      current = { item, topic:spec[0], line:i+1, paragraphs:[] };
+      sections.push(current);
+    }
+    if (current) current.paragraphs.push(lines[i]);
+  }
+  // Index entries often duplicate headings. Keep the longest matching body and
+  // show the candidate count so an analyst can check the filing for omissions.
+  const items = [];
+  for (const item of Object.keys(kinds)) {
+    const matches = sections.filter(s => s.item === item)
+      .map(s => ({...s, length:s.paragraphs.join(" ").length})).sort((a,b) => b.length-a.length);
+    if (matches[0]?.length >= 60 && matches[0].paragraphs.length >= 2)
+      items.push({...matches[0], candidates:matches.length});
+  }
+  if (!items.length) throw Error("No supported section with a readable body. Check the original filing.");
+  items.sort((a, b) => a.line - b.line);
+  return { cik, accession, form, period, filed, url, items };
+}
+
+function secSectionChanges(earlier, later) {
+  const count = rows => {
+    const map = new Map();
+    for (const row of rows) map.set(row, (map.get(row) || 0) + 1);
+    return map;
+  };
+  function unmatched(rows, other) {
+    const left = count(other);
+    return rows.filter(row => {
+      if (!left.get(row)) return true;
+      left.set(row, left.get(row) - 1);
+      return false;
+    });
+  }
+  return { removed:unmatched(earlier, later), added:unmatched(later, earlier) };
+}
+
+function renderSecComparison(host, row, cutoff) {
+  const box = valElement("details"), grid = valElement("div", undefined, "scan-grid");
+  box.id = "sec-compare";
+  host.append(box);
+  const files = valElement("input"), through = valElement("input"), output = valElement("div");
+  files.type = "file"; files.multiple = true; files.accept = ".txt";
+  through.type = "date"; through.max = through.value = cutoff;
+  output.setAttribute("aria-live","polite");
+  for (const [name,input] of [["EDGAR submissions",files],["Filed through",through]]) {
+    const label = valElement("label", name);
+    input.setAttribute("aria-label",name);
+    label.append(input); grid.append(label);
+  }
+  let generation = 0;
+  function clear() { generation++; output.replaceChildren(); }
+  files.onchange = through.oninput = clear;
+  const run = action("Read filing sections", async () => {
+    clear();
+    const ticket = generation;
+    try {
+      const selected = [...files.files];
+      if (!selected.length || selected.length > 8 || selected.some(f => f.size > 25000000) ||
+          selected.reduce((n,f) => n+f.size,0) > 50000000)
+        throw Error("Choose 1–8 submissions up to 25 MB each and 50 MB total.");
+      if (!through.value || through.value > cutoff) throw Error("Use a date within the report cutoff.");
+      const reports = [];
+      for (const file of selected) {
+        const text = await file.text();
+        if (ticket !== generation) return;
+        const r = secSubmissionReview(text, row.cik, through.value);
+        if (reports.some(s => s.accession === r.accession)) throw Error("Duplicate accession.");
+        reports.push(r);
+      }
+      reports.sort((a,b) => a.filed.localeCompare(b.filed) || a.accession.localeCompare(b.accession));
+      const topics = new Set(reports.flatMap(r => r.items.map(s => s.topic)));
+      const select = valElement("select"), result = valElement("div");
+      select.setAttribute("aria-label", "Disclosure topic");
+      for (const topic of topics) select.append(valElement("option",topic));
+      output.append(select,result);
+      function show() {
+        result.replaceChildren();
+        let prev = null;
+        for (const r of reports) {
+          const item = r.items.find(s => s.topic === select.value);
+          const link = valElement("a",r.accession);
+          link.href = r.url; link.target = "_blank"; link.rel = "noopener noreferrer";
+          const title = valElement("p", r.form + " · filed " + r.filed + " · report " + r.period + " · ");
+          title.append(link);
+          result.append(title);
+          if (!item) {
+            result.append(valElement("p","No matching section extracted. The event status is unknown.","val-note"));
+            prev = null;
+            continue;
+          }
+          result.append(valElement("p","Item " + item.item + " · normalized line " + item.line +
+            " · " + item.candidates + " heading(s) · longest match shown","val-note"));
+          function excerpts(name, paragraphs, expanded) {
+            const group = valElement("details");
+            group.open = expanded;
+            group.append(valElement("summary",name + " · " + paragraphs.length + " lines"));
+            let index = 0;
+            function more() {
+              button.remove();
+              for (const p of paragraphs.slice(index,index+12)) {
+                const line = valElement("p",p);
+                line.style.overflowWrap = "anywhere";
+                group.append(line);
+              }
+              index += 12;
+              if (index < paragraphs.length) group.append(button);
+            }
+            const button = action("Next 12 lines",more);
+            more();
+            result.append(group);
+          }
+          if (prev && prev.filed < r.filed && prev.family === r.form.split("/")[0]) {
+            const diff = secSectionChanges(prev.paragraphs,item.paragraphs);
+            excerpts("Removed from " + prev.accession,diff.removed,true);
+            excerpts("Added in " + r.accession,diff.added,true);
+          } else if (prev) {
+            result.append(valElement("p","Different form families or same filing date. Compare manually.","val-note"));
+          }
+          excerpts("Extracted text",item.paragraphs,reports.length === 1);
+          prev = { ...item, filed:r.filed, accession:r.accession, family:r.form.split("/")[0] };
+        }
+      }
+      select.onchange = show;
+      show();
+    } catch (e) {
+      if (ticket === generation) output.replaceChildren(valElement("p",e.message,"val-alert"));
+    }
+  });
+  box.append(valElement("summary","SEC filing comparison · risks, legal proceedings, auditors and 8-K items"),
+    valElement("p",row.ticker+" · Select local complete submission .txt files for one issuer. Review extracted passages at the source. Heading matches are leads only. Formatting changes can produce differences. No uploads or exports.","val-note"),
+    grid,run,output);
 }
