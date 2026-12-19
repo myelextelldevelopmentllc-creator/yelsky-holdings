@@ -18,6 +18,12 @@ Choose **Portfolio** to review paper holdings by industry and shock the invested
 
 **Return history** reads a separate local CSV with header `date,return_pct` or `date,return_pct,benchmark_pct`. Supply 30 to 10,000 daily trading sessions in ascending YYYY-MM-DD order through the screen cutoff. Use simple returns adjusted for deposits and withdrawals, in percentage points. For example, 0.5 means a gain of 0.5%. Provide a benchmark for every date or omit that column. The tool cannot check for missing trading days. Inspect the chart with the pointer or arrow keys. **Clear returns** removes the file and results from this tab. The paper ledger is unchanged.
 
+### SEC issuer coverage
+
+Open **Data & coverage** and search by ticker, company name or CIK. Each issuer occupies one row even when several tickers refer to it. Select a ticker to inspect the filing details. **Export coverage** includes every issuer matching the filter across all pages. A separate column marks each annual field reported or unavailable.
+
+The five fields are revenue, operating income, net income, operating cash flow and capital expenditure for the selected fiscal year. A reported zero counts. A missing value, an undated observation or a filing on or after the cutoff does not count. A missing 10-Q does not invalidate a separately reported share count. The share link opens only the SEC index matching the issuer and accession. The field count measures coverage and says nothing about the quality of the business.
+
 ## Connected features
 
 ### Official indicators and provider checks

@@ -168,19 +168,36 @@ function terminalTab(name) {
   if (name === "alerts") renderTerminalAlerts();
   terminalShell?.changed();
 }
+// SEC-only publications include filings through the previous calendar day.
+// Legacy price reports use an inclusive cutoff.
+function secPeriodEligible(period, filed) {
+  const valid = value => typeof value === "string" && /^\d{4}-\d\d-\d\d$/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
+  return valid(period) && valid(filed) && period <= filed && filed < report.as_of;
+}
+function eligibleQuarter(row) {
+  const q = row.quarterly_filing;
+  if (!report.sec_issuers) return q?.filed > report.as_of ? null : q;
+  return q?.status === "available" && secPeriodEligible(q.period_end, q.filed)
+    && q.accession && ["10-Q","10-Q/A"].includes(q.form) ? q : null;
+}
+function eligibleShares(cap) {
+  if (!report.sec_issuers) return cap?.shares_filed > report.as_of ? null : cap;
+  return Number.isSafeInteger(cap?.shares) && cap.shares > 0
+    && secPeriodEligible(cap.shares_date, cap.shares_filed) ? cap : null;
+}
 function renderTerminalFiling() {
   const host = $("terminal-filing");
   host.replaceChildren();
   const row = terminalState.selected;
   if (!row) { host.append(tn("p", "Select a company above to inspect its filing facts.")); return; }
-  const cutoff = report.as_of;
-  const filing = row.quarterly_filing?.filed > cutoff ? {} : row.quarterly_filing || {};
+  const filing = eligibleQuarter(row) || {};
   host.append(tn("h2", row.ticker + " · latest eligible 10-Q facts"));
   const reported = !row.market_cap_provenance?.estimated && row.reported_shares;
   const cap = reported || row.market_cap_provenance || {};
   const share = tn("section", undefined, "health-section");
   share.append(tn("h3", reported ? "SEC reported shares · issuer level" : "Share-count evidence used for estimated market cap"));
-  if (cap.shares_filed > cutoff || (reported && (!cap.shares_filed || !cap.shares_date || cap.shares_date > cap.shares_filed))) {
+  if (!eligibleShares(cap) || (reported && (!cap.shares_filed || !cap.shares_date || cap.shares_date > cap.shares_filed))) {
     share.append(tn("p", "No share-count evidence is available at this cutoff."));
   } else if ((reported || cap.estimated) && Number.isFinite(cap.shares)) {
     share.append(line("Reported outstanding common shares", fmt(cap.shares)),

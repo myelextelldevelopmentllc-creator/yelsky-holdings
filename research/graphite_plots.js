@@ -282,7 +282,7 @@ function renderEquityFacts(row) {
   facts.hidden=!row;
   if(!row) return;
   const metrics=row.metrics||{}, cap=row.reported_shares;
-  const eligible=cap?.shares_date && cap.shares_date<=cap.shares_filed && cap.shares_filed<=report.as_of;
+  const eligible=eligibleShares(cap) && cap.shares_date && cap.shares_date<=cap.shares_filed;
   const values=[
     ["SEC CIK",row.cik],["SIC",row.sic],["Fiscal year end",row.period_end],
     ["Revenue",money(metrics.revenue)],["Operating income",money(metrics.operating_income)],

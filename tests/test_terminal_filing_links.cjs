@@ -24,10 +24,10 @@ function node(tag, text) {
   };
 }
 
-function panel(as_of = "2026-10-28") {
+function panel(as_of = "2026-10-28", sec_issuers = 0) {
   const host = node("div");
   const context = vm.createContext({
-    report: { as_of }, $: () => host, interfaceNode: node,
+    report: { as_of, sec_issuers }, $: () => host, interfaceNode: node,
     line: (label, value) => node("p", label + " " + value),
     fmt: value => value.toLocaleString("en-US"), money: String,
   });
@@ -116,4 +116,15 @@ test("issuer filing remains usable without a price, estimate or 10-Q facts", () 
   assert.deepEqual(links(render({ ...row, reported_shares: { ...row.reported_shares, filing_url: null },
     quarterly_filing: quarter })), [quarter.source_url]);
   assert.deepEqual(links(render({ ticker: "NEXT" })), []);
+});
+
+test("SEC-only snapshots exclude same-day filings through the next cutoff", () => {
+  const row = {ticker: "MSFT", cik: msft.cik, reported_shares: cap,
+    quarterly_filing: {...quarter, accession, filed: cap.shares_filed, period_end: "2026-09-30", source_url: index}};
+  assert.deepEqual(links(panel("2026-10-28", 1)(row)), []);
+  assert.deepEqual(links(panel("2026-10-29", 1)(row)), [index, index]);
+  assert.deepEqual(links(panel("2026-10-28")(row)), [index, index]);
+  const render = panel("2026-10-29", 1);
+  assert.deepEqual(links(render({...row, quarterly_filing: {...row.quarterly_filing, form:"10-K"}})), [index]);
+  assert.deepEqual(links(render({...row, reported_shares: {...cap, shares_filed:"2026-02-30"}})), [index]);
 });
