@@ -40,7 +40,7 @@ function nassCornHistory(archive, state, cutoff, asOf) {
       releaseAnalysis({...packet,analysis:"Yield validation",targetYear:r.period},cutoff)
         .rows.find(line=>line[0]===state);
     return {season:r.period,observed:r.yield,known:r.known,source:r.source,
-      initial:original.known,change,median:result?.[3]??null,low:result?.[4]??null,
+      change,median:result?.[3]??null,low:result?.[4]??null,
       high:result?.[5]??null,error:result?.[7]??null};
   });
   return {editions,regional,production,summary:summary.filter(line=>line[3]>0)};
@@ -91,11 +91,12 @@ function mountNassCorn() {
       }
       const {editions,regional,production,summary}=view;
       const count=regional.filter(r=>r.observed!=null).length;
-      status.textContent=state.value+" · "+count+" reported seasons · bushels per harvested acre"+
+      const units=mode.value==="production"?"1,000 acres · 1,000 bushels":"bushels per harvested acre";
+      status.textContent=state.value+" · "+count+" reported seasons · "+units+
         " · historical archive through "+editions.at(-1).known+" · USDA NASS";
       if (mode.value==="production") {
         output.append(terminalTable(
-          ["Season","Harvest (000 acres)","Output (000 bu)","Yield (bu/ac)","Output YoY %","Area source","Output source"],
+          ["Season","Harvest (1,000 acres)","Output (1,000 bu)","Yield (bu/ac)","Output YoY %","Area source","Output source"],
           production.map(r=>[r.season,num(r.acresK),num(r.bushelsK),num(r.yield),signed(r.growth),
             receipt(r.areaSource,r.known),receipt(r.source,r.known)])),
           tn("p","Harvested for grain only. Yearly change uses the prior season as known at the selected date. "+
