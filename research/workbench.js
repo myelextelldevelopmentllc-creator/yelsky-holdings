@@ -101,3 +101,128 @@ if(typeof document!=='undefined'){
   globalThis.originalScreens=originalScreens;
   setupWeights();for(const btn of document.querySelectorAll('[data-strategy]'))btn.addEventListener('click',setupWeights);
 }
+
+// A versioned correspondence can be directional, non-unique and incomplete.
+function commodityMatches(records,query) {
+  const systems=new Set(["HS","HTS","Schedule B","SITC","BEC","EBOPS"]);
+  const text=x=>typeof x==="string" && x===x.trim() && x.length>0 && x.length<=180;
+  const code=x=>text(x) && /^[A-Z0-9][A-Z0-9.\-]{0,23}$/.test(x);
+  const day=x=>text(x) && /^\d{4}-\d\d-\d\d$/.test(x) && Number.isFinite(Date.parse(x)) &&
+    new Date(x).toISOString().slice(0,10)===x;
+  const pair=x=>systems.has(x.source) && systems.has(x.target) && text(x.edition) && text(x.destination);
+  if(!Array.isArray(records) || !records.length || records.length>5000)
+    throw Error("Choose 1–5,000 classification rows.");
+  if(!pair(query) || !code(query.original) || !day(query.valid) || !day(query.through))
+    throw Error("Enter both editions, a case-sensitive code and two valid dates.");
+  const rows=[], targets=new Set(), origins=new Map();
+  for (const [i,r] of records.entries()) {
+    if (!r || !pair(r) || !day(r.known) || !day(r.start) ||
+      !(r.end===null || (day(r.end) && r.end>=r.start)) ||
+      !code(r.original) || !code(r.converted) || !text(r.citation) ||
+      !["exact","partial","uncertain"].includes(r.relation))
+      throw Error("Invalid correspondence at record "+(i+1)+". Codes must be strings.");
+    if (r.source!==query.source || r.target!==query.target || r.edition!==query.edition ||
+      r.destination!==query.destination || r.known>query.through || r.start>query.valid ||
+      r.end!==null && r.end<query.valid) continue;
+    if (!origins.has(r.converted)) origins.set(r.converted,new Set());
+    origins.get(r.converted).add(r.original);
+    if (r.original!==query.original) continue;
+    rows.push(r);
+    targets.add(r.converted);
+  }
+  return {targets:targets.size,rows:rows.map(r=>({...r,origins:origins.get(r.converted).size})),
+    shared:rows.some(r=>origins.get(r.converted).size>1),
+    qualified:rows.some(r=>r.relation!=="exact")};
+}
+
+function initCommodityCodes() {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="commodity-codes";
+  const file=tn("input"), form=tn("div",undefined,"scan-grid"), inputs={};
+  const host=tn("div"), status=tn("p");
+  file.type="file";
+  file.accept=".json";
+  file.setAttribute("aria-label","Correspondence JSON");
+  status.setAttribute("role","status");
+  let records=null, version=0;
+  function empty() {
+    status.textContent="";
+    host.replaceChildren();
+  }
+  for (const [key,label,type] of [
+    ["source","Original system","select"],["edition","Original edition","text"],["original","Original code","text"],
+    ["target","Target system","select"],["destination","Target edition","text"],
+    ["valid","Effective date","date"],["through","Known through","date"]
+  ]) {
+    const field=tn("label",label), input=tn(type==="select"?"select":"input");
+    if (type==="select") {
+      for(const v of ["HS","HTS","Schedule B","SITC","BEC","EBOPS"]) input.add(new Option(v,v));
+    } else input.type=type;
+    if(type==="date") input.max=input.value=report.as_of;
+    input.setAttribute("aria-label",label);
+    input.oninput=empty;
+    inputs[key]=input;
+    field.append(input);
+    form.append(field);
+  }
+  function clear() {
+    version++;
+    empty();
+    records=null;
+    file.value="";
+    for(const key of ["edition","destination","original"]) inputs[key].value="";
+  }
+  file.onchange=async()=>{
+    const f=file.files[0];
+    version++;
+    const id=version;
+    records=null;
+    empty();
+    file.value="";
+    if(!f) return;
+    try {
+      if (f.size>2097152) throw Error();
+      const data=JSON.parse(await f.text());
+      if (id!==version) return;
+      if(!Array.isArray(data) || !data.length || data.length>5000) throw Error();
+      records=data;
+      status.textContent="Local table loaded. Choose the mapping and dates to validate.";
+    } catch { if(id===version) status.textContent="Choose a JSON array of 1–5,000 rows up to 2 MiB."; }
+  };
+  function convert() {
+    empty();
+    try {
+      const q=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));
+      if (q.valid>report.as_of || q.through>report.as_of)
+        throw Error("Use dates through "+report.as_of+".");
+      const matches=commodityMatches(records,q);
+      if(!matches.rows.length) {
+        status.textContent="Unsupported in this table at these dates. No conversion inferred.";
+        return;
+      }
+      status.textContent=(matches.targets>1?matches.targets+" distinct targets · ambiguous":"1 distinct target")+
+        (matches.shared?" · shared destination":"")+(matches.qualified?" · partial or uncertain":"")+
+        " · "+q.source+" "+q.edition+" → "+q.target+" "+q.destination;
+      let offset=0;
+      function page() {
+        const previous=tb("Previous",()=>{offset-=20;page();}), next=tb("Next",()=>{offset+=20;page();});
+        previous.disabled=offset===0;
+        next.disabled=offset+20>=matches.rows.length;
+        host.replaceChildren(terminalTable(["Original","Target","Origins","Relation","Valid from","Through","Known","Evidence"],
+          matches.rows.slice(offset,offset+20).map(r=>[r.original,r.converted,r.origins,r.relation,r.start,r.end??"Open",r.known,r.citation])));
+        if(matches.rows.length>20) host.append(previous,next);
+      }
+      page();
+    } catch(e) { status.textContent=e.message; }
+  }
+  const help=tn("details");
+  help.append(tn("summary","JSON fields and conventions"),
+    tn("p","Each row needs source, edition, original, target, destination (target edition), converted, relation (exact, partial or uncertain), start, end, known and citation. Preserve codes and editions as strings. Use YYYY-MM-DD dates, inclusive validity and null for an open end. Only explicit forward links are returned."));
+  controls.append(file,tb("Find mappings",convert),tb("Clear table",clear));
+  panel.append(tn("summary","Commodity classification converter"),
+    tn("p","Use an authorized local correspondence table. Multiple mappings stay separate. No allocation weights are assumed. Data remains in this tab.","val-note"),
+    form,controls,help,status,host);
+  $("view-identity").append(panel);
+}
+
+if(typeof document!=="undefined" && report.sec_issuers) queueMicrotask(initCommodityCodes);
