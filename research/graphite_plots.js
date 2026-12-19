@@ -128,8 +128,11 @@ function initGraphitePlots() {
     const history = terminalState.historyRow === row ? terminalState.history : null;
     if (view === "Financials") {
       const key = $("terminal-financial-metric").value;
-      return ["SEC fiscal years · " + key + " · USD", (history || []).filter(h => Number.isFinite(h.values?.[key]))
-        .map(h => ({date:h.period_end,value:h.values[key]})), "Select a company and load financial history."];
+      // SEC history is newest first. Plot and export in ascending time without mutating it.
+      const annual = (history || []).filter(h => Number.isFinite(h.values?.[key]))
+        .map(h => ({date:h.period_end,value:h.values[key]}));
+      return ["SEC fiscal years · " + key + " · USD", TerminalMath.series(annual),
+        "Select a company and load financial history."];
     }
     if (view === "Economics") {
       const {rows,label,year} = graphiteGeography.current();
@@ -294,7 +297,7 @@ function renderEquityFacts(row) {
     line("Shares",eligible?fmt(cap.shares):"—"),
     line("Observed",eligible?cap.shares_date:"—"), line("Filed",eligible?cap.shares_filed:"—"),
     tb("View SEC facts",()=>terminalTab("filing")),tb("Compare peers",()=>terminalTab("compare")));
-  const history=terminalState.historyRow===row?terminalState.history?.slice(-5):null;
+  const history=terminalState.historyRow===row?terminalState.history?.slice(0,5):null;
   if(!history?.length) {
     summary.append(tb("Load fiscal history",()=>terminalLoadHistory(row)));
     return;
