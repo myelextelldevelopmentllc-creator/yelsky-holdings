@@ -49,6 +49,23 @@ for(const mismatch of [{market:"Elsewhere"},{unit:"EUR/MWh"},{minutes:15},{locat
   assert.throws(()=>run({...packet2,rows:[{...power,...mismatch}]}),/Mixed/);
 assert.throws(()=>run({...climate,rows:[{...climate.rows[0],kind:"Grid"}]}),/Mixed/);
 console.log("Conflicting market, unit, resolution, location and climate type blocked");
-\nconst noaaStation={mode:"Climate",source:"NOAA NCEI Daily Summaries",basis:"Daily Summaries API",unit:"°F",kind:"Station",station:"USW00094728",stationName:"New York City Central Park, NY",location:"USW00094728 · New York City Central Park, NY",variable:"TAVG",level:"daily mean",reference:"No normal supplied",history:"NCEI station record",start:"2024-01-01",end:"2024-01-03",availabilityCutoff:"2025-02-01",dataUrl:"https://www.ncei.noaa.gov/access/services/data/v1?dataset=daily-summaries",rows:[{date:"2024-01-01",value:35,normal:null,quality:"Accepted",revision:"NCEI daily-summaries",published:"2024-01-01",known:"2025-02-01",citation:"https://www.ncei.noaa.gov/access/services/data/v1"}]};
-assert.match(run(noaaStation,"2025-02-01").note,/NOAA NCEI station USW00094728/);
-assert.throws(()=>run({...noaaStation,availabilityCutoff:"2025-03-01"},"2025-02-28"),/availability cutoff/);
+
+const stationArchive=vm.runInNewContext(src.slice(src.indexOf("function globalRelease("))+";centralParkClimate");
+const central=stationArchive("Average");
+const through=day=>scan(central,day,countries);
+assert.equal(through("2026-11-01").rows.length,0);
+assert.equal(through("2026-11-02").rows.length,1);
+assert.equal(through("2026-11-02").rows[0][4],-1);
+assert.equal(through("2026-11-03").rows[1][2],55);
+assert.equal(through("2026-11-04").rows[2][4],8);
+assert.equal(through("2026-12-13").rows.length,8);
+const all=through("2026-12-14");
+assert.equal(all.rows.length,9);
+assert.match(all.note,/9\/43 accepted days/);
+assert.match(all.rows[8][7],/2026-12-14.*CDUS41 KOKX 140653 UTC/);
+assert.equal(all.rows[8][2],49);
+assert.equal(all.rows[8][3],40);
+assert.equal(scan(stationArchive("High"),"2026-11-04",countries).rows[2][4],10);
+assert.equal(scan(stationArchive("Low"),"2026-11-02",countries).rows[0][4],-4);
+assert.throws(()=>stationArchive("Snow"));
+console.log("CLINYC station publications, unfilled gaps, measures, citations and normals passed.");

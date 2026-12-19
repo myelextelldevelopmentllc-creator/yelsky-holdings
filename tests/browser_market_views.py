@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as tmp:
    page.add_init_script('localStorage.setItem("yelsky.watchlist.v1",'+json.dumps(json.dumps([key]))+')')
    svg='<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><defs><linearGradient id="g"><stop stop-color="#244c60"/><stop offset="1" stop-color="#142536"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><path d="M0 290 L110 200 180 230 280 120 350 155 420 85 500 110 640 30" fill="none" stroke="#86c7bb" stroke-width="3"/><text x="35" y="55" fill="#c4e4e0" font-family="sans-serif" font-size="15">SYNTHETIC IMAGE FIXTURE</text></svg>'
    page.route('https://media.example/**',lambda route:route.fulfill(status=404,body='missing') if 'preview-3.svg' in route.request.url else route.fulfill(content_type='image/svg+xml',body=svg))
-   page.goto('http://127.0.0.1:'+str(server.server_port)+'/index.html');page.wait_for_function('window.yelskyReportReady===true');assert page.locator('#global-releases').count()==1
+   page.goto('http://127.0.0.1:'+str(server.server_port)+'/index.html');page.wait_for_function('window.yelskyReportReady===true')
    assert page.locator('.macro-chart-card').count()==8;assert page.locator('.macro-chart svg').count()==8
    first=page.locator('.macro-chart-card').first;slider=first.get_by_role('slider');before=first.locator('.macro-readout').inner_text();slider.focus();slider.press('Home');assert first.locator('.macro-readout').inner_text()!=before
    page.locator('.macro-controls').get_by_role('button',name='3Y',exact=True).click();assert page.locator('.macro-controls').get_by_role('button',name='3Y',exact=True).get_attribute('aria-pressed')=='true'
@@ -98,7 +98,9 @@ with tempfile.TemporaryDirectory() as tmp:
    trade_root=root/'trade-fixture'
    trade_root.mkdir()
    fixture(trade_root)
-   check_trade_history(browser,'http://127.0.0.1:'+str(server.server_port)+'/trade-fixture/')
+   from browser_global_releases import check_global_releases
+   fixture_url='http://127.0.0.1:'+str(server.server_port)+'/trade-fixture/'
+   check_trade_history(browser,fixture_url)
+   check_global_releases(browser,fixture_url)
    assert not errors,errors;browser.close();print('Macro ranges, CPI YoY, keyboard inspection, news priority/latest/topics, pagination, watchlist, images, dark mode and mobile overflow checks passed.')
  finally:server.shutdown();server.server_close()
-   assert page.locator("#global-releases").count()==1\n
