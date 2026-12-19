@@ -977,13 +977,14 @@ function renderTerminalPortfolio() {
       const pairs = [];
       for (let first = 0; first < histories.length; first++)
         for (let second = first + 1; second < histories.length; second++) {
+          if (histories[first][1].adjustment !== histories[second][1].adjustment) continue;
           const result = TerminalMath.returnCorrelation(histories[first][1].points, histories[second][1].points);
           if (result) pairs.push([histories[first][0], histories[second][0],
             result.value.toFixed(2), result.observations]);
         }
-      if (pairs.length) section.append(tn("h4", "Overlapping daily return correlations"),
-        terminalTable(["Position A", "Position B", "Correlation", "Paired days"], pairs));
-      section.append(tn("p", "Correlations require at least 30 matching daily returns from browser-imported split or total-return adjusted prices. Up to ten largest marked positions are compared. Import policies are user-attested; mixed dividend policies can change results.", "val-note"));
+      if (pairs.length) section.append(tn("h4", "Matched log-return correlations"),
+        terminalTable(["Position A", "Position B", "Correlation", "Paired intervals"], pairs));
+      section.append(tn("p", "Each pair needs 30 returns with the same start and end dates and the same user-declared adjustment method. Only the ten largest marked positions are considered. Missing sessions can make intervals longer than one day.", "val-note"));
       const liquidity = priced.map(position => {
         const quote = quotes.get(position.key);
         const dailyDollars = Number.isFinite(quote?.volume_shares) && quote.volume_shares > 0 &&
