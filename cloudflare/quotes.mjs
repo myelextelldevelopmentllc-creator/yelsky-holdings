@@ -1,3 +1,4 @@
+import {ukRegistry} from "./company-register.mjs";
 import {normalizeResponse, readBounded} from "./openfigi-mapping.mjs";
 // Private, single-device quote viewer. No market credential is sent to clients.
 const site="https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev";
@@ -53,17 +54,18 @@ export default {
     const origin=req.headers.get("Origin");
     const url=new URL(req.url);
     const series=url.pathname==="/series";
+    const registry=url.pathname==="/uk-register";
     const health=url.pathname==="/availability";
     if(origin!==site&&!(series&&origin==="https://yelsky-graphite.myel-extelldevelopmentllc.workers.dev")) return new Response(null,{status:403});
     const headers={
-      "Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":"Authorization",
-      "Access-Control-Allow-Methods":"GET","Cache-Control":"private, no-store",
+      "Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":registry?"Authorization, Content-Type":"Authorization",
+      "Access-Control-Allow-Methods":registry?"POST":"GET","Cache-Control":"private, no-store",
       "Vary":"Origin, Authorization","X-Content-Type-Options":"nosniff",
     };
     const reject=status=>new Response(null,{status,headers});
     if(req.method==="OPTIONS") return reject(204);
     const match=/^\/(?:quote|identifiers)\/([A-Z][A-Z0-9.]{0,11})$/.exec(url.pathname);
-    if((!match&&!series&&!health)||req.method!=="GET"||url.search) return reject(400);
+    if((!match&&!series&&!health&&!registry)||req.method!==(registry?"POST":"GET")||url.search) return reject(400);
     if(series) return report(env,headers);
     const auth=/^Bearer ([a-f0-9]{64})$/.exec(req.headers.get("Authorization")||"");
     if(!auth) return reject(401);
@@ -72,6 +74,7 @@ export default {
     if(health) return report(env,headers,true);
 
     if(!(await env.LIMIT.limit({key:"owner"})).success) return reject(429);
+    if(registry) return ukRegistry(req,env,headers,reject);
     const symbol=match[1];
     if(url.pathname.startsWith("/identifiers/")) return identifiers(symbol,env,headers,reject);
     if(!env.QUOTE_PROVIDER) return reject(503);

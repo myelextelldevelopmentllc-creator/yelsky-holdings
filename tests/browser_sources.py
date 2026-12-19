@@ -14,6 +14,14 @@ def fixture(route):
     headers={"Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"Authorization"}
     if route.request.method=="OPTIONS":
         return route.fulfill(status=204,headers=headers)
+    if route.request.url == host+"uk-register":
+        assert route.request.headers.get("authorization")=="Bearer "+"a"*64
+        action=route.request.post_data_json["action"]
+        if action=="search":
+            return route.fulfill(json={"checked":1700000000000,"matches":[{"name":"Fixture","id":"00445790","status":"active"}]},headers=headers)
+        if action=="profile":
+            return route.fulfill(json={"checked":1700000000000,"profile":{"name":"Fixture","id":"00445790","sic":["01000"],"nextAccounts":"2026-06-01"}},headers=headers)
+        return route.fulfill(json={"id":"00445790","checked":1700000000000,"total":1,"charges":[{"number":3,"status":"satisfied"}]},headers=headers)
     if route.request.url == host+"series":
         assert "authorization" not in route.request.headers
         return route.fulfill(json={"checked":stamp, "series":{"gdp":[["2025Q1",0],["2025Q2",2.4]],
@@ -46,7 +54,24 @@ def check(browser,width):
         inspect.click()
         expect(panel).to_contain_text("2 of 3")
         expect(panel).to_contain_text("HTTP 403")
+        page.evaluate("location.hash='identity'")
+        uk=page.locator("#uk-register")
+        query=uk.locator("#uk-query")
+        query.fill("Fixture")
+        query.press("Enter")
+        uk.get_by_text("Fixture · 00445790").click()
+        expect(uk).to_contain_text("2026-06-01")
+        uk.get_by_text("Registered charges",exact=True).click()
+        expect(uk).to_contain_text("Charge · 3 · satisfied")
+        query.fill("Other")
+        expect(uk).not_to_contain_text("00445790")
+        query.fill("00445790")
+        uk.get_by_text("Look up number").click()
+        expect(uk).to_contain_text("01000")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     page.evaluate("location.hash='desk'")
+    if not online:
+        expect(query).to_have_value("")
     expect(panel.locator(".source-line")).to_have_count(0)
     page.get_by_role("button",name="MACRO · Economy",exact=True).click()
     area=page.locator("#official-series")

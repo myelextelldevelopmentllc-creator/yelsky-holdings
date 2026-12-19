@@ -80,3 +80,34 @@ assert.equal((await stats("identifiers/MSFT",secret)).status,502);
 globalThis.fetch=async()=>Response.json([{error:"provider message"}]);
 assert.equal((await stats("identifiers/MSFT",secret)).status,502);
 console.log("Owner-only lookup, ticker scope, candidate ambiguity, no match, untrusted response and key isolation passed");
+env.COMPANIES_HOUSE_API_KEY="uk-test";
+const register=(action,value,token=secret)=>service.fetch(new Request("https://example.test/uk-register",{
+  method:"POST",headers:{Origin:origin,Authorization:"Bearer "+token,"Content-Type":"application/json"},
+  body:JSON.stringify({action,value})}),env);
+let requests=0;
+const company={company_number:"00445790",company_name:"TEST",company_status:"active",date_of_creation:"2000-01-01",
+  registered_office_address:"excluded",sic_codes:["11111"]};
+globalThis.fetch=async(url,init)=>{
+  requests++;
+  assert.equal(init.headers.Authorization,"Basic "+btoa("uk-test:"));
+  assert.equal(init.redirect,"manual");
+  assert.equal(new URL(url).host,"api.company-information.service.gov.uk");
+  if(url.includes("search/companies")) return Response.json({items:[company]});
+  if(url.includes("/charges")) return Response.json({items:[{charge_number:2,persons_entitled:["excluded"],status:"outstanding"}],total_count:1});
+  return Response.json(company);
+};
+assert.equal((await register("search","example","b".repeat(64))).status,403);
+for(const [action,value] of [["profile","../etc"],["search","a"],["search","?q=x"],["other","00445790"]])
+  assert.equal((await register(action,value)).status,400);
+assert.equal(requests,0);
+const search=await (await register("search","A & B")).json();
+assert.equal(search.matches[0].id,"00445790");
+const profile=await (await register("profile","00445790")).json();
+assert.equal(profile.profile.sic[0],"11111");
+const charges=await (await register("charges","00445790")).json();
+assert.equal(charges.charges[0].number,2);
+assert.ok(!JSON.stringify([profile,search,charges]).includes("excluded"));
+assert.equal((await register("profile","00445791")).status,502);
+globalThis.fetch=async()=>new Response(null,{status:429});
+assert.equal((await register("search","ABC")).status,429);
+console.log("Owner-only Companies House search, number match, charge fields, redaction and quota responses passed");
