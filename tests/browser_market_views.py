@@ -93,5 +93,11 @@ with tempfile.TemporaryDirectory() as tmp:
    page.locator('#theme-toggle').click();screenshot('Newsroom-Dark.png')
    page.locator('#theme-toggle').click();page.set_viewport_size({'width':390,'height':844});screenshot('Newsroom-Mobile.png');assert not page.evaluate('document.documentElement.scrollWidth>innerWidth')
    page.get_by_role('link',name='Desk overview',exact=False).first.click();screenshot('Macro-Charts-Mobile.png');assert not page.evaluate('document.documentElement.scrollWidth>innerWidth')
+   from browser_trade_baseline import check_trade_history
+   from browser_financials import fixture
+   trade_root=root/'trade-fixture'
+   trade_root.mkdir()
+   fixture(trade_root)
+   check_trade_history(browser,'http://127.0.0.1:'+str(server.server_port)+'/trade-fixture/')
    assert not errors,errors;browser.close();print('Macro ranges, CPI YoY, keyboard inspection, news priority/latest/topics, pagination, watchlist, images, dark mode and mobile overflow checks passed.')
  finally:server.shutdown();server.server_close()
