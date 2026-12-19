@@ -23,3 +23,8 @@ jobs:
           p=json.load(open('data/site/world-indicators.json'))
           assert {r[0]['indicator']['id'] for _,r in p} == set(INDICATORS)
           PY
+      - name: Check world port and vessel handoff in Chromium
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install chromium
+          python3 -u scripts/marine_render.py
