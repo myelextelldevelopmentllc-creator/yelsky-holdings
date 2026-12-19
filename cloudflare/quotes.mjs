@@ -11,7 +11,11 @@ export async function fingerprint(secret) {
 // diagnostics or unrecognized fields alongside public government series.
 const metrics=["CPI","payroll","unemployment","gdp","power","population","income","cme",
   "openings","hires","quits","layoffs","earnings","PPI","home","rent","units",
+  "separations","otherSeparations","openingsRate","hiresRate","separationsRate","quitsRate",
+  "layoffsRate","otherSeparationsRate",
   "cityPower","wti","brent","gas","t3m","t2y","t10y","t30y","fedFunds","m2"];
+const laborSeries = new Set(["openings","hires","separations","quits","layoffs","otherSeparations",
+  "openingsRate","hiresRate","separationsRate","quitsRate","layoffsRate","otherSeparationsRate"]);
 function report(env,headers,privateView=false) {
   try {
     const {checked,series,sources}=JSON.parse(env.SOURCE_REPORT);
@@ -25,6 +29,9 @@ function report(env,headers,privateView=false) {
       if(!rows.every(row=>Array.isArray(row)&&row.length===2&&typeof row[0]==="string"&&
         /^20\d{2}(?:Q[1-4]|-(?:0[1-9]|1[012])(?:-\d\d)?)?$/.test(row[0])&&
         Number.isFinite(row[1])&&Math.abs(row[1])<=1e12)) continue;
+      if(laborSeries.has(id) && !rows.every(([period,value],i)=>
+        /^20\d\d-(?:0[1-9]|1[012])$/.test(period) && period<new Date(asOf).toISOString().slice(0,7) &&
+        (!i || rows[i-1][0]<period) && value>=0 && (id!=="openingsRate" || value<=100))) continue;
       published[id]=rows;
     }
     return Response.json({checked:new Date(asOf).toISOString(),series:published},{headers});
