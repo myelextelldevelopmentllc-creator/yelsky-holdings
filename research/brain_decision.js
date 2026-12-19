@@ -287,3 +287,199 @@ for (const id of ["brain-base-value", "brain-bear-value", "brain-margin", "brain
     if (id === "brain-base-value" || id === "brain-bear-value") brainModelSource = null;
   });
 }
+
+// Only public filing fields enter the tearsheet. A filing form is a review
+// signal, never evidence that a transaction closed or a forecast changed.
+function decisionReport(row, snapshot) {
+  const day = d => typeof d === "string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d;
+  const cutoff = snapshot?.as_of;
+  if (!snapshot?.sec_issuers || !day(cutoff) || !/^\d{1,10}$/.test(row?.cik) || !Number(row.cik) ||
+      typeof snapshot.snapshot_id !== "string" || !snapshot.snapshot_id.trim()) return null;
+  const cik = String(row.cik).padStart(10, "0");
+  const source = (period, filed, accession) => {
+    if (!day(period) || !day(filed) || filed < period || filed >= cutoff ||
+        typeof accession !== "string" || !/^\d{10}-\d{2}-\d{6}$/.test(accession)) return null;
+    return "https://www.sec.gov/Archives/edgar/data/" + Number(cik) + "/" +
+      accession.replaceAll("-", "") + "/" + accession + "-index.htm";
+  };
+  const facts = [], events = [];
+  const metrics = {
+    revenue:"Revenue", gross_profit:"Gross profit", operating_income:"Operating income",
+    net_income:"Net income", operating_cash:"Operating cash flow", capex:"Capital expenditures",
+    assets:"Assets", liabilities:"Liabilities", equity:"Equity", cash:"Cash"
+  };
+  for (const [key, label] of Object.entries(metrics)) {
+    const proof = row.evidence?.[key], value = row.metrics?.[key];
+    const url = source(row.period_end, proof?.filed, proof?.accession);
+    if (!url || !Number.isFinite(value) || !/^[a-zA-Z][\w.-]*$/.test(proof.tag) ||
+        typeof proof.tag !== "string") continue;
+    facts.push([label, value, "USD", row.period_end, proof.filed, proof.tag, proof.accession, url]);
+  }
+  const count = facts.length;
+  const cap = row.reported_shares || (row.market_cap_provenance?.estimated && row.market_cap_provenance);
+  const index = source(cap?.shares_date, cap?.shares_filed, cap?.accession);
+  if (index && Number.isSafeInteger(cap.shares) && cap.shares > 0) {
+    const link = [index, index + "l"].includes(cap.filing_url) ? cap.filing_url : "";
+    facts.push(["Common outstanding", cap.shares, "Shares", cap.shares_date,
+      cap.shares_filed, "Issuer count", cap.accession, link]);
+  }
+  const rules = new Map([
+    ["8-K", "Current report · identify the item and check exhibits for financial impact."],
+    ["SC 13D", "Ownership disclosure · check the reporting party, stake and purpose."],
+    ["S-4", "Registration · check proposed consideration, dilution and closing conditions."],
+    ["DEFM14A", "Merger proxy · verify voting terms, approvals and conditions."],
+    ["13E-3", "Going-private disclosure · check conflicts, consideration and fairness."],
+    ["425", "Transaction communication · verify terms against the registration or proxy."]
+  ]);
+  const q = row.quarterly_filing;
+  if (q?.status === "available" && ["10-Q", "10-Q/A"].includes(q.form)) {
+    const url = source(q.period_end, q.filed, q.accession);
+    if (url) events.push([q.filed, q.form, "Quarter ended " + q.period_end +
+      " · review liquidity and changes to risk factors.", q.accession, url]);
+  }
+  const seen = new Set(events.map(e => e[3]));
+  for (const item of Array.isArray(row.event_evidence) ? row.event_evidence : []) {
+    if (typeof item?.form !== "string") continue;
+    const { form, filing_date: filed, accession } = item;
+    const signal = rules.get(form.replace(/\/A$/, ""));
+    const url = source(filed, filed, accession);
+    if (!url || !signal || seen.has(accession) || daysSince(filed, cutoff) > 90) continue;
+    seen.add(accession);
+    events.push([filed, form, (form.endsWith("/A") ? "Amendment · compare prior version. " : "") +
+      signal, accession, url]);
+  }
+  events.sort((a,b) => b[0].localeCompare(a[0]) || b[3].localeCompare(a[3]));
+  const clean = text => typeof text === "string" ? text.replace(/[\x00-\x1f]/g, " ").trim() : "";
+  const title = [clean(row.ticker), clean(row.name), "CIK " + cik].filter(Boolean).join(" · ");
+  const coverage = count + "/10 annual USD fields with receipts. Up to 10 selected event filings in 90 days" +
+    " plus the latest available quarterly report. Review prompts are based on form type only.";
+  return { cik, title, cutoff, snapshot: snapshot.snapshot_id, coverage, facts, count, events };
+}
+
+function decisionReportSheets(data) {
+  const meta = ["Issuer", "Filed before", "Snapshot", "Coverage"];
+  const values = [data.title, data.cutoff, data.snapshot, data.coverage];
+  const section = (title, headers, rows) => ({
+    title, headers: [...headers, ...meta], rows: rows.map(row => [...row, ...values])
+  });
+  return [
+    section("SEC receipts", ["Measure", "Value", "Unit", "Period end or observed", "Filed",
+      "Tag or basis", "Accession", "SEC index"], data.facts),
+    section("Filing review", ["Filed", "Form", "Review prompt", "Accession", "SEC index"], data.events)
+  ];
+}
+
+function printDecisionReport(body) {
+  // Separate document so private research inputs and notes cannot enter the PDF.
+  const view = window.open("about:blank", "_blank");
+  if (!view) return false;
+  view.opener = null;
+  const doc = view.document;
+  doc.title = "YELSKY SEC research";
+  doc.head.append(tn("style", `
+    @page { size: landscape; margin: 12mm }
+    body { font: 10pt sans-serif; overflow-wrap: anywhere }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+    th, td { border-bottom: 1px solid #829CB4; padding: 3px; text-align: left }
+    tr { break-inside: avoid } h3, h4 { break-after: avoid }
+    a { color: inherit }
+  `));
+  doc.body.append(body.cloneNode(true));
+  view.focus();
+  view.print();
+  return true;
+}
+
+function initDecisionReport() {
+  const company = $("brain-company"), status = $("brain-status");
+  if (!company || !status || !report.sec_issuers) return;
+  const panel = tn("section", undefined, "health-section");
+  panel.id = "decision-report";
+  const controls = tn("div", undefined, "monitor-controls");
+  const search = tn("input"), pick = tn("select"), result = tn("div");
+  search.type = "search";
+  search.placeholder = "Ticker, issuer or CIK";
+  search.setAttribute("aria-label", "Search SEC reports");
+  pick.setAttribute("aria-label", "Matching SEC issuer");
+  let matches = [];
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    const exact = [], other = [];
+    for (const row of report.rows) {
+      const ticker = String(row.ticker).toLowerCase();
+      if (query && ticker === query) exact.push(row);
+      else if ((ticker + " " + row.name + " " + row.cik).toLowerCase().includes(query)) other.push(row);
+    }
+    matches = exact.concat(other).slice(0, 40);
+    pick.replaceChildren(...matches.map(row => new Option(row.ticker + " · " + row.name + " · " + row.cik)));
+    if (!matches.length) pick.add(new Option("No matching issuer"));
+    open.disabled = pick.disabled = !matches.length;
+  }
+  const open = tb("Open issuer report", () => {
+    const row = matches[pick.selectedIndex];
+    if (row) terminalSelect(row);
+  });
+  search.oninput = filter;
+  search.onkeydown = event => {
+    if (event.key === "Enter") { event.preventDefault(); open.click(); }
+  };
+  controls.append(tn("h3", "SEC research · issuer tearsheet"), search, pick, open);
+  panel.append(controls, result);
+  status.before(panel);
+  if (status.textContent.startsWith("Import a research index to begin."))
+    status.textContent = "Private library search is optional. The SEC report uses published filings.";
+  function draw() {
+    result.replaceChildren();
+    const data = decisionReport(terminalState.selected, report);
+    if (!data) {
+      result.append(tn("p", "Choose an issuer to inspect published filings. No import required.", "val-note"));
+      return;
+    }
+    const body = tn("article"), files = decisionReportSheets(data);
+    body.append(tn("h3", data.title), tn("p", "SEC EDGAR · filed before " + data.cutoff +
+      " · Snapshot " + data.snapshot, "val-note"), tn("p", data.coverage, "val-note"));
+    function source(accession, url) {
+      if (!url) return accession;
+      const a = tn("a", accession + " ↗");
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      return a;
+    }
+    body.append(tn("h4", "Catalysts to review · filing dates"));
+    if (data.events.length) {
+      body.append(terminalTable(["Filed", "Form", "Review prompt", "SEC index"],
+        data.events.map(([date, form, signal, id, url]) => [date, form, signal, source(id, url)])));
+    } else body.append(tn("p", "No eligible event or quarterly filing in this snapshot.", "val-note"));
+    body.append(tn("h4", "Annual financials and reported shares"));
+    if (data.facts.length) {
+      body.append(terminalTable(["Measure", "Value", "Unit", "Period / observed", "Filed", "Tag or basis", "SEC index"],
+        data.facts.map(([name, value, unit, period, filed, tag, id, url]) =>
+          [name, value.toLocaleString("en-US", {maximumFractionDigits: 15}), unit, period, filed, tag, source(id, url)])));
+    } else body.append(tn("p", "No verified annual receipts or reported share count.", "val-note"));
+    const actions = tn("div", undefined, "monitor-controls");
+    const base = "SEC-" + data.cik + "-" + data.cutoff;
+    const hint = tn("span", "", "val-note");
+    if (data.facts.length || data.events.length) {
+      actions.append(tb("Report CSV", () => {
+        const rows = files.flatMap(f => f.rows.length ? [f.headers, ...f.rows, []] : []);
+        terminalCSV(rows, base + ".csv");
+      }));
+      if (data.count) actions.append(tb("Annual XLSX", () => {
+        const annual = {...files[0], rows: files[0].rows.slice(0, data.count)};
+        saveDownload(financialWorkbook([annual], "SEC " + data.cik, data.cutoff, true),
+          base + "-annual.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      }));
+      actions.append(tb("Print report / PDF", () => {
+        hint.textContent = printDecisionReport(body) ? "" : "Allow a new window to print this report.";
+      }), hint);
+    }
+    result.append(actions, body);
+  }
+  new MutationObserver(draw).observe(company, {childList:true});
+  filter();
+  draw();
+}
+
+if (typeof document !== "undefined") initDecisionReport();
