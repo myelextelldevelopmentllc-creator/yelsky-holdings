@@ -3,7 +3,8 @@ export function electricity(data,now=new Date()) {
   const latest=now.toISOString().slice(0,7), rows=new Map();
   for(const r of data.response.data) {
     if(r.stateid!=="US"||r.sectorid!=="RES"||r.price==null||r.price==="") continue;
-    if(!/^20\d\d-(0[1-9]|1[0-2])$/.test(r.period)||r.period>latest||
+    if(r["price-units"]!=="cents per kilowatthour"||
+       !/^20\d\d-(0[1-9]|1[0-2])$/.test(r.period)||r.period>latest||
        !/^[0-9]{1,3}(?:\.\d+)?$/.test(String(r.price))||Number(r.price)<=0||rows.has(r.period)) throw Error();
     rows.set(r.period,Number(r.price));
   }
@@ -13,10 +14,16 @@ export function electricity(data,now=new Date()) {
 }
 export function trade(data) {
   const rows=Array.isArray(data)?data:data.Dataset;
-  if(!Array.isArray(rows)||rows.length<1||rows.length>10) throw Error();
-  return rows.some(r=>String(r.IndicatorCode??r.indicatorCode)==="ITS_MTV_AX" &&
-    Number(r.ReportingEconomyCode??r.reportingEconomyCode)===0 &&
-    Number(r.Year??r.year)>=2022 && Number(r.Value??r.value)>0);
+  if(!Array.isArray(rows)||rows.length<1||rows.length>5) throw Error();
+  return rows.some(r=>{
+    const economy=r.ReportingEconomyCode??r.reportingEconomyCode;
+    const year=r.Year??r.year;
+    const value=r.Value??r.value;
+    return (r.IndicatorCode??r.indicatorCode)==="ITS_MTV_AX" &&
+      [0,"0","000"].includes(economy) && [2023,"2023"].includes(year) &&
+      (typeof value==="number" || (typeof value==="string" && /^[0-9]+(?:\.\d+)?$/.test(value))) &&
+      Number.isFinite(Number(value)) && Number(value)>0;
+  });
 }
 async function read(url,headers,parse) {
   try {
@@ -49,10 +56,11 @@ export default {
       "facets[stateid][]":"US","facets[sectorid][]":"RES","sort[0][column]":"period",
       "sort[0][direction]":"desc",length:"8"});
     const wto=new URL("https://api.wto.org/timeseries/v1/data");
-    wto.search=new URLSearchParams({i:"ITS_MTV_AX",r:"000",ps:"2023",fmt:"json","subscription-key":job.wto});
+    wto.search=new URLSearchParams({i:"ITS_MTV_AX",r:"000",ps:"2023",fmt:"json",
+      mode:"full",lang:"1",meta:"false",pc:"TO",max:"5"});
     const [EIA,WTO]=await Promise.all([
       job.eia?read(eia,{},data=>({status:"series",power:electricity(data)})):{status:"absent"},
-      job.wto?read(wto,{},
+      job.wto?read(wto,{"Ocp-Apim-Subscription-Key":job.wto},
         data=>({status:trade(data)?"sample":"check"})):{status:"absent"}
     ]);
     return Response.json({EIA,WTO},{headers:{"Cache-Control":"no-store"}});

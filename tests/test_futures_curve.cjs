@@ -36,3 +36,41 @@ assert.throws(()=>view(alter({prices:[...sessions[1].prices,sessions[1].prices[0
 assert.throws(()=>view({...f,known:"2025-01-07T00:00:00Z"}));
 assert.throws(()=>view(alter({cash:price("Y",80,sessions[1].date)})));
 console.log("Futures permissions, terms, settlement revisions, curve, expiry slope, roll gap and missing price checks passed.");
+
+const closeTo=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-9);
+assert.equal(study.adjusted.length,3);
+assert.deepEqual(Array.from(study.adjusted[0]),["2025-01-08","F2",126,0,126,1,126]);
+assert.deepEqual(Array.from(study.adjusted[1]),["2025-01-07","F2",120,0,120,1,120]);
+assert.equal(study.adjusted[2][4],110);
+closeTo(study.adjusted[2][6],100*120/110);
+closeTo(study.adjusted[0][6]/study.adjusted[2][6],study.chain[0][7]/100);
+assert.equal(view(revised).adjusted[2][4],110);
+assert.equal(view(revised,[one,two],fixed.known).adjusted[2][4],115);
+for(const bad of [{...f,authorized:false},{...f,complete:false},{...f,sessions:sessions.slice(0,1)},
+  alter({prices:sessions[1].prices.slice(1)}),alter({prices:[price("F1",0,sessions[1].date),sessions[1].prices[1]]})])
+  assert.equal(view(bad).adjusted.length,0);
+assert.equal(view(f,[one,two],"2025-01-08T16:59:59Z").adjusted.length,0);
+assert.throws(()=>view(f,[{...one,known:"2025-01-06T18:00:00Z"},two]),/predates/);
+const three={...two,id:"F3",month:"2025-04",expiry:"2025-04-20"};
+const end=sessions[2].date;
+const multi=view({...f,sessions:[...sessions.slice(0,2),{...sessions[2],hold:"F3",
+  prices:[price("F2",126,end),price("F3",120,end)]}]},[one,two,three]);
+assert.equal(multi.adjusted[0][4],120);
+assert.equal(multi.adjusted[1][4],114);
+assert.equal(multi.adjusted[2][4],104);
+closeTo(multi.adjusted[2][6],100*120/110*120/126);
+assert.equal(multi.curve[2][6],30);
+console.log("Two-roll adjustments, revision timing, basis isolation and gap suppression passed.");
+
+const schedule=sessions.map(({date,hold})=>({date,hold}));
+const planned={...f,schedule};
+assert.equal(view(planned).adjusted.length,3);
+assert.throws(()=>view({...planned,sessions:[sessions[0],sessions[2]]}),/schedule/);
+assert.throws(()=>view({...planned,sessions:sessions.slice(0,2)}),/Missing session/);
+assert.throws(()=>view({...planned,schedule:[schedule[0],{...schedule[1],hold:"F1"},schedule[2]]}),/schedule/);
+assert.throws(()=>view(alter({prices:[{...sessions[1].prices[0],session:sessions[0].date}]})),/different trading/);
+assert.equal(view(planned,[one,two],"2025-01-06T19:00:00Z").chain.length,1);
+assert.equal(view(f,[one,two,{...three,known:"2025-01-10T00:00:00Z",multiplier:0}]).curve.length,2);
+assert.equal(calc({contracts:[one,two],futures:f,observations:[{known:"2025-01-10T00:00:00Z"}]},
+  "2025-01-09T00:00:00Z").adjusted.length,3);
+console.log("Explicit roll schedule, date gaps, holding mismatches and future input isolation passed.");

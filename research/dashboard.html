@@ -300,6 +300,18 @@ function openRow(row, useQuality = watchlistOnly){lastFocusedCompany=document.ac
   card.append(screenScoreRing(current.score, scoreLabel), description);
   box.append(card);
   appendCompanyPriceHistory(box, row);
+  // Keep the embedded market board separate from dated and user-supplied closes.
+  const symbol=report.sec_issuers && $("market-chart") && currentSymbol(row);
+  if(symbol) {
+    const openChart=action("View "+symbol+" chart",()=>{
+      close();
+      terminalSelect(row);
+      $("market-chart").click();
+    });
+    openChart.id="brief-market-chart";
+    const notice=interfaceNode("p","TradingView · delayed US prices. Opens the current market view outside the filing cutoff. Private price files stay in this browser.","val-note");
+    box.querySelector(".company-price-history > details").before(openChart,notice);
+  }
   box.append(heading('Company and periods'),line('SEC CIK',row.cik),line('Annual period end',row.period_end||'Unavailable'),line('Prior comparable period',row.prior_end||'Unavailable'),line('Market cap input',money(row.market_cap_usd)),line('Market cap date',row.market_cap_date||'Not supplied'));
   const capProof=row.market_cap_provenance;
   if(capProof){box.append(line('Market cap basis',capProof.source+(capProof.estimated?' · ESTIMATED':'')));if(capProof.estimated){box.append(line('Reported shares / observed date',fmt(capProof.shares)+' · '+capProof.shares_date),line('Shares filing date',capProof.shares_filed),line('Share-count accession',capProof.accession||'Unavailable'),line('Price date',capProof.price_date),line('Split adjustment',String(capProof.split_adjustment)+'× · '+capProof.split_source));box.append(action('Review share count and 10-Q in YELSKY',()=>{close();navigateWorkspace('terminal');terminalSelect(row);terminalTab('filing');}));const warning=document.createElement('p');warning.className='val-note';warning.textContent='Estimated equity value uses historical reported common shares, adjusted for covered splits, and an unadjusted daily close. It is not a current diluted share count or a verified company valuation. Issuance, buybacks and conversions since the share date are not modeled.';box.append(warning);}}

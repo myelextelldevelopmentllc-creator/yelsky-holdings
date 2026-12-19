@@ -1,4 +1,5 @@
 """Desktop checks on a loopback report. --archive uses saved public data."""
+import csv
 import json
 import shutil
 import sys
@@ -6,13 +7,9 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-url = sys.argv[1].rstrip("/") + "/"
-if urlsplit(url).hostname != "127.0.0.1":
-    raise SystemExit("Use a local report")
-archive = "--archive" in sys.argv
-
-with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+def check_trade_history(browser, url, archive=False):
+    if urlsplit(url).hostname != "127.0.0.1":
+        raise SystemExit("Use a local report")
     for width in (1280, 1440, 1920, 2560, 3440):
         p = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
         p.set_default_timeout(40000)
@@ -40,7 +37,23 @@ with sync_playwright() as pw:
         expect(rows.first.locator("td").last).to_have_text("2026-12-16" if archive else "2026-01-02")
         if not archive:
             expect(rows.first.locator("td").nth(3)).to_have_text("+5")
+        history = p.locator("#merchandise-history")
+        history.locator("summary").click()
+        expect(history.locator("tbody tr")).to_have_count(10 if archive else 2)
+        with p.expect_download() as receipt:
+            p.locator("#merchandise-export").click()
+        with open(receipt.value.path(), encoding="utf-8-sig") as stream:
+            exported=list(csv.DictReader(stream))
+        assert exported[0]["economy"]=="CAN" and exported[0]["year"]=="2025"
+        assert exported[0]["exports_url"].endswith("/TX.VAL.MRCH.CD.WT")
+        assert exported[0]["imports_url"].endswith("/TM.VAL.MRCH.CD.WT")
+        assert exported[0]["export_updated"]==exported[0]["import_updated"]
+        if not archive:
+            assert exported[0]["balance_usd"]=="1" and exported[0]["total_usd"]=="5"
+            assert exported[0]["prior_total_usd"]=="0" and exported[0]["total_error_usd"]=="5"
+            assert exported[1]["balance_usd"]=="0" and exported[1]["total_error_usd"]==""
         year.select_option("2024")
+        expect(history.locator("tbody tr").first.locator("td").nth(1)).to_have_text("2024")
         if archive:
             review.locator("summary").click()
             expect(rows.first.locator("td").first).to_have_text("2024")
@@ -49,8 +62,16 @@ with sync_playwright() as pw:
         p.locator("#global-economy > details > summary").click()
         p.locator("#economy-clear").click()
         expect(review).to_have_count(0)
+        expect(history).to_have_count(0)
+        expect(p.locator("#merchandise-export")).to_have_count(0)
         assert not errors, errors
         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
-        print(width, "archive" if archive else "fixture", "passed", flush=True)
+        print(width, "Trade history CSV and cutoff", "archive" if archive else "fixture", "passed", flush=True)
         p.close()
-    browser.close()
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+        check_trade_history(browser, sys.argv[1].rstrip("/") + "/", "--archive" in sys.argv)
+        browser.close()
