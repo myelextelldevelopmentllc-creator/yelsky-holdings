@@ -1,0 +1,175 @@
+"""Browser checks for isolated markets, regional tracking and paired research.
+Hosted checks use two temporary contexts and delete their synthetic snapshot.
+"""
+import json
+import sys
+import shutil
+import time
+from urllib.parse import urlparse
+from playwright.sync_api import sync_playwright, expect
+
+HOST = "https://yelsky-connected.myel-extelldevelopmentllc.workers.dev/"
+URL = sys.argv[1].rstrip("/")+"/"
+online = URL.startswith("https://")
+storage = {}
+
+
+def fixture(route):
+    request = route.request
+    path = urlparse(request.url).path.strip("/")
+    headers = {"Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"Authorization, If-Match, Content-Type",
+               "Access-Control-Allow-Methods":"GET, PUT, DELETE"}
+    if request.method == "OPTIONS":
+        return route.fulfill(status=204,headers=headers)
+    if path == "market":
+        return route.fulfill(body="<p>Fixture</p>",content_type="text/html")
+    status = 200
+    if path == "vault":
+        auth = request.headers["authorization"]
+        assert len(auth) == 50
+        item = storage.get(auth,{})
+        if request.method == "GET":
+            status = 200 if item else 404
+        elif request.headers.get("if-match") != '"'+str(item.get("revision",0))+'"':
+            status = 409
+        elif request.method == "DELETE":
+            storage.pop(auth)
+            status = 204
+        else:
+            assert "synthetic" not in request.post_data
+            item = {"revision":item.get("revision",0)+1,"box":request.post_data}
+            storage[auth] = item
+    else:
+        item = {"kind":path,"rows":[{"id":"ABC123","lon":25,"lat":60,"time":int(time.time()*1000)}],
+                "retrieved":int(time.time()*1000),"interval":60}
+    route.fulfill(status=status,body=json.dumps(item) if status!=204 else "",content_type="application/json",headers=headers)
+
+
+def vault(first,second):
+    for page in (first,second):
+        page.evaluate("location.hash='storage'")
+        expect(page.locator("#pairing-code")).to_be_visible(timeout=20000)
+    first.evaluate("""() => {
+      localStorage.setItem('yelsky.note.test','synthetic 1');
+      localStorage.setItem('unrelated.private','excluded');
+    }""")
+    first.locator("#vault-create").click()
+    code=first.locator("#pairing-code").input_value()
+    assert len(code)==86
+    def check(page,text):
+        expect(page.locator("#device-vault [role=status]")).to_contain_text(text,timeout=30000)
+    first.locator("#vault-save").click()
+    check(first,"version 1")
+    try:
+        field=second.locator("#pairing-code")
+        field.fill(("A" if code[0]!="A" else "B")+code[1:])
+        second.locator("#vault-restore").click()
+        check(second,"Cannot authenticate")
+        field.fill(code)
+        second.locator("#vault-restore").click()
+        check(second,"version 1")
+        assert second.evaluate("localStorage.getItem('yelsky.note.test')")== "synthetic 1"
+        assert second.evaluate("localStorage.getItem('unrelated.private')") is None
+        second.evaluate("localStorage.setItem('yelsky.note.test','synthetic 2')")
+        second.locator("#vault-save").click()
+        check(second,"version 2")
+        first.locator("#vault-save").click()
+        check(first,"vault changed")
+    finally:
+        first.locator("#vault-restore").click()
+        check(first,"Restored")
+        first.locator("#vault-delete").click()
+        check(first,"deleted")
+    assert first.locator("#pairing-code").input_value()==""
+    assert first.evaluate("localStorage.getItem('yelsky.note.test')")=="synthetic 2"
+    second.locator("#vault-restore").click()
+    check(second,"No snapshot")
+    second.locator("#vault-lock").click()
+    assert not storage
+    print("Two independent browsers: encrypted transfer, wrong key, exclusions, conflict, restore, lock and delete passed")
+
+
+def market(page):
+    page.evaluate("location.hash='desk'")
+    page.locator("#monitor-search").fill("AAPL")
+    assert not page.locator("#issuer-market iframe").count()
+    page.locator("#monitor-body tr").first.get_by_text("Market",exact=True).click()
+    expect(page.locator("#issuer-market iframe")).to_have_count(2)
+    assert all("NASDAQ%3AAAPL" in f.get_attribute("src") for f in page.locator("#issuer-market iframe").all())
+    if online:
+        for name in ("quote","news"):
+            frame=page.frame_locator(".feed-"+name).frame_locator("iframe").first
+            expect(frame.locator("body")).to_contain_text("Apple" if name=="quote" else " ",timeout=35000)
+            if name=="quote":
+                expect(frame.locator("body")).to_contain_text("Market cap",ignore_case=True,timeout=20000)
+            else:
+                expect(frame.locator("a[href]").first).to_be_attached(timeout=20000)
+    if not online:
+        page.evaluate("""() => {
+          window.WebSocket=class {
+            constructor() { window.fixtureStream=this; setTimeout(()=>this.onopen(),5); }
+            send(data) {this.subscribed=JSON.parse(data).symbol;}
+            close() {this.closed=true;}
+          };
+        }""")
+        page.locator("#personal-stream summary").click()
+        page.locator("#personal-stream input").fill("syntheticstreamtoken")
+        page.locator("#personal-stream").get_by_text("Connect live",exact=True).click()
+        output=page.locator("#personal-stream output")
+        expect(output).to_contain_text("waiting for AAPL")
+        assert page.evaluate("fixtureStream.subscribed==='AAPL'")
+        page.evaluate("""fixtureStream.onmessage({data:JSON.stringify({type:'trade',data:[
+          {p:5,t:Date.now()-90000,s:'AAPL'},{p:7,t:Date.now(),s:'MSFT'}]})})""")
+        expect(output).to_contain_text("waiting")
+        page.evaluate("""fixtureStream.onmessage({data:JSON.stringify({type:'trade',data:[
+          {p:205,t:Date.now(),s:'AAPL'}]})})""")
+        expect(output).to_contain_text("$205.00")
+        assert not page.locator("#personal-stream input").input_value()
+    page.evaluate("location.hash='desk'")
+    page.locator("#monitor-search").fill("MSFT")
+    if not online:
+        assert page.evaluate("fixtureStream.closed")
+    page.locator("#monitor-body button").first.click()
+    expect(page.locator("#issuer-market iframe")).to_have_count(0)
+    expect(page.locator("#issuer-market")).to_contain_text("MSFT")
+    page.evaluate("location.hash='news'")
+    page.locator("#market-news button").click()
+    expect(page.locator("#market-news iframe")).to_have_count(1)
+    page.locator("#market-news button").click()
+    print("Opt-in current quote, news, exchange identity and issuer switch passed")
+
+
+def tracking(page):
+    page.evaluate("location.hash='atlas'")
+    page.locator("#live-traffic summary").click()
+    for kind in ("flights","vessels","trains"):
+        page.locator("#track-"+kind).click()
+        expect(page.locator("#live-traffic svg circle").first).to_be_attached(timeout=30000)
+        print(kind,page.locator("#live-traffic svg circle").count(),"mapped")
+    page.locator("#live-traffic input").fill("ZZZZZZZZZ")
+    expect(page.locator("#live-traffic svg")).to_have_count(0)
+    page.locator("#live-traffic input").fill("")
+    page.locator("#live-traffic").get_by_text("Stop",exact=True).click()
+    expect(page.locator("#live-traffic svg")).to_have_count(0)
+
+
+with sync_playwright() as playwright:
+    browser=playwright.chromium.launch(executable_path=shutil.which("chromium"))
+    pages=[]
+    errors=[]
+    for width in (1440,390):
+        page=browser.new_page(viewport={"width":width,"height":900})
+        pages.append(page)
+        if not online:
+            page.route(HOST+"**",fixture)
+        page.on("dialog",lambda dialog:dialog.accept())
+        page.on("pageerror",lambda error:errors.append(error.name))
+        page.goto(URL,timeout=90000)
+        page.locator("#monitor-body button").first.wait_for(timeout=150000)
+    vault(*pages)
+    for page in pages:
+        market(page)
+        tracking(page)
+        assert page.locator("html").evaluate("el=>el.scrollWidth<=innerWidth")
+    assert not errors,errors
+    browser.close()

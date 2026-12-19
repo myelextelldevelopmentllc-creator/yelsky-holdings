@@ -1,0 +1,256 @@
+// Opt-in, present-day feeds are deliberately outside the dated SEC report.
+const connectedHost = "https://yelsky-connected.myel-extelldevelopmentllc.workers.dev/";
+function currentSymbol(row) {
+  const venue = {NASDAQ:"NASDAQ",N:"NYSE",A:"AMEX",P:"NYSEARCA",Z:"CBOE"}[row?.exchange];
+  if (!venue || !/^[A-Z][A-Z0-9.]{0,11}$/.test(row.ticker)) return "";
+  return venue+":"+row.ticker;
+}
+function connectedLink(text, href) {
+  const a=tn("a",text);
+  a.href=href;
+  a.target="_blank";
+  a.rel="noopener noreferrer";
+  return a;
+}
+function marketPanel(host, symbol, newsOnly=false, open=false) {
+  host.querySelector("#personal-stream")?.disconnect();
+  host.replaceChildren();
+  if (!symbol && !newsOnly) {
+    if (terminalState.selected) host.append(tn("p","No verified exchange symbol for this listing.","val-note"));
+    return;
+  }
+  const body=tn("div",undefined,"feed-grid");
+  const title=newsOnly ? "Stock market news" : symbol+" · Price, market cap & news";
+  const button=tb(title,()=>show(!body.childElementCount));
+  function show(active) {
+    body.replaceChildren();
+    button.textContent=(active?"Close ":"Open ")+title;
+    button.setAttribute("aria-expanded",String(active));
+    if (!active) return;
+    for (const view of newsOnly?["news"]:["quote","news"]) {
+      const frame=tn("iframe");
+      frame.title=(symbol||"Market")+(view==="news"?" news":" quote and market capitalization");
+      frame.className="feed-"+view;
+      frame.referrerPolicy="no-referrer";
+      frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox");
+      frame.src=connectedHost+"market?"+new URLSearchParams({view,symbol});
+      body.append(frame);
+    }
+    const source=symbol?"symbols/"+symbol.replace(":","-")+"/":"news/";
+    body.append(connectedLink("Open directly on TradingView ↗","https://www.tradingview.com/"+source));
+  }
+  host.append(button,tn("small"," TradingView · delayed US prices · current provider news. Separate from dated scans and exports.","val-note"),body);
+  if (symbol) host.append(personalStream(symbol));
+  show(open);
+}
+function initConnected() {
+  const panel=tn("div",undefined,"connected-panel");
+  panel.id="issuer-market";
+  $("terminal-selected").after(panel);
+  marketPanel(panel,currentSymbol(terminalState.selected));
+  const room=tn("section",undefined,"connected-panel");
+  room.id="market-news";
+  const heading=$("view-news").querySelector(".page-heading");
+  heading.querySelector("p").textContent="Follow current stock news and review filing events separately.";
+  heading.after(room);
+  if (report.news_status!=="available") $("news-query").closest("section").hidden=true;
+  marketPanel(room,"",true);
+  $("price-connection").textContent="Market · delayed US quotes or personal stream";
+  function disconnect() {
+    $("personal-stream")?.disconnect();
+  }
+  new MutationObserver(()=>{
+    if ($("view-terminal").hidden) disconnect();
+  }).observe($("view-terminal"),{attributes:true,attributeFilter:["hidden"]});
+  window.addEventListener("pagehide",disconnect);
+  initTraffic();
+  initVault();
+}
+function initTraffic() {
+  const panel=tn("details",undefined,"connected-panel"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="live-traffic";
+  const status=tn("p"), source=tn("p",undefined,"val-note"), display=tn("div");
+  status.setAttribute("role","status");
+  panel.append(tn("summary","Live transport · Finland & Gulf of Finland"),controls,status,source,display);
+  $("view-atlas").querySelector(".monitor-header").after(panel);
+  const feeds={vessels:"Vessels · AIS",flights:"Flights · ADS-B",trains:"Rail"};
+  const buttons={}, filter=tn("input");
+  filter.placeholder="Find ID or callsign";
+  filter.setAttribute("aria-label","Filter live transport");
+  let selected="", task, timer, expiry, data;
+  const format=time=>new Date(time).toISOString().slice(11,19);
+  function stop() {
+    task?.abort();
+    clearTimeout(timer);
+    clearTimeout(expiry);
+    display.replaceChildren();
+    status.textContent="Select a feed to start. Positions expire after five minutes. For research only.";
+    source.replaceChildren();
+    data=null;
+    selected="";
+    for (const b of Object.values(buttons)) b.setAttribute("aria-pressed","false");
+  }
+  function paint() {
+    clearTimeout(expiry);
+    if (!data) return;
+    const fresh=data.rows.filter(r=>Date.now()-r.time<300000);
+    const rows=fresh.filter(r=>r.id.toLowerCase().includes(filter.value.trim().toLowerCase()));
+    display.replaceChildren();
+    status.textContent=rows.length+" of "+fresh.length+" recent positions · "+feeds[selected]+
+      " · retrieved "+new Date(data.retrieved).toISOString().slice(0,19).replace("T"," ")+" UTC · refresh every "+data.interval+"s";
+    if (fresh.length) expiry=setTimeout(paint,Math.max(100,Math.min(...fresh.map(r=>r.time))+300010-Date.now()));
+    if (!rows.length) {
+      display.append(tn("p",fresh.length?"No matching positions.":"No recent positions. Waiting for the next refresh."));
+      return;
+    }
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","197 23 16 10");
+    svg.setAttribute("role","img");
+    svg.setAttribute("aria-label",feeds[selected]+" · Finland and nearby waters");
+    const draw=(tag,attrs,title)=>{
+      const node=document.createElementNS(svg.namespaceURI,tag);
+      for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+      if (title) {
+        const label=document.createElementNS(svg.namespaceURI,"title");
+        label.textContent=title;
+        node.append(label);
+      }
+      svg.append(node);
+      return node;
+    };
+    for (const [,name,d] of atlasData.areas) draw("path",{d,fill:"var(--surface-2)",stroke:"var(--muted)","stroke-width":.015},name);
+    for (const [name,x,y] of [["Helsinki",24.94,60.17],["Tallinn",24.75,59.44],["Oulu",25.47,65.01],["Turku",22.27,60.45]])
+      draw("text",{x:180+x,y:90-y,fill:"var(--ink)","font-size":.29}).textContent=name;
+    const dots=rows.map(r=>draw("circle",{cx:180+r.lon,cy:90-r.lat,r:.066,fill:"var(--accent)",stroke:"var(--ink)","stroke-width":.01},r.id+" · "+format(r.time)));
+    const table=tn("div"), detail=tn("p","Select a dot or identifier to locate a position.");
+    let page=0, active;
+    const focus=i=>{
+      active?.setAttribute("r",".066");
+      active?.setAttribute("fill","var(--accent)");
+      active=dots[i];
+      active.setAttribute("r",".16");
+      active.setAttribute("fill","var(--gold)");
+      svg.append(active);
+      const r=rows[i];
+      detail.textContent=[r.id,r.lat.toFixed(4)+"° N",r.lon.toFixed(4)+"° E",format(r.time)+" UTC"].join(" · ");
+    };
+    dots.forEach((dot,i)=>dot.onclick=()=>focus(i));
+    function render() {
+      const prev=tb("Previous",()=>{page--;render();}),next=tb("Next",()=>{page++;render();});
+      prev.disabled=!page;
+      next.disabled=(page+1)*12>=rows.length;
+      table.replaceChildren(terminalTable(["Identifier","Latitude","Longitude","Seen UTC"],
+        rows.slice(12*page,12*page+12).map((r,i)=>[tb(r.id,()=>focus(12*page+i)),r.lat.toFixed(4),r.lon.toFixed(4),format(r.time)])),
+        prev,tn("span"," "+(page+1)+" / "+Math.ceil(rows.length/12)+" "),next);
+    }
+    render();
+    display.append(svg,detail,table);
+  }
+  async function refresh() {
+    if (document.hidden || $("view-atlas").hidden || !panel.open) return stop();
+    const controller=task=new AbortController();
+    try {
+      const res=await fetch(connectedHost+selected,{credentials:"omit",redirect:"error",signal:controller.signal});
+      if(!res.ok) throw Error();
+      const result=await res.json();
+      if (task!==controller || controller.signal.aborted) return;
+      if (result.kind!==selected) throw Error();
+      data=result;
+      paint();
+    } catch {
+      if (task!==controller || controller.signal.aborted) return;
+      data=null;
+      display.replaceChildren();
+      status.textContent="No current response. Retrying in one minute.";
+    }
+    timer=setTimeout(refresh,(data?.interval||60)*1000);
+  }
+  for (const [key,label] of Object.entries(feeds)) {
+    buttons[key]=tb(label,()=>{
+      stop();
+      filter.value="";
+      selected=key;
+      buttons[key].setAttribute("aria-pressed","true");
+      status.textContent="Loading "+label+"…";
+      source.append(...(key==="flights"?[connectedLink("ADSB.lol","https://www.adsb.lol/")," · ",
+        connectedLink("ODbL 1.0","https://opendatacommons.org/licenses/odbl/1-0/")," · Airline callsigns within 100 nm of 60° N, 25° E"]:
+        [connectedLink("Fintraffic / Digitraffic","https://www.digitraffic.fi/en/")," · ",
+        connectedLink("CC BY 4.0","https://creativecommons.org/licenses/by/4.0/")]),
+        " · Filtered and reformatted, up to 1,000 positions. No warranty. Never use for navigation. Independent of the historical cutoff.");
+      refresh();
+    });
+    buttons[key].id="track-"+key;
+    controls.append(buttons[key]);
+  }
+  controls.append(filter,tb("Stop",stop));
+  filter.oninput=paint;
+  panel.ontoggle=()=>{if(!panel.open) stop();};
+  document.addEventListener("visibilitychange",()=>{if (document.hidden) stop();});
+  new MutationObserver(()=>{if ($("view-atlas").hidden) stop();}).observe($("view-atlas"),{attributes:true,attributeFilter:["hidden"]});
+  stop();
+}
+
+// A personal streaming entitlement stays in the current tab. Never send it to
+// Graphite, include it in exports or persist it with browser research.
+function personalStream(symbol) {
+  const ticker=symbol.split(":")[1];
+  const panel=tn("details"), input=tn("input"), status=tn("output");
+  panel.id="personal-stream";
+  input.type="password";
+  input.autocomplete="off";
+  input.placeholder="Personal Finnhub token";
+  input.setAttribute("aria-label",input.placeholder);
+  let socket,deadline,expiry,last;
+  function stop(message="Disconnected.") {
+    clearTimeout(deadline);
+    clearTimeout(expiry);
+    const current=socket;
+    socket=null;
+    current?.close();
+    input.value="";
+    status.textContent=message;
+  }
+  const start=tb("Connect live",()=>{
+    const token=input.value.trim();
+    if (!/^[A-Za-z0-9_-]{12,128}$/.test(token)) {
+      status.textContent="Enter your personal token.";
+      return;
+    }
+    stop("Connecting…");
+    last=0;
+    let ws;
+    try {ws=socket=new WebSocket("wss://ws.finnhub.io?token="+encodeURIComponent(token));}
+    catch {stop("Connection unavailable.");return;}
+    deadline=setTimeout(()=>stop("Connection timed out."),15000);
+    ws.onopen=()=>{
+      if (socket!==ws) return;
+      clearTimeout(deadline);
+      ws.send(JSON.stringify({type:"subscribe",symbol:ticker}));
+      status.textContent="Connected · waiting for "+ticker+" trades during market hours.";
+    };
+    ws.onmessage=event=>{
+      if (socket!==ws) return;
+      let message;
+      try {message=JSON.parse(event.data);} catch {return;}
+      if (message.type==="error") {stop("Check your Finnhub token and exchange access.");return;}
+      if (message.type!=="trade" || !Array.isArray(message.data)) return;
+      for (const trade of message.data) {
+        const {p,t,s}=trade||{};
+        if (s!==ticker || !Number.isFinite(p) || p<=0 || !Number.isSafeInteger(t) ||
+          t<last || t>Date.now()+5000 || Date.now()-t>=60000) continue;
+        last=t;
+        status.textContent=ticker+" · $"+p.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:6})+
+          " · Finnhub trade · "+new Date(t).toISOString().slice(11,19)+" UTC";
+        clearTimeout(expiry);
+        expiry=setTimeout(()=>{status.textContent="Connected · no recent trade for "+ticker+".";},Math.max(0,t+60000-Date.now()));
+      }
+    };
+    ws.onclose=ws.onerror=()=>{if(socket===ws) stop("Disconnected. Check feed access before reconnecting.");};
+  });
+  panel.append(tn("summary","Live trades · "+ticker+" · personal feed"),
+    tn("p","Connect directly to Finnhub with your own authorized personal subscription. One connection per token. Your token stays out of Graphite storage. Quotes depend on market hours and permissions. "),
+    connectedLink("Finnhub account ↗","https://finnhub.io/dashboard"),input,start,tb("Disconnect",()=>stop()),status);
+  panel.ontoggle=()=>{if (!panel.open) stop();};
+  panel.disconnect=()=>stop();
+  return panel;
+}

@@ -135,6 +135,7 @@ function terminalSelect(row) {
     $("terminal-chart-status").textContent = "Load history for the selected issuer.";
   }
   terminalState.selected = row;
+  if ($('issuer-market')) marketPanel($('issuer-market'),currentSymbol(row));
   terminalState.request++;
   $("terminal-selected").textContent =
     row ? row.ticker + " / " + row.name + " · " + row.exchange : "Select a company to begin";
@@ -268,7 +269,7 @@ function renderTerminalSnapshot() {
             : key === "close"
               ? "$" + value.toFixed(2)
               : money(value)
-          : "Unavailable",
+          : report.sec_issuers && key==="market_cap" && currentSymbol(row) ? "See Market above" : "Unavailable",
       ),
     );
     grid.append(card);
