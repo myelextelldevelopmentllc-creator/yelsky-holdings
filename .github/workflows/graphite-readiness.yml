@@ -1,0 +1,50 @@
+name: Graphite private storage and provider readiness
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  readiness:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check service availability without printing settings, identifiers or credentials
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HAS_DOMAIN: ${{ secrets.ACCESS_TEAM_DOMAIN != '' || vars.ACCESS_TEAM_DOMAIN != '' }}
+          HAS_AUD: ${{ secrets.ACCESS_AUD != '' || vars.ACCESS_AUD != '' }}
+          HAS_OWNER: ${{ secrets.PRIVATE_RESEARCH_EMAIL != '' || vars.PRIVATE_RESEARCH_EMAIL != '' }}
+          HAS_AISSTREAM: ${{ secrets.AISSTREAM_API_KEY != '' }}
+          HAS_FMP: ${{ secrets.FMP_API_KEY != '' }}
+          HAS_MASSIVE: ${{ secrets.MASSIVE_API_KEY != '' }}
+          HAS_FINNHUB: ${{ secrets.FINNHUB_API_KEY != '' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+          from urllib.error import HTTPError
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args):
+                  return None
+          account = os.environ["ACCOUNT_ID"]
+          assert re.fullmatch("[0-9A-Fa-f]{32}", account)
+          root = "https://api.cloudflare.com/client/v4/accounts/" + account + "/"
+          for path in ("d1/database?name=yelsky-private-research","access/apps","storage/kv/namespaces?per_page=1",
+                       "workers/scripts/yelsky-holdings-research/settings"):
+              try:
+                  req = Request(root + path, headers={"Authorization":"Bearer " + os.environ["CF_TOKEN"]})
+                  with build_opener(NoRedirect()).open(req,timeout=20) as response:
+                      data = json.load(response)["result"]
+                  print(path.split("?")[0], "reachable")
+                  if path.startswith("workers/"):
+                      names = {b["name"] for b in data["bindings"]}
+                      for n in ("ACCESS_TEAM_DOMAIN","ACCESS_AUD","PRIVATE_RESEARCH_EMAIL","RESEARCH_DB"):
+                          print(n, "configured",n in names)
+                  if path.startswith("d1/"):
+                      print("Designated private database exists",any(x["name"]=="yelsky-private-research" for x in data))
+              except HTTPError as e:
+                  print(path.split("?")[0],"HTTP",e.code)
+              except (ValueError, KeyError, TypeError, OSError):
+                  print("Service status unavailable")
+          PY
