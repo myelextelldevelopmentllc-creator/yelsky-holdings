@@ -3,7 +3,7 @@ const {researchDestinations,matchResearchDestination}=vm.runInNewContext(
   fs.readFileSync("research/terminal_shell.js","utf8")+";({researchDestinations,matchResearchDestination})");
 const entries=researchDestinations();
 const ids=input=>Array.from(matchResearchDestination(entries,input), d=>d.panel);
-assert.equal(entries.length,39);
+assert.equal(entries.length,44);
 assert.equal(new Set(ids("")).size,entries.length);
 for (const entry of entries) {
   assert.match(entry.panel,/^[a-z][a-z-]+$/);
@@ -22,4 +22,15 @@ assert.deepEqual(ids("how can I"),[]);
 assert.deepEqual(ids("#private-feed-settings"),[]);
 assert.deepEqual(ids("..."),[]);
 assert.deepEqual(ids("x".repeat(1000)),[]);
-console.log("39 destinations, scoped routes, keywords, question matching and empty states passed");
+for (const [query,panel] of [
+  ["futures roll","derivative-contracts"],
+  ["fund holdings","fund-disclosures"],
+  ["bulk ticker","bulk-match"],
+  ["identifier converter","identifier-desk"],
+  ["WASDE wheat","release-analysis"],
+  ["USDA sales","release-analysis"],
+]) {
+  assert.deepEqual(ids(query),[panel]);
+  assert.equal(entries.find(x=>x.panel===panel).route,panel==="release-analysis"?"desk":"identity");
+}
+console.log("44 destinations, scoped routes, keywords, question matching and empty states passed");

@@ -213,4 +213,6 @@ with sync_playwright() as p:
     if url.startswith("http://127.0.0.1:"):
         from browser_futures_curve import check_futures_curve
         check_futures_curve(browser, url)
+        from browser_research_routes import check_research_routes
+        check_research_routes(browser, url)
     browser.close()
