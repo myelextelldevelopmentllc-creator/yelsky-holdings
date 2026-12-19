@@ -735,7 +735,9 @@ function disclosureCue(line,topic) {
   const denied=/\b(not|never|no|neither|without|denied)\b/i.test(line);
   if(topic==="Regulatory") {
     const ended=/\b(terminat(?:e|ed|ing|ion)|rescind(?:ed)?|lifted|withdrawn|dismissed|vacated)\b/i.test(line);
-    const opened=/\b(issued|issuance|entered into|initiated|commenced|imposed|opened)\b/i.test(line);
+    // Announcing an event does not itself initiate a regulatory action.
+    const action=line.replace(/\bissued (?:an? |the )?(?:news|press) release\b/gi," ");
+    const opened=/\b(issued|issuance|entered into|initiated|commenced|imposed|opened)\b/i.test(action);
     const conditionalEnd=/\b(?:until|unless|subject to|request(?:ed|ing)?|seeking|seek)\b/i.test(line);
     if(denied || possible || ended && (opened || conditionalEnd)) return "Disposition uncertain";
     return ended?"Termination language":opened?"Initiation language":"Disposition unspecified";
@@ -752,6 +754,10 @@ function disclosureCue(line,topic) {
     return [who,status,percentage,timing].filter(Boolean).join(" · ");
   }
   if(topic==="Tone" && /\bmaterial weakness(?:es)?\b/i.test(line)) {
+    // Auditors describe testing for a risk even in a clean opinion.
+    // Preserve mixed findings for review instead of discarding the passage.
+    if (/\bassess(?:ing|ed) the risks? that (?:a )?material weakness(?:es)? (?:(?:may|might|could) )?exist(?:s|ed)?\b/i.test(line) &&
+        /\b(our audit|audit procedures)\b/i.test(line)) return "Audit procedure · check opinion separately";
     if (/\bno material weakness(?:es)?\b/i.test(line) && /\b(previously|prior years?|historically)\b/i.test(line))
       return "Mixed periods · check dates";
     if (/\bunremediated\b/i.test(line)) return "Unremediated wording";
@@ -761,11 +767,61 @@ function disclosureCue(line,topic) {
   return "";
 }
 
+function eligibleEarlierFiling(r,p) {
+  return p.cik===r.cik && p.filed<r.filed && p.accession!==r.accession &&
+    (!r.form.endsWith("/A") || (p.form.replace(/\/A$/,"")===r.form.slice(0,-2) && p.period===r.period));
+}
+
 function earlierDisclosures(item,reports) {
-  const r=item.report;
-  return reports.filter(p=>p.cik===r.cik && p.filed<r.filed && p.accession!==r.accession &&
-    (!r.form.endsWith("/A") || (p.form.replace(/\/A$/,"")===r.form.slice(0,-2) && p.period===r.period)) &&
+  return reports.filter(p=>eligibleEarlierFiling(item.report,p) &&
     p.matches.some(m=>m.topic===item.m.topic));
+}
+
+// Recompute from the visible topic on every edit. A saved analyst link is
+// evidence of review, never automatic confirmation that an event occurred.
+function disclosureLineage(rows) {
+  const topics=new Map(), links=new Map(), successors=new Map();
+  const key=(accession,topic)=>JSON.stringify([accession,topic]);
+  const party=s=>s.trim().replace(/\s+/g," ").toLowerCase();
+  for(const item of rows) {
+    const id=key(item.report.accession,item.m.topic);
+    if(!topics.has(id)) topics.set(id,[]);
+    topics.get(id).push(item);
+  }
+  for(const item of rows) {
+    const e=item.entry;
+    if(item.review!=="Relevant" || !e?.prior || !/^(0|[1-9]\d*)$/.test(e.passageIndex)) continue;
+    const prev=topics.get(key(e.prior,item.m.topic))?.[Number(e.passageIndex)];
+    if(!prev || !eligibleEarlierFiling(item.report,prev.report)) continue;
+    links.set(item,prev);
+    successors.set(prev,(successors.get(prev)||0)+1);
+  }
+  function inspect(item) {
+    let current=item, depth=0;
+    while(true) {
+      const e=current.entry;
+      if(current.review!=="Relevant") return "Unresolved · earlier passage marked "+current.review;
+      if(!e) return "Unresolved · earlier finding missing";
+      if(party(e.party)!==party(item.entry.party)) return "Unresolved · named parties differ";
+      if(e.outcome==="Scope unresolved") return "Unresolved · check scope";
+      if(e.outcome==="Original disclosure") {
+        if(current.report.form.endsWith("/A") || e.prior) return "Unresolved · check origin";
+        return depth?"Analyst chain to original · "+depth+" link"+(depth===1?"":"s"):"Analyst origin";
+      }
+      if(!e.prior) return "Unresolved · no earlier passage linked";
+      const previous=links.get(current);
+      if(!previous) return "Unresolved · earlier passage unavailable";
+      if(successors.get(previous)>1) return "Unresolved · multiple findings cite one passage";
+      if(previous.entry?.outcome==="Withdraws earlier terms") return "Unresolved · earlier withdrawal";
+      // Earlier eligibility strictly decreases the filing date on every step.
+      current=previous;
+      depth++;
+    }
+  }
+  const result=new Map();
+  for(const item of rows) if(item.review==="Relevant" && item.entry)
+    result.set(item,inspect(item));
+  return result;
 }
 
 function passageWorksheet(item,redraw,reports) {
@@ -859,7 +915,7 @@ function filingPassages(lines,documentName,contract=false) {
     if (heading) section=heading[0];
     const uncertain=/\b(?:may|might|could|would|if|possible|hypothetical|potential|risk of)\b/i.test(line);
     const negated=/\b(?:not|no|never|denied|without|neither|withdrawn|rescinded)\b/i.test(line);
-    const actor=line.match(/\b(?:SEC|DOJ|FTC|FDA|EPA|CFPB|OCC|Federal Reserve|Department of Justice|Securities and Exchange Commission)\b/i)?.[0];
+    const actor=line.match(/\b(?:SEC|DOJ|FTC|FDA|EPA|CFPB|OCC|Office of the Comptroller of the Currency|Federal Reserve|Department of Justice|Securities and Exchange Commission)\b/i)?.[0];
     const effective=passageDate(line);
     const context=[];
     for(let i=index+1;i<=index+2 && i<lines.length;i++) {
@@ -870,6 +926,7 @@ function filingPassages(lines,documentName,contract=false) {
       if (matches.length>=2000 || line.length>12000) throw Error("Passage limit exceeded. Review the source directly.");
       const cue=disclosureCue(line,topic);
       if (topic==="Tone") {
+        if (cue==="Audit procedure · check opinion separately") signal="Check qualification";
         if (cue==="Remediation wording") signal="Review remediation";
         if (cue==="Remediation uncertain" || cue==="Mixed periods · check dates") signal="Check qualification";
       }
@@ -920,9 +977,17 @@ function renderFilingPassages(host,reports) {
     result.replaceChildren(valElement("p",rows.length+" candidate lines in "+reports.length+" filings · "+
       rows.filter(r=>r.review==="Relevant").length+" marked relevant. Review state stays in this result only.","val-note"));
     const reviewed=rows.filter(r=>r.entry && r.review==="Relevant");
-    if (reviewed.length) result.append(terminalTable(["Analyst party","Effective","Finding","Limits","Relationship","Prior filing","Filed","Accession","Locator"],
-      reviewed.map(({entry:e,report:r,m})=>[e.party,e.effective||"Unknown",e.finding,e.exception,e.outcome,earlierSource(e),r.filed,r.accession,
-        m.documentName+" · "+m.section+" · "+m.line])));
+    if (reviewed.length) {
+      const states=disclosureLineage(rows);
+      const unresolved=reviewed.filter(item=>states.get(item).startsWith("Unresolved")).length;
+      result.append(valElement("p",unresolved+" of "+reviewed.length+" findings unresolved. Links compare analyst-entered parties and passages. Check event identity and dates in the filings.","val-note"),
+        terminalTable(["Analyst party","Effective","Finding","Limits","Relationship and evidence","Prior filing","Filed","Accession","Locator"],
+          reviewed.map(item=>{
+            const {entry:e,report:r,m}=item;
+            return [e.party,e.effective||"Unknown",e.finding,e.exception,e.outcome+" · "+states.get(item),earlierSource(e),r.filed,r.accession,
+              m.documentName+" · "+m.section+" · "+m.line];
+          })));
+    }
     for (const item of rows.slice(offset,offset+10)) {
       const {m,report:r}=item, link=valElement("a",r.accession), status=valElement("select");
       link.href=r.url;link.target="_blank";link.rel="noopener noreferrer";
