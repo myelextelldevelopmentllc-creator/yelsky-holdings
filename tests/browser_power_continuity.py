@@ -17,7 +17,7 @@ def check_residential_power(browser, local_server):
 def check_width(browser, url, width):
     page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
     page.set_default_timeout(12000)
-    page.clock.set_fixed_time("2026-12-19T00:00:00Z")
+    page.clock.set_fixed_time("2026-12-24T00:00:00Z" if width == 3440 else "2026-12-19T00:00:00Z")
     errors, calls = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
     endpoint = "https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev/series"
@@ -41,6 +41,8 @@ def check_width(browser, url, width):
     expect(area).to_contain_text("Indicator refresh unavailable")
     expect(table.locator("strong")).to_have_text("18.17")
     expect(table).to_contain_text("2026-11-24")
+    if width == 3440:
+        expect(table).to_contain_text("newer issue due")
     expect(table.locator("a")).to_have_attribute("href",
         "https://www.eia.gov/electricity/monthly/epm_table_grapher.php?t=epmt_5_03")
     expect(area.locator("[data-series]")).to_have_count(0)
