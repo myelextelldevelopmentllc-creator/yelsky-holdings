@@ -16,7 +16,7 @@ The SEC monitor connects current ticker associations to issuer filings and USD f
 
 Find an issuer in the monitor and select **Market** beside the ticker. Check the exchange and company name inside TradingView. The provider controls availability and timing. [US widget prices are delayed](https://www.tradingview.com/widget-docs/markets/north-america/). The provider opens when you request it and receives the selected symbol. Select another issuer to clear the previous display. Open **News & events** for market-wide headlines. Articles may require publisher access.
 
-The [StockScan widget](https://stockscan.io/products/widgets) refreshes every minute. Provider delays can apply. This public display requires no API token.
+Expand **Markets** above the SEC monitor to select the equity screener, sector heatmap, cryptocurrency market, FX cross rates, calendar or an interactive chart. These provider panels need no API token. **Open market chart** on a supported issuer starts the chart on that listing. Check the symbol, quote source and timestamp before using a price. Closing the panel stops its external display.
 
 **Live price** on the production site uses the repository owner's existing server subscription. It checks the provider every five seconds while the panel is active. The quote timestamp is the time of the provider observation. A closed market or inactive symbol can leave the latest price unchanged. The provider credential stays on the server.
 

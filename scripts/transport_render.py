@@ -52,31 +52,3 @@ with sync_playwright() as p:
     direct.wait_for_timeout(8500)
     inspect(direct)
     browser.close()
-
-# Compare documented widget setups with ordinary third-party iframe rendering.
-with sync_playwright() as p:
-    browser=p.chromium.launch()
-    page=browser.new_page()
-    observe(page)
-    page.on("requestfailed",lambda r:print("Request failure",origin(r.url),r.resource_type,r.failure) if
-            "stockscan" in r.url or "shiptracking" in r.url else None)
-    page.on("console",lambda m:print("Provider warning",m.text.split("?")[0][:120]) if m.type=="error" else None)
-    page.on("response",lambda r:print("Document",urlsplit(r.url).netloc,urlsplit(r.url).path[:50],r.status)
-            if r.request.resource_type=="document" or "stockscan" in r.url else None)
-    base="https://yelsky-graphite.myel-extelldevelopmentllc.workers.dev/"
-    samples=[
-        ("geops",f'<iframe src="{MAP}" width="1000" height="680"></iframe>'),
-        ("geops origin",f'<iframe src="{MAP}" referrerpolicy="origin" width="1000" height="680"></iframe>'),
-        ("AIS","<div style='width:1000px;height:680px'><script id='myshiptrackingscript' src='https://www.myshiptracking.com/js/widgetApi.js' async defer></script></div>"),
-        ("AIS frame",'<iframe src="https://www.myshiptracking.com/?embed=true" width="1000" height="680"></iframe>'),
-        ("StockScan",'<script async src="https://widget.stockscan.io/widget.js"></script><div class="stockscan-widget" data-type="price-block" data-symbols="MSFT" data-theme="dark" style="width:150px"></div>')
-    ]
-    for name,sample in samples:
-        print("Checking",name)
-        page.route(base+"widget-test",lambda r:r.fulfill(content_type="text/html",body="<!doctype html><body>"+sample),times=1)
-        page.goto(base+"widget-test",wait_until="domcontentloaded")
-        page.wait_for_timeout(6000)
-        inspect(page)
-        if name=="StockScan":
-            print("Numeric quote displayed",page.locator(".stockscan-widget").evaluate("el=>/[0-9]/.test(el.innerText)"))
-    browser.close()

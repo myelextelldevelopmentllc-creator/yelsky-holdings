@@ -41,22 +41,3 @@ jobs:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PROVIDER: ${{ inputs.mode == 'deploy' && secrets.FINNHUB_API_KEY || '' }}
         run: python3 scripts/quote_device.py
-      - name: Verify public quote delivery without retaining prices
-        if: inputs.mode == 'deploy'
-        run: |
-          python3 -m pip install playwright
-          python3 -m playwright install chromium
-          python3 - <<'PY'
-          from playwright.sync_api import sync_playwright, expect
-          import re
-          with sync_playwright() as p:
-              browser=p.chromium.launch()
-              page=browser.new_page(viewport={"width":205,"height":133})
-              page.on("response",lambda r: print("Widget response",r.status) if "widget.stockscan.io" in r.url else None)
-              page.on("console",lambda m: print(m.text[:130]) if "Content Security Policy" in m.text else None)
-              page.goto("https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev/public/MSFT")
-              expect(page.locator(".stockscan-widget")).to_contain_text("MSFT",timeout=25000)
-              expect(page.locator(".stockscan-widget")).to_contain_text(re.compile(r"\d+\.\d+"),timeout=20000)
-              print("Public MSFT widget contains symbol and numeric price",page.locator("body").evaluate("e=>[e.scrollWidth,e.scrollHeight]"))
-              browser.close()
-          PY

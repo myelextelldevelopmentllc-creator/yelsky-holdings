@@ -2,6 +2,7 @@
 Hosted checks use two temporary contexts and delete their synthetic snapshot.
 """
 import json
+import re
 import sys
 import shutil
 import time
@@ -169,7 +170,7 @@ def market(page):
     assert not page.locator("#issuer-market iframe").count()
     page.locator("#monitor-body tr").first.get_by_text("Market",exact=True).click()
     expect(page.locator("#issuer-market .feed-grid iframe")).to_have_count(2)
-    expect(page.locator("#owner-price iframe")).to_have_count(1)
+    expect(page.locator("#owner-price").get_by_text("Live price",exact=True)).to_be_visible()
     assert all("NASDAQ%3AAAPL" in f.get_attribute("src") for f in page.locator("#issuer-market .feed-grid iframe").all())
     if online:
         for name in ("quote","news"):
@@ -177,8 +178,19 @@ def market(page):
             expect(frame.locator("body")).to_contain_text("Apple" if name=="quote" else " ",timeout=35000)
             if name=="quote":
                 expect(frame.locator("body")).to_contain_text("Market cap",ignore_case=True,timeout=20000)
+                expect(frame.locator("body")).to_contain_text(re.compile(r"\d+\.\d+"),timeout=20000)
             else:
                 expect(frame.locator("a[href]").first).to_be_attached(timeout=20000)
+    if online and "holdings-research" in URL:
+        owner=page.locator("#owner-price")
+        owner.get_by_text("Live price",exact=True).click()
+        expect(owner.locator("output")).to_contain_text("Owner approval required",timeout=15000)
+        code=owner.locator("input").input_value()
+        assert re.fullmatch(r"[a-f0-9]{64}",code)
+        assert page.evaluate("localStorage.getItem('yelsky.quote.device')")!=code
+        owner.get_by_text("Forget price access").click()
+        assert page.evaluate("localStorage.getItem('yelsky.quote.device')") is None
+        print("Unapproved owner quote denied and device forgotten")
     if not online:
         owner=page.locator("#owner-price")
         owner.get_by_text("Live price",exact=True).click()
@@ -244,7 +256,15 @@ def tracking(page):
         expect(page.locator("#live-traffic iframe")).to_be_visible()
         if online:
             if kind=="vessels":
-                expect(frame.locator("iframe").first).to_be_visible(timeout=25000)
+                for attempt in range(3):
+                    try:
+                        expect(frame.frame_locator("iframe").first.locator("canvas").first).to_be_attached(timeout=16000)
+                        break
+                    except AssertionError:
+                        if attempt==2:
+                            raise
+                        print("Retrying provider map after missing canvas",flush=True)
+                        page.locator("#live-traffic").get_by_text("Reload map",exact=True).click()
             else:
                 expect(frame.locator("canvas, .ol-viewport, .maplibregl-map").first).to_be_visible(timeout=45000)
         print(kind,"world map loaded")
@@ -274,8 +294,6 @@ with sync_playwright() as playwright:
         pages.append(page)
         if not online:
             page.route(HOST+"**",fixture)
-            page.route("https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev/public/**",
-                       lambda r:r.fulfill(body="Quote",content_type="text/html"))
             page.route("https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev/quote/**",
                        lambda r:r.fulfill(json={"symbol":"AAPL","price":212.45,"observed":int(time.time()*1000)-120000,
                                                "checked":int(time.time()*1000)},headers={"Access-Control-Allow-Origin":"*"}))

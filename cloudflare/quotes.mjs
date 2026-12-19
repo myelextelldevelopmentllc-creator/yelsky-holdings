@@ -7,8 +7,6 @@ export async function fingerprint(secret) {
 }
 export default {
   async fetch(req,env) {
-    const publicSymbol=/^\/public\/([A-Z][A-Z0-9.]{0,11})$/.exec(new URL(req.url).pathname);
-    if(publicSymbol && req.method==="GET") return stockscan(publicSymbol[1]);
     const origin=req.headers.get("Origin");
     if(origin!==site) return new Response(null,{status:403});
     const headers={
@@ -42,13 +40,3 @@ export default {
     finally {clearTimeout(deadline);}
   }
 };
-function stockscan(ticker) {
-  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${ticker} · StockScan</title>
-<style>body{margin:0;background:#131722;color:white}a{color:#9cc7ff}</style>
-<body><script async src="https://widget.stockscan.io/widget.js"></script>
-<div class="stockscan-widget" data-type="price-block" data-symbols="${ticker}" data-theme="dark" style="width:190px"></div>
-<a href="https://stockscan.io/stocks/${ticker}" target="_blank" rel="noopener">StockScan ↗</a></body></html>`,{
-    headers:{"Content-Type":"text/html; charset=UTF-8","Referrer-Policy":"origin",
-    "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; img-src data: https://*.stockscan.io https://stockscan.io; script-src https://widget.stockscan.io; connect-src https://widget.stockscan.io; frame-src https://widget.stockscan.io; frame-ancestors "+site+" https://yelsky-graphite.myel-extelldevelopmentllc.workers.dev; base-uri 'none'; form-action 'none'"}});
-}

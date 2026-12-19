@@ -25,7 +25,7 @@ function marketPanel(host, symbol, newsOnly=false, open=false) {
   const button=tb(title,()=>show(!body.childElementCount));
   const prices=symbol?pricePanel(symbol):null;
   function show(active) {
-    prices?.publicPrice(active);
+    prices?.disconnect();
     body.replaceChildren();
     button.textContent=(active?"Close ":"Open ")+title;
     button.setAttribute("aria-expanded",String(active));
@@ -91,13 +91,16 @@ function initTraffic() {
     selected=key;filter.hidden=true;
     const frame=tn("iframe");
     frame.title=key;
-    frame.referrerPolicy="no-referrer";
-    frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms");
+    frame.referrerPolicy="origin";
+    // geOps requires a standard cross-origin frame for its SSO and map initialization.
+    // Its origin is pinned both here and by the report's frame-src policy.
+    if (key==="MyShipTracking")
+      frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms");
     frame.allow="fullscreen";
     frame.src=url;
     display.append(frame);
     status.textContent=content;
-    source.append(connectedLink("Open "+key+" ↗",key==="MyShipTracking"?"https://www.myshiptracking.com/":url),
+    source.append(tb("Reload map",()=>showMap(key,url,content)),connectedLink("Open "+key+" ↗",key==="MyShipTracking"?"https://www.myshiptracking.com/":url),
       " · Third-party interactive map. Coverage and delays vary. For research only.");
   }
   const ships=tb("World vessels",()=>showMap("MyShipTracking",connectedHost+"maritime",
@@ -366,7 +369,7 @@ const priceHost="https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev";
 function pricePanel(symbol) {
   const ticker=symbol.split(":")[1], card=tn("section",undefined,"price-card");
   card.id="owner-price";
-  const status=tn("output"),details=tn("div"),embed=tn("div");
+  const status=tn("output"),details=tn("div");
   const deviceKey="yelsky.quote.device";
   let timer,controller,running=false;
   const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
@@ -445,17 +448,7 @@ function pricePanel(symbol) {
     localStorage.removeItem(deviceKey);
     status.textContent="Browser access cleared. Revoke the previous device in GitHub if needed.";
   });
-  card.append(embed,toggle,status,details,forget);
+  card.append(toggle,tn("span"," Finnhub · owner access · no API token needed in Graphite","val-note"),status,details,forget);
   card.disconnect=stop;
-  card.publicPrice=enabled=>{
-    stop();embed.replaceChildren();
-    if(!enabled) return;
-    const frame=tn("iframe");
-    frame.title=ticker+" · StockScan";
-    frame.referrerPolicy="no-referrer";
-    frame.setAttribute("sandbox","allow-same-origin allow-scripts allow-popups allow-popups-to-escape-sandbox");
-    frame.src=priceHost+"/public/"+encodeURIComponent(ticker);
-    embed.append(frame,tn("span","StockScan · refreshes every minute · delays possible. Live price requires owner approval.","val-note"));
-  };
   return card;
 }
