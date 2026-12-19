@@ -379,6 +379,16 @@ function mountOperatingScreens(host) {
   function draw() {
     table.replaceChildren();status.textContent="";
     if (!result) return;
+    if(result.headers) {
+      const term=query.value.trim().toLowerCase();
+      const rows=result.rows.filter(row=>row.some(x=>String(x??"").toLowerCase().includes(term)));
+      status.textContent=result.note+" · "+rows.length+" results";
+      if(rows.length) table.append(terminalTable(result.headers,rows.slice(offset,offset+15).map(row=>row.map(x=>
+        typeof x==="number"?x.toLocaleString("en-US",{maximumFractionDigits:6}):x))));
+      if(offset) table.append(tb("Previous records",()=>{offset-=15;draw();}));
+      if(offset+15<rows.length) table.append(tb("More records",()=>{offset+=15;draw();}));
+      return;
+    }
     const {ranks,scores,exclusions}=result;
     const index=mode.selectedIndex;
     const rows=[ranks,scores,exclusions][index].filter(r=>(r.id||r[0]).includes(query.value.trim()));
@@ -393,7 +403,11 @@ function mountOperatingScreens(host) {
     if (offset) table.append(tb("Previous results",()=>{offset-=15;draw();}));
     if (offset+15<rows.length) table.append(tb("More results",()=>{offset+=15;draw();}));
   }
-  function reset() {version++;result=null;offset=0;query.value="";draw();}
+  function reset() {
+    version++;result=null;offset=0;query.value="";query.placeholder="Filter CIK";
+    query.setAttribute("aria-label","Filter CIK");mode.hidden=false;draw();
+  }
+  window.addEventListener("pagehide",reset);
   query.oninput=mode.onchange=()=>{offset=0;draw();};
   file.onchange=async()=>{
     reset();
@@ -404,6 +418,11 @@ function mountOperatingScreens(host) {
       const text=await item.text();
       if (token!==version) return;
       const data=JSON.parse(text);
+      if(data?.view) {
+        result=issuerDirectory(data,report.as_of);
+        mode.hidden=true;query.placeholder="Filter records";query.setAttribute("aria-label","Filter records");
+        draw();return;
+      }
       result=operatingScreens(data,report.as_of);
       summary=data.universe+" · "+data.asOf+" · "+data.rows.length+" issuers";
       draw();
@@ -412,9 +431,101 @@ function mountOperatingScreens(host) {
   controls.append(file,mode,query,tb("Clear companies",()=>{file.value="";reset();}));
   const help=tn("details");
   help.append(tn("summary","Operating company fields"),
+    tn("p","For published disclosures supply view, permitted and publicOrganizations true, through and rows with id, issuer, date, filed, known and source. Public organization identifiers only. Use full replacements."),
+    tn("p","Issuer roles · role, subject, jurisdiction, scope, status and end. Common owners · party, basis, instrument, lot and shares. Bonds · instrument, currency, principal, couponPct, maturity, rating and if rated agency, action and ratingDate. Sustainability · metric, unit, method, scope and value."),
     tn("p","One local extract with universe, asOf, unit (USD) and rows. Include cik, sector (operating), sic, ev, evDate, evSource, current and prior annual records. Both records require end, filed and source. Use ISO dates and whole USD basis. Current needs ebit, operatingNwc, ppe, continuingIncome and cfo. Both years need sales, receivables, cogs, currentAssets, ppe, assets, depreciation, sga, currentLiabilities and longDebt.","val-note"));
-  panel.append(tn("summary","Operating companies · Magic Formula and Beneish M-score"),controls,
+  panel.append(tn("summary","Operating companies · Magic Formula, Beneish M-score and issuer disclosures"),controls,
     tn("p","Local dated universe · lower rank sums favor higher EBIT yield and return on tangible capital. Eight-variable M-score is a screening statistic. It cannot establish misconduct. Financials and utilities excluded.","val-note"),
     status,table,help);
   host.after(panel);
+}
+
+function issuerDirectory(p,asOf) {
+  const text=v=>typeof v==="string" && v.length>0 && v.length<=140 && v===v.trim();
+  const day=v=>text(v) && /^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v)) &&
+    new Date(v).toISOString().slice(0,10)===v;
+  const number=v=>Number.isFinite(v) && Math.abs(v)<=1e15;
+  const check=(ok,msg)=>{if(!ok) throw Error(msg);};
+  check(p?.permitted===true && p.publicOrganizations===true && day(asOf) && day(p.through) && p.through<asOf &&
+    Array.isArray(p.rows) && p.rows.length && p.rows.length<=3000,"Supply permitted public organization data through a day before the report.");
+  const records=new Map(),seen=new Set();
+  for(const r of p.rows) {
+    check(day(r?.known),"Check disclosure date.");
+    if(r.known>p.through) continue;
+    check([r.id,r.issuer,r.source].every(text) && day(r.filed) && r.filed<=r.known && day(r.date) && r.date<=r.filed,
+      "Check issuer, public date, source and effective date.");
+    const id=JSON.stringify([r.id,r.known]);
+    check(!seen.has(id),"Duplicate record and knowledge date.");
+    seen.add(id);
+    const old=records.get(r.id);
+    check(!old || old.issuer===r.issuer,"Issuer changed across record versions.");
+    if(!old || r.filed>old.filed || r.filed===old.filed && r.known>old.known) records.set(r.id,r);
+  }
+  const data=[...records.values()], cite=r=>r.id+" · "+r.filed+" / "+r.known+" · "+r.source;
+  const evidence="Record · filed / known · source";
+  const table=(headers,rows,note)=>({headers,rows,note:p.view+" · "+p.through+" · "+note});
+  if(p.view==="Common owners") {
+    const distinct=new Set(), groups=new Map();
+    for(const r of data) {
+      check([r.party,r.instrument,r.lot].every(text) && ["Disclosed owner","Manager discretion"].includes(r.basis) &&
+        number(r.shares) && r.shares>0,"Check party ID, reporting basis, instrument, distinct lots and positive shares.");
+      const key=JSON.stringify([r.date,r.basis,r.party]);
+      const lot=JSON.stringify([key,r.instrument,r.lot]);
+      check(!distinct.has(lot),"Duplicate lot. Reconcile repeated filings first.");distinct.add(lot);
+      const g=groups.get(key)??new Map(), item=g.get(r.instrument)??{r,shares:0,refs:[]};
+      check(item.r.issuer===r.issuer && g.size<=50,"Check security mapping or narrow the owner sample.");
+      item.shares+=r.shares;item.refs.push(cite(r));
+      check(number(item.shares),"Aggregate exceeds numeric limits.");
+      g.set(r.instrument,item);groups.set(key,g);
+    }
+    const pairs=[];
+    for(const g of groups.values()) {
+      const list=[...g.values()];
+      for(let i=0;i<list.length;i++) for(const b of list.slice(i+1)) {
+        const a=list[i],r=a.r;
+        if(r.issuer===b.r.issuer) continue;
+        check(pairs.length<5000,"Narrow the paired sample.");
+        pairs.push([r.date,r.party,r.basis,r.issuer,r.instrument,a.shares,b.r.issuer,b.r.instrument,b.shares,
+          a.refs.length,b.refs.length,a.refs[0],b.refs[0]]);
+      }
+    }
+    return table(["As of","Public ID","Basis","Issuer A","Instrument A","Shares A","Issuer B","Instrument B","Shares B",
+      "Lots A","Lots B","First evidence A","First evidence B"],pairs,"Pairs by exact reporting date and basis. Manager discretion does not establish ownership.");
+  }
+  if(p.view==="Issuer roles") {
+    const roles=["Competitor","Acquisition","Brand owner","Manufacturer","Distributor","Physical asset"];
+    return table(["Issuer","Role","Counterparty / asset","Jurisdiction","Scope","Status","Effective","End","Date window",evidence],
+      data.map(r=>{
+        check(roles.includes(r.role) && [r.subject,r.jurisdiction,r.scope,r.status].every(text) &&
+          (r.end===null || day(r.end) && r.end>=r.date) && (r.role!=="Competitor" || r.subject!==r.issuer),
+          "Check relationship type, reported scope and interval.");
+        return [r.issuer,r.role,r.subject,r.jurisdiction,r.scope,r.status,r.date,r.end,
+          r.end && r.end<p.through?"Ended":"Within dates",cite(r)];
+      }),"Reported relationships only. No implied acquisition completion, distribution rights or supplier links.");
+  }
+  if(p.view==="Bonds") {
+    return table(["Issuer","Instrument","As of","Currency","Principal","Coupon %","Maturity","Agency","Rating","Action","Rating date",evidence],
+      data.map(r=>{
+        check(text(r.instrument) && text(r.currency) && /^[A-Z]{3}$/.test(r.currency) && day(r.maturity) &&
+          number(r.principal) && r.principal>=0 && (r.couponPct===null || number(r.couponPct) && r.couponPct>=0) &&
+          (r.rating===null || text(r.rating) && text(r.agency) && text(r.action) && day(r.ratingDate) && r.ratingDate<=r.date),
+          "Check bond terms, rating date, agency and action.");
+        return [r.issuer,r.instrument,r.date,r.currency,r.principal,r.couponPct,r.maturity,
+          r.rating===null?null:r.agency,r.rating,r.rating===null?null:r.action,r.rating===null?null:r.ratingDate,cite(r)];
+      }),"Dated instrument terms and attributed ratings only. Check subsequent actions.");
+  }
+  check(p.view==="Sustainability","Choose Issuer roles, Common owners, Bonds or Sustainability.");
+  const series=new Map();
+  const rows=data.sort((a,b)=>a.date.localeCompare(b.date)).map(r=>{
+    check([r.metric,r.unit,r.scope,r.method].every(text) && (r.value===null || number(r.value)),
+      "Supply method, metric, boundary and units.");
+    const key=JSON.stringify([r.issuer,r.metric,r.unit,r.scope,r.method]);
+    const old=series.get(key);
+    check(!old || old.date!==r.date,"Reconcile duplicate reporting periods.");
+    series.set(key,r);
+    return [r.issuer,r.metric,r.scope,r.method,r.unit,r.date,r.value,old?.date??null,
+      old?.value!=null && r.value!==null?r.value-old.value:null,cite(r),old?cite(old):null];
+  });
+  return table(["Issuer","Metric","Boundary","Method","Unit","Period","Value","Previous","Change",evidence,"Prior source"],
+    rows.reverse(),"Previous supplied period with identical method and scope. No composite score.");
 }
