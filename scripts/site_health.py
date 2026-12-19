@@ -33,7 +33,8 @@ def validate_manifest(data, now=None, max_hours=3):
         raise ValueError(f"Published snapshot is future dated: generated {stamp.isoformat()}")
     snapshot = data.get("snapshot_id")
     runs = data.get("screen_runs")
-    count = data.get("candidate_common")
+    key = "sec_issuers" if data.get("release_policy") == "sec_issuers_v1" else "candidate_common"
+    count = data.get(key)
     if (not isinstance(snapshot, str) or not snapshot.strip()
             or not isinstance(runs, dict) or not runs
             or any(not isinstance(k, str) or not k.strip() or not isinstance(v, str)
@@ -41,7 +42,7 @@ def validate_manifest(data, now=None, max_hours=3):
             or type(count) is not int or count < 1):
         raise ValueError("Published snapshot is incomplete")
     return {"status": "healthy", "generated_at_utc": stamp.isoformat(),
-            "candidate_common": count}
+            key: count}
 
 
 def manifest_url(site):

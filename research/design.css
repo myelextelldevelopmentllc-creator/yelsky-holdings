@@ -3430,3 +3430,44 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
   .terminal-table { font-variant-numeric: tabular-nums; }
   .terminal-table :is(td, th) { padding-block: .35rem; }
 }
+
+/* Imperial Graphite · SEC financial workstation */
+[data-graphite] :is(.health-section,.health-card,.metric-card,.panel,.hero,.page-heading,.topline,.shell-bar) {
+  box-shadow:none; border-radius:2px; padding:10px; margin-block:6px;
+}
+[data-graphite] :is(.page-heading,.hero) h1 {font-size:1.15rem; letter-spacing:0; line-height:1.25}
+[data-graphite] .main {padding:6px 12px 24px; min-width:0}
+[data-graphite] #graphite-functions {display:flex; flex-wrap:wrap; gap:2px; margin:4px 0}
+[data-graphite] #graphite-functions button {
+  background:var(--toolbar); color:#eee9f4; padding:5px 8px; flex:1; border:1px solid #615673;
+  display:block; font:bold 13px/18px monospace; min-height:36px; border-radius:1px;
+}
+[data-graphite] #graphite-functions button:is(:hover,:focus-visible) {background:var(--selected)}
+#graphite-functions small {display:block; font-weight:400; color:#e0d7eb}
+#issuer-monitor {margin:6px 0; border:1px solid var(--border-strong); background:var(--paper); min-width:0}
+#issuer-monitor :is(.monitor-controls,.monitor-header,.monitor-footer) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:6px 9px;
+  background:var(--surface-2); border-bottom:1px solid var(--border); font-size:12px;
+}
+#issuer-monitor h1 {font:700 14px/20px monospace; letter-spacing:.04em; text-transform:uppercase; margin:0 auto 0 0}
+#monitor-date {color:var(--accent)}
+#issuer-monitor .monitor-controls {background:var(--surface)}
+#issuer-monitor :is(input, select, button) {min-height:30px; min-width:0; max-width:100%; padding:4px 8px; font:inherit}
+#monitor-search {flex:1 1 185px}
+#monitor-note {margin-right:auto; color:var(--text)}
+.monitor-scroll {overflow:auto; max-height:54vh}
+#issuer-monitor table {width:100%; min-width:810px; border-collapse:collapse; font:13px/18px monospace; font-variant-numeric:tabular-nums}
+#issuer-monitor :is(th,td) {white-space:nowrap; padding:4px 8px; text-align:right; border-bottom:1px solid var(--border); color:var(--ink)}
+#issuer-monitor th {position:sticky; top:0; background:var(--surface-2); font-size:12px; z-index:1; letter-spacing:0; text-transform:none}
+#issuer-monitor :is(th,td):first-child {text-align:left; position:sticky; left:0; background:var(--surface)}
+#issuer-monitor th:first-child {z-index:2}
+#issuer-monitor tr:is(:hover,:focus-within) td {background:var(--accent-soft)}
+#issuer-monitor td span {display:inline-block; max-width:clamp(9rem,15vw,24rem); vertical-align:middle; overflow:hidden; text-overflow:ellipsis}
+#issuer-monitor td button {min-width:62px; margin-right:6px; color:var(--accent); font-weight:bold; background:var(--surface-2)}
+@media(max-width:700px) {
+  [data-graphite] #graphite-functions button {flex:1 1 29%; padding:3px; min-width:58px}
+  [data-graphite] #graphite-functions small {font-size:10px}
+  #issuer-monitor td span {display:none}
+  #issuer-monitor td button {min-height:40px; margin:0}
+  [data-graphite] .main {padding:4px}
+}

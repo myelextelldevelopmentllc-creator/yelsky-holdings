@@ -65,6 +65,13 @@ jobs:
         run: python3 -m pip install '.[modeling,ui,brain]'
       - name: Install test browser
         run: python3 -m playwright install --with-deps chromium
+      - name: Check issuer monitor, CSV and SEC links
+        run: |
+          python3 tests/browser_financials.py --fixture data/issuer-fixture
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory data/issuer-fixture > /dev/null 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          python3 tests/browser_financials.py http://127.0.0.1:8765/
       - name: Check desktop and mobile research flows
         run: |
           python3 tests/browser_dashboard.py --screenshots data/interface-preview

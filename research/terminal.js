@@ -44,7 +44,7 @@ function terminalCSV(rows, name) {
     '"' +
     String(v ?? "")
       .replaceAll('"', '""')
-      .replace(/^[=+@-]/, "'$&") +
+      .replace(/^[=+@-]/, typeof v === "number" ? "$&" : "'$&") +
     '"';
   saveDownload(
     rows.map((r) => r.map(cell).join(",")).join("\r\n"),
@@ -117,7 +117,7 @@ function renderTerminalSearch() {
   const rows = terminalRows();
   $("terminal-search-count").textContent =
     fmt(rows.length) +
-    " matches · first 30 shown · published common-share candidates only";
+    " matches · first 30 shown · " + (report.sec_issuers ? "SEC ticker associations" : "published common-share candidates only");
   rows
     .slice(0, 30)
     .forEach((r) =>
@@ -168,15 +168,17 @@ function renderTerminalFiling() {
   const cutoff = report.as_of;
   const filing = row.quarterly_filing?.filed > cutoff ? {} : row.quarterly_filing || {};
   host.append(tn("h2", row.ticker + " · latest eligible 10-Q facts"));
-  const cap = row.market_cap_provenance || {};
+  const reported = !row.market_cap_provenance?.estimated && row.reported_shares;
+  const cap = reported || row.market_cap_provenance || {};
   const share = tn("section", undefined, "health-section");
-  share.append(tn("h3", "Share-count evidence used for estimated market cap"));
-  if (cap.shares_filed > cutoff) {
+  share.append(tn("h3", reported ? "SEC reported shares · issuer level" : "Share-count evidence used for estimated market cap"));
+  if (cap.shares_filed > cutoff || (reported && (!cap.shares_filed || !cap.shares_date || cap.shares_date > cap.shares_filed))) {
     share.append(tn("p", "No share-count evidence is available at this cutoff."));
-  } else if (cap.estimated && Number.isFinite(cap.shares)) {
+  } else if ((reported || cap.estimated) && Number.isFinite(cap.shares)) {
     share.append(line("Reported outstanding common shares", fmt(cap.shares)),
       line("Observed / filed", (cap.shares_date || "Unavailable") + " / " + (cap.shares_filed || "Unavailable")),
-      line("Filing accession", cap.accession || "Unavailable"),
+      line("Filing accession", cap.accession || "Unavailable"));
+    if (!reported) share.append(
       line("Split factor to price date", String(cap.split_adjustment ?? "Unavailable") + "×"),
       line("Dated unadjusted close", row.market_price?.close == null ? "Unavailable" : "$" + row.market_price.close),
       line("Estimated market cap", money(row.market_cap_usd)));

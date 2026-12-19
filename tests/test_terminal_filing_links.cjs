@@ -103,3 +103,17 @@ test("the SEC issuer, accession directory and index filename must all match", ()
   assert.deepEqual(links(render({ ...msft, cik: "789019" })), [index]);
   assert.deepEqual(links(render({ ...msft, market_cap_provenance: { ...cap, estimated: false } })), []);
 });
+
+test("issuer filing remains usable without a price, estimate or 10-Q facts", () => {
+  const row = { ticker: "MSFT", cik: msft.cik, reported_shares: { ...cap, estimated: false } };
+  const render = panel();
+  const section = render(row).children.find(n => n.tag === "section");
+  assert.deepEqual(links(section), [index]);
+  const copy = descendants(section).map(n => n.text).join(" ");
+  assert.match(copy, /7,426,194,552/);
+  assert.doesNotMatch(copy, /Dated unadjusted close|Estimated market cap/);
+  assert.deepEqual(links(panel("2026-10-27")(row)), []);
+  assert.deepEqual(links(render({ ...row, reported_shares: { ...row.reported_shares, filing_url: null },
+    quarterly_filing: quarter })), [quarter.source_url]);
+  assert.deepEqual(links(render({ ticker: "NEXT" })), []);
+});
