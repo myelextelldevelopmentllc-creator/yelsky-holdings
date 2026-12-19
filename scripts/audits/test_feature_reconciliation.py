@@ -56,7 +56,7 @@ class Reconciliation(unittest.TestCase):
                     self.assertIn(Path(path).parts[0], ("tests", "scripts", "config", "research", "cloudflare"))
                     if not expected:
                         self.assertTrue((ROOT / path).is_file(), path)
-        self.assertEqual(opened, {f"#{i}" for i in range(238, 259) if i != 249})
+        self.assertEqual(opened, {f"#{i}" for i in range(238, 260) if i != 249})
 
     def test_standard_and_local_work(self):
         suites = set("""proxy_review grant_review company_deadlines customs_districts macro_evidence hedge_candidates operating_screens country_fundamentals forecast_review economic_accounts release_analysis passage_review energy_assets constituent_review service_extracts""".split())
@@ -187,3 +187,20 @@ class Reconciliation(unittest.TestCase):
                 self.assertEqual(row["Implementation"], "Open PR" if row["ID"] == "YEL-UI-005" else "Partial")
                 seen.add(row["ID"])
         self.assertEqual(len(seen), 17)
+
+    def test_published_data_evidence_keeps_gates(self):
+        suites = {
+            "labor": ("#238 #259", "YEL-MACRO-066 YEL-UI-027"),
+            "rates": ("#238", "YEL-MACRO-008 YEL-MACRO-009 YEL-MACRO-033"),
+            "world": ("#247", "YEL-MACRO-003"),
+            "identifiers": ("#243", "YEL-UI-028 YEL-EQUITY-037"),
+        }
+        for name, (prs, ids) in suites.items():
+            matches = [r for r in self.rows if f"tests/browser_online_{name}.py" in r["Tests"].split()]
+            self.assertCountEqual([r["ID"] for r in matches], ids.split())
+            for row in matches:
+                self.assertTrue(set(prs.split()).issubset(row["OpenPRs"].split()))
+                self.assertEqual(row["Implementation"], "Partial")
+                if name == "labor":
+                    self.assertIn("scripts/audits/test_online_labor.py", row["Tests"].split())
+                    self.assertIn("tests/test_online_labor.mjs", row["Tests"].split())
