@@ -1,4 +1,7 @@
 """Desktop integration check against the local synthetic SEC report."""
+import csv
+from pathlib import Path
+from openpyxl import load_workbook
 import shutil
 import sys
 from urllib.parse import urlsplit
@@ -45,6 +48,22 @@ with sync_playwright() as pw:
             expect(links.first).to_have_attribute("href",
                 "https://www.sec.gov/Archives/edgar/data/789019/000119312526323660/0001193125-26-323660-index.htm")
             expect(links.last).to_have_text("Filed 2026-07-29 ↗")
+        with page.expect_download() as csv_download:
+            annual.get_by_text("Comparison CSV").click()
+        with Path(csv_download.value.path()).open(newline="") as stream:
+            exported=list(csv.reader(stream))
+        assert exported[1][0]==("0000789019" if real else "0000320193")
+        assert exported[1][6]==("50115000000" if real else "20")
+        assert any(r and r[-1].startswith("https://www.sec.gov/Archives/") for r in exported)
+        with page.expect_download() as excel_download:
+            annual.get_by_text("Comparison XLSX").click()
+        with Path(excel_download.value.path()).open("rb") as stream:
+            workbook=load_workbook(stream)
+        assert workbook.sheetnames==["Annual comparison","SEC receipts"]
+        assert workbook.worksheets[0]["G7"].value==int(exported[1][6])
+        assert workbook.worksheets[1]["J7"].value==links.first.get_attribute("href")
+        assert all(c.data_type!="f" for sheet in workbook for r in sheet for c in r)
+        workbook.close()
         for section,count in [("Balance",10),("Cash",5),("Ratios",7)]:
             annual.get_by_label("Statement view").select_option(section)
             expect(annual.locator("tbody tr")).to_have_count(count)

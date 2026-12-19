@@ -51,7 +51,7 @@ function storedZip(files){
   const dirSize=directory.reduce((n,a)=>n+a.length,0),end=block(22);end.v.setUint32(0,0x06054b50,true);end.v.setUint16(8,Object.keys(files).length,true);end.v.setUint16(10,Object.keys(files).length,true);end.v.setUint32(12,dirSize,true);end.v.setUint32(16,offset,true);
   const all=[...parts,...directory,end.a],output=new Uint8Array(offset+dirSize+22);let i=0;for(const a of all){output.set(a,i);i+=a.length;}return output;
 }
-function financialWorkbook(sections,company,asOf){
+function financialWorkbook(sections,company,asOf,filings=false){
   const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const files={'_rels/.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'};
   files['[Content_Types].xml']='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sections.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>';
@@ -59,10 +59,10 @@ function financialWorkbook(sections,company,asOf){
   files['xl/_rels/workbook.xml.rels']='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+sections.map((_,i)=>'<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join('')+'<Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
   files['xl/styles.xml']='<styleSheet xmlns="'+ns+'"><numFmts count="3"><numFmt numFmtId="164" formatCode="#,##0.0;[Red](#,##0.0);&quot;—&quot;"/><numFmt numFmtId="165" formatCode="0.0%"/><numFmt numFmtId="166" formatCode="0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/><color rgb="FF172B43"/></font><font><b/><sz val="11"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF173452"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf fontId="0" fillId="0" borderId="0" xfId="0"/><xf fontId="1" fillId="2" borderId="0" xfId="0" applyFill="1" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
   for(const [index,s] of sections.entries()){
-    const rows=[[company+' | YELSKY HOLDINGS'],['Decision cutoff',asOf],['USD in millions, except ratios and per-share amounts'],['Exported scenario snapshot; edit assumptions in the website to recalculate.'],[],s.headers,...s.rows.map(r=>r.cells||r)];
+    const rows=[[company+' | YELSKY HOLDINGS'],['Decision cutoff',asOf],[filings?'USD in dollars. Percentages and percentage points as displayed.':'USD in millions, except ratios and per-share amounts'],[filings?'SEC annual snapshot. Blank changes indicate unavailable comparisons.':'Exported scenario snapshot; edit assumptions in the website to recalculate.'],[],s.headers,...s.rows.map(r=>r.cells||r)];
     const cols=Math.max(...rows.map(r=>r.length));
     function column(n){let out='';for(n++;n>0;n=Math.floor((n-1)/26))out=String.fromCharCode(65+(n-1)%26)+out;return out;}
-    const content=rows.map((r,i)=>'<row r="'+(i+1)+'">'+r.map((c,j)=>{const ref=column(j)+(i+1);if(c&&typeof c==='object'){if(c.v===null)return '<c r="'+ref+'"/>';const val=c.fmt==='usd'||c.fmt==='shares'?c.v/1e6:c.v;return '<c r="'+ref+'" s="'+(c.fmt==='percent'?3:c.fmt==='price'?4:2)+'"><v>'+val+'</v></c>';}return '<c r="'+ref+'" s="'+(i===0||i===5?1:0)+'" t="inlineStr"><is><t xml:space="preserve">'+xmlEscape(c??'')+'</t></is></c>';}).join('')+'</row>').join('');
+    const content=rows.map((r,i)=>'<row r="'+(i+1)+'">'+r.map((c,j)=>{const ref=column(j)+(i+1);if(filings && Number.isFinite(c))return '<c r="'+ref+'"><v>'+c+'</v></c>';if(c&&typeof c==='object'){if(c.v===null)return '<c r="'+ref+'"/>';const val=c.fmt==='usd'||c.fmt==='shares'?c.v/1e6:c.v;return '<c r="'+ref+'" s="'+(c.fmt==='percent'?3:c.fmt==='price'?4:2)+'"><v>'+val+'</v></c>';}return '<c r="'+ref+'" s="'+(i===0||i===5?1:0)+'" t="inlineStr"><is><t xml:space="preserve">'+xmlEscape(c??'')+'</t></is></c>';}).join('')+'</row>').join('');
     files['xl/worksheets/sheet'+(index+1)+'.xml']='<worksheet xmlns="'+ns+'"><sheetViews><sheetView workbookViewId="0"><pane ySplit="6" topLeftCell="B7" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="46" customWidth="1"/><col min="2" max="'+Math.max(2,cols)+'" width="22" customWidth="1"/></cols><sheetData>'+content+'</sheetData><pageSetup orientation="landscape" paperSize="9"/></worksheet>';
   }
   return storedZip(files);
@@ -411,6 +411,100 @@ function bulletBond({price,coupon,periods,frequency,remaining,shock}) {
     estimate:dirty*(1-modified*shift+convexity*shift*shift/2)};
 }
 
+// Dated Treasury constant maturities from the public series response only.
+// A missing standard point must not silently widen an interpolation interval.
+function treasuryBenchmark(packet,cutoff,today) {
+  const day=d=>typeof d==="string" && /^20\d\d-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  const stamp=packet?.checked;
+  if(typeof stamp!=="string" || !/^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(stamp) ||
+     !day(stamp.slice(0,10)) || !Number.isFinite(Date.parse(stamp)) || Date.parse(stamp)>today ||
+     !day(cutoff) || !packet.series) throw Error();
+  const curves=new Map();
+  for(const [key,term] of [["t3m",0.25],["t2y",2],["t10y",10],["t30y",30]]) {
+    const rows=packet.series[key];
+    if(rows==null) continue;
+    if(!Array.isArray(rows) || rows.length>6) throw Error();
+    let previous="";
+    for(const row of rows) {
+      if(!Array.isArray(row) || row.length!==2 || !day(row[0]) || row[0]<=previous ||
+          row[0]>stamp.slice(0,10) || !Number.isFinite(row[1]) || Math.abs(row[1])>100) throw Error();
+      previous=row[0];
+      if(row[0]>cutoff) continue;
+      if(!curves.has(row[0])) curves.set(row[0],new Map());
+      curves.get(row[0]).set(term,row[1]);
+    }
+  }
+  if(!curves.size) throw Error();
+  return curves;
+}
+
+function indicativeSpread(curve,params,ytm) {
+  const years=(params.periods-1+params.remaining)/params.frequency;
+  const tenors=[0.25,2,10,30];
+  const high=tenors.find(t=>t>=years);
+  if(!high || years<tenors[0]) throw Error("Use a maturity from 3 months to 30 years. No extrapolation.");
+  const low=years===high?high:tenors[tenors.indexOf(high)-1];
+  if(!curve.has(low)||!curve.has(high)) throw Error("Required maturity unavailable on this date.");
+  const weight=low===high?0:(years-low)/(high-low);
+  const reference=curve.get(low)+(curve.get(high)-curve.get(low))*weight;
+  const rate=200*Math.expm1(params.frequency/2*Math.log1p(ytm/params.frequency));
+  const bp=100*(rate-reference);
+  if(!Number.isFinite(bp)) throw Error("Yield convention unavailable.");
+  return {years,low,high,reference,rate,bp};
+}
+
+function bondBenchmark(panel) {
+  const box=tn("section"), controls=tn("div",undefined,"monitor-controls"), day=tn("select");
+  box.id="treasury-benchmark";
+  const message=tn("p","","val-note"), result=tn("div");
+  result.setAttribute("role","status");
+  const label=tn("label","Observation date ");
+  label.append(day);
+  day.disabled=true;
+  let curves=null, scenario=null;
+  function draw() {
+    result.replaceChildren();
+    if(!curves || !day.value) return;
+    if(!scenario) {result.textContent="Enter valid USD bond terms for this observation date.";return;}
+    try {
+      const {params,ytm}=scenario, curve=curves.get(day.value);
+      const s=indicativeSpread(curve,params,ytm);
+      const format=t=>t===0.25?"3M":t+"Y";
+      const point=t=>format(t)+" "+curve.get(t).toFixed(2)+"%";
+      const basis=s.low===s.high?point(s.low):"Linear interpolation · "+point(s.low)+" to "+point(s.high);
+      result.append(terminalTable(["Date","Years left","Bond yield %","Treasury %","Spread bp"],
+        [[day.value,s.years.toFixed(3),s.rate.toFixed(4),s.reference.toFixed(4),(s.bp>=0.005?"+":"")+s.bp.toFixed(2)]]),
+        tn("p",basis+" · Semiannual-equivalent yield less Treasury. Indicative spread only.","val-note"));
+    } catch(e) { result.textContent=e.message; }
+  }
+  const load=tb("Load Treasury dates",async()=>{
+    load.disabled=day.disabled=true;
+    curves=null;result.replaceChildren();day.replaceChildren();
+    message.textContent="Loading public Treasury observations…";
+    try {
+      const response=await fetch(priceHost+"/series",{credentials:"omit",redirect:"error",cache:"no-store",
+        referrerPolicy:"no-referrer",signal:AbortSignal.timeout(12000)});
+      if(!response.ok) throw Error();
+      const packet=await response.json();
+      curves=treasuryBenchmark(packet,report.as_of,Date.now());
+      day.add(new Option("Choose date",""));
+      for(const d of [...curves.keys()].sort().reverse()) day.add(new Option(d,d));
+      day.disabled=false;
+      message.textContent="Federal Reserve H.15 via FRED · checked "+packet.checked+" · latest published vintage through "+report.as_of+".";
+      load.textContent="Refresh Treasury dates";
+    } catch { message.textContent="Treasury data unavailable. No benchmark applied."; }
+    finally {load.disabled=false;}
+  });
+  day.onchange=draw;
+  controls.append(load,label);
+  box.append(tn("h4","USD bond spread to Treasury"),
+    tn("p","Use a price and remaining term for the selected date. This scenario uses your inputs and published Treasury rates. It is neither a market quote nor an option-adjusted spread.","val-note"),
+    controls,message,result);
+  panel.append(box);
+  return value=>{scenario=value;draw();};
+}
+
 function bondWorkbench(root) {
   const panel=valElement("details",undefined,"val-body");
   panel.id="bond-study";
@@ -439,7 +533,9 @@ function bondWorkbench(root) {
     group.append(input);
     fields.append(group);
   }
+  const benchmark=report.sec_issuers?bondBenchmark(panel):()=>{};
   function calculate() {
+    benchmark(null);
     output.replaceChildren();
     const params={};
     for(const [key,input] of Object.entries(inputs)) {
@@ -451,6 +547,7 @@ function bondWorkbench(root) {
     }
     try {
       const b=bulletBond(params);
+      benchmark({params,ytm:b.ytm});
       const fmt=n=>n.toLocaleString("en-US",{minimumFractionDigits:4,maximumFractionDigits:6});
       output.append(terminalTable(["Yield to maturity","Accrued","Dirty price","Macaulay (yr)","Modified (yr)",
         "Convexity (yr²)","DV01 per 100"],[[fmt(100*b.ytm)+"%",fmt(b.accrued),fmt(b.dirty),
@@ -711,11 +808,39 @@ function filedLink(r,label) {
   return a;
 }
 
-function comparisonTable(years,index,view,format) {
+function filedSheets(years,index,data,cik,cutoff) {
+  const headers=["CIK","Filed before","Line","Unit",years[index].period,years[index+1].period,
+    "Change","Change unit","Growth %","Withheld reason"];
+  const rows=data.map(item=>[cik,cutoff,item.name,item.unit,item.a,item.b,item.delta,
+    item.unit==="%"?"pp":item.unit,item.growth,item.reason]);
+  const receipts=[];
+  for(const item of data) {
+    const seen=new Set();
+    for(const pair of item.pairs) for(const r of pair) {
+      if(!r?.url || seen.has(r)) continue;
+      seen.add(r);
+      receipts.push([cik,cutoff,item.name,years.find(y=>y.lines.includes(r)).period,r.key,r.value,r.tag,
+        r.filed,r.accession,r.url]);
+    }
+  }
+  return [{title:"Annual comparison",headers,rows},{title:"SEC receipts",
+    headers:["CIK","Filed before","Line","Period","Input","USD","US-GAAP tag","Filed","Accession","SEC index"],rows:receipts}];
+}
+
+function comparisonTable(years,index,view,format,cik,cutoff) {
   const data=filedComparison(years,index,view);
   if(!data) return tn("p","No adjacent annual period 350–380 days earlier in this snapshot.","val-note");
   const signed=n=>n===null?"—":(n>0?"+":"")+format(n);
   const box=tn("div");
+  const files=filedSheets(years,index,data,cik,cutoff);
+  const base=cik+"-"+years[index].period+"-"+view;
+  const exports=tn("div",undefined,"monitor-controls");
+  exports.append(tb("Comparison CSV",()=>{
+    const [figures,sources]=files;
+    terminalCSV([figures.headers,...figures.rows,[],sources.headers,...sources.rows],base+".csv");
+  }),tb("Comparison XLSX",()=>saveDownload(financialWorkbook(files,"SEC "+cik,cutoff,true),
+    base+".xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")));
+  box.append(exports);
   box.append(tn("p","Change is selected year minus prior year. Percentage changes require a positive prior USD value. Rates change in percentage points. Expand sources for dates, tags and filings.","val-note"));
   const table=terminalTable(["Line",years[index].period,years[index+1].period,"Change","Change %","Evidence"],
     data.map(item=>{
@@ -824,7 +949,7 @@ function mountAnnualReceipts(root,row,cutoff) {
     output.append(valElement("p",row.ticker+" · SEC annual USD · filed before "+cutoff+
       " · Selected lines only. Missing values or incomplete filing receipts are withheld.","val-note"));
     if(compare.checked){
-      output.append(comparisonTable(years,period.selectedIndex,section.value,format));
+      output.append(comparisonTable(years,period.selectedIndex,section.value,format,row.cik,cutoff));
       return;
     }
     if(section.value==="Ratios") {
