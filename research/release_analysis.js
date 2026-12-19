@@ -21,7 +21,9 @@ const releaseGuide={
   "Yield seasons":"Supply targetYears (2–10 distinct numeric years) with official annual rows as for Yield validation. Results hold out each season and each region.",
   "Crop progress":"Use category as crop, period as observation day, seasonStart, seasonEnd, stage, cropClass, confidencePct, coveragePct, progressPct and ndvi. Optional outcomes use annual yield records. Null means missing.",
   "Farmland":"Use category as farm type, period as year, landClass, stratum, weight, valuePerAcre, rentPerAcre and uncertainty. Supply expectedStrata names per file. Use comparable aggregate weights only.",
-  "Quantitative restrictions":"Daily · notification date as period. Use measure ID and line in category. Include tariffLine, measure, justification, status, start and inclusive end (dates or null). Verify status independently."
+  "Quantitative restrictions":"Daily · notification date as period. Use measure ID and line in category. Include tariffLine, measure, justification, status, start and inclusive end (dates or null). Verify status independently.",
+  "Crop balance":"Set one commodity, area, unit and useBasis (Domestic or Domestic plus exports). Each marketing year needs seasonStart, seasonEnd, vintage, issued, known, source, status (Forecast, Estimate, Reported or Final), opening, production, imports, domestic, exports and ending. Use null for missing quantities.",
+  "Export sales":"Set one commodity, area, destination and unit. Use seasonStart, seasonEnd, period (week ending), vintage, issued, known, source, netSales, shipped and outstanding. Net sales can include cancellations. Use null for missing quantities.",
 };
 
 function validateYields(packet,cutoff) {
@@ -62,6 +64,7 @@ function releaseAnalysis(packet,cutoff) {
   const {number,check,fields,latest,text,day}=aggregateTools;
   const {analysis,definition,adjustment}=packet;
   check(Object.hasOwn(releaseGuide,analysis) && text(definition) && text(adjustment),"Supply definition, seasonal adjustment and analysis.");
+  if (analysis==="Crop balance" || analysis==="Export sales") return cropTrade(packet,cutoff);
   if (analysis==="Yield validation") return validateYields(packet,cutoff);
   if (analysis==="Yield seasons") return yieldSeasons(packet,cutoff);
   if (analysis==="Crop progress") return cropProgress(packet,cutoff);
@@ -342,4 +345,88 @@ function farmlandReview(packet,cutoff) {
   }
   return {headers:["Region","Farm type","Land","Year","Strata","Value / acre","Annual rent / acre","Gross rent %","Weight","Basis","Uncertainty by stratum","Known","Source"],
     note:packet.definition+" · supplied aggregate acreage weights · gross annual rent / land value · no parcel valuation or farm balance sheet",rows};
+}
+
+// Each file describes one commodity, origin and reporting basis. Keep dated
+// full versions, including the first available version of each observation.
+function cropTrade(p,cutoff) {
+  const {text,number,check,fields,day}=aggregateTools;
+  const balance=p.analysis==="Crop balance";
+  fields(p,"commodity area unit",text);
+  if(balance) check(["Domestic","Domestic plus exports"].includes(p.useBasis),"Choose the reported use denominator.");
+  else check(text(p.destination),"Supply one export destination.");
+  check(day(cutoff) && Array.isArray(p.rows) && p.rows.length && p.rows.length<=10000,"Supply a date and 1–10,000 observations.");
+  const dates=new Map(),groups=new Map();
+  const qty=x=>x===null || number(x) && x>=0;
+  for(const r of p.rows) {
+    check(day(r?.known),"Check the knowledge date.");
+    if(r.known>cutoff) continue;
+    fields(r,"source vintage",text);
+    fields(r,"issued seasonStart seasonEnd",day);
+    check(r.issued<=r.known,"Publication cannot follow the knowledge date.");
+    for(const key of ["commodity","area","unit","destination","useBasis","definition","adjustment"])
+      if(Object.hasOwn(r,key)) check(r[key]===p[key],"Mixed "+key+" in one extract.");
+    const start=r.seasonStart, end=r.seasonEnd;
+    const days=1+(Date.parse(end)-Date.parse(start))/86400000;
+    check(days>=350 && days<=380 && (!dates.has(start) || dates.get(start)===end),
+      "Check annual marketing year boundaries.");
+    dates.set(start,end);
+    if(balance) {
+      fields(r,"opening production imports domestic exports ending",qty);
+      check(["Forecast","Estimate","Reported","Final"].includes(r.status),"Check forecast status.");
+    } else {
+      check(day(r.period) && r.period>=start && r.period<=end && r.period<=r.issued,"Check shipment week and publication.");
+      fields(r,"shipped outstanding",qty);
+      check(r.netSales===null || number(r.netSales),"Check net sales including cancellations.");
+    }
+    const key=balance?start:r.period;
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(r);
+  }
+  let priorEnd="";
+  for(const [start,end] of [...dates].sort(([a],[b])=>a.localeCompare(b))) {
+    check(start>priorEnd,"Overlapping marketing years.");
+    priorEnd=end;
+  }
+  const rows=[];
+  const ratios=r=>{
+    const complete=[r.opening,r.production,r.imports,r.domestic,r.exports,r.ending].every(number);
+    const supply=complete?r.opening+r.production+r.imports:null;
+    const raw=complete?supply-r.domestic-r.exports-r.ending:null;
+    const residual=complete && Math.abs(raw)<=8*Number.EPSILON*supply?0:raw;
+    const use=p.useBasis==="Domestic"?r.domestic:
+      r.domestic!==null && r.exports!==null?r.domestic+r.exports:null;
+    const ratio=residual===0 && use>0?100*r.ending/use:null;
+    check(ratio===null || Number.isFinite(ratio),"Ratio out of range.");
+    return {residual,use,ratio};
+  };
+  let previous;
+  for(const key of [...groups.keys()].sort()) {
+    const versions=groups.get(key).sort((a,b)=>a.issued.localeCompare(b.issued));
+    const first=versions[0],r=versions.at(-1);
+    check(new Set(versions.map(x=>x.issued)).size===versions.length &&
+      new Set(versions.map(x=>x.vintage)).size===versions.length,"Resolve duplicate release dates or vintage IDs.");
+    const evidence=x=>[x.vintage,x.issued,x.known,x.source].join(" · ");
+    const revision=versions.length>1?evidence(first):null;
+    if(balance) {
+      const current=ratios(r),original=ratios(first);
+      const delta=revision && current.ratio!==null && original.ratio!==null?current.ratio-original.ratio:null;
+      rows.push([key,r.seasonEnd,r.status,r.opening,r.production,r.imports,r.domestic,r.exports,r.ending,
+        current.residual,current.use,current.ratio,delta,evidence(r),revision]);
+    } else {
+      const matched=previous && previous.seasonStart===r.seasonStart &&
+        Date.parse(key)-Date.parse(previous.period)===7*86400000;
+      const gap=r.netSales!==null && r.shipped!==null?r.netSales-r.shipped:null;
+      const change=matched && r.outstanding!==null && previous.outstanding!==null?r.outstanding-previous.outstanding:null;
+      rows.push([r.seasonStart,r.seasonEnd,key,r.netSales,r.shipped,r.outstanding,gap,change,
+        gap!==null && change!==null?change-gap:null,evidence(r),revision]);
+    }
+    previous=r;
+  }
+  return {headers:balance?
+    ["Start","End","Status","Opening","Output","Imports","Domestic","Exports","Ending","Residual","Use","Stocks / use %","Δ pp vs first","Latest · issued / known / source","First supplied"]:
+    ["Start","End","Week end","Net sales","Shipped","Outstanding","Sales − shipped","7d change","Unexplained","Latest · issued / known / source","First supplied"],
+    rows,note:[p.commodity,p.area,balance?p.useBasis:p.destination,p.unit,p.definition,p.adjustment,balance?
+      "Ratios require complete balanced rows and positive use. Revisions compare supplied vintages.":
+      "Unexplained = change in outstanding − (net sales − shipped). No cargo inference."].join(" · ")};
 }
