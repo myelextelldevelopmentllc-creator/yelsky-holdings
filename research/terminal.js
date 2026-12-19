@@ -1167,6 +1167,7 @@ function renderTerminalIdeas() {
   });
 }
 function initTerminal() {
+  initDisclosurePairs();
   initInvestmentJournal();
   renderTerminalSearch();
   $("terminal-search").oninput = () => {
@@ -1536,4 +1537,136 @@ function initTerminalSettings() {
     apply(original);
     save();
   };
+}
+
+// The private disclosure ledger is independent of the selected US security.
+// Rows are analyst evidence, never provider-verified results.
+function disclosureRows(records,through) {
+  function date(s) {
+    return typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+      Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  }
+  const text=s=>typeof s==="string" && s.trim() && s.length<=4000;
+  if (!date(through) || !Array.isArray(records) || !records.length || records.length>200)
+    throw Error("Choose a valid cutoff and a JSON array of 1–200 records.");
+  const result=[], seen=new Set();
+  for (const [index,r] of records.entries()) {
+    function check(ok) { if(!ok) throw Error("Check disclosure fields on row "+(index+1)+"."); }
+    check(r && date(r.published) && date(r.known) && r.known>=r.published);
+    if (r.published>through || r.known>through) continue;
+    check([r.issuer,r.document,r.anchor,r.original,r.source].every(text));
+    const key=JSON.stringify([r.source,r.issuer,r.document,r.anchor,r.known]);
+    check(!seen.has(key));
+    seen.add(key);
+    let english="No English text available at this cutoff", label="Original only";
+    if (r.english!=null) {
+      check(date(r.englishKnown) && r.englishKnown>=r.published);
+      if (r.englishKnown<=through) {
+        check(text(r.english) && text(r.englishAnchor) && ["submitted","human","AI"].includes(r.translation));
+        label=({submitted:"Submitted English",human:"Human translation",AI:"AI translation"})[r.translation]+
+          " · "+r.englishAnchor+" · "+r.englishKnown;
+        english=r.english;
+      }
+    }
+    let tender=null, proceeds=null;
+    if (r.tender) {
+      const t=r.tender;
+      check(["offer","amendment","withdrawal","result"].includes(t.event) &&
+        [t.offer,t.bidder,t.target,t.terms].every(text) && date(t.start) && date(t.end) && t.start<=t.end);
+      tender=[t.offer,t.event,t.bidder,t.target,t.start,t.end,t.terms];
+    }
+    if (r.proceeds) {
+      const p=r.proceeds, amount=v=>typeof v==="string" && /^(0|[1-9]\d{0,24})$/.test(v);
+      check(["public","private"].includes(p.placement) && text(p.use) && text(p.unit) &&
+        date(p.asOf) && p.asOf<=r.published && amount(p.planned) && (p.actual===null || amount(p.actual)));
+      const delta=p.actual===null?"Unknown":String(BigInt(p.planned)-BigInt(p.actual));
+      proceeds=[p.asOf,p.placement,p.use,p.unit,p.planned,p.actual??"Unknown",delta];
+    }
+    result.push({r,label,english,tender,proceeds});
+  }
+  return result.sort((a,b)=>a.r.known.localeCompare(b.r.known)||a.r.published.localeCompare(b.r.published));
+}
+
+function initDisclosurePairs() {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="disclosure-pairs";
+  const file=tn("input"), day=tn("input"), pick=tn("select"), result=tn("div"), status=tn("p");
+  status.setAttribute("role","status");
+  file.type="file";
+  file.accept=".json";
+  day.type="date";
+  day.value=day.max=report.as_of;
+  for (const [title,field] of [["Disclosure JSON ",file],["Known through ",day],["Evidence ",pick]]) {
+    const label=tn("label",title);
+    label.append(field);
+    controls.append(label);
+  }
+  let records=null, version=0;
+  function render() {
+    pick.replaceChildren();
+    result.replaceChildren();
+    pick.onchange=null;
+    status.textContent="";
+    if (!records) return;
+    try {
+      if (!day.value || !day.validity.valid) throw Error("Choose a date through "+report.as_of+".");
+      const visible=disclosureRows(records,day.value);
+      status.textContent=visible.length+" records visible · analyst supplied · no completion or deployment inferred.";
+      if (!visible.length) return;
+      for (const [i,{r}] of visible.entries()) pick.add(new Option((i+1)+" · "+r.issuer+" · "+r.document+" · "+r.known,i));
+      const pair=tn("div");
+      function show() {
+        const {r,label,english}=visible[pick.selectedIndex];
+        pair.replaceChildren(tn("p",r.source+" · "+r.document+" · published "+r.published+" · known "+r.known),
+          terminalTable(["Original · "+r.anchor,label],[[r.original,english]]));
+        for(const cell of pair.querySelectorAll("td,th")) {
+          cell.style.whiteSpace="pre-wrap";
+          cell.style.overflowWrap="anywhere";
+          cell.style.width="50%";
+          cell.style.textAlign="left";
+        }
+      }
+      result.append(pair);
+      pick.onchange=show;
+      show();
+      for (const [key,title,headers] of [
+        ["tender","Tender events",["Offer","Event","Bidder","Target","Start","End","Disclosed terms"]],
+        ["proceeds","Placement proceeds · signed difference in disclosed units",["As of","Placement","Use","Unit","Planned","Actual","Plan − actual"]]
+      ]) {
+        const entries=visible.flatMap(({r,[key]:fields},i)=>fields?
+          [[tb(String(i+1),()=>{pick.selectedIndex=i;show();}),r.issuer,r.known,...fields]]:[]);
+        if (entries.length) result.append(tn("h3",title),terminalTable(["Evidence","Issuer","Known",...headers],entries));
+      }
+    } catch (e) { status.textContent=e.message; }
+  }
+  function clear() {
+    version++;
+    records=null;
+    file.value="";
+    render();
+  }
+  file.onchange=async()=>{
+    const input=file.files[0];
+    clear();
+    const id=version;
+    if (!input) return;
+    try {
+      if (input.size>1048576) throw Error();
+      const parsed=JSON.parse(await input.text());
+      if (id!==version) return;
+      if (!Array.isArray(parsed)) throw Error();
+      records=parsed;
+      render();
+    } catch { if(id===version) status.textContent="Use a disclosure JSON array up to 1 MiB."; }
+  };
+  day.oninput=render;
+  const help=tn("details");
+  help.append(tn("summary","Import fields and conventions"),
+    tn("p","Use one JSON object per anchored passage in an array. Required text fields are issuer, source, document, anchor, original, published and known. Use YYYY-MM-DD dates. Optional english requires englishAnchor, englishKnown and translation (submitted, human or AI). Derived text never changes the original."),
+    tn("p","Optional tender object fields are offer, event (offer, amendment, withdrawal or result), bidder, target, terms, start and end. Optional proceeds fields are placement (public or private), use, asOf, unit, planned and actual. Use whole amounts as digit strings in identical units or null for unknown actuals. A difference does not establish available cash."));
+  controls.append(tb("Clear disclosures",clear));
+  panel.append(tn("summary","Bilingual disclosures · Tender offers and proceeds"),
+    tn("p","Open permitted local extracts. Review original and English evidence side by side. Document labels come from your file. Records stay in this tab.","val-note"),
+    controls,help,status,result);
+  $("view-identity").append(panel);
 }
