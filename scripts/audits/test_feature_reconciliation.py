@@ -34,7 +34,7 @@ class Reconciliation(unittest.TestCase):
                          {"Pending":444, "Partial":78, "Fixture verified":5, "Offline ledger tests pass":1})
         pending = [r for r in self.rows if r["Checkpoint"] == "Pending"]
         self.assertEqual(Counter(r["Implementation"] for r in pending),
-                         {"Implemented":21, "Partial":60, "Offline":24, "Open PR":75, "Missing":264})
+                         {"Implemented":21, "Partial":81, "Offline":24, "Open PR":114, "Missing":204})
         self.assertEqual(Counter(r["Priority"] for r in pending), {"P0":16, "P1":161, "P2":260, "P3":7})
 
     def test_routes_and_evidence(self):
@@ -56,7 +56,23 @@ class Reconciliation(unittest.TestCase):
                     self.assertIn(Path(path).parts[0], ("tests", "scripts", "config", "research", "cloudflare"))
                     if not expected:
                         self.assertTrue((ROOT / path).is_file(), path)
-        self.assertEqual(opened, {f"#{i}" for i in range(238, 258) if i != 249})
+        self.assertEqual(opened, {f"#{i}" for i in range(238, 259) if i != 249})
+
+    def test_standard_and_local_work(self):
+        suites = set("""proxy_review grant_review company_deadlines customs_districts macro_evidence hedge_candidates operating_screens country_fundamentals forecast_review economic_accounts release_analysis passage_review energy_assets constituent_review service_extracts""".split())
+        batch = [r for r in self.rows if any(
+            Path(t).stem.removeprefix("browser_") in suites for t in r["Tests"].split())]
+        self.assertEqual(len(batch), 60)
+        self.assertEqual(Counter((r["Gate"], r["Implementation"]) for r in batch), {
+            ("Standard", "Open PR"): 39, ("Standard", "Partial"): 10,
+            ("Service access", "Partial"): 6, ("Provider review", "Partial"): 5})
+        self.assertEqual(Counter(r["Gate"] for r in self.rows if r["Implementation"] == "Missing"),
+                         {"Provider review": 181, "Security review": 17,
+                          "Visual review": 4, "Deferred access": 2})
+        for row in batch:
+            self.assertEqual(len(row["OpenPRs"].split()), 1)
+            self.assertEqual(len(row["Tests"].split()), 2)
+            self.assertEqual(row["Checkpoint"], "Pending")
 
     def test_deferred_access_is_not_completion(self):
         deferred = {r["ID"] for r in self.rows if r["Gate"] == "Deferred access"}
