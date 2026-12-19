@@ -1,0 +1,80 @@
+name: Check registered provider configuration
+on: workflow_dispatch
+permissions: {}
+jobs:
+  inventory:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: List configuration flags only
+        env:
+          CHECK_ACCESS_AUD: ${{ secrets.ACCESS_AUD != '' }}
+          CHECK_ACCESS_TEAM_DOMAIN: ${{ secrets.ACCESS_TEAM_DOMAIN != '' }}
+          CHECK_AISSTREAM_API_KEY: ${{ secrets.AISSTREAM_API_KEY != '' }}
+          CHECK_ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID != '' }}
+          CHECK_ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY != '' }}
+          CHECK_ALPHA_VANTAGE_API_KEY: ${{ secrets.ALPHA_VANTAGE_API_KEY != '' }}
+          CHECK_BEA_API_KEY: ${{ secrets.BEA_API_KEY != '' }}
+          CHECK_BLS_API_KEY: ${{ secrets.BLS_API_KEY != '' }}
+          CHECK_CDS_API_TOKEN: ${{ secrets.CDS_API_TOKEN != '' }}
+          CHECK_CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY != '' }}
+          CHECK_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+          CHECK_CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          CHECK_COINGECKO_DEMO_API_KEY: ${{ secrets.COINGECKO_DEMO_API_KEY != '' }}
+          CHECK_COINMARKETCAP_API_KEY: ${{ secrets.COINMARKETCAP_API_KEY != '' }}
+          CHECK_COMPANIES_HOUSE_API_KEY: ${{ secrets.COMPANIES_HOUSE_API_KEY != '' }}
+          CHECK_COMPANIES_HOUSE_STREAM_KEY: ${{ secrets.COMPANIES_HOUSE_STREAM_KEY != '' }}
+          CHECK_COMTRADE_API_KEY: ${{ secrets.COMTRADE_API_KEY != '' }}
+          CHECK_COPERNICUS_CLIENT_ID: ${{ secrets.COPERNICUS_CLIENT_ID != '' }}
+          CHECK_COPERNICUS_CLIENT_SECRET: ${{ secrets.COPERNICUS_CLIENT_SECRET != '' }}
+          CHECK_COURTLISTENER_API_TOKEN: ${{ secrets.COURTLISTENER_API_TOKEN != '' }}
+          CHECK_DALOOPA_API_KEY: ${{ secrets.DALOOPA_API_KEY != '' }}
+          CHECK_DART_API_KEY: ${{ secrets.DART_API_KEY != '' }}
+          CHECK_DATA_GOV_API_KEY: ${{ secrets.DATA_GOV_API_KEY != '' }}
+          CHECK_DEFILLAMA_PRO_API_KEY: ${{ secrets.DEFILLAMA_PRO_API_KEY != '' }}
+          CHECK_EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN != '' }}
+          CHECK_EDINET_API_KEY: ${{ secrets.EDINET_API_KEY != '' }}
+          CHECK_EIA_API_KEY: ${{ secrets.EIA_API_KEY != '' }}
+          CHECK_ELECTRICITY_MAPS_API_TOKEN: ${{ secrets.ELECTRICITY_MAPS_API_TOKEN != '' }}
+          CHECK_EMBER_API_KEY: ${{ secrets.EMBER_API_KEY != '' }}
+          CHECK_ENTSOE_API_TOKEN: ${{ secrets.ENTSOE_API_TOKEN != '' }}
+          CHECK_EPO_CLIENT_KEY: ${{ secrets.EPO_CLIENT_KEY != '' }}
+          CHECK_EPO_CLIENT_SECRET: ${{ secrets.EPO_CLIENT_SECRET != '' }}
+          CHECK_FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY != '' }}
+          CHECK_FINRA_CLIENT_ID: ${{ secrets.FINRA_CLIENT_ID != '' }}
+          CHECK_FINRA_CLIENT_SECRET: ${{ secrets.FINRA_CLIENT_SECRET != '' }}
+          CHECK_FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY != '' }}
+          CHECK_FMP_API_KEY: ${{ secrets.FMP_API_KEY != '' }}
+          CHECK_FRED_API_KEY: ${{ secrets.FRED_API_KEY != '' }}
+          CHECK_GFW_API_TOKEN: ${{ secrets.GFW_API_TOKEN != '' }}
+          CHECK_GRIDSTATUS_API_KEY: ${{ secrets.GRIDSTATUS_API_KEY != '' }}
+          CHECK_MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY != '' }}
+          CHECK_NOAA_CDO_TOKEN: ${{ secrets.NOAA_CDO_TOKEN != '' }}
+          CHECK_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+          CHECK_OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY != '' }}
+          CHECK_OPENCORPORATES_API_TOKEN: ${{ secrets.OPENCORPORATES_API_TOKEN != '' }}
+          CHECK_OPENFIGI_API_KEY: ${{ secrets.OPENFIGI_API_KEY != '' }}
+          CHECK_OPENSANCTIONS_API_KEY: ${{ secrets.OPENSANCTIONS_API_KEY != '' }}
+          CHECK_OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID != '' }}
+          CHECK_OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET != '' }}
+          CHECK_OPEN_METEO_API_KEY: ${{ secrets.OPEN_METEO_API_KEY != '' }}
+          CHECK_PJM_API_KEY: ${{ secrets.PJM_API_KEY != '' }}
+          CHECK_PRIVATE_RESEARCH_EMAIL: ${{ secrets.PRIVATE_RESEARCH_EMAIL != '' }}
+          CHECK_SAM_GOV_API_KEY: ${{ secrets.SAM_GOV_API_KEY != '' }}
+          CHECK_SEC_CONTACT: ${{ secrets.SEC_CONTACT != '' }}
+          CHECK_TIINGO_API_TOKEN: ${{ secrets.TIINGO_API_TOKEN != '' }}
+          CHECK_TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY != '' }}
+          CHECK_USDA_NASS_API_KEY: ${{ secrets.USDA_NASS_API_KEY != '' }}
+          CHECK_USGS_M2M_APPLICATION_TOKEN: ${{ secrets.USGS_M2M_APPLICATION_TOKEN != '' }}
+          CHECK_USGS_M2M_USERNAME: ${{ secrets.USGS_M2M_USERNAME != '' }}
+          CHECK_USITC_API_KEY: ${{ secrets.USITC_API_KEY != '' }}
+          CHECK_USPTO_ODP_API_KEY: ${{ secrets.USPTO_ODP_API_KEY != '' }}
+          CHECK_WTO_API_KEY: ${{ secrets.WTO_API_KEY != '' }}
+        run: |
+          python3 - <<'PY'
+          import os
+          flags = {k[6:]: v for k, v in os.environ.items() if k.startswith('CHECK_')}
+          for k in sorted(flags):
+              print("Configured" if flags[k] == "true" else "Absent", k)
+          PY
