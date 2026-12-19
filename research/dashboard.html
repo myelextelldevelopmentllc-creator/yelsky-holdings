@@ -146,6 +146,22 @@
     <p class="val-note">SEC filing dates are observed filing dates for the indexed event forms. Earnings dates follow the provider snapshot and may change. Research review dates are saved in this browser. Economic and dividend coverage depends on provider access. Events send no background reminders.</p>
   </section>
 </section>
+<section class="workspace-view health-section" data-workspace="atlas" id="view-atlas" hidden>
+  <div class="monitor-header"><h1>ATLAS · Economy map</h1>
+  <label>Geography <select id="atlas-place"></select></label>
+  <button id="atlas-macro" class="btn secondary">Open in Macro</button></div>
+  <div id="atlas-detail" role="status"></div>
+  <svg id="atlas-map" viewBox="0 0 360 180" role="img" aria-label="Country boundaries with selected economy and imported data coverage"></svg>
+  <p id="atlas-legend" class="val-note"></p>
+  <p class="val-note">Natural Earth 1:110m public domain · simplified borders and geographic coverage. This view omits some small territories. Country assignments carry no sovereignty claim.</p>
+</section>
+<section class="workspace-view health-section" data-workspace="risk" id="view-risk" hidden>
+  <h1>RISK · Portfolio stress</h1>
+  <div class="monitor-controls"><label>Change in invested value (%) <input id="risk-shock" type="number" min="-100" max="100" value="-20" step="0.1"></label>
+  <button id="risk-rebuild" class="btn secondary">Rebuild from paper ledger</button>
+  <button id="risk-output" class="btn secondary">Output CSV</button><button type="button" id="risk-ledger" class="btn secondary">Paper ledger</button></div>
+  <div id="risk-table" role="status"></div>
+</section>
 <section class="workspace-view" id="view-guide" data-workspace="guide" hidden><div class="page-heading"><h1>AI & user guide</h1><p>Use the dated evidence, inspect assumptions, and keep the research record.</p></div><section class="health-section"><h2>Navigate the workspaces</h2><ul><li><a href="#data">Data & coverage</a> shows the snapshot cutoff, sources and missing inputs.</li><li><a href="#universe">Scan builder</a> filters the published universe. Run the scan again after changing its criteria.</li><li><a href="#calendar">Financial calendar</a> shows dated SEC event filings, available provider earnings, economic releases, dividend dates and saved review dates.</li><li><a href="#news">News & events</a> provides dated stories, source links and permitted briefings.</li><li><a href="#terminal">Research terminal</a> contains company facts, 10-Q filings, charts and the idea journal.</li><li><a href="#brain">Investment Brain</a> opens the research library, broad-market evidence questions, cited decision notes, feedback and optional AI drafts.</li><li><a href="#investments">Investment journal</a> records a dated decision before a manually confirmed buy; it does not place orders.</li><li><a href="#storage">Private storage</a> checks optional account availability and manually uploads/downloads eligible browser records under Data & coverage.</li><li><a href="#models">Financial models</a> exposes annual inputs, interim evidence and editable scenarios.</li></ul><h2>Rules for AI-assisted research</h2><ol><li>Identify the ticker, research question, horizon and snapshot date.</li><li>Cite the original filing or research passage and its date. Check equations and tables against source pages.</li><li>Label reported facts, analyst assumptions, historical findings and unknown inputs.</li><li>Review recent news, financing, diluted shares, cash flow and the opposing thesis.</li><li>Explain missing or stale evidence before using a research classification. A score alone cannot support a purchase decision.</li><li>Save the original thesis and review date before observing its outcome. Verify corporate actions before using the result for feedback.</li></ol><p>Imported library text stays on this browser. Notes and learning records start in this browser and can be explicitly synced through Private research storage. AI drafts require private sign-in and a configured provider; review all claims. Automated reviews run when a company is opened against a newer published snapshot.</p><a href="AI_USER_GUIDE.md">Read the complete control-by-control guide</a><p><a href="PASSION_PROJECT_PLAYBOOK.md">Read the research and publication playbook</a></p></section></section>
 <section class="workspace-view" id="view-identity" data-workspace="identity" hidden>
   <div class="page-heading"><div class="eyebrow">IDENTITY / HUMAN REVIEW</div><h1>Review legal entity candidates.</h1><p>Compare a private GLEIF search result with the selected YELSKY issuer and its SEC filing evidence. Similar names alone do not establish identity.</p></div>
@@ -288,6 +304,7 @@ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))clo
 /*BRAIN_DECISION_CODE*/
 /*MARKET_QUESTIONS_CODE*/
 /*INVESTMENTS_CODE*/
+/*GRAPHITE_CODE*/
 /*INTERFACE_CODE*/
 if(report.sec_issuers) initIssuerMonitor();
 window.yelskyReportReady=true;

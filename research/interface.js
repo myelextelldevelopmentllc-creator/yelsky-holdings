@@ -53,6 +53,7 @@ function displayStrategy(name) {
   return name.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 const viewNames = {
+  atlas: "Atlas", risk: "Portfolio risk",
   brain: "Investment Brain",
   investments: "Investment journal",
   calendar: "Financial calendar",
@@ -109,6 +110,8 @@ function navigateWorkspace(view, changeHistory = true) {
     : "A clear view of the universe. Screen the fundamentals, then follow the evidence.";
   $("scan-form").hidden = watchlistOnly;
   $("export-scan").hidden = watchlistOnly;
+  if (view === "atlas") renderAtlas();
+  if (view === "risk") renderRisk();
   if (view === "desk") renderDesk();
   if (view === "news") renderNews();
   if (view === "calendar") renderFinancialCalendar();

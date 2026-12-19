@@ -550,10 +550,11 @@ function initIssuerMonitor() {
     ["FA", "Financials", () => open(terminalState.selected, "filing")],
     ["GP", "Charts", () => open(terminalState.selected, "charts")],
     ["SPLC", "Exposure", () => navigateWorkspace("exposure")],
+    ["ATLAS", "Map", () => navigateWorkspace("atlas")],
     ["MACRO", "Economy", () => { navigateWorkspace("desk"); $("global-economy").scrollIntoView(); }],
     ["EQS", "Scan", () => navigateWorkspace("universe")],
     ["BRAIN", "Library", () => navigateWorkspace("brain")],
-    ["PORT", "Portfolio", () => open(null, "portfolio")],
+    ["RISK", "Portfolio", () => navigateWorkspace("risk")],
     ["MODEL", "Valuation", () => navigateWorkspace("models")],
   ];
   for (const [code, label, run] of actions) {

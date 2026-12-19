@@ -25,6 +25,49 @@ def fixture(path):
         case.tearDown()
 
 
+def test_atlas_and_risk(page):
+    functions = page.locator("#graphite-functions")
+    functions.get_by_text("Map", exact=True).click()
+    assert page.locator("#atlas-map path").count() > 160
+    page.locator("#atlas-place").select_option("CAN")
+    expect(page.locator("#atlas-detail")).to_contain_text("Canada")
+    page.locator("#atlas-macro").click()
+    page.locator("#global-economy summary").click()
+    page.locator("#economy-rights").check()
+    rows = [{"countryiso3code": code, "country":{"value": code}, "date":"2025",
+             "value":value, "indicator":{"id":"NY.GDP.MKTP.KD.ZG"}}
+            for code, value in [("CAN",0), ("USA",None)]]
+    payload = [{"sourceid":"2", "lastupdated":"2026-11-01","page":1,"pages":1,"total":2}, rows]
+    page.locator("#economy-import").set_input_files({"name":"example.json","mimeType":"application/json",
+                                                     "buffer": json.dumps(payload).encode()})
+    expect(page.locator("#economy-status")).to_contain_text("Imported 2")
+    page.locator("#economy-country-a").select_option("CAN")
+    functions.get_by_text("Map", exact=True).click()
+    expect(page.locator("#atlas-detail")).to_contain_text(" · 0 · ")
+    page.locator("#atlas-place").select_option("USA")
+    expect(page.locator("#atlas-detail")).to_contain_text("Missing")
+    page.locator("#atlas-macro").click()
+    expect(page.locator("#economy-country-a")).to_have_value("USA")
+    trades = [{"quantity":1,"fee":0,"side":"deposit","price":1000},
+              {"quantity":5,"fee":0,"side":"buy","key":"0000320193:NASDAQ:AAPL","price":100}]
+    page.evaluate("v=>localStorage.setItem('yelsky.terminal.ledger',JSON.stringify(v))", trades)
+    functions.get_by_text("Portfolio", exact=True).click()
+    expect(page.locator("#risk-table")).to_contain_text("paper cost")
+    expect(page.locator("#risk-table h2")).to_contain_text("$900")
+    page.locator("#risk-table button").click()
+    page.evaluate("localStorage.removeItem('yelsky.terminal.ledger')")
+    functions.get_by_text("Portfolio", exact=True).click()
+    expect(page.locator("#risk-table h2")).to_contain_text("$900")
+    with page.expect_download() as export:
+        page.locator("#risk-output").click()
+    with open(export.value.path()) as file:
+        first, cash = list(csv.DictReader(file))
+    assert float(first["scenario_usd"]) == 400 and float(cash["scenario_usd"]) == 500
+    page.locator("#risk-rebuild").click()
+    expect(page.locator("#risk-table")).to_contain_text("No open positions")
+    print("Atlas selection and zero/missing, Macro handoff, frozen risk, ledger rebuild and export passed")
+
+
 def check(url, real):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
@@ -69,6 +112,8 @@ def check(url, real):
                 page.locator("#monitor-search").fill("AAPL" if real else "MSFT")
                 page.locator("#monitor-body button").first.click()
                 assert row["share_filing"] not in page.locator("#terminal-filing").inner_html()
+                if not real:
+                    test_atlas_and_risk(page)
                 assert not errors, errors
                 print(width, "Monitor, export, SEC index, chart, scan and issuer switch passed", flush=True)
             finally:
