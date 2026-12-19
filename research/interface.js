@@ -115,7 +115,7 @@ function navigateWorkspace(view, changeHistory = true) {
   if (view === "desk") renderDesk();
   if (view === "news") renderNews();
   if (view === "calendar") renderFinancialCalendar();
-  if (view === "identity") { renderIdentityReview(); initBulkMatch(); initDerivativeContracts(); }
+  if (view === "identity") { renderIdentityReview(); initBulkMatch(); initDerivativeContracts(); initFundDisclosures(); }
   if (section === "universe") {
     page = 0;
     render();
@@ -1431,4 +1431,128 @@ function initDerivativeContracts() {
     tn("p","Use an authorized file. This directory stays in the tab and clears when you leave Identity.","val-note"),
     bar,help,filters,status,output);
   $("bulk-match").after(panel);
+}
+
+// Search only public, dated reports. No valuation, pooling or conversion of notional into exposure.
+function fundDisclosures(packet,through,query="",history=false) {
+  const text=v=>typeof v==="string" && v.trim()===v && v.length>0 && v.length<=500;
+  const day=v=>text(v) && /^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v)) &&
+    new Date(v).toISOString().slice(0,10)===v;
+  const value=v=>v===null || (Number.isFinite(v) && Math.abs(v)<=1e16);
+  function check(ok,reason) {if(!ok) throw Error(reason);}
+  check(day(through) && Array.isArray(packet) && packet.length>0 && packet.length<=500,"Use a date and 1–500 public reports.");
+  const latest=new Map(), seen=new Set(), reports=[];
+  let n=0;
+  for(const r of packet) {
+    check(r?.public===true,"Only publicly released records are supported.");
+    check([r.period,r.filed,r.released,r.known].every(day) && r.period<=r.filed && r.filed<=r.released &&
+      r.released<=r.known,"Check period, filing, public release and knowledge dates.");
+    if(r.known>through) continue;
+    check([r.authority,r.fund,r.name,r.series,r.shareClass,r.accession,r.source,r.currency].every(text) &&
+      ["EDINET","Open DART","SEC N-PORT"].includes(r.authority) && /^[A-Z]{3}$/.test(r.currency),
+      "Supply a filing authority, fund, series, share class, accession, currency and source.");
+    check([r.strategy,r.fees,r.risks,r.liquidity,r.leverage].every(v=>v===null || text(v)),
+      "Use reported terms or explicit null values.");
+    const key=JSON.stringify([r.authority,r.fund,r.series,r.shareClass,r.period]);
+    const version=JSON.stringify([key,r.accession]), stamp=JSON.stringify([key,r.filed]);
+    check(!seen.has(version) && !seen.has(stamp),"Resolve duplicate accessions or same-day amendments before import.");
+    seen.add(version); seen.add(stamp);
+    check(r.holdings===null || Array.isArray(r.holdings),"Give the holdings array or null.");
+    const ids=new Set();
+    for(const h of r.holdings??[]) {
+      check(++n<=10000 && h?.public===true && [h.id,h.instrument,h.type,h.source].every(text) &&
+        !ids.has(h.id) && [h.marketValue,h.notional,h.exposure].every(value),
+        "Check public holding flags, distinct row IDs, amounts, sources and the 10,000 line limit.");
+      ids.add(h.id);
+    }
+    if(!latest.has(key) || latest.get(key).filed<r.filed) latest.set(key,r);
+    reports.push({r,key,lag:(Date.parse(r.released)-Date.parse(r.period))/86400000});
+  }
+  const q=query.trim().toLowerCase();
+  return reports.filter(({r,key})=>(history || latest.get(key)===r) &&
+    [r.authority,r.fund,r.series,r.name,r.shareClass,r.accession].some(v=>v.toLowerCase().includes(q)))
+    .map(({r,key,lag})=>({r,lag,current:latest.get(key)===r}))
+    .sort((a,b)=>b.r.period.localeCompare(a.r.period) || b.r.filed.localeCompare(a.r.filed));
+}
+
+function initFundDisclosures() {
+  if($("fund-disclosures")) return;
+  const panel=tn("details",undefined,"health-section"), bar=tn("div",undefined,"monitor-controls");
+  panel.id="fund-disclosures";
+  const output=tn("div"), status=tn("p","","val-note"), file=tn("input"), cutoff=tn("input"),
+    search=tn("input"), history=tn("input"), select=tn("select");
+  status.setAttribute("role","status");
+  file.type="file"; file.accept=".json"; search.type="search"; history.type="checkbox";
+  cutoff.type="date";
+  cutoff.value=cutoff.max=new Date(Date.parse(report.as_of)-(report.sec_issuers?86400000:0)).toISOString().slice(0,10);
+  for (const [name,input] of [["Public fund JSON",file],["Known through",cutoff],["Fund, code or series",search],["Earlier reports",history]]) {
+    const label=tn("label",name+" ");
+    label.style.marginInlineEnd="0.7em";
+    input.setAttribute("aria-label",name);
+    label.append(input);bar.append(label);
+  }
+  select.setAttribute("aria-label","Matching filing");
+  select.style.maxWidth="100%";
+  let token=0, packet=null, matches=[], offset=0;
+  function detail() {
+    output.replaceChildren();
+    const item=matches[select.selectedIndex];
+    if(!item) return;
+    const {r,lag,current}=item;
+    const records=r.holdings;
+    output.append(tn("h3",r.name+" · "+r.fund+" · "+r.series+" · "+r.shareClass),
+      terminalTable(["Authority","Accession","Period","Filed","Public","Known","Public lag · days","Version","Source"],
+        [[r.authority,r.accession,r.period,r.filed,r.released,r.known,lag,current?"Latest for period":"Earlier",r.source]]),
+      terminalTable(["Strategy","Fees","Risks","Liquidity","Leverage"],[[r.strategy,r.fees,r.risks,r.liquidity,r.leverage]]));
+    if(!records?.length) {
+      output.append(tn("p",records===null?"Holdings unavailable.":"No holdings supplied. Coverage unknown.","val-note"));
+      return;
+    }
+    const fmt=v=>v===null?null:v.toLocaleString("en-US",{maximumFractionDigits:8});
+    output.append(tn("h3","Reported positions · "+r.currency+" · "+(offset+1)+"–"+Math.min(offset+15,records.length)+" of "+records.length),
+      terminalTable(["Row","Instrument","Type","Market value","Notional","Reported exposure","Source"],
+        records.slice(offset,offset+15).map(h=>[h.id,h.instrument,h.type,fmt(h.marketValue),fmt(h.notional),fmt(h.exposure),h.source])));
+    if(offset) output.append(tb("Previous holdings",()=>{offset-=15;detail();}));
+    if(offset+15<records.length) output.append(tb("More holdings",()=>{offset+=15;detail();}));
+  }
+  function refresh() {
+    matches=[];offset=0;output.replaceChildren();select.replaceChildren();select.hidden=true;status.textContent="";
+    if(!packet) return;
+    try {
+      if(!cutoff.validity.valid || !cutoff.value) throw Error("Choose a date through "+cutoff.max+".");
+      matches=fundDisclosures(packet,cutoff.value,search.value,history.checked);
+      status.textContent=matches.length+" matching public reports · "+cutoff.value;
+      for(const {r} of matches) select.add(new Option([r.authority,r.fund,r.name,r.series,r.shareClass,r.period,r.accession].join(" · ")));
+      select.hidden=!matches.length;detail();
+    } catch(e) {status.textContent=e.message;}
+  }
+  function clear() {token++;packet=null;file.value="";search.value="";history.checked=false;refresh();}
+  file.onchange=async()=>{
+    const item=file.files[0];
+    clear();
+    const seq=token;
+    if(!item) return;
+    try {
+      if(item.size>5000000) throw Error();
+      const data=JSON.parse(await item.text());
+      if(seq!==token) return;
+      if(!Array.isArray(data)) throw Error();
+      packet=data;refresh();
+    } catch {if(seq===token) status.textContent="Use a public report array up to 5 MB.";}
+  };
+  cutoff.oninput=search.oninput=history.onchange=refresh;
+  select.onchange=()=>{offset=0;detail();};
+  window.addEventListener("pagehide",clear);
+  new MutationObserver(()=>{if($("view-identity").hidden) clear();})
+    .observe($("view-identity"),{attributes:true,attributeFilter:["hidden"]});
+  bar.append(tb("Clear fund file",clear));
+  const help=tn("details");
+  help.append(tn("summary","Public extract fields"),
+    tn("p","Supply an array with public true, authority (EDINET, Open DART or SEC N-PORT), fund, name, series, shareClass, accession, source, currency, period, filed, released and known. Give strategy, fees, risks, liquidity, leverage and holdings, using null if unavailable.","val-note"),
+    tn("p","Each holding needs public true, id, instrument, type, marketValue, notional, exposure and source. Supply only authorized public values in the report currency. Keep missing amounts null.","val-note"));
+  panel.append(tn("summary","Fund disclosures · public reports and holdings"),
+    tn("p","Private file review. Check disclosure and reuse rights first. Reported notional, market value and exposure stay separate. No current NAV.","val-note"),
+    bar,help,status,select,output);
+  $("derivative-contracts").after(panel);
+  clear();
 }
