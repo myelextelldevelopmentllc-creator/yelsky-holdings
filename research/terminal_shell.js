@@ -226,8 +226,9 @@ function initTerminalShell() {
       return;
     }
     if (savedLayout) layout = loadLayout(savedLayout);
-    navigateWorkspace(target.route);
+    // Entering the journal renders its form immediately for the selected issuer.
     if (Object.hasOwn(target, "key")) selectKey(target.key);
+    navigateWorkspace(target.route);
     if (target.tab && terminalState.tab !== target.tab) terminalTab(target.tab);
     if (report.sec_issuers && target.tab==="charts" && terminalState.selected)
       terminalLoadHistory(terminalState.selected);
@@ -419,10 +420,12 @@ function initTerminalShell() {
     paused = true;
     try {
       activeDetail = null;
-      navigateWorkspace(location.hash, false);
       if (hasTarget) {
         layout = loadLayout(saved.layout);
         selectKey(saved.target.key);
+      }
+      navigateWorkspace(location.hash, false);
+      if (hasTarget) {
         if (saved.target.tab && terminalState.tab !== saved.target.tab) terminalTab(saved.target.tab);
         openDetail(saved.target);
       }
