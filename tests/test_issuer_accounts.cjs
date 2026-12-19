@@ -1,0 +1,79 @@
+const assert=require("node:assert/strict"), fs=require("node:fs"), vm=require("node:vm");
+const test=require("node:test");
+const report={snapshot_id:"published",as_of:"2026-12-19",sec_issuers:2,rows:[]};
+const row={ticker:"A",cik:"0000000001",history_path:"index-financials/0000000001.json"};
+const other={ticker:"B",cik:"0000000002"};
+report.rows=[row,other,{...other,ticker:"B.A"},{...other,ticker:"A"}];
+const src=file=>fs.readFileSync("research/"+file+".js","utf8");
+const calls=[];
+const {issuerAccounts:read,issuerTagHistory:tags,issuerAccountPeer:peer,issuerAccountHistory:load}=
+  vm.runInNewContext(src("valuation")+"\n"+src("terminal")+
+    ";({issuerAccounts,issuerTagHistory,issuerAccountPeer,issuerAccountHistory})",{
+    report,TextEncoder,fetch:async (path,options)=>{
+      calls.push([path,options]);
+      return {ok:true,json:()=>({})};
+    }});
+const sample=year=>{
+  const base={filed:year+"-07-31",accession:"0000000001-"+String(year).slice(2)+"-123456"};
+  return {period_end:year+"-06-30",values:{revenue:0,assets:100,net_income:12,liabilities:25},
+    evidence:{revenue:{...base,tag:"Revenues"},assets:{...base,tag:"Assets"},
+      net_income:{...base,tag:"NetIncomeLoss"},liabilities:{...base,tag:"Liabilities"}}};
+};
+const packet={as_of:report.as_of,snapshot_id:report.snapshot_id,history:[sample(2025),sample(2026)]};
+const run=(p=packet,date=report.as_of)=>read(row,p,date);
+test("issuer resolution treats multiple tickers as one issuer and rejects collisions",()=>{
+  assert.equal(peer(" 2 ",row).cik,other.cik);
+  assert.equal(peer(" b.a ",row).cik,other.cik);
+  assert.throws(()=>peer("A",row),/Multiple/);
+  assert.throws(()=>peer("0000000001",row),/different/);
+  assert.throws(()=>peer("UNKNOWN",row),/No published/);
+});
+test("only the selected issuer's exact same-origin path can load",async()=>{
+  for (const history_path of ["index-financials/0000000002.json","https://other.invalid/data","../data"])
+    await assert.rejects(load({...row,history_path}),/No published/);
+  assert.equal(calls.length,0);
+  await load(row);
+  assert.equal(calls[0][0],row.history_path);
+  assert.equal(calls[0][1].credentials,"omit");
+  assert.equal(calls[0][1].mode,"same-origin");
+  assert.equal(calls[0][1].redirect,"error");
+});
+test("snapshot, filing and calendar bounds fail closed",()=>{
+  for (const edit of [{cik:other.cik},{as_of:"2026-12-18"},{snapshot_id:"old"},{history:null}])
+    assert.throws(()=>run({...packet,...edit}),/publication/);
+  for (const invalid of ["2026-02-29","2026-12-20","",null])
+    assert.throws(()=>run(packet,invalid),/cutoff/);
+  assert.throws(()=>run({...packet,history:[sample(2025),sample(2025)]}),/Duplicate/);
+  assert.equal(run(packet,"2026-07-31").years[0].period,"2025-06-30");
+  assert.equal(run(packet,"2026-08-01").years[0].period,"2026-06-30");
+  assert.equal(run(packet,"2025-07-31").years.length,0);
+  assert.equal(run({...packet,history:[]}).years.length,0);
+});
+test("literal tags and zero survive, changes and missing receipts stay distinct",()=>{
+  const state=tags(run().years,"revenue");
+  assert.equal(state.state,"Same tag");
+  assert.equal(state.facts[0].value,0);
+  assert.equal(state.facts[0].url,"https://www.sec.gov/Archives/edgar/data/1/000000000126123456/0000000001-26-123456-index.htm");
+  const changed=structuredClone(packet);
+  changed.history[0].evidence.revenue.tag="SalesRevenueNet";
+  assert.equal(tags(run(changed).years,"revenue").state,"Tag changed");
+  assert.equal(tags(run().years,"capex").state,"No receipt");
+  for (const edit of [{taxonomy:"ifrs-full"},{unit:"shares"},{currency:"CAD"},{accession:"invalid"},
+    {tag:"NetIncomeLoss"},{filed:"2026-06-29"}]) {
+    const copy=structuredClone(packet);
+    Object.assign(copy.history[1].evidence.revenue,edit);
+    const line=tags(run(copy).years,"revenue");
+    assert.equal(line.state,"Coverage gap");
+    assert.equal(line.facts[0].value,null);
+    assert.equal(line.facts[0].url,undefined);
+  }
+});
+test("ratio inputs use retained years and positive denominators",()=>{
+  const ratio=(p,name)=>run(p).years[0].calculations.find(r=>r.name===name).value;
+  assert.equal(ratio(packet,"ROA"),12);
+  assert.equal(ratio(packet,"Liabilities / assets"),25);
+  assert.equal(ratio(packet,"Estimated ROIC"),null);
+  const copy=structuredClone(packet);
+  copy.history[0].values.assets=0;
+  assert.equal(ratio(copy,"ROA"),null);
+});
