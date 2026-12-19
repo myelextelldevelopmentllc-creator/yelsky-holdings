@@ -281,7 +281,7 @@ function renderDesk() {
     [
       "Published universe",
       fmt(report.rows.length),
-      "Listed securities · not scan results",
+      report.sec_issuers ? "SEC ticker associations" : "Listed securities · not scan results",
     ],
     [
       "Annual financial coverage",
@@ -515,4 +515,103 @@ function initDesk() {
 
 function renderMacro() {
   renderMacroDashboard();
+}
+
+// Production monitor. Keep the same security keys, research history and saved models.
+function initIssuerMonitor() {
+  const monitor = $("issuer-monitor");
+  const search = $("monitor-search"), sort = $("monitor-sort");
+  const functions = $("graphite-functions");
+  const cutoff = report.as_of;
+  document.documentElement.dataset.graphite = "true";
+  monitor.hidden = functions.hidden = false;
+  $("side-date").textContent = report.latest_fact_date;
+  $("monitor-date").textContent = "Last SEC facts " + report.latest_fact_date + " · cutoff " + cutoff;
+  $("monitor-note").textContent = "Fiscal year USD · issuer-level shares · — unavailable · no quotes";
+  $("provenance").textContent = "Current SEC ticker associations · " + fmt(report.sec_issuers) +
+    " reporting issuers · filings before " + cutoff + " · snapshot " + report.snapshot_id;
+  document.querySelector("#methodology .method-grid article p").textContent =
+    "Current SEC ticker associations matched to submissions and USD facts. Instrument classes and historical membership remain unverified. Several symbols may represent one issuer.";
+  $("candidates").previousElementSibling.textContent = "SEC tickers";
+  $("candidates").nextElementSibling.textContent = fmt(report.sec_issuers) + " distinct reporting issuers";
+  document.querySelector(".shell-edition strong").textContent = "GRAPHITE";
+  const deskTitle = document.querySelector("#view-desk .page-heading");
+  deskTitle.querySelector("h1").textContent = "Research desk";
+  deskTitle.querySelector("p").textContent = "Screen reported results, inspect filings and record your thesis.";
+  let page = 0, matches = [], size = 12;
+  const open = (row, tab) => {
+    navigateWorkspace("terminal");
+    if (row) terminalSelect(row);
+    if (tab === "charts" && row) terminalLoadHistory(row);
+    else terminalTab(tab);
+  };
+  const actions = [
+    ["MON", "Monitor", () => navigateWorkspace("desk")],
+    ["FA", "Financials", () => open(terminalState.selected, "filing")],
+    ["GP", "Charts", () => open(terminalState.selected, "charts")],
+    ["SPLC", "Exposure", () => navigateWorkspace("exposure")],
+    ["MACRO", "Economy", () => { navigateWorkspace("desk"); $("global-economy").scrollIntoView(); }],
+    ["EQS", "Scan", () => navigateWorkspace("universe")],
+    ["BRAIN", "Library", () => navigateWorkspace("brain")],
+    ["PORT", "Portfolio", () => open(null, "portfolio")],
+    ["MODEL", "Valuation", () => navigateWorkspace("models")],
+  ];
+  for (const [code, label, run] of actions) {
+    const b = tb(code, run);
+    b.title = label;
+    b.setAttribute("aria-label", code + " · " + label);
+    b.append(tn("small", label));
+    functions.append(b);
+  }
+  function filter() {
+    const term = search.value.trim().toUpperCase(), key = sort.value;
+    matches = report.rows.filter(r => (r.ticker + " " + r.name + " " + r.cik).toUpperCase().includes(term));
+    const value = r => key === "filed" ? Date.parse(r.quarterly_filing?.filed) : r.metrics[key];
+    matches.sort((a,b) => {
+      if (term && (a.ticker === term) !== (b.ticker === term)) return a.ticker === term ? -1 : 1;
+      if (key !== "ticker") {
+        const x = value(a), y = value(b);
+        if (Number.isFinite(x) !== Number.isFinite(y)) return Number.isFinite(x) ? -1 : 1;
+        if (Number.isFinite(x) && x !== y) return y - x;
+      }
+      return a.ticker.localeCompare(b.ticker);
+    });
+    page = 0;
+    draw();
+  }
+  function draw() {
+    const start = page * size, visible = matches.slice(start, start + size);
+    $("monitor-body").replaceChildren();
+    $("monitor-prev").disabled = !page;
+    $("monitor-next").disabled = start + size >= matches.length;
+    $("monitor-count").textContent = matches.length ?
+      (start+1) + "–" + (start + visible.length) + " / " + fmt(matches.length) + " tickers" : "No matches. Clear the search to reset.";
+    for (const r of visible) {
+      const tr = tn("tr"), company = tn("td");
+      const b = tb(r.ticker, () => open(r, "filing"));
+      b.title = r.name + " · CIK " + r.cik;
+      company.append(b, tn("span", r.name));
+      tr.append(company, tn("td", r.period_end || "—"));
+      for (const key of ["revenue", "net_income", "free_cash_flow"]) {
+        const cell = tn("td", money(r.metrics[key]));
+        cell.title = fmt(r.metrics[key]);
+        tr.append(cell);
+      }
+      tr.append(tn("td", r.quarterly_filing?.filed || "—"), tn("td", fmt(r.reported_shares?.shares)));
+      $("monitor-body").append(tr);
+    }
+  }
+  $("monitor-export").onclick = () => {
+    const rows = [["cutoff","ticker","cik","venue","fiscal_end","revenue_usd","net_income_usd",
+      "free_cash_flow_usd","10q_filed","reported_shares","observed","filed","share_filing"]];
+    for (const r of matches) rows.push([cutoff,r.ticker,r.cik,r.exchange,r.period_end,r.metrics.revenue,
+      r.metrics.net_income,r.metrics.free_cash_flow,r.quarterly_filing?.filed,r.reported_shares?.shares,
+      r.reported_shares?.shares_date,r.reported_shares?.shares_filed,r.reported_shares?.filing_url]);
+    terminalCSV(rows, "graphite-" + cutoff + ".csv");
+  };
+  search.oninput = sort.onchange = filter;
+  search.onkeydown = e => { if (e.key === "Enter" && matches.length) open(matches[0], "filing"); };
+  $("monitor-prev").onclick = () => { page--; draw(); };
+  $("monitor-next").onclick = () => { page++; draw(); };
+  filter();
 }

@@ -444,6 +444,6 @@ function initTerminalShell() {
       if (event.key === null || event.key === prefix + name) lists[name] = readList(name);
     if ($("shell-navigation").open) renderShelf();
   });
-  if (readPreference(prefix + "enabled", "false") === "true") enable(true, true);
+  if (readPreference(prefix + "enabled", report.sec_issuers ? "true" : "false") === "true") enable(true, true);
 }
 

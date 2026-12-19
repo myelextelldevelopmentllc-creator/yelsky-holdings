@@ -110,7 +110,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     quotes = daily_prices["prices"] if daily_prices else {}
     query = ("SELECT l.ticker,l.exchange,l.security_name,l.cik,i.sic "
              "FROM listing_observations l JOIN issuers i ON i.cik=l.cik "
-             "WHERE l.snapshot_id=? AND l.classification='candidate_common'")
+             "WHERE l.snapshot_id=? AND l.classification IN ('candidate_common','sec_issuer')")
     params = [snapshot["snapshot_id"]]
     if sic_prefix:
         query += " AND i.sic LIKE ?"
@@ -145,6 +145,11 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             "JOIN securities s ON s.security_id=r.security_id WHERE r.run_id=?", (run["run_id"],))}
     for name in ("quality", "growth", "value"):
         screen_configs.setdefault(name, {})
+    from .sec_market_caps import select_shares
+    issuer_mode = bool(db.execute(
+        "SELECT 1 FROM listing_observations WHERE snapshot_id=? AND classification='sec_issuer'",
+        (snapshot["snapshot_id"],)).fetchone())
+    shares = {}
     cache = {}
     trailing_cache = {}
     filing_cache = {}
@@ -162,6 +167,13 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             cache[cik] = annual_metrics(db, cik, as_of)
             trailing_cache[cik] = trailing_metrics(db, cik, as_of, cache[cik])
             filing_cache[cik] = latest_quarterly_filing(db, cik, as_of)
+            if issuer_mode:
+                record, _ = select_shares(db, cik, as_of, max_age=180)
+                if record:
+                    accession = record["accession"]
+                    record["filing_url"] = (f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/"
+                                            f"{accession.replace('-', '')}/{accession}-index.htm")
+                    shares[cik] = record
         metrics = cache[cik]
         trailing = trailing_cache[cik]
         cap, cap_date = prices.get(listing["ticker"], (None, None))
@@ -206,7 +218,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                         "published_price_history": history_series.get(listing["ticker"]),
                         "metrics": metrics["values"], "history_path": f"{output.stem}-financials/{cik}.json", "missing": metrics["missing"],
                         "evidence": metrics["evidence"], "event_evidence": event_evidence,
-                        "market_cap_usd": cap, "market_cap_provenance": cap_details.get(listing["ticker"]),
+                        "reported_shares": shares.get(cik), "market_cap_usd": cap, "market_cap_provenance": cap_details.get(listing["ticker"]),
                         "market_cap_date": cap_date, "screens": screens})
     output.parent.mkdir(parents=True, exist_ok=True)
     strategy_names = list(dict.fromkeys([*screen_configs, *unavailable_strategies]))
@@ -257,6 +269,12 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             "strategy_catalog": {name: spec.get("description", name.replace("_", " ").title())
                                  for name, spec in screen_configs.items()},
             "unavailable_strategies": unavailable_strategies, "rows": results}
+    if issuer_mode:
+        data["sec_issuers"] = len(cache)
+        data["latest_fact_date"] = db.execute(
+            "SELECT MAX(filed_date) FROM financial_facts WHERE filed_date<? AND cik IN "
+            "(SELECT cik FROM listing_observations WHERE snapshot_id=?)",
+            (as_of, snapshot["snapshot_id"])).fetchone()[0]
     template = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
     page_data = write_report_chunks(data, output) if external_data else data
     payload = json.dumps(page_data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
@@ -291,8 +309,10 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                          "revenue_usd", "free_cash_flow_usd", "market_cap_usd", "market_cap_date",
                          "daily_close_usd", "daily_close_date", "daily_close_source",
                          "market_cap_source", "market_cap_estimated", "shares_observed_date", "shares_filed_date",
+                         "reported_shares", "share_filing_url",
                          *dict.fromkeys(strategy_columns)])
         for row in results:
+            share = row.get("reported_shares") or row.get("market_cap_provenance") or {}
             safe_name = row["name"]
             if safe_name.lstrip().startswith(("=", "+", "-", "@")):
                 safe_name = "'" + safe_name
@@ -304,8 +324,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                              (row.get("market_price") or {}).get("source"),
                              (row.get("market_cap_provenance") or {}).get("source"),
                              (row.get("market_cap_provenance") or {}).get("estimated"),
-                             (row.get("market_cap_provenance") or {}).get("shares_date"),
-                             (row.get("market_cap_provenance") or {}).get("shares_filed"), *[
+                             share.get("shares_date"), share.get("shares_filed"),
+                             share.get("shares"), share.get("filing_url"), *[
                                  item for name in dict.fromkeys(("quality", "growth", "value", *strategy_names))
                                  for item in (row["screens"].get(name, {}).get("score"),
                                               row["screens"].get(name, {}).get("reason",

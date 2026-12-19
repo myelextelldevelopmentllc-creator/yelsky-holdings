@@ -191,7 +191,7 @@ function renderDataHealth() {
     " · " + (historyStatus.available || 0) + " / " + (historyStatus.requested || 0) +
     " selected symbols. Provider adjustments and corporate actions require independent review; this sample does not cover the screening universe.", "val-note"));
   const companies = new Set(report.rows.map((r) => r.cik)).size;
-  host.append(interfaceNode("p", "Coverage definitions: " + fmt(report.rows.length) + " listed security rows (scan universe), " + fmt(companies) + " distinct SEC company identifiers, and dated prices counted only when a published security has a valid close. Provider market-data totals can include symbols outside this candidate universe. These figures use different denominators.", "val-note"));
+  host.append(interfaceNode("p", "Coverage definitions: " + fmt(report.rows.length) + " ticker rows (scan universe), " + fmt(companies) + " distinct SEC company identifiers, and dated prices counted only when a published security has a valid close. Provider market-data totals can include symbols outside this candidate universe. These figures use different denominators.", "val-note"));
   const withFinancials = report.rows.filter(
     (r) => r.period_end && Object.values(r.metrics || {}).some(Number.isFinite),
   ).length;
@@ -204,7 +204,7 @@ function renderDataHealth() {
     [
       "Unique companies",
       fmt(companies),
-      "Across " + fmt(report.rows.length) + " listed candidates",
+      "Across " + fmt(report.rows.length) + " ticker rows",
     ],
     [
       "Annual facts available",

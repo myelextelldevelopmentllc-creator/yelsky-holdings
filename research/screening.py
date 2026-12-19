@@ -190,7 +190,7 @@ def run_screens(db, config_path: Path, as_of: str, output: Path,
                           "FROM securities s JOIN issuers i ON i.cik=s.cik "
                           "JOIN listing_observations l ON l.snapshot_id=s.last_seen_snapshot_id "
                           "AND l.ticker=s.ticker AND l.exchange=s.exchange "
-                          "WHERE s.last_seen_snapshot_id=? AND s.classification='candidate_common' "
+                          "WHERE s.last_seen_snapshot_id=? AND s.classification IN ('candidate_common','sec_issuer') "
                           "ORDER BY s.ticker,s.exchange", (snapshot_id,)).fetchall()
     ticker_counts = defaultdict(int)
     for listing in listings:

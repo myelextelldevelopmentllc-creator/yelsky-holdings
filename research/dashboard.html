@@ -58,6 +58,7 @@
   </details>
   <div id="shell-status" role="status"></div>
 </section>
+<nav id="graphite-functions" hidden aria-label="Graphite functions"></nav>
 <div id="shell-layout">
 <aside id="shell-inspector" aria-labelledby="shell-inspector-title" hidden>
   <h2 id="shell-inspector-title">Data inspector</h2>
@@ -67,6 +68,17 @@
   <div id="shell-evidence"></div>
 </aside>
 <section class="workspace-view" id="view-desk" data-workspace="desk">
+<section id="issuer-monitor" hidden aria-labelledby="monitor-title">
+  <div class="monitor-header"><h1 id="monitor-title">SEC financials</h1><a href="#data" id="monitor-date"></a></div>
+  <div class="monitor-controls">
+    <input type="search" aria-label="Find a reporting issuer" placeholder="Ticker, issuer or CIK" id="monitor-search">
+    <select id="monitor-sort" aria-label="Order financials"><option value="revenue">FY revenue</option><option value="filed">Latest 10-Q</option><option value="ticker">Ticker</option><option value="free_cash_flow">FY free cash flow</option></select>
+    <button type="button" class="btn secondary" id="monitor-export">Output CSV</button>
+    <span id="monitor-count" role="status"></span>
+  </div>
+  <div class="monitor-scroll"><table><thead><tr><th>Issuer</th><th>Fiscal year end</th><th>Revenue</th><th>Net income</th><th>Free cash flow</th><th>10-Q filed</th><th>Shares reported</th></tr></thead><tbody id="monitor-body"></tbody></table></div>
+  <div class="monitor-footer"><span id="monitor-note"></span><button type="button" id="monitor-prev">Previous</button><button type="button" id="monitor-next">Next</button></div>
+</section>
 <div class="page-heading"><div class="eyebrow">RESEARCH DESK <time id="desk-clock"></time></div><h1>Your market briefing.</h1><p>Published fundamentals, dated prices, and filing catalysts. Configure a scan when you’re ready.</p><a href="#universe" class="btn primary">Configure a scan →</a></div>
 <p class="val-note"><a href="PROJECT_OVERVIEW.md">About the research project</a> · <a href="SAMPLE_RESEARCH_CASE.md">Try the fictional sample case</a> · <a href="PASSION_PROJECT_PLAYBOOK.md">Publication playbook</a></p>
 <nav class="research-path" aria-label="Research workflow"><a href="#universe"><span>01 · FIND</span><strong>Choose a company</strong><small>Screen the published universe and save a watchlist.</small></a><a href="#terminal"><span>02 · REVIEW</span><strong>Check the evidence</strong><small>Read filings, news and valuation scenarios.</small></a><a href="#brain"><span>03 · DECIDE</span><strong>Record your thesis</strong><small>Challenge the case and save a dated decision.</small></a></nav>
@@ -181,6 +193,7 @@ const report=/*REPORT_DATA*/null;
 const $=id=>document.getElementById(id);
 if(report.row_chunks){
   const status=$('report-load-status');status.hidden=false;status.textContent='Loading research data…';
+  if(report.sec_issuers) document.documentElement.dataset.graphite="true";
   const loaded=new Array(report.row_chunks.length);let next=0,completed=0;
   async function worker(){while(next<report.row_chunks.length){const index=next++,chunk=report.row_chunks[index];const response=await fetch(chunk.path);if(!response.ok)throw Error('Research data request failed ('+response.status+').');const data=await response.json();if(data.build_id!==report.data_build_id||!Array.isArray(data.rows)||data.rows.length!==chunk.count)throw Error('Research data does not match this dashboard build.');loaded[index]=data.rows;status.textContent='Loading research data: '+(++completed)+' / '+loaded.length+' files';}}
   const outcomes=await Promise.allSettled(Array.from({length:Math.min(4,report.row_chunks.length)},worker));const failed=outcomes.find(r=>r.status==='rejected');if(failed)throw failed.reason;report.rows=loaded.flat();if(report.rows.length!==report.row_count)throw Error('Research data is incomplete.');status.hidden=true;
@@ -276,6 +289,7 @@ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))clo
 /*MARKET_QUESTIONS_CODE*/
 /*INVESTMENTS_CODE*/
 /*INTERFACE_CODE*/
+if(report.sec_issuers) initIssuerMonitor();
 window.yelskyReportReady=true;
 let modelDraftEdited=false;
 document.getElementById('valuation-studio').addEventListener('input',event=>{if(event.target.type==='number')modelDraftEdited=true;});
