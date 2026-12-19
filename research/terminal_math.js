@@ -347,5 +347,77 @@ const TerminalMath = (() => {
     }
     return { selected, groups };
   }
-  return { contractScope, series, transform, technical, csv, ledger, statistics, returnCorrelation };
+  function contractComparison(rows, filters, peer, shock, percent) {
+    const {cik,through,direction,dimension}=filters;
+    const valid=id=>typeof id==="string" && /^\d{10}$/.test(id) && +id>0;
+    if (!valid(peer) || peer===cik) throw Error("Choose a different ten-digit comparison CIK.");
+    if (filters.query?.trim() || filters.sole)
+      throw Error("Clear text and sole-source filters before comparing companies.");
+    if (shock && (!valid(shock) || [cik,peer].includes(shock) || direction!=="purchase" ||
+        !finite(percent) || percent<0 || percent>100))
+      throw Error("Use a separate supplier CIK and a purchase shock between 0 and 100 percent.");
+    const left=contractScope(rows,filters), right=contractScope(rows,{...filters,cik:peer});
+    if (!left.selected.length || !right.selected.length) throw Error("Both issuers need eligible contracts.");
+    const inputs=[...left.selected,...right.selected], basis=inputs[0].basis;
+    if (typeof basis!=="string" || !basis.trim() || basis.length>100 || inputs.some(r=>r.basis!==basis))
+      throw Error("Supply one comparable contract basis for both issuers.");
+    const key=(id,currency)=>JSON.stringify([id,currency]);
+    const books=new Map();
+    // contractScope has validated the full file, including non-focal terms and review dates.
+    for (const r of rows) {
+      if (r.direction!==direction || r.known>through || r.reviewed>through ||
+          r.start>through || r.end<=through) continue;
+      const k=key(r.cik,r.currency);
+      if (!books.has(k)) books.set(k,[]);
+      books.get(k).push(r);
+    }
+    const comparisons=new Map();
+    for(const [side,groups] of [["left",left.groups],["right",right.groups]]) for(const g of groups) {
+      const k=key(g.key,g.currency);
+      if(!comparisons.has(k)) comparisons.set(k,{name:g.key,currency:g.currency});
+      comparisons.get(k)[side]=g;
+    }
+    const complete=book=>book?.length>0 && book.every(r=>r.value!==null && r.basis===basis && r.complete===true);
+    for(const item of comparisons.values()) {
+      const a=item.left, b=item.right;
+      item.deltaPp=item.name!==null && a?.share!=null && b?.share!=null &&
+        complete(books.get(key(cik,item.currency))) && complete(books.get(key(peer,item.currency)))?
+        100*(a.share-b.share):null;
+    }
+    const scenarios=[], extra=new Set();
+    const linked=r=>valid(r.partyCik) && r.partyCik!==r.cik && typeof r.linkCitation==="string" &&
+      r.linkCitation.trim() && r.linkCitation.length<=300;
+    const sum=book=>book.reduce((total,r)=>total+r.value,0);
+    if(shock) for(const company of [cik,peer]) {
+      const currencies=new Set(inputs.filter(r=>r.cik===company).map(r=>r.currency));
+      for(const currency of currencies) {
+        const book=books.get(key(company,currency));
+        const result={company,currency,direct:null,indirect:null,total:null,reason:"Incomplete primary evidence"};
+        scenarios.push(result);
+        if (!complete(book) || !book.every(linked) || !(sum(book)>0)) continue;
+        const gross=sum(book);
+        result.direct=percent*sum(book.filter(r=>r.partyCik===shock))/gross;
+        result.reason="Incomplete upstream evidence";
+        let indirect=0, covered=true;
+        for(const r of book) {
+          if(r.partyCik===shock || !r.value) continue;
+          const upstream=books.get(key(r.partyCik,currency));
+          if(!complete(upstream) || !upstream.every(x=>linked(x) && x.partyCik!==company) || !(sum(upstream)>0)) {
+            covered=false;
+            continue;
+          }
+          for(const x of upstream) extra.add(x);
+          indirect+=percent*(r.value/gross)*(sum(upstream.filter(x=>x.partyCik===shock))/sum(upstream));
+        }
+        if(covered) {
+          result.indirect=indirect;
+          result.total=result.direct+indirect;
+          result.reason="Two levels per input";
+        }
+      }
+    }
+    return {basis,comparisons:[...comparisons.values()],scenarios,
+      sources:[...right.selected,...[...extra].filter(x=>x.cik!==cik && x.cik!==peer)]};
+  }
+  return { contractComparison, contractScope, series, transform, technical, csv, ledger, statistics, returnCorrelation };
 })();

@@ -222,6 +222,12 @@
       <label>Party, ID or classification<input id="contract-query" type="search"></label>
     </div>
     <div class="scan-checks"><label><input type="checkbox" id="contract-sole"> Disclosed sole source only</label></div>
+    <div class="scan-grid">
+      <label>Comparison CIK (optional)<input id="contract-peer" maxlength="10" placeholder="Ten digits"></label>
+      <label>Supplier shock CIK (optional)<input id="contract-shock" maxlength="10" placeholder="Purchases only"></label>
+      <label>Disruption %<input id="contract-percent" type="number" min="0" max="100" step="any" placeholder="0–100"></label>
+    </div>
+    <p class="val-note">For comparisons supply a common basis and complete flag per contract. Scenarios need a reviewed partyCik and linkCitation per contract, including suppliers. Results are hypothetical shares of contract values. No earnings forecast.</p>
     <button type="button" id="contract-run" class="btn">Screen contracts</button>
     <button type="button" id="contract-clear" class="btn secondary">Clear contracts</button>
     <details><summary>Review file fields</summary><p class="val-note">Supply a JSON array. Include id, cik, party, direction (purchase or sale), start, end (exclusive), known, reviewed (ISO dates), reviewer, status (confirmed), citation, url (HTTPS), currency (three letters) and value (number or null). Optional fields are country (two letters), commodity, transport, government, regulation and sourcing (sole or multiple). Use null for unknown. Reconcile amendments to one record per contract first.</p></details>
@@ -369,7 +375,7 @@ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))clo
   document.getElementById("exposure-clear").addEventListener("click", () => input("clear").click());
   input("clear").onclick = () => {
     clear();
-    for (const id of ["file","cik","query"]) input(id).value = "";
+    for (const id of ["file","cik","query","peer","shock","percent"]) input(id).value = "";
     input("sole").checked = false;
     input("through").value = report.as_of;
   };
@@ -384,10 +390,14 @@ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))clo
       const through = input("through").value;
       if (!through || through > report.as_of) throw Error("Choose a date within the report cutoff.");
       const dimension = input("dimension").value, direction = input("direction").value;
-      const {selected,groups} = TerminalMath.contractScope(JSON.parse(data), {
+      const packet=JSON.parse(data), filters={
         through, direction, dimension, cik:input("cik").value.trim(),
         query:input("query").value, sole:input("sole").checked,
-      });
+      };
+      const {selected,groups}=TerminalMath.contractScope(packet,filters);
+      const peer=input("peer").value.trim(), shock=input("shock").value.trim();
+      if(input("percent").value && !shock) throw Error("Choose the supplier for this disruption.");
+      const study=peer || shock?TerminalMath.contractComparison(packet,filters,peer,shock,input("percent").valueAsNumber):null;
       if (!selected.length) throw Error("No matching reviewed contracts at this cutoff.");
       const money = v => v === null ? "Unknown" : v.toLocaleString("en-US",{maximumFractionDigits:4});
       const unknown = selected.filter(r => r.value === null).length;
@@ -408,6 +418,16 @@ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))clo
         }
         show(0);
       }
+      if(study) {
+        const pct=v=>v==null?"Unavailable":v.toFixed(2)+"%";
+        const share=g=>g?.share!=null?pct(100*g.share):"Unavailable";
+        pages("Known shares by "+dimension+" · "+study.basis,["Group","Currency",filters.cik,peer,"First less second · pp"],
+          study.comparisons.map(c=>["Group · "+(c.name??"Unclassified"),c.currency,share(c.left),share(c.right),
+            c.deltaPp==null?"Unavailable":c.deltaPp.toFixed(2)]));
+        if(shock) pages("Hypothetical supplier disruption · "+shock+" · "+input("percent").value+"%",
+          ["Company","Currency","Direct","Via suppliers","Combined","Coverage"],
+          study.scenarios.map(r=>[r.company,r.currency,pct(r.direct),pct(r.indirect),pct(r.total),r.reason]));
+      }
       pages("Full contract value by " + dimension, ["Group","Currency","Known / contracts","Known value","Share of known in currency"],
         groups.map(g => ["Group · " + (g.key ?? "Unclassified"), g.currency, g.known + " / " + g.count, money(g.value),
           g.share === null ? "Unavailable" : (100*g.share).toFixed(2)+"%"]));
@@ -417,8 +437,9 @@ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))clo
           r.known+" / "+r.reviewed,"Citation · " + r.citation]));
       const links = valElement("details");
       links.append(valElement("summary","Review sources and analyst attribution"));
-      for (const r of selected) {
-        const link = valElement("a",r.id+" · "+r.citation);
+      for (const r of [...selected,...(study?.sources||[])]) {
+        const link = valElement("a",r.cik+" · "+r.id+" · "+r.citation+
+          (study && shock && r.partyCik && r.linkCitation?" · "+r.partyCik+" · "+r.linkCitation:""));
         link.href = r.url;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
