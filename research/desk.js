@@ -583,6 +583,7 @@ function initIssuerMonitor() {
   initConnected();
   initMarketBoard();
   initMarketActivity();
+  initVenueSessions();
   const monitor = $("issuer-monitor");
   const search = $("monitor-search"), sort = $("monitor-sort");
   const functions = $("graphite-functions");
@@ -922,4 +923,164 @@ function initMarketActivity() {
     tn("p","Open authorized aggregate records for private review. Nothing is submitted, saved or matched to live prices.","val-note"),
     controls,help,status,host);
   $("market-board").after(panel);
+}
+
+// A venue's supplied calendar is authoritative only for this private extract.
+// Absolute bounds avoid guessing which occurrence of a repeated wall time is meant.
+function venueSessions(packet, through) {
+  function check(ok, reason) {
+    if (!ok) throw Error(reason || "Check venue, IANA zone, dates and calendar format.");
+  }
+  const text=v=>typeof v==="string" && v.trim()===v && v.length>0 && v.length<=120 && !/[\x00-\x1f]/.test(v);
+  const instant=v=>typeof v==="string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v) &&
+    Number.isFinite(Date.parse(v)) && new Date(v).toISOString()===v.slice(0,-1)+".000Z";
+  const day=v=>typeof v==="string" && v.length===10 && instant(v+"T00:00:00Z");
+  const iso=ms=>new Date(ms).toISOString().slice(0,10);
+  check(packet && instant(through));
+  const {venue,zone,from,to,sessions,prints=[]}=packet;
+  check(text(venue) && /^[A-Z0-9]{4}$/.test(venue) && text(zone) && (zone==="UTC" || zone.includes("/")));
+  check(day(from) && day(to) && from<=to && Date.parse(to)-Date.parse(from)<=365*86400000 &&
+    Array.isArray(sessions) && sessions.length<=1500 && Array.isArray(prints) && prints.length<=5000);
+  let clock;
+  try {
+    clock=new Intl.DateTimeFormat("en-GB",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit",
+      hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+  } catch { throw Error("Use a supported IANA venue time zone."); }
+  const local=t=>{
+    const f=Object.fromEntries(clock.formatToParts(Date.parse(t)).map(part=>[part.type,part.value]));
+    return f.year+"-"+f.month+"-"+f.day+" "+f.hour+":"+f.minute+":"+f.second;
+  };
+  const chosen=new Map(), versions=new Set(), intervals=[], dates=[];
+  const order=["Pre","Regular","Post"];
+  for (const r of sessions) {
+    check(r && day(r.date) && r.date>=from && r.date<=to && instant(r.published) &&
+      instant(r.known) && r.known>=r.published && text(r.source) && text(r.version),
+      "Check session date, publication, knowledge time, source and version.");
+    const key=r.date+"|"+r.known;
+    check(!versions.has(key),"Two schedules share a date and knowledge time.");
+    versions.add(key);
+    const old=chosen.get(r.date);
+    if (r.known<=through && (!old || old.published<r.published ||
+        (old.published===r.published && old.known<r.known))) chosen.set(r.date,r);
+  }
+  for(let ms=Date.parse(from);ms<=Date.parse(to);ms+=86400000) {
+    const date=iso(ms), r=chosen.get(date);
+    if(!r) {dates.push({date,kind:"Missing"}); continue;}
+    const closed=["Holiday","Weekend","Closed"].includes(r.kind);
+    check((closed || ["Full","Early close"].includes(r.kind)) && Array.isArray(r.windows) &&
+      r.windows.length<=12 && (closed?r.windows.length===0:r.windows.some(w=>w?.phase==="Regular")),
+      "Closed days need no windows. Open days need regular hours.");
+    dates.push(r);
+    let prior=-1;
+    for (const w of r.windows) {
+      check(w && order.includes(w.phase) && order.indexOf(w.phase)>=prior &&
+        instant(w.start) && instant(w.end) && w.start<w.end && Date.parse(w.end)-Date.parse(w.start)<=86400000,
+        "Use ordered Pre, Regular and Post windows with explicit UTC boundaries.");
+      const start=local(w.start), end=local(w.end);
+      check(start.slice(0,10)>=iso(ms-86400000) && start.slice(0,10)<=date &&
+        end.slice(0,10)<=iso(ms+86400000) && (w.phase==="Pre" || end.slice(0,10)>=date),
+        "Window does not belong to this venue date.");
+      check(!intervals.length || intervals.at(-1).end<=w.start,"Windows overlap or run backwards.");
+      prior=order.indexOf(w.phase);
+      intervals.push({...w,date,localStart:start,localEnd:end,complete:w.end<=through});
+    }
+  }
+  const seen=new Set(), totals=new Map();
+  for (const p of prints) {
+    check(p && text(p.id) && text(p.instrument) && text(p.condition) && text(p.unit) &&
+      text(p.source) && p.venue===venue && instant(p.at) && instant(p.known) && p.known>=p.at &&
+      Number.isSafeInteger(p.size) && p.size>0,"Check observation identity, volume, condition, venue and UTC times.");
+    if(p.known>through) continue;
+    check(!seen.has(p.id),"Duplicate observation ID.");
+    seen.add(p.id);
+    const w=intervals.find(i=>p.at>=i.start && p.at<i.end);
+    const phase=w?.phase??"Unassigned", date=w?.date??local(p.at).slice(0,10);
+    const key=JSON.stringify([date,phase,p.instrument,p.condition,p.unit,p.source]);
+    if(!totals.has(key)) totals.set(key,{date,phase,instrument:p.instrument,condition:p.condition,
+      source:p.source,unit:p.unit,size:0,count:0,last:p.at,known:p.known});
+    const agg=totals.get(key);
+    agg.count++;
+    agg.size+=p.size;
+    check(Number.isSafeInteger(agg.size),"Volume exceeds integer precision.");
+    if(p.at>agg.last) agg.last=p.at;
+    if(p.known>agg.known) agg.known=p.known;
+  }
+  return {dates,intervals,volumes:[...totals.values()]};
+}
+
+function initVenueSessions() {
+  const panel=tn("details",undefined,"health-section"), bar=tn("div",undefined,"monitor-controls");
+  const file=tn("input"), cutoff=tn("input"), filter=tn("select"), output=tn("div"), status=tn("p");
+  panel.id="venue-sessions";
+  file.type="file";
+  file.accept=".json";
+  cutoff.type="datetime-local";
+  cutoff.step="1";
+  cutoff.max=cutoff.value=report.as_of+"T23:59:59";
+  status.setAttribute("role","status");
+  for (const name of ["All dates","Exceptions","Missing"]) filter.add(new Option(name,name));
+  for (const [caption,input] of [["Venue JSON ",file],["Known by UTC ",cutoff],["Show days ",filter]]) {
+    const label=tn("label",caption);
+    label.append(input);
+    bar.append(label);
+  }
+  let data=null, request=0;
+  function render() {
+    output.replaceChildren();
+    status.textContent="";
+    if (!data) return;
+    try {
+      if (!cutoff.value || !cutoff.validity.valid) throw Error("Choose a valid UTC cutoff through "+report.as_of+".");
+      const t=cutoff.value+(cutoff.value.length===16?":00Z":"Z");
+      const {dates,intervals,volumes}=venueSessions(data,t);
+      const visible=dates.filter(r=>filter.value==="All dates" ||
+        (filter.value==="Missing"?r.kind==="Missing":r.kind!=="Full"));
+      const wanted=new Set(visible.map(r=>r.date));
+      status.textContent=data.venue+" · "+data.zone+" · "+visible.length+" of "+dates.length+
+        " days · "+dates.filter(r=>r.kind==="Missing").length+" missing · "+t;
+      if (visible.length) output.append(terminalTable(["Venue day","Schedule","Regular hours · local","Version","Published UTC","Known UTC","Source"],
+        visible.map(r=>[r.date,r.kind,intervals.filter(w=>w.date===r.date && w.phase==="Regular")
+          .map(w=>w.localStart+" – "+w.localEnd).join(" / ")||"—",r.version,r.published,r.known,r.source])));
+      const hours=intervals.filter(w=>wanted.has(w.date));
+      if (hours.length) output.append(tn("h3","Scheduled windows"),terminalTable(
+        ["Venue day","Phase","Local start","Local end","Start UTC","End UTC","At cutoff"],
+        hours.map(w=>[w.date,w.phase,w.localStart,w.localEnd,w.start,w.end,w.complete?"Ended":w.start>t?"Upcoming":"In window"])));
+      const rows=volumes.filter(v=>filter.value==="All dates" || wanted.has(v.date));
+      if(rows.length) output.append(tn("h3","Observed volume only · coverage unknown"),terminalTable(
+        ["Day","Instrument","Phase","Condition","Count","Size","Unit","Last UTC","Known UTC","Source"],
+        rows.map(v=>[v.date,v.instrument,v.phase,v.condition,v.count,v.size.toLocaleString("en-US"),v.unit,v.last,v.known,v.source])));
+    } catch(e) { output.replaceChildren(); status.textContent=e.message; }
+  }
+  function clear() {
+    request++;
+    file.value="";
+    data=null;
+    filter.selectedIndex=0;
+    render();
+  }
+  file.onchange=async()=>{
+    const f=file.files[0];
+    clear();
+    const id=request;
+    if(!f) return;
+    try {
+      if(f.size>2097152) throw Error();
+      const value=JSON.parse(await f.text());
+      if(id!==request) return;
+      if(!value || typeof value!=="object") throw Error();
+      data=value;
+      render();
+    } catch { if(id===request) status.textContent="Use a venue JSON object up to 2 MiB."; }
+  };
+  filter.onchange=cutoff.oninput=render;
+  window.addEventListener("pagehide",clear);
+  bar.append(tb("Clear calendar",clear));
+  const help=tn("details");
+  help.append(tn("summary","File fields and conventions"),
+    tn("p","Enter venue (MIC), zone (IANA), from and to (YYYY-MM-DD, up to 366 days), sessions and optional prints. Timestamps use YYYY-MM-DDTHH:mm:ssZ.","val-note"),
+    tn("p","Session fields are date, kind (Full, Early close, Holiday, Weekend or Closed), source, version, published, known and windows. Each window has phase (Pre, Regular or Post), start and exclusive end. Use [] on closed days.","val-note"),
+    tn("p","Optional observations need id, venue, instrument, source, condition, size, unit, at and known. Unassigned means outside supplied hours or missing coverage. No inferred closing prices.","val-note"));
+  panel.append(tn("summary","Venue sessions · hours, exceptions and volume"),
+    tn("p","Private schedule extract · latest known revision per day. Hours describe a schedule only. Confirm actual availability with the venue.","val-note"),bar,help,status,output);
+  $("market-activity").after(panel);
 }
