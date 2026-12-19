@@ -6,9 +6,9 @@ const other={ticker:"B",cik:"0000000002"};
 report.rows=[row,other,{...other,ticker:"B.A"},{...other,ticker:"A"}];
 const src=file=>fs.readFileSync("research/"+file+".js","utf8");
 const calls=[];
-const {issuerAccounts:read,issuerTagHistory:tags,issuerAccountPeer:peer,issuerAccountHistory:load}=
+const {issuerReturnDrivers:drivers,issuerAccounts:read,issuerTagHistory:tags,issuerAccountPeer:peer,issuerAccountHistory:load}=
   vm.runInNewContext(src("valuation")+"\n"+src("terminal")+
-    ";({issuerAccounts,issuerTagHistory,issuerAccountPeer,issuerAccountHistory})",{
+    ";({issuerReturnDrivers,issuerAccounts,issuerTagHistory,issuerAccountPeer,issuerAccountHistory})",{
     report,TextEncoder,fetch:async (path,options)=>{
       calls.push([path,options]);
       return {ok:true,json:()=>({})};
@@ -91,4 +91,40 @@ test("FCF requires a nonnegative PP&E payment without changing the tagged amount
     assert.equal(line.value,payment??null);
     if (payment!==undefined) assert.equal(line.accession,receipt.accession);
   }
+});
+
+test("DuPont inputs reconstruct returns without quotes, unmatched years or mixed filings",()=>{
+  const copy=structuredClone(packet);
+  const [open,end]=copy.history;
+  for (const r of copy.history) r.evidence.equity={...r.evidence.assets,tag:"StockholdersEquity"};
+  Object.assign(open.values,{equity:40,assets:80});
+  Object.assign(end.values,{equity:60,assets:120,revenue:200});
+  const returns=(p=copy,cutoff)=>drivers(run(p,cutoff).years);
+  const d=returns()[0];
+  assert.equal(d.margin,6);
+  assert.equal(d.turnover,2);
+  assert.equal(d.multiplier,2);
+  assert.equal(d.roa,12);
+  assert.equal(d.roe,24);
+  assert.equal(d.inputs.length,6);
+  assert.equal(d.inputs[5].period,"2025-06-30");
+  assert.match(d.inputs[5].url,/0000000001-25-123456-index.htm$/);
+  assert.match(returns()[1].reason,/opening year/);
+  assert.equal(returns(copy,"2026-07-31")[0].inputs.length,0);
+  assert.equal(returns(copy,"2026-08-01")[0].roe,24);
+  assert.equal(returns(copy,"2025-07-31").length,0);
+  end.values.net_income=0;
+  assert.equal(returns()[0].roe,0);
+  end.values.net_income=-12;
+  assert.equal(returns()[0].roe,-24);
+  for(const [key,value] of [["assets",0],["equity",-2],["revenue",0],["net_income",null]]) {
+    const changed=structuredClone(copy);
+    changed.history[1].values[key]=value;
+    assert.equal(returns(changed)[0].inputs.length,0);
+    assert.equal(returns(changed)[0].roe,undefined);
+  }
+  open.evidence.equity.accession="0000000001-25-000001";
+  assert.match(returns()[0].reason,/Different filings/);
+  open.evidence.equity.unit="shares";
+  assert.match(returns()[0].reason,/Incomplete/);
 });
