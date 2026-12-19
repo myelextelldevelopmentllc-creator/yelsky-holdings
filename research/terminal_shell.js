@@ -2,6 +2,7 @@
 let terminalShell = null;
 
 function initTerminalShell() {
+  if (report.sec_issuers) Object.defineProperty(window,"YelskySEC",{value:publishedSEC(report)});
   const prefix = "yelsky.shell.v1.";
   const toggle = $("shell-switch");
   const mobileNav = $("shell-mobile-nav");
@@ -32,7 +33,7 @@ function initTerminalShell() {
     functions.push({code, label: tabs.get(tab), route: "terminal", tab});
 
   // The terminal and inspector can keep their own security or join either named group.
-  const blankLayout = () => ({research: "", inspector: "", entities: {}, open: false, metric: "revenue"});
+  const blankLayout = () => ({research: "", inspector: "", entities: {}, dock: inspectorDock(), open: false, metric: "revenue"});
   let layout = blankLayout();
   let byKey;
   let paused = false;
@@ -75,6 +76,7 @@ function initTerminalShell() {
         next.entities[slot] = byKey.has(saved.entities[slot]) ? saved.entities[slot] : null;
     }
     next.open = saved.open === true;
+    next.dock = inspectorDock(saved.dock);
     if (Array.from($("shell-metric").options).some(option => option.value === saved.metric))
       next.metric = saved.metric;
     return next;
@@ -98,6 +100,40 @@ function initTerminalShell() {
     const row = byKey.get(key) || null;
     if (terminalState.selected !== row) terminalSelect(row);
   }
+  const publications=[
+    ["MACRO","Economy","All indicators"],
+    ["WDI","World Bank · Country profiles and trade"],
+    ["RATES","Treasuries, policy and money","Rates and money","published-rates"],
+    ["LABOR","Employment, wages and JOLTS","Jobs and wages","published-labor"],
+    ["ENERGY","Crude oil, natural gas and power","Energy","published-energy"],
+    ["PRICES","GDP, CPI and producer prices","Output and prices"],
+    ["HOUSING","Population, incomes and housing","People and housing"],
+    ["ENV","Environment and solar activity","Environment"]
+  ];
+  function showPublication(code) {
+    const item=publications.find(([key])=>key===code);
+    if(!item || !report.sec_issuers) return;
+    const world=code==="WDI";
+    const area=$(world?"global-economy":"official-series");
+    const load=$(world?"economy-official":"load-series");
+    if(!area || !load) return;
+    area.tabIndex=-1;
+    area.focus({preventScroll:true});
+    area.scrollIntoView({block:"start"});
+    if(world) {
+      // Explicit WDI navigation must preserve private selections, even mid-import.
+      if(!load.disabled && !$("economy-rights").checked && !$("economy-import").files.length &&
+          !$("economy-indicator").options.length) load.click();
+      return;
+    }
+    const group=area.querySelector('select[aria-label="Indicator group"]');
+    if(!group) return;
+    group.value=item[2];
+    group.dispatchEvent(new Event("change"));
+    const detail=item[3] && $(item[3]);
+    if(detail) detail.open=true;
+    if(!load.disabled && !area.querySelector("[data-series]")) load.click();
+  }
   function visit(target, savedLayout) {
     if (target.key && !byKey.has(target.key)) {
       status("This company is unavailable in the current snapshot.");
@@ -110,6 +146,7 @@ function initTerminalShell() {
     if (report.sec_issuers && target.tab==="charts" && terminalState.selected)
       terminalLoadHistory(terminalState.selected);
     $("main-content").focus({preventScroll: true});
+    if(target.route==="desk" && target.publication) showPublication(target.publication);
   }
   function addEntries(host, items, describe, open, remove) {
     host.replaceChildren();
@@ -144,9 +181,11 @@ function initTerminalShell() {
     saveList("pins", [target, ...lists.pins]);
     renderShelf();
   }
+  const showLab=report.sec_issuers ? mountEvidenceLab(window.YelskySEC) : null;
   function inspect() {
     const host = $("shell-evidence");
     const row = byKey.get(layout.entities[slot("inspector")]);
+    if (showLab) showLab(row?.cik);
     host.replaceChildren();
     if (!row) {
       host.append(tn("p", "Select a company, then inspect it or join its research link group."));
@@ -237,6 +276,19 @@ function initTerminalShell() {
       details.append(tn("dt", field), tn("dd", fact || "Unavailable"));
     host.append(details);
   }
+  const drawDock = report.sec_issuers && mountInspectorDock(dock => {
+    layout.dock = dock;
+    sync(false);
+  });
+  const windows = report.sec_issuers && mountWindowLink(report, selection, key => {
+    if (!terminalShell || (key !== null && !byKey.has(key))) return false;
+    if (selection() !== key) {
+      selectKey(key);
+      if (key && current().route === "terminal" && terminalState.tab === "charts")
+        terminalLoadHistory(byKey.get(key));
+    }
+    return true;
+  });
   function render() {
     const row = terminalState.selected;
     $("shell-company").textContent = row ? "Research company · " + row.ticker + " / " + row.exchange : "No research company selected";
@@ -248,6 +300,8 @@ function initTerminalShell() {
     $("shell-metric").value = layout.metric;
     $("shell-inspect-selection").disabled = !selection();
     $("shell-pin-company").disabled = !selection();
+    if (drawDock) drawDock(layout.dock);
+    if (windows) windows.send();
     if (layout.open) inspect();
     if ($("shell-navigation").open) renderShelf();
   }
@@ -306,47 +360,78 @@ function initTerminalShell() {
       active.scrollIntoView({block: "nearest"});
     } else query.removeAttribute("aria-activedescendant");
   }
+  const help=tn("p","","val-note"), feedback=tn("p","","val-note");
+  help.id="shell-command-help";
+  help.textContent="Type ? for codes · ? RATES · ? WDI · CIK 320193 FA · TICKER@EXCHANGE GP · @pins · @recent · @saved";
+  feedback.id="shell-command-status";
+  feedback.setAttribute("role","status");
+  feedback.setAttribute("aria-atomic","true");
+  results.before(help,feedback);
   function commands() {
-    const text = query.value.trim().toLowerCase();
-    // Preserve the original CHART and EXPOSURE commands and saved targets.
-    const term = report.sec_issuers ? text.replace(/\s*<go>$/, "").trim()
-      .replace(/(^|\s)gp$/, "$1chart").replace(/^splc$/, "exposure").replace(/^mon$/, "home") : text;
+    const text=query.value.trim().toLowerCase().replace(/\s*<go>$/,"").trim();
+    const saved=text.match(/^@(pins|recent|saved)(?:\s+(.*))?$/);
+    const guide=text.startsWith("?");
+    const term=(guide?text.slice(1).trim():text).replace(/(^|\s)gp$/,"$1chart")
+      .replace(/^splc$/,"exposure").replace(/^mon$/,"home");
+    const labels={CHART:"GP",EXPOSURE:"SPLC",HOME:"MON"};
     results.replaceChildren();
-    commandActions = [];
-    function option(label, target) {
-      const run = () => { dialog.close(); visit(target); };
-      const button = tb(label, run);
-      button.id = "shell-command-" + commandActions.length;
-      button.setAttribute("role", "option");
-      button.tabIndex = -1;
+    commandActions=[];
+    function option(label,target,layout) {
+      const run=()=>{dialog.close();visit(target,layout);};
+      const button=tb(label,run);
+      button.id="shell-command-"+commandActions.length;
+      button.style.color="var(--chrome-text, var(--ink))";
+      button.setAttribute("role","option");
+      button.tabIndex=-1;
       results.append(button);
       commandActions.push(run);
     }
-    const matches = functions.filter(fn =>
-      [fn.code, fn.label, fn.route, fn.tab].some(word => word?.toLowerCase().includes(term)));
-    matches.sort((a, b) => Number(b.code.toLowerCase() === term) - Number(a.code.toLowerCase() === term));
-    for (const fn of matches)
-      option(fn.code + " · " + fn.label, {route: fn.route, tab: fn.tab});
-    if (term) {
-      const words = term.split(/\s+/);
-      const fn = words.length > 1 && functions.find(f =>
-        ["DES", "FA", "CHECK", "BRAIN", "CHART", "COMP"].includes(f.code) && f.code.toLowerCase() === words.at(-1));
-      if (fn) words.pop();
-      const entity = words.join(" ").replace(/\s+(?:us\s+)?equity$/, "");
-      const exact = [], partial = [];
-      for (const row of report.rows) {
-        if (row.ticker.toLowerCase() === entity) exact.push(row);
-        else if (partial.length < 12 && (row.ticker + " " + row.name + " " + row.exchange).toLowerCase().includes(entity))
-          partial.push(row);
+    let ambiguous=false,extra="";
+    if(saved) {
+      const name=saved[1]==="saved"?"templates":saved[1];
+      for(const entry of lists[name]) {
+        const template=name==="templates";
+        const target=template?entry.target:entry;
+        if(target.key && !byKey.has(target.key)) continue;
+        const label=(template?entry.name+" · ":"")+nameOf(target);
+        if(label.toLowerCase().includes(saved[2]??""))
+          option(label,target,template?entry.layout:undefined);
       }
-      for (const row of [...exact, ...partial].slice(0, 12)) {
-        const label = row.ticker + " · " + row.name + " / " + row.exchange + (fn ? " · " + fn.label : "");
-        option(label, {route: fn ? fn.route : "terminal", tab: fn ? fn.tab : "snapshot", key: securityKey(row)});
+    } else {
+      const matches=functions.filter(fn=>[fn.code,fn.label,fn.route,fn.tab,labels[fn.code]]
+        .some(word=>word?.toLowerCase().includes(term)));
+      matches.sort((a,b)=>Number(b.code.toLowerCase()===term)-Number(a.code.toLowerCase()===term));
+      for(const fn of matches) {
+        const label=fn.code+(labels[fn.code]?" / "+labels[fn.code]:"")+" · "+fn.label;
+        option(label,{route:fn.route,tab:fn.tab});
+      }
+      // Keep unqualified ticker text available for issuer discovery.
+      if(report.sec_issuers) for(const [code,label] of publications) {
+        const word=code.toLowerCase();
+        const match=guide ? (word+" "+label.toLowerCase()).includes(term) :
+          (code==="MACRO" && "macro economy".includes(term)) || term==="macro "+word;
+        if(match) option(code+" · "+label,{route:"desk",tab:null,publication:code});
+      }
+      if(term && !guide) {
+        const words=term.split(/\s+/);
+        const fn=words.length>1 && functions.find(f=>
+          ["DES","FA","CHECK","BRAIN","CHART","COMP","JOURNAL"].includes(f.code) && f.code.toLowerCase()===words.at(-1));
+        if(fn) words.pop();
+        const found=directoryLookup(report.rows,words.join(" "));
+        ambiguous=found.ambiguous;
+        if(found.count>found.rows.length) extra=" · Showing 40 of "+found.count+" securities. Refine the query.";
+        for(const row of found.rows) {
+          const label=row.ticker+" · "+row.name+" / "+row.exchange+" · CIK "+row.cik+(fn?" · "+fn.label:"");
+          option(label,{route:fn?fn.route:"terminal",tab:fn?fn.tab:"snapshot",key:securityKey(row)});
+        }
       }
     }
-    query.setAttribute("aria-expanded", "true");
-    markOption(0);
-    if (!commandActions.length) results.append(tn("p", "No matching function or published company."));
+    query.setAttribute("aria-expanded","true");
+    markOption(ambiguous?-1:0);
+    feedback.textContent=ambiguous?"Multiple exact securities. Choose with ↑ or ↓ before Enter."+extra:
+      guide?"↑ ↓ move · Page Up / Down jump · Enter opens · Esc closes. Append FA, GP or DES to a company.":
+      commandActions.length+" results"+extra;
+    if(!commandActions.length) results.append(tn("p",saved?"No matching saved entries.":"No matching function or published company."));
   }
   function enable(on, fromLoad = false) {
     if (on && !byKey) byKey = new Map(report.rows.map(row => [securityKey(row), row]));
@@ -359,6 +444,9 @@ function initTerminalShell() {
     toggle.setAttribute("aria-pressed", String(on));
     launcher.textContent = on ? "Functions / Ctrl K" : launcherText;
     launcher.setAttribute("aria-label", on ? "Open function directory" : "Open command search");
+    help.hidden=feedback.hidden=!on;
+    if(on) query.setAttribute("aria-describedby",help.id+" "+feedback.id);
+    else query.removeAttribute("aria-describedby");
     heading.textContent = on ? "Function directory" : classicHeading;
     if (on) {
       for (const name of Object.keys(lists)) lists[name] = readList(name);
@@ -372,6 +460,8 @@ function initTerminalShell() {
     } else {
       $("shell-inspector").hidden = true;
       $("shell-layout").classList.remove("with-inspector");
+      if (windows) windows.stop();
+      if (drawDock) drawDock(layout.dock);
       for (const attribute of ["role", "aria-autocomplete", "aria-controls", "aria-activedescendant", "aria-expanded"])
         query.removeAttribute(attribute);
       results.removeAttribute("role");
@@ -433,13 +523,19 @@ function initTerminalShell() {
     renderShelf();
   };
   query.addEventListener("keydown", event => {
-    if (!terminalShell || !commandActions.length || event.isComposing) return;
+    if (!terminalShell || event.isComposing) return;
+    if (event.key==="Escape") {event.preventDefault();dialog.close();launcher.focus();return;}
+    if (!commandActions.length) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      commandActions[commandIndex]();
+      if(commandIndex>=0) commandActions[commandIndex]();
+    } else if (event.key==="PageDown" || event.key==="PageUp") {
+      event.preventDefault();
+      markOption(Math.max(0,Math.min(commandActions.length-1,commandIndex+(event.key==="PageDown"?8:-8))));
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      markOption((commandIndex + (event.key === "ArrowDown" ? 1 : -1) + commandActions.length) % commandActions.length);
+      const from=commandIndex<0 && event.key==="ArrowUp"?0:commandIndex;
+      markOption((from + (event.key === "ArrowDown" ? 1 : -1) + commandActions.length) % commandActions.length);
     }
   });
   dialog.addEventListener("close", () => { if (terminalShell) query.setAttribute("aria-expanded", "false"); });
@@ -452,3 +548,291 @@ function initTerminalShell() {
   if (readPreference(prefix + "enabled", report.sec_issuers ? "true" : "false") === "true") enable(true, true);
 }
 
+
+// No reference to a report row crosses this boundary. Do not add market,
+// user, research or provider fields to this public SEC-only contract.
+function publishedSEC(snapshot) {
+  const issuers=new Map(), cutoff=snapshot.as_of;
+  function day(value) {
+    return typeof value==="string" && /^\d{4}-\d\d-\d\d$/.test(value) &&
+      Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
+  }
+  function normalize(value) {
+    if (typeof value!=="string" || !/^\d{1,10}$/.test(value) || !Number(value))
+      throw new TypeError("CIK must be a positive 1–10 digit string.");
+    return value.padStart(10,"0");
+  }
+  if (!snapshot.sec_issuers || !day(cutoff)) throw Error("SEC snapshot required.");
+  for (const row of snapshot.rows) {
+    const cik=normalize(row.cik);
+    if (!issuers.has(cik)) issuers.set(cik,row);
+  }
+  const keys=[...issuers.keys()].sort();
+  const metrics=Object.freeze(["revenue","operating_income","net_income","operating_cash",
+    "capex","assets","liabilities","equity","current_assets","current_liabilities","cash",
+    "interest_expense","gross_profit","cost_of_revenue","retained_earnings"]);
+  return Object.freeze({
+    version:1, source:"SEC EDGAR", cutoffExclusive:cutoff, count:keys.length, metrics,
+    list(offset=0,limit=50) {
+      if (!Number.isSafeInteger(offset) || offset<0 || !Number.isInteger(limit) || limit<1 || limit>100)
+        throw new RangeError("Use a nonnegative integer offset and a limit of 1–100.");
+      return keys.slice(offset,offset+limit);
+    },
+    annual(cik,metric) {
+      cik=normalize(cik);
+      if (!metrics.includes(metric)) throw new RangeError("Unsupported annual metric.");
+      const row=issuers.get(cik), period=row?.period_end;
+      const value=row?.metrics?.[metric], proof=row?.evidence?.[metric];
+      if (!Number.isFinite(value) || !day(period) || !day(proof?.filed) ||
+        period>proof.filed || proof.filed>=cutoff || typeof proof.tag!=="string" || !proof.tag.trim() ||
+        typeof proof.accession!=="string" || !/^\d{10}-\d{2}-\d{6}$/.test(proof.accession)) return null;
+      const accession=proof.accession;
+      return {cik,metric,period,value,unit:"USD",filed:proof.filed,tag:proof.tag,accession,
+        index:"https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm"};
+    }
+  });
+}
+
+// Published associations only. An issuer ID can have several securities.
+function directoryLookup(rows,input) {
+  const clean=x=>String(x??"").trim().replace(/\s+/g," ").toLowerCase();
+  const term=clean(input).replace(/\s+(?:us\s+)?equity$/,"");
+  const cik=term.match(/^cik(?:\s*:\s*|\s+)(\d{1,10})$/);
+  const exact=[],partial=[];
+  const parts=term.split("@");
+  const exchange=parts.length>1?parts[1].trim():null;
+  const ticker=parts[0].trim();
+  if(!ticker || parts.length>2 || exchange==="" || (!cik && /^cik[: ]/.test(term)))
+    return {rows:[],ambiguous:false,count:0};
+  for(const row of rows) {
+    const symbol=clean(row.ticker);
+    if(exchange!==null && (clean(row.exchange)!==exchange || symbol!==ticker)) continue;
+    if(cik) {
+      if(/^\d{1,10}$/.test(String(row.cik)) && String(row.cik).padStart(10,"0")===cik[1].padStart(10,"0")) exact.push(row);
+    } else if(symbol===ticker) exact.push(row);
+    else if(clean([row.ticker,row.name,row.exchange].join(" ")).includes(term)) partial.push(row);
+  }
+  const all=exact.length?exact:partial;
+  return {rows:all.slice(0,40),ambiguous:exact.length>1,count:all.length};
+}
+
+// A single, bounded rule over the same annual, public-only interface as the directory.
+// No expression strings, report rows, owner state or user-supplied code cross this boundary.
+function annualRule(api,cik,left,right,comparison,threshold) {
+  if(!api.metrics.includes(left) || !api.metrics.includes(right) || left===right ||
+     !["at least","below"].includes(comparison) || !Number.isFinite(threshold))
+    throw new RangeError("Choose two different annual facts and a finite threshold.");
+  const a=api.annual(cik,left), b=api.annual(cik,right);
+  const reason=!a || !b ? "Two eligible filing receipts required." :
+    a.period!==b.period || a.accession!==b.accession || a.filed!==b.filed ?
+      "The annual facts have different filing receipts." :
+    b.value<=0 ? "A positive denominator is required." :
+    !Number.isFinite(a.value/b.value) ? "Ratio outside numeric range." : null;
+  const ratio=reason ? null : a.value/b.value;
+  return {schema:"yelsky.annual-rule.v1",source:api.source,cutoffExclusive:api.cutoffExclusive,
+    cik,left,right,comparison,threshold,ratio,reason,inputs:[a,b],
+    match:reason ? null : comparison==="below" ? ratio<threshold : ratio>=threshold};
+}
+
+function mountEvidenceLab(api) {
+  const panel=tn("details"), output=tn("div");
+  panel.id="shell-annual-rule";
+  const subject=tn("p"), selection=(title,items,initial)=>{
+    const label=tn("label",title), field=tn("select");
+    for(const item of items) field.add(new Option(item.replaceAll("_"," "),item));
+    field.value=initial;
+    label.append(field);
+    panel.append(label);
+    return field;
+  };
+  panel.append(tn("summary","Annual evidence · Lab"),subject,
+    tn("p","SEC · Local rules only · No AI or code execution","val-note"));
+  const question=selection("Question",["Does the rule match?","What supports this result?","Which facts are missing?"],"Does the rule match?");
+  const left=selection("Numerator",api.metrics,"operating_income");
+  const right=selection("Denominator",api.metrics,"revenue");
+  const comparison=selection("Ratio (×)",["at least","below"],"at least");
+  const label=tn("label","Threshold (×)"), threshold=tn("input");
+  threshold.type="number";
+  threshold.step="any";
+  threshold.value="0.1";
+  label.append(threshold);
+  output.setAttribute("role","status");
+  panel.append(label,output);
+  $("shell-evidence").before(panel);
+  let cik=null;
+  function update() {
+    output.replaceChildren();
+    if(!panel.open || !cik) return;
+    let rule;
+    try {
+      rule=annualRule(api,cik,left.value,right.value,comparison.value,threshold.valueAsNumber);
+    } catch(error) {
+      output.append(tn("p",error.message));
+      return;
+    }
+    const missing=[rule.left,rule.right].filter((_,i)=>!rule.inputs[i]);
+    const result=rule.reason || (rule.match?"Match":"No match")+" · "+rule.ratio.toLocaleString("en-US",{maximumSignificantDigits:6})+"×";
+    const answer=question.selectedIndex===1 ? "Filing receipts · "+rule.inputs.filter(Boolean).length+" of 2" :
+      question.selectedIndex===2 ? (missing.length?"Missing · "+missing.join(", "):"Both receipts available") : result;
+    output.append(tn("strong",answer));
+    if(answer!==result) output.append(tn("p",result));
+    output.append(tn("p","Filed before "+rule.cutoffExclusive));
+    for(const item of rule.inputs) {
+      if(!item) continue;
+      const link=tn("a",item.accession);
+      link.href=item.index;
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      output.append(tn("p",item.tag+" · "+item.value+" USD · period end "+item.period+" · filed "+item.filed),link);
+    }
+    output.append(tb("Download JSON for Python",()=>{
+      const file=tn("a");
+      file.href=URL.createObjectURL(new Blob([JSON.stringify(rule,null,2)],{type:"application/json"}));
+      file.download="annual-rule-"+rule.cik+".json";
+      file.click();
+      setTimeout(()=>URL.revokeObjectURL(file.href),1000);
+    }));
+  }
+  panel.addEventListener("input",update);
+  panel.ontoggle=update;
+  return value=>{
+    cik=value;
+    subject.textContent=cik?"Inspector CIK "+cik:"Select a company to inspect.";
+    update();
+  };
+}
+
+// Desktop settings travel with workspace history. Live links are per window only.
+function inspectorDock(saved) {
+  const edge = ["left", "right", "above", "below"].includes(saved?.edge) ? saved.edge : "right";
+  const size = Number.isInteger(saved?.size) && saved.size >= 20 && saved.size <= 42 ? saved.size : 25;
+  return {edge, size};
+}
+
+function windowLinkName(snapshot, group) {
+  if (!snapshot.sec_issuers || !/^[a-f0-9]{64}$/.test(snapshot.snapshot_id) ||
+      !/^\d{4}-\d\d-\d\d$/.test(snapshot.as_of) || !["A", "B"].includes(group)) return null;
+  return ["yelsky.issuer.v1", snapshot.snapshot_id, snapshot.as_of, group].join(".");
+}
+
+function mountInspectorDock(commit) {
+  const host = $("shell-layout"), panel = $("shell-inspector");
+  const desktop = matchMedia("screen and (min-width: 1100px)");
+  const controls = tn("div"), edge = tn("select"), size = tn("input"), value = tn("output");
+  edge.id = "shell-dock";
+  size.id = "shell-size";
+  for (const side of ["Right", "Left", "Above", "Below"])
+    edge.add(new Option(side, side.toLowerCase()));
+  Object.assign(size, {type:"range", min:"20", max:"42", step:"1"});
+  edge.setAttribute("aria-label", "Inspector position");
+  size.setAttribute("aria-label", "Inspector size");
+  size.style.minWidth = "4rem";
+  size.style.width = "6rem";
+  size.style.accentColor = "var(--accent)";
+  controls.style.display = "flex";
+  controls.style.flexWrap = "wrap";
+  controls.style.alignItems = "center";
+  controls.style.gap = ".35rem";
+  controls.append(edge, size, value, tb("Reset", () => commit(inspectorDock())));
+  $("shell-inspector-title").after(controls);
+  const workspaces = host.querySelectorAll(":scope > .workspace-view");
+  function draw(dock) {
+    const active = desktop.matches && host.classList.contains("with-inspector");
+    const side = dock.edge, vertical = side === "above" || side === "below";
+    const extent = "max(17rem," + dock.size + "%)";
+    controls.style.display = desktop.matches ? "flex" : "none";
+    edge.value = side;
+    size.value = String(dock.size);
+    const label = dock.size + (vertical ? "% viewport height" : "% workspace width (bounded)");
+    size.setAttribute("aria-valuetext", label);
+    value.textContent = dock.size + "%";
+    value.title = label;
+    host.style.gridTemplateColumns = !active ? "" : vertical ? "minmax(0,1fr)" :
+      side === "left" ? extent + " minmax(0,1fr)" : "minmax(0,1fr) " + extent;
+    panel.style.gridColumn = active && side !== "right" ? "1" : "";
+    panel.style.gridRow = active && side === "below" ? "2" : "";
+    panel.style.position = active && vertical ? "static" : "";
+    panel.style.maxHeight = active && vertical ? dock.size + "dvh" : "";
+    for (const section of workspaces) {
+      section.style.gridColumn = active && side === "left" ? "2" : "";
+      section.style.gridRow = active && side === "above" ? "2" : "";
+    }
+  }
+  const settings = () => inspectorDock({edge:edge.value, size:Number(size.value)});
+  edge.onchange = () => commit(settings());
+  size.oninput = () => draw(settings());
+  size.onchange = () => commit(settings());
+  desktop.addEventListener("change", () => draw(settings()));
+  return draw;
+}
+
+// Send only an exact published security key. Receiving windows keep their own
+// routes, panels, inputs and source rules. No channel survives a page exit.
+function mountWindowLink(snapshot, selection, receive) {
+  const mode = tn("select"), label = tn("label", "Windows "), hint = tn("span");
+  mode.id = "shell-window-link";
+  mode.setAttribute("aria-label", "Issuer link across windows");
+  mode.autocomplete = "off";
+  mode.add(new Option("Off", ""));
+  for (const group of ["A","B"]) {
+    mode.add(new Option("Send "+group, "send"+group));
+    mode.add(new Option("Follow "+group, "follow"+group));
+  }
+  hint.id = "shell-window-status";
+  hint.setAttribute("role","status");
+  label.append(mode);
+  $("shell-inspect").after(label);
+  const tools = tn("p"), open = tn("a", "Open another workspace");
+  open.href = location.pathname + "#terminal";
+  open.target = "_blank";
+  open.rel = "noopener noreferrer";
+  tools.append(open, " · Select Send in one window and Follow in the other. Links share only the issuer in this browser and report. ", hint);
+  $("shell-navigation").append(tools);
+  let channel, sent;
+  function stop() {
+    channel?.close();
+    channel = null;
+    sent = undefined;
+    mode.value = "";
+    hint.textContent = "";
+  }
+  function send(force = false) {
+    if (!channel || !mode.value.startsWith("send")) return;
+    const key = selection();
+    if (force || key !== sent) {
+      channel.postMessage({issuer:key});
+      sent = key;
+    }
+  }
+  mode.onchange = () => {
+    const choice = mode.value;
+    stop();
+    if (!choice) return;
+    const name = windowLinkName(snapshot, choice.slice(-1));
+    try {
+      if (!name) throw Error();
+      const link = new BroadcastChannel(name);
+      channel = link;
+      mode.value = choice;
+      const sending = choice.startsWith("send");
+      hint.textContent = sending ? "Sending issuer changes." : "Waiting for sender.";
+      link.onmessage = event => {
+        if (link !== channel) return;
+        if (sending) {
+          if (event.data === "request") send(true);
+          return;
+        }
+        const key = event.data?.issuer;
+        if ((key === null || typeof key === "string") && receive(key))
+          hint.textContent = key === null ? "Selection cleared." : "Issuer received.";
+      };
+      if (sending) send();
+      else link.postMessage("request");
+    } catch {
+      stop();
+      $("shell-status").textContent = "Window links unavailable in this browser or report.";
+    }
+  };
+  window.addEventListener("pagehide", stop);
+  return {stop, send};
+}
