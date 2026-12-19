@@ -2,12 +2,21 @@
 
 
 def check_filing_layout(browser, root, port, screenshots):
+    import json
     from browser_financials import fixture
     from playwright.sync_api import expect
 
     folder = root / "issuers"
     folder.mkdir()
     fixture(folder)
+    # The fixture's free-form accessions (e.g. fixture-2021) correctly fail
+    # receipt validation. Use SEC-shaped identifiers only on this loopback copy.
+    history = folder / "index-financials" / "0000320193.json"
+    packet = json.loads(history.read_text())
+    for year in packet["history"]:
+        for proof in year["evidence"].values():
+            proof["accession"] = f'0000320193-{year["period_end"][2:4]}-000001'
+    history.write_text(json.dumps(packet))
     url = f"http://127.0.0.1:{port}/issuers/"
     page = browser.new_page(viewport={"width": 1440, "height": 960}, service_workers="block")
     errors = []
@@ -30,6 +39,7 @@ def check_filing_layout(browser, root, port, screenshots):
             if expanded:
                 summary.click()
                 expect(panel).to_contain_text("6 eligible fiscal ends")
+            expect(panel).to_have_js_property("open", expanded)
             share = receipt.bounding_box()
             accounts = panel.bounding_box()
             heading = filing.locator(":scope > h2").bounding_box()
