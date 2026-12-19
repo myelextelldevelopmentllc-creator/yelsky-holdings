@@ -219,10 +219,20 @@ def observations_for_instrument(db: sqlite3.Connection, instrument_id: str, *,
         'FROM corporate_action_observations c '
         'JOIN instrument_listing_assignments a USING(security_id) '
         'JOIN instrument_registry i USING(instrument_id) '
-        'WHERE a.instrument_id=? AND yelsky_review_utc(c.public_available_at)<=? AND yelsky_review_utc(c.first_known_at)<=?  AND yelsky_review_utc(c.public_available_at)<=yelsky_review_utc(c.first_known_at) AND yelsky_review_utc(c.first_known_at)<=yelsky_review_utc(c.observed_at) AND yelsky_review_utc(c.observed_at)<=yelsky_review_utc(c.reviewed_at) AND yelsky_review_utc(c.reviewed_at)<=? '
-        'AND yelsky_review_utc(a.public_available_at)<=? AND yelsky_review_utc(a.first_known_at)<=?  AND yelsky_review_utc(a.public_available_at)<=yelsky_review_utc(a.first_known_at) AND yelsky_review_utc(a.first_known_at)<=yelsky_review_utc(a.first_known_at) AND yelsky_review_utc(a.first_known_at)<=yelsky_review_utc(a.reviewed_at) AND yelsky_review_utc(a.reviewed_at)<=? '
+        'WHERE a.instrument_id=? AND yelsky_review_utc(i.created_at)<=? '
+        'AND yelsky_review_utc(c.public_available_at)<=? '
+        'AND yelsky_review_utc(c.first_known_at)<=? '
+        'AND yelsky_review_utc(c.public_available_at)<=yelsky_review_utc(c.first_known_at) '
+        'AND yelsky_review_utc(c.first_known_at)<=yelsky_review_utc(c.observed_at) '
+        'AND yelsky_review_utc(c.observed_at)<=yelsky_review_utc(c.reviewed_at) '
+        'AND yelsky_review_utc(c.reviewed_at)<=? '
+        'AND yelsky_review_utc(a.public_available_at)<=? '
+        'AND yelsky_review_utc(a.first_known_at)<=? '
+        'AND yelsky_review_utc(a.public_available_at)<=yelsky_review_utc(a.first_known_at) '
+        'AND yelsky_review_utc(a.first_known_at)<=yelsky_review_utc(a.reviewed_at) '
+        'AND yelsky_review_utc(a.reviewed_at)<=? '
         "AND ((a.valid_from_status='open') OR (a.valid_from_status='known' AND yelsky_review_utc(a.valid_from)<=?)) "
         "AND ((a.valid_until_status='open') OR (a.valid_until_status='known' AND yelsky_review_utc(a.valid_until)>?))")
-    params = (instrument_id, public, known, known, public, known, known, valid, valid)
+    params = (instrument_id, known, public, known, known, public, known, known, valid, valid)
     rows = db.execute(query + ' ORDER BY c.security_id,c.action_id,c.revision_key,a.assignment_id', params).fetchall()
     return [dict(row) for row in rows]
