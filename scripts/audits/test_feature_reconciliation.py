@@ -34,7 +34,7 @@ class Reconciliation(unittest.TestCase):
                          {"Pending":444, "Partial":78, "Fixture verified":5, "Offline ledger tests pass":1})
         pending = [r for r in self.rows if r["Checkpoint"] == "Pending"]
         self.assertEqual(Counter(r["Implementation"] for r in pending),
-                         {"Implemented":21, "Partial":263, "Offline":20, "Open PR":120, "Missing":20})
+                         {"Implemented":21, "Partial":264, "Offline":19, "Open PR":120, "Missing":20})
         self.assertEqual(Counter(r["Priority"] for r in pending), {"P0":16, "P1":161, "P2":260, "P3":7})
 
     def test_routes_and_evidence(self):
@@ -167,7 +167,7 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(Counter(by_id[fid]["Gate"] for fid in covered),
                          {"Standard": 15, "Provider review": 135, "Security review": 3})
         self.assertEqual(Counter(r["Implementation"] for r in self.rows),
-                         {"Implemented": 31, "Partial": 331, "Offline": 21, "Open PR": 125, "Missing": 20})
+                         {"Implemented": 31, "Partial": 332, "Offline": 20, "Open PR": 125, "Missing": 20})
 
     def test_desktop_partial_followup(self):
         suites = {
@@ -210,6 +210,7 @@ class Reconciliation(unittest.TestCase):
             "filed_comparison": ("#242", "TERMINAL-014 TERMINAL-015 TERMINAL-016 TERMINAL-022 TERMINAL-023 UI-008 UI-014"),
             "treasury_spread": ("#242", "DEALS-025"),
             "published_commands": ("#246", "UI-002 UI-003 UI-017 UI-020"),
+            "world_updates": ("#247", "MACRO-003 MACRO-036"),
             "trade_balance": ("#247", "MACRO-001 MACRO-002 MACRO-012"),
             "public_filing_desk": ("#255", "TERMINAL-007 TERMINAL-029 EQUITY-018 INTEL-015"),
         }
@@ -225,6 +226,6 @@ class Reconciliation(unittest.TestCase):
                 self.assertEqual(row["Implementation"], "Open PR" if fid == "YEL-INTEL-015" else "Partial")
                 if suite != "published_commands":
                     self.assertIn(f"tests/test_{suite}.cjs", row["Tests"].split())
-                if fid == "YEL-DEALS-025":
+                if fid in {"YEL-DEALS-025", "YEL-MACRO-036"}:
                     self.assertEqual(row["Gate"], "Provider review")
-        self.assertEqual(len(seen), 19)
+        self.assertEqual(len(seen), 21)
