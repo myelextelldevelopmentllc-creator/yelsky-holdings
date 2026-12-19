@@ -623,7 +623,7 @@ with local_server(root) as base_url, sync_playwright() as p:
   page.get_by_role('button',name='MACRO · Economy',exact=True).click()
   lifecycle=page.locator('#sensor-notice')
   lifecycle.locator('summary').click()
-  assert 'Historical mission retained' in lifecycle.inner_text()
+  assert 'Science collection ended on the observed end date' in lifecycle.inner_text()
   assert 'Observed end confirmed' in lifecycle.inner_text()
   assert '2026-12-01' in lifecycle.inner_text()
   assert 'No automatic substitution' in lifecycle.inner_text()
