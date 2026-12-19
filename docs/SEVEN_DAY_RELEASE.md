@@ -107,3 +107,9 @@ The [interface suite](https://github.com/myelextelldevelopmentllc-creator/yelsky
 ### Provider and release checks, December 19
 
 See [Graphite provider connections](PROVIDER_CONNECTIONS.md) for endpoint coverage, the deployment boundary and ongoing checks. PRs #207–213 and #215 add the registered settings inventory, normalization, public US indicators, owner-only diagnostics and on-demand FIGI lookup. These changes update twelve previously pending rows. The matrix now has 35 entries with limited evidence and 493 pending feature-level verification. A connection or a successful historical sample does not close a full feature.
+
+### December 19 agency integration checkpoint
+
+PRs #216–225 document agency errors, add alternate data paths and expand company and marine research. The [provider evidence](PROVIDER_CONNECTIONS.md) links successful observations and unsuccessful checks. The matrix now records some evidence for 52 of 528 IDs. Of the 493 items that previously lacked feature-level evidence, 17 gained partial evidence. The other 476 still await that review. Neither category constitutes product acceptance. Verify the production candidate before relying on these changes.
+
+Highest-priority follow-up includes international registration beyond the UK, point-in-time source lineage and reliable region-specific transport access. Verify the next EIA monthly release on December 23 and distinguish scheduled updates from publication dates. Keep the independent AIS feeds separate from unrestricted global raw data or history, which remain unavailable.
