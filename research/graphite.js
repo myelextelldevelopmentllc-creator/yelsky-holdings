@@ -379,6 +379,7 @@ function initReturnAnalysis() {
       plot.append(tn("h3","Drawdown from peak · %"),chart);
       grid.append(metrics,tails,plot);
       addRollingRisk(rolling,r.data);
+      addHedgeCandidates(rolling,r.data);
       const values=r.data.map(p=>({date:p.day,value:p.draw*100}));
       let width=0;
       function renderChart() {
@@ -526,5 +527,83 @@ function addRollingRisk(host,data) {
   panel.append(tn("summary","Monte Carlo and walk-forward risk"),
     tn("p","Research only · Local returns through "+data.at(-1).day+". Supply paired benchmark returns for the allocation and hedge comparison.","val-note"),
     controls,result);
+  host.append(panel);
+}
+
+// Fixed-coefficient minimum-variance overlays. Only calibration risk determines ordering.
+function hedgeCandidates(data,text,train) {
+  if (!Number.isInteger(train) || train<20 || train>data.length-10)
+    throw Error("Allow at least 20 calibration sessions and 10 later sessions.");
+  const lines=text.trim().split(/\r?\n/), [first,...names]=lines.shift().split(",");
+  if (first!=="date" || !names.length || names.length>30 ||
+      names.some(n=>!/^[A-Z][A-Z0-9._-]{0,19}$/.test(n)) || new Set(names).size!==names.length)
+    throw Error("Use date and 1–30 distinct uppercase instrument identifiers.");
+  if (lines.length!==data.length) throw Error("Cover exactly the portfolio dates.");
+  const columns=names.map(()=>[]);
+  lines.forEach((line,i)=>{
+    const [day,...values]=line.split(",");
+    if (day!==data[i].day || values.length!==names.length) throw Error("Align every row to the portfolio dates.");
+    values.forEach((s,j)=>{
+      if (s==="") columns[j].push(null);
+      else if (!/^-?\d+(?:\.\d+)?$/.test(s) || +s<=-100 || +s>10000) throw Error("Check candidate returns in percentage points.");
+      else columns[j].push(+s/100);
+    });
+  });
+  const mean=v=>v.reduce((a,b)=>a+b,0)/v.length;
+  const centered=v=>{const m=mean(v);return v.map(a=>a-m);};
+  const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+  const portfolio=data.map(d=>d.r), base=centered(portfolio.slice(0,train)), test=centered(portfolio.slice(train));
+  const variance=dot(base,base), later=dot(test,test);
+  if (variance<1e-18) throw Error("Portfolio has no measurable calibration variation.");
+  const improvement=(v,c,w)=>1-dot(v.map((x,i)=>x+w*c[i]),v.map((x,i)=>x+w*c[i]))/dot(v,v);
+  const ranked=[], excluded=[];
+  columns.forEach((col,i)=>{
+    const name=names[i];
+    if (col.slice(0,train).includes(null)) return excluded.push([name,"Incomplete calibration"]);
+    const overlay=centered(col.slice(0,train)), power=dot(overlay,overlay);
+    if (power<1e-18) return excluded.push([name,"Constant calibration"]);
+    const raw=-dot(base,overlay)/power, weight=Math.max(-1,Math.min(1,raw));
+    const future=col.slice(train);
+    const reason=future.includes(null)?"Incomplete test":later<1e-18?"Flat test portfolio":"";
+    const after=reason?null:improvement(test,centered(future),weight);
+    ranked.push({name,weight,capped:Math.abs(raw)>1,before:improvement(base,overlay,weight),after,reason});
+  });
+  ranked.sort((a,b)=>b.before-a.before || a.name.localeCompare(b.name));
+  return {ranked,excluded};
+}
+
+function addHedgeCandidates(host,data) {
+  const panel=tn("details",undefined,"health-section"), form=tn("div",undefined,"monitor-controls");
+  panel.id="hedge-candidates";
+  const file=tn("input"), train=tn("input"), output=tn("div"), label=tn("label","Calibration sessions ");
+  file.type="file";file.accept=".csv";file.setAttribute("aria-label","Candidate returns CSV");
+  train.type="number";train.min=20;train.max=data.length-10;train.value=Math.floor(data.length*2/3);
+  label.append(train);
+  output.setAttribute("role","status");
+  let token=0;
+  function clear(){ token++;output.replaceChildren(); }
+  const pct=v=>(v*100).toFixed(2)+"%";
+  const run=tb("Rank candidates",async()=>{
+    clear();
+    const current=token,n=train.valueAsNumber;
+    try {
+      const item=file.files[0];
+      if (!item || item.size>5000000) throw Error("Select a candidate CSV up to 5 MB.");
+      const text=await item.text();
+      if (current!==token) return;
+      const {ranked,excluded}=hedgeCandidates(data,text,n);
+      output.append(tn("p","Calibration "+data[0].day+" → "+data[n-1].day+" · Test "+data[n].day+" → "+data.at(-1).day+
+        " · "+ranked.length+" eligible · "+excluded.length+" excluded","val-note"));
+      if (ranked.length) output.append(terminalTable(["Calibration rank","Candidate","Overlay / NAV","Limit","Variance reduction","Test reduction","Test status"],
+        ranked.map((v,i)=>[i+1,v.name,pct(v.weight),v.capped?"Capped":"—",pct(v.before),
+          v.after===null?"—":pct(v.after),v.reason || (v.after>0?"Reduced":v.after<0?"Increased risk":"Unchanged")])));
+      if (excluded.length) output.append(terminalTable(["Excluded","Reason"],excluded));
+    } catch(e) {if (current===token) output.textContent=e.message;}
+  });
+  train.oninput=file.onchange=clear;
+  form.append(file,label,run,tb("Clear candidates",()=>{file.value="";clear();}));
+  panel.append(tn("summary","Hedge candidates · minimum variance"),
+    tn("p","Supply local percentage returns aligned to portfolio sessions in the same currency. Header example date,AAA,BBB. Leave missing returns blank. Each overlay uses a fixed weight capped at ±100% of NAV. Negative weights indicate shorts. Rank uses calibration variance reduction only. Gross scenarios omit costs, financing and availability.","val-note"),
+    form,output);
   host.append(panel);
 }
