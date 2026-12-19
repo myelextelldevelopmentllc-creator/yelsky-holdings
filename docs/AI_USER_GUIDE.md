@@ -12,11 +12,17 @@ Use **Ctrl K** to find a function. For example, type `AAPL US Equity GP <GO>` to
 
 The SEC monitor connects current ticker associations to issuer filings and USD facts. Several symbols can represent one issuer. Check the instrument and share class before comparing reported shares and market capitalization. SEC data becomes eligible the day after filing. The monitor excludes delisted history and does not certify individual instrument classes. Use **Data & coverage** to check the snapshot and source dates.
 
+### Portfolio risk
+
+Choose **Portfolio** to review paper holdings by industry and shock the invested portion, leaving cash unchanged. Check the basis above the table. Missing marks switch every position to paper cost. **Rebuild from paper ledger** refreshes the frozen holdings.
+
+**Return history** reads a separate local CSV with header `date,return_pct` or `date,return_pct,benchmark_pct`. Supply 30 to 10,000 daily trading sessions in ascending YYYY-MM-DD order through the screen cutoff. Use simple returns adjusted for deposits and withdrawals, in percentage points. For example, 0.5 means a gain of 0.5%. Provide a benchmark for every date or omit that column. The tool cannot check for missing trading days. Inspect the chart with the pointer or arrow keys. **Clear returns** removes the file and results from this tab. The paper ledger is unchanged.
+
 ## Connected features
 
 ### Official indicators and provider checks
 
-Select **MACRO** on the desk to see the latest available official periods. Use **Compare periods** on a series to review up to six observations. **Refresh indicators** reads the latest daily report without consuming an individual provider request. Read the period next to the figure. The time at the top identifies the check and may be later than publication. A check older than 36 hours is marked overdue. These indicators use current revisions, separately from the dated SEC screen and its CSV.
+Select **Economy** in the function bar to see the latest available official periods. Use **Compare periods** on a series to review up to six observations. **Refresh indicators** reads the latest daily report without consuming an individual provider request. Read the period next to the figure. The time at the top identifies the check and may be later than publication. A check older than 36 hours is marked overdue. These indicators use current revisions, separately from the dated SEC screen and its CSV.
 
 The figures come from [BEA](https://www.bea.gov/data/gdp/gross-domestic-product), [BLS](https://www.bls.gov/), [Census](https://www.census.gov/programs-surveys/acs), [EIA](https://www.eia.gov/) and [NASA](https://kauai.ccmc.gsfc.nasa.gov/DONKI/). The screen marks missing observations unavailable or shows a separately dated reference. CPI and PPI are index levels. Select **Jobs and wages** for seasonally adjusted US payrolls, unemployment, hourly earnings and JOLTS. Job openings measure a stock on the last business day. Hires, quits and layoffs measure flows over the month. Select **People and housing** for population, household income, gross rent, home value and housing units. The Census estimates cover the five years ending in 2024. Solar activity counts events returned by NASA for seven full UTC days. Government data providers do not endorse this application.
 

@@ -67,7 +67,32 @@ function initSourceDesk() {
       row.append(tn("span",label),tn("b",number.format(values[i])+"%"));
       curve.append(row);
     }
-    curve.append(tn("p","Latest shared observation · Federal Reserve H.15 via FRED"));
+    const chart=tn("div",undefined,"yield-profile");
+    curve.append(chart,tn("p","Latest shared observation · Federal Reserve H.15 via FRED · annual % · maturity in months"));
+    const ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
+    svg.setAttribute("viewBox","0 0 450 132");
+    svg.setAttribute("role","img");
+    svg.setAttribute("aria-label","US Treasury maturities, "+common+" · "+values.join(", ")+" percent");
+    function plot(tag,attrs,text) {
+      const node=document.createElementNS(ns,tag);
+      for(const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
+      if(text!=null) node.textContent=text;
+      svg.append(node);
+    }
+    const months=[3,24,120,360],min=Math.min(...values),max=Math.max(...values);
+    const pad=Math.max(.05,(max-min)/8);
+    const x=m=>16+363*m/360, y=v=>106-96*(v-min+pad)/(max-min+2*pad);
+    const ticks=max-min>=.05?[min,(min+max)/2,max]:[min-pad,(min+max)/2,max+pad];
+    for(const level of ticks) {
+      plot("line",{x1:16,x2:379,y1:y(level),y2:y(level),stroke:"var(--border)"});
+      plot("text",{x:446,y:y(level)+4,"text-anchor":"end",fill:"currentColor"},number.format(level)+"%");
+    }
+    plot("polyline",{points:months.map((m,i)=>x(m)+","+y(values[i])).join(" "),stroke:"var(--gold)",fill:"none","stroke-width":1.5});
+    months.forEach((m,i)=>{
+      plot("circle",{cx:x(m),cy:y(values[i]),r:3,fill:"var(--gold)"});
+      plot("text",{x:x(m),y:125,fill:"currentColor","text-anchor":"middle"},m);
+    });
+    chart.append(svg);
   }
   filter.onchange=()=>{
     curve.hidden=!curve.childElementCount||!groups[filter.value].includes("t10y");
@@ -112,10 +137,13 @@ function initSourceDesk() {
             card.append(tn("p","Published table · "+monthlyPower.release+" · preliminary · "+
               (today>=monthlyPower.next?"check for a newer issue":"next release scheduled "+monthlyPower.next)));
           } else card.dataset.series=id;
-          card.append(tn("strong",number.format(value)),tn("p",period+" · "+unit));
+          card.append(tn("strong",number.format(value)),tn("p",period+" · "+unit,"metric-period"));
           if(rows.length>1) {
             const history=tn("details");
             history.append(tn("summary","Compare "+rows.length+" periods"));
+            const prior=rows.at(-2);
+            history.append(tn("p","Change from "+prior[0]+" · "+number.format(value-prior[1])+
+              (unit.startsWith("%")?" percentage points":" "+unit)));
             for(const [date,n] of rows.slice().reverse()) {
               const row=tn("div",undefined,"source-line");
               row.append(tn("span",date),tn("b",number.format(n)));
@@ -129,6 +157,8 @@ function initSourceDesk() {
         grid.append(card);
       }
       renderCurve(series);
+      // Associate only the displayed source rows with their latest release.
+      grid.setAttribute("aria-label","Latest releases by indicator");
       filter.hidden=false;
       filter.onchange();
       status.textContent=count+" of "+Object.keys(metrics).length+" automated series · checked "+stamp+

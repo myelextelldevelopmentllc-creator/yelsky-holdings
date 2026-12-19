@@ -579,6 +579,7 @@ function initMarketBoard() {
 
 function initIssuerMonitor() {
   initGraphitePlots();
+  initReturnAnalysis();
   initConnected();
   initMarketBoard();
   const monitor = $("issuer-monitor");
@@ -714,7 +715,28 @@ function initInstitutionalShell(functions) {
   links.append(tn("summary","Research guide and project notes"));
   for(const node of [intro,...document.querySelectorAll("#view-desk > .research-path,#view-desk > .val-note")])
     links.append(node);
-  $("view-desk").append(links);
+  // Keep the market monitor, watchlist and official releases independently navigable.
+  const overview=tn("div",undefined,"desk-overview"),macro=tn("div",undefined,"macro-workspace");
+  overview.append($("desk-watchlist").parentElement,$("desk-events").parentElement,
+    $("desk-industries").parentElement,$("desk-benchmarks").parentElement);
+  for(const group of document.querySelectorAll("#view-desk>.desk-columns")) group.remove();
+  const historical=tn("details");
+  historical.append(tn("summary","Historical macro snapshot · "+(report.macro?.status||"unconfigured")),$("macro-panel"));
+  macro.append($("official-series"),$("global-economy"));
+  $("view-desk").append(overview,macro,historical,links);
+  for(const [id,label] of [["desk-watchlist","Watchlist"],["desk-events","Filing events"],
+    ["desk-industries","SIC coverage"],["desk-benchmarks","Benchmark closes"]])
+    $(id).parentElement.querySelector("h2").textContent=label;
+  const guide=document.querySelector("#view-news .page-heading h1");
+  guide.textContent="News and filing events";
+  $("universe-heading").closest(".hero").classList.add("scan-heading");
+  const tidyScan=()=>{
+    const heading=$("universe-heading");
+    const text=watchlistOnly?"Watchlist":"Equity screening";
+    if(heading.textContent!==text) heading.textContent=text;
+  };
+  new MutationObserver(tidyScan).observe($("universe-heading"),{childList:true});
+  tidyScan();
 
   const selected=$("terminal-selected"), context=selected.parentElement;
   context.classList.add("equity-context");

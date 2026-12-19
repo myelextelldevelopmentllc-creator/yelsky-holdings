@@ -3754,3 +3754,82 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
   [data-graphite] #gp .gp-tools label {max-width:100%}
   [data-graphite] .main .equity-context .terminal-tabs button {flex:0 1 auto}
 }
+
+/* Desk, official releases and portfolio analytics share compact table geometry. */
+[data-graphite] :is(.desk-overview,.macro-workspace,.risk-panels) {display:grid;gap:var(--gap);align-items:start;min-width:0}
+[data-graphite] .desk-overview {grid-template-columns:repeat(4,minmax(0,1fr));align-items:stretch}
+[data-graphite] .macro-workspace {grid-template-columns:repeat(2,minmax(0,1fr))}
+[data-graphite] .desk-overview .health-section {max-height:260px;overflow:auto}
+[data-graphite] .desk-overview .news-item {padding:4px;margin:0}
+[data-graphite] .desk-overview .news-item a {font-size:13px;line-height:18px}
+[data-graphite] .desk-overview .desk-watchlist-row {padding:2px;gap:4px}
+[data-graphite] :is(.desk-overview,.macro-workspace,.risk-panels,#risk-history) :is(h2,h3),
+[data-graphite] #view-risk h1 {
+  font:600 14px/18px var(--ui);letter-spacing:0;background:var(--surface-2);margin:0 0 4px;padding:3px 6px;color:var(--ink)
+}
+[data-graphite] :is(#view-desk > details:not(#market-board),#risk-history details) {padding:4px 6px;margin:3px 0;border:1px solid var(--border)}
+[data-graphite] .main summary {cursor:pointer}
+[data-graphite] #official-series .health-grid {display:block;margin:4px 0;max-height:62vh;overflow:auto}
+[data-graphite] #official-series .health-grid:empty {display:none}
+[data-graphite] #official-series .health-grid .health-card {
+  display:grid;grid-template-columns:minmax(110px,1.6fr) minmax(80px,.95fr) minmax(85px,1.55fr) minmax(80px,1fr);
+  align-items:baseline;gap:2px 8px;margin:0;padding:3px 5px;border:0;border-bottom:1px solid var(--border);
+  font:13px/18px var(--ui);overflow-wrap:anywhere
+}
+[data-graphite] #official-series .health-grid .health-card>span {grid-column:1;grid-row:1;font-size:13px}
+[data-graphite] #official-series .health-grid .health-card>strong {grid-column:2;grid-row:1;font:600 13px/18px var(--figures);text-align:right;margin:0}
+[data-graphite] #official-series .health-grid .metric-period {grid-column:3;grid-row:1;margin:0}
+[data-graphite] #official-series .health-grid .health-card>a {grid-column:4;grid-row:1;margin:0}
+[data-graphite] #official-series .health-grid .health-card>:is(details,p:not(.metric-period)) {grid-column:1/-1;margin:0;font-size:12px}
+[data-graphite] #official-series .health-grid .health-card details[open] {padding:4px;background:var(--bg)}
+[data-graphite] #official-series .health-grid summary {color:var(--accent)}
+[data-graphite] #treasury-curve {display:grid;grid-template-columns:minmax(155px,1fr) minmax(220px,1.7fr);gap:0 8px;padding:5px 7px}
+[data-graphite] #treasury-curve>* {grid-column:1}
+[data-graphite] #treasury-curve strong {font-size:16px}
+[data-graphite] #treasury-curve .source-line {padding:1px 0}
+[data-graphite] #treasury-curve .yield-profile {grid-column:2;grid-row:1/span 7;align-self:center}
+[data-graphite] #treasury-curve .yield-profile svg {display:block;font:16px var(--ui);width:100%;max-width:480px;margin:auto}
+[data-graphite] #treasury-curve p:last-child {grid-column:1/-1}
+[data-graphite] #global-economy :is(.filters,.economy-profile-controls,.economy-screen-controls) {padding:4px 0;gap:4px}
+[data-graphite] #global-economy :is(#economy-results,#economy-profile-table,#economy-screen-results) {max-height:320px;overflow:auto}
+[data-graphite] #global-economy th {position:sticky;top:0}
+[data-graphite] #global-economy td:not(:first-child) {text-align:right}
+[data-graphite] .risk-panels {grid-template-columns:repeat(2,minmax(0,1fr));margin:4px 0}
+[data-graphite] .risk-panels>section {border:1px solid var(--border);min-width:0;background:var(--bg)}
+[data-graphite] .risk-panels p {padding:3px 6px}
+[data-graphite] #view-risk .terminal-table :is(th,td) {text-align:right;min-width:unset;white-space:nowrap}
+[data-graphite] #view-risk .terminal-table :is(th,td):first-child {text-align:left}
+[data-graphite] #view-risk .terminal-table td:not(:first-child) {font-family:var(--figures)}
+[data-graphite] #view-risk .monitor-controls {margin:4px 0;gap:4px;flex-wrap:wrap}
+[data-graphite] #view-risk :is(label,input) {min-width:0;max-width:100%}
+[data-graphite] #view-risk #risk-import {width:260px}
+[data-graphite] #view-risk meter {width:100%;min-width:70px;height:12px}
+[data-graphite] #view-risk meter::-webkit-meter-bar {background:var(--surface-2);border:0}
+[data-graphite] #view-risk meter::-webkit-meter-optimum-value {background:var(--accent)}
+[data-graphite] #risk-table>h2 {font:600 17px/24px var(--figures)}
+[data-graphite] #risk-drawdown :is(svg,input,output) {display:block;width:100%;margin:0;font:12px var(--figures)}
+[data-graphite] #risk-drawdown output {padding:4px 8px}
+[data-graphite] #risk-drawdown output b {margin-left:12px;color:var(--gold)}
+[data-graphite] #risk-history .risk-panels {grid-template-columns:minmax(230px,1fr) minmax(275px,1fr) minmax(340px,2fr)}
+[data-graphite] #view-universe .scan-heading {display:flex;justify-content:space-between;gap:4px;align-items:center;flex-wrap:wrap}
+[data-graphite] .main #view-universe .scan-heading h1 {font-size:15px;line-height:20px;margin:0;letter-spacing:0}
+[data-graphite] #view-universe :is(.hero,.scan-grid,.panel-toolbar,.filters,.strategy-grid,.pagination,.snapshot-strip) {gap:4px;margin-block:4px;padding:5px}
+[data-graphite] .main :is(.metric-card,.strategy) {padding:5px 8px;border-radius:1px;box-shadow:none;min-height:0}
+[data-graphite] .main :is(.hero p,.strategy small,.metric-card small) {font-size:12px;line-height:16px;margin:2px 0}
+[data-graphite] .main .metric-card strong {font:600 16px/20px var(--figures);margin:0}
+[data-graphite] :is(.brain-layout>*,.val-panel,.val-controls,.scan-checks,.calendar-toolbar) {gap:4px;margin-block:4px;padding:6px;border-radius:1px;box-shadow:none}
+[data-graphite] :is(.val-panel,.brain-layout,.scan-grid,.calendar-toolbar,.scan-checks) label {font-size:13px;line-height:18px;margin-bottom:3px}
+[data-graphite] .main #view-models :is(.val-button,.val-controls select,.val-controls input) {border-radius:1px;padding:3px 6px;min-height:25px;font:13px/18px var(--ui)}
+@media(max-width:1120px) {
+  [data-graphite] .desk-overview {grid-template-columns:repeat(2,minmax(0,1fr))}
+  [data-graphite] .macro-workspace {grid-template-columns:minmax(0,1fr)}
+  [data-graphite] #risk-history .risk-panels {grid-template-columns:repeat(2,minmax(0,1fr))}
+  [data-graphite] #risk-history .risk-panels>section:last-child {grid-column:1/-1}
+}
+@media(max-width:740px) {
+  [data-graphite] :is(.risk-panels,.desk-overview), [data-graphite] #risk-history .risk-panels {grid-template-columns:minmax(0,1fr)}
+  [data-graphite] #treasury-curve {display:block}
+  [data-graphite] #official-series .health-grid .health-card {grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  [data-graphite] #official-series .health-grid .metric-period {grid-column:1;grid-row:2}
+  [data-graphite] #official-series .health-grid .health-card>a {grid-column:2;grid-row:2}
+}

@@ -309,7 +309,7 @@ function drawGraphitePlot(host, points, view, period, expanded) {
   const ns="http://www.w3.org/2000/svg";
   const svg=document.createElementNS(ns,"svg");
   const width=Math.max(260,host.clientWidth);
-  const height=expanded?Math.max(320,innerHeight-210):Math.max(340,Math.min(640,innerHeight*.46));
+  const height=host.id==="risk-drawdown"?245:expanded?Math.max(320,innerHeight-210):Math.max(340,Math.min(640,innerHeight*.46));
   const right=width-81, left=8, top=22, bottom=height-27;
   const step=(right-left)/points.length;
   const price=["Candles","OHLC","Area","Line"].includes(view);
@@ -334,6 +334,7 @@ function drawGraphitePlot(host, points, view, period, expanded) {
   let lo=Math.min(...points.map(p=>ohlc?p.low:p.value));
   let hi=Math.max(...points.map(p=>ohlc?p.high:p.value));
   if(columns) {lo=Math.min(0,lo);hi=Math.max(0,hi);}
+  if(view==="Drawdown"){hi=0;if(lo===0) lo=-1;}
   if(view==="Correlation"){lo=-1;hi=1;}
   if(lo===hi){hi+=1;lo-=1;}
   if(price){const pad=(hi-lo)*.05;lo-=pad;hi+=pad;}
@@ -344,7 +345,7 @@ function drawGraphitePlot(host, points, view, period, expanded) {
   for(let i=0;i<=ticks;i++){
     const tick=lo+(hi-lo)*i/ticks;
     rule(left,y(tick),right,y(tick));
-    if(Math.abs(y(tick)-lastY)>16) label(width-4,y(tick)+4,compact.format(tick),"end");
+    if(Math.abs(y(tick)-lastY)>16) label(width-4,y(tick)+4,view==="Drawdown"?tick.toFixed(2)+"%":compact.format(tick),"end");
   }
   if(lo<0&&hi>0) rule(left,y(0),right,y(0),"var(--muted)");
   const count=Math.max(2,Math.min(points.length,Math.floor((right-left)/112)));
@@ -406,12 +407,12 @@ function drawGraphitePlot(host, points, view, period, expanded) {
   slider.min=0;
   slider.max=points.length-1;
   slider.value=points.length-1;
-  slider.setAttribute("aria-label","Inspect GP observation");
+  slider.setAttribute("aria-label",view==="Drawdown"?"Inspect portfolio drawdown":"Inspect GP observation");
   const update=()=>{
     const i=Number(slider.value),p=points[i];
     cursor.setAttribute("x1",x(i));cursor.setAttribute("x2",x(i));
     cross.setAttribute("y1",y(p.value));cross.setAttribute("y2",y(p.value));
-    text.replaceChildren(tn("strong",p.date),tn("b",format(p.value)));
+    text.replaceChildren(tn("strong",p.date),tn("b",view==="Drawdown"?p.value.toFixed(2)+"%":format(p.value)));
     if(price){
       const change=i?p.close-points[i-1].close:null;
       if(change!==null) text.append(tn("span",(change>0?"+":"")+format(change)+" vs prior close",
