@@ -318,7 +318,7 @@ function wdiMembership(rows,filters) {
   const trendIndicator = profileControl("economy-trend-indicator","Historical indicator");
   const profileYear = profileControl("economy-profile-year","Profile year");
   graphiteGeography = {
-    current: () => ({code: countryA.value, year: year.value, id: indicator.value,
+    current: () => ({code: countryA.value, published, year: year.value, id: indicator.value,
       label: indicators[indicator.value]?.join(" · "), rows: records.filter(r => r.id === indicator.value && r.period === year.value)}),
     focus(code) {
       if (![...countryA.options].some(o => o.value === code)) return false;
@@ -683,6 +683,7 @@ function wdiMembership(rows,filters) {
     status.textContent = guidance;
     renderEconomyComparison();
     syncResearchControls(true);
+    refreshCountryViews();
   }
   rights.addEventListener("change",() => {
     if (!rights.checked) {clear();return;}
@@ -715,7 +716,27 @@ function wdiMembership(rows,filters) {
       (publicData ? (absent.length ? " Unavailable: " + absent.join(", ") : "") : " Local only.");
     renderEconomyComparison();
     syncResearchControls(true);
+    refreshCountryViews();
   }
+  // Reuse the same validated batch across direct Atlas and GP visits. A
+  // region picked during the request takes precedence over the default.
+  const atlasView=byId("view-atlas"), plotMode=byId("gp-mode");
+  function refreshCountryViews() {
+    if(atlasView && !atlasView.hidden) {
+      const place=byId("atlas-place").value;
+      if(place) graphiteGeography.focus(place);
+      renderAtlas();
+    }
+    if(plotMode?.value==="Economics") refreshGraphitePlots();
+  }
+  if(atlasView) {
+    new MutationObserver(()=>{
+      if(!atlasView.hidden) openPublished();
+    }).observe(atlasView,{attributes:true,attributeFilter:["hidden"]});
+  }
+  plotMode?.addEventListener("change",()=>{
+    if(plotMode.value==="Economics") openPublished();
+  });
   function openPublished() {
     if (attempted || loading || rights.checked || records.length || input.files.length) return;
     loadPublished(true);

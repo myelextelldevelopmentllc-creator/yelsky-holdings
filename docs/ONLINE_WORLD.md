@@ -27,3 +27,11 @@ Run the economic threshold screen after a reload. The same year and thresholds a
 The tab keeps one earlier public batch in memory. The source update date cannot establish when any specific observation first became public. This comparison cannot reconstruct historical vintages for a backtest. An approved archive with actual publication timestamps and appropriate rights remains outstanding.
 
 Run node tests/test_world_updates.cjs and python3 tests/browser_world_updates.py with a loopback report URL. The optional --archive mode reloads the same December 19 copy twice and checks for zero differences. Only fixtures simulate changes and a rollback.
+
+## Direct Atlas and Economics visits
+
+YEL-MACRO-001 and YEL-MACRO-002 share a single accepted WDI collection. Open Atlas or select Economics in GP before visiting Macro. The first visit starts a single same-site request if there is no active collection, pending request or private selection. Reopening views reuses the collection. Clear prevents automatic reopening for the rest of this page session. An explicit Load world indicators in Macro can retry a failed load.
+
+Choose a region during a pending load to keep that geography when available. Reported zero remains distinct from an unreported value or a missing country. The source labels and GP export include the WDI edition date in the companion chart and map changes. Local asset cutoffs do not turn the country series into historical releases.
+
+Use tests/browser_world_views.py with a loopback report URL or add --archive for the December 19 public inputs. Start from Terminal to exercise each entry point without first opening the Macro panel.
