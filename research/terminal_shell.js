@@ -107,6 +107,8 @@ function initTerminalShell() {
     navigateWorkspace(target.route);
     if (Object.hasOwn(target, "key")) selectKey(target.key);
     if (target.tab && terminalState.tab !== target.tab) terminalTab(target.tab);
+    if (report.sec_issuers && target.tab==="charts" && terminalState.selected)
+      terminalLoadHistory(terminalState.selected);
     $("main-content").focus({preventScroll: true});
   }
   function addEntries(host, items, describe, open, remove) {
@@ -305,7 +307,10 @@ function initTerminalShell() {
     } else query.removeAttribute("aria-activedescendant");
   }
   function commands() {
-    const term = query.value.trim().toLowerCase();
+    const text = query.value.trim().toLowerCase();
+    // Preserve the original CHART and EXPOSURE commands and saved targets.
+    const term = report.sec_issuers ? text.replace(/\s*<go>$/, "").trim()
+      .replace(/(^|\s)gp$/, "$1chart").replace(/^splc$/, "exposure").replace(/^mon$/, "home") : text;
     results.replaceChildren();
     commandActions = [];
     function option(label, target) {
@@ -325,7 +330,7 @@ function initTerminalShell() {
     if (term) {
       const words = term.split(/\s+/);
       const fn = words.length > 1 && functions.find(f =>
-        ["DES", "FA", "CHECK", "BRAIN"].includes(f.code) && f.code.toLowerCase() === words.at(-1));
+        ["DES", "FA", "CHECK", "BRAIN", "CHART", "COMP"].includes(f.code) && f.code.toLowerCase() === words.at(-1));
       if (fn) words.pop();
       const entity = words.join(" ").replace(/\s+(?:us\s+)?equity$/, "");
       const exact = [], partial = [];
@@ -348,7 +353,7 @@ function initTerminalShell() {
     terminalShell = on ? {changed, restore, commands} : null;
     document.documentElement.dataset.shell = on ? "v2" : "classic";
     $("shell-tools").hidden = !on;
-    mobileNav.hidden = !on;
+    mobileNav.hidden = !on && !report.sec_issuers;
     mobileNav.setAttribute("aria-expanded", "false");
     toggle.textContent = on ? "Hide terminal tools" : "Show terminal tools";
     toggle.setAttribute("aria-pressed", String(on));
