@@ -46,3 +46,19 @@ class Sources(TestCase):
 
     def test_redirect_does_not_forward_auth(self):
         self.assertIsNone(r.NoRedirect().redirect_request(None, None, 302, "", {}, "https://example.org"))
+
+    def test_upload_fails_closed(self):
+        from scripts.publish_sources import validate
+        data = {"checked":r.datetime.now(r.timezone.utc).isoformat(),
+                "sources":{name:"check" for name in [*r.KEYS,"AISStream","GFW"]},
+                "series":{key:[["2025-01",0]] for key in r.PUBLIC["BLS"]}}
+        data["sources"]["BLS"]="series"
+        validate(data)
+        with self.assertRaises(ValueError):
+            validate({**data, "checked":"2023-10-01T00:00:00+00:00"})
+        with self.assertRaises(ValueError):
+            validate({**data, "series":{**data["series"], "extra":[["2025-01",0]]}})
+        with self.assertRaises(ValueError):
+            validate({**data, "sources":{"BLS":"series"}})
+        with self.assertRaises(ValueError):
+            validate({**data,"sources":{**data["sources"], "BLS":"private account info"}})
