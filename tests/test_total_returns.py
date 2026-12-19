@@ -1,4 +1,6 @@
 """Synthetic exact total-return acceptance; no provider requests."""
+import hashlib
+import json
 import sqlite3
 import unittest
 from research.database import SCHEMA
@@ -133,6 +135,137 @@ class TotalReturnTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"coverage_review_precedes_action_review"):
             self.calculate([split])
         self.assertEqual(self.counts(),(0,0))
+
+    def test_parent_envelope_tampering_fails_read_and_retry(self):
+        run = self.calculate()
+        parent_id = run["reconstruction_run_id"]
+        self.db.execute("UPDATE price_reconstruction_runs SET method='invalid' WHERE run_id=?", (parent_id,))
+        with self.assertRaisesRegex(ValueError, "run_envelope_integrity_failure"):
+            price_reconstruction.get_run(self.db, parent_id)
+        with self.assertRaisesRegex(ValueError, "run_envelope_integrity_failure"):
+            total_returns.get_run(self.db, run["run_id"])
+        with self.assertRaisesRegex(ValueError, "run_envelope_integrity_failure"):
+            self.calculate()
+        self.assertEqual(self.counts(), (1, 1))
+
+    def test_child_envelope_tampering_fails_read_and_retry(self):
+        run = self.calculate()
+        self.db.execute("UPDATE total_return_runs SET method='invalid' WHERE run_id=?", (run["run_id"],))
+        with self.assertRaisesRegex(ValueError, "total_return_envelope_integrity_failure"):
+            total_returns.get_run(self.db, run["run_id"])
+        with self.assertRaisesRegex(ValueError, "total_return_envelope_integrity_failure"):
+            self.calculate()
+        self.assertEqual(self.counts(), (1, 1))
+
+    def test_child_foreign_key_redirect_to_valid_parent_fails(self):
+        first = self.calculate()
+        second = self.calculate(as_of_known="2026-01-12T00:00:00Z")
+        self.db.execute("UPDATE total_return_runs SET reconstruction_run_id=? WHERE run_id=?",
+                        (second["reconstruction_run_id"], first["run_id"]))
+        with self.assertRaisesRegex(ValueError, "total_return_envelope_integrity_failure"):
+            total_returns.get_run(self.db, first["run_id"])
+        self.assertEqual(second, total_returns.get_run(self.db, second["run_id"]))
+
+    def test_rehashed_child_with_wrong_parent_fails_lineage(self):
+        first = self.calculate()
+        second = self.calculate(as_of_known="2026-01-12T00:00:00Z")
+        payload = {key: value for key, value in first.items() if key != "run_id"}
+        payload["reconstruction_run_id"] = second["reconstruction_run_id"]
+        serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        forged_id = hashlib.sha256(serialized.encode()).hexdigest()
+        self.db.execute("INSERT INTO total_return_runs VALUES (?,?,?,?,?)",
+                        (forged_id, second["reconstruction_run_id"], self.security,
+                         total_returns.METHOD, serialized))
+        with self.assertRaisesRegex(ValueError, "total_return_parent_lineage_mismatch"):
+            total_returns.get_run(self.db, forged_id)
+
+    def test_missing_parent_with_foreign_keys_disabled_fails(self):
+        run = self.calculate()
+        self.db.commit()
+        self.db.execute("PRAGMA foreign_keys=OFF")
+        self.db.execute("DELETE FROM price_reconstruction_runs WHERE run_id=?",
+                        (run["reconstruction_run_id"],))
+        self.assertIsNone(price_reconstruction.get_run(self.db, run["reconstruction_run_id"]))
+        with self.assertRaisesRegex(ValueError, "total_return_parent_missing"):
+            total_returns.get_run(self.db, run["run_id"])
+
+    def test_payload_corruption_fails_and_unknown_run_is_missing(self):
+        run = self.calculate()
+        self.assertIsNone(total_returns.get_run(self.db, "unknown"))
+        self.db.execute("UPDATE price_reconstruction_runs SET payload_json='{}' WHERE run_id=?",
+                        (run["reconstruction_run_id"],))
+        with self.assertRaisesRegex(ValueError, "run_integrity_failure"):
+            total_returns.get_run(self.db, run["run_id"])
+        self.db.execute("UPDATE total_return_runs SET payload_json='{}' WHERE run_id=?", (run["run_id"],))
+        with self.assertRaisesRegex(ValueError, "total_return_run_integrity_failure"):
+            total_returns.get_run(self.db, run["run_id"])
+
+    def _insert_rehashed_child(self, run, changes):
+        payload = {key: value for key, value in run.items() if key != "run_id"}
+        payload.update(changes)
+        serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        forged_id = hashlib.sha256(serialized.encode()).hexdigest()
+        self.db.execute("INSERT INTO total_return_runs VALUES (?,?,?,?,?)",
+                        (forged_id, run["reconstruction_run_id"], self.security,
+                         total_returns.METHOD, serialized))
+        return forged_id
+
+    def test_rehashed_child_declared_price_scope_mismatch(self):
+        run = self.calculate()
+        for field, value in (("currency", "EUR"), ("price_source", "other"),
+                             ("series_key", "different-series"), ("series_key", None)):
+            with self.subTest(field=field, value=value):
+                forged = self._insert_rehashed_child(run, {field: value})
+                with self.assertRaisesRegex(ValueError, "total_return_price_scope_mismatch"):
+                    total_returns.get_run(self.db, forged)
+        self.assertEqual(run, total_returns.get_run(self.db, run["run_id"]))
+
+    def test_rehashed_intermediate_observation_scope_mismatch(self):
+        dividend = self.dividend("2026-01-07", "2")
+        self.pins["2026-01-07"] = self.close("2026-01-07", "50")
+        run = self.calculate([dividend])
+        prices = run["price_observations"]
+        self.assertEqual(len(prices), 3)
+        for field, value in (("currency", "EUR"), ("source", "other"),
+                             ("series_key", "different-series"), ("security_id", self.security + 1),
+                             ("security_id", True)):
+            with self.subTest(field=field, value=value):
+                forged_prices = [prices[0], prices[1] | {field: value}, prices[2]]
+                forged = self._insert_rehashed_child(run, {"price_observations": forged_prices})
+                with self.assertRaisesRegex(ValueError, "total_return_price_scope_mismatch"):
+                    total_returns.get_run(self.db, forged)
+        self.assertEqual(run, total_returns.get_run(self.db, run["run_id"]))
+
+    def test_rehashed_child_embedded_observation_digest_mismatch(self):
+        dividend = self.dividend("2026-01-07", "2")
+        self.pins["2026-01-07"] = self.close("2026-01-07", "50")
+        run = self.calculate([dividend])
+        prices = run["price_observations"]
+        for field, value in (("raw_close", "51"), ("revision_key", "other"),
+                             ("observation_id", "invalid")):
+            with self.subTest(field=field):
+                forged_prices = [prices[0], prices[1] | {field: value}, prices[2]]
+                forged = self._insert_rehashed_child(run, {"price_observations": forged_prices})
+                with self.assertRaisesRegex(ValueError, "total_return_price_observation_integrity_failure"):
+                    total_returns.get_run(self.db, forged)
+        self.assertEqual(run, total_returns.get_run(self.db, run["run_id"]))
+
+    def test_sql_security_envelopes_fail_even_with_valid_foreign_key(self):
+        run = self.calculate()
+        self.db.execute("INSERT INTO securities(ticker,exchange,cik,security_type,classification,last_seen_snapshot_id) "
+                        "VALUES ('BBB','NASDAQ',NULL,'equity','review','one')")
+        other = self.db.execute("SELECT security_id FROM securities WHERE ticker='BBB'").fetchone()[0]
+        self.db.execute("UPDATE total_return_runs SET security_id=? WHERE run_id=?", (other, run["run_id"]))
+        with self.assertRaisesRegex(ValueError, "total_return_envelope_integrity_failure"):
+            total_returns.get_run(self.db, run["run_id"])
+        self.db.execute("UPDATE total_return_runs SET security_id=? WHERE run_id=?", (self.security, run["run_id"]))
+        self.db.execute("UPDATE price_reconstruction_runs SET security_id=? WHERE run_id=?",
+                        (other, run["reconstruction_run_id"]))
+        with self.assertRaisesRegex(ValueError, "run_envelope_integrity_failure"):
+            price_reconstruction.get_run(self.db, run["reconstruction_run_id"])
+        with self.assertRaisesRegex(ValueError, "run_envelope_integrity_failure"):
+            total_returns.get_run(self.db, run["run_id"])
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_scoped_rollback_and_reapply(self):
         self.calculate()
