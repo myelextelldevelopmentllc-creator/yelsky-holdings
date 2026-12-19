@@ -236,8 +236,10 @@ const $=id=>document.getElementById(id);
 if(report.row_chunks){
   const status=$('report-load-status');status.hidden=false;status.textContent='Loading research data…';
   if(report.sec_issuers) document.documentElement.dataset.graphite="true";
+  const headline=report.sec_issuers ? "Graphite · SEC financials through "+report.latest_fact_date+" · "+report.sec_issuers.toLocaleString("en-US")+" issuers" : "Research data";
+  status.textContent=headline+" · Loading…";
   const loaded=new Array(report.row_chunks.length);let next=0,completed=0;
-  async function worker(){while(next<report.row_chunks.length){const index=next++,chunk=report.row_chunks[index];const response=await fetch(chunk.path);if(!response.ok)throw Error('Research data request failed ('+response.status+').');const data=await response.json();if(data.build_id!==report.data_build_id||!Array.isArray(data.rows)||data.rows.length!==chunk.count)throw Error('Research data does not match this dashboard build.');loaded[index]=data.rows;status.textContent='Loading research data: '+(++completed)+' / '+loaded.length+' files';}}
+  async function worker(){while(next<report.row_chunks.length){const index=next++,chunk=report.row_chunks[index];const response=await fetch(chunk.path);if(!response.ok)throw Error('Research data request failed ('+response.status+').');const data=await response.json();if(data.build_id!==report.data_build_id||!Array.isArray(data.rows)||data.rows.length!==chunk.count)throw Error('Research data does not match this dashboard build.');loaded[index]=data.rows;status.textContent=headline+' · '+Math.floor(++completed*100/loaded.length)+'% loaded';}}
   const outcomes=await Promise.allSettled(Array.from({length:Math.min(4,report.row_chunks.length)},worker));const failed=outcomes.find(r=>r.status==='rejected');if(failed)throw failed.reason;report.rows=loaded.flat();if(report.rows.length!==report.row_count)throw Error('Research data is incomplete.');status.hidden=true;
 }
 
@@ -333,6 +335,7 @@ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))clo
 /*GRAPHITE_CODE*/
 /*INTERFACE_CODE*/
 if(report.sec_issuers) initIssuerMonitor();
+delete document.documentElement.dataset.preparing;
 window.yelskyReportReady=true;
 let modelDraftEdited=false;
 document.getElementById('valuation-studio').addEventListener('input',event=>{if(event.target.type==='number')modelDraftEdited=true;});

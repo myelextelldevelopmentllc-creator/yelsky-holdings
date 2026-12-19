@@ -3491,3 +3491,9 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 #atlas-ledger {max-width:100%;overflow:auto}
 #atlas-coverage {font-size:12px}
 #atlas-map {overflow:hidden}
+[data-preparing] :is(.sidebar,.topline,#shell-layout) {display:none}
+[data-preparing] .app {display:block}
+[data-preparing] #report-load-status {
+  margin:12vh auto;max-width:46rem;padding:1.25rem;background:var(--paper);
+  border:1px solid var(--border);border-top:3px solid var(--field);font-variant-numeric:tabular-nums;
+}

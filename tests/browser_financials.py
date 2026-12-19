@@ -149,6 +149,8 @@ def check(url, real):
         for width in (1440, 390):
             page = browser.new_page(viewport={"width": width, "height": 930}, accept_downloads=True)
             errors = []
+            from time import monotonic
+            started = monotonic()
             page.on("pageerror", lambda error: errors.append(str(error)))
             assert page.goto(url, timeout=90000).status == 200
             try:
@@ -159,6 +161,7 @@ def check(url, real):
                 assert page.locator("html").evaluate("el => el.scrollWidth <= innerWidth")
                 manifest = page.request.get(url.rstrip("/") + "/refresh.json").json()
                 if real:
+                    print(width, "monitor ready and manifest retrieved in seconds", round(monotonic()-started,2))
                     assert manifest["build_commit"] == os.environ["GITHUB_SHA"]
                     assert manifest["release_policy"] == "sec_issuers_v1" and manifest["sec_issuers"] >= 3000
                     print(width, manifest["as_of"], manifest["latest"], manifest["sec_issuers"], flush=True)
@@ -179,12 +182,33 @@ def check(url, real):
                 link = page.locator("#terminal-filing a").first
                 expect(link).to_have_attribute("href", row["share_filing"])
                 expect(link).to_be_visible()
+                if real and row["filed"] == "2026-10-28":
+                    expect(page.locator("#terminal-filing")).to_contain_text("2026-10-28 / 2026-09-30")
+                    expect(page.locator("#terminal-filing")).to_contain_text("7,426,194,552")
+                    print(width, "MSFT filing date, period, common shares and source verified")
                 page.locator("#graphite-functions").get_by_text("Charts").click()
                 expect(page.locator("#terminal-chart")).not_to_be_empty(timeout=30000)
                 if not real:
                     check_plots(page)
                 page.locator("#graphite-functions").get_by_text("Scan").click()
                 page.get_by_role("button", name="Run scan", exact=True).click()
+                if real:
+                    with page.expect_download() as scan:
+                        page.locator("#export-scan").click()
+                    with open(scan.value.path(), encoding="utf-8-sig") as stream:
+                        scanned = list(csv.DictReader(stream))
+                    assert scanned and all(len(r)==29 and len(r["CIK"])==10 and
+                        r["Market cap status"]=="no_quote_feed" and r["Financial cutoff"]==manifest["as_of"] and
+                        r["Market cap USD"]==r["Daily close USD"]==r["Market cap date"]=="" for r in scanned)
+                    print(width, len(scanned), "scan rows with identity, missing quote and 29-column export verified")
+                    assert page.locator("#gp-mode option").count()==14
+                    page.locator("#graphite-functions").get_by_text("Map", exact=True).click()
+                    assert page.locator("#atlas-layer option").count()==10
+                    page.locator("#atlas-layer").select_option("Maritime")
+                    expect(page.locator("#atlas-coverage")).to_contain_text("1081 records")
+                    page.locator("#graphite-functions").get_by_text("Portfolio", exact=True).click()
+                    expect(page.locator("#risk-table")).to_contain_text("No open positions")
+                    print(width, "Atlas ports, risk view and chart controls verified")
                 page.locator("#graphite-functions").get_by_text("Monitor").click()
                 page.locator("#monitor-search").fill("AAPL" if real else "MSFT")
                 page.locator("#monitor-body button").first.click()
