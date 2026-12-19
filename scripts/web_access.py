@@ -13,7 +13,7 @@ def check(site=SITE):
     opener = build_opener(NoRedirect())
     for path in ("/", "/refresh.json"):
         try:
-            response = opener.open(Request(site + path, headers={"Cache-Control": "no-cache"}), timeout=20)
+            response = opener.open(Request(site + path, headers={"User-Agent": "YELSKY-Site-Health/1.0 (+https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings)", "Cache-Control": "no-cache"}), timeout=20)
         except HTTPError as error:
             response = error
         except (URLError, OSError):
