@@ -271,6 +271,8 @@ def audit(batch, name, key, other):
         return "limited"
     if result.returncode:
         if name == "EPO" and b"OAuth token issued: validated" in result.stdout:
+            status = re.search(rb"Published patent bibliography: HTTP (\d{3})",result.stdout)
+            print("EPO bibliography unverified",status[1].decode() if status else "no status",flush=True)
             return "auth"
         code = re.search(rb"HTTP[ _]([345]\d{2})", result.stdout)
         return code[1].decode() if code else "check"

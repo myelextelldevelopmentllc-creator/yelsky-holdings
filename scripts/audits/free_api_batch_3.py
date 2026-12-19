@@ -79,12 +79,16 @@ try:
                     headers={"Authorization": "Basic " + basic}, form={"grant_type": "client_credentials"})
         token = obj.get("access_token")
         check(isinstance(token, str) and bool(token), "OAuth token issued")
-        obj = fetch("Published patent bibliographic search",
-                    "https://ops.epo.org/3.2/rest-services/published-data/search/biblio",
-                    {"q": "pa=IBM", "Range": "1-2"},
-                    {"Authorization": "Bearer " + token, "X-OPS-Range": "1-2"}, kind="xml")
-        check(xml_contains(obj, "biblio-search") and xml_contains(obj, "exchange-document"),
-              "Published patent metadata")
+        # Use one known publication from the OPS reference guide. A broad
+        # applicant search can exceed our response cap or return changing hits.
+        obj = fetch("Published patent bibliography",
+                    "https://ops.epo.org/3.2/rest-services/published-data/publication/docdb/EP.1000000.A1/biblio",
+                    headers={"Authorization": "Bearer " + token,"Accept": "application/exchange+xml"}, kind="xml")
+        docs = [x for x in obj.iter() if local(x) == "exchange-document"]
+        check(len(docs) == 1 and docs[0].get("country") == "EP"
+              and docs[0].get("doc-number") == "1000000" and docs[0].get("kind") == "A1"
+              and xml_contains(docs[0], "bibliographic-data")
+              and xml_contains(docs[0], "publication-reference"), "Published patent metadata")
     elif provider == "CourtListener":
         root = "https://www.courtlistener.com/api/rest/v4/"
         h = {"Authorization": "Token " + key}
