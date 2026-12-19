@@ -741,7 +741,15 @@ function annualReceipts(row,cutoff) {
       values[key]=value;
       const {tag,filed,accession}=receipt;
       const url="https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm";
-      lines.push({section,key,value,tag,filed,accession,url});
+      const start=receipt.start;
+      const length=day(start)?1+(Date.parse(period)-Date.parse(start))/86400000:null;
+      const comparable=(receipt.cik==null || String(receipt.cik).padStart(10,"0")===String(row.cik).padStart(10,"0")) &&
+        (receipt.end==null || receipt.end===period) && (receipt.unit==null || receipt.unit==="USD") &&
+        (receipt.currency==null || receipt.currency==="USD") &&
+        (receipt.taxonomy==null || receipt.taxonomy==="us-gaap") &&
+        (receipt.form==null || ["10-K","10-K/A"].includes(receipt.form)) &&
+        (section==="Balance"?start==null:start==null || length>=350 && length<=380);
+      lines.push({section,key,value,tag,filed,accession,url,comparable,start});
     }
     return {period,lines,values};
   });
@@ -1004,6 +1012,77 @@ function showAnnualFactors(output,years,through,cutoff,selected,format) {
   draw();
 }
 
+// Compare like annual lines without combining different filing versions.
+function statementMix(years,index) {
+  const tags=statementTags();
+  const periods=years.slice(index,index+6);
+  const series=periods[0].lines.map(({section,key})=>{
+    const base=section==="Balance"?"assets":"revenue";
+    const cells=periods.map(year=>{
+      // Annual receipts already materialize missing lines. Keep sparse years
+      // safe for both the inspector and the CSV if a row is absent entirely.
+      const line=name=>year.lines.find(r=>r.key===name) ?? {key:name,value:null};
+      const amount=line(key), divisor=line(base);
+      const inputs=[amount,divisor];
+      let reason="";
+      if(inputs.some(r=>!r?.url || !Number.isFinite(r.value))) reason="Missing receipt";
+      else if(inputs.some(r=>!r.comparable || !tags[r.key]?.includes(r.tag))) reason="Check tag or period";
+      else if(amount.accession!==divisor.accession || amount.filed!==divisor.filed ||
+        (amount.start!=null && divisor.start!=null && amount.start!==divisor.start)) reason="Different filing or period";
+      else if(divisor.value<=0) reason="Nonpositive denominator";
+      else if(key==="capex" && amount.value<0) reason="Check payment sign";
+      const percent=reason?null:amount.value/divisor.value*100;
+      if(!reason && !Number.isFinite(percent)) reason="Outside numeric range";
+      return {period:year.period,amount,divisor,percent:reason?null:percent,reason};
+    });
+    const [now,prior]=cells;
+    let change=null, reason="";
+    if(!prior || periods[0].prior!==prior.period) reason="No adjacent year";
+    else if(now.reason || prior.reason) reason=now.reason || prior.reason;
+    else if(now.amount.tag!==prior.amount.tag || now.divisor.tag!==prior.divisor.tag) reason="Tag changed";
+    else if(!Number.isFinite(now.percent-prior.percent)) reason="Outside numeric range";
+    else change=now.percent-prior.percent;
+    return {section,key,base,cells,change,reason};
+  });
+  return {periods:periods.map(y=>y.period),series};
+}
+
+function statementMixExport(mix,cik,cutoff) {
+  const header=["CIK","Filed before","Section","Line","Period","% of base","Base","Change pp","Review",
+    "Amount USD","Amount tag","Amount filed","Amount SEC index","Base USD","Base tag","Base filed","Base SEC index"];
+  const rows=[];
+  for(const row of mix.series) row.cells.forEach((cell,i)=>{
+    const {amount,divisor}=cell;
+    rows.push([cik,cutoff,row.section,row.key,cell.period,cell.percent,row.base,i===0?row.change:null,
+      cell.reason || (i===0?row.reason:""),amount.value,amount.tag??null,amount.filed??null,amount.url??null,
+      divisor.value,divisor.tag??null,divisor.filed??null,divisor.url??null]);
+  });
+  return [header,...rows];
+}
+
+function showStatementMix(output,years,index,cik,cutoff,format) {
+  const mix=statementMix(years,index);
+  const status=tn("p","Income and cash flow use revenue. Balance sheet uses total assets. "+
+    "Change compares the selected year to the previous year in percentage points. Select a line to inspect sources.","val-note");
+  const controls=tn("div",undefined,"monitor-controls"), evidence=tn("div");
+  controls.append(tb("Common-size CSV",()=>terminalCSV(statementMixExport(mix,cik,cutoff),
+    cik+"-"+mix.periods[0]+"-common-size.csv")));
+  const pct=n=>n===null?"—":format(n)+"%";
+  const label=r=>r.key.replaceAll("_"," ");
+  function inspect(row) {
+    evidence.replaceChildren(tn("h4",label(row)+" / "+row.base+" · USD"),
+      terminalTable(["Period","Amount","Amount filing","Base","Base filing","Share","Review"],
+        row.cells.map(c=>[c.period,format(c.amount.value),filedLink(c.amount,c.amount.filed+" ↗"),
+          format(c.divisor.value),filedLink(c.divisor,c.divisor.filed+" ↗"),pct(c.percent),c.reason || "Matched"])));
+  }
+  const table=terminalTable(["Statement","Line",...mix.periods,"Change · pp"],mix.series.map(r=>
+    [r.section,tb(label(r),()=>inspect(r)),...r.cells.map(c=>pct(c.percent)),
+      r.change===null?r.reason:(r.change>0?"+":"")+format(r.change)]));
+  for(const cell of table.querySelectorAll("tr > :nth-child(n+3)")) cell.style.textAlign="right";
+  output.append(controls,status,evidence,table);
+  inspect(mix.series[0]);
+}
+
 function mountAnnualReceipts(root,row,cutoff) {
   const factorDate={value:cutoff};
   const panel=valElement("details",undefined,"val-body");
@@ -1016,7 +1095,7 @@ function mountAnnualReceipts(root,row,cutoff) {
     const label=valElement("label",title);
     label.append(input);bar.append(label);
   }
-  for(const [key,name] of [["Income","Income statement"],["Balance","Balance sheet"],["Cash","Cash flow"],["Ratios","Returns and leverage"],["Factors","Factor history"]])
+  for(const [key,name] of [["Income","Income statement"],["Balance","Balance sheet"],["Cash","Cash flow"],["Ratios","Returns and leverage"],["Factors","Factor history"],["Mix","Common-size trends"]])
     section.add(new Option(name,key));
   let years;
   try {years=annualReceipts(row,cutoff);} catch(e) {panel.append(valElement("p",e.message));return;}
@@ -1034,7 +1113,11 @@ function mountAnnualReceipts(root,row,cutoff) {
     const format=n=>n===null?"—":n.toLocaleString("en-US",{maximumFractionDigits:2});
     output.append(valElement("p",row.ticker+" · SEC annual USD · filed before "+cutoff+
       " · Selected lines only. Missing values or incomplete filing receipts are withheld. Free cash flow requires a nonnegative PP&E payment.","val-note"));
-    compareLabel.hidden=section.value==="Factors";
+    compareLabel.hidden=section.value==="Factors" || section.value==="Mix";
+    if(section.value==="Mix") {
+      showStatementMix(output,years,period.selectedIndex,row.cik,cutoff,format);
+      return;
+    }
     if(section.value==="Factors") {
       showAnnualFactors(output,years,current.period,cutoff,factorDate,format);
       return;
@@ -1064,8 +1147,8 @@ function mountAnnualReceipts(root,row,cutoff) {
 }
 
 // Same tag choices as the published SEC annual and interim producers.
-function periodBridge(row,cutoff) {
-  const tags={"revenue":["RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"],
+function statementTags() {
+  return {"revenue":["RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"],
     "operating_income":["OperatingIncomeLoss"],
     "net_income":["NetIncomeLoss"],
     "operating_cash":["NetCashProvidedByUsedInOperatingActivities"],
@@ -1090,6 +1173,10 @@ function periodBridge(row,cutoff) {
     "cash":["CashAndCashEquivalentsAtCarryingValue"],
     "debt_current":["LongTermDebtCurrent"],
     "debt_noncurrent":["LongTermDebtNoncurrent"]};
+}
+
+function periodBridge(row,cutoff) {
+  const tags=statementTags();
   const date=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
     new Date(s).toISOString().startsWith(s);
   const days=(a,b)=>(Date.parse(a)-Date.parse(b))/86400000;
