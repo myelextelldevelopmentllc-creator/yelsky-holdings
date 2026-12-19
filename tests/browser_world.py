@@ -89,4 +89,7 @@ with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=shutil.which("chromium"))
     for width in (1440,390):
         check(browser,width)
+    if url.startswith("http://127.0.0.1:"):
+        from browser_crop_trade import check_crop_trade
+        check_crop_trade(browser, url)
     browser.close()

@@ -1,5 +1,5 @@
 const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
-const run=vm.runInNewContext(["economic_accounts","release_analysis"].map(n=>fs.readFileSync("research/"+n+".js","utf8")).join("\n")+";releaseAnalysis");
+const {run,archive}=vm.runInNewContext(["economic_accounts","release_analysis"].map(n=>fs.readFileSync("research/"+n+".js","utf8")).join("\n")+";({run:releaseAnalysis,archive:wheatArchive})");
 const common={area:"Example",commodity:"Corn",unit:"kt",definition:"Test",adjustment:"NSA"};
 const p={...common,analysis:"Crop balance",useBasis:"Domestic plus exports"};
 const a={seasonStart:"2025-09-01",seasonEnd:"2026-08-31",vintage:"A",issued:"2025-08-02",known:"2025-08-03",
@@ -50,3 +50,36 @@ for(const [i,total] of [1970,2049,1856].entries()) {
   assert.equal(observed[i][11],100*releases[i].ending/total);
 }
 console.log("USDA WASDE 677 wheat balances and publication cutoff passed for three marketing years.");
+
+const annual=archive("Crop balance"),weekly=archive("Export sales");
+const annualAt=date=>run(annual,date).rows;
+const weeklyAt=date=>run(weekly,date).rows;
+assert.equal(annualAt("2024-09-11").length,0);
+const sep=annualAt("2024-09-12");
+assert.equal(sep.length,2);
+assert.equal(sep[0][11],100*702/1818);
+assert.equal(sep[1][11],100*828/1961);
+assert.equal(sep[1][12],null);
+assert.equal(annualAt("2026-11-09")[1][2],"Forecast");
+const updated=annualAt("2026-11-10");
+assert.equal(updated.length,4);
+assert.equal(updated[1][2],"Reported");
+assert.equal(updated[1][12],100*855/1970-100*828/1961);
+assert.equal(updated[3][11],100*743/1856);
+assert.equal(weeklyAt("2023-12-20").length,0);
+const dec=weeklyAt("2023-12-21");
+assert.equal(dec.length,2);
+assert.ok(Math.abs(dec[1][8]-0.1)<1e-9);
+assert.equal(weeklyAt("2026-02-19").length,2);
+const previous=weeklyAt("2026-02-20")[2];
+assert.equal(previous[3],288);
+assert.equal(previous[7],null);
+const feb=weeklyAt("2026-02-26")[3];
+assert.equal(feb[3],243);
+assert.equal(feb[4],540);
+assert.equal(feb[5],4878);
+assert.equal(feb[6],-297);
+assert.equal(feb[7],-297);
+assert.equal(feb[8],0);
+assert.throws(()=>archive("Other"));
+console.log("USDA wheat archive, edition cutoffs, historical revisions and shipment reconciliation passed.");
