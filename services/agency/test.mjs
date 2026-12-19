@@ -24,7 +24,7 @@ globalThis.fetch=async (url,init)=>{
     return Response.json(data({...row,period:new Date().toISOString().slice(0,7)}));
   }
   assert.equal(url.host,"api.wto.org");
-  assert.equal(init.headers["Ocp-Apim-Subscription-Key"],job.wto);
+  assert.equal(url.searchParams.get("subscription-key"),job.wto);
   assert.equal(url.searchParams.has("api_key"),false);
   return Response.json([record]);
 };

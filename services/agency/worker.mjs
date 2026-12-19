@@ -49,10 +49,10 @@ export default {
       "facets[stateid][]":"US","facets[sectorid][]":"RES","sort[0][column]":"period",
       "sort[0][direction]":"desc",length:"8"});
     const wto=new URL("https://api.wto.org/timeseries/v1/data");
-    wto.search=new URLSearchParams({i:"ITS_MTV_AX",r:"000",ps:"2022-2025",fmt:"json",mode:"full",max:"10"});
+    wto.search=new URLSearchParams({i:"ITS_MTV_AX",r:"000",ps:"2023",fmt:"json","subscription-key":job.wto});
     const [EIA,WTO]=await Promise.all([
       job.eia?read(eia,{},data=>({status:"series",power:electricity(data)})):{status:"absent"},
-      job.wto?read(wto,{"Ocp-Apim-Subscription-Key":job.wto},
+      job.wto?read(wto,{},
         data=>({status:trade(data)?"sample":"check"})):{status:"absent"}
     ]);
     return Response.json({EIA,WTO},{headers:{"Cache-Control":"no-store"}});
