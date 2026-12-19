@@ -20,7 +20,7 @@ with sync_playwright() as pw:
         page.goto(url+"#desk")
         page.get_by_role("button", name="MACRO · Economy", exact=True).click()
         panel = page.locator("#country-edges")
-        panel.locator("summary").first.click()
+        panel.get_by_text("Trade dependencies", exact=False).click()
         edge = dict(partner="CAN",value=30,known="2026-01-01",basis="CIF",evidence="Fixture",confidence="Review",
                     mirror=dict(value=28,known="2026-01-03",basis="FOB",evidence="Mirror"))
         batch = dict(reporter="USA",flow="import",start="2025-01-01",end="2025-12-31",unit="USD",product="Example",

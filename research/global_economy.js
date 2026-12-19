@@ -430,7 +430,7 @@ function countryEdges(batch,cutoff,countries) {
 })();
 
 function initCountryEdges(anchor,countries) {
-  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  const panel=tn("section",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="country-edges";
   const file=tn("input"), day=tn("input"), status=tn("p"), host=tn("div");
   status.setAttribute("role","status");
@@ -514,12 +514,22 @@ function initCountryEdges(anchor,countries) {
   };
   day.oninput=draw;
   controls.append(tb("Clear trade",clear));
-  const help=tn("details");
-  help.append(tn("summary","Trade file fields and calculation basis"),
+  function disclosure(label,content) {
+    const toggle=tb(label,()=>{
+      content.hidden=!content.hidden;
+      toggle.setAttribute("aria-expanded",String(!content.hidden));
+    });
+    content.hidden=true;
+    toggle.setAttribute("aria-expanded","false");
+    return toggle;
+  }
+  const help=tn("div"), body=tn("div");
+  help.append(
     tn("p","Local JSON fields are reporter (ISO3), flow (import or export), start and end (YYYY-MM-DD), product, edition, unit (USD) and edges (up to 250). Each edge needs partner (ISO3), value (whole USD), known (date), basis, confidence and evidence. Optional mirror requires value, known, basis and evidence for the opposite report of the same flow. Optional total requires value, known and evidence for the same universe."),
     tn("p","Weights divide by the documented total. HHI sums squared percentage shares only when observed values reconcile to a positive total. Confidence comes from the file. Timing, CIF/FOB, reexports and classification can explain discrepancies. No inference about evasion, firms or domestic consumption."));
-  panel.append(tn("summary","Trade dependencies · Partner weights and mirror reports"),
+  panel.append(disclosure("Trade dependencies · Partner weights and mirror reports",body),body);
+  body.append(
     tn("p","Open permitted local figures for one country, product, classification and period. Keep imports and exports separate.","val-note"),
-    controls,help,status,host);
+    controls,disclosure("Trade file fields and calculation basis",help),help,status,host);
   anchor.after(panel);
 }
