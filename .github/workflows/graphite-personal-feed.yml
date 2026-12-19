@@ -32,7 +32,7 @@ jobs:
           // Exercise the protocol only. Outside market hours no equity tick is expected.
           let open=false,received=false;
           const socket=new WebSocket("wss://ws.finnhub.io?token="+encodeURIComponent(token));
-          const timer=setTimeout(()=>socket.close(),35000);
+          const timer=setTimeout(()=>socket.close(),95000);
           socket.onopen=()=>{
             open=true;
             socket.send(JSON.stringify({type:"subscribe",symbol:"MSFT"}));
@@ -41,6 +41,7 @@ jobs:
             try {
               const data=JSON.parse(event.data);
               if(data.type==="ping" || data.type==="trade") received=true;
+              if (data.type==="error") process.exitCode=1;
               console.log("Provider message",["ping","error","trade"].includes(data.type)?data.type:"other");
               socket.close();
             } catch {socket.close();}
@@ -50,5 +51,6 @@ jobs:
             clearTimeout(timer);
             console.log("MSFT socket opened",open,"acknowledged by ping or trade",received);
             if (!received) process.exitCode=1;
+            if (open && !received) console.log("No provider message during observation window. Live tick delivery unverified.");
           };
           JS

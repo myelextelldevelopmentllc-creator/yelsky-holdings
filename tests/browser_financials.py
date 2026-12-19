@@ -21,7 +21,7 @@ def fixture(path):
         run_screens(db, Path("config/screens.json"), "2026-11-17", case.case.path / "screens.csv")
         result = build_report(db, path / "index.html", "2026-11-17", external_data=True)
         html = path / "index.html"
-        csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; frame-src https://yelsky-connected.myel-extelldevelopmentllc.workers.dev; connect-src 'self' wss://ws.finnhub.io https://yelsky-connected.myel-extelldevelopmentllc.workers.dev; base-uri 'none'; form-action 'none'"
+        csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; frame-src https://yelsky-connected.myel-extelldevelopmentllc.workers.dev; connect-src 'self' wss://ws.finnhub.io https://finnhub.io/api/v1/ https://yelsky-connected.myel-extelldevelopmentllc.workers.dev; base-uri 'none'; form-action 'none'"
         html.write_text(html.read_text().replace("<head>", f'<head><meta http-equiv="Content-Security-Policy" content="{csp}">'))
         (path / "refresh.json").write_text(json.dumps({"build_commit": result["build_commit"]}))
     finally:

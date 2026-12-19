@@ -200,10 +200,38 @@ function personalStream(symbol) {
   input.autocomplete="off";
   input.placeholder="Personal Finnhub token";
   input.setAttribute("aria-label",input.placeholder);
-  let socket,deadline,expiry,last;
+  const quote=tn("div"),cap=tn("div");
+  let socket,deadline,expiry,last,request;
+  async function snapshot(path,token,target,controller) {
+    target.textContent="Loading Finnhub "+(path==="quote"?"price":"capitalization")+"…";
+    try {
+      const response=await fetch("https://finnhub.io/api/v1/"+path+"?symbol="+encodeURIComponent(ticker),{
+        headers:{"X-Finnhub-Token":token},cache:"no-store",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",
+        signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])
+      });
+      if (!response.ok) throw Error();
+      const record=await response.json();
+      if (controller.signal.aborted) return;
+      if (path==="quote") {
+        const {c,t}=record;
+        if(!Number.isFinite(c)||c<=0||!Number.isSafeInteger(t)||t<=0||t*1000>Date.now()+5000) throw Error();
+        target.textContent=ticker+" · Last quoted $"+c.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:6})+
+          " · "+new Date(t*1000).toISOString().slice(0,19).replace("T"," ")+" UTC";
+      } else {
+        const {marketCapitalization:amount,currency}=record;
+        if(record.ticker!==ticker || currency!=="USD" || !Number.isFinite(amount) || amount<=0) throw Error();
+        target.textContent="Finnhub market cap · $"+amount.toLocaleString("en-US",{maximumFractionDigits:2})+
+          " million · profile retrieved "+new Date().toISOString().slice(0,19).replace("T"," ")+" UTC";
+      }
+    } catch {
+      if (!controller.signal.aborted) target.textContent=(path==="quote"?"Latest quote":"USD market cap")+" unavailable.";
+    }
+  }
   function stop(message="Disconnected.") {
     clearTimeout(deadline);
     clearTimeout(expiry);
+    request?.abort();
+    quote.textContent=cap.textContent="";
     const current=socket;
     socket=null;
     current?.close();
@@ -217,6 +245,9 @@ function personalStream(symbol) {
       return;
     }
     stop("Connecting…");
+    request=new AbortController();
+    snapshot("quote",token,quote,request);
+    snapshot("stock/profile2",token,cap,request);
     last=0;
     let ws;
     try {ws=socket=new WebSocket("wss://ws.finnhub.io?token="+encodeURIComponent(token));}
@@ -245,11 +276,17 @@ function personalStream(symbol) {
         expiry=setTimeout(()=>{status.textContent="Connected · no recent trade for "+ticker+".";},Math.max(0,t+60000-Date.now()));
       }
     };
-    ws.onclose=ws.onerror=()=>{if(socket===ws) stop("Disconnected. Check feed access before reconnecting.");};
+    ws.onclose=ws.onerror=()=>{
+      if(socket!==ws) return;
+      clearTimeout(deadline);
+      clearTimeout(expiry);
+      socket=null;
+      status.textContent="Live trades disconnected. Check feed access before reconnecting.";
+    };
   });
   panel.append(tn("summary","Live trades · "+ticker+" · personal feed"),
     tn("p","Connect directly to Finnhub with your own authorized personal subscription. One connection per token. Your token stays out of Graphite storage. Quotes depend on market hours and permissions. "),
-    connectedLink("Finnhub account ↗","https://finnhub.io/dashboard"),input,start,tb("Disconnect",()=>stop()),status);
+    connectedLink("Finnhub account ↗","https://finnhub.io/dashboard"),input,start,tb("Disconnect",()=>stop()),status,quote,cap);
   panel.ontoggle=()=>{if (!panel.open) stop();};
   panel.disconnect=()=>stop();
   return panel;

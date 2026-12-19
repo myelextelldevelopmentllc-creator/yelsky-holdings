@@ -105,6 +105,13 @@ def market(page):
             else:
                 expect(frame.locator("a[href]").first).to_be_attached(timeout=20000)
     if not online:
+        def personal(route):
+            assert "syntheticstreamtoken" not in route.request.url
+            assert route.request.headers["x-finnhub-token"] == "syntheticstreamtoken"
+            payload=({"c":204.15,"t":int(time.time())-3600} if "/quote?" in route.request.url
+                     else {"marketCapitalization":15000,"ticker":"AAPL","currency":"USD"})
+            route.fulfill(json=payload,headers={"Access-Control-Allow-Origin":"*"})
+        page.route("https://finnhub.io/api/v1/**",personal)
         page.evaluate("""() => {
           window.WebSocket=class {
             constructor() { window.fixtureStream=this; setTimeout(()=>this.onopen(),5); }
@@ -117,6 +124,8 @@ def market(page):
         page.locator("#personal-stream").get_by_text("Connect live",exact=True).click()
         output=page.locator("#personal-stream output")
         expect(output).to_contain_text("waiting for AAPL")
+        expect(page.locator("#personal-stream")).to_contain_text("Last quoted $204.15")
+        expect(page.locator("#personal-stream")).to_contain_text("$15,000 million")
         assert page.evaluate("fixtureStream.subscribed==='AAPL'")
         page.evaluate("""fixtureStream.onmessage({data:JSON.stringify({type:'trade',data:[
           {p:5,t:Date.now()-90000,s:'AAPL'},{p:7,t:Date.now(),s:'MSFT'}]})})""")
