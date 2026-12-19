@@ -223,6 +223,22 @@ export function vesselIndex(data,now) {
   }
   return index;
 }
+// Provider waits are relative to response receipt, not request start.
+// Keep cache minimums and fail conservatively on malformed or elapsed dates.
+export function trafficRetryUntil(raw,minimumSeconds,received=Date.now()) {
+  const value=raw?.trim() || "";
+  let until;
+  if (/^\d+$/.test(value)) {
+    until=received+Number(value)*1000;
+  } else {
+    const date=new Date(value);
+    if (Number.isFinite(date.getTime()) && date.toUTCString()===value) until=date.getTime();
+  }
+  if (!Number.isSafeInteger(until) || until<=received || until>253402300799999)
+    until=received+900000;
+  return Math.max(until,received+minimumSeconds*1000);
+}
+
 export class GraphiteStore {
   constructor(ctx) { this.db=ctx.storage; }
   async vesselDetails() {
@@ -237,7 +253,7 @@ export class GraphiteStore {
           {headers:{"Digitraffic-User":"Yelsky/Graphite 1.0","Accept-Encoding":"gzip",
             "User-Agent":"YELSKY-Site-Health/1.0","Accept":"application/json"},
             redirect:"manual",signal:AbortSignal.timeout(6500)});
-        if(res.status===429) this.detailUntil=now+1000*Math.max(900,Number(res.headers.get("Retry-After"))||0);
+        if(res.status===429) this.detailUntil=trafficRetryUntil(res.headers.get("Retry-After"),900);
         if(!res.ok) return new Map();
         const data=await res.json();
         if(Array.isArray(data)&&data.length<15000) return vesselIndex(data,Date.now());
@@ -255,7 +271,13 @@ export class GraphiteStore {
   async refresh(kind,area,key) {
     const now = Date.now(), source=sources[kind];
     const prior = await this.db.get(key);
-    if (prior?.until>now && prior.status) return prior;
+    if (prior?.until>now && prior.status) {
+      if (kind==="flights" && !prior.payload) {
+        const budget=await this.db.get("flightBudget");
+        if (budget?.until>prior.until) return {...prior,until:budget.until};
+      }
+      return prior;
+    }
     if (kind==="flights") {
       // One global flight object. All regions share the anonymous daily allowance.
       const allowed=await this.db.transaction(async txn=>{
@@ -292,11 +314,13 @@ export class GraphiteStore {
       clearTimeout(abort);
       cache.status="http-"+res.status;
       if(res.status===429) {
-        const retry=Number(res.headers.get("Retry-After"));
-        cache.until=now+1000*Math.max(source.ttl,Number.isFinite(retry)&&retry>0 ? retry : 900);
+        cache.until=trafficRetryUntil(res.headers.get("Retry-After"),source.ttl);
       }
       if(kind==="flights" && res.status===429) await this.db.transaction(async txn=>{
         const budget=await txn.get("flightBudget");
+        // Concurrent centers can finish out of order. A shorter response
+        // must not replace the longer hold already persisted by a peer.
+        cache.until=Math.max(cache.until,budget?.until||0);
         await txn.put("flightBudget",{...budget,until:cache.until});
       });
       if (res.ok) {

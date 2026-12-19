@@ -5,6 +5,15 @@ let terminalShell = null;
 // keywords are static: never index uploaded content, notes or account settings.
 function researchDestinations() {
   return [
+    ["desk", "coverage-desk", "SEC coverage by issuer", "annual receipts gaps accounting free cash flow"],
+    ["desk", "growth-forecast", "GDP growth forecast", "annual baseline score persistence WDI backtest"],
+    ["universe", "issuer-checks", "Issuer research checks", "SEC batch validation audit scenarios"],
+    ["brain", "evidence-tables", "Extract SEC tables", "cited inputs evidence financial filings"],
+    ["brain", "research-screen", "Financial question screen", "SEC companies income revenue natural language"],
+    ["brain", "brain-filing-digest", "Filing changes", "balance sheet digest material movements"],
+    ["news", "filing-monitor", "SEC filing monitor", "8-K watch alerts publication snapshot"],
+    ["atlas", "port-distance", "Port and airport distance", "nearest coordinates nautical miles"],
+    ["identity", "entity-crosswalk", "SEC listing crosswalk", "CIK issuer mapping tickers share classes"],
     ["desk", "market-activity", "Off-exchange activity", "short volume ATS trading"],
     ["desk", "venue-sessions", "Exchange sessions", "market hours holidays closures volume"],
     ["desk", "sensor-notice", "Satellite mission notices", "sensor lifecycle"],
@@ -37,7 +46,7 @@ function researchDestinations() {
     ["data", "device-vault", "Encrypted device sync", "vault pair devices private storage"],
   ].map(([route, panel, label, keywords]) => ({
     route, panel, label, keywords,
-    tab: route === "terminal" ? "charts" : route === "investments" ? "investments" : null,
+    tab: route === "terminal" ? "charts" : ["investments","brain"].includes(route) ? route : null,
   }));
 }
 
@@ -480,12 +489,25 @@ function initTerminalShell() {
       commandActions.push(run);
     }
     let ambiguous=false,extra="";
+    // Some public panels mount only on first navigation. Keep their static
+    // entries discoverable without mounting a workspace while the user types.
+    function availablePanel(id) {
+      const panel=$(id);
+      if (panel) return !panel.hidden;
+      switch (id) {
+        case "filing-monitor": return !!$("view-news");
+        case "port-distance": return !!$("atlas-input");
+        case "entity-crosswalk": return !!$("identity-candidate");
+        case "brain-filing-digest": return !!terminalState.selected && !!$("brain-status");
+        default: return false;
+      }
+    }
     function panelResults(input, relatedOnly) {
       const route = normalizeView(location.hash);
       const available = destinations.filter(d => (!relatedOnly || d.route === route ||
         (route === "watchlist" && d.route === "universe") ||
         (route === "storage" && d.route === "data") ||
-        (defaultTab.has(route) && defaultTab.has(d.route))) && $(d.panel) && !$(d.panel).hidden);
+        (defaultTab.has(route) && defaultTab.has(d.route))) && availablePanel(d.panel));
       for (const {route,tab,panel,label} of matchResearchDestination(available,input))
         option(label+" · "+viewNames[route],{route,tab,panel});
     }

@@ -19,3 +19,25 @@ const broad=search(Array.from({length:45},(_,i)=>({...a,ticker:"A"+i})),"Example
 assert.equal(broad.count,45);
 assert.equal(broad.rows.length,40);
 console.log("CIK padding, symbol ambiguity, exact venue matching, class symbols and bounded results passed.");
+
+const {items,find}=vm.runInNewContext(fs.readFileSync("research/terminal_shell.js","utf8")+
+  ";({items:researchDestinations(),find:matchResearchDestination})");
+assert.equal(new Set(items.map(i=>i.panel)).size,items.length);
+for(const [query,panel,route] of [
+  ["coverage issuer","coverage-desk","desk"],
+  ["GDP forecast","growth-forecast","desk"],
+  ["batch validation","issuer-checks","universe"],
+  ["extract SEC","evidence-tables","brain"],
+  ["financial question","research-screen","brain"],
+  ["balance digest","brain-filing-digest","brain"],
+  ["filing alerts","filing-monitor","news"],
+  ["airport distance","port-distance","atlas"],
+  ["listing crosswalk","entity-crosswalk","identity"],
+]) {
+  const matches=find(items,query);
+  assert.equal(matches.length,1,query);
+  assert.equal(matches[0].panel,panel);
+  assert.equal(matches[0].route,route);
+  assert.equal(matches[0].tab,route==="brain"?"brain":null);
+}
+console.log("Nine desktop research commands have distinct panels and correct workspace tabs");
