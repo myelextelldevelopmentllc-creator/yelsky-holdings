@@ -890,6 +890,7 @@ function initIssuerDisclosures() {
   panel.syncIssuer=()=>{
     if(key===issuer.value) return;
     clear(); key=issuer.value;
+    resetPair();
     const row=report.rows.find(r=>securityKey(r)===key);
     cik=row?String(row.cik).padStart(10,"0"):null;
     caption.textContent=row?row.ticker+" · "+cik+" · Private evidence, separate from journal entries.":"Select an issuer.";
@@ -924,6 +925,135 @@ function initIssuerDisclosures() {
   grid.append(tb("Clear disclosures",clear));
   panel.append(tn("summary","Issuer disclosures · ownership, roles, public affairs and finance"),caption,grid,
     help,status,results);
+  const resetPair=interestWorksheet(panel,cutoff,()=>cik);
   $("investment-from-brain").before(panel);
   panel.syncIssuer();
+}
+
+// Read-only filing references for an analyst to inspect. The presence of an
+// issuer in the report, or of an accession, is never ownership evidence.
+function interestReceipts(rows,ciks,through) {
+  const items=new Map();
+  for(const row of rows){
+    const cik=String(row.cik).padStart(10,"0");
+    if(!/^\d{10}$/.test(cik)||!Number(cik)||!ciks.includes(cik)) continue;
+    const add=(acc,day)=>{
+      if(typeof acc!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(acc) || !Number(acc.slice(0,10)) ||
+         !Number(acc.slice(-6)) || !/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(Date.parse(day)) ||
+         !new Date(day).toISOString().startsWith(day) || day>through) return;
+      const key=cik+"/"+acc, old=items.get(key);
+      if(old===null) return;
+      if(old && old.day!==day) {items.set(key,null);return;}
+      items.set(key,{key,cik,day,acc,url:"https://www.sec.gov/Archives/edgar/data/"+
+        Number(cik)+"/"+acc.replaceAll("-","")+"/"+acc+"-index.htm"});
+    };
+    add(row.reported_shares?.accession,row.reported_shares?.shares_filed);
+    add(row.quarterly_filing?.accession,row.quarterly_filing?.filed);
+    for(const e of [...Object.values(row.evidence||{}),...(row.event_evidence||[])])
+      add(e?.accession,e?.filed||e?.filing_date);
+  }
+  return [...items.values()].filter(Boolean).sort((a,b)=>b.day.localeCompare(a.day)||a.key.localeCompare(b.key));
+}
+
+function interestTimeline(points,receipts,through) {
+  const latest=new Map(),seen=new Set();
+  for(const p of points) {
+    const receipt=receipts.find(r=>r.key===p.key);
+    if(!receipt || receipt.day>through) continue;
+    if(!/^\d{4}-\d\d-\d\d$/.test(p.date)||!Number.isFinite(Date.parse(p.date))||
+       !new Date(p.date).toISOString().startsWith(p.date)||p.date>receipt.day ||
+       ![p.from,p.to].every(v=>/^\d{10}$/.test(v)&&Number(v)) || p.from===p.to ||
+       ![p.from,p.to].includes(receipt.cik) || !p.locator.trim() ||
+       !["Direct equity","Direct voting","Control obtained","Control lost"].includes(p.scope))
+      throw Error("Check the pair, source location and observation date on or before the filing.");
+    const control=p.scope.startsWith("Control");
+    if(control ? p.percent!=="" : !/^(?:0|[1-9]\d{0,2})(?:\.\d{1,8})?$/.test(p.percent)||Number(p.percent)>100)
+      throw Error("Use a reported percentage from 0 to 100 for equity or voting. Leave it blank for control events.");
+    const key=[p.from,p.to,p.date,control?"Control":p.scope].join("/");
+    const old=latest.get(key);
+    if(seen.has(key+"/"+receipt.day)) throw Error("Resolve same-day duplicates before recording this point.");
+    seen.add(key+"/"+receipt.day);
+    if(!old || old.receipt.day<receipt.day) latest.set(key,{...p,receipt});
+  }
+  const rows=[...latest.values()];
+  for(const p of rows) p.reciprocal=p.scope==="Direct equity" && Number(p.percent)>0 &&
+    rows.some(r=>r.from===p.to&&r.to===p.from&&r.date===p.date&&r.scope===p.scope&&Number(r.percent)>0);
+  return rows.sort((a,b)=>b.date.localeCompare(a.date)||b.receipt.day.localeCompare(a.receipt.day));
+}
+
+function interestWorksheet(host,through,issuer) {
+  const panel=tn("details"), form=tn("div",undefined,"monitor-controls");
+  panel.id="interest-history";
+  function field(name,options){
+    const label=tn("label",name+" "), el=tn(Array.isArray(options)?"select":"input");
+    if(Array.isArray(options)) for(const value of options) el.add(new Option(value));
+    else el.type=options;
+    el.setAttribute("aria-label",name);
+    label.append(el);form.append(label);return el;
+  }
+  const other=field("Other CIK","search"), direction=field("Holding direction",["Selected → other","Other → selected"]),
+    source=field("Published filing",[]), date=field("Observation date","date"),
+    scope=field("Disclosure type",["Direct equity","Direct voting","Control obtained","Control lost"]),
+    percent=field("Reported %","text"), purpose=field("Disclosed purpose","text"), locator=field("Filing location","text");
+  other.maxLength=10;purpose.maxLength=locator.maxLength=140;percent.maxLength=12;
+  const info=tn("p",undefined,"val-note"), status=tn("p",undefined,"val-note"), results=tn("div",undefined,"table-wrap");
+  status.setAttribute("role","status");
+  let points=[], receipts=[],pair=[];
+  function link(r) {
+    const a=tn("a",r.acc+" ↗");a.href=r.url;a.rel="noopener noreferrer";a.target="_blank";return a;
+  }
+  function render(){
+    results.replaceChildren();
+    if(!pair.length) return;
+    const visible=interestTimeline(points,receipts,through.value);
+    if(!visible.length) return;
+    results.append(terminalTable(["Observed","From CIK","To CIK","Disclosure","%","Purpose","Filed","Evidence","Location","Reciprocal equity"],
+      visible.map(r=>[r.date,r.from,r.to,r.scope,r.percent||"—",r.purpose||"—",r.receipt.day,link(r.receipt),r.locator,r.reciprocal?"Same date":"—"])));
+  }
+  function draft(){
+    date.value=percent.value=purpose.value=locator.value="";
+    direction.selectedIndex=scope.selectedIndex=0;
+    percent.disabled=false;
+  }
+  function sync(){
+    draft();pair=[];receipts=[];info.replaceChildren();results.replaceChildren();
+    source.replaceChildren();status.textContent="";
+    const first=issuer(), second=other.value.trim().padStart(10,"0");
+    if(!panel.open || !first || !other.value.trim()) return;
+    const entity=report.rows.find(r=>String(r.cik).padStart(10,"0")===second);
+    if(!through.value || !through.validity.valid || !/^\d{10}$/.test(first) || !Number(first) || first===second || !/^\d{10}$/.test(second) || !Number(second) || !entity){
+      status.textContent="Choose a different published CIK and a valid knowledge date.";return;
+    }
+    pair=[first,second];
+    receipts=interestReceipts(report.rows,pair,through.value);
+    for(const r of receipts) source.add(new Option(r.day+" · "+r.cik+" · "+r.acc,r.key));
+    info.append(entity.name+" · "+receipts.length+" filing references through "+through.value+". ");
+    const ref=tn("span");
+    const current=()=>{ref.replaceChildren();const r=receipts[source.selectedIndex];if(r)ref.append(link(r));};
+    source.onchange=()=>{draft();current();};
+    current();info.append(ref);
+    render();
+  }
+  function reset(){points=[];other.value="";sync();}
+  other.oninput=()=>{points=[];sync();};
+  through.addEventListener("input",sync);
+  scope.onchange=()=>{percent.disabled=scope.value.startsWith("Control");percent.value="";};
+  panel.ontoggle=sync;
+  form.append(tb("Record point",()=>{
+    if(!pair.length || !source.value){status.textContent="Select a published citation first.";return;}
+    if(points.length>=100){status.textContent="Limit of 100 points per pair.";return;}
+    const [from,to]=direction.selectedIndex===0?pair:[pair[1],pair[0]];
+    const point={from,to,scope:scope.value,date:date.value,key:source.value,percent:percent.value.trim(),
+      locator:locator.value.trim(),purpose:purpose.value.trim()};
+    try{
+      interestTimeline([...points,point],receipts,through.value);
+      points.push(point);render();draft();status.textContent="Unverified analyst entry. No graph change.";
+    } catch(e){status.textContent=e.message;}
+  }),tb("Clear pair",reset));
+  panel.append(tn("summary","Corporate interests over time"),
+    tn("p","Use the selected issuer and Known through above. Changing either company clears the worksheet. Inspect the filing before entering public corporate evidence. Entries stay in this tab. Same-date percentages never establish control. Later filings replace earlier entries for the same date, direction and type.","val-note"),
+    form,info,status,results);
+  host.append(panel);
+  window.addEventListener("pagehide",reset);
+  return reset;
 }
