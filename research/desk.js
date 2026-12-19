@@ -531,9 +531,56 @@ function renderMacro() {
 }
 
 // Production monitor. Keep the same security keys, research history and saved models.
+function initMarketBoard() {
+  const board=tn("details",undefined,"connected-panel"),controls=tn("div",undefined,"monitor-controls");
+  board.id="market-board";
+  const display=tn("div"), views={stocks:"Stocks",sectors:"Heatmap",crypto:"Crypto",fx:"FX",calendar:"Calendar",chart:"Chart"};
+  board.append(tn("summary","Markets · stocks, heatmap, crypto, FX, calendar & charts"),
+    tn("p","TradingView · provider times and coverage vary. US equity quotes are delayed. The SEC decision cutoff applies only to the research snapshot.","val-note"),
+    controls,display);
+  $("issuer-monitor").before(board);
+  function view(key,symbol="") {
+    display.replaceChildren();
+    for (const button of controls.children) button.setAttribute("aria-pressed",String(button.dataset.market===key));
+    if (!key) return;
+    const frame=tn("iframe");
+    frame.referrerPolicy="no-referrer";
+    frame.title=views[key]+" · TradingView";
+    frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox");
+    frame.src=connectedHost+"board?"+new URLSearchParams({view:key,symbol});
+    display.append(frame);
+  }
+  for (const [key,label] of Object.entries(views)) {
+    const b=tb(label,()=>view(key));
+    b.dataset.market=key;
+    controls.append(b);
+  }
+  board.ontoggle=()=>{
+    if(!board.open) view("");
+    else if(!display.childElementCount) view("stocks");
+  };
+  new MutationObserver(()=>{if ($("view-desk").hidden) {board.open=false;view("");}})
+    .observe($("view-desk"),{attributes:true,attributeFilter:["hidden"]});
+  const launch=tb("Open market chart",()=>{
+    const symbol=currentSymbol(terminalState.selected);
+    if (!symbol) return;
+    navigateWorkspace("desk");
+    board.open=true;
+    view("chart",symbol);
+    board.scrollIntoView({block:"start"});
+  });
+  launch.id="market-chart";
+  launch.title="Open the current issuer in a TradingView chart. Delays may apply.";
+  $("terminal-selected").after(launch);
+  const refresh=()=>{launch.hidden=!currentSymbol(terminalState.selected);};
+  refresh();
+  new MutationObserver(refresh).observe($("terminal-selected"),{childList:true});
+}
+
 function initIssuerMonitor() {
   initGraphitePlots();
   initConnected();
+  initMarketBoard();
   const monitor = $("issuer-monitor");
   const search = $("monitor-search"), sort = $("monitor-sort");
   const functions = $("graphite-functions");

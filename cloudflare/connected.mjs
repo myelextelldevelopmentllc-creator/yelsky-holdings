@@ -22,11 +22,45 @@ export function market(url) {
 <div class="tradingview-widget-container__widget"></div>
 <div class="tradingview-widget-copyright"><a href="https://www.tradingview.com/${link}" rel="noopener nofollow" target="_blank"><span class="blue-text">${title}</span> by TradingView</a></div>
 <script src="https://s3.tradingview.com/external-embedding/embed-widget-${news?"timeline":"symbol-info"}.js" async>${JSON.stringify(config)}</script>
-</div></html>`,{headers:{
+</div></html>`,{headers:marketHeaders()});
+}
+function marketHeaders() {
+  return {
     "Content-Type":"text/html; charset=UTF-8","Referrer-Policy":"origin",
     "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline' https://*.tradingview.com; script-src https://s3.tradingview.com; frame-src https://*.tradingview-widget.com https://*.tradingview.com; frame-ancestors "+sites.join(" ")+"; base-uri 'none'; form-action 'none'"
-  }});
+  };
 }
+// Fixed provider views. Keep display-only market data outside Graphite storage.
+export function board(url) {
+  const view=url.searchParams.get("view");
+  const choices={
+    stocks:["screener","screener/","US stock screener",{market:"us",defaultColumn:"overview",defaultScreen:"most_capitalized",showToolbar:true}],
+    crypto:["screener","crypto-coins-screener/","Cryptocurrency market",{screener_type:"crypto_mkt",displayCurrency:"USD",defaultColumn:"overview"}],
+    sectors:["stock-heatmap","heatmap/stock/","Stock heatmap",{dataSource:"SPX500",grouping:"sector",blockSize:"market_cap_basic",blockColor:"change",hasTopBar:true,isDataSetEnabled:true,isZoomEnabled:true,hasSymbolTooltip:true}],
+    fx:["forex-cross-rates","markets/currencies/","Currency cross rates",{currencies:["USD","EUR","GBP","JPY","CHF","CAD","AUD","NZD","CNY","INR"]}],
+    chart:["advanced-chart","chart/","Interactive chart",{theme:"dark",autosize:true,symbol:"NASDAQ:MSFT",allow_symbol_change:true,hide_volume:false,interval:"D",timezone:"Etc/UTC",style:"1"}],
+    calendar:["events","economic-calendar/","Economic calendar",{importanceFilter:"-1,0,1"}],
+  };
+  if(!Object.hasOwn(choices,view)) return response(400);
+  const [script,link,title,options]=choices[view];
+  const config={locale:"en",colorTheme:"dark",isTransparent:false,width:"100%",height:"100%",...options};
+  const symbol=url.searchParams.get("symbol");
+  if (symbol) {
+    if(view!=="chart"||!venues.test(symbol)) return response(400);
+    config.symbol=symbol;
+  }
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title><style>body{margin:0;background:#131722;color:white;font:14px system-ui}
+.tradingview-widget-container{height:100vh}.tradingview-widget-container__widget{height:calc(100% - 34px)}
+.tradingview-widget-copyright{text-align:center;line-height:32px}a{color:#94baff}</style>
+<div class="tradingview-widget-container">
+<div class="tradingview-widget-container__widget"></div>
+<div class="tradingview-widget-copyright"><a href="https://www.tradingview.com/${link}" rel="noopener nofollow" target="_blank"><span class="blue-text">${title}</span> by TradingView</a></div>
+<script src="https://s3.tradingview.com/external-embedding/embed-widget-${script}.js" async>${JSON.stringify(config)}</script>
+</div></html>`,{headers:marketHeaders()});
+}
+
 
 function maritimeMap() {
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
@@ -195,6 +229,7 @@ export class GraphiteStore {
 export default {
   async fetch(req,env) {
     const url=new URL(req.url), kind=url.pathname.slice(1);
+    if(kind==="board" && req.method==="GET") return board(url);
     if(kind==="maritime" && req.method==="GET") return maritimeMap();
     if (kind==="market" && req.method==="GET") return market(url);
     const origin=req.headers.get("Origin");

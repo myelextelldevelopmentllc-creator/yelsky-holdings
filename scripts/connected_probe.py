@@ -103,6 +103,20 @@ with sync_playwright() as p:
             print(query,type(exc).__name__,str(exc).splitlines()[0][:100],[f.url.split("?")[0][:90] for f in page.frames])
             errors.append(query)
         page.close()
+    for view in ("stocks","sectors","crypto","fx","calendar","chart"):
+        page=browser.new_page(viewport={"width":1000,"height":660})
+        try:
+            page.goto(HOST+"board?view="+view,wait_until="domcontentloaded")
+            widget=page.frame_locator("iframe").first
+            if view in ("chart","sectors"):
+                expect(widget.locator("canvas, svg, [class*=heatmap]").first).to_be_attached(timeout=20000)
+            else:
+                expect(widget.locator("body")).to_contain_text(re.compile(".{65,}",re.S),timeout=20000)
+            print("Market board",view,"loaded",flush=True)
+        except Exception as exc:
+            print("Market board",view,type(exc).__name__,[f.url.split("?")[0][:95] for f in page.frames])
+            errors.append(view)
+        page.close()
     browser.close()
 if errors:
     raise SystemExit("Unavailable: "+", ".join(errors))
