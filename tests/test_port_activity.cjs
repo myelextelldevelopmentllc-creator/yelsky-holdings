@@ -1,0 +1,20 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const src=fs.readFileSync("research/global_economy.js","utf8");
+const run=vm.runInNewContext(src.slice(src.indexOf("function globalRelease("))+";"+ "globalRelease");
+const p={permitted:true,aggregate:true,source:"Fixture",basis:"Reported",edition:"v1"};
+const row={month:"2025-01",published:"2025-02-02",known:"2025-02-03",citation:"Test"};
+const batch=(mode,unit,rows,through="2025-03-01",extra={})=>run({...p,mode,unit,rows,...extra},through,new Set());
+const a={...row,port:"P",terminal:"A",infrastructure:"Berth",owner:null,cargo:"Oil",
+  arrivals:8,departures:5,sample:4,queued:1,waitHours:10,throughput:80,capacity:100,portTotal:200};
+const port=(...rows)=>batch("Ports","tonnes",rows);
+const out=port(a).rows[0];
+assert.equal(out.slice(8,14).join("|"),"25|2.5|80|40|100|80");
+assert.equal(port({...a,sample:0,queued:null,waitHours:null}).rows[0][9],null);
+assert.throws(()=>port({...a,queued:5}),/bounds/);
+assert.throws(()=>port(a,{...a,terminal:"B",throughput:130}),/Reconcile/);
+assert.throws(()=>batch("Ports","TEU",[a]),/units/);
+assert.throws(()=>batch("Ports","tonnes",[a],undefined,{aggregate:false}),/aggregate/);
+const rev={...a,known:"2025-02-10",throughput:90};
+assert.equal(port(a,rev).rows[0][10],90);
+assert.equal(batch("Ports","tonnes",[a,rev],"2025-02-09").rows[0][10],80);
+console.log("Port reconciliation, sample weights, cargo units and revision timing passed.");
