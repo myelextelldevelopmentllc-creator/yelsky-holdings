@@ -26,6 +26,9 @@ class ExhibitTests(unittest.TestCase):
         self.assertEqual(c["review_status"],"pending")
         self.assertEqual(result["pending"][0]["status"],"pending_identity")
         self.assertIsNone(result["complete_group"])
+        self.assertEqual(result["provenance_mode"],"manual_structured_unverified_bytes")
+        self.assertIsNone(result["document_sha256"])
+        self.assertEqual(c["provenance_mode"],"manual_structured_unverified_bytes")
         self.assertEqual(result,prepare(**dict(self.args,rows=list(reversed(rows)))))
 
     def test_conflict_and_permission(self):
@@ -38,3 +41,12 @@ class ExhibitTests(unittest.TestCase):
             prepare(**dict(self.args,permission=dict(self.args["permission"],exhibit_scope_reviewed=False)))
         with self.assertRaisesRegex(ValueError,"self_subsidiary"):
             prepare(**dict(self.args,rows=[self.row("row 1","a")]))
+
+
+    def test_manual_source_url_raw_whitespace_and_controls(self):
+        url=self.args["url"]
+        for bad in (url.replace("sec.gov","sec.\ngov"),url.replace("sec.gov","sec.\tgov"),
+                    "\x00"+url," "+url,url+"\x7f"):
+            with self.subTest(url=bad),self.assertRaisesRegex(ValueError,"invalid_sec_archive_url"):
+                prepare(**dict(self.args,url=bad,permission=dict(self.args["permission"],url=bad)))
+        self.assertEqual(prepare(**self.args)["candidates"],[])

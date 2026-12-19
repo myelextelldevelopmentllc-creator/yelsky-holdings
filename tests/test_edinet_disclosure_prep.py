@@ -74,6 +74,23 @@ class EdinetDisclosureTests(unittest.TestCase):
         self.assertFalse(self.eligible(s))
         self.assertFalse(self.eligible(s,doc="S0000002"))
 
+    def test_linked_parent_identity_and_chronology_abstain(self):
+        child=row(seqNumber=2,docID="S0000002",parentDocID="S0000001")
+        for variant in ({"edinetCode":"E00009"},{"edinetCode":None},
+                        {"JCN":"0000000000009"},{"submitDateTime":"2024-04-01 12:29"}):
+            with self.subTest(variant=variant):
+                self.assertFalse(self.eligible(self.parse([row(),child|variant]),doc="S0000002"))
+        self.assertTrue(self.eligible(self.parse([row(),child]),doc="S0000002"))
+        with self.assertRaisesRegex(ValueError,"operation before submission"):
+            self.parse([row(opeDateTime="2024-04-01 12:29")])
+
+    def test_linked_nonpublic_or_redacted_withdrawal_blocks_parent(self):
+        for variant in ({"withdrawalStatus":"2","edinetCode":None,"submitDateTime":None},
+                        {"disclosureStatus":"2"},{"legalStatus":"0"}):
+            with self.subTest(variant=variant):
+                event=row(seqNumber=2,docID="S0000002",parentDocID="S0000001")|variant
+                self.assertFalse(self.eligible(self.parse([row(),event])))
+
     def test_duplicate_document_events_not_collapsed(self):
         s=self.parse([row(),row(seqNumber=2,disclosureStatus="1")])
         self.assertEqual(len(s.rows),2)

@@ -33,6 +33,7 @@ class ScheduleEvidence:
     known_not_before: datetime
     source: str
     rights: str = "synthetic_only"
+    observed_publication_at: datetime | None = None
 
     def __post_init__(self):
         if not _id(self.event) or not _id(self.revision):
@@ -42,21 +43,22 @@ class ScheduleEvidence:
             raise ValueError("invalid schedule chronology or state")
         if self.prior_scheduled_day is not None and type(self.prior_scheduled_day) is not date:
             raise ValueError("invalid prior schedule day")
-        if self.state in ("scheduled","published"):
+        if self.state=="scheduled":
             if type(self.scheduled_day) is not date:
                 raise ValueError("date required")
             if self.scheduled_at is not None:
-                # Reviewed examples use an explicit Eastern offset. A general
-                # date-only source need not provide a timezone or exact instant.
-                at=_utc(self.scheduled_at)
+                _utc(self.scheduled_at)
                 if self.scheduled_at.date()!=self.scheduled_day:
                     raise ValueError("schedule local date mismatch")
-                if self.state=="published" and (at!=p or self.prior_scheduled_day is not None):
-                    raise ValueError("publication must match reviewed public instant")
-            elif self.state=="published":
-                raise ValueError("explicit publication instant required")
         elif self.scheduled_day is not None or self.scheduled_at is not None:
-            raise ValueError("unresolved or cancelled schedule must have no target")
+            raise ValueError("non-scheduled evidence must have no planned target")
+        if self.state=="published":
+            observed=_utc(self.observed_publication_at)
+            if observed>p:
+                raise ValueError("observed publication after public evidence")
+            object.__setattr__(self,"observed_publication_at",observed)
+        elif self.observed_publication_at is not None:
+            raise ValueError("only publication evidence may carry observed instant")
         if not isinstance(self.source,str) or not self.source.strip() or len(self.source)>512:
             raise ValueError("evidence reference required")
         if self.rights!="synthetic_only":
@@ -117,6 +119,7 @@ class ReviewedBeaNotice:
     known_not_before: datetime = REVIEW_BOUND
     rights_url: str = RIGHTS_URL
     attribution: str = "U.S. Bureau of Economic Analysis"
+    observed_publication_at: datetime | None = None
 
     @property
     def record_digest(self):
@@ -136,11 +139,12 @@ BEA_NOTICES=(
     ReviewedBeaNotice(ADVANCE,"scheduled",date(2026,1,7),date(2026,1,29),
                       date(2026,2,20),utc(2026,2,20,13,30),NOTICE,utc(2026,1,8,5)),
     ReviewedBeaNotice(SECOND,"rescheduled_pending",date(2026,1,7),date(2026,2,26),
-                      None,None,NOTICE,utc(2026,1,8)),
+                      None,None,NOTICE,utc(2026,1,8,5)),
     ReviewedBeaNotice(SECOND,"scheduled",date(2026,1,15),date(2026,2,26),
                       date(2026,3,13),utc(2026,3,13,12,30),SECOND_NOTICE,utc(2026,1,16,5)),
     ReviewedBeaNotice(ADVANCE,"published",date(2026,2,20),None,
-                      date(2026,2,20),utc(2026,2,20,13,30),ACTUAL,utc(2026,2,20,13,30)),
+                      None,None,ACTUAL,utc(2026,2,20,13,30),
+                      observed_publication_at=utc(2026,2,20,13,30)),
 )
 
 

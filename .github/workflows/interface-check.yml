@@ -34,7 +34,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install interface test dependencies
-        run: python3 -m pip install '.[modeling,ui]'
+        run: python3 -m pip install '.[modeling,ui,brain]'
       - name: Install test browser
         run: python3 -m playwright install --with-deps chromium
       - name: Validate blueprint registry consistency

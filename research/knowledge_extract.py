@@ -18,10 +18,10 @@ from zipfile import ZipFile
 
 from research.knowledge_acquisition import (
     FIELDS, MAX_DOC, MAX_BATCH, bounded_read, private_path, prepare, registry_ids,
-    review_valid, ID,
+    review_valid, ID, PAGE,
 )
 
-from research.brain_ingestion import check_archive
+from research.brain_ingestion import check_archive, safe_name, unique_json
 
 MAX_ORIGINAL = 25_000_000
 MAX_PAGES = 300
@@ -34,6 +34,7 @@ ORIGINAL_FIELDS = ORIGINAL_FIELDS - {"sha256"}
 
 
 def render(raw: bytes, suffix: str) -> tuple[str, dict]:
+    """Parser implementation for the resource-limited child, not a public intake API."""
     parts, size = [], 0
 
     def add(s):
@@ -52,6 +53,10 @@ def render(raw: bytes, suffix: str) -> tuple[str, dict]:
         empty = []
         for n, page in enumerate(reader.pages, 1):
             text = page.extract_text() or ""
+            # Only the parser may introduce page markers. A source text line
+            # resembling a marker would otherwise forge a downstream locator.
+            if PAGE.search(text):
+                raise ValueError("Ambiguous PDF page marker; manual review required")
             if not text.strip():
                 empty.append(n)
             add(f"## Page {n}\n{text}")
@@ -70,7 +75,15 @@ def render(raw: bytes, suffix: str) -> tuple[str, dict]:
     elif suffix == ".xlsx":
         from openpyxl import load_workbook
         with ZipFile(io.BytesIO(raw)) as z:
-            check_archive(z, max_entries=1000, max_expanded=MAX_ARCHIVE, max_file=50_000_000)
+            entries = check_archive(z, max_entries=1000, max_expanded=MAX_ARCHIVE, max_file=50_000_000)
+            # Reject a file used as a directory prefix (including aliases).
+            files = {safe_name(name) for name, member in entries.items() if not member.is_dir()}
+            for name in entries:
+                segments = safe_name(name).split("/")
+                if any("/".join(segments[:i]) in files for i in range(1, len(segments))):
+                    raise ValueError("Ambiguous workbook archive path")
+            if z.testzip() is not None:
+                raise ValueError("Workbook archive integrity failure")
         workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
         try:
             if len(workbook.worksheets) > 50:
@@ -122,7 +135,7 @@ def extract_batch(manifest: Path, root: Path, output: Path, registry: Path,
         stage = Path(temp) / "batch"
         stage.mkdir(mode=0o700)
         for line in lines:
-            row = json.loads(line)
+            row = unique_json(line)
             if not isinstance(row, dict) or set(row) != ORIGINAL_FIELDS:
                 raise ValueError("Unexpected original manifest fields")
             doc = row["document_id"]
@@ -147,7 +160,10 @@ def extract_batch(manifest: Path, root: Path, output: Path, registry: Path,
             original_hash = hashlib.sha256(raw).hexdigest()
             if original_hash != row["original_sha256"]:
                 raise ValueError("Original checksum mismatch")
-            text, audit = render(raw, path.suffix.lower())
+            # No in-process fallback. The worker imports render only in its
+            # child; rejected or unsupported inputs abort the whole batch.
+            from research.brain_parser_worker import parse_original
+            text, audit = parse_original(raw, path.suffix.lower())
             data = text.encode("utf-8")
             filename = hashlib.sha256(doc.encode()).hexdigest() + ".md"
             write_private(stage / filename, data)

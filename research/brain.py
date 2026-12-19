@@ -11,7 +11,7 @@ from zipfile import ZipFile
 from research.brain_ingestion import (
     BoundedPassages, MAX_ARCHIVE_COMPRESSED, MAX_DOCUMENTS, MAX_PASSAGES, SAFE_ID,
     check_archive, checked_index, object_rows, read_file, read_member, safe_name,
-    stats_object, unique_json,
+    stats_object, unique_json, pdf_extract_pages, private_atomic_index,
 )
 
 POLICY_FILES = {
@@ -163,6 +163,8 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
     if len(pdfs) != expected["pdfs"] or len(markdown) != expected["md"]:
         raise ValueError("Document inventory does not match the manifest")
     extracts = {}
+    extract_pages = {}
+    extract_hashes = {}
     extract_bytes = 0
     original_bytes = 0
     for item in pdfs:
@@ -174,6 +176,13 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
         if extract_bytes > 100_000_000:
             raise ValueError("Extracted text aggregate budget exceeded")
         extracts[item["id"]] = raw.decode("utf-8")
+        extract_hashes[item["id"]] = hashlib.sha256(raw).hexdigest()
+        extract_pages[item["id"]] = pdf_extract_pages(extracts[item["id"]], item["pages"])
+    if sum(item["pages"] for item in pdfs) != expected["pdf_pages"]:
+        raise ValueError("PDF page inventory does not match the manifest")
+    actual_empty_pages = sum(not text for pages in extract_pages.values() for text in pages.values())
+    if actual_empty_pages != expected.get("empty_pdf_pages", 0):
+        raise ValueError("Empty PDF page inventory does not match the manifest")
     original_pdfs = []
     if pdf_root:
         for item in pdfs:
@@ -192,6 +201,7 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
                                   "bytes": candidate.stat().st_size})
     passages = BoundedPassages()
     seen = set()
+    covered_pdf_pages = set()
     for chunk in object_rows(chunks_path, limit=40_000_000, max_rows=MAX_PASSAGES):
         document = by_id.get(chunk.get("document_id"))
         if not document or chunk.get("source_path") != document.get("source_path"):
@@ -204,6 +214,13 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
         page = chunk.get("page")
         if document.get("file_type") == ".pdf" and (type(page) is not int or page < 1 or page > document.get("pages", 0)):
             raise ValueError("PDF chunk has an invalid page")
+        if document.get("file_type") == ".pdf":
+            normalized = " ".join(content.split())
+            if not normalized or normalized not in extract_pages[document["id"]][page]:
+                raise ValueError("PDF chunk text does not match supplied page extract")
+            covered_pdf_pages.add((document["id"], page))
+        elif page is not None:
+            raise ValueError("Non-PDF chunk cannot claim a PDF page")
         publication = re.search(r"To cite this article[^\n]*\((\d{4})\)", extracts.get(document["id"], "")[:1500])
         passages.append({"document_id": document["id"], "chunk_id": identifier,
                          "title": chunk.get("title") or document.get("title") or "Untitled source",
@@ -212,8 +229,11 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
                          "version_sha256": document.get("sha256"), "text": content})
     if len(passages) != expected["chunks"]:
         raise ValueError("Chunk count does not match the manifest")
-    indexed_pages = len({(item["document_id"], item["page"]) for item in passages
-                         if item["page"] is not None})
+    required_pdf_pages = {(document_id, page) for document_id, pages in extract_pages.items()
+                          for page, text in pages.items() if text}
+    if covered_pdf_pages != required_pdf_pages:
+        raise ValueError("Per-document PDF page coverage does not match supplied extracts")
+    indexed_pages = len(covered_pdf_pages)
     if indexed_pages + expected.get("empty_pdf_pages", 0) != expected["pdf_pages"]:
         raise ValueError("PDF page coverage does not match the manifest")
     coverage = {"status": "complete" if len(original_pdfs) == len(pdfs) else "text_complete_originals_missing", "expected_pdfs": expected["pdfs"],
@@ -223,18 +243,22 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
                 "empty_pdf_pages": expected.get("empty_pdf_pages", 0),
                 "expected_original_markdown": expected["md"], "original_markdown": len(markdown),
                 "expected_source_chunks": expected["chunks"], "indexed_passages": len(passages),
-                "manifest_version": manifest.get("version")}
+                "manifest_version": manifest.get("version"),
+                "verification": "supplied-inventory-and-pdf-extract-membership-only; not original text verification"}
     sources = [{"document_id": item["id"], "title": item.get("title"),
                 "source_path": item.get("source_path"), "version_sha256": item.get("sha256"),
                 "file_type": item.get("file_type"), "pages": item.get("pages")}
                for item in records]
+    for source in sources:
+        if source["document_id"] in extract_hashes:
+            source["extract_sha256"] = extract_hashes[source["document_id"]]
     supplemental = []
     if len(records) + len(supplemental_pdfs or []) + len(supplemental_texts or []) > MAX_DOCUMENTS:
         raise ValueError("Index document budget exceeded")
     if len(supplemental_pdfs or []) > 50 or len(supplemental_texts or []) > 100:
         raise ValueError("Supplemental input count exceeded")
     if supplemental_pdfs:
-        from pypdf import PdfReader
+        from research.brain_parser_worker import parse_legacy
         for path in supplemental_pdfs:
             if not path.is_file() or path.stat().st_size > 25_000_000:
                 raise ValueError("Missing or oversized supplemental PDF: " + str(path))
@@ -246,18 +270,14 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
             source_path = "user_uploads/" + path.name
             if any(item["source_path"] == source_path for item in sources):
                 raise ValueError("Duplicate supplemental PDF: " + source_path)
-            import io
-            reader = PdfReader(io.BytesIO(raw), strict=True)
-            if reader.is_encrypted or len(reader.pages) > 300:
-                raise ValueError("Supplemental PDF exceeds 300 pages: " + str(path))
+            pages = parse_legacy(raw, ".pdf")["pages"]
             document_id = "supp-" + digest[:16]
             sources.append({"document_id": document_id, "title": path.stem,
                             "source_path": source_path, "version_sha256": digest,
-                            "file_type": ".pdf", "pages": len(reader.pages)})
+                            "file_type": ".pdf", "pages": len(pages)})
             supplemental.append({"path": source_path, "sha256": digest,
-                                 "bytes": path.stat().st_size, "pages": len(reader.pages)})
-            for page_number, page_obj in enumerate(reader.pages, 1):
-                page_text = " ".join((page_obj.extract_text() or "").split())
+                                 "bytes": len(raw), "pages": len(pages)})
+            for page_number, page_text in enumerate(pages, 1):
                 for offset in range(0, len(page_text), 1500):
                     passage = page_text[offset:offset + 1500].strip()
                     if len(passage) < 30:
@@ -284,7 +304,7 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
             if hashlib.sha256(raw).hexdigest() != item.get("sha256"):
                 raise ValueError("Data file hash mismatch: " + item["source_path"])
 
-            def add_rows(sheet_name, sheet_number, rows):
+            def add_rows(sheet_name, sheet_number, rows, *, encoded=False):
                 buffer, first, last, chunk_number = "", None, None, 0
 
                 def flush():
@@ -302,10 +322,14 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
                     buffer, first, last = "", None, None
 
                 for row_number, row in enumerate(rows, 1):
-                    if row_number > 100_000 or len(row) > 200:
+                    width = row["width"] if encoded else len(row)
+                    if row_number > 100_000 or width > 200:
                         raise ValueError("Data file exceeds supported sheet dimensions: " + str(path))
-                    cells = [f"{column + 1}={json.dumps(value, ensure_ascii=False, default=str)}"
-                             for column, value in enumerate(row) if value is not None and value != ""]
+                    if encoded:
+                        cells = [f"{column}={value}" for column, value in row["cells"]]
+                    else:
+                        cells = [f"{column + 1}={json.dumps(value, ensure_ascii=False, default=str)}"
+                                 for column, value in enumerate(row) if value is not None and value != ""]
                     if not cells:
                         continue
                     line = f"Row {row_number}: " + " | ".join(cells)
@@ -322,26 +346,11 @@ def build_export_index(documents_path: Path, chunks_path: Path, extracts_root: P
             if item["file_type"] == ".csv":
                 import io
                 add_rows("CSV", 0, csv.reader(io.StringIO(raw.decode("utf-8-sig")), strict=True))
-            elif item["file_type"] == ".xlsx":
-                from openpyxl import load_workbook
-                import io
-                with ZipFile(io.BytesIO(raw)) as archive:
-                    check_archive(archive, max_entries=1000, max_expanded=75_000_000, max_file=50_000_000)
-                workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=True, keep_links=False)
-                try:
-                    for number, sheet in enumerate(workbook.worksheets):
-                        add_rows(sheet.title, number, sheet.iter_rows(values_only=True))
-                finally:
-                    workbook.close()
             else:
-                import xlrd
-                workbook = xlrd.open_workbook(file_contents=raw, on_demand=True)
-                try:
-                    for number, sheet in enumerate(workbook.sheets()):
-                        add_rows(sheet.name, number,
-                                 (sheet.row_values(row) for row in range(sheet.nrows)))
-                finally:
-                    workbook.release_resources()
+                from research.brain_parser_worker import parse_legacy
+                result = parse_legacy(raw, item["file_type"])
+                for number, sheet in enumerate(result["sheets"]):
+                    add_rows(sheet["name"], number, sheet["rows"], encoded=True)
             indexed_data_files += 1
     coverage["expected_data_files"] = len(data_files)
     coverage["indexed_data_files"] = indexed_data_files
@@ -399,9 +408,8 @@ def main() -> None:
                                    args.supplemental_text)
     else:
         parser.error("Provide a ZIP archive or all four full-export paths")
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
-    print(f"Wrote {len(index['passages'])} passages to {args.out}; coverage {index['coverage']['status']}")
+    private_atomic_index(args.out, index)
+    print(f"Wrote {len(index['passages'])} passages; coverage {index['coverage']['status']}")
 
 
 if __name__ == "__main__":

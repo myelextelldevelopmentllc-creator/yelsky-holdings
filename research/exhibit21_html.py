@@ -4,6 +4,9 @@ Only an explicitly reviewed table with exact supported headings is accepted.
 Output is an ephemeral name/jurisdiction review queue, not resolved identities.
 """
 from hashlib import sha256
+import json
+import re
+from urllib.parse import urlsplit
 from html.parser import HTMLParser
 from .relationship_evidence import required
 
@@ -12,8 +15,25 @@ MAX_ROWS=1000
 NAME_HEADERS={"name of subsidiary","subsidiary name","name of subsidiaries","subsidiary"}
 JUR_HEADERS={"jurisdiction of incorporation","jurisdiction of organization","jurisdiction",
              "state or country of incorporation","jurisdiction of formation"}
-FORBIDDEN={"script","style","iframe","object","embed","template","svg","math","form","input","textarea"}
+FORBIDDEN={"script","style","iframe","object","embed","template","svg","math","form","input","textarea","noscript","details","head","dialog"}
 INLINE={"a","span","div","p","b","strong","i","em","u","font","br","small","sup","sub"}
+VOID={"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}
+
+
+def _ambiguous(tag, attrs):
+    attributes = dict(attrs)
+    # No CSS interpreter: defer styled or presentation-dependent selected
+    # markup to manual review, including inherited zero-font/clipping rules.
+    presentation = {"style", "class", "size", "color", "bgcolor", "width", "height"}
+    return (len(attributes) != len(attrs) or tag in FORBIDDEN or
+            bool(presentation & attributes.keys()) or
+            any(k in attributes for k in ("hidden", "aria-hidden", "inert")))
+
+
+def row_fingerprint(binding):
+    """Content identity, not an authenticated receipt."""
+    return sha256(json.dumps(binding,sort_keys=True,separators=(",",":"),
+                            ensure_ascii=True).encode()).hexdigest()
 
 
 def _norm(text):
@@ -32,8 +52,37 @@ class _Table(HTMLParser):
         self.cell=None
         self.cell_tag=None
         self.rows=[]
+        self.stack=[]
 
     def handle_starttag(self,tag,attrs):
+        # Document-wide CSS or executable markup can affect the selected table
+        # even when it occurs after the closing tag. Do not render or interpret it.
+        attributes = dict(attrs)
+        stylesheet = any(k == "rel" and "stylesheet" in (v or "").casefold().split()
+                         for k, v in attrs)
+        if (tag in ("style", "script") or
+                (tag == "link" and stylesheet) or
+                any(k.startswith("on") for k in attributes)):
+            raise ValueError("document_visibility_requires_manual_review")
+        if self.closed:
+            return
+        if tag=="table" and self.count+1==self.index:
+            if any(t=="table" or _ambiguous(t,a) for t,a in self.stack):
+                raise ValueError("ambiguous_table_ancestor")
+        if self.active or (tag=="table" and self.count+1==self.index):
+            if _ambiguous(tag,attrs):
+                raise ValueError("unsupported_table_markup")
+        if self.active:
+            parent = self.stack[-1][0] if self.stack else None
+            allowed = (tag in ("thead","tbody","tfoot","colgroup") and parent=="table" or
+                       tag=="col" and parent=="colgroup" or
+                       tag=="tr" and parent in ("table","thead","tbody","tfoot") or
+                       tag in ("td","th") and parent=="tr" or
+                       tag in INLINE and parent in ({"td","th"}|INLINE))
+            if not allowed:
+                raise ValueError("invalid_table_structure")
+        if tag not in VOID:
+            self.stack.append((tag,attrs))
         if tag=="table":
             if self.active:
                 raise ValueError("nested_table")
@@ -44,11 +93,6 @@ class _Table(HTMLParser):
         if not self.active:
             return
         attributes=dict(attrs)
-        # Reject hidden or styled cells/rows when visibility cannot be determined.
-        if (tag in FORBIDDEN or "hidden" in attributes or "aria-hidden" in attributes
-                or "style" in attributes and any(k in (attributes["style"] or "").lower()
-                                               for k in ("display","visibility","opacity"))):
-            raise ValueError("unsupported_table_markup")
         if tag=="tr":
             if self.row is not None:
                 raise ValueError("invalid_table_structure")
@@ -66,7 +110,21 @@ class _Table(HTMLParser):
         elif tag not in ("table","thead","tbody","tfoot","colgroup","col"):
             raise ValueError("unsupported_table_markup")
 
+    def handle_pi(self, data):
+        if data.lstrip().casefold().startswith("xml-stylesheet"):
+            raise ValueError("document_visibility_requires_manual_review")
+
+    def handle_startendtag(self,tag,attrs):
+        self.handle_starttag(tag,attrs)
+        if tag not in VOID:
+            self.handle_endtag(tag)
+
     def handle_endtag(self,tag):
+        if self.closed:
+            return
+        if tag in VOID or not self.stack or self.stack[-1][0]!=tag:
+            raise ValueError("invalid_table_structure")
+        self.stack.pop()
         if not self.active:
             return
         if tag in ("td","th"):
@@ -101,6 +159,18 @@ class _Table(HTMLParser):
                 raise ValueError("unexpected_table_text")
 
 
+def archive_issuer(url):
+    """Validate raw SEC URL before urlsplit can normalize whitespace/C0."""
+    required(url)
+    if any(c.isspace() or ord(c)<32 or ord(c)==127 for c in url):
+        raise ValueError("invalid_sec_archive_url")
+    p=urlsplit(url)
+    m=re.fullmatch(r"/Archives/edgar/data/([0-9]{1,10})/[0-9]{18}/[A-Za-z0-9_.-]+\.(?:htm|html|txt)",p.path)
+    if p.scheme!="https" or p.netloc!="www.sec.gov" or p.query or p.fragment or not m:
+        raise ValueError("invalid_sec_archive_url")
+    return m.group(1).zfill(10)
+
+
 def parse(html,*,url,rights_reference,table_index,permission):
     """Exact-byte approval, 1-based table index, strict UTF-8 input.
 
@@ -108,6 +178,7 @@ def parse(html,*,url,rights_reference,table_index,permission):
     verify document type, table scope and rights; do not persist raw HTML.
     """
     required(url,rights_reference)
+    archive_issuer(url)
     if type(html) is not bytes or not 0<len(html)<=MAX_BYTES:
         raise ValueError("invalid_html_size")
     if type(table_index) is not int or not 1<=table_index<=100:
@@ -117,7 +188,7 @@ def parse(html,*,url,rights_reference,table_index,permission):
             "local_analysis_permitted","derived_metadata_permitted","exhibit_scope_reviewed"}
     if (not isinstance(permission,dict) or set(permission)!=fields or
             permission["url"]!=url or permission["rights_reference"]!=rights_reference or
-            permission["document_sha256"]!=fingerprint or permission["table_index"]!=table_index or
+            permission["document_sha256"]!=fingerprint or type(permission["table_index"]) is not int or permission["table_index"]!=table_index or
             any(permission[k] is not True for k in ("local_analysis_permitted","derived_metadata_permitted","exhibit_scope_reviewed"))):
         raise ValueError("exact_document_permission_required")
     reader=_Table(table_index)
@@ -155,12 +226,21 @@ def bind_rows(parsed,bindings):
     for row in parsed["rows"]:
         b=bindings.get(row["locator"])
         if b is not None:
-            if set(b)!={"legal_name","jurisdiction","node_id","identity_review_reference","document_sha256"} or (
-                b["legal_name"],b["jurisdiction"],b["document_sha256"])!=(
-                    row["legal_name"],row["jurisdiction"],parsed["document_sha256"]):
+            expected=dict(legal_name=row["legal_name"],jurisdiction=row["jurisdiction"],
+                          document_sha256=parsed["document_sha256"],source_url=parsed["source_url"],
+                          rights_reference=parsed["rights_reference"],table_index=parsed["table_index"],
+                          locator=row["locator"])
+            if (not isinstance(b,dict) or set(b)!=set(expected)|{"node_id","identity_review_reference"}
+                    or type(b["table_index"]) is not int or any(b[k]!=value for k,value in expected.items())):
                 raise ValueError("identity_binding_mismatch")
             required(b["node_id"],b["identity_review_reference"])
-        result.append(dict(locator=row["locator"],jurisdiction=row["jurisdiction"],
-                           node_id=b["node_id"] if b else None,
-                           identity_review_reference=b["identity_review_reference"] if b else None))
+        binding=dict(locator=row["locator"],jurisdiction=row["jurisdiction"],
+                     legal_name=row["legal_name"],node_id=b["node_id"] if b else None,
+                     identity_review_reference=b["identity_review_reference"] if b else None,
+                     source_url=parsed["source_url"],rights_reference=parsed["rights_reference"],
+                     document_sha256=parsed["document_sha256"],table_index=parsed["table_index"])
+        result.append(dict(locator=binding["locator"],jurisdiction=binding["jurisdiction"],
+                           node_id=binding["node_id"],
+                           identity_review_reference=binding["identity_review_reference"],
+                           exact_binding=binding,binding_sha256=row_fingerprint(binding)))
     return result

@@ -47,6 +47,48 @@ def migrate(db):
                 BEGIN SELECT RAISE(ABORT,'append_only_typed_history'); END""")
 
 
+def _verified_records(db):
+    """Check the entire small pilot ledger before trusting cutoff indexes."""
+    records = {}
+    for eid, rid, kind, source, target, known, payload in db.execute(
+            "SELECT evidence_id,review_id,record_type,source_node,target_node,known_at,payload "
+            "FROM corporate_typed_records"):
+        record = _decode(kind, payload)
+        e = record.evidence
+        if ((eid, rid, source, target, known) !=
+                (e.evidence_id, record.review_id, e.source, e.target, e.known_at)
+                or known != _utc(known) or payload != _json(asdict(record))):
+            raise ValueError("typed_record_envelope_mismatch")
+        if db.execute("SELECT COUNT(*) FROM disclosed_graph_nodes WHERE node_id IN (?,?)",
+                      (source,target)).fetchone()[0] != 2:
+            raise ValueError("existing_disclosed_nodes_required")
+        records[rid] = (kind, record)
+    return records
+
+
+def _verified_reviews(db, records):
+    reviews = []
+    for eid, rid, known, payload in db.execute(
+            "SELECT event_id,review_id,known_at,payload FROM corporate_typed_reviews "
+            "ORDER BY review_id,known_at"):
+        event = Review(**json.loads(payload))
+        if ((eid,rid,known) != (event.event_id,event.evidence_id,event.known_at)
+                or known != _utc(known) or payload != _json(asdict(event))):
+            raise ValueError("typed_review_envelope_mismatch")
+        if rid not in records or instant(known) < instant(records[rid][1].evidence.known_at):
+            raise ValueError("review_without_prior_evidence")
+        reviews.append(event)
+    prior = {}
+    for event in reviews:
+        last = prior.get(event.evidence_id)
+        if last and instant(event.known_at) <= instant(last.known_at):
+            raise ValueError("nonmonotonic_review_receipt")
+        if event.decision == "revoked" and (not last or last.decision != "confirmed"):
+            raise ValueError("revocation_requires_confirmation")
+        prior[event.evidence_id] = event
+    return reviews
+
+
 def append_record(db,*,evidence_id,source,target,url,label,public_at,
                   identity_review_reference,rights_reference,scope=None,basis=None,
                   percent=None,as_of_date=None,effective_from=None,effective_until=None,
@@ -63,6 +105,8 @@ def append_record(db,*,evidence_id,source,target,url,label,public_at,
     if event_type is not None and any(v is not None for v in (basis,percent,as_of_date,effective_from,effective_until)):
         raise ValueError("event_not_ownership_interval")
     with _atomic(db):
+        records = _verified_records(db)
+        _verified_reviews(db, records)
         old=db.execute("SELECT record_type,payload FROM corporate_typed_records WHERE evidence_id=?",(evidence_id,)).fetchone()
         known=_decode(old[0],old[1]).evidence.known_at if old else _now()
         evidence=Evidence(evidence_id,source,target,"owns",url,label,_utc(public_at),known,
@@ -90,6 +134,8 @@ def append_record(db,*,evidence_id,source,target,url,label,public_at,
 
 def append_review(db,*,event_id,review_id,decision,reviewer,note):
     with _atomic(db):
+        records = _verified_records(db)
+        _verified_reviews(db, records)
         record=db.execute("SELECT known_at FROM corporate_typed_records WHERE review_id=?",(review_id,)).fetchone()
         if record is None:
             raise ValueError("review_without_typed_evidence")
@@ -111,17 +157,13 @@ def append_review(db,*,event_id,review_id,decision,reviewer,note):
 
 
 def _load(db,kind,knowledge_cutoff):
-    cutoff=_utc(knowledge_cutoff)
-    records=[]
-    for review_id,payload in db.execute("SELECT review_id,payload FROM corporate_typed_records WHERE record_type=? AND known_at<=?",(kind,cutoff)):
-        item=_decode(kind,payload)
-        if item.review_id!=review_id:
-            raise ValueError("typed_fingerprint_mismatch")
-        records.append(item)
-    reviews=[Review(**json.loads(row[0])) for row in db.execute(
-        "SELECT r.payload FROM corporate_typed_reviews r JOIN corporate_typed_records e ON e.review_id=r.review_id "
-        "WHERE e.record_type=? AND e.known_at<=? AND r.known_at<=?",(kind,cutoff,cutoff))]
-    return records,reviews
+    cutoff = instant(knowledge_cutoff)
+    records = _verified_records(db)
+    reviews = _verified_reviews(db, records)
+    selected = {rid: record for rid,(record_kind,record) in records.items()
+                if record_kind == kind and instant(record.evidence.known_at) <= cutoff}
+    return list(selected.values()), [event for event in reviews
+            if event.evidence_id in selected and instant(event.known_at) <= cutoff]
 
 
 def historical_claims(db,*,public_cutoff,knowledge_cutoff,effective_at,observation_date=None):

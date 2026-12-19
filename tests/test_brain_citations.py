@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from research.brain_citations import verify_claims
+from research.brain_citations import ReviewedExtract, verify_claims
 from research.knowledge_acquisition import ingest, revoke, open_private_db
 from research.knowledge_library import initialize, index_path, full_text_search
 
@@ -21,6 +21,7 @@ class CitationGateTests(unittest.TestCase):
         self.coverage = self.base / "coverage.csv"
         self.registry.write_text("Feature ID,Feature,Priority,Status\nYEL-DEALS-005,WACC,P1,Planned\n")
         self.coverage.write_text("Feature ID,v0.2 feature-specific candidate sources,Scope and gap,Verification\nYEL-DEALS-005,SEC,Inputs,Pending\n")
+        self.receipts = {}
         self.day = date(2026, 11, 28)
         initialize(self.root, self.registry, self.coverage)
 
@@ -35,6 +36,11 @@ class CitationGateTests(unittest.TestCase):
                    origin="local", source_revision=revision)
         manifest = self.root / "manifests" / "fixture.jsonl"
         manifest.write_text(json.dumps(row), encoding="utf-8")
+        # Retain reviewed bytes and independent metadata version before ingestion.
+        data = source.read_bytes()
+        meta = {key: value for key, value in row.items() if key != "path"}
+        version = hashlib.sha256(json.dumps(meta, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        self.receipts[(row["document_id"], version)] = ReviewedExtract(row["sha256"], data)
         ingest(manifest, source.parent, index_path(self.root), self.registry, today=self.day)
         return full_text_search(self.root, "capital", today=self.day)[0]
 
@@ -46,6 +52,7 @@ class CitationGateTests(unittest.TestCase):
 
     def decision(self, claim, **kwargs):
         kwargs.setdefault("today", self.day)
+        kwargs.setdefault("reviewed_extracts", self.receipts)
         out = verify_claims(self.root, [claim], **kwargs)
         self.assertEqual(out["outcome"], "review_complete")
         self.assertFalse(out["publication_authorized"])
@@ -99,3 +106,63 @@ class CitationGateTests(unittest.TestCase):
         claim["citations"] = []
         self.assertEqual(self.decision(claim)["decision"], "abstain_no_citations")
         self.assertEqual(verify_claims(self.base / "missing", [claim], today=self.day)["outcome"], "unavailable")
+
+
+    def change(self, sql, parameters=()):
+        con = open_private_db(index_path(self.root), create=True)
+        try:
+            with con:
+                con.execute(sql, parameters)
+        finally:
+            con.close()
+
+    def test_missing_wrong_version_and_wrong_bytes_receipt_abstain(self):
+        row = self.put("Capital costs rose.")
+        claim = self.claim(row)
+        key = (row["document_id"], row["version_sha256"])
+        receipt = self.receipts[key]
+        for receipts, expected in ((None, "reviewed_extract_required"), ({}, "reviewed_extract_required"),
+                ({("different", key[1]): receipt}, "reviewed_extract_required"),
+                ({key: ReviewedExtract("0" * 64, receipt.data)}, "reviewed_extract_mismatch"),
+                ({key: ReviewedExtract(receipt.sha256, b"Capital costs fell.")}, "reviewed_extract_mismatch"),
+                ({key: ReviewedExtract(receipt.sha256, bytearray(receipt.data))}, "reviewed_extract_mismatch")):
+            with self.subTest(expected=expected):
+                result = self.decision(claim, reviewed_extracts=receipts)
+                self.assertEqual(result["decision"], "abstain_invalid_evidence")
+                self.assertEqual(result["citation_statuses"], [expected])
+        self.assertEqual(self.decision(claim)["decision"], "verified_verbatim_only")
+
+    def test_forged_passage_text_rejected(self):
+        row = self.put("Capital costs rose.")
+        self.change("UPDATE kae_passages SET text=?", ("Capital costs fell.",))
+        result = self.decision(self.claim(row, text="Capital costs fell.", quote="Capital costs fell."))
+        self.assertEqual(result["decision"], "abstain_invalid_evidence")
+        self.assertEqual(result["citation_statuses"], ["passage_integrity_failure"])
+
+    def test_forged_ordinal_and_uncited_extra_row_rejected(self):
+        row = self.put("Capital costs rose.")
+        receipt = self.receipts[(row["document_id"], row["version_sha256"])]
+        self.change("INSERT INTO kae_passages VALUES(?,?,?,?)", (receipt.sha256, 999, 2, "Invented passage."))
+        # Even the previously valid passage must abstain when the roster is corrupted.
+        self.assertEqual(self.decision(self.claim(row))["citation_statuses"], ["passage_integrity_failure"])
+        forged = dict(row, chunk_id=row["chunk_id"].rsplit(":", 1)[0] + ":999", text="Invented passage.")
+        self.assertEqual(self.decision(self.claim(forged))["decision"], "abstain_invalid_evidence")
+
+    def test_page_mismatch_and_missing_uncited_row_rejected(self):
+        row = self.put("## Page 1\nCapital costs rose.\n## Page 2\nOther evidence.")
+        self.assertEqual(row["page"], 1)
+        self.assertEqual(self.decision(self.claim(row))["decision"], "verified_verbatim_only")
+        self.change("UPDATE kae_passages SET page=99 WHERE ordinal=0")
+        self.assertEqual(self.decision(self.claim(row))["citation_statuses"], ["passage_integrity_failure"])
+        self.change("UPDATE kae_passages SET page=1 WHERE ordinal=0")
+        self.change("DELETE FROM kae_passages WHERE ordinal=1")
+        self.assertEqual(self.decision(self.claim(row))["citation_statuses"], ["passage_integrity_failure"])
+
+    def test_valid_multi_page_ordinal_and_read_only_no_mutation(self):
+        row = self.put("## Page 1\nCapital costs rose.\n## Page 2\nMore capital costs fell.")
+        rows = full_text_search(self.root, "capital", today=self.day)
+        self.assertEqual({(r["page"], r["chunk_id"].rsplit(":", 1)[1]) for r in rows}, {(1, "0"), (2, "1")})
+        before = index_path(self.root).read_bytes()
+        for r in rows:
+            self.assertEqual(self.decision(self.claim(r))["decision"], "verified_verbatim_only")
+        self.assertEqual(index_path(self.root).read_bytes(), before)

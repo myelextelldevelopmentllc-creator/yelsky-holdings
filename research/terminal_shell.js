@@ -153,24 +153,79 @@ function initTerminalShell() {
     const metric = layout.metric, price = metric === "close";
     const proof = row.evidence?.[metric], quote = row.market_price;
     const value = terminalMetric(row, metric);
+    // Match the producers' date-only eligibility without inventing publication timestamps.
+    const textFact = fact => typeof fact === "string" && fact.trim() ? fact : null;
+    const isoDate = fact => {
+      if (typeof fact !== "string" || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(fact) ||
+          fact.startsWith("0000-")) return null;
+      const date = new Date(fact + "T00:00:00Z");
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === fact ? fact : null;
+    };
+    const cutoff = isoDate(report.as_of);
+    const period = isoDate(price ? quote?.as_of : row.period_end);
+    const filed = isoDate(proof?.filed);
+    const periodEligible = Boolean(cutoff && period && period <= cutoff);
+    // report.py publishes only massive.read_eod quotes: prior 1–7 calendar days,
+    // positive raw USD closes. Adjusted chart series are not daily report quotes.
+    const quoteAge = price && periodEligible
+      ? (Date.parse(cutoff + "T00:00:00Z") - Date.parse(period + "T00:00:00Z")) / 86400000 : null;
+    const quoteFresh = quoteAge !== null && quoteAge >= 1 && quoteAge <= 7;
+    const rawQuote = quote?.adjustment_policy === "unadjusted";
+    const filingConflict = !price && proof?.filed != null &&
+      (!filed || !periodEligible || filed < period || filed >= cutoff);
+    // Missing receipts may leave a reported value visible with a warning.
+    // Contradictory dates must not appear as eligible observations.
+    const observed = Number.isFinite(value) && periodEligible && !filingConflict &&
+      (!price || (value > 0 && quote?.currency === "USD" && quoteFresh && rawQuote));
+    const basis = price && rawQuote ? priceAdjustmentLabels.unadjusted : null;
+    // The legacy annual producer binds facts to the issuer CIK in its query.
+    // An accession prefix identifies the submitter, not necessarily that issuer.
+    // These checks validate the supplied metadata, not the original filing bytes.
+    const cik = typeof row.cik === "string" || Number.isSafeInteger(row.cik) ? String(row.cik) : "";
+    const validIssuer = /^[0-9]{1,10}$/.test(cik) && /[1-9]/.test(cik);
+    const accession = typeof proof?.accession === "string" &&
+      /^[0-9]{10}-[0-9]{2}-[0-9]{6}$/.test(proof.accession) &&
+      /[1-9]/.test(proof.accession.slice(0, 10)) &&
+      /[1-9]/.test(proof.accession.slice(-6)) ? proof.accession : null;
+    // The three annual inspector choices mirror research/metrics.py TAGS.
+    const tags = {revenue: ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"],
+      operating_income: ["OperatingIncomeLoss"], assets: ["Assets"]};
+    const tag = Object.hasOwn(tags, metric) && tags[metric].includes(proof?.tag) ? proof.tag : null;
+    const filingEvidence = Boolean(periodEligible && !filingConflict && filed && validIssuer && tag && accession);
+    const quoteEvidence = Boolean(quoteFresh && rawQuote && textFact(quote?.source) && basis);
+    const observationStatus = !Number.isFinite(value) ? "No value in this report"
+      : price && quote?.currency !== "USD" ? "Unsupported or missing quote currency; USD-only inspector"
+      : price && value <= 0 ? "Invalid daily close"
+      : !cutoff ? "Invalid or missing report cutoff; observation unavailable"
+      : !periodEligible ? (price ? "Invalid, missing or future quote date; observation unavailable"
+        : "Invalid, missing or future financial period; observation unavailable")
+      : price && !quoteFresh ? "Daily close must be 1–7 calendar days before report cutoff; observation unavailable"
+      : price && !rawQuote ? "Unsupported or missing quote adjustment; unadjusted daily close required"
+      : filingConflict ? "Filing date conflicts with annual eligibility; observation unavailable"
+      : price ? (quoteEvidence ? "Published USD close" : "USD close; quote evidence incomplete")
+      : filingEvidence ? "Reported annual value with filing evidence" : "Reported annual value; filing evidence incomplete";
     host.append(tn("h3", row.ticker + " / " + row.exchange), tn("p", row.name),
-      tn("strong", Number.isFinite(value) ? new Intl.NumberFormat("en-US",
+      tn("strong", observed ? new Intl.NumberFormat("en-US",
         {style: "currency", currency: "USD", maximumFractionDigits: 2}).format(value) : "Unavailable", "shell-observation"));
-    const observed = Number.isFinite(value);
     // This legacy published report does not carry a reviewed dual-cutoff receipt.
     // Do not turn a period, filing date or snapshot ID into an availability timestamp.
     const fields = [
-      ["Source", observed ? (price ? quote?.source : proof ? "SEC companyfacts" : null) : null],
-      [price ? "Price date" : "Financial period end", observed ? (price ? quote?.as_of : row.period_end) : null],
-      ["Report cutoff (date only)", report.as_of],
+      ["Observation status", observationStatus],
+      ["Source", observed ? (price ? textFact(quote?.source) : filingEvidence ? "SEC companyfacts" : null) : null],
+      [price ? "Price date" : "Financial period end", observed ? period : null],
+      ["Report cutoff (date only)", cutoff],
       ["Units", observed ? (price ? "USD per share" : "USD") : null],
     ];
     if (price) {
-      fields.push(["Price basis", observed ? priceAdjustmentLabels[quote?.adjustment_policy] : null],
-        ["Eligibility rule", "Published daily close; not an intraday or execution quote"]);
+      fields.push(["Price basis", observed ? basis : null],
+        ["Eligibility rule", "Unadjusted USD daily close, 1–7 calendar days before report cutoff; not an intraday or execution quote"]);
     } else {
-      fields.push(["SEC tag", observed ? proof?.tag : null], ["Filed (date only)", observed ? proof?.filed : null],
-        ["Accession", observed ? proof?.accession : null],
+      fields.push(["Issuer CIK", observed && validIssuer ? cik : null],
+        ["SEC tag", observed ? tag : null], ["Filed (date only)", observed ? filed : null],
+        ["Accession", observed ? accession : null],
+        ["Filing verification", filingEvidence && observed
+          ? "Supplied metadata passes validation; original filing and issuer binding not independently verified"
+          : "Incomplete or invalid filing metadata; original filing not independently verified"],
         ["Eligibility rule", "Legacy annual US-GAAP facts: eligible from the calendar day after filing"]);
     }
     fields.push(["Public availability timestamp", null], ["First known locally timestamp", null],

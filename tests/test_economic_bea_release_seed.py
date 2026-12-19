@@ -71,3 +71,18 @@ class BeaOriginalReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Vintage(i,a,PERIOD,r.release_id,r.public_at,KNOWN_NOT_BEFORE,r.value,None,
                     r.source_url,r.record_sha256,rights="reviewed_public_domain")
+
+    def test_bea_seed_independent_of_blocked_fred_runtime(self):
+        from research.fred import fetch_fred, read_fred_snapshot
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy.json"
+            path.write_bytes(b"synthetic legacy bytes")
+            def denied(*args, **kwargs):
+                self.fail("FRED transport invoked")
+            self.assertEqual(fetch_fred("synthetic-key", path, opener=denied)["status"], "rights_blocked")
+            self.assertEqual(read_fred_snapshot(path)["series"], [])
+            self.assertEqual(path.read_bytes(), b"synthetic legacy bytes")
+            self.assertEqual(known_reconstruction(SERIES, PERIOD, as_of_public=RELEASES[2].public_at,
+                             as_of_known=KNOWN_NOT_BEFORE), RELEASES[2])

@@ -96,6 +96,12 @@ class Filing:
     page_digest: str
 
     @property
+    def stock_binding_status(self):
+        # A returned stock code is only provider-reported snapshot metadata;
+        # do not infer a canonical security or a historical listing assignment.
+        return "provider_reported_unverified" if self.stock_code else "not_reported"
+
+    @property
     def state(self):
         if "W" in self.notes:
             return "withdrawn_as_observed"
@@ -194,6 +200,11 @@ def parse_fixture_pages(query, pages):
                     or not isinstance(note,str) or len(note)>16 or any(n not in NOTES for n in note)
                     or not isinstance(title,str) or not title.strip() or len(title)>1024):
                 raise ValueError("invalid or out-of-scope filing")
+            # Conservative synthetic contract only: receipt prefixes in these
+            # fixtures must agree with the explicit date. This is not an
+            # assertion about every real provider receipt-number convention.
+            if _day(receipt[:8]) != day:
+                raise ValueError("receipt date inconsistent with fixture")
             # Do not infer a parent or a filing category from translated titles.
             marker=title.lstrip().startswith(("[","［"))
             rows[receipt]=Filing(receipt,corp,stock or None,cls,day,note,marker,known,digest)

@@ -3,6 +3,7 @@
 Not a parser sandbox or proof of source rights. No extraction to filesystem.
 """
 import json
+import math
 import re
 import stat
 import unicodedata
@@ -86,7 +87,13 @@ def unique_json(raw):
         return result
     def invalid_constant(_):
         raise ValueError("Non-finite JSON number")
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid_constant)
+    def finite_float(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("Non-finite JSON number")
+        return value
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid_constant,
+                      parse_float=finite_float)
 
 
 def object_rows(path, *, limit, max_rows):
@@ -128,6 +135,8 @@ class BoundedPassages(list):
 
 
 def checked_index(index):
+    if len(index["passages"]) > MAX_PASSAGES:
+        raise ValueError("Index passage budget exceeded")
     if len(index["documents"]) > MAX_DOCUMENTS:
         raise ValueError("Index document budget exceeded")
     ids = [doc["document_id"] for doc in index["documents"]]
@@ -139,6 +148,78 @@ def checked_index(index):
         if passage["document_id"] not in known or passage["chunk_id"] in passage_ids:
             raise ValueError("Unknown document or duplicate indexed passage ID")
         passage_ids.add(passage["chunk_id"])
-    if len(json.dumps(index, ensure_ascii=False).encode("utf-8")) > MAX_INDEX_BYTES:
+    if len(json.dumps(index, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_INDEX_BYTES:
         raise ValueError("Index byte budget exceeded")
     return index
+
+def pdf_extract_pages(text, expected_pages):
+    """Verify the supplied extract's page inventory, not original PDF authenticity."""
+    if not isinstance(text, str) or "\x00" in text:
+        raise ValueError("Invalid PDF extract text")
+    parts = re.split(r"^## Page (\d+)[ \t]*\r?$", text, flags=re.MULTILINE)
+    if len(parts) == 1:
+        raise ValueError("PDF extract has no page markers")
+    result = {}
+    for pos in range(1, len(parts), 2):
+        page = int(parts[pos])
+        if page in result:
+            raise ValueError("Duplicate PDF extract page")
+        result[page] = " ".join(parts[pos + 1].split())
+    if len(result) != expected_pages or any(page != ordinal for ordinal, page in enumerate(result, 1)):
+        raise ValueError("PDF extract page inventory does not match document")
+    return result
+
+
+def private_atomic_index(path, index):
+    """Publish locally, outside the repo, with owner-only mode and atomic replacement.
+
+    Requires a trusted owner-controlled destination directory on POSIX.
+    Does not sandbox concurrent same-user processes.
+    """
+    import os
+    import secrets
+
+    if os.name != "posix":
+        raise ValueError("Private atomic index output requires POSIX")
+    checked_index(index)
+    data = json.dumps(index, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    if len(data) > MAX_INDEX_BYTES:
+        raise ValueError("Index byte budget exceeded")
+    path = Path(path).expanduser()
+    if path.name in ("", ".", "..") or path.is_symlink():
+        raise ValueError("Unsafe private index destination")
+    repo = Path(__file__).resolve().parents[1]
+    parent = path.parent.resolve()
+    if parent.is_relative_to(repo):
+        raise ValueError("Private index must remain outside the repository")
+    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    temporary = None
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise ValueError("Private index requires an owner-controlled directory")
+        try:
+            info = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+                raise ValueError("Unsafe private index destination")
+        candidate = ".brain-" + secrets.token_hex(16) + ".tmp"
+        handle = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         0o600, dir_fd=fd)
+        temporary = candidate
+        with os.fdopen(handle, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path.name, src_dir_fd=fd, dst_dir_fd=fd)
+        temporary = None
+    finally:
+        try:
+            if temporary is not None:
+                os.unlink(temporary, dir_fd=fd)
+        finally:
+            os.close(fd)

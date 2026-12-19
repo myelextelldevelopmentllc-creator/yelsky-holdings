@@ -40,11 +40,19 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(self.select([a,a],T,T).selected,a)
     def test_actual_requires_exact_evidence(self):
         at=utc(2024,1,3,13,30)
-        a=fixture("a","published",date(2024,1,3),at,at,at)
+        a=ScheduleEvidence("fixture:gdp","a","published",None,None,None,at,at,"fixture",
+                           observed_publication_at=at)
         self.assertEqual(self.select([a],at,at).status,"published")
         self.assertFalse(self.select([a],at,at).data_availability_verified)
+        self.assertEqual(a.observed_publication_at,at)
         with self.assertRaises(ValueError):
-            replace(a,scheduled_at=None)
+            replace(a,observed_publication_at=None)
+        with self.assertRaises(ValueError):
+            fixture("a","published",date(2024,1,3),at,at,at)
+        with self.assertRaises(ValueError):
+            replace(a,observed_publication_at=at+timedelta(seconds=1))
+        with self.assertRaises(ValueError):
+            replace(a,state="cancelled")
         with self.assertRaises(ValueError):
             replace(a,rights="approved")
     def test_actual_bea_notice_boundaries(self):
@@ -55,9 +63,25 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual((a.prior_day,a.target_day),(date(2026,1,29),date(2026,2,20)))
         self.assertEqual(bea_notice_replay(SECOND,as_of_public=utc(2026,1,8,5),as_of_known=REVIEW_BOUND).state,"rescheduled_pending")
         self.assertEqual(bea_notice_replay(SECOND,as_of_public=utc(2026,1,16,5),as_of_known=REVIEW_BOUND).target_at,utc(2026,3,13,12,30))
-        self.assertEqual(bea_notice_replay(ADVANCE,as_of_public=utc(2026,2,20,13,30),as_of_known=REVIEW_BOUND).state,"published")
+        published=bea_notice_replay(ADVANCE,as_of_public=utc(2026,2,20,13,30),as_of_known=REVIEW_BOUND)
+        self.assertEqual(published.state,"published")
+        self.assertIsNone(published.target_at)
+        self.assertEqual(published.observed_publication_at,utc(2026,2,20,13,30))
+        self.assertIsNone(bea_notice_replay(SECOND,as_of_public=utc(2026,1,8,4,59),as_of_known=REVIEW_BOUND))
         self.assertIsNone(bea_notice_replay(ADVANCE,as_of_public=utc(2026,2,21),as_of_known=REVIEW_BOUND))
         self.assertEqual(len({r.record_digest for r in BEA_NOTICES}),4)
+
+    def test_observed_publication_can_follow_plan_and_be_known_later(self):
+        scheduled=fixture("a","scheduled",date(2024,1,3),T,T,utc(2024,1,3,13,30))
+        observed=utc(2024,1,4,14)
+        notice=utc(2024,1,4,15)
+        known=utc(2024,1,5)
+        release=ScheduleEvidence("fixture:gdp","b","published",None,None,None,notice,known,
+                                 "fixture",observed_publication_at=observed)
+        self.assertEqual(self.select([scheduled,release],notice,notice).status,
+                         "scheduled_time_elapsed_unverified")
+        self.assertEqual(self.select([scheduled,release],notice,known).selected,release)
+        self.assertFalse(self.select([scheduled,release],notice,known).data_availability_verified)
 
 class QuarantineTests(unittest.TestCase):
     def test_pair_review_preserves_both_releases(self):

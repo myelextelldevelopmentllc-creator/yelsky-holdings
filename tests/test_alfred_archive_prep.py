@@ -72,3 +72,19 @@ class AlfredArchiveTests(unittest.TestCase):
                    {"retrieved_at":datetime(2026,11,30)}):
             with self.assertRaises(ValueError):
                 self.parse(**kw)
+
+    def test_archive_cannot_be_promoted_by_rights_label_or_fred_cache(self):
+        from research.fred import fetch_fred, read_fred_snapshot
+        from pathlib import Path
+        import tempfile
+        for rights in ("reviewed_public_domain", "free_api", "manual_import", "approved"):
+            with self.subTest(rights=rights), self.assertRaises(ValueError):
+                self.parse(rights=rights)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy.json"
+            path.write_bytes(payload())
+            def denied(*args, **kwargs):
+                self.fail("FRED transport invoked")
+            self.assertEqual(fetch_fred("synthetic-key",path,opener=denied)["status"],"rights_blocked")
+            self.assertEqual(read_fred_snapshot(path)["series"],[])
+            self.assertEqual(path.read_bytes(),payload())

@@ -14,6 +14,7 @@ import json
 import re
 import sqlite3
 from urllib.parse import urlsplit
+from uuid import NAMESPACE_URL, uuid5
 
 METHOD = "listing-close-split-cash-entitlement-v1"
 
@@ -126,9 +127,35 @@ def _price(record, security_id, public, known):
     return _number(record["raw_close"], "raw_close")
 
 
-def reconstruct(db: sqlite3.Connection, *, security_id: int, start_price: dict,
+def _verify_action_identity(row):
+    """Verify the retained row against the existing corporate-action ID contract.
+
+    This detects inconsistent ledger rows, not authenticity of source evidence.
+    Keep the existing writer's canonical field order and UUID namespace.
+    """
+    source_fields = ("source", "source_record_id", "reviewer", "review_note")
+    if any(not isinstance(row[key], str) or not row[key] or row[key] != row[key].strip()
+           for key in source_fields):
+        raise ValueError("action_observation_integrity_failure")
+    seed = json.dumps([row["security_id"], row["source"], row["source_record_id"]],
+                      separators=(",", ":"))
+    action_id = str(uuid5(NAMESPACE_URL, "https://yelsky.local/corporate-action/" + seed))
+    fields = ("action_type", "announcement_date", "ex_date", "record_date", "pay_date",
+              "effective_date", "ratio_numerator", "ratio_denominator", "cash_amount",
+              "currency", "public_available_at", "first_known_at", "observed_at",
+              "evidence_url", "reviewer", "reviewed_at", "review_note")
+    revision = hashlib.sha256(json.dumps([row[key] for key in fields],
+        separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+    observation_id = str(uuid5(NAMESPACE_URL,
+        f"https://yelsky.local/corporate-action-observation/{action_id}/{revision}"))
+    if (row["action_id"], row["revision_key"], row["observation_id"]) != (
+            action_id, revision, observation_id):
+        raise ValueError("action_observation_integrity_failure")
+
+
+def _calculate(db: sqlite3.Connection, *, security_id: int, start_price: dict,
                 end_price: dict, coverage: dict, as_of_public: str, as_of_known: str) -> dict:
-    """Calculate one reviewed close-to-close interval and save exact inputs/output.
+    """Calculate one reviewed close-to-close interval without writing.
 
     Coverage is a caller-reviewed attestation for one listing and action source,
     not inferred from an empty ledger. Ambiguous revisions and action ordering
@@ -170,6 +197,7 @@ def reconstruct(db: sqlite3.Connection, *, security_id: int, start_price: dict,
         # Compare actual timestamps rather than variable-precision ISO strings.
         if not _timely(row, public, known, review=True):
             continue
+        _verify_action_identity(row)
         grouped.setdefault(row["action_id"], []).append(row)
 
     events = []
@@ -224,17 +252,40 @@ def reconstruct(db: sqlite3.Connection, *, security_id: int, start_price: dict,
     }
     serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     run_id = hashlib.sha256(serialized.encode()).hexdigest()
+    return {"run_id": run_id, **payload}
+
+
+def _persist(db: sqlite3.Connection, result: dict) -> None:
+    run_id = result["run_id"]
+    payload = {key: value for key, value in result.items() if key != "run_id"}
+    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     with _atomic(db, "price_reconstruction_insert"):
         db.execute("INSERT INTO price_reconstruction_runs VALUES (?,?,?,?) ON CONFLICT(run_id) DO NOTHING",
-                   (run_id, security_id, METHOD, serialized))
+                   (run_id, payload["security_id"], METHOD, serialized))
         saved = db.execute("SELECT payload_json FROM price_reconstruction_runs WHERE run_id=?", (run_id,)).fetchone()
         if saved is None or saved[0] != serialized:
             raise ValueError("run_conflict")
         get_run(db, run_id)
-    return {"run_id": run_id, **payload}
+
+
+def reconstruct(db: sqlite3.Connection, *, security_id: int, start_price: dict,
+                end_price: dict, coverage: dict, as_of_public: str, as_of_known: str) -> dict:
+    """Calculate and persist the reviewed interval in a single transaction."""
+    with _atomic(db, "price_reconstruction_calculate"):
+        result = _calculate(db, security_id=security_id, start_price=start_price,
+                            end_price=end_price, coverage=coverage,
+                            as_of_public=as_of_public, as_of_known=as_of_known)
+        _persist(db, result)
+        return result
 
 
 def get_run(db: sqlite3.Connection, run_id: str) -> dict | None:
+    """Validate and deterministically replay without inserting or changing rows."""
+    with _atomic(db, "price_reconstruction_read"):
+        return _read_run(db, run_id)
+
+
+def _read_run(db, run_id):
     row = db.execute("SELECT security_id, method, payload_json FROM price_reconstruction_runs WHERE run_id=?", (run_id,)).fetchone()
     if row is None:
         return None
@@ -250,4 +301,13 @@ def get_run(db: sqlite3.Connection, run_id: str) -> dict | None:
             or payload["security_id"] != security_id
             or payload.get("method") != METHOD or method != METHOD):
         raise ValueError("run_envelope_integrity_failure")
+    try:
+        expected = _calculate(db, security_id=security_id, start_price=payload["start_price"],
+            end_price=payload["end_price"], coverage=payload["coverage"],
+            as_of_public=payload["as_of_public"], as_of_known=payload["as_of_known"])
+    except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError) as exc:
+        raise ValueError("run_replay_integrity_failure") from exc
+    # Compare canonical digest, not Python equality (True == 1).
+    if expected["run_id"] != run_id:
+        raise ValueError("run_replay_integrity_failure")
     return {"run_id": run_id, **payload}

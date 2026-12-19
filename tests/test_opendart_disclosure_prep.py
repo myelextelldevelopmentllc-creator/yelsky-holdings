@@ -34,6 +34,8 @@ class DartDisclosureIntegrityTests(unittest.TestCase):
         self.assertEqual(s.rows[0].corporation,"00000001")
         self.assertEqual(s.rows[0].stock_code,"012340")
         self.assertIsNone(s.rows[1].stock_code)
+        self.assertEqual(s.rows[0].stock_binding_status,"provider_reported_unverified")
+        self.assertEqual(s.rows[1].stock_binding_status,"not_reported")
         self.assertEqual(s.rows[1].state,"withdrawn_as_observed")
         self.assertFalse(hasattr(s.rows[0],"report_nm"))
         self.assertFalse(hasattr(s.rows[0],"flr_nm"))
@@ -78,7 +80,7 @@ class DartDisclosureIntegrityTests(unittest.TestCase):
         self.assertFalse(hasattr(s.rows[1],"parent_id"))
 
     def test_public_and_local_cutoffs(self):
-        s=parse_fixture_pages(QUERY,[self.a,page(2,[row(2,rcept_dt="20240403")])])
+        s=parse_fixture_pages(QUERY,[self.a,page(2,[row(2,rcept_no="20240403000002",rcept_dt="20240403")])])
         for k in ("as_of_public","as_of_known"):
             args=dict(as_of_public=NOW,as_of_known=NOW)
             args[k]=NOW-timedelta(microseconds=1)
@@ -86,6 +88,14 @@ class DartDisclosureIntegrityTests(unittest.TestCase):
         self.assertEqual(len(s.visible_metadata(as_of_public=NOW,as_of_known=NOW)),1)
         next_day=datetime(2024,4,3,15,tzinfo=timezone.utc)
         self.assertEqual(len(s.visible_metadata(as_of_public=next_day,as_of_known=next_day)),2)
+
+    def test_receipt_prefix_and_explicit_filing_date_must_agree_in_fixture(self):
+        for bad in (row(2,rcept_dt="20240402"),
+                    row(2,rcept_no="20240230000002"),
+                    row(2,rcept_no="20240403000002")):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                parse_fixture_pages(QUERY,[self.a,page(2,[bad])])
+        self.assertFalse(production_enabled())
 
     def test_query_and_malformed_json_guards(self):
         for kw in ({"last_reprt_at":"Y"},{"rights":"approved"},{"page_count":101},

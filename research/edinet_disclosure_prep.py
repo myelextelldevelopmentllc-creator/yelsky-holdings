@@ -87,7 +87,7 @@ class Filing:
 
     @property
     def row_kind(self):
-        if self.withdrawal == "1" or self.edit == "1" or self.disclosure in ("1", "3"):
+        if self.withdrawal != "0" or self.edit == "1" or self.disclosure in ("1", "3"):
             return "event"
         return "document_state"
 
@@ -162,6 +162,8 @@ def parse_fixture(raw, *, file_date, retrieved_at, rights="synthetic_only"):
         operated = _minute(row["opeDateTime"]) if "opeDateTime" in row else None
         if any(t is not None and t.astimezone(timezone.utc) > known for t in (submitted, operated)):
             raise ValueError("event after retrieval")
+        if submitted is not None and operated is not None and operated < submitted:
+            raise ValueError("operation before submission")
         start = _day(row["periodStart"]) if row.get("periodStart") is not None else None
         end = _day(row["periodEnd"]) if row.get("periodEnd") is not None else None
         if start is not None and end is not None and start > end:
@@ -194,9 +196,10 @@ def _eligible_rows(rows, document_id, mode, cutoff):
     blocked = set()
     for row in rows:
         by_id.setdefault(row.document_id, []).append(row)
-        if row.row_kind == "event" and row.parent_id is not None:
+        if row.parent_id is not None and row.state != "listed_eligible":
             blocked.add(row.parent_id)
     current, visited = document_id, set()
+    child = None
     while current is not None:
         if current in visited or current in blocked:
             return False
@@ -210,6 +213,16 @@ def _eligible_rows(rows, document_id, mode, cutoff):
             return False
         if current == document_id and not row.formats[mode - 1]:
             return False
+        # A linked filing is not automatically an amendment by the same filer.
+        # This deliberately conservative synthetic gate abstains on an
+        # unverified, conflicting or chronologically impossible parent link.
+        if child is not None and (
+                not row.filer_code or row.filer_code != child.filer_code
+                or (row.corporate_number is not None and child.corporate_number is not None
+                    and row.corporate_number != child.corporate_number)
+                or row.submitted_minute > child.submitted_minute):
+            return False
+        child = row
         current = row.parent_id
     return True
 
