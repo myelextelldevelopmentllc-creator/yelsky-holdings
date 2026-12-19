@@ -221,7 +221,10 @@ export class GraphiteStore {
         await txn.put("flightBudget",budget);
         return true;
       });
-      if(!allowed) return {status:"flight-quota"};
+      if(!allowed) {
+        const budget=await this.db.get("flightBudget");
+        return {status:"flight-quota",until:Math.max(budget?.until||0,budget?.used>=480?budget.reset:0)};
+      }
     }
     const cache = {until:now+source.ttl*1000,payload:null,status:"pending"};
     await this.db.put(key,cache);
@@ -268,7 +271,8 @@ export class GraphiteStore {
         return Response.json({...data.payload,rows});
       }
       return data.payload ? Response.json(data.payload) :
-        new Response(null,{status:503,headers:{"X-Feed-Status":data.status}});
+        new Response(null,{status:503,headers:{"X-Feed-Status":data.status,
+          ...((data.until>Date.now())?{"Retry-After":String(Math.ceil((data.until-Date.now())/1000))}:{})}});
     }
     // A random bearer selects a single vault. Neither the pairing key nor plaintext
     // is sent here. The object ID is derived by the front Worker, never by clients.
@@ -308,7 +312,7 @@ export default {
     const vault=kind==="vault";
     if (!sites.includes(origin) || (!vault && !Object.hasOwn(sources,kind))) return response(403);
     const headers={"Access-Control-Allow-Origin":origin,"Vary":"Origin","Cache-Control":"no-store",
-      "X-Content-Type-Options":"nosniff","Access-Control-Allow-Headers":"Authorization, If-Match, Content-Type","Access-Control-Expose-Headers":"X-Feed-Status",
+      "X-Content-Type-Options":"nosniff","Access-Control-Allow-Headers":"Authorization, If-Match, Content-Type","Access-Control-Expose-Headers":"X-Feed-Status, Retry-After",
       "Access-Control-Allow-Methods":vault?"GET, PUT, DELETE":"GET"};
     if(req.method==="OPTIONS") return new Response(null,{status:204,headers});
     if (!["GET",...(vault?["PUT","DELETE"]:[])].includes(req.method)) return response(405);
@@ -325,7 +329,10 @@ export default {
     const clean = new Request(req);
     clean.headers.delete("Authorization");
     const result=await stub.fetch(clean);
-    if (!vault && result.status===503) headers["X-Feed-Status"]=result.headers.get("X-Feed-Status");
+    if (!vault && result.status===503) {
+      headers["X-Feed-Status"]=result.headers.get("X-Feed-Status");
+      if(result.headers.has("Retry-After")) headers["Retry-After"]=result.headers.get("Retry-After");
+    }
     return new Response(result.body,{status:result.status,headers:{...headers,"Content-Type":"application/json"}});
   }
 };

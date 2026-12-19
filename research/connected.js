@@ -268,9 +268,18 @@ function initTraffic() {
     const controller=task=new AbortController();
     try {
       const res=await fetch(connectedHost+selected+(area?"?"+new URLSearchParams(area):""),{credentials:"omit",redirect:"error",signal:controller.signal});
-      if(res.headers.get("X-Feed-Status")==="flight-quota") {
+      if(selected==="flights"&&["flight-quota","http-429"].includes(res.headers.get("X-Feed-Status"))) {
         if(task!==controller||controller.signal.aborted) return;
-        stop();status.textContent="The shared flight feed has reached its request limit. Try again later.";return;
+        const center=area||{lat:60,lon:25};
+        const seconds=Number(res.headers.get("Retry-After"));
+        const retry=Number.isSafeInteger(seconds)&&seconds>0&&seconds<=172800?
+          " Try again after "+new Date(Date.now()+seconds*1000).toISOString().slice(0,19).replace("T"," ")+" UTC.":" Try again later.";
+        stop();
+        status.textContent="The shared flight feed has reached its request limit."+retry;
+        const link=connectedLink("Open ADSB.lol map ↗","https://adsb.lol/?"+new URLSearchParams({...center,zoom:7}));
+        link.id="flight-map-alternative";
+        source.append(link," · View this area on the provider’s site. The link shares the map center. The external map includes unfiltered traffic.");
+        return;
       }
       if(!res.ok) throw Error();
       const result=await res.json();
