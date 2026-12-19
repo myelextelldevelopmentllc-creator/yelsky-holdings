@@ -7,12 +7,12 @@ identity is merged and reviewed.
 """
 from __future__ import annotations
 
-from .reviewed_temporal import register_utc_key, utc_key
+from .reviewed_temporal import register_utc_key, reviewed_instant, utc_key
 
 import hashlib
 import json
 import sqlite3
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from uuid import NAMESPACE_URL, uuid5
 
@@ -69,13 +69,8 @@ def rollback(db: sqlite3.Connection) -> None:
 
 
 def _timestamp(value: str, name: str) -> str:
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except (AttributeError, TypeError, ValueError) as exc:
-        raise ValueError(f"{name}_invalid") from exc
-    if parsed.tzinfo is None:
-        raise ValueError(f"{name}_timezone_required")
-    return parsed.astimezone(timezone.utc).isoformat()
+    return reviewed_instant(value, invalid=f"{name}_invalid",
+                            naive=f"{name}_timezone_required").isoformat()
 
 
 def _date(value: str | None, name: str) -> str | None:
