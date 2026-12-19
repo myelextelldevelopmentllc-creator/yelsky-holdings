@@ -62,13 +62,28 @@ export function board(url) {
 }
 
 
-function maritimeMap() {
+export function maritimeMap(url) {
+  const q=url.searchParams;
+  let init="";
+  if(q.has("mmsi")) {
+    if(q.size!==1||!/^[2-7]\d{8}$/.test(q.get("mmsi"))) return response(400);
+    init="var mst_mmsi="+Number(q.get("mmsi"))+";";
+  } else if(q.size) {
+    if(q.size!==2) return response(400);
+    for(const [key,limit] of [["lat",85],["lon",180]]) {
+      const raw=q.get(key);
+      if(!/^-?\d{1,3}(?:\.\d{1,6})?$/.test(raw)||Math.abs(+raw)>limit) return response(400);
+    }
+    init="var mst_lat="+Number(q.get("lat"))+",mst_lng="+Number(q.get("lon"))+",mst_zoom=10;";
+  }
+  const nonce=crypto.randomUUID();
+
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Global AIS · MyShipTracking</title>
 <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style>
-<body><script id="myshiptrackingscript" src="https://www.myshiptracking.com/js/widgetApi.js" async defer></script></body></html>`,{headers:{
+<body><script nonce="${nonce}">${init}</script><script id="myshiptrackingscript" src="https://www.myshiptracking.com/js/widgetApi.js" async defer></script></body></html>`,{headers:{
     "Content-Type":"text/html; charset=UTF-8","Referrer-Policy":"origin",
-    "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; script-src https://www.myshiptracking.com; frame-src https://*.myshiptracking.com https://myshiptracking.com; frame-ancestors "+sites.join(" ")+"; base-uri 'none'; form-action 'none'"
+    "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+nonce+"' https://www.myshiptracking.com; frame-src https://*.myshiptracking.com https://myshiptracking.com; frame-ancestors "+sites.join(" ")+"; base-uri 'none'; form-action 'none'"
   }});
 }
 
@@ -91,7 +106,7 @@ const sources = {
 };
 export function positions(kind,data,now,area=null) {
   const rows = new Map();
-  const add = (id,time,lon,lat) => {
+  const add = (id,time,lon,lat,extra={}) => {
     if (!Number.isFinite(time) || time>now+5000 || now-time>300000 ||
         !Number.isFinite(lon) || !Number.isFinite(lat) ||
         Math.abs(lon)>180 || Math.abs(lat)>90 ||
@@ -102,7 +117,7 @@ export function positions(kind,data,now,area=null) {
       const chord=Math.sin((lat-area.lat)*rad/2)**2+Math.cos(lat*rad)*Math.cos(area.lat*rad)*Math.sin((lon-area.lon)*rad/2)**2;
       if(chord>Math.sin(area.range/3440/2)**2) return;
     }
-    rows.set(id,{id,time,lon,lat});
+    rows.set(id,{id,time,lon,lat,...extra});
   };
   if (kind==="flights") {
     const at = data.now>1e12 ? data.now : data.now*1000;
@@ -118,14 +133,64 @@ export function positions(kind,data,now,area=null) {
       if (/^\d{1,6}$/.test(row.trainNumber)) add("Train "+row.trainNumber,Date.parse(row.timestamp),lon,lat);
     } else {
       const p = row.properties || {}, id = p.mmsi ?? row.mmsi ?? row.id;
-      if (/^[2-7]\d{8}$/.test(id)) add("MMSI "+id,p.timestampExternal ?? p.timestamp,lon,lat);
+      if (/^[2-7]\d{8}$/.test(id)) {
+        const extra={};
+        if(Number.isFinite(p.sog)&&p.sog>=0&&p.sog<102.3) extra.knots=p.sog;
+        if(Number.isFinite(p.cog)&&p.cog>=0&&p.cog<360) extra.course=p.cog;
+        add("MMSI "+id,p.timestampExternal ?? p.timestamp,lon,lat,extra);
+      }
     }
   }
   return [...rows.values()].sort((a,b)=>b.time-a.time).slice(0,1000);
 }
 
+// Fintraffic supplies a separate daily window of self-reported AIS particulars.
+// ETA is the AIS month/day/hour/minute bit field. It has no year.
+export function vesselIndex(data,now) {
+  const index=new Map();
+  const clean=(value,max)=>typeof value==="string" && /^[ -~]+$/.test(value) ?
+    value.slice(0,max).replace(/[@ ]+$/,"").trim() : "";
+  for(const r of data) {
+    if(!/^[2-7]\d{8}$/.test(r?.mmsi)||!Number.isSafeInteger(r.timestamp)||r.timestamp>now+5000||
+      now-r.timestamp>86400000||index.get(String(r.mmsi))?.updated>=r.timestamp) continue;
+    const item={updated:r.timestamp,name:clean(r.name,20),destination:clean(r.destination,20),call:clean(r.callSign,7)};
+    if(/^[1-9]\d{6}$/.test(r.imo)) item.imo=String(r.imo);
+    if(Number.isInteger(r.draught)&&r.draught>0&&r.draught<=255) item.draught=r.draught/10;
+    if(Number.isInteger(r.shipType)&&r.shipType>0&&r.shipType<100) item.type=r.shipType;
+    if(Number.isInteger(r.eta)&&r.eta>0&&r.eta<1048576) {
+      const month=r.eta>>16,day=r.eta>>11&31,hour=r.eta>>6&31,minute=r.eta&63;
+      if(month>=1&&month<=12&&day>=1&&day<=new Date(Date.UTC(2000,month,0)).getUTCDate()&&hour<24&&minute<60) {
+        const two=n=>String(n).padStart(2,"0");
+        item.eta=two(month)+"-"+two(day)+" "+two(hour)+":"+two(minute);
+      }
+    }
+    index.set(String(r.mmsi),item);
+  }
+  return index;
+}
 export class GraphiteStore {
   constructor(ctx) { this.db=ctx.storage; }
+  async vesselDetails() {
+    // Keep this join outside the durable position cache. A detail outage must
+    // never suppress, delay indefinitely or change the clock on a position.
+    const now=Date.now();
+    if(this.detailUntil>now) return this.details;
+    this.detailUntil=now+300000;
+    this.details=(async()=>{
+      try {
+        const res=await fetch("https://meri.digitraffic.fi/api/ais/v1/vessels?from="+(now-86400000),
+          {headers:{"Digitraffic-User":"Yelsky/Graphite 1.0","Accept-Encoding":"gzip",
+            "User-Agent":"YELSKY-Site-Health/1.0","Accept":"application/json"},
+            redirect:"manual",signal:AbortSignal.timeout(6500)});
+        if(res.status===429) this.detailUntil=now+1000*Math.max(900,Number(res.headers.get("Retry-After"))||0);
+        if(!res.ok) return new Map();
+        const data=await res.json();
+        if(Array.isArray(data)&&data.length<15000) return vesselIndex(data,Date.now());
+      } catch {}
+      return new Map();
+    })();
+    return this.details;
+  }
   async traffic(kind,area) {
     this.pending??=new Map();
     const key=area?"area:"+area.lat+","+area.lon:"cache";
@@ -194,7 +259,14 @@ export class GraphiteStore {
       let area;
       try {area=kind==="flights"?flightArea(new URL(req.url)):null;}
       catch {return response(400);}
-      const data = await this.traffic(kind,area);
+      const [data,details]=await Promise.all([this.traffic(kind,area),kind==="vessels"?this.vesselDetails():null]);
+      if(details && data.payload) {
+        const rows=data.payload.rows.map(r=>{
+          const ship=details.get(r.id.slice(5));
+          return ship && Date.now()-ship.updated<=86400000 ? {...r,ship} : r;
+        });
+        return Response.json({...data.payload,rows});
+      }
       return data.payload ? Response.json(data.payload) :
         new Response(null,{status:503,headers:{"X-Feed-Status":data.status}});
     }
@@ -230,7 +302,7 @@ export default {
   async fetch(req,env) {
     const url=new URL(req.url), kind=url.pathname.slice(1);
     if(kind==="board" && req.method==="GET") return board(url);
-    if(kind==="maritime" && req.method==="GET") return maritimeMap();
+    if(kind==="maritime" && req.method==="GET") return maritimeMap(url);
     if (kind==="market" && req.method==="GET") return market(url);
     const origin=req.headers.get("Origin");
     const vault=kind==="vault";

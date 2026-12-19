@@ -40,6 +40,11 @@ def fixture(route):
             assert "synthetic" not in request.post_data
             item = {"revision":item.get("revision",0)+1,"box":request.post_data}
             storage[auth] = item
+    elif path=="vessels":
+        now=int(time.time()*1000)
+        item={"kind":path,"rows":[{"id":"MMSI 230123456","time":now,"lon":25,"lat":60,"knots":0,
+            "ship":{"name":"SYNTHETIC","destination":"TEST PORT","draught":6.8,"eta":"12-31 08:15","updated":now}}],
+            "retrieved":now,"interval":60}
     else:
         item = {"kind":path,"rows":[{"id":"ABC123","lon":25,"lat":60,"time":int(time.time()*1000)}],
                 "retrieved":int(time.time()*1000),"interval":60}
@@ -277,8 +282,32 @@ def tracking(page):
             else:
                 expect(frame.locator("canvas, .ol-viewport, .maplibregl-map").first).to_be_visible(timeout=45000)
         print(kind,"world map loaded")
+    ports=page.locator("#ais-port")
+    assert ports.locator("option").count()>1000
+    ports.select_option("1.2928,103.7221")
+    page.locator("#ais-open-port").click()
+    expect(page.locator("#live-traffic iframe")).to_have_attribute("src", HOST+"maritime?lat=1.2928&lon=103.7221")
+    if online:
+        frame=page.frame_locator("#live-traffic iframe").frame_locator("iframe").first
+        expect(frame.locator("canvas").first).to_be_attached(timeout=30000)
+        uri=page.frame_locator("#live-traffic iframe").locator("iframe").first.get_attribute("src")
+        print("Singapore AIS frame", "1.2928" in uri and "103.7221" in uri,flush=True)
+        assert "1.2928" in uri and "103.7221" in uri
+    page.locator("#ais-mmsi").fill("000")
+    page.locator("#ais-locate").click()
+    expect(page.locator("#live-traffic")).to_contain_text("nine-digit")
+    expect(page.locator("#live-traffic iframe")).to_have_count(0)
+    if not online:
+        page.locator("#track-vessels").click()
+        page.locator("#live-traffic input[placeholder]").fill("test port")
+        page.locator("#live-traffic").get_by_text("SYNTHETIC · MMSI 230123456").click()
+        for text in ["Draught 6.8 m","0 kn","ETA 12-31 08:15 UTC","1 observed point"]:
+            expect(page.locator("#live-traffic")).to_contain_text(text)
+        page.locator("#live-traffic").get_by_text("Locate on world map").click()
+        expect(page.locator("#live-traffic iframe")).to_have_attribute("src",HOST+"maritime?mmsi=230123456")
     assert page.locator("#flight-center option").count()>800
-    page.locator("#world-flights").click()
+    page.locator("#world-flights").focus()
+    page.locator("#world-flights").press("Enter")
     expect(page.locator("#live-traffic svg circle").first).to_be_attached(timeout=30000)
     expect(page.locator("#live-traffic svg")).to_have_attribute("aria-label","Flights · ADS-B · 40.6, -73.8")
     assert page.locator("#live-traffic iframe").count()==0
@@ -287,6 +316,10 @@ def tracking(page):
         page.locator("#track-"+kind).click()
         expect(page.locator("#live-traffic svg circle").first).to_be_attached(timeout=30000)
         print(kind,page.locator("#live-traffic svg circle").count(),"mapped")
+        if kind=="vessels" and online:
+            page.locator("#live-traffic tbody button").first.click()
+            expect(page.locator("#live-traffic")).to_contain_text("observed point")
+            print("Vessel particulars available", "Particulars reported" in page.locator("#live-traffic").inner_text(),flush=True)
     page.locator("#live-traffic input[placeholder]").fill("ZZZZZZZZZ")
     expect(page.locator("#live-traffic svg")).to_have_count(0)
     page.locator("#live-traffic input[placeholder]").fill("")

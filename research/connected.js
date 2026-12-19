@@ -111,6 +111,37 @@ function initTraffic() {
     "geOps · positions are estimated from timetables unless a real-time indicator is shown. Check the source for each vehicle."));
   rail.id="world-rail";
   world.append(ships,rail);
+  const marine=tn("div",undefined,"monitor-controls"),ports=tn("select"),number=tn("input");
+  ports.id="ais-port";
+  ports.setAttribute("aria-label","World port");
+  ports.append(new Option("Choose a port",""));
+  for(const [,name,x,y] of atlasData.points.filter(r=>r[0]==="port"&&Math.abs(r[3])<=85).sort((a,b)=>a[1].localeCompare(b[1])))
+    ports.append(new Option(name+" · "+y+"°, "+x+"°",[y,x].join(",")));
+  const openPort=tb("View port",()=>{
+    if(!ports.value) return;
+    const [lat,lon]=ports.value.split(",");
+    showMap("MyShipTracking",connectedHost+"maritime?"+new URLSearchParams({lat,lon}),
+      "MyShipTracking · "+ports.selectedOptions[0].text+" · reference location from Natural Earth.");
+  });
+  openPort.id="ais-open-port";
+  openPort.disabled=true;
+  ports.onchange=()=>{openPort.disabled=!ports.value;};
+  number.id="ais-mmsi";number.inputMode="numeric";number.maxLength=9;
+  number.setAttribute("aria-label","Vessel MMSI");
+  const locate=mmsi=>{
+    if(!/^[2-7]\d{8}$/.test(mmsi)) {
+      stop();status.textContent="Enter a nine-digit vessel MMSI starting with 2–7.";return;
+    }
+    number.value=mmsi;
+    showMap("MyShipTracking",connectedHost+"maritime?mmsi="+mmsi,
+      "MyShipTracking · requested MMSI "+mmsi+". Confirm the identifier and last report on the map. Some vessels have no recent signal.");
+  };
+  const find=tb("Locate vessel",()=>locate(number.value.trim()));
+  find.id="ais-locate";
+  marine.append(tn("strong","World AIS"),ports,openPort,"MMSI",number,find);
+  world.after(marine,tn("p","View port and Locate vessel send only the selected coordinates or public MMSI to MyShipTracking. No AISStream account is needed.","val-note"));
+  let tracked="";
+  const trails=new Map();
   const airports=tn("select"), latitude=tn("input"),longitude=tn("input");
   airports.id="flight-center";
   airports.setAttribute("aria-label","Flight map center");
@@ -143,7 +174,7 @@ function initTraffic() {
     display.replaceChildren();
     status.textContent="Select a feed to start. Positions expire after five minutes. For research only.";
     source.replaceChildren();
-    data=null;area=null;filter.hidden=false;
+    data=null;area=null;filter.hidden=false;tracked="";trails.clear();
     selected="";
     for (const b of Object.values(buttons)) b.setAttribute("aria-pressed","false");
   }
@@ -151,7 +182,8 @@ function initTraffic() {
     clearTimeout(expiry);
     if (!data) return;
     const fresh=data.rows.filter(r=>Date.now()-r.time<300000);
-    const rows=fresh.filter(r=>r.id.toLowerCase().includes(filter.value.trim().toLowerCase()));
+    const query=filter.value.trim().toLowerCase();
+    const rows=fresh.filter(r=>[r.id,r.ship?.name,r.ship?.call,r.ship?.destination,r.ship?.imo].join(" ").toLowerCase().includes(query));
     display.replaceChildren();
     status.textContent=rows.length+" of "+fresh.length+" recent positions · "+feeds[selected]+
       " · retrieved "+new Date(data.retrieved).toISOString().slice(0,19).replace("T"," ")+" UTC · refresh every "+data.interval+"s";
@@ -189,7 +221,7 @@ function initTraffic() {
     const xPos=x=>180+center.lon+((x-center.lon+540)%360)-180;
     const dots=rows.map(r=>draw("circle",{cx:xPos(r.lon),cy:90-r.lat,r:.066*scale,fill:"var(--accent)",stroke:"var(--ink)","stroke-width":.01},r.id+" · "+format(r.time)));
     const table=tn("div"), detail=tn("p","Select a dot or identifier to locate a position.");
-    let page=0, active;
+    let page=0, active, line;
     const focus=i=>{
       active?.setAttribute("r",.066*scale);
       active?.setAttribute("fill","var(--accent)");
@@ -198,15 +230,34 @@ function initTraffic() {
       active.setAttribute("fill","var(--gold)");
       svg.append(active);
       const r=rows[i];
+      tracked=r.id;
+      line?.remove();
       detail.textContent=[r.id,Math.abs(r.lat).toFixed(4)+(r.lat<0?"° S":"° N"),Math.abs(r.lon).toFixed(4)+(r.lon<0?"° W":"° E"),format(r.time)+" UTC"].join(" · ");
+      if(selected==="vessels") {
+        const v=r.ship,history=trails.get(r.id)||[];
+        const label=[v?.name,v?.call,v?.imo&&"IMO "+v.imo,
+          r.knots!=null&&r.knots+" kn",r.course!=null&&"Course "+r.course+"°",
+          v?.type&&"AIS type "+v.type,v?.destination&&"Reported destination "+v.destination,
+          v?.eta&&"ETA "+v.eta+" UTC (month-day, no year)",v?.draught&&"Draught "+(v.draught===25.5?"≥":"")+v.draught+" m",
+          v?"Particulars reported "+new Date(v.updated).toISOString().slice(0,16).replace("T"," ")+" UTC":"No recent vessel particulars"];
+        detail.append(tn("br"),label.filter(Boolean).join(" · "),tn("br"),
+          tn("span",history.length+" observed point"+(history.length===1?"":"s")+" in this tab · up to 30 minutes. "),
+          tb("Locate on world map",()=>locate(r.id.slice(5))));
+        if(history.length>1) {
+          const d=history.map((p,n)=>(!n||p.time-history[n-1].time>300000?"M":"L")+xPos(p.lon)+" "+(90-p.lat)).join(" ");
+          line=draw("path",{d,fill:"none",stroke:"var(--gold)","stroke-width":.035,"pointer-events":"none"});
+        }
+      }
     };
+    const activeRow=rows.findIndex(r=>r.id===tracked);
+    if(activeRow>=0) focus(activeRow);
     dots.forEach((dot,i)=>dot.onclick=()=>focus(i));
     function render() {
       const prev=tb("Previous",()=>{page--;render();}),next=tb("Next",()=>{page++;render();});
       prev.disabled=!page;
       next.disabled=(page+1)*12>=rows.length;
       table.replaceChildren(terminalTable(["Identifier","Latitude","Longitude","Seen UTC"],
-        rows.slice(12*page,12*page+12).map((r,i)=>[tb(r.id,()=>focus(12*page+i)),r.lat.toFixed(4),r.lon.toFixed(4),format(r.time)])),
+        rows.slice(12*page,12*page+12).map((r,i)=>[tb(r.ship?.name?r.ship.name+" · "+r.id:r.id,()=>focus(12*page+i)),r.lat.toFixed(4),r.lon.toFixed(4),format(r.time)])),
         prev,tn("span"," "+(page+1)+" / "+Math.ceil(rows.length/12)+" "),next);
     }
     render();
@@ -225,6 +276,15 @@ function initTraffic() {
       const result=await res.json();
       if (task!==controller || controller.signal.aborted) return;
       if (result.kind!==selected) throw Error();
+      if(selected==="vessels") {
+        const live=new Set(result.rows.map(r=>r.id));
+        for(const key of trails.keys()) if(!live.has(key)) trails.delete(key);
+        for(const row of result.rows) {
+          const history=(trails.get(row.id)||[]).filter(p=>Date.now()-p.time<1800000);
+          if(!history.length||row.time>history.at(-1).time) history.push({time:row.time,lon:row.lon,lat:row.lat});
+          trails.set(row.id,history.slice(-31));
+        }
+      }
       data=result;
       paint();
     } catch {
@@ -240,6 +300,7 @@ function initTraffic() {
       stop();
       filter.value="";
       selected=key;area=center;
+      filter.placeholder=key==="vessels"?"Ship, MMSI, IMO or destination":"Find ID or callsign";
       buttons[key].setAttribute("aria-pressed","true");
       status.textContent="Loading "+label+"…";
       source.append(...(key==="flights"?[connectedLink("ADSB.lol","https://www.adsb.lol/")," · ",
@@ -247,6 +308,7 @@ function initTraffic() {
         [connectedLink("Fintraffic / Digitraffic","https://www.digitraffic.fi/en/")," · ",
         connectedLink("CC BY 4.0","https://creativecommons.org/licenses/by/4.0/")]),
         " · Filtered and reformatted, up to 1,000 positions. No warranty. Never use for navigation. Independent of the historical cutoff.");
+      if(key==="vessels") source.append(" AIS voyage details are self-reported. Select a ship for its recent track. Stop or leave Atlas to clear this tab’s tracks.");
       refresh();
   }
   for (const [key,label] of Object.entries(feeds)) {
