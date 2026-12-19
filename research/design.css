@@ -3520,3 +3520,6 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 #owner-price>div:first-child{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 #owner-price output{font:600 14px/22px monospace;color:var(--ink);display:block;margin:6px 0}
 #owner-price :is(input,button,a){margin:4px;max-width:96%}
+#live-traffic iframe {width:100%;height:clamp(510px,75vh,900px);border:0;display:block;background:var(--bg)}
+#live-traffic input[type=number]{width:7rem}
+#flight-center {max-width:min(100%,23rem)}

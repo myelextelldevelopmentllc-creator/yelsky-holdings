@@ -225,13 +225,31 @@ def market(page):
 def tracking(page):
     page.evaluate("location.hash='atlas'")
     page.locator("#live-traffic summary").click()
+    if not online:
+        page.route("https://mobility.portal.geops.io/**",lambda r:r.fulfill(body="Transit map",content_type="text/html"))
+    for kind in ("vessels","rail"):
+        page.locator("#world-"+kind).click()
+        frame=page.frame_locator("#live-traffic iframe")
+        expect(page.locator("#live-traffic iframe")).to_be_visible()
+        if online:
+            if kind=="vessels":
+                expect(frame.locator("iframe").first).to_be_visible(timeout=25000)
+            else:
+                expect(frame.locator("canvas, .ol-viewport, .maplibregl-map").first).to_be_visible(timeout=45000)
+        print(kind,"world map loaded")
+    assert page.locator("#flight-center option").count()>800
+    page.locator("#world-flights").click()
+    expect(page.locator("#live-traffic svg circle").first).to_be_attached(timeout=30000)
+    expect(page.locator("#live-traffic svg")).to_have_attribute("aria-label","Flights · ADS-B · 40.6, -73.8")
+    assert page.locator("#live-traffic iframe").count()==0
+    print("New York area flights",page.locator("#live-traffic svg circle").count()-1)
     for kind in ("flights","vessels","trains"):
         page.locator("#track-"+kind).click()
         expect(page.locator("#live-traffic svg circle").first).to_be_attached(timeout=30000)
         print(kind,page.locator("#live-traffic svg circle").count(),"mapped")
-    page.locator("#live-traffic input").fill("ZZZZZZZZZ")
+    page.locator("#live-traffic input[placeholder]").fill("ZZZZZZZZZ")
     expect(page.locator("#live-traffic svg")).to_have_count(0)
-    page.locator("#live-traffic input").fill("")
+    page.locator("#live-traffic input[placeholder]").fill("")
     page.locator("#live-traffic").get_by_text("Stop",exact=True).click()
     expect(page.locator("#live-traffic svg")).to_have_count(0)
 

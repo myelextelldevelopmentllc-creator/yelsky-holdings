@@ -74,6 +74,13 @@ for kind in ("vessels","flights","trains"):
             diagnose(kind)
         except Exception as problem:
             print(kind, type(problem).__name__,getattr(problem,"code",""))
+for lat,lon in [(40.6,-73.8),(35.5,139.8),(-33.9,151.2)]:
+    try:
+        area=api(f"flights?lat={lat}&lon={lon}")
+        assert area["region"]==dict(lat=lat,lon=lon,range=150) and area["rows"]
+        print("Flight region",lat,lon,"positions",len(area["rows"]))
+    except Exception:
+        errors.append(f"flight region {lat} {lon}")
 try:
     check_vault()
 except Exception as exc:

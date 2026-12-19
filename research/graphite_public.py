@@ -44,7 +44,7 @@ def render(root, site):
     (site / "_headers").write_text("""/*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; frame-src https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev https://yelsky-connected.myel-extelldevelopmentllc.workers.dev; connect-src 'self' https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev wss://ws.finnhub.io https://finnhub.io/api/v1/ https://yelsky-connected.myel-extelldevelopmentllc.workers.dev; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; frame-src https://mobility.portal.geops.io https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev https://yelsky-connected.myel-extelldevelopmentllc.workers.dev; connect-src 'self' https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev wss://ws.finnhub.io https://finnhub.io/api/v1/ https://yelsky-connected.myel-extelldevelopmentllc.workers.dev; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
   Cache-Control: no-cache
 """)
     anchors = set()
