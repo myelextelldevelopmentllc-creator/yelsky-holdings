@@ -1,0 +1,22 @@
+const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
+const run=vm.runInNewContext(["economic_accounts","release_analysis"].map(n=>fs.readFileSync("research/"+n+".js","utf8")).join("\n")+";releaseAnalysis");
+const row={period:"2024",area:"Test",category:"Synthetic",source:"Synthetic",known:"2025-02-01"};
+const get=(analysis,...rows)=>run({analysis,definition:"Synthetic",adjustment:"NSA",basis:"2021 USD",weighting:"Published",
+  rows:rows.map(r=>({...row,...r}))},"2025-05-01").rows[0];
+assert.equal(get("Energy dependence",{imports:50,exports:60,supply:200})[7],-5);
+const stocks={commercial:120,strategic:null,period:"2025-01-17"};
+assert.equal(get("Oil inventories",stocks,{...stocks,commercial:100,period:"2025-01-10"})[5],20);
+assert.equal(get("Oil inventories",stocks,{...stocks,commercial:100,period:"2025-01-11"})[5],null);
+const bill={households:200,centsKwh:10,expenditure:10000,income:200000};
+assert.equal(get("Residential energy burden",bill)[8],5);
+assert.equal(get("Residential energy burden",{...bill,income:0})[8],null);
+const energy={energy:1000,sectorEnergy:300,gdp:20,population:5000,sectorOutput:10};
+assert.equal(get("Energy intensity",energy)[5],200);
+assert.equal(get("Energy intensity",{...energy,sectorOutput:null})[7],null);
+const notice={kind:"SPS",products:"Synthetic",status:"Notified",period:"2025-01-10",deadline:"2025-05-01"};
+assert.equal(get("SPS and TBT notices",notice,{...notice,known:"2025-05-10",deadline:null})[7],"Due today");
+const qr={...notice,measure:"Quota",tariffLine:"010101",justification:"Synthetic",start:"2025-06-01",end:null};
+assert.equal(get("Quantitative restrictions",qr)[9],"Future");
+assert.throws(()=>get("Quantitative restrictions",{...qr,tariffLine:10101}));
+assert.throws(()=>get("SPS and TBT notices",{...notice,kind:"Unknown"}));
+console.log("Energy balance, stocks, burden, intensity, notification dates and restriction checks passed.");

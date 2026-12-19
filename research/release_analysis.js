@@ -12,7 +12,13 @@ const releaseGuide={
   "Crops":"Annual · production and harvestedArea. Specify crop, quantity and area units in definition. Suppression must use null.",
   "Grid energy":"Daily · generationMwh, loadMwh, observedHours and expectedHours. Use one time zone. Incomplete days are withheld.",
   "Disaster impacts":"Daily · identify event in category. lossLow and lossHigh in USD millions, deaths as counts. Use cumulative estimates. No aggregation across events.",
-  "Yield validation":"Annual · one official crop and yield unit. Use area as region, category as crop and yield as the observed quantity per harvested area. Include target year in targetYear."
+  "Yield validation":"Annual · one official crop and yield unit. Use area as region, category as crop and yield as the observed quantity per harvested area. Include target year in targetYear.",
+  "Energy dependence":"Annual · imports, exports and total energy supply in TJ. Net exporters can have negative dependence.",
+  "Oil inventories":"Weekly · commercial crude excluding reserves and strategic stocks in thousand barrels. Use null for missing. Changes require seven days.",
+  "Residential energy burden":"Annual · centsKwh, households, expenditure and income in USD for one identical population. Ratio of aggregates only.",
+  "Energy intensity":"Annual · energy and sectorEnergy in TJ, population, gdp and sectorOutput in millions. Supply file basis and weighting. Intensity does not measure causal efficiency.",
+  "SPS and TBT notices":"Daily · notification date as period. Use notice ID in category, kind (SPS or TBT), products, status and deadline (ISO date or null). A notice does not enact law.",
+  "Quantitative restrictions":"Daily · notification date as period. Use measure ID and line in category. Include tariffLine, measure, justification, status, start and inclusive end (dates or null). Verify status independently."
 };
 
 function validateYields(packet,cutoff) {
@@ -166,6 +172,49 @@ function releaseAnalysis(packet,cutoff) {
           values=[r.observedHours+"/"+r.expectedHours,full?r.generationMwh:null,full?r.loadMwh:null,full?r.generationMwh-r.loadMwh:null];
           break;
         }
+        case "Energy dependence":
+          fields(r,"imports exports supply",nn);
+          columns=["Imports TJ","Exports TJ","Supply TJ","Net imports TJ","Net imports / supply %"];
+          values=[r.imports,r.exports,r.supply,r.imports-r.exports,ratio(r.imports-r.exports,r.supply)];
+          break;
+        case "Oil inventories": {
+          fields(r,"commercial strategic",v=>v===null || nn(v));
+          const base=series.get(t-7);
+          columns=["Commercial kbbl","Strategic kbbl","Commercial Δ wk","Strategic Δ wk"];
+          const delta=k=>r[k]!=null && base?.[k]!=null?r[k]-base[k]:null;
+          values=[r.commercial,r.strategic,delta("commercial"),delta("strategic")];
+          break;
+        }
+        case "Residential energy burden":
+          fields(r,"centsKwh expenditure income",v=>v===null || nn(v));
+          fields(r,"households",v=>natural(v)&&v>0);
+          columns=["Cents/kWh","Households","Energy USD","Income USD","Expenditure / household","Aggregate burden %"];
+          values=[r.centsKwh,r.households,r.expenditure,r.income,r.expenditure===null?null:r.expenditure/r.households,
+            r.expenditure===null?null:ratio(r.expenditure,r.income)];
+          break;
+        case "Energy intensity":
+          fields(r,"energy gdp sectorEnergy sectorOutput",v=>v===null || nn(v));
+          check(r.population===null || natural(r.population),"Check population.");
+          fields(packet,"basis weighting",text);
+          columns=["Total TJ","GDP millions","GJ / person","TJ / GDP million","Sector TJ / output million","Basis","Weights"];
+          values=[r.energy,r.gdp,r.population>0&&r.energy!=null?1000*r.energy/r.population:null,
+            r.gdp>0&&r.energy!=null?r.energy/r.gdp:null,r.sectorOutput>0&&r.sectorEnergy!=null?r.sectorEnergy/r.sectorOutput:null,
+            packet.basis,packet.weighting];
+          break;
+        case "SPS and TBT notices":
+          fields(r,"products status",text);
+          check(["SPS","TBT"].includes(r.kind) && (r.deadline===null || day(r.deadline)),"Check notification type and deadline.");
+          columns=["Notice","Products","Reported status","Comment deadline","Deadline as of cutoff"];
+          values=[r.kind,r.products,r.status,r.deadline,r.deadline===null?"Unknown":r.deadline<cutoff?"Passed":r.deadline===cutoff?"Due today":"Upcoming"];
+          break;
+        case "Quantitative restrictions":
+          fields(r,"measure tariffLine justification status",text);
+          check(/^\d{6,12}$/.test(r.tariffLine) && (r.start===null || day(r.start)) &&
+            (r.end===null || (day(r.end) && r.start && r.end>=r.start)),"Check tariff line and notified dates.");
+          columns=["Tariff line","Measure","Notified justification","Reported status","From","Through","Notified interval"];
+          values=[r.tariffLine,r.measure,r.justification,r.status,r.start,r.end,!r.start?"Unknown":
+            r.start>cutoff?"Future":r.end && r.end<cutoff?"Ended":"Within dates"];
+          break;
         case "Disaster impacts":
           fields(r,"lossLow lossHigh",v=>v===null || nn(v));
           check((r.deaths===null || natural(r.deaths)) && ((r.lossLow===null && r.lossHigh===null) ||
