@@ -662,6 +662,7 @@ function newsStoryCard(story, index) {
   return card;
 }
 function renderNewsroom() {
+  if (report.sec_issuers) mountFilingMonitor();
   const news = report.news || { status: "unconfigured", items: [] },
     q = $("news-query").value.trim().toLowerCase(),
     scope = $("news-scope").value,
@@ -794,4 +795,129 @@ function renderNewsroom() {
     ),
   );
   host.append(method);
+}
+
+// A filing is an observation, not a transaction or a determination of status.
+function filingTimeline(rows,cutoff) {
+  const valid=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  if (!valid(cutoff)) throw Error("Invalid SEC cutoff.");
+  const forms=new Map([["8-K","Current report"],["8-K/A","Amended current report"],
+    ["425","Combination communication"],["S-4","Registration"],["S-4/A","Amended registration"],
+    ["DEFM14A","Definitive merger proxy"]]);
+  const events=new Map(), conflicts=new Set();
+  let rejected=0;
+  for (const row of rows) {
+    const cik=row.cik;
+    if (!Array.isArray(row.event_evidence)) continue;
+    for(const item of row.event_evidence) {
+      const day=item?.filing_date;
+      if(valid(day) && day>=cutoff) continue;
+      if(!valid(day) || typeof cik!=="string" || !/^\d{1,10}$/.test(cik) || !Number(cik) ||
+        !forms.has(item.form) || typeof item.accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(item.accession)) {
+        rejected++;
+        continue;
+      }
+      const accession=item.accession, key=Number(cik)+"/"+accession;
+      if (conflicts.has(key)) continue;
+      const existing=events.get(key);
+      if(existing && (existing.day!==day || existing.form!==item.form)) {
+        events.delete(key);
+        conflicts.add(key);
+        continue;
+      }
+      if(!existing) events.set(key,{day,cik,form:item.form,description:forms.get(item.form),accession,
+        url:"https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm",
+        symbols:new Set(),keys:new Set()});
+      events.get(key).symbols.add(row.ticker);
+      events.get(key).keys.add(row);
+    }
+  }
+  const ordered=[...events.values()].sort((a,b)=>b.day.localeCompare(a.day) ||
+    a.cik.localeCompare(b.cik) || a.accession.localeCompare(b.accession));
+  return {ordered,conflicts:conflicts.size,rejected};
+}
+
+function mountFilingMonitor() {
+  if ($("filing-monitor")) return;
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="filing-monitor";
+  const query=tn("input"), form=tn("select"), since=tn("input"), through=tn("input"), watched=tn("input");
+  const output=tn("div"), status=tn("p");
+  status.setAttribute("role","status");
+  watched.type="checkbox";
+  query.type="search";
+  query.placeholder="Exact ticker or CIK";
+  const cutoff=report.as_of;
+  since.type=through.type="date";
+  const lastDay=new Date(Date.parse(cutoff)-86400000).toISOString().slice(0,10);
+  since.max=through.max=through.value=lastDay;
+  for(const [label,value] of [["All filings",""],["Current reports","current"],["Combination filings","deal"],
+    ...["8-K","8-K/A","425","S-4","S-4/A","DEFM14A"].map(x=>[x,x])])
+    form.add(new Option(label,value));
+  let offset=0, cache, cachedDay;
+  const previous=tb("Previous",()=>{offset-=20;draw();}), next=tb("Next",()=>{offset+=20;draw();});
+  function draw(reset=false) {
+    if (reset) offset=0;
+    output.replaceChildren();
+    previous.disabled=next.disabled=true;
+    if(!panel.open) return;
+    if (!through.value || !through.validity.valid || !since.validity.valid || since.value && since.value>=through.value) {
+      status.textContent="Use a through date before "+cutoff+" and an earlier alert date.";
+      return;
+    }
+    if (cachedDay!==through.value) {
+      const exclusive=new Date(Date.parse(through.value)+86400000).toISOString().slice(0,10);
+      cache=filingTimeline(report.rows,exclusive);
+      cachedDay=through.value;
+    }
+    const q=query.value.trim().toUpperCase(), type=form.value;
+    const rows=cache.ordered.filter(e=>{
+      if (e.day>through.value || e.day<=since.value) return false;
+      if (type==="current" && !e.form.startsWith("8-K") || type==="deal" && e.form.startsWith("8-K")) return false;
+      if (type && !["current","deal"].includes(type) && e.form!==type) return false;
+      if (q && !e.symbols.has(q) && !(/^\d{1,10}$/.test(q) && Number(q)===Number(e.cik))) return false;
+      return !watched.checked || [...e.keys].some(row=>isWatched(row));
+    });
+    if(offset>=rows.length) offset=0;
+    const page=rows.slice(offset,offset+20);
+    previous.disabled=!offset;
+    next.disabled=offset+20>=rows.length;
+    const reports=rows.filter(e=>e.form.startsWith("8-K")).length;
+    const issuers=new Set(rows.map(e=>e.cik)).size;
+    const count=(n,word)=>n+" "+word+(n===1?"":"s");
+    status.textContent=count(rows.length,"filing")+" · "+count(reports,"current report")+(since.value?" after "+since.value:"")+
+      " · "+count(issuers,"issuer")+(rows.length?" · showing "+(offset+1)+"–"+(offset+page.length):"")+
+      (cache.rejected||cache.conflicts?" · Snapshot exclusions: "+cache.rejected+" invalid, "+cache.conflicts+" conflicting":"");
+    if(!rows.length) return;
+    output.append(terminalTable(["Filed","Form","Current tickers","Issuer CIK","Disclosure","SEC filing index"],
+      page.map(e=>{
+        const source=tn("a",e.accession+" ↗");
+        source.href=e.url;
+        source.target="_blank";
+        source.rel="noopener noreferrer";
+        const issuer=tb(e.cik,()=>{query.value=e.cik;draw(true);});
+        return [e.day,e.form,[...e.symbols].sort().join(", "),issuer,e.description,source];
+      })));
+  }
+  for(const [label,field] of [["Issuer ",query],["Form ",form],["Alert after ",since],["Through ",through],["Watched ",watched]]) {
+    const group=tn("label",label);
+    field.setAttribute("aria-label",label.trim());
+    group.append(field);
+    controls.append(group);
+    field.oninput=()=>draw(true);
+  }
+  controls.append(previous,next,tb("Reset filters",()=>{
+    query.value=form.value=since.value="";
+    watched.checked=false;
+    through.value=lastDay;
+    draw(true);
+  }));
+  panel.append(tn("summary","SEC filing monitor · Current reports and combination filings"),
+    tn("p","Snapshot through "+lastDay+" · Search retained filings only. Alert after excludes the selected date. Watchlist checks run on this page. Tickers are current associations. Filings do not establish deal status.","val-note"),
+    controls,status,output);
+  panel.ontoggle=()=>draw(true);
+  new MutationObserver(()=>{if(!$("view-news").hidden) draw(true);})
+    .observe($("view-news"),{attributes:true,attributeFilter:["hidden"]});
+  $("view-news").querySelector(".page-heading").after(panel);
 }
