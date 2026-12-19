@@ -1,0 +1,7 @@
+# Stage 4 parser process boundary (YEL-BRAIN-021 / YEL-BRAIN-024)
+
+Independent opt-in preparation. Does not replace the existing ingestion route, does not activate models or providers, and has no dependency on the unmerged archive PR for its synthetic text/CSV tests. Integration is a separate review after both branches are merged. The worker invokes the existing reviewed extraction function in a fresh Python process on Linux, using trusted code and an allowlisted format.
+
+Controls: 25 MB raw input, 5 MB text, 8 MB result, 15-second parent wall timeout, 10-second CPU limit, 768 MiB virtual address space, 64 descriptors, no core dumps, private temporary directory, isolated Python mode, no inherited environment credentials or open descriptors, sanitized failure codes. Process group killed and reaped on timeout. Linux only; other platforms fail closed. Engineering defaults are not measured owner corpus requirements. No external access or owner library used.
+
+This is resource containment, not a security sandbox. The parser retains the OS account's file/network permissions; parent or child compromise, fork abuse and malicious dependencies are not prevented. Before production integration require dedicated unprivileged identity, deny network, restricted filesystem mounts, dependency/version review, sandbox escape testing, bounded concurrent jobs, verified cleanup on crash, and actual PDF/XLSX adversarial tests. Mac owner-local use needs a separately validated containment option. Do not enable cloud processing. No deployment, cost or private data access.
