@@ -1,10 +1,10 @@
 # Imperial Graphite · additional workspaces
 
-Local Chromium captures of main at `fdac21ee2e76eac81b401a8deb2ef66fc9083c6a` and [PR 234](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/pull/234) at `42b0b1604ef56abb425019951ab73bd917055d9f`. All data are synthetic. The tests block external HTTPS traffic and supply local fixtures. These images are for visual and interaction review only.
+Local Chromium captures of main at `fdac21ee2e76eac81b401a8deb2ef66fc9083c6a` and [PR 234](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/pull/234) at `3f84f298b582c8581f8fcedc04959f6c795815e8`. All data are synthetic. The tests block external HTTPS traffic and supply local fixtures. These images are for visual and interaction review only.
 
 The macro view is scrolled to the official series for a like-for-like comparison. The risk view uses the same synthetic ledger in both builds. The candidate also imports an illustrative file for the new risk calculations. Local returns are independent of the ledger. Atlas and Exposure reflect the navigation changes only. Their final design is undecided.
 
-[First review and original desktop captures](../README.md) · [Risk at 1920](after/risk-study-1920.png) · [Macro at 1440](after/macro-1440.png) · [Equity at 1440](workspaces/equity-1440.png)
+[QA observations and limits](QA.md) · [Replayed baseline](baseline) · [First review](../README.md) · [Risk at 1920](after/risk-study-1920.png) · [Macro at 1440](after/macro-1440.png) · [Equity at 1440](workspaces/equity-1440.png)
 
 ![Paper ledger and daily returns with a synthetic benchmark](after/risk-study-1920.png)
 
