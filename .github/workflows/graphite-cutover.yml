@@ -1,5 +1,11 @@
 name: Promote verified Graphite to the original Worker
 on:
+  workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
   workflow_dispatch:
     inputs:
       candidate:
@@ -12,7 +18,10 @@ permissions:
 concurrency: graphite-production
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && endsWith(github.workflow_ref, '/.github/workflows/sec-issuers.yml@refs/heads/main')))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -25,26 +34,28 @@ jobs:
         with:
           python-version: '3.12'
       - name: Verify exact reviewed revision
-        if: inputs.candidate != ''
+        if: github.event_name == 'schedule' || inputs.candidate != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e '
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e '
             .path==".github/workflows/graphite-financials.yml" and .conclusion=="success" and
             .head_branch=="main" and .head_repository.full_name==env.GITHUB_REPOSITORY and
             .head_sha==env.GITHUB_SHA and .event=="workflow_dispatch"'
+          fi
           python -m pip install '.[ui]'
           python -m playwright install --with-deps chromium
       - uses: actions/download-artifact@v4
-        if: inputs.candidate != ''
+        if: github.event_name == 'schedule' || inputs.candidate != ''
         with:
           name: verified-graphite-site
-          run-id: ${{ inputs.candidate }}
+          run-id: ${{ inputs.candidate || github.run_id }}
           github-token: ${{ github.token }}
           path: data/site/
       - name: Confirm current manifest and stage identity
-        if: inputs.candidate != ''
+        if: github.event_name == 'schedule' || inputs.candidate != ''
         run: |
           python - <<'PY'
           import os,json
@@ -66,7 +77,7 @@ jobs:
         run: python -m scripts.graphite_cutover prepare
       - name: Promote the tested static assets with original API routes
         id: promote
-        if: inputs.candidate != ''
+        if: github.event_name == 'schedule' || inputs.candidate != ''
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -74,7 +85,7 @@ jobs:
           wranglerVersion: '4'
           command: deploy --config wrangler.production.json --keep-vars --message graphite-${{ github.run_id }}
       - name: Confirm production data, anonymous denial and Chromium flows
-        if: inputs.candidate != ''
+        if: github.event_name == 'schedule' || inputs.candidate != ''
         run: |
           for delay in 5 15 30; do
             sleep "$delay"
