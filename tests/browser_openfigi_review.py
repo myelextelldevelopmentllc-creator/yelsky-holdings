@@ -1,5 +1,6 @@
 """Smoke test for the offline instrument candidate review workspace."""
 import json
+import shutil
 import tempfile
 from contextlib import contextmanager
 from functools import partial
@@ -69,7 +70,7 @@ with tempfile.TemporaryDirectory() as temporary:
     listing_path.write_text(json.dumps(listings), encoding="utf-8")
 
     with local_server(RESEARCH) as base_url, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
+        browser = playwright.chromium.launch(headless=True, executable_path=shutil.which("chromium"))
         page = browser.new_page(accept_downloads=True)
         page.goto(base_url + "/openfigi-review.html", wait_until="networkidle")
         page.locator("#of-candidate-file").set_input_files(str(candidate_path))
