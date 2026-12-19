@@ -46,3 +46,13 @@ Only contiguous periods filed in chronological order are compared. A revised per
 The identity test uses three values from the [SEC audit information table for CIK 64040, period ending December 31, 2025](https://www.sec.gov/Archives/edgar/data/64040/000006404026000013/R2.htm). The duration context and sequence tests are synthetic. Browser tests exercise synthetic complete submissions including wrong issuers, foreign namespaces, revisions, conflicts, gaps and filing day cutoffs. Full real-submission coverage and independent review remain open.
 
 Run `node tests/test_auditor_history.cjs` and `python3 tests/browser_auditor_history.py http://127.0.0.1:8765/` using the local financials fixture.
+
+## Published evidence without an import
+
+Models → Open model → Extended research opens a public SEC index timeline for the selected issuer. It groups published annual facts by accession and lists the available quarterly and 8-K indexes. The date control is exclusive. An October 28 filing appears with a cutoff of October 29. The separate private document reader uses its own labeled inclusive cutoff.
+
+**Compare with published annual data** checks the open tab against the same issuer's current site file. The timeline stays on the original tab snapshot. The check reads only the canonical same-origin CIK path, compares common periods and metric keys and counts unmatched rows separately. A changed tag is distinguished from a same-tag value difference and a changed filing citation. The two site files can share an identifier and date even when their facts have changed. The tool compares actual fields, without overwriting data or certifying a restatement. It is not a history of all revisions. The selected filing cutoff applies to both files.
+
+**Check subsidiary exhibits** filters the site's existing public example for the selected issuer CIK, SEC exhibit URL, dates, jurisdiction and matching identity reference. This is a source lead, never a reviewed relationship, a complete roster, a joint venture or an ownership inference. The example has limited coverage. No automatic graph writes, raw exhibit processing, entity approval or owner review are performed.
+
+YEL-INTEL-015, YEL-TERMINAL-029, YEL-TERMINAL-007 and YEL-EQUITY-018 have desktop evidence only. Run node tests/test_public_filing_desk.cjs and tests/browser_public_filing_desk.py on a loopback report. With the earlier December 19 build served, pass the directory of the subsequent verified site from run 50502685787 as the second argument. The archived FWDI FY2025 pair changes operating income from −8,392,420 to −168,427,525 USD and interest expense from 49,143 to 0 USD. Compare SEC accessions 0001683168-25-009068 and 0001683168-26-009669 before drawing conclusions.

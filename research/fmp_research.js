@@ -98,6 +98,7 @@ function renderEarningsCalendar() {
   );
 }
 function renderExtendedResearch(host, row, onSections) {
+  if(report.sec_issuers) mountPublicFilings(host,row,report.as_of);
   renderSecComparison(host, row, report.as_of);
   host.append(
     valElement("h3", "FMP fundamentals, estimates & transcripts"),
@@ -519,7 +520,7 @@ function renderSecComparison(host, row, cutoff) {
       if (ticket === generation) output.replaceChildren(valElement("p",e.message,"val-alert"));
     }
   }
-  box.append(valElement("summary","SEC filing comparison · risks, legal proceedings, auditors and 8-K items"),
+  box.append(valElement("summary","SEC filing comparison · optional private documents for risks, legal proceedings, auditors and 8-K items"),
     valElement("p",row.ticker+" · Select local complete submission .txt files for one issuer. Review extracted passages at the source. Heading matches are leads only. Formatting changes can produce differences. No uploads or exports.","val-note"),
     grid,action("Read filing sections",() => read(false)),
     action("Review events and covenants",()=>read("passages")),
@@ -940,5 +941,171 @@ function renderFilingPassages(host,reports) {
   }
   select.onchange=()=>{offset=0;draw();};
   host.append(valElement("p","Unverified lexical matches in primary filings. Covenants also include EX-10 text. Check parties, exceptions, amendments and adjacent lines. Tone describes wording only. No match does not rule out an event.","val-note"),select,result);
+  draw();
+}
+
+function publicFilingDay(s) {
+  return typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().slice(0,10)===s;
+}
+
+function publishedIndex(cik,accession,filed,cutoff) {
+  if(!/^\d{10}$/.test(cik) || !Number(cik) || typeof accession!=="string" ||
+    !/^\d{10}-\d\d-\d{6}$/.test(accession) || !Number(accession.slice(0,10)) || !Number(accession.slice(-6)) ||
+    !publicFilingDay(filed) || !publicFilingDay(cutoff) || filed>=cutoff) return null;
+  return "https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm";
+}
+
+function publishedAnnualFacts(history,cik,cutoff) {
+  const facts=new Map(),periods=new Set();
+  if(!Array.isArray(history) || history.length>30) throw Error("Annual history unavailable.");
+  for(const h of history) {
+    const end=h?.period_end;
+    if(!publicFilingDay(end) || periods.has(end)) throw Error("Invalid or repeated fiscal period.");
+    periods.add(end);
+    if(end>=cutoff) continue;
+    for(const [key,receipt] of Object.entries(h.evidence||{})) {
+      const value=h.values?.[key];
+      const url=publishedIndex(cik,receipt?.accession,receipt?.filed,cutoff);
+      if(!url || receipt.filed<end || !/^[a-z][a-z_]{0,64}$/.test(key) ||
+          typeof receipt.tag!=="string" || !/^[A-Za-z][A-Za-z0-9]{0,199}$/.test(receipt.tag) ||
+          !Number.isFinite(value)) continue;
+      facts.set(end+"/"+key,{end,key,value,url,filed:receipt.filed,tag:receipt.tag,accession:receipt.accession});
+    }
+  }
+  return facts;
+}
+
+function comparePublishedFacts(before,after) {
+  const changes=[];
+  let matched=0,onlyBefore=0;
+  for(const [id,a] of before) {
+    const b=after.get(id);
+    if(!b) {onlyBefore++;continue;}
+    matched++;
+    const reason=a.tag!==b.tag?"Tag changed":a.value!==b.value?"Value changed":
+      a.accession!==b.accession || a.filed!==b.filed?"Source changed":null;
+    if(reason) changes.push({a,b,reason});
+  }
+  return {changes,matched,onlyBefore,onlyAfter:after.size-matched};
+}
+
+// Read the public example as a document lead only. No graph or ownership writes.
+function publishedExhibits(packet,cik,cutoff) {
+  if(!publicFilingDay(cutoff) || !/^\d{10}$/.test(cik) || !Number(cik) ||
+     packet?.format!=="yelsky-disclosed-relationships-v1" ||
+     !Array.isArray(packet.candidates) || packet.candidates.length>250) throw Error("Invalid exhibit list.");
+  const iso=s=>typeof s==="string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString()===s.slice(0,-1)+".000Z";
+  return packet.candidates.filter(r=>{
+    const target=r?.target;
+    const path=typeof r?.evidence_url==="string" &&
+      /^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/([1-9]\d{0,9})\/(\d{18})\/[a-zA-Z0-9_-]{1,160}\.html?$/.exec(r.evidence_url);
+    return r?.kind==="owns" && r.source?.kind==="issuer" && r.source.cik===cik &&
+      target?.kind==="legal_entity" && target.identity_evidence_url===r.evidence_url &&
+      typeof target.legal_name==="string" && target.legal_name.trim() && target.legal_name.length<=200 &&
+      typeof target.jurisdiction==="string" && /^[A-Z]{2}(-[A-Z0-9]{1,3})?$/.test(target.jurisdiction) &&
+      path && path[1]===String(Number(cik)) && typeof r.evidence_label==="string" &&
+      /^Exhibit 21(?:\.\d+)?\b/i.test(r.evidence_label) && iso(r.valid_from) && iso(r.observed_at) &&
+      r.valid_from<=r.observed_at && r.observed_at.slice(0,10)<cutoff &&
+      (r.valid_until==null || (iso(r.valid_until) && r.valid_until.slice(0,10)>=cutoff));
+  });
+}
+
+function mountPublicFilings(host,row,cutoff) {
+  const box=valElement("section"), form=valElement("div",undefined,"monitor-controls");
+  box.id="public-filing-desk";
+  const date=valElement("input"), timeline=valElement("div");
+  const tag=valElement("label","Filed before ");
+  date.type="date";date.max=date.value=cutoff;tag.append(date);
+  const review=valElement("div"), exhibits=valElement("div");
+  review.setAttribute("role","status");exhibits.setAttribute("role","status");
+  function link(label,url) {
+    const a=valElement("a",label);
+    a.href=url;a.target="_blank";a.rel="noopener noreferrer";
+    return a;
+  }
+  let version=0, baseline;
+  const cik=row.cik;
+  function draw() {
+    version++;baseline=null;
+    for(const area of [timeline,review,exhibits]) area.replaceChildren();
+    compare.disabled=read.disabled=true;
+    if(!date.validity.valid || !publicFilingDay(date.value) || date.value>cutoff) {
+      timeline.textContent="Select a valid date through "+cutoff+".";
+      return;
+    }
+    const through=date.value, indexes=new Map();
+    function include(form,accession,filed,period) {
+      const url=publishedIndex(cik,accession,filed,through);
+      if(!url || (period && (!publicFilingDay(period) || period>filed))) return;
+      if(!indexes.has(accession)) indexes.set(accession,{form,accession,filed,url,periods:new Set()});
+      if(period) indexes.get(accession).periods.add(period);
+    }
+    const interim=row.quarterly_filing;
+    if(interim?.status==="available" && ["10-Q","10-Q/A"].includes(interim.form) && publicFilingDay(interim.period_end))
+      include(interim.form,interim.accession,interim.filed,interim.period_end);
+    for(const event of row.event_evidence||[]) if(["8-K","8-K/A"].includes(event?.form))
+      include(event.form,event.accession,event.filing_date);
+    try {
+      baseline=publishedAnnualFacts(row.history,cik,through);
+      for(const r of baseline.values()) include("Annual facts",r.accession,r.filed,r.end);
+    } catch {review.textContent="Annual receipts unavailable in this tab.";}
+    const rows=[...indexes.values()].sort((a,b)=>b.filed.localeCompare(a.filed)||b.accession.localeCompare(a.accession));
+    timeline.append(valElement("p",row.ticker+" · SEC snapshot "+cutoff+" · "+rows.length+
+      " distinct filing indexes. Includes comparative periods. This is a selection of filings.","val-note"));
+    if(rows.length) timeline.append(terminalTable(["Filed","Evidence","Fiscal periods","SEC filing index"],
+      rows.map(r=>[r.filed,r.form,[...r.periods].sort().join(", ")||"—",link(r.accession,r.url)])));
+    read.disabled=!/^\d{10}$/.test(cik)||!Number(cik);
+    compare.disabled=!baseline?.size || row.history_path!=="index-financials/"+cik+".json";
+  }
+  async function request(button,output,path,render) {
+    const id=version;
+    button.disabled=true;
+    output.textContent="Checking published evidence…";
+    try {
+      const response=await fetch("./"+path,{credentials:"omit",redirect:"error",cache:"no-store",
+        mode:"same-origin",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(12000)});
+      if(!response.ok || !response.headers.get("content-type")?.startsWith("application/json")) throw Error();
+      const text=await response.text();
+      if(id!==version || !box.isConnected) return;
+      if(text.length>1000000) throw Error();
+      output.replaceChildren();
+      render(JSON.parse(text));
+    } catch {
+      if(id===version) output.textContent="Published evidence unavailable or invalid. No records changed.";
+    } finally {if(id===version) button.disabled=false;}
+  }
+  const compare=tb("Compare with published annual data",()=>request(compare,review,"index-financials/"+cik+".json",data=>{
+    if(!publicFilingDay(data?.as_of) || data.as_of<cutoff || data.as_of>new Date().toISOString().slice(0,10) ||
+       typeof data.snapshot_id!=="string" || !/^[a-f0-9]{64}$/.test(data.snapshot_id)) throw Error();
+    const latest=publishedAnnualFacts(data.history,cik,date.value);
+    if(!latest.size) throw Error();
+    const {matched,onlyBefore,onlyAfter,changes}=comparePublishedFacts(baseline,latest);
+    review.append(valElement("p","Tab "+cutoff+" vs site "+data.as_of+" · "+matched+" matched · "+
+      onlyBefore+" tab only · "+onlyAfter+" site only · "+changes.length+" differences. Filed before "+date.value+
+      ". A revision or a new source alone cannot establish a restatement.","val-note"));
+    const cell=f=>{
+      const div=valElement("div",f.value.toLocaleString("en-US",{maximumFractionDigits:10}));
+      div.append(valElement("br"),link(f.filed+" ↗",f.url),valElement("br"),valElement("small",f.tag));
+      div.style.overflowWrap="anywhere";
+      return div;
+    };
+    if(changes.length) review.append(terminalTable(["Period","Metric","Tab USD","Site USD","Review"],
+      changes.map(({a,b,reason})=>[a.end,a.key.replaceAll("_"," "),cell(a),cell(b),reason])));
+  }));
+  const read=tb("Check subsidiary exhibits",()=>request(read,exhibits,"relationship-candidates.json",data=>{
+    const rows=publishedExhibits(data,cik,date.value);
+    exhibits.append(valElement("p",rows.length?
+      "Published example · Unreviewed subsidiary candidates. No control, ownership percentage or joint venture established.":
+      "No matching Exhibit 21 candidate in this limited example. Subsidiary coverage is unknown.","val-note"));
+    if(rows.length) exhibits.append(terminalTable(["Candidate","Jurisdiction","As of","Observed","Source"],
+      rows.map(r=>[r.target.legal_name,r.target.jurisdiction,r.valid_from.slice(0,10),r.observed_at.slice(0,10),
+        link("Exhibit 21 ↗",r.evidence_url)])));
+  }));
+  date.oninput=draw;
+  form.append(tag,compare,read);
+  box.append(valElement("h3","Published SEC evidence"),form,timeline,review,exhibits);
+  host.append(box);
   draw();
 }
