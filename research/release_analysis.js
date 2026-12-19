@@ -24,6 +24,7 @@ const releaseGuide={
   "Quantitative restrictions":"Daily · notification date as period. Use measure ID and line in category. Include tariffLine, measure, justification, status, start and inclusive end (dates or null). Verify status independently.",
   "Crop balance":"Set one commodity, area, unit and useBasis (Domestic or Domestic plus exports). Each marketing year needs seasonStart, seasonEnd, vintage, issued, known, source, status (Forecast, Estimate, Reported or Final), opening, production, imports, domestic, exports and ending. Use null for missing quantities.",
   "Export sales":"Set one commodity, area, destination and unit. Use seasonStart, seasonEnd, period (week ending), vintage, issued, known, source, netSales, shipped and outstanding. Net sales can include cancellations. Use null for missing quantities.",
+  "JOLTS revisions":"Monthly · area, category, period, issued, known, source and six pairs [thousands, rate %] named Openings, Hires, Separations, Quits, Layoffs and Other. Adjustment SA or NSA. Use null for a withheld value.",
 };
 
 function validateYields(packet,cutoff) {
@@ -64,6 +65,7 @@ function releaseAnalysis(packet,cutoff) {
   const {number,check,fields,latest,text,day}=aggregateTools;
   const {analysis,definition,adjustment}=packet;
   check(Object.hasOwn(releaseGuide,analysis) && text(definition) && text(adjustment),"Supply definition, seasonal adjustment and analysis.");
+  if (analysis==="JOLTS revisions") return laborVintages(packet,cutoff);
   if (analysis==="Crop balance" || analysis==="Export sales") return cropTrade(packet,cutoff);
   if (analysis==="Yield validation") return validateYields(packet,cutoff);
   if (analysis==="Yield seasons") return yieldSeasons(packet,cutoff);
@@ -429,4 +431,48 @@ function cropTrade(p,cutoff) {
     rows,note:[p.commodity,p.area,balance?p.useBasis:p.destination,p.unit,p.definition,p.adjustment,balance?
       "Ratios require complete balanced rows and positive use. Revisions compare supplied vintages.":
       "Unexplained = change in outstanding − (net sales − shipped). No cargo inference."].join(" · ")};
+}
+
+// Preserve each released stock/flow series and its published rate independently.
+// The sum of rounded separation components can differ from the reported total.
+function laborVintages(packet,cutoff) {
+  const {check,text,day,number}=aggregateTools;
+  const measures=["Openings","Hires","Separations","Quits","Layoffs","Other"];
+  check(day(cutoff) && ["SA","NSA"].includes(packet.adjustment) && Array.isArray(packet.rows) &&
+    packet.rows.length && packet.rows.length<=10000,"Supply SA or NSA and 1–10,000 labor releases.");
+  const groups=new Map();
+  for(const r of packet.rows) {
+    check(day(r?.known),"Check labor receipt date.");
+    if(r.known>cutoff) continue;
+    check(text(r.area) && text(r.category) && text(r.source) && text(r.period) && day(r.period+"-01") &&
+      day(r.issued) && r.period<r.issued.slice(0,7) && r.issued<=r.known &&
+      (r.adjustment===undefined || r.adjustment===packet.adjustment),"Check labor scope, completed month, adjustment and release.");
+    for(const m of measures) {
+      const v=r[m];
+      check(Array.isArray(v) && v.length===2 && v.every(n=>n===null || number(n) && n>=0) &&
+        (m!=="Openings" || v[1]===null || v[1]<=100),"Supply "+m+" as [level in thousands, published percent] or use null for missing fields.");
+    }
+    const key=JSON.stringify([r.period,r.area,r.category]);
+    const versions=groups.get(key)??new Map();
+    check(!versions.has(r.issued),"Duplicate release for this month and group.");
+    versions.set(r.issued,r);
+    groups.set(key,versions);
+  }
+  const rows=[];
+  for(const group of groups.values()) {
+    const versions=[...group.values()].sort((a,b)=>a.issued.localeCompare(b.issued));
+    const now=versions.at(-1), first=versions[0];
+    const diff=(m,k)=>now===first || first[m][k]===null || now[m][k]===null?null:
+      Number((now[m][k]-first[m][k]).toFixed(8));
+    for(const m of measures) {
+      rows.push([now.period,now.area,now.category,m,now[m][0],now[m][1],diff(m,0),diff(m,1),
+        now.issued,now.known,now.source,first===now?null:first.issued,first===now?null:first.known,
+        first===now?null:first.source]);
+    }
+  }
+  rows.sort((a,b)=>b[0].localeCompare(a[0]));
+  return {headers:["Month","Area","Group","Measure","Level (000s)","Rate %","Δ level (000s)","Δ rate (pp)",
+    "Issued","Known","Source","First issued","First known","First source"],rows,
+    note:"JOLTS · "+packet.definition+" · "+packet.adjustment+
+      " · Changes vs earliest supplied release of the same month. Openings are a last-business-day stock. Other measures are monthly flows. Published rates use their own denominators."};
 }
