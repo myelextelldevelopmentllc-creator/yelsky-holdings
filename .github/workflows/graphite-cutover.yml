@@ -1,0 +1,90 @@
+name: Promote verified Graphite to the original Worker
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        type: string
+        description: Successful Graphite candidate run ID (blank for read-only preflight)
+        required: false
+permissions:
+  contents: read
+  actions: read
+concurrency: graphite-production
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RUN_ID: ${{ inputs.candidate }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify exact reviewed revision
+        if: inputs.candidate != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e '
+            .path==".github/workflows/graphite-financials.yml" and .conclusion=="success" and
+            .head_branch=="main" and .head_repository.full_name==env.GITHUB_REPOSITORY and
+            .head_sha==env.GITHUB_SHA and .event=="workflow_dispatch"'
+          python -m pip install '.[ui]'
+          python -m playwright install --with-deps chromium
+      - uses: actions/download-artifact@v4
+        if: inputs.candidate != ''
+        with:
+          name: verified-graphite-site
+          run-id: ${{ inputs.candidate }}
+          github-token: ${{ github.token }}
+          path: data/site/
+      - name: Confirm current manifest and stage identity
+        if: inputs.candidate != ''
+        run: |
+          python - <<'PY'
+          import os,json
+          from pathlib import Path
+          from scripts.site_health import validate_manifest,fetch_manifest
+          from research.refresh import validate_site_assets
+          site = Path("data/site")
+          m = json.loads((site/"refresh.json").read_text())
+          validate_manifest(m)
+          assert m["release_policy"]=="sec_issuers_v1" and m["build_commit"]==os.environ["GITHUB_SHA"]
+          assert m == fetch_manifest("https://yelsky-graphite.myel-extelldevelopmentllc.workers.dev")
+          validate_site_assets(site)
+          PY
+      - name: Save rollback version and preserve production bindings
+        id: preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python -m scripts.graphite_cutover prepare
+      - name: Promote the tested static assets with original API routes
+        id: promote
+        if: inputs.candidate != ''
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4'
+          command: deploy --config wrangler.production.json --keep-vars --message graphite-${{ github.run_id }}
+      - name: Confirm production data, anonymous denial and Chromium flows
+        if: inputs.candidate != ''
+        run: |
+          for delay in 5 15 30; do
+            sleep "$delay"
+            if python -m scripts.graphite_cutover verify && python tests/browser_financials.py https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev/ --real; then exit 0; fi
+          done
+          exit 1
+      - name: Restore prior deployment on verification failure
+        if: failure() && (steps.promote.outcome == 'success' || steps.promote.outcome == 'failure')
+        env:
+          PREVIOUS_VERSION: ${{ steps.preflight.outputs.version }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python -m scripts.graphite_cutover rollback
