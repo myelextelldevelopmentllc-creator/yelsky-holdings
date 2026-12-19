@@ -1,4 +1,5 @@
 """Exercise real WTO trade and WDI country controls, plus private fixture isolation."""
+import csv
 import shutil
 import sys
 from playwright.sync_api import sync_playwright, expect
@@ -43,6 +44,25 @@ def check(browser,width):
     page.locator("#economy-country-b").select_option("CAN")
     page.locator("#economy-profile-year").select_option("2024")
     expect(page.locator("#economy-profile-table")).to_contain_text("Merchandise imports")
+    if not online and width >= 1280:
+        receipts = page.locator("#economy-profile-receipts")
+        receipts.locator("summary").click()
+        expect(receipts.locator("tbody tr")).to_have_count(20)
+        expect(receipts.locator("a").first).to_have_attribute("href","https://data.worldbank.org/indicator/"+trade[0])
+        page.locator("#economy-profile-span").select_option("3")
+        with page.expect_download() as export:
+            page.locator("#economy-profile-export").click()
+        with open(export.value.path(),encoding="utf-8-sig") as stream:
+            rows=list(csv.DictReader(stream))
+        assert len(rows)==20 and {r["economy"] for r in rows}=={"USA","CAN"}
+        assert all(r["start_year"]=="2021" and r["end_year"]=="2024" and r["change"]=="" for r in rows)
+        zero=next(r for r in rows if r["economy"]=="CAN" and r["indicator"]==trade[0])
+        assert zero["end_value"]=="0" and zero["status"]=="Start absent"
+        assert zero["end_updated"]=="2026-01-06" and zero["start_updated"]==""
+        assert all(r["url"].endswith("/"+r["indicator"]) for r in rows)
+        assert any(r["end_value"]=="" and r["status"]=="End absent" for r in rows)
+        page.locator("#economy-profile-span").select_option("1")
+        print(width,"WDI profile receipts, CSV, absent inputs and zero passed",flush=True)
     page.locator("#economy-screen-series-0").select_option(trade[0])
     page.locator("#economy-screen-value-0").fill("0")
     page.locator("#economy-screen-run").click()
@@ -60,6 +80,7 @@ def check(browser,width):
     page.locator("#global-economy > details > summary").click()
     page.locator("#economy-clear").click()
     expect(page.locator("#economy-results tbody tr")).to_have_count(0)
+    expect(page.locator("#economy-profile-export")).to_have_count(0)
     assert not errors,errors
     page.close()
 
