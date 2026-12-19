@@ -1,6 +1,54 @@
 # Agricultural data in Macro
 
-YEL-INTEL-035 and YEL-MACRO-070 · developer evidence · local files only
+YEL-INTEL-035 and YEL-MACRO-070 · developer evidence
+
+## USDA NASS corn for grain · YEL-INTEL-035
+
+Open Macro → USDA NASS · Corn for grain yield history. Select a state and a
+knowledge date. The page includes a historical archive with the report.
+No account, request to USDA or file import is needed to inspect the numbers.
+Only following an edition link opens the source PDF.
+
+The [USDA NASS citation policy](https://www.nass.usda.gov/Data_and_Statistics/Citation_Request/index.php)
+covers public domain statistics. The source is USDA National Agricultural
+Statistics Service, Crop Production annual summaries, corn for grain, yield
+per harvested acre in bushels. These figures are historical observations.
+The archive has no automatic refresh.
+
+| Released | Seasons | Original USDA NASS table |
+|---|---|---|
+| 2022-01-12 | 2019–2021 | [2021 summary p. 11](https://esmis.nal.usda.gov/sites/default/release-files/k3569432s/sn00c1252/g158cj98r/cropan22.pdf#page=11) |
+| 2023-01-12 | 2020–2022 | [2022 summary p. 10](https://esmis.nal.usda.gov/sites/default/release-files/k3569432s/9306v916d/wm119139b/cropan23.pdf#page=10) |
+| 2024-01-12 | 2021–2023 | [2023 summary p. 10](https://esmis.nal.usda.gov/usda-esmis/files/k3569432s/ns065v292/tm70ph00b/cropan24.pdf#page=10) |
+| 2025-01-10 | 2022–2024 | [2024 summary p. 10](https://esmis.nal.usda.gov/sites/default/release-files/k3569432s/nk324887m/qn59s0097/cropan25.pdf#page=10) |
+| 2026-01-12 | 2023–2025 | [2025 summary p. 10](https://esmis.nal.usda.gov/sites/default/release-files/795725/cropan26.pdf#page=10) |
+
+In `research/nass_corn.json`, each group of three arrays follows publication
+order from the first season through the next two. Each array follows the 48
+state rows, excluding the national total. Each reported yield multiplied by
+grain acreage in thousands equals production in thousands of bushels for all
+615 numeric entries. The 105 unavailable cells stay null. The reader selects
+the latest eligible edition for each season. Revision equals the difference
+from the earliest retained estimate, with no comparison on a single edition.
+The report builder excludes later editions from the payload.
+
+Seasonal errors use the same regional holdouts as Yield validation below.
+The five-season training window ends on December 31 before the season and
+uses only data available by that date. The target state is excluded in every
+training year. The published view shows comparisons only after outcomes
+are available. The all-state summary includes 41 matched states per year,
+even when the selected state has no estimate. The band is empirical.
+
+| Season | MAE | RMSE | Mean error | In P10–P90 |
+|---|---:|---:|---:|---:|
+| 2023 | 22.146 | 27.435 | −4.683 | 31/41 |
+| 2024 | 30.585 | 38.143 | 4.390 | 26/41 |
+| 2025 | 23.378 | 29.230 | −5.329 | 35/41 |
+
+These are retrospective errors through January 12, 2026. Remote sensing,
+prospective validation, broader crops and independent acceptance remain open.
+
+## Private analysis files
 
 Open Markets, banking, sector exposure and physical activity. Use the existing [release file conventions](RELEASE_ANALYSIS.md). Each file contains analysis, definition (source, units and population), adjustment and rows. Each row includes area, category, period, source and known (first available ISO date). A revision replaces an earlier record with the same grouping key only after its own knowledge date. Keep suppressed values null.
 
