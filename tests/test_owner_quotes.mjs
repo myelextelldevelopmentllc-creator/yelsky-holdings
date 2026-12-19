@@ -38,12 +38,12 @@ const stats=(path,token="",site=origin)=>service.fetch(new Request("https://exam
 const stage="https://yelsky-graphite.myel-extelldevelopmentllc.workers.dev";
 assert.equal((await stats("series")).status,503);
 env.SOURCE_REPORT=JSON.stringify({checked:new Date().toISOString(),sources:{EIA:"series",FMP:"check"},
-  series:{power:[["2026-01",14.123]],other:"private",gdp:[["2026Q1",1,"hidden"]],
+  series:{power:[["2026-01",14.123]],wti:[["2026-01-02",72.25]],other:"private",gdp:[["2026Q1",1,"hidden"]],
     CPI:[["bad",2]],payroll:[["2026-01","123"]]}});
 const pub=await stats("series","",stage);
 assert.equal(pub.headers.get("Access-Control-Allow-Origin"),stage);
 const data=await pub.json();
-assert.deepEqual(data.series,{power:[["2026-01",14.123]]});
+assert.deepEqual(data.series,{power:[["2026-01",14.123]],wti:[["2026-01-02",72.25]]});
 assert.deepEqual(Object.keys(data),["checked","series"]);
 assert.equal((await stats("availability")).status,401);
 assert.equal((await stats("availability",secret)).status,403);

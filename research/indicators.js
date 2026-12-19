@@ -14,6 +14,16 @@ function initSourceDesk() {
     home:["Median owner-occupied home value","2024 USD · 5-year estimate","Census · ACS B25077","https://data.census.gov/table/ACSDT5Y2024.B25077"],
     rent:["Median monthly gross rent","2024 USD · 5-year estimate","Census · ACS B25064","https://data.census.gov/table/ACSDT5Y2024.B25064"],
     units:["Housing units","units · 5-year estimate","Census · ACS B25001","https://data.census.gov/table/ACSDT5Y2024.B25001"],
+    cityPower:["Electricity · US city average","USD per kWh · unadjusted","BLS · APU000072610","https://data.bls.gov/timeseries/APU000072610"],
+    wti:["WTI crude · Cushing","USD per barrel","EIA via FRED · DCOILWTICO","https://fred.stlouisfed.org/series/DCOILWTICO"],
+    brent:["Brent crude · Europe","USD per barrel","EIA via FRED · DCOILBRENTEU","https://fred.stlouisfed.org/series/DCOILBRENTEU"],
+    gas:["Natural gas · Henry Hub","USD per million Btu","EIA via FRED · DHHNGSP","https://fred.stlouisfed.org/series/DHHNGSP"],
+    t3m:["Treasury · 3 months","% per annum","Federal Reserve via FRED · DGS3MO","https://fred.stlouisfed.org/series/DGS3MO"],
+    t2y:["Treasury · 2 years","% per annum","Federal Reserve via FRED · DGS2","https://fred.stlouisfed.org/series/DGS2"],
+    t10y:["Treasury · 10 years","% per annum","Federal Reserve via FRED · DGS10","https://fred.stlouisfed.org/series/DGS10"],
+    t30y:["Treasury · 30 years","% per annum","Federal Reserve via FRED · DGS30","https://fred.stlouisfed.org/series/DGS30"],
+    fedFunds:["Effective federal funds rate","% per annum","Federal Reserve via FRED · DFF","https://fred.stlouisfed.org/series/DFF"],
+    m2:["M2 money supply","billion USD · SA","Federal Reserve via FRED · M2SL","https://fred.stlouisfed.org/series/M2SL"],
     power:["Residential electricity","cents per kWh","EIA · Retail sales","https://www.eia.gov/electricity/data/browser/"],
     population:["Population","people · 5-year estimate","Census · ACS B01003","https://data.census.gov/table/ACSDT5Y2024.B01003"],
     income:["Median household income","2024 USD · 5-year estimate","Census · ACS B19013","https://data.census.gov/table/ACSDT5Y2024.B19013"],
@@ -27,9 +37,31 @@ function initSourceDesk() {
     "Output and prices":["gdp","CPI","PPI","power"],
     "Jobs and wages":["unemployment","payroll","earnings","openings","hires","quits","layoffs"],
     "People and housing":["population","income","units","home","rent"],
+    "Energy":["power","cityPower","wti","brent","gas"],
+    "Rates and money":["t3m","t2y","t10y","t30y","fedFunds","m2"],
     "Environment":["power","cme"]};
   for(const group of Object.keys(groups)) filter.append(tn("option",group));
+  const curve=tn("article",undefined,"health-card");
+  curve.id="treasury-curve";
+  curve.hidden=true;
+  function renderCurve(series) {
+    curve.replaceChildren();
+    const keys=["t3m","t2y","t10y","t30y"];
+    const dates=keys.map(key=>new Map(grid.querySelector('[data-series="'+key+'"]')?series[key]:[]));
+    const common=[...dates[0].keys()].filter(d=>dates.every(m=>m.has(d))).sort().at(-1);
+    if(!common) return;
+    const values=dates.map(m=>m.get(common)), spread=Math.round((values[2]-values[1])*100);
+    curve.append(tn("span","US Treasury yield curve · "+common),tn("strong",(spread>0?"+":"")+spread+" bp"),
+      tn("p","10-year minus 2-year yield"+(spread<0?" · inverted":"")));
+    for(const [i,label] of ["3 months","2 years","10 years","30 years"].entries()) {
+      const row=tn("div",undefined,"source-line");
+      row.append(tn("span",label),tn("b",number.format(values[i])+"%"));
+      curve.append(row);
+    }
+    curve.append(tn("p","Latest shared observation · Federal Reserve H.15 via FRED"));
+  }
   filter.onchange=()=>{
+    curve.hidden=!curve.childElementCount||!groups[filter.value].includes("t10y");
     for(const card of grid.children) card.hidden=!groups[filter.value].includes(card.dataset.metric);
   };
   filter.hidden=true;
@@ -45,6 +77,7 @@ function initSourceDesk() {
   const load=tb("Load indicators",async()=>{
     load.disabled=true;
     filter.hidden=true;
+    curve.hidden=true;
     status.textContent="Checking US economic and environmental releases…";
     grid.replaceChildren();
     try {
@@ -78,6 +111,7 @@ function initSourceDesk() {
         card.append(link);
         grid.append(card);
       }
+      renderCurve(series);
       filter.hidden=false;
       filter.onchange();
       status.textContent=count+" of "+Object.keys(metrics).length+" series · checked "+stamp+
@@ -91,7 +125,9 @@ function initSourceDesk() {
     }
   });
   load.id="load-series";
-  wrap.append(tn("div","MACRO / UNITED STATES","eyebrow"),tn("h2","Economic and environmental indicators"),load,filter,status,grid);
+  wrap.append(tn("div","MACRO / UNITED STATES","eyebrow"),tn("h2","Economic and environmental indicators"),load,filter,status,
+    tn("p","This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.","val-note"),
+    curve,grid);
   $("global-economy").before(wrap);
   const panel=tn("details",undefined,"connected-panel");
   panel.id="provider-status";

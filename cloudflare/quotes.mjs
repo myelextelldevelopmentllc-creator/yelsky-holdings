@@ -9,7 +9,8 @@ export async function fingerprint(secret) {
 // This report is generated in Actions. Never serialize the private provider
 // diagnostics or unrecognized fields alongside public government series.
 const metrics=["CPI","payroll","unemployment","gdp","power","population","income","cme",
-  "openings","hires","quits","layoffs","earnings","PPI","home","rent","units"];
+  "openings","hires","quits","layoffs","earnings","PPI","home","rent","units",
+  "cityPower","wti","brent","gas","t3m","t2y","t10y","t30y","fedFunds","m2"];
 function report(env,headers,privateView=false) {
   try {
     const {checked,series,sources}=JSON.parse(env.SOURCE_REPORT);
