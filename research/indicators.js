@@ -177,6 +177,7 @@ function initSourceDesk() {
     tn("p","This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.","val-note"),
     curve,grid);
   $("global-economy").before(wrap);
+  mountForecastReview(wrap);
   const panel=tn("details",undefined,"connected-panel");
   panel.id="provider-status";
   const info=tn("p",undefined,"val-note"), lines=tn("div");
@@ -363,4 +364,113 @@ function initUkRegister() {
   new MutationObserver(()=>{if(parent.hidden) leave();}).observe(parent,{attributes:true,attributeFilter:["hidden"]});
   window.addEventListener("storage",e=>{if(!e.key||e.key==="yelsky.quote.device") leave();});
   window.addEventListener("pagehide",leave);
+}
+
+// One definition, region, unit, scenario and origin per extract. Calendar-month leads.
+function forecastReview(packet,cutoff,actualPolicy) {
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  const text=s=>typeof s==="string" && s.trim() && s.length<=150;
+  const month=s=>Number(s.slice(0,4))*12+Number(s.slice(5,7));
+  const ok=v=>Number.isFinite(v) && Math.abs(v)<=1e15;
+  const {origin,series,unit,region,scenario,forecasts,actuals}=packet||{};
+  if (![origin,series,unit,region,scenario].every(text) || !day(cutoff) ||
+      !["First release","Latest known"].includes(actualPolicy) ||
+      !Array.isArray(forecasts) || !forecasts.length || !Array.isArray(actuals) || forecasts.length+actuals.length>20000)
+    throw Error("Provide one monthly series, unit, origin, region and scenario, with forecasts and actuals.");
+  const targets=new Map(),observations=new Map(),seen=new Set();
+  for(const [rows,isForecast] of [[forecasts,true],[actuals,false]]) {
+    for(const r of rows) {
+      if (!day(r?.issued)) throw Error("Invalid issue date.");
+      if (r.issued>cutoff) continue;
+      if (!text(r.target) || !day(r.target+"-01") || !text(r.source) || !ok(r.value) ||
+          (isForecast ? !text(r.edition) || r.target<=r.issued.slice(0,7) : r.target>=r.issued.slice(0,7)))
+        throw Error("Check month, edition, source and value. Forecast before target, actual after month end.");
+      for (const k of ["series","unit","region","scenario","origin"])
+        if (Object.hasOwn(r,k) && r[k]!==packet[k]) throw Error("Mixed series definitions.");
+      const key=r.target+"/"+r.issued;
+      if (seen.has(key)) throw Error("Duplicate target and issue date.");
+      seen.add(key);
+      const map=isForecast?targets:observations;
+      if (!map.has(r.target)) map.set(r.target,[]);
+      map.get(r.target).push(r);
+    }
+  }
+  const rows=[],groups=new Map();
+  const byDate=(a,b)=>a.issued.localeCompare(b.issued);
+  for(const [target,history] of targets) {
+    const actual=observations.get(target)?.sort(byDate).at(actualPolicy==="First release"?0:-1);
+    history.sort(byDate);
+    history.forEach((r,i)=>{
+      const horizon=month(target)-month(r.issued);
+      const revision=i?r.value-history[i-1].value:null;
+      const error=actual?r.value-actual.value:null;
+      const counted=!history[i+1] || history[i+1].issued.slice(0,7)!==r.issued.slice(0,7);
+      rows.push({...r,horizon,revision,actual,error,counted});
+      if (!counted) return;
+      if (!groups.has(horizon)) groups.set(horizon,{horizon,total:0,n:0,sum:0,squares:0,absolute:0});
+      const g=groups.get(horizon);
+      g.total++;
+      if (actual) {g.n++;g.sum+=error;g.squares+=error*error;g.absolute+=Math.abs(error);}
+    });
+  }
+  const metrics=[...groups.values()].sort((a,b)=>a.horizon-b.horizon).map(g=>({
+    horizon:g.horizon,n:g.n,total:g.total,mae:g.n?g.absolute/g.n:null,rmse:g.n?Math.sqrt(g.squares/g.n):null,
+    bias:g.n?g.sum/g.n:null
+  }));
+  rows.sort((a,b)=>b.target.localeCompare(a.target) || b.issued.localeCompare(a.issued));
+  return {metrics,rows};
+}
+
+function mountForecastReview(host) {
+  const panel=tn("details"), form=tn("div",undefined,"monitor-controls"), file=tn("input"), date=tn("input"),
+    policy=tn("select"), status=tn("p","","val-note"), table=tn("div");
+  panel.id="forecast-review";
+  file.type="file";file.accept=".json";date.type="date";date.value=date.max=report.as_of;
+  status.setAttribute("role","status");
+  for(const p of ["First release","Latest known"]) policy.add(new Option(p));
+  for(const [name,el] of [["Forecast JSON",file],["Known through",date],["Actual vintage",policy]]) {
+    const label=tn("label",name+" ");el.setAttribute("aria-label",name);label.append(el);form.append(label);
+  }
+  let token=0,packet,offset=0;
+  const fmt=v=>v==null?"—":v.toLocaleString("en-US",{maximumFractionDigits:4});
+  function draw() {
+    table.replaceChildren();status.textContent="";
+    if (!packet) return;
+    try {
+      if (!date.validity.valid) throw Error("Use a date through "+report.as_of);
+      const {rows,metrics}=forecastReview(packet,date.value,policy.value);
+      if (!rows.length) throw Error("No eligible forecasts at this date.");
+      status.textContent=[packet.origin,packet.series,packet.region,packet.unit,packet.scenario,policy.value].join(" · ");
+      table.append(terminalTable(["Lead months","Matched / targets","MAE","RMSE","Bias"],
+        metrics.map(g=>[g.horizon,g.n+" / "+g.total,fmt(g.mae),fmt(g.rmse),fmt(g.bias)])),
+        terminalTable(["Target","Issued","Edition","Lead","Forecast","Revision","Actual","Released","Error","Evaluation","Source","Actual source"],
+          rows.slice(offset,offset+15).map(r=>[r.target,r.issued,r.edition,r.horizon,fmt(r.value),fmt(r.revision),fmt(r.actual?.value),
+            r.actual?.issued,fmt(r.error),!r.counted?"Superseded":r.actual?"Matched":"Awaiting actual",r.source,r.actual?.source])));
+      if (offset) table.append(tb("Earlier page",()=>{offset-=15;draw();}));
+      if (offset+15<rows.length) table.append(tb("More forecasts",()=>{offset+=15;draw();}));
+    } catch(e) {status.textContent=e.message;}
+  }
+  function reset(){offset=0;draw();}
+  date.oninput=policy.onchange=reset;
+  file.onchange=async()=>{
+    const seq=++token, item=file.files[0];
+    packet=null;reset();
+    if (!item) return;
+    try {
+      if (item.size>5000000) throw Error("Use a file up to 5 MB.");
+      const raw=await item.text();
+      if (seq!==token) return;
+      packet=JSON.parse(raw);
+      if (!packet) throw Error("Empty forecast extract.");
+      reset();
+    } catch(e){if(seq===token) status.textContent=e instanceof SyntaxError?"Invalid forecast JSON.":e.message;}
+  };
+  form.append(tb("Clear forecasts",()=>{token++;packet=null;file.value="";reset();}));
+  const help=tn("details");
+  help.append(tn("summary","Monthly forecast fields"),tn("p","Include origin, region, series, unit, scenario, forecasts and actuals. In both arrays use issued (YYYY-MM-DD), target (YYYY-MM), value and source. Include edition in each forecast. Use only comparable series and complete histories. Local files stay in this tab.","val-note"));
+  panel.append(tn("summary","Energy and economic forecasts · revisions and accuracy"),form,
+    tn("p","Forecast minus actual. Last issue per target and lead month enters accuracy. Revisions compare consecutive issues. Scenarios do not imply probabilities.","val-note"),
+    status,table,help);
+  host.append(panel);
 }
