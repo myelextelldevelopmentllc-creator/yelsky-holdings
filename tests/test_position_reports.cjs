@@ -1,0 +1,21 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const src=fs.readFileSync("research/desk.js","utf8");
+const run=vm.runInNewContext(src.slice(src.indexOf("function activityRows("))+";"+ "activityRows");
+const end="2025-01-01",known="2025-01-03";
+const base={end,start:end,known,published:known,id:"T",universe:"Example",source:"Synthetic",version:"A",citation:"Table",definition:"Sample"};
+const short={...base,kind:"shortSales",venue:"Example",shortShares:200,exemptShares:20,totalShares:1000};
+const fail={...base,kind:"failures",security:"A",balance:300,referenceUSD:10};
+const pos={...base,kind:"positions",contract:"X",category:"Sample",scope:"Futures only",long:30,short:50,spreading:5,openInterest:100};
+const r=run([short,fail,pos],known);
+assert.equal(r.shortSales[0][14],"22");
+assert.equal(r.failures[0][13],"3,000");
+assert.equal(r.positions[0][16],"-20");
+assert.equal(r.positions[0][18],"-20");
+assert.equal(run([pos],end).positions.length,0);
+assert.equal(run([{...pos,short:null}],known).positions[0][16],"—");
+assert.equal(run([{...short,shortShares:0,exemptShares:0,totalShares:0}],known).shortSales[0][14],"—");
+assert.equal(run([{...fail,balance:null}],known).failures[0][13],"—");
+assert.equal(run([pos,{...pos,known:"2025-01-04",version:"B"}],"2025-01-04").positions[0][8],"Earlier");
+for(const x of [{...pos,openInterest:51},{...pos,long:-2},{...fail,balance:1.2},{...short,totalShares:201},{...fail,start:known}])
+  assert.throws(()=>run([x],known));
+console.log("Short flow denominators, fail balances, net positioning, suppressed cells and revisions passed.");
