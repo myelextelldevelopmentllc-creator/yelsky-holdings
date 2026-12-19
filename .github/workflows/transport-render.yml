@@ -1,0 +1,18 @@
+name: Diagnose public transport map rendering
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Inspect staging and provider frame availability
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install chromium
+          python3 -u scripts/transport_render.py
