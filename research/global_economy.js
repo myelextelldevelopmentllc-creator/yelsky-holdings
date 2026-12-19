@@ -1,4 +1,4 @@
-/* Annual WDI comparison. Private imports stay in memory. Public snapshots load on demand. */
+/* Annual WDI comparison. Private imports stay in memory. Open the published snapshot on first Macro use. */
 // The report builder inlines this module into a shared non-strict script.
 // A bare block can leak function declarations (Annex B) into the dashboard scope.
 let graphiteGeography;
@@ -223,9 +223,11 @@ function countryEdges(batch,cutoff,countries) {
   const search = byId("economy-search"), sort = byId("economy-sort");
   const input = byId("economy-import"), rights = byId("economy-rights");
   const official = byId("economy-official");
-  let published = false;
+  let published = false, attempted = false, automatic = false;
+  const guidance="Open the published World Bank snapshot to begin.";
   const status = byId("economy-status"), results = byId("economy-results");
   const coverage = byId("economy-coverage");
+  status.textContent="World Bank data loads when you open Macro. Private files are optional.";
   const node = (tag, text) => {
     const el = document.createElement(tag);
     if (text !== undefined) el.textContent = text;
@@ -294,7 +296,7 @@ function countryEdges(batch,cutoff,countries) {
     form,ranking,node("p","Equal-weight peer percentiles favor lower debt and higher fiscal balance, net FDI, labor productivity and reserves. Analyst convention only. No index membership, credit rating or investment recommendation."));
   profile.after(cohort);
   const screen = node("section"); screen.id = "economy-screen";
-  screen.append(node("h3","Economic threshold screen"),node("p","Filter the selected calendar year across imported economies. Every selected criterion must have a reported value. Results are research matches, not sovereign credit ratings."));
+  screen.append(node("h3","Economic threshold screen"),node("p","Filter the selected calendar year across loaded economies. Every selected criterion must have a reported value. Results are research matches, not sovereign credit ratings."));
   const screenControls = node("div"); screenControls.className = "economy-screen-controls";
   const screenFields = [];
   for (let i=0;i<2;i++) {
@@ -365,7 +367,7 @@ function countryEdges(batch,cutoff,countries) {
       if (reset) { f.threshold.value=""; f.direction.value="min"; }
       for (const c of Object.values(f)) c.disabled=!records.length;
     }
-    renderCountryProfile(); clearScreen(records.length?"Choose criteria and run the screen.":"Import economic observations to begin.");
+    renderCountryProfile(); clearScreen(records.length?"Choose criteria and run the screen.":guidance);
   }
   function svgNode(tag, attrs, text) {
     const el=document.createElementNS("http://www.w3.org/2000/svg",tag);
@@ -375,7 +377,7 @@ function countryEdges(batch,cutoff,countries) {
   }
   function renderCountryProfile() {
     profileTable.replaceChildren(); trendHost.replaceChildren();
-    if (!records.length || !countryA.value) { profileSummary.textContent="Import economic observations to begin."; return; }
+    if (!records.length || !countryA.value) { profileSummary.textContent=guidance; return; }
     const codes=[countryA.value,...(countryB.value && countryB.value!==countryA.value?[countryB.value]:[])];
     const names=new Map(importedCountries().map(r=>[r.code,r.name]));
     const index=observedIndex(), ids=Object.keys(indicators).filter(id=>!(id in countryFundamentals)||records.some(r=>r.id===id));
@@ -445,7 +447,7 @@ function countryEdges(batch,cutoff,countries) {
       if (!filters.every((f,i)=>f.dir==="min"?rows[i].value>=f.value:rows[i].value<=f.value)) { failed++; continue; }
       matches.push([c.name,c.code,...rows.map(valueText)]);
     }
-    screenStatus.textContent=year.value+" · "+matches.length+" matches / "+list.length+" imported economies · "+missing+" missing required observations · "+failed+" below/above criteria.";
+    screenStatus.textContent=year.value+" · "+matches.length+" matches / "+list.length+(published?" published economies · ":" imported economies · ")+missing+" missing required observations · "+failed+" below/above criteria.";
     appendTable(screenResults,"Economic screen results",["Economy","Code",...filters.map(f=>indicatorLabel(f.id)+(f.dir==="min"?" ≥ ":" ≤ ")+f.value)],matches);
   }
   for (const c of [countryA,countryB,trendIndicator,profileYear]) c.addEventListener("change",renderCountryProfile);
@@ -514,7 +516,9 @@ function countryEdges(batch,cutoff,countries) {
   function renderEconomyComparison() {
     const selected = records.filter(r => r.id === indicator.value && r.period === year.value);
     const query = search.value.trim().toLowerCase();
-    const visible = selected.filter(r => (r.code + " " + r.name).toLowerCase().includes(query));
+    const iso = query.toUpperCase();
+    const visible = economies.has(iso) ? selected.filter(r=>r.code===iso) :
+      selected.filter(r => (r.code + " " + r.name).toLowerCase().includes(query));
     visible.sort((a,b) => {
       if (sort.value === "name") return a.name.localeCompare(b.name) || a.code.localeCompare(b.code);
       if (a.value === null || b.value === null)
@@ -543,18 +547,28 @@ function countryEdges(batch,cutoff,countries) {
       body.append(tr);
     }
     results.append(table);
-    if (!visible.length) results.append(node("p","No imported economies match this search."));
+    if (!visible.length) results.append(node("p","No loaded economies match this search."));
   }
   function clear() {
+    attempted=true; automatic=false; official.textContent="Load world indicators";
     revision++; records = []; loading = false; published = false; official.disabled = false;
     input.value = ""; rights.checked = false; input.disabled = true;
     for (const control of [indicator,year,search,sort]) control.disabled = true;
     indicator.replaceChildren(); year.replaceChildren(); search.value = ""; sort.value = "desc";
-    status.textContent = "No data imported. The existing US macro dashboard is unchanged.";
+    status.textContent = guidance;
     renderEconomyComparison();
     syncResearchControls(true);
   }
-  rights.addEventListener("change",() => { if (!rights.checked) clear(); else input.disabled = loading; });
+  rights.addEventListener("change",() => {
+    if (!rights.checked) {clear();return;}
+    // Giving a local file precedence invalidates a slow automatic response.
+    attempted=true;
+    if (automatic) {
+      revision++; automatic=false; loading=false; official.disabled=false;
+      status.textContent="Select a permitted file or load the published snapshot.";
+    }
+    input.disabled=loading;
+  });
   byId("economy-clear").addEventListener("click",clear);
   indicator.addEventListener("change",() => { updateYears(); renderEconomyComparison(); clearScreen("Comparison changed. Run the screen."); });
   year.addEventListener("change",()=>{ renderEconomyComparison(); clearScreen("Year changed. Run the screen."); });
@@ -576,7 +590,27 @@ function countryEdges(batch,cutoff,countries) {
     renderEconomyComparison();
     syncResearchControls(true);
   }
-  official.addEventListener("click",async()=>{
+  function openPublished() {
+    if (attempted || loading || rights.checked || records.length || input.files.length) return;
+    loadPublished(true);
+  }
+  // The existing Macro action starts #load-series. Also cover keyboard and
+  // in-page navigation when the World Bank panel itself enters the viewport.
+  document.addEventListener("click",event=>{
+    if (event.target?.id==="load-series") openPublished();
+  });
+  if ("IntersectionObserver" in window) {
+    const observer=new IntersectionObserver(entries=>{
+      if (!entries.some(entry=>entry.isIntersecting)) return;
+      observer.disconnect();
+      openPublished();
+    });
+    observer.observe(official);
+  }
+  official.addEventListener("click",()=>loadPublished(false));
+  async function loadPublished(auto) {
+    if (loading) return;
+    attempted=true;automatic=auto;
     const token=++revision;
     loading = true; official.disabled = input.disabled = true;
     status.textContent = "Loading the published World Bank snapshot…";
@@ -590,15 +624,21 @@ function countryEdges(batch,cutoff,countries) {
       const pages=JSON.parse(body);
       if(!Array.isArray(pages)||pages.length>Object.keys(indicators).length) throw Error();
       const batch=parseFiles(pages);
-      if (batch.rows.some(r=>Object.hasOwn(countryFundamentals,r.id))) throw Error();
+      if (!batch.rows.length || batch.rows.some(r=>Object.hasOwn(countryFundamentals,r.id) ||
+          r.updated>report.as_of || r.period>=r.updated.slice(0,4))) throw Error();
+      if (pages.some(([m,rows])=>Number(m.page)!==1 || Number(m.pages)!==1 ||
+          Number(m.total)!==rows.length)) throw Error();
       applyBatch(batch,true);
+      const dates=[...new Set(batch.rows.map(r=>r.updated))].sort();
+      status.textContent+=" Source updated "+dates.join(", ")+".";
+      official.textContent="Reload world indicators";
     } catch {
       if(token===revision) status.textContent = "World Bank snapshot unavailable." +
-        (records.length ? " Previous valid batch retained." : " Try again later or import permitted files.");
+        (records.length ? " Previous valid batch retained." : " Retry with Load world indicators.");
     } finally {
-      if(token===revision) { loading = false; official.disabled = false; input.disabled = !rights.checked; }
+      if(token===revision) { automatic=false; loading = false; official.disabled = false; input.disabled = !rights.checked; }
     }
-  });
+  }
   input.addEventListener("change",async () => {
     const files = [...input.files], token = ++revision;
     if (!files.length || !rights.checked) return;
@@ -609,6 +649,7 @@ function countryEdges(batch,cutoff,countries) {
       const parsed = parseFiles(await Promise.all(files.map(async f => JSON.parse(await f.text()))));
       if (token !== revision || !rights.checked) return;
       applyBatch(parsed,false);
+      official.textContent="Load world indicators";
     } catch (error) {
       if (token === revision) status.textContent = "Import rejected: " + error.message +
         (records.length ? ". Previous valid batch retained." : ".");
