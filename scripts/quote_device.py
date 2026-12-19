@@ -65,6 +65,9 @@ elif mode=="deploy":
     provider=os.environ["PROVIDER"]
     assert provider
     configure("QUOTE_PROVIDER",provider)
+    identifiers = os.environ.get("IDENTIFIERS")
+    if identifiers:
+        configure("OPENFIGI_API_KEY",identifiers)
     with client.open(Request(endpoint,headers={"Authorization":"Bearer "+os.environ["CF_TOKEN"]}),timeout=20) as res:
         first="OWNER_APPROVAL" not in [entry["name"] for entry in json.load(res)["result"]]
     if first:

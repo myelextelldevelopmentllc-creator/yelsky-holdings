@@ -32,6 +32,8 @@ Expand **Markets** above the SEC monitor to select the equity screener, sector h
 2. Open [Approve Graphite live prices](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/workflows/quote-device.yml). As the repository owner, run the workflow on main with **approve** and paste your device code. Only approve codes generated on your own browser. Never paste a vault code or API key.
 3. After the workflow finishes, select **Check access**. One browser remains approved for 30 days. Approving a replacement or running **revoke** disables the old browser. **Forget price access** clears this browser’s local credential.
 
+**Look up FIGIs** sends the displayed US equity ticker to [OpenFIGI](https://www.openfigi.com/api/documentation) on an enrolled owner browser. It lists instrument, composite and share-class identifiers separately. Confirm the listing before using any candidate. Multiple matches remain unresolved. Previous results clear when you leave the issuer. This lookup sends no notes, holdings or pairing code.
+
 For a separate personal trade stream, expand **Live trades** for that symbol and enter your authorized Finnhub token directly into the field. Never put a token or vault code in chat. One connection is available per token. Disconnect before switching devices. The panel clears trades older than a minute and can wait between trades or outside market hours. The app sends the token directly to Finnhub. It does not store the token. The dated monitor, CSV, valuation screens and paper ledger remain independent of both provider displays.
 
 ### Live transport in Atlas

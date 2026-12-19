@@ -53,3 +53,30 @@ assert.deepEqual((await (await stats("availability",secret)).json()).sources,{EI
 assert.equal((await stats("series?token=bad")).status,400);
 assert.equal(count,1);
 console.log("Public indicator allowlist, malformed records, staging scope and owner-only diagnostics passed");
+
+let lookups=0;
+globalThis.fetch=async (url,init)=>{
+  lookups++;
+  assert.equal(url,"https://api.openfigi.com/v3/mapping");
+  assert.equal(init.headers["X-OPENFIGI-APIKEY"],"fixture-mapping");
+  assert.equal(init.redirect,"error");
+  assert.deepEqual(JSON.parse(init.body),[{idType:"TICKER",idValue:"MSFT",exchCode:"US",marketSecDes:"Equity"}]);
+  return Response.json([{data:[{figi:"BBG000BPH459",name:"excluded"},{figi:"BBG000BPH460"}]}]);
+};
+assert.equal((await stats("identifiers/MSFT",secret)).status,503);
+env.OPENFIGI_API_KEY="fixture-mapping";
+assert.equal((await stats("identifiers/MSFT")).status,401);
+assert.equal((await stats("identifiers/MSFT",grant)).status,403);
+assert.equal((await stats("identifiers/MSFT",secret,stage)).status,403);
+assert.equal((await stats("identifiers/MSFT?token=bad",secret)).status,400);
+assert.equal(lookups,0);
+const lookup=await (await stats("identifiers/MSFT",secret)).json();
+assert.deepEqual(lookup.candidates,[{figi:"BBG000BPH459"},{figi:"BBG000BPH460"}]);
+assert.equal(lookups,1);
+globalThis.fetch=async()=>Response.json([{warning:"No identifier found."}]);
+assert.deepEqual((await (await stats("identifiers/MSFT",secret)).json()).candidates,[]);
+globalThis.fetch=async()=>Response.json([{data:[{figi:"bad"}]}]);
+assert.equal((await stats("identifiers/MSFT",secret)).status,502);
+globalThis.fetch=async()=>Response.json([{error:"provider message"}]);
+assert.equal((await stats("identifiers/MSFT",secret)).status,502);
+console.log("Owner-only lookup, ticker scope, candidate ambiguity, no match, untrusted response and key isolation passed");

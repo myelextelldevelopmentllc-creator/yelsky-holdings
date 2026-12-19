@@ -372,9 +372,57 @@ function pricePanel(symbol) {
   card.id="owner-price";
   const status=tn("output"),details=tn("div");
   const deviceKey="yelsky.quote.device";
+  const ids=tn("div"), lookup=tb("Look up FIGIs",findIds);
+  ids.setAttribute("role","status");
+  let mapping;
+  function clearIds() {
+    mapping?.abort();
+    ids.replaceChildren();
+    lookup.disabled=false;
+  }
+  async function findIds() {
+    clearIds();
+    const current=mapping=new AbortController();
+    lookup.disabled=true;
+    try {
+      const token=localStorage.getItem(deviceKey);
+      if(!/^[a-f0-9]{64}$/.test(token)) {
+        ids.textContent="Select Live price to enroll this browser first.";
+        return;
+      }
+      ids.textContent="Checking OpenFIGI for "+ticker+"…";
+      const res=await fetch(priceHost+"/identifiers/"+encodeURIComponent(ticker),{
+        credentials:"omit",redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",
+        headers:{Authorization:"Bearer "+token},signal:AbortSignal.any([current.signal,AbortSignal.timeout(12000)])});
+      if(current.signal.aborted||!card.isConnected) return;
+      if(res.status===403||res.status===401) {
+        ids.textContent="Select Live price to approve this browser.";
+        return;
+      }
+      if(!res.ok) throw Error();
+      const data=await res.json();
+      if(current.signal.aborted||!card.isConnected||localStorage.getItem(deviceKey)!==token) return;
+      if(data.symbol!==ticker||!Array.isArray(data.candidates)||data.candidates.length>20) throw Error();
+      const count=data.candidates.length;
+      const label=count>1?count+" candidates · ambiguous":count?"1 candidate":"No matching identifier";
+      ids.replaceChildren(tn("p",ticker+" · "+label+" · "+new Date(data.checked).toISOString().slice(0,16).replace("T"," ")+" UTC"));
+      for(const item of data.candidates) {
+        const line=tn("div",undefined,"source-line");
+        for(const [key,name] of [["figi","Instrument"],["compositeFIGI","Composite"],["shareClassFIGI","Share class"]]) {
+          const value=item[key];
+          if(value!=null&&!/^[A-Z0-9]{12}$/.test(value)) throw Error();
+          line.append(tn("span",name+" · "+(value??"Unavailable")));
+        }
+        ids.append(line);
+      }
+    } catch {
+      if(!current.signal.aborted) ids.textContent="Identifier lookup unavailable. No match assumed.";
+    } finally {if(mapping===current) lookup.disabled=false;}
+  }
   let timer,controller,running=false;
   const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
   function stop() {
+    clearIds();
     clearTimeout(timer);
     controller?.abort();
     running=false;
@@ -450,6 +498,7 @@ function pricePanel(symbol) {
     status.textContent="Browser access cleared. Revoke the previous device in GitHub if needed.";
   });
   card.append(toggle,tn("span"," Finnhub · owner access · no API token needed in Graphite","val-note"),status,details,forget);
+  card.append(tn("p","Send "+ticker+" as a US equity ticker to OpenFIGI. Candidates need independent confirmation.","val-note"),lookup,ids);
   card.disconnect=stop;
   return card;
 }

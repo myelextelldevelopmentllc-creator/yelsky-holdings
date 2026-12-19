@@ -26,6 +26,27 @@ jobs:
         with:
           node-version: '24'
       - run: node tests/test_owner_quotes.mjs
+      - name: Validate one ticker with the server handler before publishing
+        if: inputs.mode == 'deploy'
+        env:
+          OPENFIGI_API_KEY: ${{ secrets.OPENFIGI_API_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          import service,{fingerprint} from "./cloudflare/quotes.mjs";
+          const key=process.env.OPENFIGI_API_KEY;
+          if(!key) throw Error("Mapping key not configured");
+          // Isolated handler only. No change to the deployed browser grant.
+          const device="e".repeat(64);
+          const env={OWNER_APPROVAL:(await fingerprint(device))+"/"+(Date.now()+30000),
+                     OPENFIGI_API_KEY:key,LIMIT:{limit:async()=>({success:true})}};
+          const req=new Request("https://example.test/identifiers/MSFT",{headers:{
+            Origin:"https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev",
+            Authorization:"Bearer "+device}});
+          const res=await service.fetch(req,env);
+          if(res.status!==200 || !(await res.json()).candidates.some(row=>row.figi))
+            throw Error("Ticker lookup unverified, HTTP "+res.status);
+          console.log("MSFT instrument lookup passed in an isolated handler");
+          JS
       - uses: cloudflare/wrangler-action@v4
         if: inputs.mode == 'deploy'
         with:
@@ -39,5 +60,6 @@ jobs:
           DEVICE: ${{ inputs.device }}
           ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          IDENTIFIERS: ${{ inputs.mode == 'deploy' && secrets.OPENFIGI_API_KEY || '' }}
           PROVIDER: ${{ inputs.mode == 'deploy' && secrets.FINNHUB_API_KEY || '' }}
         run: python3 scripts/quote_device.py
