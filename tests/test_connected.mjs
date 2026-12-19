@@ -45,6 +45,7 @@ let calls=0;
 globalThis.fetch=async(url,options)=>{
   calls++;
   assert.match(options.headers["Accept-Encoding"],/gzip/);
+  assert.equal(options.redirect,"manual");
   return Response.json([train]);
 };
 const traffic=new Request("https://example.org/trains");
@@ -59,5 +60,10 @@ const busy=await store.fetch(traffic);
 assert.equal(busy.status,503);
 assert.equal(busy.headers.get("X-Feed-Status"),"http-429");
 assert.ok(db.get("cache").until-now>=400000);
+db.delete("cache");
+globalThis.fetch=async()=>new Response(null,{status:302,headers:{Location:"https://example.invalid/"}});
+const redirected=await store.fetch(traffic);
+assert.equal(redirected.status,503);
+assert.equal(redirected.headers.get("X-Feed-Status"),"http-302");
 globalThis.fetch=upstream;
 console.log("Geographic train positions, compression, request coalescing, cache and rate limits passed");
