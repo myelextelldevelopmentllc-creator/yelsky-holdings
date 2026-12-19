@@ -320,6 +320,7 @@ function countryEdges(batch,cutoff,countries) {
   initCountryEdges(screen,economies);
   initCustomsDistricts(economies);
   initEnergyAssets();
+  initGlobalReleases(economies);
   const formatter = new Intl.NumberFormat("en-US",{maximumFractionDigits:4});
   const valueText = row => row == null ? "Not imported" : row.value === null ? "Not reported" : formatter.format(row.value);
   const indicatorLabel = id => indicators[id][0] + " (" + indicators[id][1] + ")";
@@ -890,5 +891,228 @@ function initEnergyAssets() {
   panel.append(tn("summary","Energy facilities and issuer relationships"),controls,
     tn("p","Select a facility to mark it on World. Shapes follow supplied coordinates. Names never establish ownership. Check individual sources and effective dates.","val-note"),
     status,results,detail,help);
+  $("atlas-detail").before(panel);
+}
+
+// Private aggregate tables only. No implicit joins between geographic series.
+function globalRelease(packet,through,countries) {
+  const text=s=>typeof s==="string" && s.trim()===s && s.length>0 && s.length<=140;
+  const day=s=>text(s) && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().slice(0,10)===s;
+  const utc=s=>text(s) && /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString()===s.slice(0,-1)+":00.000Z";
+  const numeric=v=>Number.isFinite(v) && Math.abs(v)<=1e15;
+  const cell=v=>v===null || numeric(v);
+  const year=v=>typeof v==="string" && /^\d{4}$/.test(v);
+  function check(ok,msg) {if(!ok) throw Error(msg);}
+  check(packet && day(through) && text(packet.source) && text(packet.basis) && text(packet.unit) &&
+    Array.isArray(packet.rows) && packet.rows.length>0 && packet.rows.length<=20000,
+    "Supply source, basis, unit and 1–20,000 rows.");
+  const {mode,unit,basis,source}=packet;
+  const label=[mode,source,basis,unit].join(" · ");
+  function latest(key) {
+    const map=new Map(), seen=new Set();
+    for (const r of packet.rows) {
+      check(day(r?.known),"Check release knowledge dates.");
+      if (r.known>through) continue;
+      check(day(r.published) && r.published<=r.known && text(r.citation),"Supply publication date and citation.");
+      for(const name of ["unit","basis","source","edition","market","location","minutes","kind","variable","level","reference"]) {
+        if(Object.hasOwn(r,name)) check(r[name]===packet[name],"Mixed "+name+" in one release.");
+      }
+      const id=JSON.stringify(key(r)), rev=id+"/"+r.known;
+      check(!seen.has(rev),"Duplicate observation and knowledge date.");
+      seen.add(rev);
+      const before=map.get(id);
+      if(!before || r.published>before.published || r.published===before.published && r.known>before.known) map.set(id,r);
+    }
+    return [...map.values()];
+  }
+  const cite=r=>r?[r.published,r.known,r.citation].join(" / "):null;
+  function table(headers,rows,note) {return {headers,rows,note:label+" · "+note};}
+  if(mode==="Services") {
+    check(text(packet.edition) && Array.isArray(packet.classes) && packet.classes.length &&
+      packet.classes.length<=500 && packet.classes.every(text),"Supply the EBOPS edition and allowed classes.");
+    const data=latest(r=>{
+      check(countries.has(r.reporter) && (countries.has(r.partner) || r.partner==="World") &&
+        r.reporter!==r.partner && year(r.year) && r.year<r.published.slice(0,4) &&
+        ["Imports","Exports"].includes(r.flow) && packet.classes.includes(r.code) && cell(r.value),
+        "Check country pair, EBOPS class, flow, completed year and value.");
+      return [r.reporter,r.partner,r.flow,r.code,r.year];
+    });
+    const index=new Map(), key=(r,y)=>JSON.stringify([r.reporter,r.partner,r.flow,r.code,y]);
+    for(const r of data) index.set(key(r,+r.year),r);
+    return table(["Reporter","Partner","Flow","EBOPS","Year","Value","Previous","YoY change","Published / known / source","Previous source"],
+      data.map(r=>{
+        const prev=index.get(key(r,+r.year-1));
+        return [r.reporter,r.partner,r.flow,r.code,r.year,r.value,prev?.value,
+          prev?.value!=null && r.value!==null?r.value-prev.value:null,cite(r),cite(prev)];
+      }),packet.edition+" · levels only · missing values and nested classes are never added");
+  }
+  if(mode==="Facilitation") {
+    const data=latest(r=>{
+      check(countries.has(r.reporter) && text(r.article) && text(r.measure) && day(r.updated) &&
+        r.updated<=r.published && [r.implementation,r.singleWindow,r.enquiry].every(v=>v===null || text(v)),
+        "Check member, measure, update date and reported fields.");
+      return [r.reporter,r.article,r.measure,r.updated];
+    });
+    const last=new Map();
+    data.sort((a,b)=>a.updated.localeCompare(b.updated));
+    return table(["Member","Article","Measure","Updated","Reported implementation","Single window","Enquiry point","Days since prior","Published / known / source"],
+      data.map(r=>{
+        const id=JSON.stringify([r.reporter,r.article,r.measure]), prev=last.get(id);
+        last.set(id,r);
+        return [r.reporter,r.article,r.measure,r.updated,r.implementation,r.singleWindow,r.enquiry,
+          prev?(Date.parse(r.updated)-Date.parse(prev.updated))/86400000:null,cite(r)];
+      }),"Member reports only · no measured clearance times");
+  }
+  if(mode==="Export complexity") {
+    const {reporters,products,period,edition}=packet;
+    const list=x=>Array.isArray(x) && x.length>=2 && new Set(x).size===x.length;
+    check(list(reporters) && reporters.every(v=>countries.has(v)) && list(products) && products.every(text) &&
+      reporters.length*products.length<=20000 && year(period) && text(edition),
+      "Declare the year, edition and distinct reporter and product sets.");
+    const matrix=latest(r=>{
+      check(reporters.includes(r.reporter) && products.includes(r.product) && r.year===period &&
+        r.year<r.published.slice(0,4) && r.edition===edition && cell(r.exports) && (r.exports===null || r.exports>=0),
+        "Use one annual export classification, cohort, year and unit.");
+      return [r.reporter,r.product];
+    });
+    const needed=reporters.length*products.length;
+    const observed=matrix.filter(r=>r.exports!==null).length;
+    const complete=observed===needed;
+    const sum=new Map(), productSum=new Map(), diversity=new Map(), ubiquity=new Map(), complexity=new Map();
+    let total=0;
+    const add=(map,key,value)=>map.set(key,(map.get(key)||0)+value);
+    if(complete) for(const r of matrix) {
+      add(sum,r.reporter,r.exports); add(productSum,r.product,r.exports); total+=r.exports;
+    }
+    const cells=matrix.map(r=>{
+      const country=sum.get(r.reporter), product=productSum.get(r.product);
+      const rca=country>0 && product>0?(r.exports/country)/(product/total):null;
+      if(rca>=1) {add(diversity,r.reporter,1);add(ubiquity,r.product,1);}
+      return {r,rca};
+    });
+    // First method-of-reflections step. No spectral or global ECI ranking.
+    for (const {r,rca} of cells) if(rca>=1) add(complexity,r.reporter,ubiquity.get(r.product));
+    return table(["Reporter","Product","Exports","Cohort RCA","Diversity","Ubiquity","Mean ubiquity","Published / known / source"],
+      cells.map(({r,rca})=>{
+        const d=diversity.get(r.reporter);
+        return [r.reporter,r.product,r.exports,rca,sum.get(r.reporter)>0?d||0:null,
+          productSum.get(r.product)>0?ubiquity.get(r.product)||0:null,d?complexity.get(r.reporter)/d:null,cite(r)];
+      }),[period,edition,observed+"/"+needed+" cells",complete?"RCA ≥ 1 · supplied cohort only":"Incomplete matrix · indicators withheld"].join(" · "));
+  }
+  if(mode==="Climate") {
+    check(["Station","Grid"].includes(packet.kind) && text(packet.location) && text(packet.variable) &&
+      text(packet.level) && text(packet.reference) && text(packet.history) &&
+      day(packet.start) && day(packet.end) && packet.start<=packet.end,"Check the series location, history and normals reference.");
+    const data=latest(r=>{
+      check(day(r.date) && r.date>=packet.start && r.date<=packet.end && r.date<=r.published &&
+        cell(r.value) && cell(r.normal) && ["Accepted","Flagged","Missing"].includes(r.quality) &&
+        (r.quality!=="Missing" || r.value===null) && text(r.revision),"Check observation day, quality, revision and normal.");
+      return [r.date];
+    }).sort((a,b)=>a.date.localeCompare(b.date));
+    const end=packet.end<through?packet.end:through;
+    const days=Math.max(0,(Date.parse(end)-Date.parse(packet.start))/86400000+1);
+    const good=data.filter(r=>r.quality==="Accepted" && r.value!==null);
+    const peak=good.length?Math.max(...good.map(r=>r.value)):null;
+    return table(["Day","Quality","Accepted","Normal","Difference","Maximum day","Revision","Published / known / source"],
+      data.map(r=>{
+        const v=r.quality==="Accepted"?r.value:null;
+        return [r.date,r.quality,v,r.normal,v!==null && r.normal!==null?v-r.normal:null,
+          v!==null && v===peak?"Sample maximum":null,r.revision,cite(r)];
+      }),[packet.kind,packet.location,packet.variable,packet.level,packet.history,"Normal "+packet.reference,
+        good.length+"/"+days+" accepted days","Provided historical sample only"].join(" · "));
+  }
+  check(mode==="Electricity","Choose a supported release mode.");
+  const {market,location,minutes,start,end}=packet;
+  check(text(market) && text(location) && /^[A-Z]{3}\/MWh$/.test(unit) &&
+    [5,10,15,30,60].includes(minutes) && utc(start) && utc(end) && end>start,"Check market, zone, currency/MWh, UTC bounds and resolution.");
+  const step=minutes*60000, expected=(Date.parse(end)-Date.parse(start))/step;
+  check(Number.isInteger(expected) && expected<=10000 && Date.parse(start)%step===0 &&
+    Date.parse(end)<=Date.parse(through)+86400000,
+    "Use up to 10,000 completed UTC intervals through the cutoff.");
+  const data=latest(r=>{
+    check(utc(r.at) && r.at>=start && r.at<end && (Date.parse(r.at)-Date.parse(start))%step===0 &&
+      ["Day ahead","Real time","Intraday"].includes(r.product) && text(r.version) &&
+      [r.price,r.energy,r.congestion,r.loss].every(cell),"Check interval, product, settlement version, price and components.");
+    return [r.product,r.at];
+  });
+  const dayAhead=new Map(data.filter(r=>r.product==="Day ahead").map(r=>[r.at,r]));
+  const stats=[];
+  for(const product of ["Day ahead","Real time","Intraday"]) {
+    const values=data.filter(r=>r.product===product && r.price!==null).map(r=>r.price);
+    if(!values.length) continue;
+    const n=values.length, mean=values.reduce((s,v)=>s+v,0)/n;
+    const sd=n>1 && n===expected?Math.sqrt(values.reduce((s,v)=>s+(v-mean)**2,0)/(n-1)).toFixed(3):"—";
+    stats.push(product+" "+n+"/"+expected+" · negative "+values.filter(v=>v<0).length+"/"+n+" · sample SD "+sd);
+  }
+  return table(["Start UTC","Product","Version","Price","Energy","Congestion","Loss","Residual","RT − DA","Published / known / source"],
+    data.sort((a,b)=>a.at.localeCompare(b.at)).map(r=>{
+      const da=dayAhead.get(r.at);
+      const residual=[r.price,r.energy,r.congestion,r.loss].every(numeric)?r.price-r.energy-r.congestion-r.loss:null;
+      return [r.at,r.product,r.version,r.price,r.energy,r.congestion,r.loss,residual,
+        r.product==="Real time" && r.price!==null && da?.price!=null?r.price-da.price:null,cite(r)];
+    }),[market,location,minutes+" min",start+" to "+end,...stats].join(" · "));
+}
+
+function initGlobalReleases(countries) {
+  const cutoff=$("atlas-through");
+  if(!cutoff || !$("atlas-detail")) return;
+  const panel=tn("details"), bar=tn("div",undefined,"monitor-controls"), help=tn("details");
+  const file=tn("input"), query=tn("input"), status=tn("p","","val-note"), output=tn("div");
+  panel.id="global-releases";
+  file.type="file"; file.accept=".json"; file.setAttribute("aria-label","Regional release JSON");
+  query.type="search"; query.setAttribute("aria-label","Find release rows"); query.placeholder="Search loaded rows";
+  status.setAttribute("role","status");
+  let packet=null, study=null, token=0, offset=0;
+  function draw() {
+    output.replaceChildren();
+    if(!study) return;
+    const q=query.value.trim().toLowerCase();
+    const rows=study.rows.filter(r=>r.some(v=>String(v??"").toLowerCase().includes(q)));
+    status.textContent=study.note+" · "+rows.length+" / "+study.rows.length+" rows through "+cutoff.value;
+    if(!rows.length) return;
+    const format=v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:6}):v;
+    output.append(terminalTable(study.headers,rows.slice(offset,offset+15).map(r=>r.map(format))));
+    if(offset) output.append(tb("Previous observations",()=>{offset-=15;draw();}));
+    if(offset+15<rows.length) output.append(tb("More observations",()=>{offset+=15;draw();}));
+  }
+  function update() {
+    study=null;offset=0;status.textContent="";output.replaceChildren();
+    if(!packet) return;
+    try {
+      if(!cutoff.value || !cutoff.validity.valid || cutoff.value>report.as_of) throw Error("Choose a valid Atlas date through "+report.as_of+".");
+      study=globalRelease(packet,cutoff.value,countries);
+      draw();
+    } catch(e) { status.textContent=e.message; }
+  }
+  function clear(){token++;packet=null;file.value=query.value="";update();}
+  file.onchange=async()=>{
+    const item=file.files[0];clear();const id=token;
+    if(!item) return;
+    try {
+      if(item.size>5000000) throw Error();
+      const data=JSON.parse(await item.text());
+      if(id!==token) return;
+      if(!data || typeof data!=="object") throw Error();
+      packet=data;update();
+    } catch { if(id===token) status.textContent="Use a release JSON object up to 5 MB."; }
+  };
+  cutoff.addEventListener("input",update);
+  query.oninput=()=>{offset=0;draw();};
+  $("atlas-clear").addEventListener("click",clear);
+  window.addEventListener("pagehide",clear);
+  bar.append(file,query,tb("Clear release",clear));
+  help.append(tn("summary","File fields and methods"));
+  for(const line of [
+    "Supply mode, source, basis, unit and rows. Each row needs published, known and citation. Dates YYYY-MM-DD. Use null for unavailable numbers.",
+    "Services · edition, classes. Annual reporter, partner, year, code, flow (Imports or Exports) and value. Facilitation · reporter, article, measure, updated, implementation, singleWindow and enquiry.",
+    "Export complexity · period (year), edition, reporters, products. Rows need year, edition, reporter, product and exports. Diversity counts products with revealed comparative advantage ≥ 1. Ubiquity counts qualifying reporters. Mean ubiquity averages those product counts within each reporter.",
+    "Climate · daily start and end, kind (Station or Grid), location, variable, level, history and reference. Supply date, value, normal, quality (Accepted, Flagged or Missing) and revision.",
+    "Electricity · one market, location, currency/MWh, resolution in minutes, start and exclusive end. Use YYYY-MM-DDTHH:mmZ. Supply at, product (Day ahead, Real time or Intraday), version, price, energy, congestion and loss. SD requires a complete window."
+  ]) help.append(tn("p",line,"val-note"));
+  panel.append(tn("summary","Regional releases · trade, climate and electricity"),
+    tn("p","Private permitted files only. Atlas Through controls release eligibility. Filtering narrows the table and keeps the full calculation sample.","val-note"),
+    bar,help,status,output);
   $("atlas-detail").before(panel);
 }
