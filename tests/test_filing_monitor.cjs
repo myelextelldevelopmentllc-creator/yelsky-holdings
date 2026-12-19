@@ -1,0 +1,15 @@
+const assert=require("node:assert/strict"), vm=require("node:vm"), fs=require("node:fs");
+const source=fs.readFileSync("research/market_views.js","utf8");
+const timeline=vm.runInNewContext(source.slice(source.indexOf("function filingTimeline("))+";filingTimeline");
+const filing={form:"8-K",filing_date:"2026-11-11",accession:"0000000007-26-000011",url:"https://example.com"};
+const row={ticker:"TEST",cik:"0000000001",event_evidence:[filing]};
+const next={...filing,form:"425",filing_date:"2026-11-12",accession:"0000000007-26-000012"};
+const r=timeline([row,{...row,ticker:"ALT",event_evidence:[filing,next]}],"2026-11-12");
+assert.equal(r.ordered.length,1);
+assert.equal(r.ordered[0].symbols.size,2);
+assert.equal(r.ordered[0].url,"https://www.sec.gov/Archives/edgar/data/1/000000000726000011/0000000007-26-000011-index.htm");
+assert.equal(timeline([{...row,event_evidence:[filing,next]}],"2026-11-13").ordered[0].form,"425");
+assert.equal(timeline([{...row,event_evidence:[filing,{...filing,form:"8-K/A"},filing]}],"2026-11-12").ordered.length,0);
+assert.equal(timeline([{...row,event_evidence:[{...filing,accession:"../../"},{...filing,filing_date:"2026-02-30"},null]}],"2026-11-12").rejected,3);
+assert.throws(()=>timeline([row],"invalid"));
+console.log("Filing cutoff, CIK/accession joins, conflicting forms, canonical indexes and malformed dates passed");

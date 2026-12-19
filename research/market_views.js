@@ -662,6 +662,7 @@ function newsStoryCard(story, index) {
   return card;
 }
 function renderNewsroom() {
+  if (report.sec_issuers) mountFilingMonitor();
   const news = report.news || { status: "unconfigured", items: [] },
     q = $("news-query").value.trim().toLowerCase(),
     scope = $("news-scope").value,
@@ -794,4 +795,392 @@ function renderNewsroom() {
     ),
   );
   host.append(method);
+}
+
+// A filing is an observation, not a transaction or a determination of status.
+function filingTimeline(rows,cutoff) {
+  const valid=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  if (!valid(cutoff)) throw Error("Invalid SEC cutoff.");
+  const forms=new Map([["8-K","Current report"],["8-K/A","Amended current report"],
+    ["425","Combination communication"],["S-4","Registration"],["S-4/A","Amended registration"],
+    ["DEFM14A","Definitive merger proxy"]]);
+  const events=new Map(), conflicts=new Set();
+  let rejected=0;
+  for (const row of rows) {
+    const cik=row.cik;
+    if (!Array.isArray(row.event_evidence)) continue;
+    for(const item of row.event_evidence) {
+      const day=item?.filing_date;
+      if(valid(day) && day>=cutoff) continue;
+      if(!valid(day) || typeof cik!=="string" || !/^\d{1,10}$/.test(cik) || !Number(cik) ||
+        !forms.has(item.form) || typeof item.accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(item.accession)) {
+        rejected++;
+        continue;
+      }
+      const accession=item.accession, key=Number(cik)+"/"+accession;
+      if (conflicts.has(key)) continue;
+      const existing=events.get(key);
+      if(existing && (existing.day!==day || existing.form!==item.form)) {
+        events.delete(key);
+        conflicts.add(key);
+        continue;
+      }
+      if(!existing) events.set(key,{day,cik,form:item.form,description:forms.get(item.form),accession,
+        url:"https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm",
+        symbols:new Set(),keys:new Set()});
+      events.get(key).symbols.add(row.ticker);
+      events.get(key).keys.add(row);
+    }
+  }
+  const ordered=[...events.values()].sort((a,b)=>b.day.localeCompare(a.day) ||
+    a.cik.localeCompare(b.cik) || a.accession.localeCompare(b.accession));
+  return {ordered,conflicts:conflicts.size,rejected};
+}
+
+function mountFilingMonitor() {
+  if ($("filing-monitor")) return;
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="filing-monitor";
+  const query=tn("input"), form=tn("select"), since=tn("input"), through=tn("input"), watched=tn("input");
+  const output=tn("div"), status=tn("p");
+  status.setAttribute("role","status");
+  watched.type="checkbox";
+  query.type="search";
+  query.placeholder="Exact ticker or CIK";
+  const cutoff=report.as_of;
+  since.type=through.type="date";
+  const lastDay=new Date(Date.parse(cutoff)-86400000).toISOString().slice(0,10);
+  since.max=through.max=through.value=lastDay;
+  for(const [label,value] of [["All filings",""],["Current reports","current"],["Combination filings","deal"],
+    ...["8-K","8-K/A","425","S-4","S-4/A","DEFM14A"].map(x=>[x,x])])
+    form.add(new Option(label,value));
+  let offset=0, cache, cachedDay;
+  const previous=tb("Previous",()=>{offset-=20;draw();}), next=tb("Next",()=>{offset+=20;draw();});
+  function draw(reset=false) {
+    if (reset) offset=0;
+    output.replaceChildren();
+    previous.disabled=next.disabled=true;
+    if(!panel.open) return;
+    if (!through.value || !through.validity.valid || !since.validity.valid || since.value && since.value>=through.value) {
+      status.textContent="Use a through date before "+cutoff+" and an earlier alert date.";
+      return;
+    }
+    if (cachedDay!==through.value) {
+      const exclusive=new Date(Date.parse(through.value)+86400000).toISOString().slice(0,10);
+      cache=filingTimeline(report.rows,exclusive);
+      cachedDay=through.value;
+    }
+    const q=query.value.trim().toUpperCase(), type=form.value;
+    const rows=cache.ordered.filter(e=>{
+      if (e.day>through.value || e.day<=since.value) return false;
+      if (type==="current" && !e.form.startsWith("8-K") || type==="deal" && e.form.startsWith("8-K")) return false;
+      if (type && !["current","deal"].includes(type) && e.form!==type) return false;
+      if (q && !e.symbols.has(q) && !(/^\d{1,10}$/.test(q) && Number(q)===Number(e.cik))) return false;
+      return !watched.checked || [...e.keys].some(row=>isWatched(row));
+    });
+    if(offset>=rows.length) offset=0;
+    const page=rows.slice(offset,offset+20);
+    previous.disabled=!offset;
+    next.disabled=offset+20>=rows.length;
+    const reports=rows.filter(e=>e.form.startsWith("8-K")).length;
+    const issuers=new Set(rows.map(e=>e.cik)).size;
+    const count=(n,word)=>n+" "+word+(n===1?"":"s");
+    status.textContent=count(rows.length,"filing")+" · "+count(reports,"current report")+(since.value?" after "+since.value:"")+
+      " · "+count(issuers,"issuer")+(rows.length?" · showing "+(offset+1)+"–"+(offset+page.length):"")+
+      (cache.rejected||cache.conflicts?" · Snapshot exclusions: "+cache.rejected+" invalid, "+cache.conflicts+" conflicting":"");
+    if(!rows.length) return;
+    output.append(terminalTable(["Filed","Form","Current tickers","Issuer CIK","Disclosure","SEC filing index"],
+      page.map(e=>{
+        const source=tn("a",e.accession+" ↗");
+        source.href=e.url;
+        source.target="_blank";
+        source.rel="noopener noreferrer";
+        const issuer=tb(e.cik,()=>{query.value=e.cik;draw(true);});
+        return [e.day,e.form,[...e.symbols].sort().join(", "),issuer,e.description,source];
+      })));
+  }
+  for(const [label,field] of [["Issuer ",query],["Form ",form],["Alert after ",since],["Through ",through],["Watched ",watched]]) {
+    const group=tn("label",label);
+    field.setAttribute("aria-label",label.trim());
+    group.append(field);
+    controls.append(group);
+    field.oninput=()=>draw(true);
+  }
+  controls.append(previous,next,tb("Reset filters",()=>{
+    query.value=form.value=since.value="";
+    watched.checked=false;
+    through.value=lastDay;
+    draw(true);
+  }));
+  panel.append(tn("summary","SEC filing monitor · Current reports and combination filings"),
+    tn("p","Snapshot through "+lastDay+" · Search retained filings only. Alert after excludes the selected date. Watchlist checks run on this page. Tickers are current associations. Filings do not establish deal status.","val-note"),
+    controls,status,output);
+  panel.ontoggle=()=>draw(true);
+  new MutationObserver(()=>{if(!$("view-news").hidden) draw(true);})
+    .observe($("view-news"),{attributes:true,attributeFilter:["hidden"]});
+  $("view-news").querySelector(".page-heading").after(panel);
+  mountPublicationReview(panel,lastDay);
+}
+
+// Dated local metadata. No article text, patient reports, contact data or network lookups.
+function publicationReview(packet,through) {
+  const text=v=>typeof v==="string" && v.trim()===v && v.length>0 && v.length<=180;
+  const day=v=>text(v) && /^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v)) &&
+    new Date(v).toISOString().slice(0,10)===v;
+  const count=v=>Number.isSafeInteger(v) && v>=0 && v<=1e12;
+  const list=v=>Array.isArray(v) && v.length>0 && v.length<=12 && v.every(text) && new Set(v).size===v.length;
+  const check=(ok,msg)=>{if(!ok) throw Error(msg);};
+  check(day(through) && packet?.permitted===true && packet.publicOnly===true && text(packet.publisher) &&
+    Array.isArray(packet.rows) && packet.rows.length && packet.rows.length<=3000,
+    "Use 1–3,000 permitted public metadata rows and identify the publisher.");
+  const {mode}=packet;
+  const byId=new Map(), latest=[], previous=new Map();
+  for(const r of packet.rows) {
+    check(day(r?.known),"Supply a valid receipt date.");
+    if(r.known>through) continue;
+    check(text(r.id) && day(r.issued) && r.issued<=r.known && count(r.version) && r.version>0 &&
+      text(r.source),"Missing record ID, source, publication date or version.");
+    if(!byId.has(r.id)) byId.set(r.id,[]);
+    byId.get(r.id).push(r);
+  }
+  for(const rows of byId.values()) {
+    rows.sort((a,b)=>a.version-b.version);
+    rows.forEach((r,i)=>{
+      check(r.version===i+1 && (!i || rows[i-1].issued<=r.issued && rows[i-1].known<=r.known),
+        "Duplicate or incomplete version history. Supply sequential full replacements.");
+      if(i) previous.set(r,rows[i-1]);
+    });
+    latest.push(rows.at(-1));
+  }
+  latest.sort((a,b)=>b.issued.localeCompare(a.issued) || a.id.localeCompare(b.id));
+  const unique=new Set();
+  const distinct=keys=>{
+    const key=JSON.stringify(keys);
+    check(!unique.has(key),"Duplicate series. Use a single version history.");
+    unique.add(key);
+  };
+  const table=(head,rows,note)=>({head,rows,note:mode+" · "+packet.publisher+" · "+note});
+  const cite=r=>r.id+" v"+r.version+" · "+r.issued+" / "+r.known+" · "+r.source;
+  const receipt="Record · issued / known · source";
+  function changes(r,keys) {
+    const old=previous.get(r);
+    return old?keys.filter(k=>old[k]!==r[k]).join(", ")||"No tracked change":"Initial";
+  }
+  if(mode==="Releases") {
+    const groups=new Map();
+    for(const r of latest) {
+      check(text(r.issuer) && text(r.topic) && text(r.original) && text(r.distributor) &&
+        ["Issuer","Syndicated"].includes(r.kind),"Check release origin and distribution type.");
+      const key=JSON.stringify([r.issuer,r.original]);
+      const g=groups.get(key)??{copies:[],primary:null};
+      if(r.kind==="Issuer") {
+        check(!g.primary,"Multiple originals for a single release.");
+        g.primary=r;
+      } else g.copies.push(r);
+      groups.set(key,g);
+    }
+    return table(["Issuer","Original ID","Topic","Origin status","Original evidence","Copies","Distribution evidence"],
+      [...groups.values()].map(g=>{
+        const r=g.primary??g.copies[0];
+        return [r.issuer,r.original,r.topic,g.primary?"Issuer release":"Syndication only",g.primary?cite(r):null,
+          g.copies.length,g.copies.slice(0,3).map(x=>x.distributor+" · "+cite(x)).join(" / ")||null];
+      }),"Grouped by issuer and explicit origin ID. Up to three distribution references. No article text.");
+  }
+  if(mode==="Web attention" || mode==="News trends") {
+    const index=new Map();
+    const key=(r,date)=>JSON.stringify([r.topic,r.population,r.region,r.language,date]);
+    for(const r of latest) {
+      check(text(r.topic) && text(r.population) && text(r.region) && text(r.language) &&
+        day(r.date) && r.date<=r.issued && count(r.total) && (r.hits===null || count(r.hits) && r.hits<=r.total),
+        "Check daily count, monitored population and coverage.");
+      const id=key(r,r.date);
+      check(!index.has(id),"Duplicate daily population.");
+      index.set(id,r);
+    }
+    latest.sort((a,b)=>b.date.localeCompare(a.date));
+    const share=r=>r && r.total && r.hits!==null?100*r.hits/r.total:null;
+    return table(["Date","Region","Language","Topic","Population",receipt,"Matched","Total","Share %","7d Δ pp","Prior source"],
+      latest.map(r=>{
+        const old=index.get(key(r,new Date(Date.parse(r.date)-7*86400000).toISOString().slice(0,10)));
+        const now=share(r), before=share(old);
+        return [r.date,r.region,r.language,r.topic,r.population,cite(r),r.hits,r.total,now,
+          before!==null && now!==null?now-before:null,old?cite(old):null];
+      }),"Matched pages or deduplicated stories within the supplied daily corpus. No audience or sentiment inference.");
+  }
+  if(mode==="Notices") {
+    const labels={Environment:"Rule",Workplace:"Standard",Recall:"Product",Permit:"Project",Litigation:"Docket"};
+    return table(["Category","Organization","Authority","Region",receipt,"Event","Subject","Status","Changed","Prior evidence"],
+      latest.map(r=>{
+        check(text(r.kind) && Object.hasOwn(labels,r.kind) && [r.authority,r.region,r.organization,r.reference,r.status].every(text) &&
+          day(r.date) && r.date<=r.issued,"Check regulatory record type, event date and organization.");
+        const old=previous.get(r);
+        check(!old || old.kind===r.kind && old.authority===r.authority,"Keep authority and category stable across revisions.");
+        return [r.kind,r.organization,r.authority,r.region,cite(r),r.date,labels[r.kind]+" · "+r.reference,r.status,
+          changes(r,["status","reference","date","organization"]),old?cite(old):null];
+      }),"Published status only. A notice may be contested, amended or withdrawn. No legal finding inferred.");
+  }
+  if(mode==="Citations") {
+    return table(["Opinion","Court","Decided","Cites","Pinpoint","Context","Treatment",receipt],latest.map(r=>{
+      check([r.opinion,r.court,r.cites,r.pinpoint,r.context].every(text) && r.opinion!==r.cites &&
+        day(r.decided) && r.decided<=r.issued && (r.treatment===null || text(r.treatment)),"Check opinion and pinpoint citation.");
+      distinct([r.opinion,r.cites,r.pinpoint]);
+      return [r.opinion,r.court,r.decided,r.cites,r.pinpoint,r.context,r.treatment??"Unresolved",cite(r)];
+    }),"Directed public citations. No inference about binding authority or precedential effect.");
+  }
+  if(mode==="Trials" || mode==="Approvals") {
+    const trial=mode==="Trials";
+    return table(["Organization","Product","Authority",trial?"Phase":"Pathway","Date","Published status","Changed",receipt],
+      latest.map(r=>{
+        check([r.organization,r.product,r.authority,r.status,trial?r.phase:r.pathway].every(text) &&
+          day(r.date) && r.date<=r.issued,"Check registration or action date, status and authority.");
+        return [r.organization,r.product,r.authority,trial?r.phase:r.pathway,r.date,r.status,
+          changes(r,["date","status",trial?"phase":"pathway"]),cite(r)];
+      }),"Study or regulatory metadata only. A study, decision or status is not a clinical recommendation.");
+  }
+  if(mode==="Signals") {
+    return table(["Month","Type","Product group","Event class",receipt,"Submitted","Duplicates","Distinct","Revision","Prior source"],
+      latest.map(r=>{
+        const keys=["month","kind","product","eventClass"],old=previous.get(r);
+        const eligible=x=>text(x.month) && day(x.month+"-01") && x.month<x.issued.slice(0,7) &&
+          ["Drug","Device"].includes(x.kind) && text(x.product) && text(x.eventClass) && x.aggregate===true &&
+          (x.suppressed===true?x.submitted===null && x.duplicates===null:x.suppressed===false &&
+            count(x.submitted) && count(x.duplicates) && x.duplicates<=x.submitted);
+        check(eligible(r) && (!old || eligible(old) && keys.every(k=>r[k]===old[k])),
+          "Use aligned aggregate cohorts and suppressed or reconciled counts only.");
+        distinct(keys.map(k=>r[k]));
+        const n=r.suppressed?null:r.submitted-r.duplicates;
+        return [r.month,r.kind,r.product,r.eventClass,cite(r),r.submitted,r.duplicates,r.suppressed?"Suppressed":n,
+          old && !old.suppressed && n!==null?n-(old.submitted-old.duplicates):null,old?cite(old):null];
+      }),"Aggregate reports after declared duplicates. Counts cannot establish incidence, causality or relative safety.");
+  }
+  if(mode==="Patents") {
+    const families=new Map();
+    for(const r of latest) {
+      check([r.assignee,r.family,r.jurisdiction,r.classEdition].every(text) && ["IPC","CPC"].includes(r.scheme) &&
+        day(r.priority) && r.priority<=r.issued &&
+        (r.code===null?r.theme===null:text(r.code) && (r.theme===null || text(r.theme))),
+        "Check published assignee, priority, family and classification edition.");
+      if(!families.has(r.family)) families.set(r.family,new Set());
+      families.get(r.family).add(r.jurisdiction);
+    }
+    return table(["Family","Assignee","Jurisdiction","Priority",receipt,"Scheme","Edition","Class","Theme","Family jurisdictions"],
+      latest.map(r=>[r.family,r.assignee,r.jurisdiction,r.priority,cite(r),r.scheme,r.classEdition,r.code??"Unknown",
+        r.theme??"Unmapped",families.get(r.family).size]),"Distinct supplied publication jurisdictions per family. No inference of enforceability or present ownership.");
+  }
+  if(mode==="Research") {
+    const edges=new Map();
+    for(const r of latest) {
+      check(list(r.institutions) && Array.isArray(r.patents) && (!r.patents.length || list(r.patents)),
+        "Supply unique public institutional IDs and explicit patent references.");
+      const add=(type,a,b)=>{
+        const key=JSON.stringify([type,a,b]);
+        const g=edges.get(key)??{type,a,b,reports:[]};
+        g.reports.push(r);edges.set(key,g);
+        check(edges.size<=12000,"Narrow the research collection to 12,000 connections.");
+      };
+      const orgs=r.institutions.slice().sort();
+      for(const org of orgs) add("Affiliation",r.id,org);
+      for(let i=0;i<orgs.length;i++) for(const b of orgs.slice(i+1)) add("Shared work",orgs[i],b);
+      for(const patent of r.patents) add("Patent reference",r.id,patent);
+    }
+    return table(["Connection","From","To","Works","Earliest publication","Latest evidence"],[...edges.values()].map(g=>
+      [g.type,g.a,g.b,g.reports.length,g.reports.at(-1).issued,cite(g.reports[0])]),
+      "Institutional co-occurrence within public works. No commercial partnership inferred.");
+  }
+  if(mode==="Projects") {
+    check(text(packet.taxonomy) && count(packet.minimumProjects) && packet.minimumProjects>=1,
+      "Specify taxonomy edition and minimum disclosed project count.");
+    const byTheme=new Map();
+    for(const r of latest) {
+      check(text(r.theme) && text(r.status) && list(r.organizations) && day(r.start) &&
+        (r.end===null || day(r.end) && r.end>=r.start) &&
+        (r.issuer===null?r.association===null:r.organizations.includes(r.issuer) && text(r.association)),
+        "Check technology theme, dates and documented issuer participation.");
+      if(!byTheme.has(r.theme)) byTheme.set(r.theme,[]);
+      byTheme.get(r.theme).push(r);
+    }
+    const rows=[];
+    for(const [theme,projects] of [...byTheme].sort((a,b)=>b[1].length-a[1].length)) {
+      if(projects.length<packet.minimumProjects) continue;
+      for(const r of projects) rows.push([theme,projects.length,r.id,r.start,r.end,r.status,cite(r),
+        r.organizations.join(" · "),r.issuer,r.association]);
+    }
+    return table(["Theme","Projects","Project","Start","End","Status",receipt,"Organizations","Issuer","Association evidence"],
+      rows,packet.taxonomy+" · Ranked by distinct project counts. Participation does not establish awards, revenue or investment performance.");
+  }
+  if(mode==="Space studies") {
+    return table(["Accession / DOI","Organism","Mission","Theme","Study date",receipt,"Organization","Link basis"],
+      latest.map(r=>{
+        check([r.organism,r.mission,r.theme].every(text) && day(r.date) && r.date<=r.issued &&
+          (r.organization===null?r.association===null:text(r.organization) && text(r.association)),
+          "Supply permitted metadata and a citation for each named organization.");
+        return [r.id,r.organism,r.mission,r.theme,r.date,cite(r),r.organization,r.association];
+      }),"Public study metadata only. Exclude controlled or participant-level content.");
+  }
+  throw Error("Unknown publication view.");
+}
+
+function mountPublicationReview(anchor,lastDay) {
+  const panel=tn("details",undefined,"health-section"),bar=tn("div",undefined,"monitor-controls");
+  panel.id="publication-review";
+  const file=tn("input"), date=tn("input"), query=tn("input"), status=tn("p","","val-note"), output=tn("div");
+  file.type="file";file.accept=".json";date.type="date";date.max=date.value=lastDay;query.type="search";
+  for(const [title,input] of [["Public metadata JSON",file],["Known through",date],["Find records",query]]) {
+    const label=tn("label",title);
+    input.setAttribute("aria-label",title);label.append(input);bar.append(label);
+  }
+  status.setAttribute("role","status");
+  let token=0,packet,study,offset=0;
+  function render(){
+    output.replaceChildren();
+    if(!study) return;
+    const q=query.value.trim().toLowerCase();
+    const rows=study.rows.filter(row=>row.some(x=>String(x??"").toLowerCase().includes(q)));
+    status.textContent=study.note+" · "+rows.length+" / "+study.rows.length+" rows through "+date.value;
+    const fmt=n=>typeof n==="number"?n.toLocaleString("en-US",{maximumFractionDigits:4}):n;
+    if(rows.length) output.append(terminalTable(study.head,rows.slice(offset,offset+15).map(row=>row.map(fmt))));
+    if(offset) output.append(tb("Previous records",()=>{offset-=15;render();}));
+    if(offset+15<rows.length) output.append(tb("Next records",()=>{offset+=15;render();}));
+  }
+  function update(){
+    status.textContent="";study=null;offset=0;render();
+    if(!packet) return;
+    try {
+      if(!date.value || !date.validity.valid) throw Error("Choose a date through "+lastDay+".");
+      study=publicationReview(packet,date.value);render();
+    } catch(e) {status.textContent=e.message;}
+  }
+  function clear(){
+    token++;file.value=query.value="";packet=null;update();
+  }
+  file.onchange=async()=>{
+    const item=file.files[0];clear();const id=token;
+    if(!item) return;
+    try {
+      if(item.size>5000000) throw Error();
+      const value=JSON.parse(await item.text());
+      if(id!==token) return;
+      if(!value) throw Error();
+      packet=value;update();
+    } catch {if(id===token) status.textContent="Use metadata JSON up to 5 MB.";}
+  };
+  date.oninput=update;
+  query.oninput=()=>{offset=0;render();};
+  window.addEventListener("pagehide",clear);
+  bar.append(tb("Clear records",clear));
+  const help=tn("details");
+  help.append(tn("summary","Local file fields"));
+  for(const rule of [
+    "One mode and publisher per file. Set permitted and publicOnly true. Each entry in rows has id, version from 1, issued, known and source. Use YYYY-MM-DD and full replacements.",
+    "Releases · issuer, topic, original, kind (Issuer or Syndicated), distributor. Web attention or News trends · date, region, language, topic, population, total, hits.",
+    "Notices · kind (Environment, Workplace, Recall, Permit, Litigation), date, organization, authority, region, reference, status. Citations · opinion, court, decided, cites, pinpoint, context, treatment.",
+    "Trials or Approvals · organization, product, authority, status, date, phase or pathway. Signals · month, kind (Drug or Device), product group in product, eventClass, aggregate true, suppressed, submitted, duplicates.",
+    "Patents · assignee, family, jurisdiction, priority, scheme, classEdition, code, theme. Research · institutions and patents arrays.",
+    "Projects · taxonomy and minimumProjects in header. Use theme, status, organizations, start, end, issuer, association. Space studies · organism, mission, theme, date, organization, association."
+  ]) help.append(tn("p",rule,"val-note"));
+  panel.append(tn("summary","Public records · announcements, regulatory and research metadata"),
+    tn("p","Private local view · Public metadata only. Exclude private, controlled and person-level records. Search filters the displayed result.","val-note"),
+    bar,help,status,output);
+  anchor.after(panel);
 }
