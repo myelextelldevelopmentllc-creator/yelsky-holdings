@@ -761,11 +761,61 @@ function disclosureCue(line,topic) {
   return "";
 }
 
+function eligibleEarlierFiling(r,p) {
+  return p.cik===r.cik && p.filed<r.filed && p.accession!==r.accession &&
+    (!r.form.endsWith("/A") || (p.form.replace(/\/A$/,"")===r.form.slice(0,-2) && p.period===r.period));
+}
+
 function earlierDisclosures(item,reports) {
-  const r=item.report;
-  return reports.filter(p=>p.cik===r.cik && p.filed<r.filed && p.accession!==r.accession &&
-    (!r.form.endsWith("/A") || (p.form.replace(/\/A$/,"")===r.form.slice(0,-2) && p.period===r.period)) &&
+  return reports.filter(p=>eligibleEarlierFiling(item.report,p) &&
     p.matches.some(m=>m.topic===item.m.topic));
+}
+
+// Recompute from the visible topic on every edit. A saved analyst link is
+// evidence of review, never automatic confirmation that an event occurred.
+function disclosureLineage(rows) {
+  const topics=new Map(), links=new Map(), successors=new Map();
+  const key=(accession,topic)=>JSON.stringify([accession,topic]);
+  const party=s=>s.trim().replace(/\s+/g," ").toLowerCase();
+  for(const item of rows) {
+    const id=key(item.report.accession,item.m.topic);
+    if(!topics.has(id)) topics.set(id,[]);
+    topics.get(id).push(item);
+  }
+  for(const item of rows) {
+    const e=item.entry;
+    if(item.review!=="Relevant" || !e?.prior || !/^(0|[1-9]\d*)$/.test(e.passageIndex)) continue;
+    const prev=topics.get(key(e.prior,item.m.topic))?.[Number(e.passageIndex)];
+    if(!prev || !eligibleEarlierFiling(item.report,prev.report)) continue;
+    links.set(item,prev);
+    successors.set(prev,(successors.get(prev)||0)+1);
+  }
+  function inspect(item) {
+    let current=item, depth=0;
+    while(true) {
+      const e=current.entry;
+      if(current.review!=="Relevant") return "Unresolved · earlier passage marked "+current.review;
+      if(!e) return "Unresolved · earlier finding missing";
+      if(party(e.party)!==party(item.entry.party)) return "Unresolved · named parties differ";
+      if(e.outcome==="Scope unresolved") return "Unresolved · check scope";
+      if(e.outcome==="Original disclosure") {
+        if(current.report.form.endsWith("/A") || e.prior) return "Unresolved · check origin";
+        return depth?"Analyst chain to original · "+depth+" link"+(depth===1?"":"s"):"Analyst origin";
+      }
+      if(!e.prior) return "Unresolved · no earlier passage linked";
+      const previous=links.get(current);
+      if(!previous) return "Unresolved · earlier passage unavailable";
+      if(successors.get(previous)>1) return "Unresolved · multiple findings cite one passage";
+      if(previous.entry?.outcome==="Withdraws earlier terms") return "Unresolved · earlier withdrawal";
+      // Earlier eligibility strictly decreases the filing date on every step.
+      current=previous;
+      depth++;
+    }
+  }
+  const result=new Map();
+  for(const item of rows) if(item.review==="Relevant" && item.entry)
+    result.set(item,inspect(item));
+  return result;
 }
 
 function passageWorksheet(item,redraw,reports) {
@@ -920,9 +970,17 @@ function renderFilingPassages(host,reports) {
     result.replaceChildren(valElement("p",rows.length+" candidate lines in "+reports.length+" filings · "+
       rows.filter(r=>r.review==="Relevant").length+" marked relevant. Review state stays in this result only.","val-note"));
     const reviewed=rows.filter(r=>r.entry && r.review==="Relevant");
-    if (reviewed.length) result.append(terminalTable(["Analyst party","Effective","Finding","Limits","Relationship","Prior filing","Filed","Accession","Locator"],
-      reviewed.map(({entry:e,report:r,m})=>[e.party,e.effective||"Unknown",e.finding,e.exception,e.outcome,earlierSource(e),r.filed,r.accession,
-        m.documentName+" · "+m.section+" · "+m.line])));
+    if (reviewed.length) {
+      const states=disclosureLineage(rows);
+      const unresolved=reviewed.filter(item=>states.get(item).startsWith("Unresolved")).length;
+      result.append(valElement("p",unresolved+" of "+reviewed.length+" findings unresolved. Links compare analyst-entered parties and passages. Check event identity and dates in the filings.","val-note"),
+        terminalTable(["Analyst party","Effective","Finding","Limits","Relationship and evidence","Prior filing","Filed","Accession","Locator"],
+          reviewed.map(item=>{
+            const {entry:e,report:r,m}=item;
+            return [e.party,e.effective||"Unknown",e.finding,e.exception,e.outcome+" · "+states.get(item),earlierSource(e),r.filed,r.accession,
+              m.documentName+" · "+m.section+" · "+m.line];
+          })));
+    }
     for (const item of rows.slice(offset,offset+10)) {
       const {m,report:r}=item, link=valElement("a",r.accession), status=valElement("select");
       link.href=r.url;link.target="_blank";link.rel="noopener noreferrer";

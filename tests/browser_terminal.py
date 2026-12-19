@@ -96,6 +96,15 @@ with tempfile.TemporaryDirectory() as folder:
    check_terminal_shell(page,contract,args.screenshots)
    assert not errors,errors
    check_filing_layout(browser,root,server.server_port,args.screenshots)
+   from browser_financials import fixture
+   from browser_disclosure_events import check_disclosure_events
+   from browser_passage_review import check_passage_review
+   disclosure_root=root/'disclosure-fixture'
+   disclosure_root.mkdir()
+   fixture(disclosure_root)
+   url='http://127.0.0.1:'+str(server.server_port)+'/disclosure-fixture/'
+   check_passage_review(browser,url)
+   check_disclosure_events(browser,url)
    browser.close()
  finally:server.shutdown();server.server_close()
 print('Terminal search, snapshot, screen check, peers, history, CSV indicators, templates, idea watch, paper ledger, price rules, command search, persistence and mobile layout passed.')

@@ -1,6 +1,6 @@
 const assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs");
-const {scan,earlier}=vm.runInNewContext(fs.readFileSync("research/fmp_research.js","utf8")+
-  ";({scan:filingPassages,earlier:earlierDisclosures})");
+const {scan,earlier,lineage}=vm.runInNewContext(fs.readFileSync("research/fmp_research.js","utf8")+
+  ";({scan:filingPassages,earlier:earlierDisclosures,lineage:disclosureLineage})");
 const line=s=>scan([s],"8-K")[0];
 const reduction=line("The Company approved a reduction in workforce of 8%, effective immediately.");
 assert.match(reduction.cue,/Issuer wording · Approval wording · Percentage mentioned 8% · Relative date only/);
@@ -50,3 +50,45 @@ assert.equal(line("Our workforce reductionism example."),undefined);
 assert.equal(line("The workforce grew after a reduction in rates."),undefined);
 assert.equal(line("The OCC requires a new order."),undefined);
 console.log("Conditional workforce variants, implementation, mixed periods and regulatory disposition controls passed");
+
+// Check exact topic-relative locators, including an earlier match with no finding.
+for(const topic of ["Tone","Workforce","Regulatory"]) {
+  const candidate=(report,entry)=>({report,m:{topic},entry,review:"Relevant"});
+  const untouched=candidate(prior,null);
+  const base=candidate(prior,{outcome:"Original disclosure",party:"Sample  Issuer"});
+  const changed=candidate(report,{outcome:"Updates earlier terms",party:"sample issuer",prior:"A",passageIndex:"1"});
+  const last=candidate({...report,filed:"2025-08-15",accession:"C"},
+    {outcome:"Reaffirms earlier terms",party:"Sample Issuer",prior:"B",passageIndex:"0"});
+  const rows=[untouched,base,changed,last];
+  const status=()=>lineage(rows).get(last);
+  assert.equal(status(),"Analyst chain to original · 2 links");
+  base.review="False positive";
+  assert.match(status(),/False positive/);
+  base.review="Relevant";
+  changed.entry.party="Another issuer";
+  assert.match(status(),/named parties differ/);
+  changed.entry.party=base.entry.party;
+  changed.entry.passageIndex="0";
+  assert.match(status(),/finding missing/);
+  changed.entry.passageIndex="";
+  assert.match(status(),/unavailable/);
+  changed.entry.passageIndex="1";
+  for(const override of [{cik:"2"},{period:"2025-03-31"},{form:"8-K"},{filed:report.filed}]) {
+    base.report={...prior,...override};
+    assert.match(status(),/unavailable/);
+  }
+  base.report=prior;
+  const other=candidate({...report,filed:"2025-08-12",accession:"D"},{...changed.entry});
+  rows.push(other);
+  assert.match(status(),/multiple findings/);
+  other.review="Needs context";
+  assert.equal(status(),"Analyst chain to original · 2 links");
+  changed.entry.outcome="Withdraws earlier terms";
+  assert.match(status(),/earlier withdrawal/);
+  changed.entry.outcome="Scope unresolved";
+  assert.match(status(),/check scope/);
+  changed.entry.outcome="Updates earlier terms";
+  changed.entry.prior="";
+  assert.match(status(),/no earlier passage/);
+}
+console.log("Three-topic amendment links, attribution, branch conflicts, review changes and withdrawals passed.");
