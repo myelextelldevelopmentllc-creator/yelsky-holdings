@@ -18,6 +18,7 @@ function renderInvestmentJournal() {
   const host=$('investment-records'),select=$('investment-fill-decision');
   host.replaceChildren();select.replaceChildren();
   if (terminalState.selected) $('investment-security').value=securityKey(terminalState.selected);
+  $('proxy-review')?.syncIssuer();
   let records;
   try { records=investmentRecords(); }
   catch (error) { host.append(tn('p',error.message,'val-alert'));return; }
@@ -53,6 +54,7 @@ function renderInvestmentJournal() {
 }
 function initInvestmentJournal() {
   terminalSecurityOptions($('investment-security'));
+  initProxyReview();
   $('investment-from-brain').onclick=()=>{
     const status=$('investment-status'),row=terminalState.selected;
     if (!row) { status.textContent='Select a company in Research terminal first.';return; }
@@ -63,6 +65,7 @@ function initInvestmentJournal() {
       state:note.evaluation?.state || null,model_source:note.evaluation?.model_source || null,
       base:note.evaluation?.assumptions?.base ?? null,bear:note.evaluation?.assumptions?.bear ?? null};
     $('investment-security').value=securityKey(row);
+    $('proxy-review').syncIssuer();
     $('investment-choice').value='watch';
     $('investment-thesis').value=note.thesis || '';
     $('investment-trigger').value=note.missing || '';
@@ -132,4 +135,210 @@ function initInvestmentJournal() {
       renderInvestmentJournal();
     } catch(error) { status.textContent=error.message; }
   };
+}
+
+// Local diligence only. Never parse a filing as active HTML or include it in a decision.
+function definitiveProxy(source, issuer, through) {
+  const date = s => typeof s === "string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10) === s;
+  if (!date(through) || typeof source !== "string" || source.length > 25000000)
+    throw Error("Check the filing cutoff and 25 MB submission limit.");
+  const header = source.match(/<SEC-HEADER>([\s\S]*?)<\/SEC-HEADER>/i)?.[1];
+  if (!header) throw Error("Use a complete EDGAR submission text file.");
+  const lines = header.split(/\r?\n/).map(line => line.trim());
+  function field(label) {
+    const matches = lines.filter(line => line.startsWith(label + ":"));
+    if (matches.length !== 1) throw Error("Missing or ambiguous " + label + ".");
+    return matches[0].slice(label.length + 1).trim();
+  }
+  const cik = field("CENTRAL INDEX KEY"), accession = field("ACCESSION NUMBER");
+  if (!/^\d{10}$/.test(cik) || !Number(cik) || cik !== String(issuer).padStart(10,"0"))
+    throw Error("The filing issuer must match the selected company.");
+  const form = field("CONFORMED SUBMISSION TYPE");
+  if (!/^DEF 14A(?:\/A)?$/.test(form)) throw Error("Use a definitive DEF 14A or DEF 14A/A proxy.");
+  const stamp = field("FILED AS OF DATE");
+  const filed = stamp.replace(/^(\d{4})(\d\d)(\d\d)$/, "$1-$2-$3");
+  if (!date(filed) || filed > through) throw Error("Invalid filing date or after the cutoff.");
+  if (!/^\d{10}-\d{2}-\d{6}$/.test(accession)) throw Error("Invalid SEC accession.");
+  const url = "https://www.sec.gov/Archives/edgar/data/" + Number(cik) + "/" +
+    accession.replaceAll("-","") + "/" + accession + "-index.htm";
+  const docs = source.split(/<DOCUMENT>/i).slice(1).map(d => d.split(/<\/DOCUMENT>/i,1)[0]);
+  const primary = docs.filter(d => d.match(/^[ \t]*<TYPE>([^\r\n]+)/im)?.[1].trim() === form &&
+    /^[ \t]*<SEQUENCE>1[ \t]*\r?$/im.test(d));
+  const raw = primary.length === 1 && primary[0].match(/<TEXT>([\s\S]*?)<\/TEXT>/i)?.[1];
+  if (!raw) throw Error("Expected one matching primary proxy with text.");
+  const body = raw.replace(/<!--[\s\S]*?-->/g," ")
+    .replace(/<(script|style|ix:header|ix:hidden)\b[^>]*>[\s\S]*?<\/\1\s*>/gi," ");
+  function clean(text) {
+    return text.replace(/<[^<>]*>/g," ").replace(/&(?:nbsp|#160|#xa0);/gi," ")
+      .replace(/&(?:rsquo|#8217);/gi,"’").replace(/&(?:ndash|#8211);/gi,"–")
+      .replace(/&(?:mdash|#8212);/gi,"—").replace(/&amp;/gi,"&")
+      .replace(/\s+/g," ").trim();
+  }
+  const topics = [
+    ["Management and board",/\b(?:director nominees?|election of directors|board of directors|directors? since|executive officers?|principal occupation|director qualifications)\b/i],
+    ["Executive compensation",/\b(?:summary compensation|named executive officers?|executive compensation|compensation discussion|pay versus performance|stock awards|option awards|salary)\b/i],
+    ["Governance",/\b(?:corporate governance|director independence|independent directors?|audit committee|nominating committee|board leadership|board oversight|related (?:party|person) transactions|code of ethics|voting (?:rights|standard))\b/i],
+  ];
+  const sections = topics.map(([name]) => ({name,tables:[],passages:[]}));
+  // Preserve the original row and unit labels. Do not assign values from merged
+  // cells to a guessed column, aggregate pay or promote a nominee to director.
+  const tags = /<\/?(?:table|tr|td|th)\b[^<>]*>/gi;
+  let depth = 0, number = 0, start = 0, row, rows, cellStart, preceding = "", count = 0, merged;
+  for (const token of body.matchAll(tags)) {
+    if (++count > 180000) throw Error("Too many table elements.");
+    const tag = token[0].match(/^<\/?(\w+)/)[1].toLowerCase();
+    const closing = token[0][1] === "/";
+    if (tag === "table") {
+      if (!closing) {
+        if (!depth++) {
+          preceding = clean(body.slice(Math.max(start,token.index-650),token.index)).slice(-240);
+          rows = []; number++; row = null; merged = false;
+        }
+      } else if (depth && !--depth) {
+        start = token.index + token[0].length;
+        if (rows.length < 2) continue;
+        const head = rows.slice(0,4).flat().join(" ").slice(0,1500);
+        for (const [i,[,pattern]] of topics.entries()) {
+          if (!pattern.test(head) && !pattern.test(preceding)) continue;
+          if (sections[i].tables.length >= 60 || rows.length > 500)
+            throw Error("Too many candidate tables or rows. Check the source directly.");
+          sections[i].tables.push({number,preceding,rows,merged});
+        }
+      }
+    } else if (depth === 1) {
+      if (tag === "tr") {
+        if (!closing) { row = []; cellStart = null; }
+        else if (row) { if (row.some(Boolean)) rows.push(row); row = null; }
+      } else if (row) {
+        if (!closing) {
+          cellStart = token.index + token[0].length;
+          if (/\b(?:colspan|rowspan)\s*=/i.test(token[0])) merged=true;
+        }
+        else if (cellStart != null) {
+          row.push(clean(body.slice(cellStart,token.index)));
+          cellStart = null;
+        }
+      }
+    }
+  }
+  const paragraphs = body.replace(/<\/?(?:div|p|h[1-6]|li|br|tr)\b[^<>]*>/gi,"\n").split(/\r?\n/);
+  for (let i=0; i<paragraphs.length; i++) {
+    const line = clean(paragraphs[i]);
+    if (line.length < 35 || /<\/?t[dh]\b/i.test(paragraphs[i])) continue;
+    for (const [j,[,pattern]] of topics.entries())
+      if (pattern.test(line)) sections[j].passages.push({line:i+1,text:line});
+  }
+  return {cik,accession,form,filed,url,sections};
+}
+
+function initProxyReview() {
+  const panel = tn("details"), issuer = $("investment-security"), caption = tn("p","","val-note");
+  panel.id = "proxy-review";
+  const inputs = tn("div",undefined,"scan-grid"), files = tn("input"), through = tn("input");
+  const output = tn("div"), message = tn("p","","val-note");
+  const max = new Date(Date.parse(report.as_of) - (report.sec_issuers ? 86400000 : 0)).toISOString().slice(0,10);
+  files.type="file"; files.accept=".txt"; files.multiple=true;
+  through.type="date"; through.max=through.value=max;
+  for (const [title,control] of [["EDGAR proxy files",files],["Filed through",through]]) {
+    const label = tn("label",title);
+    control.setAttribute("aria-label",title);
+    label.append(control); inputs.append(label);
+  }
+  message.setAttribute("role","status");
+  let key = null, generation = 0;
+  function clear() { generation++; output.replaceChildren(); message.textContent=""; }
+  function reset() { clear(); files.value=""; }
+  panel.syncIssuer = () => {
+    if (key === issuer.value) return;
+    reset();
+    key = issuer.value;
+    const company = report.rows.find(r => securityKey(r) === key);
+    caption.textContent = company ? company.ticker + " · CIK " + company.cik +
+      " · Local proxy evidence only. Change Company in the journal to switch issuers." : "Choose a journal company.";
+  };
+  files.onchange = through.oninput = clear;
+  issuer.addEventListener("change",panel.syncIssuer);
+  async function read() {
+    panel.syncIssuer();
+    clear();
+    const ticket=generation, company=report.rows.find(r => securityKey(r) === key);
+    try {
+      if (!company || !through.value || through.value > max) throw Error("Choose a company and cutoff through "+max+".");
+      const selected = [...files.files], reports = [];
+      if (!selected.length || selected.length>6 || selected.some(f=>f.size>25000000) ||
+          selected.reduce((n,f)=>n+f.size,0)>50000000) throw Error("Select 1–6 files up to 25 MB each and 50 MB combined.");
+      for (const file of selected) {
+        const text=await file.text();
+        if (ticket !== generation || key !== issuer.value) return;
+        const proxy=definitiveProxy(text,company.cik,through.value);
+        if (reports.some(p=>p.accession===proxy.accession)) throw Error("Duplicate proxy accession.");
+        reports.push(proxy);
+      }
+      reports.sort((a,b)=>b.filed.localeCompare(a.filed)||a.accession.localeCompare(b.accession));
+      const topic = tn("select"), query = tn("input"), result = tn("div");
+      topic.setAttribute("aria-label","Proxy topic");
+      query.type="search"; query.placeholder="Person, role, committee or fiscal year";
+      query.setAttribute("aria-label","Filter disclosures");
+      for (const section of reports[0].sections) topic.add(new Option(section.name, section.name));
+      function show() {
+        result.replaceChildren();
+        const term=query.value.toLowerCase().trim();
+        for (const r of reports) {
+          const section = r.sections[topic.selectedIndex];
+          const title = tn("h3",r.form+" · filed "+r.filed+" · ");
+          title.append(connectedLink(r.accession,r.url));
+          result.append(title);
+          const tables=section.tables.filter(t=>!term||t.rows.some(row=>row.join(" ").toLowerCase().includes(term)));
+          const lines=section.passages.filter(p=>p.text.toLowerCase().includes(term));
+          result.append(tn("p",tables.length+" matching tables · "+lines.length+" matching passages","val-note"));
+          if (!tables.length && !lines.length)
+            result.append(tn("p","No match in extracted text. Check the primary document for omitted disclosures.","val-note"));
+          const entries = [...tables, ...lines];
+          let offset=0;
+          const more = tb("Show next 8 results",append);
+          function append() {
+            more.remove();
+            for (const item of entries.slice(offset,offset+8)) {
+              if (item.rows) {
+                const details = tn("details");
+                details.append(tn("summary","Source table "+item.number+" · "+item.rows.length+" rows"),
+                  tn("p",item.preceding,"val-note"));
+                function display() {
+                  if (!details.open || details.querySelector("table")) return;
+                  const width=Math.max(...item.rows.map(r=>r.length));
+                  // Cells can span columns. Show source order instead of implying alignment.
+                  const aligned = item.rows.every(r=>r.length===width) && width<=14 && !item.merged;
+                  details.append(aligned ? terminalTable(item.rows[0],item.rows.slice(1)) :
+                    terminalTable(["Source row","Cells in source order"],item.rows.map((r,i)=>[i+1,r.join("  |  ")])));
+                }
+                details.ontoggle = display;
+                result.append(details);
+                if (item===tables[0]) { details.open=true; display(); }
+              } else {
+                const p=tn("p","Line "+item.line+" · "+item.text);
+                p.style.overflowWrap="anywhere";
+                result.append(p);
+              }
+            }
+            offset+=8;
+            if (offset<entries.length) result.append(more);
+          }
+          append();
+        }
+      }
+      topic.onchange=query.oninput=show;
+      message.textContent="Review candidate matches in the filing. Amounts retain source units. Nominees may not be elected. Amendments are shown separately.";
+      const controls=tn("div",undefined,"scan-grid");
+      controls.append(topic,query);
+      output.append(controls,result);
+      show();
+    } catch (e) {
+      if (ticket===generation) { output.replaceChildren(); message.textContent=e.message; }
+    }
+  }
+  panel.append(tn("summary","Proxy review · board, executive compensation and governance"),caption,inputs,
+    tb("Read definitive proxies",read),tb("Clear proxy files",reset),message,output);
+  $("investment-from-brain").before(panel);
+  panel.syncIssuer();
 }
