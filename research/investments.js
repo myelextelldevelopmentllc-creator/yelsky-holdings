@@ -556,6 +556,11 @@ function issuerDisclosures(data,cik,through,history=false) {
     for(const name of names.split(" ")) check(test(r[name]),"Check "+name+" in the disclosure.");
   }
   const types={
+    "Appointments":["Organization","Public ID","Party","Role","Mandate","Committee","From","Through","Scope","Link basis"],
+    "Workforce":["Period","Scope","Region","Measure","Status","Count","Revision"],
+    "Interests":["Type","Public ID","Instrument","As of","Action","Basis","Disclosure","Shares","After","Stake %","Reported range","Mapped"],
+    "Procurement":["Type","Agency","Reference","NAICS","Status","Deadline / award","Check / recipient","Relevance / program","Currency","Total","Change¹"],
+    "Public affairs":["Type","Organization","Authority","Issue / recipient group","Start","End","Currency","Amount","Revision"],
     "Holdings":["As of","Public","Lag days","Type","Portfolio","Instrument","Weight %","Shares","Evidence basis"],
     "Audit fees":["Auditor","Period start","Period end","Currency","Audit","Audit related","Tax","Other","Non-audit %¹","Engagement"],
     "Funding":["Type","Agency","Recipient ID","Recipient","Program","Award date","Currency","Current total","Status"],
@@ -567,13 +572,17 @@ function issuerDisclosures(data,cik,through,history=false) {
   check(typeof cik==="string" && /^\d{10}$/.test(cik) && data.cik===cik,"The extract CIK must match the selected issuer.");
   check(text(data.entity) && text(data.linkSource) && day(data.linkKnown),"Document the issuer identifier link and knowledge date.");
   const {analysis}=data, groups=new Map();
+  const local=["Appointments","Workforce","Interests","Procurement","Public affairs"].includes(analysis);
+  if(local) check(data.permitted===true && data.publicOnly===true,
+    "Confirm processing permission and public-only records. Exclude private details.");
+  const unique=new Set(), boards=new Map(),trades=new Map(), summary=[];
   if(data.linkKnown<=through) for(const r of data.rows) {
     check(day(r?.known),"Supply the knowledge date.");
     if (r.known>through) continue;
     fields(r,"id version source");
     check(r.entity===data.entity && day(r.filed) && r.filed<=r.known &&
       Number.isInteger(r.sequence) && r.sequence>=1 && r.sequence<=3000,"Check entity, filing date and version sequence.");
-    if(analysis!=="Restructuring") check(text(r.currency) && /^[A-Z]{3}$/.test(r.currency),"Supply a three-letter currency.");
+    if(!local && analysis!=="Restructuring") check(text(r.currency) && /^[A-Z]{3}$/.test(r.currency),"Supply a three-letter currency.");
     if(!groups.has(r.id)) groups.set(r.id,[]);
     groups.get(r.id).push(r);
   }
@@ -590,7 +599,96 @@ function issuerDisclosures(data,cik,through,history=false) {
         "Ambiguous or incomplete history. Include prior versions in sequence with explicit replacements.");
       seen.add(r.version);
       let values;
-      if(analysis==="Holdings") {
+      if(local) check((!prev || prev.known<=r.known) && r.known>=data.linkKnown,
+        "Verify link availability and chronological receipt order.");
+      if(analysis==="Appointments") {
+        fields(r,"partyId party role mandate organization");
+        check(["Director","Executive","Auditor","Legal advisor","Financial advisor","Lender"].includes(r.role)
+          && r.verified===true && day(r.start) && day(r.confirmedThrough) && r.start<=r.confirmedThrough &&
+          r.confirmedThrough<=r.filed && (r.end===null || r.end===r.confirmedThrough)
+          && (r.committee===null || r.role==="Director" && text(r.committee))
+          && (r.organization===r.entity || r.role==="Director" && text(r.linkEvidence)) &&
+          (!prev || r.organization===prev.organization && r.partyId===prev.partyId && r.role===prev.role),
+          "Check verified professional identity, outside board evidence, role and effective interval.");
+        values=[r.organization,r.partyId,r.party,r.role,r.mandate,r.committee,r.start,r.confirmedThrough,
+          r.end?"Ended":"Last confirmed",r.organization===r.entity?data.linkSource:r.linkEvidence];
+        if(current && r.role==="Director") {
+          const list=boards.get(r.partyId)??[];
+          check(list.length<60,"Limit each director to 60 appointments.");
+          list.push(r);
+          boards.set(r.partyId,list);
+        }
+      } else if(analysis==="Workforce") {
+        fields(r,"scope geography");
+        check(day(r.period) && r.period<=r.filed && ["Headcount","FTE"].includes(r.basis) &&
+          ["Reported","Suppressed","Unavailable"].includes(r.status) &&
+          (r.status==="Reported"?money(r.count) && r.count!==null &&
+            (r.basis==="FTE" || Number.isSafeInteger(r.count)):r.count===null) &&
+          (!prev || ["period","basis","scope","geography"].every(k=>prev[k]===r[k])),
+          "Check period, workforce measure and suppression. Supply aggregate counts only.");
+        values=[r.period,r.scope,r.geography,r.basis,r.status,r.count,
+          prev && prev.count!==null && r.count!==null?r.count-prev.count:null];
+      } else if(analysis==="Interests") {
+        fields(r,"partyId instrument basis");
+        check(["Insider","Major holder","Congress"].includes(r.kind) && day(r.date) && r.date<=r.filed &&
+          day(r.mapped) && r.mapped<=r.known && ["Buy","Sell","Position","Other"].includes(r.action) &&
+          (!prev || ["partyId","instrument","kind"].every(k=>r[k]===prev[k])),
+          "Check source class, instrument mapping, transaction and public party ID.");
+        const congress=r.kind==="Congress", major=r.kind==="Major holder";
+        if(congress) {
+          check(["House","Senate"].includes(r.chamber) && money(r.low) && money(r.high) &&
+            r.low!==null && (r.high===null || r.high>=r.low),"Check chamber and disclosed bounds.");
+        } else if(major) {
+          check(r.action==="Position" && Number.isFinite(r.percent) && r.percent>=0 &&
+            r.percent<=100 && text(r.intent),"Supply the reported stake and stated intent.");
+        } else {
+          check(typeof r.openMarket==="boolean" && money(r.after) && money(r.quantity) &&
+            (!["Buy","Sell"].includes(r.action) || r.quantity>0),"Check share movement, trading basis and reported balance.");
+        }
+        values=[r.kind,r.partyId,r.instrument,r.date,r.action,r.basis,
+          congress?r.chamber:major?r.intent:r.openMarket?"Open market":"Other basis",
+          !major && !congress?r.quantity:null,!major && !congress?r.after:null,major?r.percent:null,
+          congress?r.currency+" "+r.low+" – "+(r.high??"upper unavailable"):null,r.mapped];
+        if(current && r.kind==="Insider" && r.openMarket && ["Buy","Sell"].includes(r.action)) {
+          const key=JSON.stringify([r.instrument,r.action]);
+          const list=trades.get(key)??[];
+          list.push(r);
+          trades.set(key,list);
+        }
+      } else if(analysis==="Procurement") {
+        fields(r,"agency reference");
+        const notice=r.kind==="Notice";
+        const identifier=JSON.stringify([r.kind,r.agency,r.reference]);
+        check((notice || r.kind==="Contract") && (!prev || ["kind","agency","reference"].every(k=>prev[k]===r[k])) &&
+          (!current || !unique.has(identifier)),"Duplicate reference or changed agency. Use one version chain per reference.");
+        if(current) unique.add(identifier);
+        if(notice) {
+          check(text(r.naics) && /^\d{6}$/.test(r.naics) && (r.deadline===null || day(r.deadline)) &&
+            ["Open","Closed","Cancelled","Archived"].includes(r.status) && text(r.relevance),
+            "Supply NAICS, deadline or null, analyst relevance and published notice status.");
+          const change=prev?["status","deadline","naics"].filter(k=>r[k]!==prev[k]).join(", ")||"No tracked change":"Initial";
+          values=[r.kind,r.agency,r.reference,r.naics,r.status,r.deadline,
+            r.deadline && r.status==="Open" && r.deadline<through?"Past date · verify status":null,
+            r.relevance,null,null,change];
+        } else {
+          fields(r,"recipientId program currency");
+          check(/^[A-Z]{3}$/.test(r.currency) && day(r.awarded) && r.awarded<=r.filed && money(r.amount) &&
+            ["Active","Completed","Cancelled"].includes(r.status) &&
+            (!prev || prev.recipientId===r.recipientId && prev.currency===r.currency),
+            "Check award date, status, recipient and full contract total.");
+          values=[r.kind,r.agency,r.reference,null,r.status,r.awarded,r.recipientId,r.program,r.currency,r.amount,
+            prev && prev.amount!==null && r.amount!==null?r.amount-prev.amount:null];
+        }
+      } else if(analysis==="Public affairs") {
+        fields(r,"organizationId authority topic currency");
+        check(["Lobbying","Committee aggregate"].includes(r.kind) && /^[A-Z]{3}$/.test(r.currency)
+          && day(r.start) && day(r.end) && r.start<=r.end && r.end<=r.filed &&
+          (r.kind==="Lobbying" || r.aggregate===true) && money(r.amount) &&
+          (!prev || ["currency","organizationId","kind","authority","start","end"].every(k=>r[k]===prev[k])),
+          "Check organization-level totals, authority, currency and reported interval.");
+        values=[r.kind,r.organizationId,r.authority,r.topic,r.start,r.end,r.currency,r.amount,
+          prev && prev.amount!==null && r.amount!==null?r.amount-prev.amount:null];
+      } else if(analysis==="Holdings") {
         fields(r,"portfolio classification basis instrument");
         check(["Index","Institution","Hedge fund","ETF"].includes(r.kind) && r.public===true &&
           day(r.period) && r.period<=r.filed && day(r.released) && r.filed<=r.released && r.released<=r.known &&
@@ -659,6 +757,33 @@ function issuerDisclosures(data,cik,through,history=false) {
       prev=r;
     }
   }
+  for(const list of boards.values()) {
+    for(const a of list.filter(r=>r.organization===r.entity)) for(const b of list) {
+      if(b.organization===b.entity) continue;
+      const start=a.start>b.start?a.start:b.start;
+      const end=a.confirmedThrough<b.confirmedThrough?a.confirmedThrough:b.confirmedThrough;
+      if(start<=end) {
+        check(summary.length<3000,"Refine the date range or director list.");
+        summary.push([a.partyId,a.id,b.id,b.organization,start,end]);
+      }
+    }
+  }
+  for(const list of trades.values()) {
+    list.sort((a,b)=>a.date.localeCompare(b.date));
+    const holders=new Map();
+    for(let i=0,j=0;i<list.length;i++) {
+      const row=list[i];
+      const start=new Date(Date.parse(row.date)-29*86400000).toISOString().slice(0,10);
+      while(j<i && list[j].date<start) {
+        const id=list[j++].partyId;
+        if(holders.get(id)===1) holders.delete(id);
+        else holders.set(id,holders.get(id)-1);
+      }
+      holders.set(row.partyId,(holders.get(row.partyId)??0)+1);
+      if(list[i+1]?.date!==row.date && holders.size>=2)
+        summary.push([row.instrument,row.action,start,row.date,holders.size,i-j+1]);
+    }
+  }
   const samples=[...portfolios.values()];
   for(let i=0;i<samples.length;i++) for(const b of samples.slice(i+1)) {
     const a=samples[i],x=a.r,y=b.r;
@@ -675,7 +800,7 @@ function issuerDisclosures(data,cik,through,history=false) {
   }
   results.sort((a,b)=>b.at(-3).localeCompare(a.at(-3)) || a[0].localeCompare(b[0]));
   return {headers:["Record","Version","View",...types[analysis],"Filed","Known","Source"],rows:results,
-    overlaps,link:data.linkKnown<=through?[data.entity,data.linkSource,data.linkKnown].join(" · "):null,
+    local,overlaps,summary,link:data.linkKnown<=through?[data.entity,data.linkSource,data.linkKnown].join(" · "):null,
     totals:[...totals.values()].map(g=>[...g.terms,g.reported+"/"+g.count,
       g.count===g.reported && g.total<=Number.MAX_SAFE_INTEGER?g.total:null])};
 }
@@ -711,14 +836,30 @@ function initIssuerDisclosures() {
       const rows=report.rows.filter(includes), totals=report.totals.filter(includes);
       const format=row=>row.map(v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:6}):v);
       status.textContent=data.analysis+" · "+rows.length+" matching disclosures · "+report.link;
-      if(rows.length) {
+      if(rows.length>offset) {
         const cells=rows.slice(offset,offset+12).map(row=>{
           const citation=tn("div");
           citation.append(tn("div",row.at(-1)),tn("div","Filed "+row.at(-3)),tn("div","Known "+row.at(-2)));
-          return [...format(row.slice(0,-3)),citation];
+          const values=format(row.slice(0,-3));
+          if(report.local) values.splice(3,0,citation);
+          else values.push(citation);
+          return values;
         });
-        results.append(terminalTable([...report.headers.slice(0,-3),"Evidence"],cells));
+        const headings=report.headers.slice(0,-3);
+        headings.splice(report.local?3:headings.length,0,"Evidence");
+        results.append(terminalTable(headings,cells));
       }
+      if(["Appointments","Interests"].includes(data.analysis)) {
+        const board=data.analysis==="Appointments";
+        const subset=report.summary.filter(includes);
+        results.append(tn("h4",board?"Director overlaps · confirmed intervals":"Open-market clusters · 30 days ending on trade date"),
+          tn("p",subset.length+(subset.length===1?" match":" matches")+" · latest versions only · summary filtered separately. "+
+            (board?"Professional IDs and reported dates only.":"At least two distinct public insider IDs per instrument and direction. No coordination inferred."),"val-note"));
+        if(subset.length>offset) results.append(terminalTable(board?
+          ["Director","Issuer record","External record","Organization","From","Through"]:
+          ["Instrument","Side","From","Through","Insiders","Trades"],subset.slice(offset,offset+12)));
+      }
+      if(data.analysis==="Procurement") results.append(tn("p","¹ Notice fields changed or contract total revision. Notice relevance is analyst-supplied. Verify deadlines and times with the agency.","val-note"));
       if(data.analysis==="Holdings") {
         results.append(tn("p","Reported long weights only. Blank weight means absent from supplied lines. Partial reports cannot establish absence or portfolio overlap. Verify effective dates, mapping and classification evidence.","val-note"));
         const pairs=report.overlaps.filter(includes);
@@ -740,7 +881,7 @@ function initIssuerDisclosures() {
         terminalTable(["Type","Agency","Recipient ID","Program","Year","Currency","Status","Reported","Total"],
           totals.slice(offset,offset+12).map(format)));
       if(offset) results.append(tb("Previous records",()=>{offset-=12;draw();}));
-      if(offset+12<Math.max(rows.length,totals.length)) results.append(tb("More records",()=>{offset+=12;draw();}));
+      if(offset+12<Math.max(rows.length,totals.length,report.summary.filter(includes).length)) results.append(tb("More records",()=>{offset+=12;draw();}));
     } catch(e) {results.replaceChildren();status.textContent=e.message;}
   }
   function clear() {
@@ -773,11 +914,15 @@ function initIssuerDisclosures() {
   const help=tn("details");
   help.append(tn("summary","Extract fields"),
     tn("p","Use analysis, cik, entity, linkKnown, linkSource and rows. Each row needs entity, id, sequence from 1, version, replaces (prior version or null), filed, known and source. Dates use YYYY-MM-DD. Use full replacements and currency codes for amounts.","val-note"),
+    tn("p","Appointments, Workforce, Interests, Procurement and Public affairs require permitted and publicOnly set to true. No personal contact details. Supply public role or organization IDs only.","val-note"),
+    tn("p","Appointments · partyId, party, role, mandate, committee or null, organization, verified, start, confirmedThrough, end or null, linkEvidence for external boards. Workforce · period, scope, geography, basis, status, count.","val-note"),
+    tn("p","Interests · kind (Insider, Major holder, Congress), partyId, instrument, mapped, date, action, basis and respectively openMarket / quantity / after, percent / intent or chamber / low / high / currency.","val-note"),
+    tn("p","Procurement · kind, agency, reference, status and Notice (naics, deadline, relevance) or Contract (recipientId, awarded, currency, amount, program). Public affairs · kind (Lobbying, Committee aggregate), organizationId, authority, topic, start, end, currency, amount, aggregate.","val-note"),
     tn("p","Holdings · public true, portfolio, period, released, mapped, instrument, kind (Index, Institution, Hedge fund or ETF), classification source, basis, currency, complete flag and positions (security, weightPct, shares or null). Supply a stable security ID matching the selected issuer for instrument. Use full long-only reports for overlap.","val-note"),
     tn("p","Audit fees · auditor, engagement, start, end, audit, related, tax, other. Funding · kind (Grant or Contract), agency, recipientId, recipient, program, awarded, amount, status (Active, Completed or Cancelled).","val-note"),
     tn("p","Restructuring · action, counterparty, stage, stageDate, terms. Capital · instrument, balanceDate, issued, outstanding, trigger, absorption. Use null for missing amounts.","val-note"));
   grid.append(tb("Clear disclosures",clear));
-  panel.append(tn("summary","Issuer disclosures · holdings, fees, funding, restructuring and capital"),caption,grid,
+  panel.append(tn("summary","Issuer disclosures · ownership, roles, public affairs and finance"),caption,grid,
     help,status,results);
   $("investment-from-brain").before(panel);
   panel.syncIssuer();
