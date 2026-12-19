@@ -7,6 +7,7 @@ import json
 import math
 from pathlib import Path
 import re
+import time
 from urllib.error import HTTPError
 from urllib.request import build_opener
 from zipfile import ZipFile
@@ -66,37 +67,86 @@ def from_csv(raw, code):
     return normalize([dict(sourceid="2",page=1,pages=1,total=len(rows),lastupdated=table[2][1]),rows],code)
 
 
+def archive(code):
+    client = build_opener(NoRedirect())
+    client.addheaders = [("User-Agent","YelskyResearch/1.0")]
+    with client.open("https://api.worldbank.org/v2/en/indicator/"+code+"?downloadformat=csv",timeout=45) as response:
+        raw = response.read(1000001)
+    if len(raw)>1000000:
+        raise ValueError("Oversized archive")
+    return from_csv(raw,code)
+
+
+def query(code):
+    data = fetch("https://api.worldbank.org/v2/country/all/indicator/"+code,
+                 {"format":"json","date":f"{TODAY.year-10}:{TODAY.year-1}","per_page":5000})
+    return normalize(data,code)
+
+
 def collect(code):
-    try:
-        data = fetch("https://api.worldbank.org/v2/country/all/indicator/"+code,
-                     {"format":"json","date":f"{TODAY.year-10}:{TODAY.year-1}","per_page":5000})
-        page = normalize(data,code)
-    except Exception as exc:
-        print("WDI",code,"JSON unavailable",exc.code if isinstance(exc,HTTPError) else type(exc).__name__)
+    # The official archive is typically smaller and more reliable than an
+    # all-country JSON request. Retry only timeouts and transient failures.
+    for index, request in enumerate((archive,query,archive)):
+        if index==2:
+            time.sleep(4)
         try:
-            client = build_opener(NoRedirect())
-            client.addheaders = [("User-Agent","YelskyResearch/1.0")]
-            with client.open("https://api.worldbank.org/v2/en/indicator/"+code+"?downloadformat=csv",timeout=25) as response:
-                raw = response.read(1000001)
-            if len(raw)>1000000:
-                raise ValueError("Oversized archive")
-            page = from_csv(raw,code)
-        except Exception as err:
-            print("WDI",code,"CSV unavailable",err.code if isinstance(err,HTTPError) else type(err).__name__)
-            return None
-    print("WDI",code,page[0]["lastupdated"],sum(r["value"] is not None for r in page[1]),"values including aggregates")
-    return page
+            page = request(code)
+        except Exception as exc:
+            status = exc.code if isinstance(exc,HTTPError) else None
+            print("WDI",code,("CSV","JSON","CSV")[index],"unavailable",status or type(exc).__name__,flush=True)
+            if status in (401,403,429):
+                break
+            if index==1 and status is not None and status<500:
+                break
+            continue
+        print("WDI",code,page[0]["lastupdated"],sum(r["value"] is not None for r in page[1]),
+              "values including aggregates",flush=True)
+        return page
+    return None
 
 
-def build(path):
+def previous(path):
+    # Treat cache entries as untrusted, including their indicator identities,
+    # source dates and observation window. Never change a retained vintage.
+    if path is None or not path.is_file() or path.stat().st_size>10000000:
+        return {}
+    try:
+        pages=json.loads(path.read_text())
+        if not isinstance(pages,list) or len(pages)!=len(INDICATORS):
+            return {}
+        result={}
+        for page in pages:
+            code=page[1][0]["indicator"]["id"]
+            meta,rows=normalize(page,code)
+            if code in result or (TODAY-date.fromisoformat(meta["lastupdated"])).days>90:
+                return {}
+            if len({r["countryiso3code"] for r in rows if r["value"] is not None})<100:
+                return {}
+            result[code]=[meta,rows]
+        return result
+    except (OSError,TypeError,ValueError,LookupError,OverflowError):
+        return {}
+
+
+def build(path,backup=None):
+    cached=previous(backup)
+    pages=[]
     with ThreadPoolExecutor(2) as pool:
-        pages = [p for p in pool.map(collect,INDICATORS) if p]
+        for code,page in zip(INDICATORS,pool.map(collect,INDICATORS)):
+            if code in cached and (not page or page[0]["lastupdated"]<cached[code][0]["lastupdated"]):
+                page=cached[code]
+                print("WDI retained",code,page[0]["lastupdated"])
+            if page:
+                pages.append(page)
     data = json.dumps(pages,allow_nan=False,separators=(",",":"))
     if len(data)>10000000:
         raise ValueError("WDI snapshot too large")
     path.write_text(data)
     print("WDI indicators",len(pages),"of",len(INDICATORS))
+    if backup and len(pages)==len(INDICATORS):
+        backup.parent.mkdir(parents=True,exist_ok=True)
+        backup.write_text(data)
 
 
 if __name__ == "__main__":
-    build(Path("data/site/world-indicators.json"))
+    build(Path("data/site/world-indicators.json"),Path("data/wdi-backup/world-indicators.json"))

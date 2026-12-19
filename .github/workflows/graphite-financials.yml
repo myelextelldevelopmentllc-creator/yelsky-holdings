@@ -50,6 +50,12 @@ jobs:
           run-id: ${{ inputs.source_run || github.run_id }}
           github-token: ${{ github.token }}
           path: data/sec-build
+      - name: Restore previously validated public WDI snapshot
+        uses: actions/cache/restore@v4
+        with:
+          path: data/wdi-backup/world-indicators.json
+          key: wdi-v1-${{ github.run_id }}
+          restore-keys: wdi-v1-
       - name: Generate isolated report and verify coverage
         env:
           SOURCE_COMMIT: ${{ steps.source.outputs.commit || github.sha }}
@@ -58,6 +64,12 @@ jobs:
           python -m research.graphite_public
           python -m scripts.world_indicators
           du -sh data/site
+      - name: Cache complete public WDI snapshot for future outages
+        if: hashFiles('data/wdi-backup/world-indicators.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: data/wdi-backup/world-indicators.json
+          key: wdi-v1-${{ github.run_id }}
       - name: Test actual report in Chromium
         run: |
           python -m pip install '.[ui]'
