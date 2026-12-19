@@ -307,6 +307,23 @@ function wdiEndpoint(index,code,id,period,span) {
   return Number.isFinite(value)?{...result,value}:fail("Outside numeric range");
 }
 
+// Source dates are edition dates. A historical comparison uses today's
+// published revisions and does not reconstruct a vintage at the start year.
+function wdiProfileReceipts(index,codes,indicators,period,span) {
+  if (![1,3,5].includes(span)) throw Error("Choose a profile comparison window.");
+  const start=String(Number(period)-span), rows=[];
+  for (const [id,[title,unit]] of Object.entries(indicators)) {
+    if (Object.hasOwn(countryFundamentals,id)) continue;
+    for (const code of codes) {
+      const point=wdiEndpoint(index,code,id,period,span);
+      rows.push([code,id,title,unit,start,point.base,point.baseUpdated,period,point.current,point.updated,
+        point.value,wdiChangeUnit(id),point.reason||"Comparable","World Bank WDI · current revisions",
+        "https://data.worldbank.org/indicator/"+id]);
+    }
+  }
+  return rows;
+}
+
 function wdiMembership(rows,filters) {
   if(rows.some(r=>r?.value==null)) return "Missing";
   return filters.every((f,i)=>{
@@ -430,7 +447,10 @@ function tradeBaseline(index,code,year,through) {
   trade.setAttribute("aria-label","Published merchandise balances");
   trade.tabIndex=-1;
   const baseline=node("div");
-  profile.append(profileSummary,trade,baseline,profileTable,trendHost);
+  const receipts=node("details");
+  receipts.id="economy-profile-receipts";
+  receipts.hidden=true;
+  profile.append(profileSummary,trade,baseline,profileTable,receipts,trendHost);
   results.after(profile);
   const cohort=node("section"), form=node("div"), date=node("input"), members=node("input"), ranking=node("div");
   cohort.id="country-fundamentals";
@@ -613,7 +633,38 @@ function tradeBaseline(index,code,year,through) {
     if (text!==undefined) el.textContent=text;
     return el;
   }
+  function displayProfileReceipts(index,codes,period,span) {
+    const rows=wdiProfileReceipts(index,codes,indicators,period,span);
+    const headers=["economy","indicator","name","unit","start_year","start_value","start_updated",
+      "end_year","end_value","end_updated","change","change_unit","status","source","url"];
+    const exportButton=tb("Export comparison CSV",()=>terminalCSV([headers,...rows],
+      "wdi-"+codes.join("-")+"-"+period+"-"+span+"y.csv"));
+    exportButton.id="economy-profile-export";
+    const table=node("div");
+    table.style.overflowX="auto";
+    const shown=n=>n==null?"—":String(n);
+    appendTable(table,"Country comparison inputs and sources",
+      ["ISO3","WDI series","Unit",String(Number(period)-span),"Updated",period,"Updated","Change","Status"],
+      rows.map(r=>[r[0],r[1],r[3],shown(r[5]),shown(r[6]),shown(r[8]),shown(r[9]),
+        r[10]==null?"—":r[10].toLocaleString("en-US",{maximumFractionDigits:4})+" "+r[11],r[12]]));
+    for (const [i,row] of [...table.querySelectorAll("tbody tr")].entries()) {
+      const link=node("a",rows[i][1]);
+      link.href=rows[i][14];
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      link.title=rows[i][2]+" · World Bank";
+      row.cells[1].replaceChildren(link);
+    }
+    const available=rows.filter(r=>r[10]!=null).length;
+    receipts.append(node("summary","Review inputs and sources · "+available+"/"+rows.length+" comparable"),
+      node("p","World Bank WDI · Current revisions. Updated dates identify the source edition. "+
+        "An absent record differs from a record with no reported value. CSV retains both and leaves missing numbers blank."),
+      exportButton,table);
+    receipts.hidden=false;
+  }
   function renderCountryProfile() {
+    receipts.replaceChildren();
+    receipts.hidden=true;
     profileTable.replaceChildren(); trendHost.replaceChildren(); trade.replaceChildren(); baseline.replaceChildren();
     if (!records.length || !countryA.value) { profileSummary.textContent=guidance; return; }
     const codes=[countryA.value,...(countryB.value && countryB.value!==countryA.value?[countryB.value]:[])];
@@ -681,6 +732,7 @@ function tradeBaseline(index,code,year,through) {
       const note=node("p",start+" → "+profileYear.value+" · Endpoint changes in percentage points (pp) for rates and shares, percent for levels. A dash indicates missing endpoints or an invalid base. Current WDI revisions only.");
       note.className="val-note";
       profileTable.append(note);
+      displayProfileReceipts(index,codes,profileYear.value,span);
     }
     appendTable(profileTable,"Same-year economy profiles",["Indicator",...codes.map(c=>names.get(c)),
       ...(published?codes.map(c=>c+" Δ "+span+"Y"):[]),"Source update"],rows);

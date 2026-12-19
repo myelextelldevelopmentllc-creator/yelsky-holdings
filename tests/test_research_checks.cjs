@@ -1,7 +1,7 @@
 const assert=require("node:assert/strict"),test=require("node:test"),vm=require("node:vm"),fs=require("node:fs");
 const src=file=>fs.readFileSync("research/"+file+".js","utf8");
-const {runIssuerChecks:run,issuerCheckNames:names}=vm.runInNewContext(
-  src("fmp_research")+"\n"+src("scan")+";({runIssuerChecks,issuerCheckNames})");
+const {runIssuerChecks:run,issuerCheckNames:names,issuerCheckBatch:batch}=vm.runInNewContext(
+  src("fmp_research")+"\n"+src("scan")+";({runIssuerChecks,issuerCheckNames,issuerCheckBatch})");
 const all=Object.keys(names),before="2026-12-19",acc="0001234567-26-000111";
 const filing="https://www.sec.gov/Archives/edgar/data/1/000123456726000111/"+acc+"-index.htm";
 const sample={
@@ -73,4 +73,38 @@ test("an isolated failure cannot leak raw errors, unrelated fields or disable in
   assert.equal(result.checks[1].state,"Unavailable");
   assert.equal(result.checks[2].value,-2);
   assert(!JSON.stringify(result).includes("SENTINEL"));
+});
+
+test("annual inputs reject conflicting form, period and link even when values reconcile",()=>{
+  const audit=extra=>one("audit",{...sample,evidence:{...sample.evidence,capex:{...sample.evidence.capex,...extra}}});
+  const url=one("audit").inputs[1].url;
+  for (const data of [{form:"10-Q"},{end:"2026-03-31"},{source_url:url+"?extra"},{source_url:filing}]) {
+    const c=audit(data);
+    assert.equal(c.state,"Unavailable");
+    assert.equal(c.value,null);
+    assert.equal(c.inputs.length,1);
+  }
+  assert.equal(audit({end:sample.period_end,form:"10-K/A",source_url:url+"l"}).value,9);
+});
+test("listing batches isolate gaps, deduplicate aliases, preserve order and omit private fields",()=>{
+  const other={...sample,cik:"0000000002",ticker:"ALT",note:"SENTINEL",reported_shares:null};
+  const data={...snapshot,rows:[sample,other]};
+  const result=batch(data,"test, 1,ALT,UNKNOWN",before,["equity","quant"],1);
+  assert.equal(result.records.length,2);
+  assert.equal(result.records[0].checks[0].inputs[0].url,filing);
+  assert.equal(result.records[1].checks[0].state,"Unavailable");
+  assert.equal(result.records[1].checks[1].value,10);
+  assert.deepEqual(Array.from(result.skipped,s=>s.position),[2,4]);
+  assert(!JSON.stringify(result).includes("UNKNOWN"));
+  assert(!JSON.stringify(result).includes("SENTINEL"));
+  assert.equal(batch(data,"ALT,1","2026-10-28",["equity"],5).records[1].checks[0].value,null);
+  for(const query of ["",",ALT","TEST,,1","TEST, X Y","1,".repeat(25)+"1","UNKNOWN,OTHER"])
+    assert.throws(()=>batch(data,query,before,all,1));
+  assert.throws(()=>batch(data,"1,ALT",before,["unknown"],5));
+  assert.throws(()=>batch(data,"1,ALT","2026-12-20",all,5));
+  const dupe={...data,rows:[sample,{...sample,ticker:"TWO"},other]};
+  const review=batch(dupe,"1,TWO,ALT",before,["quant"],5);
+  assert.equal(review.records.length,2);
+  assert.equal(review.skipped[0].position,1);
+  assert.match(review.skipped[0].reason,/Multiple/);
 });

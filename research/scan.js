@@ -638,6 +638,8 @@ const issuerCheckNames=Object.freeze({
   audit:"Audit · annual FCF reconciliation"
 });
 
+class IssuerCheckLookupError extends Error {}
+
 function runIssuerChecks(snapshot, query, before, roles, shock) {
   if (!snapshot?.sec_issuers || !Array.isArray(snapshot.rows) ||
       typeof snapshot.snapshot_id!=="string" || !/^[a-f0-9]{64}$/.test(snapshot.snapshot_id) ||
@@ -650,11 +652,11 @@ function runIssuerChecks(snapshot, query, before, roles, shock) {
   const cik=/^\d{1,10}$/.test(term)?term.padStart(10,"0"):null;
   const matches=snapshot.rows.filter(r=>term && (cik?r?.cik===cik:r?.ticker===term));
   if (matches.length!==1)
-    throw Error(matches.length?"Multiple listings. Use a unique ticker or CIK.":"Enter an exact published ticker or CIK.");
+    throw new IssuerCheckLookupError(matches.length?"Multiple listings. Use a unique ticker or CIK.":"Enter an exact published ticker or CIK.");
   const [row]=matches;
   if (typeof row.cik!=="string" || !/^\d{10}$/.test(row.cik) || !Number(row.cik) ||
       typeof row.ticker!=="string" || !/^[A-Z0-9.-]{1,20}$/.test(row.ticker))
-    throw Error("Invalid published issuer identity.");
+    throw new IssuerCheckLookupError("Invalid published issuer identity.");
   const tags={
     revenue:["Revenues","SalesRevenueNet","RevenueFromContractWithCustomerExcludingAssessedTax"],
     operating_income:["OperatingIncomeLoss"], operating_cash:["NetCashProvidedByUsedInOperatingActivities"],
@@ -718,6 +720,9 @@ function runIssuerChecks(snapshot, query, before, roles, shock) {
             (proof.cik!=null && proof.cik!==row.cik) || (proof.unit!==undefined && proof.unit!=="USD") ||
             (proof.currency!==undefined && proof.currency!=="USD") ||
             (proof.taxonomy!==undefined && proof.taxonomy!=="us-gaap") ||
+            (proof.form!=null && !["10-K","10-K/A"].includes(proof.form)) ||
+            (proof.end!=null && proof.end!==period) ||
+            (proof.source_url!=null && ![url,url+"l"].includes(proof.source_url)) ||
             !Number.isFinite(value) || Math.abs(value)>Number.MAX_SAFE_INTEGER) {
           issues.push(key.replaceAll("_"," "));
           continue;
@@ -748,13 +753,43 @@ function runIssuerChecks(snapshot, query, before, roles, shock) {
     ticker:row.ticker,cik:row.cik,costShockPercent:shock,checks:roles.map(check)};
 }
 
+// Apply exactly the same rules as the single-listing review. Never infer a
+// primary listing, count aliases twice, or export the original query text.
+function issuerCheckBatch(snapshot, text, before, roles, shock) {
+  const terms=typeof text==="string"?text.split(",").map(x=>x.trim().toUpperCase()):[];
+  if (!terms.length || terms.length>25 || !terms.every(t=>/^[A-Z0-9.-]{1,20}$/.test(t)))
+    throw Error("Use up to 25 comma-separated tickers or CIKs. Check for blank entries.");
+  const records=[], skipped=[], seen=new Set();
+  for (const [index,term] of terms.entries()) {
+    let run;
+    try {
+      run=runIssuerChecks(snapshot,term,before,roles,shock);
+    } catch (e) {
+      if (e instanceof IssuerCheckLookupError) {
+        skipped.push({position:index+1,reason:e.message});
+        continue;
+      }
+      throw e;
+    }
+    const key=run.cik+"/"+run.ticker;
+    if (seen.has(key)) {
+      skipped.push({position:index+1,reason:"Duplicate listing."});
+      continue;
+    }
+    seen.add(key);
+    records.push(run);
+  }
+  if (!records.length) throw Error("No unique published listing matched. Check each ticker or CIK.");
+  return {version:"issuer-batch/1",snapshot:snapshot.snapshot_id,asOf:snapshot.as_of,before,records,skipped};
+}
+
 function mountIssuerChecks(anchor) {
   const panel=tn("details",undefined,"health-section"), form=tn("form",undefined,"monitor-controls");
   panel.id="issuer-checks";
   const query=tn("input"), before=tn("input"), role=tn("select"), shock=tn("select");
   query.type="search";
-  query.placeholder="Ticker or CIK";
-  query.maxLength=20;
+  query.placeholder="Ticker or CIK, up to 25";
+  query.maxLength=550;
   query.autocomplete="off";
   before.type="date";
   before.max=before.value=report.as_of;
@@ -781,19 +816,29 @@ function mountIssuerChecks(anchor) {
   form.onsubmit=event=>{
     event.preventDefault();
     output.replaceChildren();
+    const roles=role.value==="all"?Object.keys(issuerCheckNames):[role.value];
+    const batch=query.value.includes(",");
     let run;
     try {
-      run=runIssuerChecks(report,query.value,before.value,
-        role.value==="all"?Object.keys(issuerCheckNames):[role.value],Number(shock.value));
+      const review=batch?issuerCheckBatch:runIssuerChecks;
+      run=review(report,query.value,before.value,roles,Number(shock.value));
     } catch (e) { status.textContent=e.message;return; }
     const saved={...run,runAtUTC:new Date().toISOString()};
-    const gaps=run.checks.filter(c=>c.value===null).length;
-    status.textContent=run.ticker+" · CIK "+run.cik+" · "+run.checks.length+" checks · "+gaps+
+    const listings=batch?run.records:[run];
+    const entries=listings.flatMap(r=>r.checks.map(check=>({listing:r,check})));
+    const gaps=entries.filter(e=>e.check.value===null).length;
+    const label=batch?listings.length+" distinct listing"+(listings.length===1?"":"s")+" · "+run.skipped.length+" skipped":run.ticker+" · CIK "+run.cik;
+    status.textContent=label+" · "+entries.length+" checks · "+gaps+
       " without results · filings before "+run.before+" · run "+saved.runAtUTC;
     const info=tn("div");
-    function inspect(c) {
-      info.replaceChildren(tn("h3",c.name),tn("p",c.method,"val-note"));
+    function inspect(c,listing,focus=false) {
+      info.replaceChildren(tn("h3",(batch?listing.ticker+" · CIK "+listing.cik+" · ":"")+c.name),tn("p",c.method,"val-note"));
       if (c.reason) info.append(tn("p",c.reason,"val-note"));
+      if (batch && focus) {
+        info.tabIndex=-1;
+        info.focus({preventScroll:true});
+        info.scrollIntoView({block:"center"});
+      }
       if (!c.inputs.length) return;
       info.append(terminalTable(["SEC tag / form","Period","Input","Unit","Filed","SEC index"],
         c.inputs.map(r=>{
@@ -804,15 +849,37 @@ function mountIssuerChecks(anchor) {
           return [r.tag,r.period,format(r.value),r.unit,r.filed,link];
         })));
     }
-    output.append(terminalTable(["Review rule and sources","State","Result","Unit","Evidence","Exception"],
-      run.checks.map(c=>[tb(c.name,()=>inspect(c)),c.state,format(c.value),c.unit,c.inputs.length,c.reason])),
-      info,tn("p",run.version+" · SEC snapshot "+run.asOf+" · "+run.snapshot,"val-note"),
-      tb("Export checks and SEC inputs",()=>saveDownload(JSON.stringify(saved,null,2),
-        "issuer-checks-"+run.cik+".json","application/json")));
-    inspect(run.checks[0]);
+    const grid=tn("div");
+    function show(exceptionsOnly) {
+      const visible=entries.filter(e=>!exceptionsOnly || e.check.value===null);
+      info.replaceChildren();
+      if (!visible.length) {
+        grid.replaceChildren(tn("p","All matched listings returned results for the selected checks."));
+        return;
+      }
+      grid.replaceChildren(terminalTable(["Review rule and sources","State","Result","Unit","Evidence","Exception"],
+        visible.map(({listing,check:c})=>[tb((batch?listing.ticker+" · ":"")+c.name,()=>inspect(c,listing,true)),
+          c.state,format(c.value),c.unit,c.inputs.length,c.reason])));
+      inspect(visible[0].check,visible[0].listing);
+    }
+    if (batch) {
+      for (const item of run.skipped)
+        output.append(tn("p","Entry "+item.position+" · "+item.reason,"val-note"));
+      const filter=tb("Without results ("+gaps+")",()=>{
+        const enabled=filter.getAttribute("aria-pressed")!=="true";
+        filter.setAttribute("aria-pressed",String(enabled));
+        show(enabled);
+      });
+      filter.setAttribute("aria-pressed","false");
+      output.append(filter);
+    }
+    output.append(...(batch?[info,grid]:[grid,info]),tn("p",run.version+" · SEC snapshot "+run.asOf+" · "+run.snapshot,"val-note"),
+      tb(batch?"Export all checks and skipped entries":"Export checks and SEC inputs",
+        ()=>saveDownload(JSON.stringify(saved,null,2),"issuer-checks-"+(batch?"batch":run.cik)+".json","application/json")));
+    show(false);
   };
   panel.append(tn("summary","Issuer research checks · SEC evidence and scenarios"),
-    tn("p","Manual rules over retained public SEC records. Open a row for the method and input filings. "+
+    tn("p","Separate up to 25 tickers or CIKs with commas. Open a rule for retained SEC inputs. "+
       "Annual calculations require a single filing. Earlier cutoffs cannot recover prior versions. "+
       "No live news, supplier locations or commodity exposure. Scenarios are hypothetical.","val-note"),
     form,status,output);
