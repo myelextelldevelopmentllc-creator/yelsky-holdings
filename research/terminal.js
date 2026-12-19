@@ -1936,6 +1936,38 @@ function issuerAccounts(row, packet, before) {
   return {row,years,ttm,eps};
 }
 
+// Decompose the reported return using matched SEC receipts, never a quote
+// or an imputed opening balance. The two fiscal ends can use different filings.
+function issuerReturnDrivers(years) {
+  return years.map((year,i)=>{
+    const prior=years[i+1],period=year.period;
+    const missing=reason=>({period,reason,inputs:[]});
+    if(!prior || prior.period!==year.prior) return missing("No comparable opening year");
+    const inputs=[];
+    for(const y of [year,prior]) {
+      const keys=y===year?["net_income","revenue","assets","equity"]:["assets","equity"];
+      const receipts=keys.map(key=>y.lines.find(r=>r.key===key));
+      if(!receipts.every(r=>r?.url && Number.isFinite(r.value)))
+        return missing("Incomplete inputs · "+y.period);
+      if(receipts.some(r=>r.accession!==receipts[0].accession || r.filed!==receipts[0].filed))
+        return missing("Different filings · "+y.period);
+      for(const r of receipts) inputs.push({...r,period:y.period});
+    }
+    const [profit,sales,assets,equity,openingAssets,openingEquity]=inputs.map(r=>r.value);
+    if(!(sales>0)) return missing("Nonpositive revenue");
+    if(Math.min(assets,equity,openingAssets,openingEquity)<=0)
+      return missing("Nonpositive assets or equity");
+    const meanAssets=(assets+openingAssets)/2, meanEquity=(equity+openingEquity)/2;
+    const margin=profit/sales*100,turnover=sales/meanAssets,multiplier=meanAssets/meanEquity;
+    const roa=profit/meanAssets*100,roe=profit/meanEquity*100;
+    const agrees=(a,b)=>Number.isFinite(b) && Math.abs(a-b)<=1e-10*Math.max(1,Math.abs(a));
+    if(![meanAssets,meanEquity,margin,turnover,multiplier,roa,roe].every(Number.isFinite) ||
+       !agrees(roa,margin*turnover) || !agrees(roe,margin*turnover*multiplier))
+      return missing("Calculation does not reconcile");
+    return {period,inputs,margin,turnover,multiplier,roa,roe};
+  });
+}
+
 function issuerTagHistory(years,key) {
   const facts=years.map(y=>({period:y.period,...y.lines.find(r=>r.key===key)}));
   const tags=new Set(facts.filter(r=>r.url).map(r=>r.tag));
@@ -1975,10 +2007,11 @@ function issuerAccountsPanel(row) {
   before.value=before.max=report.as_of;
   function control(text,input) {
     const label=tn("label",text);
+    input.setAttribute("aria-label",text);
     label.append(input);
     form.append(label);
   }
-  for (const name of ["Income","Balance","Cash","Ratios","TTM and EPS"]) view.append(tn("option",name));
+  for (const name of ["Income","Balance","Cash","Ratios","ROE drivers","TTM and EPS"]) view.append(tn("option",name));
   control("Statement",view);
   control("Filings before",before);
   control("Compare issuer",search);
@@ -2051,6 +2084,35 @@ function issuerAccountsPanel(row) {
       "Free cash flow requires a nonnegative PP&E payment. Cash preserves the signed amount. Returns use mean positive opening and closing balances. Invested capital uses long-term debt including its current portion, plus equity less cash. Effective tax is tax expense over positive pretax income, limited to 0–100%. See annual inputs for dates.":
       "Open SEC history for amounts, original tags, filing dates and accessions by fiscal end. Balance entries are period-end values. Income and cash flows are annual. Matching tags alone do not establish comparability.","val-note"));
   }
+  function drivers(accounts) {
+    output.append(tn("p","DuPont analysis · Net margin × asset turnover = ROA. ROA × equity multiplier = ROE. "+
+      "Turnover uses sales divided by mean assets. The multiplier uses mean assets divided by mean equity. "+
+      "Calculations use unrounded inputs and require one filing per fiscal end.","val-note"));
+    for(const a of accounts) {
+      output.append(tn("h3",heading(a)));
+      const history=issuerReturnDrivers(a.years);
+      if(!history.length) {
+        output.append(tn("p","No eligible annual filings."));
+        continue;
+      }
+      const rows=history.map(r=>{
+        let evidence=r.reason;
+        if(!evidence) {
+          evidence=tn("details");
+          evidence.append(tn("summary","Six SEC inputs"),
+            terminalTable(["Fiscal end","Tag","USD","Filed · accession"],r.inputs.map(line=>[
+              line.period,line.tag,number(line.value),filedLink(line,line.filed+" · "+line.accession+" ↗")
+            ])));
+        }
+        return [r.period,...[r.margin,r.turnover,r.multiplier,r.roa,r.roe].map(number),evidence];
+      });
+      const table=terminalTable(["Fiscal end","Net margin %","Turnover ×","Equity multiplier ×","ROA %","ROE %","Evidence"],rows);
+      // The nested SEC evidence table has only four columns.
+      for(const tr of table.querySelectorAll(":scope > table > tbody > tr"))
+        for(let i=1;i<=5;i++) tr.cells[i].style.textAlign="right";
+      output.append(table);
+    }
+  }
   function interim(accounts) {
     for (const a of accounts) {
       const b=a.ttm, q=a.row.quarterly_filing, e=a.eps;
@@ -2085,7 +2147,8 @@ function issuerAccountsPanel(row) {
     try {
       const accounts=[primary,peer].filter(Boolean).map(({issuer,packet})=>issuerAccounts(issuer,packet,before.value));
       status.textContent=accounts.map(a=>heading(a)+" · "+a.years.length+" eligible fiscal ends").join("   |   ");
-      if (view.value==="TTM and EPS") interim(accounts);
+      if (view.value==="ROE drivers") drivers(accounts);
+      else if (view.value==="TTM and EPS") interim(accounts);
       else annual(accounts);
       output.append(tn("p","SEC Companyfacts · US GAAP · 10-K, 10-Q and amendments · Snapshot cutoff "+report.as_of+
         ". Latest eligible year per issuer. Dates may differ. A dash means unavailable. The cutoff filters retained receipts only. Taxonomy versions, dimensions, acceptance times and prior revisions are unavailable. No IFRS equivalence or reviewed normalization is implied.","val-note"));
