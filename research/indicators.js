@@ -1,3 +1,68 @@
+// Published levels and rates share an observation month, not a release vintage.
+// Never turn a snapshot receipt into an historical revision or backtest input.
+const publicLaborMeasures=[
+  ["openings","Job openings","JO"],["hires","Hires","HI"],["separations","Total separations","TS"],
+  ["quits","Quits","QU"],["layoffs","Layoffs and discharges","LD"],["otherSeparations","Other separations","OS"]
+];
+
+function publicLaborSnapshot(series,checked) {
+  const month=new Date(checked).toISOString().slice(0,7);
+  const byKey=new Map(), periods=new Set();
+  for (const [key] of publicLaborMeasures) for (const field of [key,key+"Rate"]) {
+    const rows=series[field];
+    if (!Array.isArray(rows) || !rows.length || rows.length>6 || !rows.every((r,i)=>
+      Array.isArray(r) && r.length===2 && typeof r[0]==="string" && /^20\d\d-(?:0[1-9]|1[012])$/.test(r[0]) &&
+      r[0]<month && (!i || rows[i-1][0]<r[0]) && Number.isFinite(r[1]) && r[1]>=0 && r[1]<=1e12 &&
+      (field!=="openingsRate" || r[1]<=100))) continue;
+    byKey.set(field,new Map(rows));
+    for (const [date] of rows) periods.add(date);
+  }
+  return {byKey,months:[...periods].sort().reverse()};
+}
+
+function showPublicLabor(panel,series,checked,stamp) {
+  const {byKey,months}=publicLaborSnapshot(series,checked);
+  panel.replaceChildren();
+  const selector=tn("select"), result=tn("div");
+  selector.setAttribute("aria-label","Published JOLTS month");
+  panel.append(tn("summary","US job openings and turnover · "+(months[0]||"no observations")));
+  if (!months.length) {
+    panel.append(tn("p","No eligible BLS job turnover observations in this snapshot."));
+    return;
+  }
+  for (const date of months) selector.add(new Option(date,date));
+  const levelFormat=new Intl.NumberFormat("en-US",{maximumFractionDigits:3});
+  const rateFormat=new Intl.NumberFormat("en-US",{minimumFractionDigits:1,maximumFractionDigits:3});
+  function render() {
+    const date=selector.value;
+    const preceding=new Date(date+"-01T00:00:00Z");
+    preceding.setUTCMonth(preceding.getUTCMonth()-1);
+    const previous=preceding.toISOString().slice(0,7);
+    let count=0;
+    const rows=publicLaborMeasures.map(([key,name,code])=>{
+      const line=[name];
+      for (const [field,suffix,fmt] of [[key,"L",levelFormat],[key+"Rate","R",rateFormat]]) {
+        const values=byKey.get(field);
+        const now=values?.get(date), prior=values?.get(previous);
+        const available=now!==undefined;
+        if (available) count++;
+        const change=available && prior!==undefined ? +(now-prior).toFixed(6) : null;
+        line.push(available?fmt.format(now):"Unavailable",
+          change===null?"—":(change>0?"+":"")+fmt.format(change),
+          connectedLink(code+suffix+" ↗","https://data.bls.gov/timeseries/JTS000000000000000"+code+suffix));
+      }
+      return line;
+    });
+    result.replaceChildren(tn("p",count+" of 12 fields · "+date+" vs "+previous+
+      " · BLS total nonfarm, seasonally adjusted · checked "+stamp,"val-note"),
+      terminalTable(["Measure","Level (000s)","Δ (000s)","BLS","Rate (%)","Δ (pp)","BLS"],rows),
+      tn("p","Openings are a last-business-day stock. Other levels are monthly flows. Changes require both months. Rates are published by BLS. This snapshot cannot establish revisions.","val-note"));
+  }
+  selector.onchange=render;
+  panel.append(selector,result);
+  render();
+}
+
 // Current public releases are separate from historical equity screens.
 function initSourceDesk() {
   initUkRegister();
@@ -50,6 +115,9 @@ function initSourceDesk() {
     "Rates and money":["t3m","t2y","t10y","t30y","fedFunds","m2"],
     "Environment":["power","cme"]};
   for(const group of Object.keys(groups)) filter.append(tn("option",group));
+  const labor=tn("details");
+  labor.id="published-labor";
+  labor.hidden=true;
   const curve=tn("article",undefined,"health-card");
   curve.id="treasury-curve";
   curve.hidden=true;
@@ -95,6 +163,7 @@ function initSourceDesk() {
     chart.append(svg);
   }
   filter.onchange=()=>{
+    labor.hidden=!labor.childElementCount||!groups[filter.value].includes("openings");
     curve.hidden=!curve.childElementCount||!groups[filter.value].includes("t10y");
     for(const card of grid.children) card.hidden=!groups[filter.value].includes(card.dataset.metric);
   };
@@ -114,6 +183,8 @@ function initSourceDesk() {
     curve.hidden=true;
     status.textContent="Checking US economic and environmental releases…";
     grid.replaceChildren();
+    labor.hidden=true;
+    labor.replaceChildren();
     try {
       const res=await fetch(priceHost+"/series",{credentials:"omit",redirect:"error",cache:"no-store",
         referrerPolicy:"no-referrer",signal:AbortSignal.timeout(12000)});
@@ -157,6 +228,7 @@ function initSourceDesk() {
         grid.append(card);
       }
       renderCurve(series);
+      showPublicLabor(labor,series,checked,stamp);
       // Associate only the displayed source rows with their latest release.
       grid.setAttribute("aria-label","Latest releases by indicator");
       filter.hidden=false;
@@ -175,7 +247,14 @@ function initSourceDesk() {
   load.id="load-series";
   wrap.append(tn("div","MACRO / UNITED STATES","eyebrow"),tn("h2","Economic and environmental indicators"),load,filter,status,
     tn("p","This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.","val-note"),
-    curve,grid);
+    labor,curve,grid);
+  wrap.addEventListener("published-labor",()=>{
+    filter.value="Jobs and wages";
+    filter.onchange();
+    labor.open=true;
+    if (!labor.childElementCount && !load.disabled) load.click();
+    wrap.scrollIntoView({block:"start"});
+  });
   $("global-economy").before(wrap);
   mountForecastReview(wrap);
   const panel=tn("details",undefined,"connected-panel");
@@ -214,11 +293,20 @@ function initSourceDesk() {
         if(!published.ok) throw Error();
         const {checked,series}=await published.json();
         if(request.signal.aborted) return;
-        for(const [id,[title,,source,url]] of Object.entries(metrics)) {
+        const visible={...metrics};
+        const {byKey}=publicLaborSnapshot(series,checked);
+        for (const [key,title,code] of publicLaborMeasures) {
+          for (const [field,suffix] of [[key,"L"],[key+"Rate","R"]]) {
+            if (!byKey.has(field)) {delete visible[field];continue;}
+            visible[field]=[title+(suffix==="L"?" · thousands":" · rate %"),"",
+              "BLS · JOLTS","https://data.bls.gov/timeseries/JTS000000000000000"+code+suffix];
+          }
+        }
+        for(const [id,[title,,source,url]] of Object.entries(visible)) {
           const last=series[id]?.at(-1);
           if(!Array.isArray(last)||!Number.isFinite(last[1])) continue;
           const row=tn("div",undefined,"source-line");
-          row.append(connectedLink(title+" ↗",url),tn("span",source+" · "+last[0]));
+          row.append(connectedLink(title+" ↗",url),tn("span",source+" · "+last[0]+" · "+number.format(last[1])+" "+(visible[id][1]||"")));
           lines.append(row);
         }
         info.textContent=lines.childElementCount+" published series · "+when(checked)+" · Public coverage only";
@@ -240,7 +328,9 @@ function initSourceDesk() {
         row.append(tn("strong",names[name]||name),tn("span",note+recovery));
         lines.append(row);
       }
-      info.textContent=passed+" of "+list.length+" passed their listed check · "+when(checked);
+      const totals=["series","sample","metadata"].map(kind=>list.filter(([,value])=>value===kind).length);
+      info.textContent=passed+" of "+list.length+" passed their listed check · "+totals[0]+" publishers · "+
+        totals[1]+" samples · "+totals[2]+" metadata checks · "+when(checked);
     } catch {
       if(!request.signal.aborted) {lines.replaceChildren();info.textContent="Provider report unavailable.";}
     }
@@ -249,7 +339,10 @@ function initSourceDesk() {
     tn("p","These checks cover individual requests. Access to a sample does not establish a live feed or publishing rights."),
     inspect,info,lines,privateFeedSettings(clear));
   $("private-storage").append(panel);
-  panel.ontoggle=()=>{if(!panel.open) {clear();$("private-feed-settings").open=false;}};
+  panel.ontoggle=()=>{
+    if(!panel.open) {clear();$("private-feed-settings").open=false;}
+    else if (!marketDevice() && !info.textContent) inspect.click();
+  };
   new MutationObserver(()=>{if($("view-data").hidden){panel.open=false;clear();}})
     .observe($("view-data"),{attributes:true,attributeFilter:["hidden"]});
   window.addEventListener("pagehide",clear);

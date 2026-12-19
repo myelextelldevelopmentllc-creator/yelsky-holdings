@@ -28,9 +28,11 @@ const aggregateTools=(()=>{
     root.id=id;root.style.gridColumn="1 / -1";root.style.minWidth="0";root.append(panel);
     const file=tn("input"), date=tn("input"), mode=tn("select"), query=tn("input");
     file.type="file";file.accept=".json";date.type="date";date.value=date.max=report.as_of;query.type="search";
+    const local=tn("details");
+    local.append(tn("summary","Use a private research file"));
     for (const key of Object.keys(options)) mode.add(new Option(key,key));
     for(const [name,el] of [["Analysis",mode],["Aggregate JSON",file],["Known through",date],["Find rows",query]]) {
-      const label=tn("label",name+" ");el.setAttribute("aria-label",name);label.append(el);form.append(label);
+      const label=tn("label",name+" ");el.setAttribute("aria-label",name);label.append(el);(el===file?local:form).append(label);
     }
     const status=tn("p","","val-note"), table=tn("div"), guide=tn("p","","val-note");
     status.setAttribute("role","status");
@@ -60,6 +62,7 @@ const aggregateTools=(()=>{
     file.onchange=async()=>{
       const seq=++token,item=file.files[0];packet=null;query.value="";update();
       if (!item) return;
+      local.open=true;
       try {
         check(item.size<=5000000,"Use a file up to 5 MB.");
         const raw=await item.text();
@@ -73,7 +76,20 @@ const aggregateTools=(()=>{
     form.append(tb("Clear extract",clear));
     const detail=tn("details");
     detail.append(tn("summary","File structure"),tn("p",hint+" Each row needs known (first available ISO date) and source. Revisions replace earlier versions of the same observation. Local files only.","val-note"));
-    panel.append(tn("summary",title),form,guide,status,table,detail);
+    const published=tb(id==="release-analysis"?"View published JOLTS":"View published US indicators",()=>{
+      const target=$("official-series");
+      if (id==="release-analysis") target.dispatchEvent(new Event("published-labor"));
+      else {
+        if (!target.querySelector("[data-series]")) $("load-series").click();
+        const filter=target.querySelector("select");
+        filter.value="All indicators";filter.dispatchEvent(new Event("change"));
+        target.scrollIntoView({block:"start"});
+      }
+    });
+    local.append(detail);
+    panel.append(tn("summary",title),published,
+      tn("p","Published observations open without a file. The analyses below require private inputs with release dates.","val-note"),
+      form,guide,local,status,table);
     $("global-economy").before(root);update();
   }
   return {text,day,number,check,fields,latest,mount};

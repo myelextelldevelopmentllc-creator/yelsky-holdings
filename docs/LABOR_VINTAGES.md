@@ -20,3 +20,11 @@ BLS seasonally adjusted total nonfarm, September 2026. See Table A and Tables 4â
 | Other separations | 313 | 308 | 0.0 |
 
 Run `node tests/test_labor_vintages.cjs` and `python3 tests/browser_labor_vintages.py http://127.0.0.1:PORT/` against a loopback browser_financials fixture. Optional second argument saves the [synthetic desktop capture](design/review/labor-vintages.png). Full automated series and vintage coverage, independent QA and release remain open.
+
+## Published observations without a file
+
+Use Macro â†’ Official series or View published JOLTS in the comparison reader. The public series response also supplies the monthly labor table. No private browser grant, upload or additional provider request is required. Choose a month to compare with the immediately preceding calendar month. Levels are in thousands, rates in percent and changes in rates in percentage points. Empty cells indicate gaps. Published BLS rates are never derived from counts.
+
+The 19 December 2026 archived response contains four October levels. The expanded refresh can supply all six seasonally adjusted levels and their rates after Worker validation and publication. A single snapshot cannot establish earlier release vintages. Use the optional authorized comparison file for that analysis. Private data stays separate.
+
+Run tests/browser_online_labor.py against a loopback fixture, optionally supplying the public checked/series JSON receipt as a second argument. The latter exercises the actual four-level snapshot without contacting providers.
