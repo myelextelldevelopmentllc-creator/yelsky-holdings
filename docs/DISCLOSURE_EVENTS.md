@@ -8,11 +8,19 @@ Regulatory passages flag possible initiation, termination or uncertain dispositi
 
 ## Linking earlier disclosures
 
-Open **Record source findings** on a relevant result. Choose an earlier accession to see its SEC index, same-topic match count and up to three excerpt previews. The candidate set requires the same filing issuer and a strictly earlier filing day. For amendments also require the same base form and reporting period. Filing dates alone cannot order same-day filings. No prior record is selected automatically.
+Open **Record source findings** on a relevant result. Choose an earlier accession to see its SEC index, same-topic match count and a list of all matching passages within the import limits. Select the supporting line to inspect its full normalized text, section and qualifications. The candidate set requires the same filing issuer and a strictly earlier filing day. For amendments also require the same base form and reporting period. Filing dates alone cannot order same-day filings. No prior record is selected automatically.
 
-Confirm the party and scope in the source and choose an update, reaffirmation or withdrawal to record a link. The result shows the analyst's relationship, earlier accession, current accession, filing date and source locator. A matching period or subject does not prove an event link. Without supporting evidence keep the finding unlinked. Changing the file or cutoff clears the review.
+Confirm the party and scope in the source and choose an update, reaffirmation or withdrawal to record a link. Linking requires an explicit passage selection even when there is only one candidate. The saved earlier reference opens the canonical SEC filing index and includes the document, section and normalized line number. Line numbers refer to this local extraction, not EDGAR page numbers. The result shows the analyst's relationship, earlier accession, current accession, filing date and source locator. A matching period or subject does not prove an event link. Without supporting evidence keep the finding unlinked. Changing the file or cutoff clears the review.
 
-## Public language checks
+## Checks against original and amended wording
+
+- **YEL-INTEL-011** · Cadence Pharmaceuticals, Item 2.05. The [original 8-K](https://www.sec.gov/Archives/edgar/data/1333248/000119312509052202/d8k.htm) reports possible reductions. Two short extracts with split and plural forms were previously missed. Both now produce conditional candidates with no headcount. The [8-K/A](https://www.sec.gov/Archives/edgar/data/1333248/000119312509061043/d8ka.htm) identifies the original in its explanatory note and describes implementation affecting 11 employees. The tested clause yields 11 employees and no single effective date. Plan approval, notifications and separation dates have distinct meanings.
+- **YEL-INTEL-013** · The [Flagstar 10-Q](https://www.sec.gov/Archives/edgar/data/1033012/000103301214000047/fbc2014063010-q.htm) describes termination of a prior supervisory agreement alongside issuance of a consent order. The short clause combining these actions receives an uncertain disposition. Do not infer termination of the new order.
+- **YEL-INTEL-007** · [Flutter annual report, page 63](https://www.sec.gov/Archives/edgar/data/1635327/000163532726000039/flutterannualreport2025a.pdf#page=63) distinguishes current and historical controls. A line containing both a present denial and earlier weaknesses now prompts date review.
+
+These are targeted wording controls. The paired filing relationship was checked in the SEC text. Browser tests use synthetic submissions with four possible earlier lines, require an explicit choice, verify the fourth line and source, then clear all links on a cutoff change. The tests do not import full real submissions or the annual report PDF. Event attribution, representative error rates and regulator docket matching still require independent evidence.
+
+## Earlier public language checks
 
 These eleven short EDGAR extracts were checked separately against the text matcher. The checks include financial statement note HTML, issuer reports, PDF text and exhibit titles. Complete-submission ingestion was tested separately with synthetic filings. The public language checks confer no evidence that a PDF or EX-99 exhibit is imported through the submission reader.
 
@@ -32,4 +40,4 @@ These eleven short EDGAR extracts were checked separately against the text match
 
 These are selected positive examples. They cannot estimate precision or recall. Full submissions, negative examples drawn from a representative sample, attributed parties, regulator dockets and verified event histories remain open. No review status, automated legal determination or investment signal is inferred.
 
-[Desktop fixture](design/review/disclosure-events.png). Run `node tests/test_disclosure_events.cjs`, `node tests/test_passage_review.cjs`, `python3 tests/browser_disclosure_events.py http://127.0.0.1:8765/` and `python3 tests/browser_passage_review.py http://127.0.0.1:8765/` against a local financials fixture.
+[Earlier desktop fixture](design/review/disclosure-events.png). Run `node tests/test_disclosure_events.cjs`, `node tests/test_passage_review.cjs`, `python3 tests/browser_disclosure_events.py http://127.0.0.1:8765/` and `python3 tests/browser_passage_review.py http://127.0.0.1:8765/` against a local financials fixture.

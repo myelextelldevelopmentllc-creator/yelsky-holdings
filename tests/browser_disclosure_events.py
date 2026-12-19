@@ -42,7 +42,10 @@ CENTRAL INDEX KEY: 0000320193
 </DOCUMENT>"""
             return dict(name=tail+".txt", mimeType="text/plain", buffer=text.encode())
         amend=sample("10-K/A","28","000001","The Company implemented a reduction in force affecting 80 employees.")
-        prior=sample("10-K","21","000002","The Company approved a reduction in force of 12%, effective immediately.")
+        prior=sample("10-K","21","000002","""The Company approved a reduction in force of 12%, effective immediately.</p>
+<p>Suppliers may announce workforce reductions.</p>
+<p>Our competitor implemented a work-force reduction.</p>
+<p>The company may include a work force reduction next year.""")
         panel.get_by_label("EDGAR submissions").set_input_files([amend,prior])
         panel.get_by_text("Review events and covenants").click()
         expect(panel).to_contain_text("Relative date only")
@@ -60,11 +63,35 @@ CENTRAL INDEX KEY: 0000320193
         expect(panel).to_contain_text("before linking a prior filing")
         panel.get_by_label("Filing relationship").last.select_option("Updates earlier terms")
         panel.get_by_text("Record finding",exact=True).last.click()
-        expect(panel.locator("tbody")).to_contain_text("0000000321-26-000002")
+        expect(panel).to_contain_text("Select the earlier passage that supports this link.")
+        expect(panel.locator("tbody")).to_have_count(0)
+        passage = panel.get_by_label("Prior passage").last
+        expect(passage.locator("option")).to_have_count(5)
+        passage.select_option(index=4)
+        expect(panel.get_by_text("Record source findings").last.locator("..")).to_contain_text(
+            "Conditional · Issuer wording · Check qualification · The company may include")
+        panel.get_by_label("Prior filing").last.select_option("")
+        expect(passage).to_be_hidden()
+        expect(panel.get_by_text("Earlier SEC index",exact=False)).to_have_count(0)
+        panel.get_by_label("Prior filing").last.select_option("0000000321-26-000002")
+        expect(passage).to_have_value("")
+        passage.select_option(index=4)
+        panel.get_by_text("Record finding",exact=True).last.click()
+        expect(panel.locator("tbody")).to_contain_text("0000000321-26-000002 · 10-K · Item 1A · line 5")
+        prior_link = panel.locator("tbody a")
+        expect(prior_link).to_have_attribute("title","Earlier SEC index · filed 2026-10-21")
+        expect(prior_link).to_have_attribute("href",
+            "https://www.sec.gov/Archives/edgar/data/320193/000000032126000002/0000000321-26-000002-index.htm")
+        panel.get_by_text("Record source findings").last.click()
+        expect(passage).to_have_value("3")
         expect(panel.locator("tbody")).to_contain_text("Unknown")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         if width==1440 and len(sys.argv)>2:
+            page.set_viewport_size({"width": width, "height": 1440})
+            page.mouse.move(1,1)
             panel.evaluate("node=>node.scrollIntoView({block:'center'})")
             panel.screenshot(path=sys.argv[2])
+            page.set_viewport_size({"width": width, "height": 960})
         panel.get_by_label("Filed through").fill("2026-10-26")
         expect(panel.locator("table")).to_have_count(0)
         expect(panel.locator("a")).to_have_count(0)
