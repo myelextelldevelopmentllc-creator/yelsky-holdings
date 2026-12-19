@@ -34,7 +34,7 @@ class Reconciliation(unittest.TestCase):
                          {"Pending":444, "Partial":78, "Fixture verified":5, "Offline ledger tests pass":1})
         pending = [r for r in self.rows if r["Checkpoint"] == "Pending"]
         self.assertEqual(Counter(r["Implementation"] for r in pending),
-                         {"Implemented":21, "Partial":60, "Offline":24, "Open PR":71, "Missing":268})
+                         {"Implemented":21, "Partial":60, "Offline":24, "Open PR":75, "Missing":264})
         self.assertEqual(Counter(r["Priority"] for r in pending), {"P0":16, "P1":161, "P2":260, "P3":7})
 
     def test_routes_and_evidence(self):
