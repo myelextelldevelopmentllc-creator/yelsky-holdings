@@ -26,8 +26,8 @@ with sync_playwright() as pw:
         expect(panel.locator('input[type="file"]')).to_have_count(0)
         if archive:
             expect(panel).to_contain_text("Scheduled date passed")
-            expect(panel).to_contain_text("Observed end unconfirmed")
-            expect(panel).to_contain_text("Historical mission retained")
+            expect(panel).to_contain_text("Observed end confirmed")
+            expect(panel).to_contain_text("Science collection ended on the observed end date")
             expect(panel).to_contain_text("NOAA-20 VIIRS")
             expect(panel).to_contain_text("No automatic substitution")
             expect(panel.locator("a").first).to_have_attribute(
@@ -36,6 +36,12 @@ with sync_playwright() as pw:
             expect(panel).to_contain_text("Scheduled today")
             cutoff.fill("2026-11-27")
             expect(panel).to_contain_text("Upcoming")
+            cutoff.fill("2026-12-07")
+            expect(panel).to_contain_text("Observed end unconfirmed")
+            expect(panel).to_contain_text("Unknown")
+            cutoff.fill("2026-12-08")
+            expect(panel).to_contain_text("Observed end confirmed")
+            expect(panel).to_contain_text("2026-12-01")
             cutoff.fill("2026-11-26")
         expect(panel).to_contain_text("No notices recorded")
         expect(panel.locator("a,table")).to_have_count(0)
