@@ -41,3 +41,11 @@ assert.equal(scan(report.replace("2026-10-20","2026-02-30")).matches[0].effectiv
 assert.throws(()=>read(report,320193,"2026-10-27","passages"));
 assert.throws(()=>read(report,1,"2026-10-28","passages"));
 console.log("Ten labeled wording controls, SEC events, EX-10 limits, exceptions, amendments, source and cutoff passed.");
+const cov=find(["Section 6.1 Maximum leverage ratio","shall not exceed 4.5x,","except when waived.","Section 6.2 Limits"],"EX-10.1",true)[0];
+assert.equal(cov.signal,"Exception or waiver");
+assert.equal(cov.detail,"not exceed 4.5x");
+assert.doesNotMatch(cov.context,/6.2/);
+assert.equal(find(["Workforce reduction effective April 2, 2025."],"8-K")[0].effective,"2025-04-02");
+assert.equal(find(["Layoffs effective 2025-04-01 or effective 2025-04-02."],"8-K")[0].effective,null);
+assert.equal(find(["Layoffs effective February 29, 2025."],"8-K")[0].effective,null);
+console.log("Multiple dates, long month names, adjacent thresholds and section boundaries passed.");
