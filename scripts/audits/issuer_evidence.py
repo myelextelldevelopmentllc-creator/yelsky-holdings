@@ -1,0 +1,211 @@
+"""Check an exported SEC Graphite site offline. Compare like periods across two builds.
+
+Run python -m scripts.audits.issuer_evidence data/site [--previous older/site].
+Dates use the report's previous-day availability rule. Changes describe published
+evidence, not necessarily issuer restatements. No quotes or security types inferred.
+"""
+import argparse
+import csv
+from datetime import date
+import json
+import math
+from pathlib import Path
+import re
+
+from research.metrics import TAGS
+from scripts.site_health import reject_constant, unique_object
+
+DECODER = json.JSONDecoder(object_pairs_hook=unique_object, parse_constant=reject_constant)
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def day(value):
+    parsed = date.fromisoformat(value)
+    require(value == parsed.isoformat(), "Expected a calendar date in YYYY-MM-DD format")
+    return parsed
+
+
+def dates(end, filed, cutoff):
+    require(day(end) <= day(filed) < cutoff, "Ineligible observation or filing date")
+
+
+def number(value):
+    return type(value) in (float, int) and math.isfinite(value)
+
+
+def index_url(cik, accession):
+    require(re.fullmatch(r"[0-9]{10}-[0-9]{2}-[0-9]{6}", accession), "Invalid accession")
+    return (f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/"
+            f"{accession.replace('-', '')}/{accession}-index.htm")
+
+
+def evidence(row, cutoff):
+    cik = row["cik"]
+    share = row["reported_shares"]
+    if share is not None:
+        dates(share["shares_date"], share["shares_filed"], cutoff)
+        count = share["shares"]
+        require(number(count) and 0 < count <= 1e13 and int(count) == count, "Invalid shares")
+        require(share["filing_url"] == index_url(cik, share["accession"]), "Wrong share index")
+    q = row["quarterly_filing"]
+    if q["status"] == "available":
+        dates(q["period_end"], q["filed"], cutoff)
+        url = index_url(cik, q["accession"])
+        require(q["source_url"] in (url, url + "l"), "Wrong quarterly index")
+        for fact in q["facts"]:
+            require(fact["accession"] == q["accession"] and fact["filed"] == q["filed"],
+                    "Quarterly filing mismatch")
+            dates(fact["end"], fact["filed"], cutoff)
+            require(number(fact["value"]), "Invalid quarterly value")
+    else:
+        require(q["status"] == "unavailable" and not q.get("facts"), "Invalid quarterly status")
+    for event in row["event_evidence"]:
+        require(day(event["filing_date"]) < cutoff, "Event outside cutoff")
+    trailing = row["trailing"]
+    if trailing["status"] == "available":
+        for kind, field in (("current", "period_end"), ("prior", "comparable_end")):
+            pair = trailing["evidence"][kind]
+            require(len(pair) == 2, "Incomplete cash flow evidence")
+            for proof in pair:
+                dates(trailing[field], proof["filed"], cutoff)
+
+
+def annual(row, history, cutoff):
+    require((history[0]["period_end"] if history else None) == row["period_end"],
+            "Annual period mismatch")
+    current = history[0] if history else {"values": {}, "evidence": {}}
+    require(current["evidence"] == row["evidence"], "Annual evidence mismatch")
+    metrics = {k: v for k, v in row["metrics"].items() if k != "revenue_growth"}
+    require(all(number(v) for v in metrics.values()) and current["values"] == metrics, "Annual value mismatch")
+    last = cutoff
+    records = {}
+    for period in history:
+        end = period["period_end"]
+        require(day(end) < last, "Duplicate or unordered fiscal year")
+        last = day(end)
+        values, proofs = period["values"], period["evidence"]
+        require(set(values) - {"free_cash_flow"} == set(proofs), "Missing annual evidence")
+        for key, proof in proofs.items():
+            dates(end, proof["filed"], cutoff)
+            require(number(values[key]) and proof["tag"] in TAGS.get(key, ()) and proof["accession"],
+                    "Invalid annual fact")
+            records[row["cik"], end, key] = (values[key], proof["filed"], proof["accession"], proof["tag"])
+        if "operating_cash" in values and "capex" in values:
+            require("free_cash_flow" in values, "Missing free cash flow")
+        if "free_cash_flow" in values:
+            require(number(values["free_cash_flow"]) and
+                    values["free_cash_flow"] == values["operating_cash"] - values["capex"],
+                    "Free cash flow mismatch")
+    return records
+
+
+def check_export(row, line):
+    shares = row["reported_shares"] or {}
+    fields = {"ticker": row["ticker"], "exchange": row["exchange"], "cik": row["cik"],
+              "fiscal_period_end": row["period_end"], "revenue_usd": row["metrics"].get("revenue"),
+              "free_cash_flow_usd": row["metrics"].get("free_cash_flow"),
+              "reported_shares": shares.get("shares"), "shares_observed_date": shares.get("shares_date"),
+              "shares_filed_date": shares.get("shares_filed"), "share_filing_url": shares.get("filing_url")}
+    for field in ("daily_close_usd", "daily_close_date", "market_cap_usd", "market_cap_date"):
+        require(line[field] == "", "Unexpected market data in SEC CSV")
+    for field, value in fields.items():
+        require(line[field] == ("" if value is None else str(value)), f"CSV mismatch in {field}")
+
+
+def read_site(root):
+    html = (root / "index.html").read_text(encoding="utf-8")
+    marker = "const report="
+    start = html.index(marker) + len(marker)
+    report, _ = DECODER.raw_decode(html, start)
+    cutoff = day(report["as_of"])
+    snapshot = report["snapshot_id"]
+    manifest = DECODER.decode((root / "refresh.json").read_text(encoding="utf-8"))
+    for field in ("snapshot_id", "as_of", "sec_issuers", "build_commit"):
+        require(manifest[field] == report[field], f"Manifest mismatch in {field}")
+    require(isinstance(snapshot, str) and re.fullmatch(r"[0-9a-f]{64}", snapshot), "Invalid snapshot")
+    require(re.fullmatch(r"[0-9a-f]{32}", report["data_build_id"]), "Invalid build identity")
+    require(all(type(v) is int and v > 0 for v in
+                (manifest["sec_issuers"], manifest["symbols"], report["row_count"])), "Invalid counts")
+    require(manifest["release_policy"] == "sec_issuers_v1" and report["row_count"] > 0 and
+            report["row_count"] == manifest["symbols"] and not report["rows"], "Expected SEC export")
+    issuers, symbols, facts = {}, set(), {}
+    with (root / "index.csv").open(encoding="utf-8", newline="") as f:
+        export = csv.DictReader(f)
+        require(export.fieldnames and len(export.fieldnames) == len(set(export.fieldnames)),
+                "Missing or duplicate CSV headings")
+        for i, part in enumerate(report["row_chunks"]):
+            name = f"index-data/chunk-{i:04d}.json"
+            require(part["path"] == name, "Unexpected report chunk")
+            chunk = DECODER.decode((root / name).read_text(encoding="utf-8"))
+            require(chunk["build_id"] == report["data_build_id"] and
+                    len(chunk["rows"]) == part["count"] > 0, "Chunk identity or size mismatch")
+            for row in chunk["rows"]:
+                cik, symbol = row["cik"], row["ticker"]
+                require(re.fullmatch(r"[0-9]{10}", cik) and int(cik), "Invalid CIK")
+                require(symbol and symbol not in symbols, "Duplicate or empty symbol")
+                symbols.add(symbol)
+                line = next(export, None)
+                require(line is not None and None not in line and None not in line.values(), "Invalid CSV row")
+                try:
+                    require(all(row[key] is None for key in ("market_price", "market_cap_usd",
+                                "market_cap_provenance", "published_price_history", "fmp_research")),
+                            "Unexpected market data in SEC report")
+                    check_export(row, line)
+                    evidence(row, cutoff)
+                    filename = f"index-financials/{cik}.json"
+                    require(row["history_path"] == filename, "Incorrect history path")
+                    signature = tuple(row[k] for k in ("reported_shares", "quarterly_filing",
+                                                        "period_end", "metrics", "evidence"))
+                    if cik in issuers:
+                        require(issuers[cik] == signature, "Conflicting issuer facts across tickers")
+                        continue
+                    issuers[cik] = signature
+                    history = DECODER.decode((root / filename).read_text(encoding="utf-8"))
+                    require(history["snapshot_id"] == snapshot and day(history["as_of"]) == cutoff,
+                            "History snapshot mismatch")
+                    facts.update(annual(row, history["history"], cutoff))
+                except (ValueError, KeyError, TypeError) as exc:
+                    raise ValueError(f"{cik} / {symbol} — {exc}") from exc
+        require(next(export, None) is None, "Extra CSV rows")
+    require(len(symbols) == manifest["symbols"] and len(issuers) == report["sec_issuers"],
+            "Report coverage mismatch")
+    counts = {"as_of": cutoff.isoformat(), "snapshot_id": snapshot, "build_commit": report["build_commit"],
+              "issuers": len(issuers), "symbols": len(symbols), "annual_facts": len(facts),
+              "issuers_with_annual_period": sum(v[2] is not None for v in issuers.values()),
+              "issuers_with_quarterly_filing": sum(v[1]["status"] == "available" for v in issuers.values()),
+              "issuers_with_reported_shares": sum(v[0] is not None for v in issuers.values())}
+    return counts, facts
+
+
+def audit(root, previous=None):
+    counts, new = read_site(root)
+    if previous is not None:
+        prior, old = read_site(previous)
+        require(prior["as_of"] < counts["as_of"], "Comparison needs an earlier cutoff")
+        common = old.keys() & new.keys()
+        changes = []
+        for key in sorted(common):
+            if old[key] != new[key]:
+                changes.append({"cik": key[0], "period_end": key[1], "metric": key[2],
+                                "kind": "value" if old[key][0] != new[key][0] else "source",
+                                "before": dict(zip(("value", "filed", "accession", "tag"), old[key])),
+                                "after": dict(zip(("value", "filed", "accession", "tag"), new[key]))})
+        counts["comparison"] = {"previous": prior, "comparable_facts": len(common),
+                                "only_in_prior": len(old) - len(common),
+                                "only_in_current": len(new) - len(common), "changes": changes}
+    return counts
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("site", type=Path)
+    parser.add_argument("--previous", type=Path)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(audit(args.site, args.previous), indent=2, allow_nan=False))
+    except (KeyError, ValueError, TypeError, OSError, csv.Error, OverflowError) as error:
+        parser.error(str(error))
