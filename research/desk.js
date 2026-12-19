@@ -582,6 +582,7 @@ function initIssuerMonitor() {
   initReturnAnalysis();
   initConnected();
   initMarketBoard();
+  initMarketActivity();
   const monitor = $("issuer-monitor");
   const search = $("monitor-search"), sort = $("monitor-sort");
   const functions = $("graphite-functions");
@@ -784,4 +785,141 @@ function initInstitutionalShell(functions) {
     tabs.observe(item,{attributes:true,attributeFilter:["hidden"]});
   new MutationObserver(contextState).observe($("view-name"),{childList:true});
   contextState();
+}
+
+// Keep each delayed observation tied to its publisher, universe and period.
+function activityRows(rows,cutoff) {
+  const day=x=>typeof x==="string" && /^\d{4}-\d\d-\d\d$/.test(x) &&
+    Number.isFinite(Date.parse(x)) && new Date(x).toISOString().slice(0,10)===x;
+  const text=x=>typeof x==="string" && x.trim() && x.length<=120;
+  const count=x=>Number.isSafeInteger(x) && x>=0;
+  const number=x=>Number.isFinite(x)?x.toLocaleString("en-US",{maximumFractionDigits:4}):"—";
+  if(!day(cutoff) || !Array.isArray(rows) || !rows.length || rows.length>250)
+    throw Error("Use a cutoff and 1–250 JSON records.");
+  const result={ats:[],otc:[],short:[],debt:[]}, seen=new Set();
+  for(const [i,r] of rows.entries()) {
+    const check=ok=>{if (!ok) throw Error("Check dates, units, coverage or duplicates on row "+(i+1)+".");};
+    check(r && day(r.end) && day(r.published) && day(r.known) && r.end<=r.published && r.published<=r.known);
+    if (r.known>cutoff) continue;
+    check(Object.hasOwn(result,r.kind) && [r.kind,r.source,r.id,r.universe].every(text));
+    const key=JSON.stringify([r.kind,r.source,r.id,r.universe,r.end,r.known]);
+    check(!seen.has(key));
+    seen.add(key);
+    const base=[r.id,r.universe,r.end,r.published,r.known,r.source];
+    if(r.kind==="ats") {
+      check(Array.isArray(r.facilities) && r.facilities.length && r.facilities.length<=100 &&
+        typeof r.complete==="boolean");
+      const ids=new Set();
+      let volume=0, trades=0, suppressed=false;
+      for(const f of r.facilities) {
+        check(text(f.name) && !ids.has(f.name.trim().toUpperCase()) &&
+          (f.shares===null || count(f.shares)) && (f.trades===null || count(f.trades)));
+        ids.add(f.name.trim().toUpperCase());
+        volume+=f.shares??0;
+        trades+=f.trades??0;
+        suppressed ||= f.shares===null || f.trades===null;
+      }
+      check(count(volume) && count(trades));
+      const hhi=r.complete && !suppressed && volume?
+        r.facilities.reduce((sum,f)=>sum+(100*f.shares/volume)**2,0):null;
+      result.ats.push([...base,ids.size,number(volume),number(trades),number(hhi),
+        suppressed?"Suppressed · partial":r.complete?"Complete per input":"Partial"]);
+    } else if(r.kind==="short") {
+      check(count(r.interest) && text(r.calendar) && text(r.basis) && day(r.start) && r.start<=r.end &&
+        count(r.sessions) && r.sessions>0 && r.sessions<=366 &&
+        Array.isArray(r.volumes) && r.volumes.length<=r.sessions && typeof r.comparable==="boolean");
+      let last="", sum=0, missing=false;
+      for(const v of r.volumes) {
+        check(day(v.date) && v.date>=r.start && v.date<=r.end && v.date>last && (v.shares===null || count(v.shares)));
+        last=v.date;
+        missing ||= v.shares===null;
+        sum+=v.shares??0;
+      }
+      check(count(sum));
+      const reason=!r.comparable?"Incompatible basis":missing || r.volumes.length!==r.sessions?
+        "Incomplete window":sum===0?"Zero volume":"Comparable per input";
+      const adv=reason==="Comparable per input"?sum/r.sessions:null;
+      result.short.push([...base,number(r.interest),r.start,r.volumes.length+"/"+r.sessions,r.calendar,r.basis,
+        number(adv),adv?number(r.interest/adv):"—",reason]);
+    } else if(r.kind==="otc") {
+      check(["OTC equity","Listed off-exchange"].includes(r.market) && text(r.venue) &&
+        (r.event===null || text(r.event)) && (r.shares===null || count(r.shares)));
+      result.otc.push([...base,r.market,r.venue,number(r.shares),r.event??"Unreported"]);
+    } else {
+      check([r.product,r.unit,r.category].every(text) && (r.sentiment===null || text(r.sentiment))
+        && (r.volume===null || (Number.isFinite(r.volume) && r.volume>=0)) &&
+        (r.issues===null || count(r.issues)));
+      result.debt.push([...base,r.product,r.category,number(r.issues),number(r.volume),r.unit,r.sentiment??"Unreported"]);
+    }
+  }
+  return result;
+}
+
+function initMarketActivity() {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="market-activity";
+  const file=tn("input"), day=tn("input"), status=tn("p"), host=tn("div");
+  status.setAttribute("role","status");
+  file.type="file";
+  file.accept=".json";
+  day.type="date";
+  day.max=day.value=report.as_of;
+  for(const [name,input] of [["Local aggregates ",file],["Known through ",day]]) {
+    const label=tn("label",name);
+    label.append(input);
+    controls.append(label);
+  }
+  let data=null, version=0;
+  function show() {
+    status.textContent="";
+    host.replaceChildren();
+    if (!data) return;
+    try {
+      if (!day.value || !day.validity.valid) throw Error("Choose a day through "+report.as_of+".");
+      const results=activityRows(data,day.value);
+      status.textContent=Object.values(results).flat().length+" dated records · local input · completeness supplied by analyst.";
+      for(const [kind,title,fields] of [
+        ["ats","ATS activity · reported totals only",["Facilities","Shares","Trades","Volume HHI","Coverage"]],
+        ["otc","OTC and listed activity",["Market","Venue","Shares","Reported event"]],
+        ["short","Short interest and liquidity",["Short shares","Start","Sessions","Calendar","Basis","ADV","Days to cover","Check"]],
+        ["debt","Debt breadth and volume",["Product","Category","Issues","Volume","Unit","Sentiment"]]
+      ]) if(results[kind].length) host.append(tn("h3",title),terminalTable(
+        ["ID","Universe","Period end","Published","Known","Source",...fields],results[kind]));
+    } catch(e) {status.textContent=e.message;}
+  }
+  function clear() {
+    version++;
+    data=null;
+    file.value="";
+    show();
+  }
+  file.onchange=async()=>{
+    const f=file.files[0];
+    clear();
+    const request=version;
+    if (!f) return;
+    try {
+      if (f.size>1048576) throw Error();
+      const parsed=JSON.parse(await f.text());
+      if (request!==version) return;
+      if (!Array.isArray(parsed)) throw Error();
+      data=parsed;
+      show();
+    } catch {if (request===version) status.textContent="Use a JSON array up to 1 MiB.";}
+  };
+  day.oninput=show;
+  const help=tn("details");
+  help.append(tn("summary","File fields and methodology"));
+  for(const line of [
+    "Use an array with kind, source, id, universe, end, published and known. Dates use YYYY-MM-DD. Keep revisions separate. Use null for suppressed counts.",
+    "ats · Supply complete (boolean) and facilities with name, shares and trades. Use comparable ATS only. HHI sums squared percentage volume shares across fully reported facilities. ATS designation alone does not identify dark pools.",
+    "otc · Include market (OTC equity or Listed off-exchange), venue, shares and event (text or null).",
+    "short · Include interest in shares, start, calendar, expected sessions (count), adjustment basis, comparable (boolean) and ordered volumes with date and shares. Use field names sessions and basis. Days to cover uses short interest divided by average daily volume. Verify sessions and splits. No borrow or squeeze forecast.",
+    "debt · Supply product, category, issues, volume, unit and sentiment. Use provider labels and null for absent measures. Keep 144A separate. No quotes or trade-level access."
+  ]) help.append(tn("p",line,"val-note"));
+  controls.append(tb("Clear activity",clear));
+  panel.append(tn("summary","Delayed market activity · ATS, OTC, short interest and debt"),
+    tn("p","Open authorized aggregate records for private review. Nothing is submitted, saved or matched to live prices.","val-note"),
+    controls,help,status,host);
+  $("market-board").after(panel);
 }
