@@ -78,7 +78,7 @@ export class GraphiteStore {
     try {
       const timer = new AbortController();
       const abort=setTimeout(()=>timer.abort(),15000);
-      const res=await fetch(source.url(now),{redirect:"error",signal:timer.signal,
+      const res=await fetch(source.url(now),{redirect:"manual",signal:timer.signal,
         headers:{"Digitraffic-User":"Yelsky/Graphite 1.0","User-Agent":"YELSKY-Site-Health/1.0",
           "Accept-Encoding":"gzip","Accept":"application/json","Cache-Control":"no-cache"}});
       clearTimeout(abort);
