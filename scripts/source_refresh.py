@@ -41,10 +41,14 @@ TODAY = datetime.now(timezone.utc).date()
 LABOR = {"CUUR0000SA0":"CPI", "CES0000000001":"payroll", "LNS14000000":"unemployment",
          "JTS000000000000000JOL":"openings", "JTS000000000000000HIL":"hires",
          "JTS000000000000000QUL":"quits", "JTS000000000000000LDL":"layoffs",
-         "CES0500000003":"earnings", "WPU00000000":"PPI"}
+         "CES0500000003":"earnings", "APU000072610":"cityPower", "WPU00000000":"PPI"}
 HOUSEHOLDS = {"B01003_001E":"population", "B19013_001E":"income", "B25077_001E":"home",
               "B25064_001E":"rent", "B25001_001E":"units"}
-PUBLIC = {"BLS": tuple(LABOR.values()), "BEA": ("gdp",),
+# Public-domain EIA spot assessments and Federal Reserve H.15 / H.6 releases.
+FRED = {"DCOILWTICO":"wti", "DCOILBRENTEU":"brent", "DHHNGSP":"gas",
+        "DGS3MO":"t3m", "DGS2":"t2y", "DGS10":"t10y", "DGS30":"t30y",
+        "DFF":"fedFunds", "M2SL":"m2"}
+PUBLIC = {"FRED": tuple(FRED.values()), "BLS": tuple(LABOR.values()), "BEA": ("gdp",),
           "EIA": ("power",), "Census": tuple(HOUSEHOLDS.values()), "DONKI": ("cme",)}
 MONTH = r"20\d\d-(?:0[1-9]|1[012])"
 
@@ -118,6 +122,35 @@ def public(name, key):
         if missing:
             print("Unavailable BLS metrics", *missing, flush=True)
         return values
+    if name == "FRED":
+        values = {}
+        failures = []
+        for code, metric in FRED.items():
+            try:
+                rows = fetch("https://api.stlouisfed.org/fred/series/observations",
+                             {"series_id":code, "file_type":"json", "api_key":key,
+                              "sort_order":"desc", "limit":12})["observations"]
+                points = []
+                for r in rows:
+                    if r["value"] == ".":
+                        continue
+                    date = datetime.strptime(r["date"],"%Y-%m-%d").date()
+                    if date.isoformat()!=r["date"] or date>TODAY:
+                        raise ValueError()
+                    if metric=="m2" and date.day!=1:
+                        raise ValueError()
+                    points.append((date.isoformat()[:7 if metric=="m2" else 10],r["value"]))
+                values[metric] = sample(points, MONTH if metric=="m2" else MONTH+r"-[0-3]\d")
+            except Exception as err:
+                print("Unavailable FRED metric",metric,err.code if isinstance(err,HTTPError) else type(err).__name__)
+                if isinstance(err,HTTPError) and err.code in (401,403,429):
+                    if not values:
+                        raise
+                    break
+                failures.append(err)
+        if not values:
+            raise failures[0]
+        return values
     if name == "BEA":
         d = fetch("https://apps.bea.gov/api/data/", {"UserID": key, "method": "GetData",
                   "datasetname": "NIPA", "TableName": "T10101", "Frequency": "Q",
@@ -167,10 +200,6 @@ def provider(name, key, other=""):
         d = fetch("https://api.wto.org/timeseries/v1/indicators",
                   {"i":"ITS_MTV_AX","lang":"en"}, {"Ocp-Apim-Subscription-Key":key})
         return isinstance(d,list) and any(r.get("code")=="ITS_MTV_AX" for r in d)
-    if name == "FRED":
-        d = fetch("https://api.stlouisfed.org/fred/series/observations",
-                  {"series_id":"UNRATE", "file_type":"json", "api_key":key, "sort_order":"desc", "limit":1})
-        return float(d["observations"][0]["value"]) > 0
     if name == "NOAA":
         return fetch("https://www.ncei.noaa.gov/cdo-web/api/v2/datasets", {"limit":1},
                      {"token":key})["results"][0]["id"]
@@ -257,7 +286,7 @@ def run(name):
     try:
         if name in PUBLIC:
             data = public(name, *keys)
-            if name == "BLS" and 0 < len(data) < len(LABOR):
+            if name in ("BLS","FRED") and 0 < len(data) < len(PUBLIC[name]):
                 return "check", data
             if set(data) != set(PUBLIC[name]):
                 raise ValueError()

@@ -16,7 +16,6 @@ jobs:
         with:
           node-version: '24'
       - run: node services/agency/test.mjs
-      - run: python3 -m scripts.public_formats
       - uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

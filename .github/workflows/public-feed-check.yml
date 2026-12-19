@@ -1,0 +1,25 @@
+name: Verify public trade and transport coverage
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Inspect public AIS schemas without logging positions
+        run: python3 -m scripts.marine_check
+      - name: Check World Bank snapshot coverage when enabled
+        if: hashFiles('scripts/world_indicators.py') != ''
+        run: |
+          mkdir -p data/site
+          python3 -m scripts.world_indicators
+          python3 - <<'PY'
+          import json
+          from scripts.world_indicators import INDICATORS
+          p=json.load(open('data/site/world-indicators.json'))
+          assert {r[0]['indicator']['id'] for _,r in p} == set(INDICATORS)
+          PY
