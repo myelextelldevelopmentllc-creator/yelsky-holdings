@@ -321,11 +321,23 @@ def tracking(page):
     assert page.locator("#flight-center option").count()>800
     page.locator("#world-flights").focus()
     page.locator("#world-flights").press("Enter")
-    expect(page.locator("#live-traffic svg circle").first).to_be_attached(timeout=30000)
-    expect(page.locator("#live-traffic svg")).to_have_attribute("aria-label","Flights · ADS-B · 40.6, -73.8")
+    expect(page.locator("#live-traffic svg circle, #flight-map-alternative").first).to_be_attached(timeout=30000)
+    quota=page.locator("#flight-map-alternative").count()>0
+    if quota:
+        # Keep the full live-data gate. Defer the failure so an aircraft
+        # outage cannot prevent ship and rail verification at either width.
+        why=page.locator("#live-traffic [role=status]").inner_text()
+        print(page.viewport_size["width"],why,flush=True)
+        errors.append("Flight data unavailable: "+why)
+        expect(page.locator("#flight-map-alternative")).to_have_attribute("href","https://adsb.lol/?lat=40.6&lon=-73.8&zoom=7")
+        expect(page.locator("#live-traffic svg")).to_have_count(0)
+    else:
+        expect(page.locator("#live-traffic svg")).to_have_attribute("aria-label","Flights · ADS-B · 40.6, -73.8")
+        print("New York area flights",page.locator("#live-traffic svg circle").count()-1)
     assert page.locator("#live-traffic iframe").count()==0
-    print("New York area flights",page.locator("#live-traffic svg circle").count()-1)
     for kind in ("flights","vessels","trains"):
+        if kind=="flights" and quota:
+            continue
         page.locator("#track-"+kind).click()
         expect(page.locator("#live-traffic svg circle").first).to_be_attached(timeout=30000)
         print(kind,page.locator("#live-traffic svg circle").count(),"mapped")
