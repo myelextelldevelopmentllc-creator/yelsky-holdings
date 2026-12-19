@@ -34,7 +34,7 @@ class Reconciliation(unittest.TestCase):
                          {"Pending":444, "Partial":78, "Fixture verified":5, "Offline ledger tests pass":1})
         pending = [r for r in self.rows if r["Checkpoint"] == "Pending"]
         self.assertEqual(Counter(r["Implementation"] for r in pending),
-                         {"Implemented":21, "Partial":271, "Offline":12, "Open PR":120, "Missing":20})
+                         {"Implemented":21, "Partial":272, "Offline":11, "Open PR":120, "Missing":20})
         self.assertEqual(Counter(r["Priority"] for r in pending), {"P0":16, "P1":161, "P2":260, "P3":7})
 
     def test_routes_and_evidence(self):
@@ -71,7 +71,7 @@ class Reconciliation(unittest.TestCase):
                           "Visual review": 4, "Deferred access": 2})
         for row in batch:
             self.assertEqual(len(row["OpenPRs"].split()), 1)
-            self.assertEqual(len(row["Tests"].split()), 4 if row["ID"] in {"YEL-INTEL-007", "YEL-INTEL-011", "YEL-INTEL-013", "YEL-INTEL-035"} else 2)
+            self.assertEqual(len(row["Tests"].split()), 4 if row["ID"] in {"YEL-INTEL-007", "YEL-INTEL-011", "YEL-INTEL-013", "YEL-INTEL-035", "YEL-MACRO-026"} else 2)
             self.assertEqual(row["Checkpoint"], "Pending")
 
     def test_deferred_access_is_not_completion(self):
@@ -167,7 +167,7 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(Counter(by_id[fid]["Gate"] for fid in covered),
                          {"Standard": 15, "Provider review": 135, "Security review": 3})
         self.assertEqual(Counter(r["Implementation"] for r in self.rows),
-                         {"Implemented": 31, "Partial": 339, "Offline": 13, "Open PR": 125, "Missing": 20})
+                         {"Implemented": 31, "Partial": 340, "Offline": 12, "Open PR": 125, "Missing": 20})
 
     def test_desktop_partial_followup(self):
         suites = {
@@ -223,6 +223,19 @@ class Reconciliation(unittest.TestCase):
                 if pr != "#238":
                     self.assertIn(f"tests/test_{suite}.cjs", r["Tests"].split())
                 self.assertIn(r["Implementation"], {"Partial", "Open PR"})
+
+    def test_country_comparisons_and_notices(self):
+        cases = {
+            "sensor_notice": ("#257", "ATLAS-058"),
+            "published_cohort": ("#247", "MACRO-002 MACRO-004 MACRO-005 MACRO-006 MACRO-015 MACRO-018 MACRO-026"),
+        }
+        for suite, (pr, keys) in cases.items():
+            actual = [r for r in self.rows if f"tests/browser_{suite}.py" in r["Tests"].split()]
+            self.assertCountEqual([r["ID"] for r in actual], ["YEL-" + key for key in keys.split()])
+            for r in actual:
+                self.assertIn(pr, r["OpenPRs"].split())
+                self.assertIn(f"tests/test_{suite}.cjs", r["Tests"].split())
+                self.assertEqual(r["Implementation"], "Open PR" if r["ID"] == "YEL-MACRO-026" else "Partial")
 
     def test_wdi_view_evidence(self):
         for fid, pr, check in (("YEL-MACRO-001", "#250", "atlas_sources"),
