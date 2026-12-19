@@ -76,6 +76,27 @@ function initConnected() {
   queueMicrotask(initCountryCycle);
   queueMicrotask(initMacroEvidence);
 }
+// The Worker shares a single aircraft allowance across all map centers.
+// Hold only a deadline in this tab, never searches, callsigns or coordinates.
+function flightRetryDeadline(header,now) {
+  const value=(header||"").trim();
+  // Retry-After supports delta seconds and IMF-fixdate. Refuse partial numbers
+  // and ambiguous dates, and use a conservative wait when the header is absent.
+  const fallback=now+900000;
+  if (/^\d+$/.test(value)) {
+    const end=now+Number(value)*1000;
+    return !Number.isSafeInteger(end)||end>8640000000000000 ? Infinity : Math.max(now+1000,end);
+  }
+  const time=Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toUTCString()===value && time>now ? time : fallback;
+}
+
+function flightRetryNotice(deadline) {
+  if (!Number.isFinite(deadline)) return "Try again later.";
+  // Round up so the displayed second is never earlier than the deadline.
+  return "Try again after "+new Date(Math.ceil(deadline/1000)*1000).toISOString().slice(0,19).replace("T"," ")+" UTC.";
+}
+
 function initTraffic() {
   const panel=tn("details",undefined,"connected-panel"), controls=tn("div",undefined,"monitor-controls");
   panel.id="live-traffic";
@@ -268,23 +289,26 @@ function initTraffic() {
     render();
     display.append(svg,detail,table);
   }
+  let flightHold=0;
+  function showFlightLimit() {
+    const center=area||{lat:60,lon:25};
+    stop();
+    status.textContent="The shared flight feed has reached its request limit. "+flightRetryNotice(flightHold);
+    const link=connectedLink("Open ADSB.lol map ↗","https://adsb.lol/?"+new URLSearchParams({...center,zoom:7}));
+    link.id="flight-map-alternative";
+    source.append(link," · View this area on the provider’s site. The link shares the map center. The external map includes unfiltered traffic.");
+  }
   async function refresh() {
     if (document.hidden || $("view-atlas").hidden || !panel.open) return stop();
+    if (selected==="flights" && Date.now()<flightHold) return showFlightLimit();
     const controller=task=new AbortController();
     try {
       const res=await fetch(connectedHost+selected+(area?"?"+new URLSearchParams(area):""),{credentials:"omit",redirect:"error",signal:controller.signal});
-      if(selected==="flights"&&["flight-quota","http-429"].includes(res.headers.get("X-Feed-Status"))) {
-        if(task!==controller||controller.signal.aborted) return;
-        const center=area||{lat:60,lon:25};
-        const seconds=Number(res.headers.get("Retry-After"));
-        const retry=Number.isSafeInteger(seconds)&&seconds>0&&seconds<=172800?
-          " Try again after "+new Date(Date.now()+seconds*1000).toISOString().slice(0,19).replace("T"," ")+" UTC.":" Try again later.";
-        stop();
-        status.textContent="The shared flight feed has reached its request limit."+retry;
-        const link=connectedLink("Open ADSB.lol map ↗","https://adsb.lol/?"+new URLSearchParams({...center,zoom:7}));
-        link.id="flight-map-alternative";
-        source.append(link," · View this area on the provider’s site. The link shares the map center. The external map includes unfiltered traffic.");
-        return;
+      if (task!==controller || controller.signal.aborted) return;
+      if (selected==="flights" && (res.status===429 ||
+          ["flight-quota","http-429"].includes(res.headers.get("X-Feed-Status")))) {
+        flightHold=flightRetryDeadline(res.headers.get("Retry-After"),Date.now());
+        return showFlightLimit();
       }
       if(!res.ok) throw Error();
       const result=await res.json();

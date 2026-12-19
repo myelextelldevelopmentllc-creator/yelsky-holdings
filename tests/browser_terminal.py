@@ -11,6 +11,7 @@ from research.database import import_submissions,import_companyfacts
 from research.report import build_report
 from playwright.sync_api import sync_playwright
 from terminal_shell_checks import check_terminal_shell
+from test_filing_layout import check_filing_layout
 parser=argparse.ArgumentParser();parser.add_argument('--screenshots',type=Path);args=parser.parse_args()
 if args.screenshots:args.screenshots.mkdir(parents=True,exist_ok=True)
 class Handler(SimpleHTTPRequestHandler):
@@ -93,6 +94,8 @@ with tempfile.TemporaryDirectory() as folder:
     page.evaluate('window.scrollTo(0,0)')
     page.screenshot(path=str(args.screenshots/'Legacy-Terminal-Parity.png'),full_page=True)
    check_terminal_shell(page,contract,args.screenshots)
-   assert not errors,errors;browser.close()
+   assert not errors,errors
+   check_filing_layout(browser,root,server.server_port,args.screenshots)
+   browser.close()
  finally:server.shutdown();server.server_close()
 print('Terminal search, snapshot, screen check, peers, history, CSV indicators, templates, idea watch, paper ledger, price rules, command search, persistence and mobile layout passed.')

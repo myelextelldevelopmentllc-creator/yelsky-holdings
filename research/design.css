@@ -3738,9 +3738,14 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 [data-graphite] :is(#private-feed-settings,#provider-status) input {max-width:100%}
 @media(min-width:1180px) {
   [data-graphite] #terminal-filing {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;align-items:start}
-  [data-graphite] #terminal-filing>.health-section:first-of-type {grid-row:1/span 4;grid-column:2}
-  [data-graphite] #terminal-filing>.health-section:nth-of-type(n+2) {grid-column:1/-1}
+  /* The share receipt is a section. The annual disclosure is a details
+     element, also first of its type, and must never share the receipt cell. */
   [data-graphite] #terminal-filing {align-content:start}
+  [data-graphite] #terminal-filing>* {min-width:0;overflow-wrap:anywhere}
+  [data-graphite] #terminal-filing>section.health-section:first-of-type {grid-row:1/span 4;grid-column:2}
+  [data-graphite] #terminal-filing>#issuer-accounts {grid-row:5;grid-column:1/-1}
+  [data-graphite] #terminal-filing>section.health-section:nth-of-type(n+2),
+  [data-graphite] #terminal-filing>section:nth-of-type(n+2)~:is(a,p) {grid-column:1/-1}
 }
 @media(max-width:1530px) {
   [data-graphite] .main #graphite-functions button {font-size:0;gap:0;padding-inline:7px}
