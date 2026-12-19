@@ -30,6 +30,9 @@ with sync_playwright() as pw:
         if len(sys.argv)<4:
             page.route("**/world-indicators.json",serve)
         page.goto(url+"#desk")
+        if len(sys.argv)>=4:
+            # Wait for the staged SEC index to finish booting before timing UI interactions.
+            page.locator("#monitor-body button").first.wait_for(state="visible",timeout=90000)
         page.get_by_role("button",name="MACRO · Economy",exact=True).click()
         panel = page.locator("#country-cycle")
         panel.locator("summary").click()

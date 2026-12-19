@@ -37,10 +37,16 @@ with sync_playwright() as pw:
         expect(panel.locator("tbody tr")).to_have_count(1)
         panel.get_by_label("Vintage through").fill("2025-02-28")
         expect(panel).not_to_contain_text("2025-03-10")
+        load("WFE",[a,b],series="Domestic listings",scope="Synthetic board",unit="count",adjustment="NSA")
+        expect(panel).to_contain_text("Domestic listings")
+        expect(panel).to_contain_text("1.0204")
         load("ZBP",[dict(meta,withheld=[],year=2023,area="01001",naics="all",employment=48,establishments=4,payroll=None)],
+             concordance=[dict(area="01001",name="Synthetic postal area",known="2025-02-10",
+                               vintage="2023",system="ZIP",source="Synthetic")],
              geographyVintage="2023",naicsEdition="2022",coverage="Employers")
         expect(panel).to_contain_text("12.00")
         expect(panel).to_contain_text("postal ZIP")
+        expect(panel).to_contain_text("Synthetic postal area")
         load("PSEO",[dict(meta,withheld=["employed"],institution="Test University",cip="01",degree="BA",cohort="2016-2018",
              horizon=5,median=55000,employed=0)],dollarYear=2022,coverage="Reporting schools")
         expect(panel).to_contain_text("55,000")

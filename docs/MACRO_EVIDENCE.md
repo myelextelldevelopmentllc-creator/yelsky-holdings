@@ -4,7 +4,7 @@ From Macro open **Leading indicators · Regional business patterns · Graduate o
 
 ## YEL-MACRO-047
 
-Use OECD CLI amplitude-adjusted levels with trend 100, monthly, or Dallas Fed WEI, US only, Saturday week endings, scaled to four-quarter real GDP growth. Never chain annual growth rates or interpolate over gaps. The changes are index points or percentage points, respectively. Specify adjustment. Supply region, period and value. Missing values use null. The comparison covers these two series families. Exchange aggregates and external feed research remain separate.
+Use OECD CLI amplitude-adjusted levels with trend 100, monthly, or Dallas Fed WEI, US only, Saturday week endings, scaled to four-quarter real GDP growth. Never chain annual growth rates or interpolate over gaps. The changes are index points or percentage points, respectively. Specify adjustment. Supply region, period and value. Missing values use null. Those two families are separate from the monthly activity extracts below.
 
 Synthetic example
 
@@ -24,3 +24,13 @@ Census PSEO uses dollarYear as an integer and coverage describing the published 
 For both Census sources translate disclosure flags into a required withheld array on each row. For example, ["employment","payroll"] masks both values even when a file encodes them as zero. Use [] for clear rows and null for unavailable amounts. Supply release, vintage and citation as above. Verify flags, basis, references and coverage against the original tables before use. The browser does not authenticate extracts or perform geographic crosswalks.
 
 [Chromium, synthetic fixture](design/review/macro-evidence.png) · tests/test_macro_evidence.cjs · tests/browser_macro_evidence.py
+
+### Other monthly activity
+
+YEL-MACRO-047 also accepts one normalized permitted aggregate series per file from Census (Retail sales, Wholesale sales or Wholesale inventories, region USA), UN Comtrade (Exports or Imports) or WFE (Domestic market capitalization, Trading value, Domestic listings or Foreign listings). Include source, series, scope describing exchange or merchandise coverage, unit (three-letter currency and millions, or count for listings), adjustment and rows. Monthly observations use region or exchange name, period, value and the same release, vintage and citation fields as above. Changes require exact month or year lags with positive denominators. Revisions retain the prior known vintage. No inference of constituent prices, licensing, currencies or frequency conversion.
+
+### Geographic references
+
+YEL-MACRO-067 accepts methodology and uncertainty as optional file text plus an optional concordance array. Each mapping includes area, system (FIPS for CBP or ZIP for ZBP), name, vintage matching geographyVintage, known and source. Only one known mapping per area is permitted. Keep codes as strings. Do not convert ZIP to ZCTA. Missing labels never suppress original identifiers. Employment changes require adjacent years with reported employment for the same area, vintage, classification and industry. The supplied vintage governs the comparison, with no spatial interpolation or inferred boundary changes.
+
+The stage mode of tests/browser_country_cycle.py waits for the full issuer index to initialize before exercising Macro. It retains the same UI assertions and deadlines after startup as the smaller fixture.

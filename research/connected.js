@@ -726,6 +726,47 @@ function initCountryCycle() {
 }
 
 // A file contains one published series family. No mixing frequencies or averaging medians.
+function activityExtract(packet,cutoff,helpers) {
+  const {label,day,num,requireRow}=helpers;
+  const {source,series,unit,scope,adjustment,rows}=packet;
+  const choices={
+    "Census":["Retail sales","Wholesale sales","Wholesale inventories"],
+    "UN Comtrade":["Exports","Imports"],
+    "WFE":["Domestic market capitalization","Domestic listings","Foreign listings","Trading value"]
+  };
+  const listed=series==="Domestic listings"||series==="Foreign listings";
+  requireRow(choices[source].includes(series) && label(scope) && label(adjustment) &&
+    (listed?unit==="count":label(unit) && /^[A-Z]{3} millions$/.test(unit)),"Check activity series, coverage, currency scale and seasonal adjustment.");
+  const byPeriod=new Map(), seen=new Set();
+  for (const r of rows) {
+    requireRow(day(r?.release)&&day(r.vintage)&&r.release<=r.vintage,"Check release and vintage dates.");
+    if (r.vintage>cutoff) continue;
+    requireRow(label(r.region)&&label(r.citation)&&label(r.period)&&day(r.period+"-01")&&r.period<r.release.slice(0,7)
+      && (r.value===null || Number.isFinite(r.value)&&r.value>=0&&r.value<=1e15&&(!listed||Number.isInteger(r.value)))
+      && (source!=="Census"||r.region==="USA"),"Check completed month, region, citation and nonnegative value.");
+    const stamp=Number(r.period.slice(0,4))*12+Number(r.period.slice(-2));
+    const key=JSON.stringify([r.region,stamp]), version=key+r.vintage;
+    requireRow(!seen.has(version),"Duplicate activity vintage.");seen.add(version);
+    if (!byPeriod.has(key)) byPeriod.set(key,[]);
+    byPeriod.get(key).push({...r,stamp});
+  }
+  for (const group of byPeriod.values()) group.sort((a,b)=>b.vintage.localeCompare(a.vintage));
+  const list=[];
+  for (const [r,prior] of byPeriod.values()) {
+    const earlier=n=>byPeriod.get(JSON.stringify([r.region,r.stamp-n]))?.[0];
+    const change=n=>{
+      const base=earlier(n);
+      const delta=base?.value>0 && r.value!==null?100*(r.value/base.value-1):null;
+      return Number.isFinite(delta)?num(delta):"—";
+    };
+    list.push([r.region,r.period,num(r.value),change(1),change(12),prior?.vintage||"—",
+      prior?.value!=null && r.value!==null?num(r.value-prior.value):"—",r.release,r.vintage,r.citation]);
+  }
+  list.sort((a,b)=>b[1].localeCompare(a[1]) || a[0].localeCompare(b[0]));
+  return {note:[source,series,"Monthly",scope,adjustment,"Aggregates only"].join(" · "),
+    headers:["Region / exchange","Period",unit,"MoM %","YoY %","Prior vintage","Revision","Release","Vintage","Source"],rows:list};
+}
+
 function macroEvidence(packet, cutoff) {
   const day = d => typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
     Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
@@ -736,6 +777,7 @@ function macroEvidence(packet, cutoff) {
   const {source,rows} = packet || {};
   requireRow(day(cutoff) && Array.isArray(rows) && rows.length && rows.length<=20000,
     "Check cutoff and provide 1–20,000 dated observations.");
+  if (["Census","UN Comtrade","WFE"].includes(source)) return activityExtract(packet,cutoff,{label,day,num,requireRow});
   const cli=source==="OECD CLI", weekly=source==="Dallas Fed WEI";
   const area=["CBP","ZBP"].includes(source);
   let headers, note;
@@ -756,6 +798,21 @@ function macroEvidence(packet, cutoff) {
       "Choose OECD CLI, Dallas Fed WEI, CBP, ZBP or PSEO with base dollar year and coverage.");
     note=packet.coverage+" · earnings and flows have separate published populations. No pooling or inferred employment rates.";
     headers=["Institution","Cohort","CIP","Degree","Years out","Median USD "+packet.dollarYear,"Employed graduates"];
+  }
+  const lookup=new Map();
+  if (area) {
+    const concordance=packet.concordance??[];
+    requireRow(Array.isArray(concordance) && concordance.length<=20000,"Use a bounded area reference table.");
+    for (const c of concordance) {
+      requireRow(day(c?.known),"Each geographic mapping needs a known date.");
+      if (c.known>cutoff) continue;
+      requireRow(label(c.area) && (source==="ZBP"?/^\d{5}$/:/^(\d{2}|\d{5})$/).test(c.area) &&
+        c.system===(source==="ZBP"?"ZIP":"FIPS") && c.vintage===packet.geographyVintage &&
+        label(c.name) && label(c.source) && !lookup.has(c.area),
+        "Require unique geographic references in the same system and vintage.");
+      lookup.set(c.area,c);
+    }
+    headers.push("Prior employees","Employee Δ","Area label","Reference","Reference known");
   }
   const series=new Map();
   for (const input of rows) {
@@ -814,6 +871,16 @@ function macroEvidence(packet, cutoff) {
       const diff=ref=>ref?.value==null || r.value===null?"—":num(r.value-ref.value);
       cells.push(prev?num(prev.value):"Gap",diff(prev),earlier?.vintage || "—",diff(earlier));
     }
+  }
+  if (area) {
+    const years=new Map(out.map(v=>[JSON.stringify([v.r.area,v.r.naics,v.r.year]),v.r]));
+    for (const {r,cells} of out) {
+      const prev=years.get(JSON.stringify([r.area,r.naics,r.year-1])), ref=lookup.get(r.area);
+      cells.push(prev?num(prev.employment):"Gap",prev?.employment!=null && r.employment!==null?num(r.employment-prev.employment):"—",
+        ref?.name||"No mapping",ref?.source||"—",ref?.known||"—");
+    }
+    if (label(packet.methodology)) note+=" · "+packet.methodology;
+    if (label(packet.uncertainty)) note+=" · "+packet.uncertainty;
   }
   out.sort((a,b)=>b.r.vintage.localeCompare(a.r.vintage) || a.cells[0].localeCompare(b.cells[0]));
   return {note:source+" · "+note,headers:[...headers,"Release","Vintage","Source"],
@@ -880,7 +947,9 @@ function initMacroEvidence() {
   const help=tn("details");
   help.append(tn("summary","Extract fields"),
     tn("p","Supply source and rows. Every row requires release, vintage (first known date for this version) and citation. Use ISO dates and null for withheld figures. Translate Census suppression flags into a withheld array of measure names on each row. Use [] only when clear. Local files only.","val-note"),
+    tn("p","Census (Retail sales, Wholesale sales or Wholesale inventories), UN Comtrade (Exports or Imports) or WFE (Domestic market capitalization, Trading value, Domestic listings or Foreign listings) · include series, scope, unit (USD millions or currency equivalent, count for listings) and adjustment. Rows need region (USA for Census), period (YYYY-MM) and value.","val-note"),
+    tn("p","CBP and ZBP accept optional methodology, uncertainty and concordance rows with area, name, system (FIPS or ZIP), vintage, known and source. No ZIP to ZCTA conversion.","val-note"),
     tn("p","OECD CLI or Dallas Fed WEI · include adjustment, then region (USA for WEI), period (YYYY-MM or Saturday date) and value. CBP or ZBP · include naicsEdition, geographyVintage and coverage, then area, year, naics, establishments, employment and payroll (thousands). PSEO · include dollarYear and coverage, then institution, cohort (YYYY-YYYY), cip, degree, horizon (1, 5 or 10), median and employed.","val-note"));
-  panel.append(tn("summary","Leading indicators · Regional business patterns · Graduate outcomes"),
+  panel.append(tn("summary","Leading indicators and activity · Regional business patterns · Graduate outcomes"),
     controls,tb("Clear extract",()=>{file.value="";reset();}),status,table,help);
 }
