@@ -1,37 +1,43 @@
 name: Refresh YELSKY HOLDINGS research
 
+# Temporary release containment: pushes and schedules cannot fetch or publish.
+# The owner may explicitly authorize a SEC/listings-only build on main.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'research/**'
-      - 'cloudflare/**'
-      - 'docs/AI_USER_GUIDE.md'
-      - 'docs/PASSION_PROJECT_PLAYBOOK.md'
-      - 'docs/INVESTMENT_DECISION_TEMPLATE.md'
-      - 'docs/SAMPLE_RESEARCH_CASE.md'
-      - 'docs/PROJECT_OVERVIEW.md'
-      - 'pyproject.toml'
-      - 'scripts/**'
-      - '.github/workflows/refresh-site.yml'
   workflow_dispatch:
     inputs:
-      force_fmp_research:
-        description: Refresh extended FMP research cache for this run
+      build:
+        description: Build a SEC/listings-only review artifact
         type: boolean
-        required: false
+        required: true
+        default: false
+      free_quota_confirmed:
+        description: Owner verified remaining free Actions allowance
+        type: boolean
+        required: true
+        default: false
+      artifact_rights_confirmed:
+        description: Owner verified SEC and exchange-directory artifact storage rights
+        type: boolean
+        required: true
         default: false
       deploy:
-        description: Deploy the validated snapshot to Cloudflare
+        description: Separately authorize deployment of this validated artifact
         type: boolean
-        required: false
+        required: true
         default: false
-  schedule:
-    - cron: '23 * * * *'
+      public_rights_confirmed:
+        description: Owner verified publication rights and audience for all artifact data
+        type: boolean
+        required: true
+        default: false
+      release_security_reviewed:
+        description: Owner confirmed independent deployment and runtime security acceptance
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: yelsky-research-refresh
@@ -39,23 +45,18 @@ concurrency:
 
 jobs:
   refresh:
-    if: github.event_name != 'schedule' || vars.ENABLE_PUBLIC_REFRESH == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.build == true && inputs.free_quota_confirmed == true && inputs.artifact_rights_confirmed == true
+    permissions:
+      contents: read
+      issues: write
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
       SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
-      MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
-      FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
-      FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
-      FMP_MARKET_CAPS_ENABLED: ${{ vars.FMP_MARKET_CAPS_ENABLED || 'false' }}
-      FMP_RESEARCH_SYMBOLS: ${{ vars.FMP_RESEARCH_SYMBOLS || 'AAPL,MSFT,GOOG' }}
-      FMP_RESEARCH_MAX_REQUESTS: ${{ vars.FMP_RESEARCH_MAX_REQUESTS || '30' }}
-      FMP_FORCE_RESEARCH_REFRESH: ${{ inputs.force_fmp_research == true || vars.FMP_FORCE_RESEARCH_REFRESH == 'true' }}
-      FMP_MAX_REQUESTS: ${{ vars.FMP_MAX_REQUESTS || '100' }}
-      FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
-      MASSIVE_HISTORY_SYMBOLS: ${{ vars.MASSIVE_HISTORY_SYMBOLS || 'AAPL,MSFT,GOOG' }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -65,81 +66,9 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -q
           python3 scripts/check_javascript.py
-      - name: Prepare daily market-data cache keys
+      - name: Prepare SEC listing cache date
         id: market-cache-date
         run: python3 scripts/market_cache_keys.py
-      - name: Prepare selected history cache key
-        id: history-cache-key
-        env:
-          HISTORY_SYMBOLS: ${{ env.MASSIVE_HISTORY_SYMBOLS }}
-        run: |
-          python3 - <<'PY'
-          import hashlib
-          import os
-
-          symbols = os.environ['HISTORY_SYMBOLS']
-          digest = hashlib.sha256(symbols.encode()).hexdigest()[:16]
-          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-              output.write(f'symbols_hash={digest}\n')
-          PY
-      - name: Restore prior validated daily prices
-        uses: actions/cache/restore@v4
-        with:
-          path: data/raw/market/massive-eod.json
-          key: massive-eod-v1-${{ steps.market-cache-date.outputs.day }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            massive-eod-v1-${{ steps.market-cache-date.outputs.day }}-
-            massive-eod-v1-
-      - name: Fetch Massive Basic end-of-day prices when configured
-        run: |
-          if [ -n "$MASSIVE_API_KEY" ]; then
-            python3 -m research.massive --allow-unavailable
-          else
-            echo 'No market-data key configured; prices remain unavailable or explicitly dated from prior cache.'
-          fi
-      - name: Preserve validated daily prices
-        if: hashFiles('data/raw/market/massive-eod.json') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: data/raw/market/massive-eod.json
-          key: massive-eod-v1-${{ steps.market-cache-date.outputs.day }}-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Reuse selected-company adjusted price history
-        if: env.MASSIVE_API_KEY != ''
-        uses: actions/cache@v4
-        with:
-          path: data/raw/market/massive-history.json
-          key: massive-history-v1-${{ steps.market-cache-date.outputs.day }}-${{ steps.history-cache-key.outputs.symbols_hash }}
-      - name: Fetch selected-company adjusted daily history
-        run: python3 -m research.massive_history
-      - name: Fetch optional stock-news headlines
-        run: |
-          if [ -n "$MASSIVE_API_KEY" ]; then sleep 13; fi
-          python3 -m research.news
-      - name: Fetch optional Federal Reserve indicators
-        run: python3 -m research.fred
-      - name: Reuse daily market-cap requests
-        if: env.FMP_API_KEY != '' && env.FMP_MARKET_CAPS_ENABLED == 'true'
-        uses: actions/cache@v4
-        with:
-          path: data/raw/market/fmp-caps.json
-          key: fmp-caps-v2-${{ steps.market-cache-date.outputs.day }}-${{ env.FMP_MAX_REQUESTS }}
-      - name: Reuse daily corporate-action verification
-        if: env.MASSIVE_API_KEY != ''
-        uses: actions/cache@v4
-        with:
-          path: data/raw/market/massive-splits.json
-          key: massive-splits-v1-${{ steps.market-cache-date.outputs.day }}
-      - name: Reuse extended FMP research
-        if: env.FMP_API_KEY != ''
-        uses: actions/cache@v4
-        with:
-          path: data/raw/market/fmp-research.json
-          key: fmp-research-v2-${{ steps.market-cache-date.outputs.day }}-${{ steps.market-cache-date.outputs.research_hash }}
-      - name: Diagnose FMP market-cap access
-        if: env.FMP_API_KEY != '' && env.FMP_MARKET_CAPS_ENABLED == 'true'
-        run: python3 -m research.fmp_probe
-      - name: Fetch extended FMP research
-        run: python3 -m research.fmp_research
       - name: Identify official SEC archive versions
         id: archive-version
         run: python3 scripts/sec_archive_cache_key.py
@@ -182,7 +111,7 @@ jobs:
             exchange-directories-v1-
       - name: Rebuild and validate site
         run: |
-          python3 -m research.refresh \
+          python3 -m research.refresh --sec-listings-only \
             --submissions-zip data/raw/sec/submissions.zip \
             --facts-zip data/raw/sec/companyfacts.zip \
             --min-candidates 1000 --min-facts-coverage 0.5
@@ -199,23 +128,52 @@ jobs:
           path: data/site/
           retention-days: 7
           if-no-files-found: error
+      - name: Record failure and notify repository watchers
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENABLE_REFRESH_ALERTS: ${{ vars.ENABLE_REFRESH_ALERTS }}
+        run: python3 scripts/refresh_alert.py
+
+  deploy:
+    needs: refresh
+    if: needs.refresh.result == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy == true && inputs.public_rights_confirmed == true && inputs.release_security_reviewed == true && vars.ENABLE_PUBLIC_REFRESH == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: yelsky-research-site
+          path: data/site/
+      - name: Verify same-run contained artifact
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          from research.refresh import validate_site_assets
+          site = Path("data/site")
+          manifest = json.loads((site / "refresh.json").read_text(encoding="utf-8"))
+          if (manifest.get("build_commit") != os.environ["GITHUB_SHA"]
+                  or manifest.get("release_policy") != "sec_listings_only_v1"):
+              raise SystemExit("Artifact release policy or commit mismatch")
+          validate_site_assets(site)
+          PY
       - name: Deploy validated static site
-        if: github.event_name == 'push' || (github.event_name == 'schedule' && vars.ENABLE_PUBLIC_REFRESH == 'true') || (github.event_name == 'workflow_dispatch' && inputs.deploy == true)
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: '4'
           command: deploy
-          secrets: |
-            SEC_CONTACT
-        env:
-          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
-
       - name: Record failure and notify repository watchers
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
           ENABLE_REFRESH_ALERTS: ${{ vars.ENABLE_REFRESH_ALERTS }}
-        run: |
-          python3 scripts/refresh_alert.py
+        run: python3 scripts/refresh_alert.py

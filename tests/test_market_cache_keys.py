@@ -31,5 +31,7 @@ class MarketCacheKeyTests(unittest.TestCase):
             self.assertRegex(values['research_hash'], r'^[0-9a-f]{24}$')
             workflow = Path('.github/workflows/refresh-site.yml').read_text()
             self.assertIn('python3 scripts/market_cache_keys.py', workflow)
-            self.assertIn('steps.market-cache-date.outputs.research_hash', workflow)
+            self.assertNotIn('steps.market-cache-date.outputs.research_hash', workflow)
+            self.assertIn('steps.market-cache-date.outputs.day', workflow)
+            self.assertNotIn('data/raw/market/', workflow)
             self.assertNotIn('${{ env.FMP_RESEARCH_SYMBOLS }}', workflow)
