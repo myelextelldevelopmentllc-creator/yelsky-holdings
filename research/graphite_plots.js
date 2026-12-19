@@ -62,7 +62,46 @@ const GraphitePlots = (() => {
     const both = a.filter(p => other.has(p.date));
     return both.map(p => ({date:p.date, value:100*(p.close/both[0].close - other.get(p.date)/other.get(both[0].date))}));
   }
-  return {parse, resample, relative};
+  // The visible end day is the decision boundary. Warm-up can precede the viewport.
+  function dailyStudies(points, reference, through) {
+    const bars = points.filter(p => p.date <= through);
+    if (!bars.length) return null;
+    const end = bars.at(-1).date, start = new Date(Date.parse(end)-364*86400000).toISOString().slice(0,10);
+    const window = bars.filter(p => p.date > start);
+    const high = window.reduce((a,b)=>a.high>b.high?a:b);
+    const low = window.reduce((a,b)=>a.low<b.low?a:b);
+    const months = new Map(), pairs = [];
+    let atr = 0;
+    const market = new Map();
+    for (let i=1;i<reference.length && reference[i].date<=end;i++) {
+      const a=reference[i-1], b=reference[i];
+      market.set(a.date+"/"+b.date,b.close/a.close-1);
+    }
+    for (const [i,p] of bars.entries()) {
+      const prev = bars[i-1], close = prev?.close ?? p.close;
+      const tr = Math.max(p.high,close)-Math.min(p.low,close);
+      atr = i<14 ? atr+tr : (13*atr+tr)/14;
+      if (i===13) atr /= 14;
+      const r = prev && market.get(prev.date+"/"+p.date);
+      if (Number.isFinite(r)) pairs.push([r,p.close/close-1]);
+      const m = +p.date.slice(0,4)*12 + Number(p.date.slice(5,7))-1;
+      months.set(m,p);
+    }
+    const season = Array.from({length:12},()=>[]);
+    // Require adjacent month ends and a subsequent month. Exclude the terminal month.
+    for (const [m,p] of months) {
+      const before = months.get(m-1);
+      if (before && months.has(m+1)) season[m%12].push(100*(p.close/before.close-1));
+    }
+    const n = pairs.length;
+    const mx = pairs.reduce((s,p)=>s+p[0],0)/n, my = pairs.reduce((s,p)=>s+p[1],0)/n;
+    const variance = pairs.reduce((s,[x])=>s+(x-mx)**2,0);
+    const cov = pairs.reduce((s,[x,y])=>s+(x-mx)*(y-my),0);
+    const beta = n>=30 && variance>1e-15 ? cov/variance : null;
+    return {end, start, high, low, observations:window.length, short:bars[0].date>start,
+      atr:bars.length>=14?atr:null, beta, n, season};
+  }
+  return {parse, resample, relative, dailyStudies};
 })();
 
 let refreshGraphitePlots = () => {};
@@ -123,6 +162,39 @@ function initGraphitePlots() {
         if (id === version) $("gp-load").textContent = "Import rejected. " + error.message + " Existing series unchanged.";
       } finally { if (id === version) input.value = ""; }
     };
+  }
+  let showSeason = false;
+  function displayStudies(source,through) {
+    const ref = inputs.get("benchmark");
+    const d = GraphitePlots.dailyStudies(source.points,ref?.points || [],through);
+    if (!d) return;
+    const block = tn("section");
+    block.id = "gp-daily";
+    const num = v => Number.isFinite(v) ? v.toLocaleString("en-US",{maximumFractionDigits:6}) : "—";
+    const extreme = (p,key) => num(p[key])+" · "+p.date;
+    block.append(tn("h3","Daily studies   /   USD · through "+d.end+" · "+source.name),
+      terminalTable(["Wilder ATR (14)", "52w high · date","52w low · date","Range coverage","Beta · daily","Paired intervals"],
+        [[num(d.atr),extreme(d.high,"high"),extreme(d.low,"low"),
+          d.observations+" bars"+(d.short?" · short history":""),num(d.beta),ref?d.n+" · "+ref.name:"Import reference"]]));
+    const detail = tn("details");
+    detail.open = showSeason;
+    detail.ontoggle = () => { if (detail.isConnected) showSeason = detail.open; };
+    detail.append(tn("summary","Monthly seasonality and calculation basis"));
+    const rows=[];
+    for (const [month,values] of d.season.entries()) {
+      if (!values.length) continue;
+      const mean = values.reduce((s,r)=>s+r,0)/values.length;
+      rows.push(["Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[month],values.length,
+        num(mean),values.filter(v=>v>0).length,num(Math.min(...values)),num(Math.max(...values))]);
+    }
+    detail.append(tn("p","Raw imported bars through the chart end, including earlier history. No split or dividend correction. "+
+      "Range uses observed highs and lows after "+d.start+". Gaps may bias results. ATR needs 14 bars. "+
+      "Beta uses at least 30 matching daily return intervals and a varying reference. "+
+      "Seasonality uses successive last observed closes with a following month present. Verify calendar coverage.","val-note"));
+    if (rows.length) detail.append(terminalTable(["Month","Samples","Mean %","Positive months","Min %","Max %"],rows));
+    else detail.append(tn("p","Need three consecutive calendar months."));
+    block.append(detail);
+    $("gp-history").prepend(block);
   }
   function dataset(view, row) {
     const history = terminalState.historyRow === row ? terminalState.history : null;
@@ -192,6 +264,7 @@ function initGraphitePlots() {
         pair ? [{date:pair.observations+" paired intervals",value:pair.value}] : [],
         "Need 30 identical return intervals with nonzero variance."];
     }
+    if (series.length) displayStudies(source,series.at(-1).date);
     let peak = 0;
     return [unit + (view === "Volume" ? " · shares" : view === "Drawdown" ? " · security drawdown %" : " · USD"),
       series.map(p => {
