@@ -100,3 +100,39 @@ for(const view of ["stocks","sectors","fx","crypto","chart","calendar"]) {
 }
 assert.match(await panel("view=chart&symbol=NYSE:IBM").text(),/NYSE:IBM/);
 console.log("Six board views, chart identity, CSP, attribution and input checks passed");
+const {maritimeMap,vesselIndex}=await import("../cloudflare/connected.mjs");
+const maritime=query=>maritimeMap(new URL("https://example.org/maritime?"+query));
+for(const bad of ["lon=0","lat=4&lon=900","lat=0&lon=%3C","mmsi=123","mmsi=230123456&lon=1","mmsi=230123456%3C"])
+  assert.equal(maritime(bad).status,400);
+const port=maritime("lat=1.2928&lon=103.7221");
+const html=await port.text();
+assert.match(html,/mst_lat=1.2928,mst_lng=103.7221,mst_zoom=10/);
+assert.ok(port.headers.get("Content-Security-Policy").includes("nonce-"+html.match(/nonce="([^"]+)"/)[1]));
+assert.match(await maritime("mmsi=230123456").text(),/mst_mmsi=230123456/);
+const data={mmsi:230123456,timestamp:now-5000,name:"TEST@@@@ ",draught:68,eta:(12<<16)+(31<<11)+(8<<6)+15,
+  destination:"TEST PORT",imo:9543756,callSign:"TRY",shipType:70};
+const index=vesselIndex([data,{...data,timestamp:now-8000,name:"OLDER"},{...data,mmsi:230000000,timestamp:now-90000000}],now);
+assert.equal(index.size,1);
+assert.deepEqual(index.get("230123456"),{name:"TEST",updated:now-5000,destination:"TEST PORT",call:"TRY",imo:"9543756",type:70,draught:6.8,eta:"12-31 08:15"});
+const missing=vesselIndex([{...data,draught:0,eta:0,imo:0}],now).get("230123456");
+assert.ok(!missing.eta&&!missing.draught&&!missing.imo);
+db.delete("cache");
+let details=0;
+globalThis.fetch=async url=>{
+  if(url.includes("/vessels?")) {details++;return Response.json([data]);}
+  return Response.json({features:[{...ship,properties:{...ship.properties,sog:0,cog:360}}]});
+};
+const ocean=new Request("https://example.org/vessels");
+for(let i=0;i<2;i++) {
+  const [r]=(await (await store.fetch(ocean)).json()).rows;
+  assert.equal(r.ship.name,"TEST");
+  assert.equal(r.knots,0);
+  assert.equal(r.course,undefined);
+}
+assert.equal(details,1);
+store.detailUntil=0;
+globalThis.fetch=async()=>new Response(null,{status:503});
+const [basic]=(await (await store.fetch(ocean)).json()).rows;
+assert.ok(!basic.ship&&basic.id==="MMSI 230123456");
+globalThis.fetch=upstream;
+console.log("World AIS port and identity validation, vessel join, recency, ETA, draught, zero speed and independent fallback passed");

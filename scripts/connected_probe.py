@@ -67,6 +67,10 @@ for kind in ("vessels","flights","trains"):
     try:
         payload = api(kind)
         assert payload["rows"] and payload["kind"] == kind
+        if kind=="vessels":
+            ships=[r["ship"] for r in payload["rows"] if "ship" in r]
+            print("Joined vessel particulars",len(ships),"destinations",sum(bool(r.get("destination")) for r in ships),
+                  "draught",sum("draught" in r for r in ships),"ETA",sum("eta" in r for r in ships))
         print(kind,"observations",len(payload["rows"]),"age seconds",int(time.time()-payload["rows"][0]["time"]/1000))
     except Exception as exc:
         errors.append(kind)
