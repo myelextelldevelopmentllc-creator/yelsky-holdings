@@ -1,0 +1,90 @@
+"""Public endpoint checks. Never print positions, headlines, prices or vault data."""
+import json
+import secrets
+import time
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from playwright.sync_api import sync_playwright
+
+HOST = "https://yelsky-connected.myel-extelldevelopmentllc.workers.dev/"
+ORIGIN = "https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev"
+errors = []
+
+
+def api(path, method="GET", auth="", rev=0, expected=200):
+    headers = {"Origin": ORIGIN, "If-Match": f'"{rev}"'}
+    if auth:
+        headers["Authorization"] = "Bearer " + auth
+    body = secrets.token_urlsafe(64).encode() if method == "PUT" else None
+    try:
+        res = urlopen(Request(HOST+path, method=method, data=body, headers=headers), timeout=25)
+    except HTTPError as exc:
+        res = exc
+    print(path, method, res.status, flush=True)
+    assert res.status == expected
+    if expected == 200:
+        assert res.headers["Access-Control-Allow-Origin"] == ORIGIN
+        return json.load(res)
+
+
+def check_vault():
+    token = secrets.token_urlsafe(32)
+    api("vault", expected=401)
+    api("vault", auth=token, expected=404)
+    assert api("vault", "PUT", token)["revision"] == 1
+    try:
+        api("vault", auth=secrets.token_urlsafe(32), expected=404)
+        api("vault", "PUT", token, expected=409)
+        assert api("vault", auth=token)["revision"] == 1
+    finally:
+        api("vault", "DELETE", token, 1, 204)
+    api("vault", auth=token, expected=404)
+
+
+def diagnose(kind):
+    urls = {"flights":"https://api.adsb.lol/v2/lat/60/lon/25/dist/100",
+            "vessels":"https://meri.digitraffic.fi/api/ais/v1/locations?from="+str(int(time.time()*1000)-300000),
+            "trains":"https://rata.digitraffic.fi/api/v1/train-locations/latest/"}
+    with urlopen(Request(urls[kind],headers={"Digitraffic-User":"YelskyGraphite/1.0"}), timeout=20) as res:
+        data = json.load(res)
+    rows = data if isinstance(data,list) else data.get("features",data.get("ac",[]))
+    print(kind,"count",len(rows),"fields",list(rows[0]) if rows else [],
+          list(rows[0].get("properties",{})) if rows else [],flush=True)
+
+
+for kind in ("vessels","flights","trains"):
+    try:
+        payload = api(kind)
+        assert payload["rows"] and payload["kind"] == kind
+        print(kind,"observations",len(payload["rows"]),"age seconds",int(time.time()-payload["rows"][0]["time"]/1000))
+    except Exception as exc:
+        errors.append(kind)
+        try:
+            diagnose(kind)
+        except Exception as problem:
+            print(kind, type(problem).__name__,getattr(problem,"code",""))
+try:
+    check_vault()
+except Exception as exc:
+    errors.append("vault")
+    print("vault check",type(exc).__name__)
+with sync_playwright() as p:
+    browser=p.chromium.launch()
+    for query in ("view=quote&symbol=NASDAQ:MSFT","view=news&symbol=NASDAQ:MSFT","view=news"):
+        page=browser.new_page(viewport={"width":850,"height":520})
+        page.on("console",lambda msg: print("Browser",msg.text[:140]) if "Content Security Policy" in msg.text else None)
+        try:
+            page.goto(HOST+"market?"+query,wait_until="domcontentloaded")
+            page.wait_for_selector("iframe",timeout=12000)
+            frame=page.locator("iframe").first.element_handle().content_frame()
+            frame.wait_for_function("document.body && document.body.innerText.length > 80",timeout=20000)
+            print(query,"rendered",len(frame.locator("body").inner_text()),"characters",flush=True)
+            if "quote" in query:
+                assert frame.get_by_text("Market cap",exact=False).count()>0
+        except Exception as exc:
+            print(query,type(exc).__name__,[f.url.split("?")[0][:90] for f in page.frames])
+            errors.append(query)
+        page.close()
+    browser.close()
+if errors:
+    raise SystemExit("Unavailable: "+", ".join(errors))

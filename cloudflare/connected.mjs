@@ -1,0 +1,154 @@
+// Separate origin so that market scripts never access Graphite account state.
+const sites = ["yelsky-holdings-research","yelsky-graphite"]
+  .map(name => "https://"+name+".myel-extelldevelopmentllc.workers.dev");
+const venues = /^(NASDAQ|NYSE|AMEX|NYSEARCA|CBOE):[A-Z][A-Z0-9.]{0,11}$/;
+const response = (status, body = null) => new Response(body, {status});
+export function market(url) {
+  const symbol = url.searchParams.get("symbol"), view = url.searchParams.get("view");
+  const news = view === "news";
+  if ((!news && view !== "quote") || !(news && !symbol || venues.test(symbol))) return response(400);
+  const link = symbol ? "symbols/"+symbol.replace(":","-")+"/" : "news/";
+  const config = {width:"100%", colorTheme:"dark", locale:"en", isTransparent:false};
+  if (symbol) config.symbol = symbol;
+  if (news) Object.assign(config,{height:"100%",displayMode:"regular"},
+    symbol ? {feedMode:"symbol"} : {feedMode:"market",market:"stock"});
+  const title = (symbol || "Stock market") + (news ? " news" : " price and financials");
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title><style>body{margin:0;background:#131722;color:white;font:14px system-ui}
+.tradingview-widget-container{height:calc(100vh - 36px)}.tradingview-widget-container__widget{height:100%}
+.tradingview-widget-copyright{text-align:center;line-height:32px}a{color:#94baff}</style>
+<div class="tradingview-widget-container">
+<div class="tradingview-widget-container__widget"></div>
+<div class="tradingview-widget-copyright"><a href="https://www.tradingview.com/${link}" rel="noopener nofollow" target="_blank"><span class="blue-text">${title}</span> by TradingView</a></div>
+<script src="https://s3.tradingview.com/external-embedding/embed-widget-${news?"timeline":"symbol-info"}.js" async>${JSON.stringify(config)}</script>
+</div></html>`,{headers:{
+    "Content-Type":"text/html; charset=UTF-8","Referrer-Policy":"origin",
+    "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline' https://*.tradingview.com; script-src https://s3.tradingview.com; frame-src https://*.tradingview-widget.com https://*.tradingview.com; frame-ancestors "+sites.join(" ")+"; base-uri 'none'; form-action 'none'"
+  }});
+}
+
+const region = {west:17,east:33,south:57,north:67};
+const sources = {
+  vessels:{ttl:60,url:t=>"https://meri.digitraffic.fi/api/ais/v1/locations?from="+(t-300000)},
+  flights:{ttl:200,url:()=>"https://api.adsb.lol/v2/lat/60/lon/25/dist/100"},
+  trains:{ttl:60,url:()=>"https://rata.digitraffic.fi/api/v1/train-locations/latest/"}
+};
+export function positions(kind,data,now) {
+  const rows = new Map();
+  const add = (id,time,lon,lat) => {
+    if (!Number.isFinite(time) || time>now+5000 || now-time>300000 ||
+        !Number.isFinite(lon) || !Number.isFinite(lat) ||
+        lon<region.west || lon>region.east || lat<region.south || lat>region.north ||
+        rows.get(id)?.time>=time) return;
+    rows.set(id,{id,time,lon,lat});
+  };
+  if (kind==="flights") {
+    const at = data.now>1e12 ? data.now : data.now*1000;
+    for (const a of data.ac || data.aircraft || []) {
+      const id = String(a.flight||"").trim();
+      if (!/^[A-Z]{3}\d[A-Z0-9]{0,4}$/.test(id) || (a.dbFlags&1) ||
+          !Number.isFinite(a.seen_pos) || a.seen_pos<0) continue;
+      add(id,Math.round(at-1000*a.seen_pos),a.lon,a.lat);
+    }
+  } else for (const row of data.features || data) {
+    const [lon,lat] = row.geometry?.coordinates || [];
+    if (kind==="trains") {
+      if (/^\d{1,6}$/.test(row.trainNumber)) add("Train "+row.trainNumber,Date.parse(row.timestamp),lon,lat);
+    } else {
+      const p = row.properties || {}, id = p.mmsi ?? row.mmsi ?? row.id;
+      if (/^[2-7]\d{8}$/.test(id)) add("MMSI "+id,p.timestampExternal ?? p.timestamp,lon,lat);
+    }
+  }
+  return [...rows.values()].sort((a,b)=>b.time-a.time).slice(0,1000);
+}
+
+export class GraphiteStore {
+  constructor(ctx) { this.db=ctx.storage; }
+  async traffic(kind) {
+    // One object per feed globally. Persist the retry deadline even across evictions.
+    return this.pending ??= this.refresh(kind).finally(()=>{this.pending=null;});
+  }
+  async refresh(kind) {
+    const now = Date.now(), source=sources[kind];
+    const prior = await this.db.get("cache");
+    if (prior?.until>now) return prior.payload;
+    const cache = {until:now+source.ttl*1000,payload:null};
+    await this.db.put("cache",cache);
+    try {
+      const res=await fetch(source.url(now),{redirect:"error",signal:AbortSignal.timeout(12000),
+        headers:{"Digitraffic-User":"YelskyGraphite/1.0","User-Agent":"YelskyGraphite/1.0","Accept":"application/json"}});
+      if(res.status===429) {
+        const retry=Number(res.headers.get("Retry-After"));
+        cache.until=now+1000*Math.max(source.ttl,Number.isFinite(retry)&&retry>0 ? retry : 900);
+      }
+      if (res.ok) {
+        const rows=positions(kind,await res.json(),Date.now());
+        if(rows.length) cache.payload={kind,rows,region,retrieved:Date.now(),interval:source.ttl};
+      }
+    } catch { /* No fallback to old positions. */ }
+    await this.db.put("cache",cache);
+    return cache.payload;
+  }
+  async fetch(req) {
+    const kind = new URL(req.url).pathname.slice(1);
+    if (Object.hasOwn(sources,kind)) {
+      const data = await this.traffic(kind);
+      return data ? Response.json(data) : response(503);
+    }
+    // A random bearer selects a single vault. Neither the pairing key nor plaintext
+    // is sent here. The object ID is derived by the front Worker, never by clients.
+    if (req.method==="GET") {
+      const item = await this.db.get("sealed");
+      return item ? Response.json(item) : response(404);
+    }
+    const revision=req.headers.get("If-Match");
+    if (!/^"(0|[1-9]\d{0,9})"$/.test(revision)) return response(428);
+    let box;
+    if(req.method==="PUT") {
+      if (!(Number(req.headers.get("Content-Length"))>0 && +req.headers.get("Content-Length")<=900000))
+        return response(413);
+      box=await req.text();
+      if (!/^[a-zA-Z0-9_-]{40,900000}$/.test(box)) return response(400);
+    }
+    return this.db.transaction(async txn=>{
+      const item = await txn.get("sealed");
+      if (revision!=='"'+(item?.revision||0)+'"') return response(409);
+      if (req.method==="DELETE") {
+        await txn.delete("sealed");
+        return response(204);
+      }
+      const next=(item?.revision||0)+1;
+      await txn.put("sealed",{revision:next,box});
+      return Response.json({revision:next});
+    });
+  }
+}
+export default {
+  async fetch(req,env) {
+    const url=new URL(req.url), kind=url.pathname.slice(1);
+    if (kind==="market" && req.method==="GET") return market(url);
+    const origin=req.headers.get("Origin");
+    const vault=kind==="vault";
+    if (!sites.includes(origin) || (!vault && !Object.hasOwn(sources,kind))) return response(403);
+    const headers={"Access-Control-Allow-Origin":origin,"Vary":"Origin","Cache-Control":"no-store",
+      "X-Content-Type-Options":"nosniff","Access-Control-Allow-Headers":"Authorization, If-Match, Content-Type",
+      "Access-Control-Allow-Methods":vault?"GET, PUT, DELETE":"GET"};
+    if(req.method==="OPTIONS") return new Response(null,{status:204,headers});
+    if (!["GET",...(vault?["PUT","DELETE"]:[])].includes(req.method)) return response(405);
+    if (!(await env.LIMIT.limit({key:req.headers.get("CF-Connecting-IP")||"unknown"})).success)
+      return new Response(null,{status:429,headers});
+    let name=kind;
+    if (vault) {
+      const auth=req.headers.get("Authorization");
+      if(!/^Bearer [a-zA-Z0-9_-]{43}$/.test(auth)) return response(401);
+      const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(auth));
+      name="vault/"+Array.from(new Uint8Array(digest)).join("-");
+    }
+    const stub=env.STORE.get(env.STORE.idFromName(name));
+    const clean = new Request(req);
+    clean.headers.delete("Authorization");
+    const result=await stub.fetch(clean);
+    return new Response(result.body,{status:result.status,headers:{...headers,"Content-Type":"application/json"}});
+  }
+};
