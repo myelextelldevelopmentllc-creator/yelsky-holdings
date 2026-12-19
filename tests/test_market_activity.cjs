@@ -22,3 +22,12 @@ assert.equal(calc(short).at(-1),"Zero volume");
 assert.throws(()=>calc({...base,kind:"otc",market:"ATS"}));
 assert.throws(()=>calc({...base,kind:"debt",volume:-10}));
 console.log("ATS concentration, suppressed fields, volume windows, cutoffs, duplicates and market validation passed");
+
+for (const [shares,trades,expected] of [
+  [null,null,["—","—"]],[0,null,["0","—"]],[null,0,["—","0"]],[0,0,["0","0"]]
+]) {
+  const row=calc({...ats,facilities:[{name:"Only",shares,trades}]});
+  assert.deepEqual(Array.from(row.slice(7,10)),[...expected,"—"]);
+  assert.equal(row.at(-1),shares===null || trades===null?"Suppressed · partial":"Complete per input");
+}
+assert.deepEqual(Array.from(calc(ats).slice(7,10)),["200","6","—"]);

@@ -818,19 +818,19 @@ function activityRows(rows,cutoff) {
       check(Array.isArray(r.facilities) && r.facilities.length && r.facilities.length<=100 &&
         typeof r.complete==="boolean");
       const ids=new Set();
-      let volume=0, trades=0, suppressed=false;
+      let volume=0, trades=0, reportedShares=0, reportedTrades=0;
       for(const f of r.facilities) {
         check(text(f.name) && !ids.has(f.name.trim().toUpperCase()) &&
           (f.shares===null || count(f.shares)) && (f.trades===null || count(f.trades)));
         ids.add(f.name.trim().toUpperCase());
-        volume+=f.shares??0;
-        trades+=f.trades??0;
-        suppressed ||= f.shares===null || f.trades===null;
+        if (f.shares!==null) {volume+=f.shares; reportedShares++;}
+        if (f.trades!==null) {trades+=f.trades; reportedTrades++;}
       }
       check(count(volume) && count(trades));
+      const suppressed=reportedShares<ids.size || reportedTrades<ids.size;
       const hhi=r.complete && !suppressed && volume?
         r.facilities.reduce((sum,f)=>sum+(100*f.shares/volume)**2,0):null;
-      result.ats.push([...base,ids.size,number(volume),number(trades),number(hhi),
+      result.ats.push([...base,ids.size,number(reportedShares?volume:null),number(reportedTrades?trades:null),number(hhi),
         suppressed?"Suppressed · partial":r.complete?"Complete per input":"Partial"]);
     } else if(r.kind==="short") {
       check(count(r.interest) && text(r.calendar) && text(r.basis) && day(r.start) && r.start<=r.end &&
