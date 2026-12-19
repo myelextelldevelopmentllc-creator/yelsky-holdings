@@ -37,10 +37,10 @@ async function read(url,headers,parse) {
 }
 export default {
   async fetch(req,env) {
-    const reject=()=>new Response(null,{status:403});
+    const reject=()=>new Response(null,{status:403,headers:{"X-Agency-Service":"denied"}});
     if(req.method!=="POST"||new URL(req.url).pathname!=="/refresh"||new URL(req.url).search) return reject();
     let job;
-    try {job=JSON.parse(env.AGENCY_JOB);} catch {return reject();}
+    try {job=typeof env.AGENCY_JOB==="string"?JSON.parse(env.AGENCY_JOB):env.AGENCY_JOB;} catch {return reject();}
     if(!/^[0-9a-f]{64}$/.test(job?.token)||!Number.isSafeInteger(job.expires)||
        job.expires<Date.now()||job.expires>Date.now()+240000||
        req.headers.get("Authorization")!=="Bearer "+job.token) return reject();
