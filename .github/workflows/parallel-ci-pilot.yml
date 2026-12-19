@@ -72,6 +72,7 @@ jobs:
           server=$!
           trap 'kill "$server"' EXIT
           python3 tests/browser_financials.py http://127.0.0.1:8765/
+          python3 tests/browser_connected.py http://127.0.0.1:8765/
       - name: Check desktop and mobile research flows
         run: |
           python3 tests/browser_dashboard.py --screenshots data/interface-preview

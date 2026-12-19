@@ -122,7 +122,7 @@ function atlasLayer(map, observed, selection) {
   $("atlas-coverage").textContent = [mode,mode==="World" || mode==="Choropleth" ? "" :
     points.length+" records · "+shown+" visible origins · "+(historic?"all eligible dates":"latest eligible per asset"),
     note,mode==="Trade flows"?"Circle to square · schematic links.":"",
-    "Reference points are undated. The cutoff applies only to local asset observations. No live tracking."].filter(Boolean).join(" · ");
+    "Reference points are undated. The cutoff applies only to local asset observations. Open Live transport for current regional positions."].filter(Boolean).join(" · ");
 }
 
 function renderAtlas() {

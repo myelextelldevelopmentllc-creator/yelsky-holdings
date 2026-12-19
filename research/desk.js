@@ -351,7 +351,7 @@ function appendResearchNote(host, row) {
     input = document.createElement("textarea"),
     status = interfaceNode(
       "small",
-      "No server sync. Notes remain on this device.",
+      "Use Private storage to transfer notes between devices.",
     );
   input.maxLength = 4000;
   input.rows = 4;
@@ -532,6 +532,7 @@ function renderMacro() {
 // Production monitor. Keep the same security keys, research history and saved models.
 function initIssuerMonitor() {
   initGraphitePlots();
+  initConnected();
   const monitor = $("issuer-monitor");
   const search = $("monitor-search"), sort = $("monitor-sort");
   const functions = $("graphite-functions");
@@ -540,7 +541,7 @@ function initIssuerMonitor() {
   monitor.hidden = functions.hidden = false;
   $("side-date").textContent = report.latest_fact_date;
   $("monitor-date").textContent = "Last SEC facts " + report.latest_fact_date + " · cutoff " + cutoff;
-  $("monitor-note").textContent = "Fiscal year USD · issuer-level shares · — unavailable · no quotes";
+  $("monitor-note").textContent = "Fiscal year USD · issuer-level shares · — unavailable · open Market for current prices";
   $("provenance").textContent = "Current SEC ticker associations · " + fmt(report.sec_issuers) +
     " reporting issuers · filings before " + cutoff + " · snapshot " + report.snapshot_id;
   document.querySelector("#methodology .method-grid article p").textContent =
@@ -604,7 +605,17 @@ function initIssuerMonitor() {
       const tr = tn("tr"), company = tn("td");
       const b = tb(r.ticker, () => open(r, "filing"));
       b.title = r.name + " · CIK " + r.cik;
-      company.append(b, tn("span", r.name));
+      company.append(b);
+      const symbol=currentSymbol(r);
+      if (symbol) {
+        const market=tb("Market",()=>{
+          open(r,"snapshot");
+          marketPanel($("issuer-market"),symbol,false,true);
+        });
+        market.title="Price, market cap and news for "+symbol+" via TradingView";
+        company.append(market);
+      }
+      company.append(tn("span", r.name));
       tr.append(company, tn("td", r.period_end || "—"));
       for (const key of ["revenue", "net_income", "free_cash_flow"]) {
         const cell = tn("td", money(r.metrics[key]));
