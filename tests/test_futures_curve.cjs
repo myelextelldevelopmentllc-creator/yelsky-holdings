@@ -74,3 +74,38 @@ assert.equal(view(f,[one,two,{...three,known:"2025-01-10T00:00:00Z",multiplier:0
 assert.equal(calc({contracts:[one,two],futures:f,observations:[{known:"2025-01-10T00:00:00Z"}]},
   "2025-01-09T00:00:00Z").adjusted.length,3);
 console.log("Explicit roll schedule, date gaps, holding mismatches and future input isolation passed.");
+
+const moves=study.basisMoves;
+assert.equal(moves.length,2);
+assert.deepEqual(Array.from(moves[1]),["2025-01-06","2025-01-07","F1","F2",30,10,0,10,10,20,"Roll at close"]);
+assert.deepEqual(Array.from(moves[0].slice(4)),[36,6,0,6,0,6,"Matched"]);
+const cashUp=view(alter({cash:price("X",94,sessions[1].date)}));
+assert.deepEqual(Array.from(cashUp.basisMoves[1].slice(4,10)),[26,10,4,6,10,16]);
+assert.equal(cashUp.basisMoves[0][9],10);
+assert.equal(multi.basisMoves[0][8],-6);
+assert.equal(multi.basisMoves[0][9],0);
+assert.equal(view(revised).basisMoves[1][7],10);
+assert.equal(view(revised,[one,two],fixed.known).basisMoves[1][7],5);
+assert.equal(view(revised,[one,two],fixed.known).basisMoves[1][9],20);
+assert.equal(view({...f,authorized:false}).basisMoves.length,0);
+assert.equal(view({...f,rights:""}).basisMoves.length,0);
+assert.equal(view(planned,[one,two],"2025-01-06T19:00:00Z").basisMoves.length,0);
+const late=view(f,[one,two],"2025-01-08T16:59:59Z").basisMoves;
+assert.equal(late[0][4],null);
+assert.equal(late[0][9],null);
+assert.equal(late[0][10],"Missing settlement");
+for(const row of view(alter({cash:null})).basisMoves) {
+  assert.equal(row[10],"Missing cash");
+  assert.ok(row.slice(5,10).every(x=>x===null));
+}
+const noExit=view(alter({prices:sessions[1].prices.slice(1)})).basisMoves;
+assert.equal(noExit[1][4],30);
+assert.equal(noExit[1][9],null);
+assert.equal(noExit[0][9],6);
+assert.equal(view({...f,complete:false}).basisMoves[0][9],null);
+const signed=view(alter({prices:[price("F1",-1,sessions[1].date),sessions[1].prices[1]]}));
+assert.equal(signed.chain[1][7],null);
+assert.equal(signed.basisMoves[1][7],-101);
+assert.equal(signed.basisMoves[1][8],121);
+assert.equal(signed.basisMoves[1][9],20);
+console.log("Raw basis attribution, cash coverage, signed moves and revision cutoffs passed.");
