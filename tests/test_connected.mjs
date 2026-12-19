@@ -117,7 +117,12 @@ for (const longFirst of [true,false]) {
     return new Promise(resolve=>pending.push(resolve));
   };
   const flightAt=lon=>store.fetch(new Request("https://example.org/flights?lat=1&lon="+lon));
-  const first=flightAt(5),second=flightAt(6);
+  // The Map mock does not serialize transactions like Durable Objects.
+  // Allow each budget reservation to finish while both HTTP calls stay pending.
+  const first=flightAt(5);
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(pending.length,1);
+  const second=flightAt(6);
   await new Promise(resolve=>setTimeout(resolve,0));
   assert.equal(pending.length,2);
   const through=Math.floor(Date.now()/1000)*1000+3600000;
