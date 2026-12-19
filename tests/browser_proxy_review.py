@@ -39,6 +39,7 @@ CONFORMED SUBMISSION TYPE: {form}
 <p>Summary compensation table</p>
 <table><tr><th>Name and role</th><th>Year</th><th>Salary ($)</th><th>Stock awards ($)</th><th>Total ($)</th></tr>
 <tr><td>Example CEO</td><td>2025</td><td>150,000</td><td>12,500</td><td>162,500</td></tr></table>
+<table><tr><th>Name</th><th>Audit committee</th></tr><tr><td>Example nominee</td><td>Chair</td></tr></table>
 <p>The audit committee met six times in this synthetic fiscal year.</p>
 <img src="https://example.invalid/tracker">
 </TEXT></DOCUMENT>"""
@@ -63,7 +64,20 @@ CONFORMED SUBMISSION TYPE: {form}
             panel.screenshot(path=sys.argv[2])
         topic.select_option(label="Governance")
         expect(panel).to_contain_text("six times")
+        view=panel.get_by_label("Disclosure view")
+        view.select_option("Structured fields")
+        expect(panel).to_contain_text("Chair")
+        topic.select_option(label="Management and board")
+        expect(panel).to_contain_text("Principal occupation")
+        topic.select_option(label="Executive compensation")
+        expect(panel).to_contain_text("162,500.00")
+        expect(panel).to_contain_text("2025")
+        if width==1440 and len(sys.argv)>3:
+            panel.evaluate("node=>node.scrollIntoView({block:'center'})")
+            panel.screenshot(path=sys.argv[3])
         panel.get_by_label("Filter disclosures").fill("unseen")
+        expect(panel).to_contain_text("No supported fields")
+        view.select_option("Source passages")
         expect(panel).to_contain_text("No match")
         panel.get_by_label("Filed through").fill("2026-10-27")
         expect(panel.locator("a")).to_have_count(0)

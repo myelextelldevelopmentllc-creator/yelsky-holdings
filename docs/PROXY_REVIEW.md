@@ -19,3 +19,11 @@ This is a local disclosure reader. It cannot authenticate a supplied file. Table
 - `PYTHONPATH=. python3 tests/browser_dashboard.py --screenshots data/interface-preview` passed on the branch, including the existing investment journal flow.
 
 No new API, access, approval, merge or deployment.
+
+## Structured fields
+
+Change Disclosure view to Structured fields to see directly labeled fields from aligned, single-header tables. Each result retains the name-column label, original field label, table number, normalized row and column, and its own filing reference. Board fields include director start year, principal occupation and position. Governance fields preserve reported independence and committee cells verbatim. Executive compensation requires an explicit summary compensation context, a named row, fiscal year and supported dollar header. Only explicit USD headers establish USD. A bare dollar sign stays as filed. Values display two decimals without re-scaling or aggregating.
+
+The parser skips ambiguous duplicate columns, irregular widths, merged or nested tables, missing names, unsupported pay units and annotated amounts. It never fills down names, equates nomination with election, resolves identities across years, or combines amendments. Return to source passages to inspect skipped rows. Independent checks against representative filings remain outstanding.
+
+[Structured compensation fields on synthetic filings](design/review/proxy-fields.png)

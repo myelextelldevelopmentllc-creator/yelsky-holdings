@@ -181,7 +181,7 @@ function definitiveProxy(source, issuer, through) {
   const topics = [
     ["Management and board",/\b(?:director nominees?|election of directors|board of directors|directors? since|executive officers?|principal occupation|director qualifications)\b/i],
     ["Executive compensation",/\b(?:summary compensation|named executive officers?|executive compensation|compensation discussion|pay versus performance|stock awards|option awards|salary)\b/i],
-    ["Governance",/\b(?:corporate governance|director independence|independent directors?|audit committee|nominating committee|board leadership|board oversight|related (?:party|person) transactions|code of ethics|voting (?:rights|standard))\b/i],
+    ["Governance",/\b(?:corporate governance|director independence|independent directors?|compensation committee|governance committee|audit committee|nominating committee|board leadership|board oversight|related (?:party|person) transactions|code of ethics|voting (?:rights|standard))\b/i],
   ];
   const sections = topics.map(([name]) => ({name,tables:[],passages:[]}));
   // Preserve the original row and unit labels. Do not assign values from merged
@@ -194,6 +194,7 @@ function definitiveProxy(source, issuer, through) {
     const closing = token[0][1] === "/";
     if (tag === "table") {
       if (!closing) {
+        if (depth) merged=true;
         if (!depth++) {
           preceding = clean(body.slice(Math.max(start,token.index-650),token.index)).slice(-240);
           rows = []; number++; row = null; merged = false;
@@ -233,6 +234,49 @@ function definitiveProxy(source, issuer, through) {
       if (pattern.test(line)) sections[j].passages.push({line:i+1,text:line});
   }
   return {cik,accession,form,filed,url,sections};
+}
+
+// Extract literal fields from aligned proxy tables. Never fill a blank person from another row.
+function proxyFields(table,topic,filing) {
+  const [headers,...rows]=table.rows;
+  if (table.merged || !headers || headers.length>20 || rows.some(r=>r.length!==headers.length)) return [];
+  const normalized=headers.map(h=>h.trim().toLowerCase().replace(/\s+/g," "));
+  function unique(pattern) {
+    const indices=normalized.flatMap((h,i)=>pattern.test(h)?[i]:[]);
+    return indices.length===1?indices[0]:-1;
+  }
+  const person=unique(/^(?:name|nominee|director|director nominee|name and (?:role|principal position|position)|executive officer)$/);
+  if (person<0) return [];
+  const fieldNames={
+    "Management and board":[/^(?:principal occupation|position|role|title|director since|age|term expires|board position)$/],
+    "Executive compensation":[/^(?:salary|bonus|stock awards|option awards|non-equity incentive plan compensation|all other compensation|total)\s*\((?:\$|usd)\)$/],
+    "Governance":[/^(?:independent|independence|director independence|(?:audit|compensation|nominating|governance|nominating and governance) committee)$/]
+  }[topic];
+  if (!fieldNames || new Set(normalized.filter(Boolean)).size!==normalized.filter(Boolean).length) return [];
+  const pay=topic==="Executive compensation";
+  const fiscal=unique(/^(?:year|fiscal year|fy)$/);
+  if (pay && (fiscal<0 || !/summary compensation/i.test(table.preceding) ||
+      /thousands|millions|000s|in units/i.test(table.preceding))) return [];
+  const out=[];
+  rows.forEach((row,i)=>{
+    const name=row[person];
+    if (!name || name.length>150 || !/[A-Za-z]/.test(name) || /^(?:total|all directors|group|name)\b/i.test(name)) return;
+    if (pay && (!/^\d{4}$/.test(row[fiscal]) || row[fiscal]>filing.slice(0,4))) return;
+    for (let j=0;j<headers.length;j++) {
+      if (!fieldNames.some(re=>re.test(normalized[j]))) continue;
+      let value=row[j];
+      if (!value || /^[—–-]$/.test(value)) continue;
+      if (pay) {
+        if (!/^\$?\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(value)) continue;
+        const amount=Number(value.replace(/[$,\s]/g,""));
+        if (!Number.isSafeInteger(Math.round(amount*100))) continue;
+        value=amount.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+      }
+      if (normalized[j]==="director since" && (!/^\d{4}$/.test(value) || value>filing.slice(0,4))) continue;
+      out.push([name,headers[person],pay?row[fiscal]:"—",headers[j],value,pay?(normalized[j].endsWith("(usd)")?"USD":"$ as filed"):"As filed",table.number,i+2,j+1]);
+    }
+  });
+  return out;
 }
 
 function initProxyReview() {
@@ -280,6 +324,9 @@ function initProxyReview() {
       }
       reports.sort((a,b)=>b.filed.localeCompare(a.filed)||a.accession.localeCompare(b.accession));
       const topic = tn("select"), query = tn("input"), result = tn("div");
+      const view=tn("select");
+      view.setAttribute("aria-label","Disclosure view");
+      for (const label of ["Source passages","Structured fields"]) view.add(new Option(label));
       topic.setAttribute("aria-label","Proxy topic");
       query.type="search"; query.placeholder="Person, role, committee or fiscal year";
       query.setAttribute("aria-label","Filter disclosures");
@@ -292,6 +339,25 @@ function initProxyReview() {
           const title = tn("h3",r.form+" · filed "+r.filed+" · ");
           title.append(connectedLink(r.accession,r.url));
           result.append(title);
+          if (view.selectedIndex===1) {
+            const fields=section.tables.flatMap(t=>proxyFields(t,section.name,r.filed)).filter(row=>
+              !term || row.slice(0,6).join(" ").toLowerCase().includes(term));
+            const group=tn("div");
+            result.append(group);
+            let start=0;
+            function displayFields() {
+              group.replaceChildren(tn("p",fields.length+" matching fields · single headers only · no inferred roles, committee membership or pay totals.","val-note"));
+              if (!fields.length) {
+                group.append(tn("p","No supported fields. Check source passages for merged cells, units, footnotes and omitted data."));
+                return;
+              }
+              group.append(terminalTable(["Name as filed","Name column","Fiscal year","Field","Value","Units","Table","Row","Column"],fields.slice(start,start+15)));
+              if (start) group.append(tb("Previous fields",()=>{start-=15;displayFields();}));
+              if (start+15<fields.length) group.append(tb("Next fields",()=>{start+=15;displayFields();}));
+            }
+            displayFields();
+            continue;
+          }
           const tables=section.tables.filter(t=>!term||t.rows.some(row=>row.join(" ").toLowerCase().includes(term)));
           const lines=section.passages.filter(p=>p.text.toLowerCase().includes(term));
           result.append(tn("p",tables.length+" matching tables · "+lines.length+" matching passages","val-note"));
@@ -330,10 +396,10 @@ function initProxyReview() {
           append();
         }
       }
-      topic.onchange=query.oninput=show;
+      view.onchange=topic.onchange=query.oninput=show;
       message.textContent="Review candidate matches in the filing. Amounts retain source units. Nominees may not be elected. Amendments are shown separately.";
       const controls=tn("div",undefined,"scan-grid");
-      controls.append(topic,query);
+      controls.append(topic,view,query);
       output.append(controls,result);
       show();
     } catch (e) {
