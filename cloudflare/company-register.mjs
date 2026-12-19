@@ -34,9 +34,17 @@ export async function ukRegistry(req,env,headers,reject) {
     } else if(query.action==="profile") {
       out.profile=company(data);
       if(out.profile.id!==value) return reject(502);
+      const a=data.accounts, next=a?.next_accounts, statement=data.confirmation_statement;
+      const due=date(next?.due_on), legacy=date(a?.next_due);
+      const flag=v=>typeof v==="boolean" ? v : null;
+      const conflict=Boolean((due && legacy && due!==legacy) ||
+        (flag(next?.overdue)!==null && flag(a?.overdue)!==null && next.overdue!==a.overdue));
       Object.assign(out.profile,{sic:(data.sic_codes||[]).filter(s=>/^\d{4,5}$/.test(s)).slice(0,5),
         jurisdiction:field(data.jurisdiction),lastAccounts:date(data.accounts?.last_accounts?.made_up_to),
-        nextAccounts:date(data.accounts?.next_due),dissolved:date(data.date_of_cessation)});
+        nextAccounts:due||legacy,accountsConflict:conflict,
+        accountsOverdue:flag(next?.overdue)??flag(a?.overdue),
+        nextConfirmation:date(statement?.next_due),confirmationOverdue:flag(statement?.overdue),
+        dissolved:date(data.date_of_cessation)});
     } else {
       if(!Number.isSafeInteger(data.total_count)||data.total_count<0||!Array.isArray(data.items)||
         data.items.length>data.total_count||data.total_count>0&&!data.items.length) throw Error();

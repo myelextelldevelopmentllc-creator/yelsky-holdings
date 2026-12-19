@@ -320,8 +320,12 @@ function initUkRegister() {
         message.textContent=c.id+stamp;
         detail.append(tn("h3",c.name),row("Registration number",c.id),row("Company status",c.status),
           row("Legal form",c.type),row("Jurisdiction",c.jurisdiction),row("Incorporated",c.formed),
-          row("SIC codes",c.sic.join(", ")),row("Last accounts made up to",c.lastAccounts),
-          row("Next accounts due",c.nextAccounts));
+          row("SIC codes",c.sic.join(", ")),row("Last accounts made up to",c.lastAccounts));
+        const asOf=UKScreen.registerDate(data.checked);
+        const deadlines=UKScreen.deadlines(c,asOf);
+        detail.append(tn("h3","Filing deadlines · "+asOf+" UK"),
+          terminalTable(["Return","Due","Register flag","Date check"],deadlines.map(d=>[d.label,d.due||"Unknown",d.source,d.state])),
+          tn("p","Review exceptions, extensions and recent filings at Companies House. Dates alone do not establish noncompliance.","val-note"));
         if(c.dissolved) detail.append(row("Ceased",c.dissolved));
         detail.append(tb("Add to screener",()=>screener.add(c,data.checked))," · ",
           tb("Registered charges",()=>request("charges",c.id))," · ",

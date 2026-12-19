@@ -3,7 +3,7 @@
 const UKScreen = (() => {
   const fields = ["CompanyNumber","CompanyName","CompanyCategory","CompanyStatus",
     "Jurisdiction","IncorporationDate","SICCode.SicText_1","SICCode.SicText_2",
-    "SICCode.SicText_3","SICCode.SicText_4","DissolutionDate"];
+    "SICCode.SicText_3","SICCode.SicText_4","DissolutionDate","Accounts.NextDueDate","ConfStmtNextDueDate"];
   const forms = new Map([
     ["ltd","Private limited"], ["private limited company","Private limited"],
     ["private-limited-guarant-nsc","Private guarantee"],
@@ -22,9 +22,36 @@ const UKScreen = (() => {
         new Date(iso).toISOString().slice(0,10)!==iso) throw Error("Invalid calendar date.");
     return iso;
   }
+  function deadlines(c, asOf) {
+    const stamp=day(asOf);
+    const status=(c.status||"").trim().toLowerCase();
+    function check(label, raw, flag, conflict) {
+      const due=raw ? day(raw) : "";
+      const source=typeof flag==="boolean" ? (flag ? "Overdue" : "Not overdue") : "Not supplied";
+      const delta=due ? (Date.parse(due)-Date.parse(stamp))/86400000 : null;
+      let state;
+      if (c.dissolved || status==="dissolved") state="Ceased · check final filings";
+      else if (status!=="active") state="Check company status";
+      else if (conflict || (due && c.formed && due<day(c.formed))) state="Check conflicting dates";
+      else if (!due) state="Due date unavailable";
+      else if (typeof flag==="boolean" && (delta<0)!==flag) state="Check flag against date";
+      else if (delta<0) state=(-delta)+(delta===-1 ? " day" : " days")+" past date";
+      else if (!delta) state="Due today";
+      else state="Due in "+delta+(delta===1 ? " day" : " days");
+      return {label,due,source,state,stamp};
+    }
+    return [check("Accounts",c.nextAccounts,c.accountsOverdue,c.accountsConflict),
+      check("Confirmation statement",c.nextConfirmation,c.confirmationOverdue,false)];
+  }
+  function registerDate(checked) {
+    if (!Number.isSafeInteger(checked) || checked<=0 || checked>Date.now()+60000)
+      throw Error("Missing or future register response time.");
+    return new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit"})
+      .format(new Date(checked));
+  }
   function normalize(c, stamp, source) {
     const asOf = day(stamp);
-    if (asOf > new Date().toISOString().slice(0,10)) throw Error("Use a snapshot date through today.");
+    if (asOf > registerDate(Date.now())) throw Error("Use a snapshot date through today.");
     const id = c.id.trim().toUpperCase(), name = c.name.trim();
     if (!/^[A-Z0-9]{8}$/.test(id) || !name || name.length>200) throw Error("Check the company name and eight-character number.");
     const form = forms.get((c.type || "").trim().toLowerCase());
@@ -46,7 +73,7 @@ const UKScreen = (() => {
       if (!match) throw Error("Check SIC codes. Keep leading zeroes.");
       sic.add(match[1]);
     }
-    return {id,name,form,asOf,source,age,formed,dissolved,sic:[...sic],status,
+    return {id,name,form,asOf,source,age,formed,dissolved,deadlines:deadlines(c,asOf),sic:[...sic],status,
       jurisdiction:(c.jurisdiction||"").toLowerCase()};
   }
   // Single-line, comma-separated company fields. Quoted commas and doubled quotes are valid.
@@ -84,7 +111,8 @@ const UKScreen = (() => {
         if (seen.has(id)) throw Error("Duplicate company number. Check the extract.");
         seen.add(id);
         const row = normalize({id,name:c.CompanyName,type:c.CompanyCategory,status:c.CompanyStatus,
-          jurisdiction:c.Jurisdiction,formed:c.IncorporationDate,dissolved:c.DissolutionDate,sic:fields.slice(6,10).map(h=>c[h])},stamp,"Local CSV");
+          jurisdiction:c.Jurisdiction,formed:c.IncorporationDate,dissolved:c.DissolutionDate,
+          nextAccounts:c["Accounts.NextDueDate"],nextConfirmation:c.ConfStmtNextDueDate,sic:fields.slice(6,10).map(h=>c[h])},stamp,"Local CSV");
         if (row) rows.push(row);
         else excluded++;
       } catch (e) { throw Error("Record "+(i+1)+" · "+e.message); }
@@ -115,7 +143,7 @@ const UKScreen = (() => {
         f.age===(c.age<2 ? "new" : c.age<5 ? "young" : c.age<10 ? "mature" : "older")))
       && (!f.missing || incomplete(c)));
   }
-  return {fields,normalize,parse,filter,incomplete,events};
+  return {fields,normalize,parse,filter,incomplete,events,deadlines,registerDate};
 })();
 
 function createUKScreen(base) {
@@ -134,7 +162,7 @@ function createUKScreen(base) {
   }
   const stamp=label(controls,"Extract date",tn("input"));
   stamp.type="date";
-  stamp.max=new Date().toISOString().slice(0,10);
+  stamp.max=UKScreen.registerDate(Date.now());
   const file=label(controls,"Company extract",tn("input"));
   file.type="file";
   file.accept=".csv,text/csv";
@@ -159,14 +187,19 @@ function createUKScreen(base) {
   const view=label(filters,"View",tn("select"));
   view.add(new Option("Companies","companies"));
   view.add(new Option("Registry events","events"));
+  view.add(new Option("Filing deadlines","deadlines"));
   const context=tn("p",undefined,"val-note");
   const pages=tn("div",undefined,"uk-controls");
   pages.append(prev,pageText,next);
   function draw() {
     results.replaceChildren();
     const counts=view.value==="events";
-    const data=counts ? UKScreen.events(matched) : matched;
-    context.hidden=!counts || !matched.length;
+    const deadlines=view.value==="deadlines";
+    const data=counts ? UKScreen.events(matched) : deadlines ?
+      matched.flatMap(c=>c.deadlines.map(d=>({...d,id:c.id,name:c.name,origin:c.source})))
+        .sort((a,b)=>(a.due||"9999").localeCompare(b.due||"9999") || a.id.localeCompare(b.id)) : matched;
+    context.hidden=(!counts && !deadlines) || !matched.length;
+    if (deadlines) context.textContent="As of each extract or register check. Compare dates with registry flags. Check extensions, exemptions, filing history and recent status changes directly. No legal conclusion.";
     if (counts) {
       const missingDate=matched.filter(c=>!c.formed).length;
       const undated=matched.filter(c=>c.status==="dissolved"&&!c.dissolved).length;
@@ -179,6 +212,12 @@ function createUKScreen(base) {
     pages.hidden=data.length<=pageSize;
     if (!data.length) return;
     pageText.textContent=(offset+1)+"–"+Math.min(offset+pageSize,data.length)+" of "+data.length;
+    if (deadlines) {
+      results.append(terminalTable(["Company","Filing history","Source · as of","Return","Due","Register flag","Date check"],
+        data.slice(offset,offset+pageSize).map(d=>[d.name,connectedLink(d.id+" ↗",base+"company/"+d.id+"/filing-history"),
+          d.origin+" · "+d.stamp,d.label,d.due||"Unknown",d.source,d.state])));
+      return;
+    }
     const headers=counts ? ["Year","Registrations","Dissolutions"] : ["Company","Register","Form","Status","Jurisdiction","SIC","Formed","Years","Dissolved","Evidence"];
     const cells=data.slice(offset,offset+pageSize).map(c=>counts ? [c.year,c.formed,c.dissolved] : [c.name,connectedLink(c.id+" ↗",base+"company/"+c.id),
       c.form,c.status||"—",c.jurisdiction||"—",c.sic.join(", ")||"—",c.formed||"—",c.age,c.dissolved||"—",c.source+" · "+c.asOf]);
@@ -241,7 +280,7 @@ function createUKScreen(base) {
   }
   function add(profile, checked) {
     try {
-      const row=UKScreen.normalize(profile,new Date(checked).toISOString().slice(0,10),"Companies House");
+      const row=UKScreen.normalize(profile,UKScreen.registerDate(checked),"Companies House");
       if (!row) throw Error("Legal form is outside the supported private company set.");
       if (rows.some(c=>c.id===row.id)) throw Error("Number already present. No record replaced.");
       if (rows.length>=5000) throw Error("Selection limit reached.");
