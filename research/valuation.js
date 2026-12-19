@@ -184,6 +184,7 @@ function renderValuationStudio(){
   const controls=valElement('div',undefined,'val-controls'),searchLabel=valElement('label','Find a company'),search=document.createElement('input'),selectLabel=valElement('label','Company'),select=document.createElement('select');search.type='search';search.placeholder='Ticker or company name';search.setAttribute('aria-label','Find company for financial model');select.setAttribute('aria-label','Select company for financial model');searchLabel.append(search);selectLabel.append(select);controls.append(searchLabel,selectLabel);top.append(controls);
   function fill(){const q=search.value.trim().toLowerCase();select.replaceChildren();const rows=report.rows.filter(r=>(r.ticker+' '+r.name).toLowerCase().includes(q));const visible=rows.slice(0,150);if(!q&&valuationCompany&&!visible.includes(valuationCompany))visible.unshift(valuationCompany);for(const r of visible){const opt=document.createElement('option');opt.value=String(report.rows.indexOf(r));opt.textContent=r.ticker+' · '+r.name+' / '+r.exchange;opt.selected=r===valuationCompany;select.append(opt);}if(!rows.length){const opt=valElement('option','No matching companies');opt.value='';select.append(opt);}}
   fill();search.oninput=fill;select.onchange=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};const open=valElement('button','Open model','val-button');open.type='button';open.onclick=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};controls.append(open);
+  bondWorkbench(root);
   if(!valuationCompany){root.append(valElement('div','Search for a company and choose Open model. Historical figures remain available even when valuation inputs are incomplete.','val-body'));return;}
   const linkedDraft={};
   const row=valuationCompany,body=valElement('div',undefined,'val-body');root.append(body);
@@ -361,3 +362,101 @@ function renderValuationStudio(){
   tab('Overview');root.append(valElement('div','Research scenario · No live market prices · No investment recommendation · Historical periods use each company’s fiscal calendar. Excel exports contain formatted numeric snapshots; change assumptions in the dashboard to recalculate.','val-footer'));
 }
 if(typeof document!=='undefined')renderValuationStudio();
+
+// Regular, non-callable bullets. Yield is a nominal annual decimal compounded
+// at the payment frequency. Differentiate the discounted flows with respect to it.
+function bulletBond({price,coupon,periods,frequency,remaining,shock}) {
+  if (![price,coupon,periods,frequency,remaining,shock].every(Number.isFinite)
+      || ![1,2,4,12].includes(frequency) || price<=0 || price>10000 || coupon<0 || coupon>100
+      || !Number.isInteger(periods) || periods<1 || periods>100*frequency
+      || remaining<=0 || remaining>1 || Math.abs(shock)>10000)
+    throw Error("Check price, coupon, payment count (up to 100 years), fraction and yield shock.");
+  const payment=coupon/frequency;
+  const accrued=payment*(1-remaining), dirty=price+accrued;
+  function pv(y) {
+    const rate=1+y/frequency;
+    let value=0, time=0, curvature=0;
+    for(let i=0;i<periods;i++) {
+      const t=i+remaining, flow=payment+(i===periods-1?100:0);
+      if (!flow) continue;
+      const present=flow/Math.pow(rate,t);
+      value+=present;
+      time+=present*t/frequency;
+      curvature+=present*t*(t+1)/(frequency*rate)**2;
+    }
+    return {value,time,curvature};
+  }
+  let lo=-frequency*(1-1e-10), hi=1;
+  while(hi<1024 && pv(hi).value>dirty) hi*=2;
+  if (pv(lo).value<dirty || pv(hi).value>dirty)
+    throw Error("Yield outside the supported numerical range.");
+  for(let i=0;i<90;i++) {
+    const mid=(hi+lo)/2;
+    if (pv(mid).value>dirty) lo=mid;
+    else hi=mid;
+  }
+  const ytm=(hi+lo)/2, result=pv(ytm);
+  const macaulay=result.time/dirty, modified=macaulay/(1+ytm/frequency);
+  const convexity=result.curvature/dirty;
+  if (!Number.isFinite(modified+convexity+result.value) || Math.abs(result.value-dirty)>1e-9*dirty)
+    throw Error("Yield could not be verified by repricing.");
+  const shift=shock/10000, stressed=ytm+shift;
+  const shifted=stressed>-frequency ? pv(stressed).value : NaN;
+  return {accrued,dirty,ytm,macaulay,modified,convexity,dv01:modified*dirty/10000,
+    shifted:Number.isFinite(shifted)?shifted:null,
+    estimate:dirty*(1-modified*shift+convexity*shift*shift/2)};
+}
+
+function bondWorkbench(root) {
+  const panel=valElement("details",undefined,"val-body");
+  panel.id="bond-study";
+  const fields=valElement("div",undefined,"val-inputs");
+  const output=valElement("div"), inputs={};
+  output.setAttribute("role","status");
+  panel.append(valElement("summary","Fixed income · Yield, duration and convexity"),
+    valElement("p","Standalone scenario per 100 face, independent of the company model. Regular fixed coupons, redemption at par, no options or default. Use the applicable day count to enter the fraction left until the next coupon (1 on a coupon date).","val-note"),
+    fields,output);
+  for(const [key,label,value] of [
+    ["price","Clean price per 100",""],["coupon","Annual coupon (%)",""],
+    ["frequency","Payments per year","2"],["periods","Payments remaining",""],
+    ["remaining","Period left (0–1, excluding 0)","1"],["shock","Yield shift (bp)","100"]
+  ]) {
+    const group=valElement("label",label);
+    const input=document.createElement(key==="frequency"?"select":"input");
+    if (key==="frequency") {
+      for(const n of [1,2,4,12]) input.add(new Option(String(n),String(n)));
+    } else {
+      input.type="number";
+      input.step=key==="periods"?"1":"any";
+    }
+    input.value=value;
+    input.oninput=calculate;
+    inputs[key]=input;
+    group.append(input);
+    fields.append(group);
+  }
+  function calculate() {
+    output.replaceChildren();
+    const params={};
+    for(const [key,input] of Object.entries(inputs)) {
+      if (!input.value.trim()) {
+        output.textContent="Enter all terms. Use 0 for a zero coupon.";
+        return;
+      }
+      params[key]=Number(input.value);
+    }
+    try {
+      const b=bulletBond(params);
+      const fmt=n=>n.toLocaleString("en-US",{minimumFractionDigits:4,maximumFractionDigits:6});
+      output.append(terminalTable(["Yield to maturity","Accrued","Dirty price","Macaulay (yr)","Modified (yr)",
+        "Convexity (yr²)","DV01 per 100"],[[fmt(100*b.ytm)+"%",fmt(b.accrued),fmt(b.dirty),
+          fmt(b.macaulay),fmt(b.modified),fmt(b.convexity),fmt(b.dv01)]]),
+        valElement("p",b.shifted===null?"Shift outside the supported pricing range.":
+          "Shift "+params.shock+" bp · Repriced dirty "+fmt(b.shifted)+" · Change "+fmt(b.shifted-b.dirty)+
+          " · Duration and convexity approximation "+fmt(b.estimate),"val-note"),
+        valElement("p","Source · Your inputs. Nominal annual yield compounded at coupon frequency. DV01 is the approximate loss for +1 bp. Local approximation can diverge for large shifts.","val-note"));
+    } catch (e) { output.textContent=e.message; }
+  }
+  calculate();
+  root.append(panel);
+}
