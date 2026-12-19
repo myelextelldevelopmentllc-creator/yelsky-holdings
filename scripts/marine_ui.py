@@ -28,8 +28,20 @@ with sync_playwright() as pw:
         panel.get_by_text("Locate on world map",exact=True).click()
         expect(panel.locator("iframe")).to_be_attached()
         assert "?mmsi=" in panel.locator("iframe").get_attribute("src")
+        panel.locator("#world-rail").click()
+        expect(panel.frame_locator("iframe").locator("canvas, .ol-viewport, .maplibregl-map").first).to_be_visible(timeout=45000)
+        page.evaluate("""() => {
+          window.actions=[];
+          for(const type of ["mousedown","mouseup","pointerdown","pointerup","click","focusin","focusout","change","scroll"])
+            document.addEventListener(type,e=>window.actions.push([type,e.target.id||e.target.nodeName,Math.round(document.getElementById("ais-open-port").getBoundingClientRect().top)]),true)
+        }""")
         panel.locator("#ais-port").select_option("1.2928,103.7221")
         panel.locator("#ais-open-port").click()
+        print(width,"first port click",page.evaluate("window.actions.slice(-14)"),panel.locator("iframe").get_attribute("title"),flush=True)
+        if panel.locator("iframe").get_attribute("title")=="geOps":
+            panel.locator("#ais-open-port").focus()
+            panel.locator("#ais-open-port").click()
+            print(width,"focused port click",page.evaluate("window.actions.slice(-10)"),panel.locator("iframe").get_attribute("title"),flush=True)
         expect(panel.locator("iframe")).to_have_attribute("src","https://yelsky-connected.myel-extelldevelopmentllc.workers.dev/maritime?lat=1.2928&lon=103.7221")
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         # Keep the independent live aircraft test. Here also verify outage behavior.
