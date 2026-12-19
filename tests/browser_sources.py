@@ -210,4 +210,7 @@ with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=shutil.which("chromium"))
     for width in (1440,390):
         check(browser,width)
+    if url.startswith("http://127.0.0.1:"):
+        from browser_futures_curve import check_futures_curve
+        check_futures_curve(browser, url)
     browser.close()

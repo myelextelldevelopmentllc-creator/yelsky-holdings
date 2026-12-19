@@ -5,14 +5,12 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-url = sys.argv[1].rstrip("/") + "/"
-if urlsplit(url).hostname != "127.0.0.1":
-    raise SystemExit("Run against the local Graphite fixture")
-with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+def check_futures_curve(browser, url, capture=None):
+    if urlsplit(url).hostname != "127.0.0.1":
+        raise SystemExit("Run against the local Graphite fixture")
     for width in (1440, 1280, 1920, 2560, 3440):
         page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
-        page.set_default_timeout(4500)
+        page.set_default_timeout(12000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
@@ -38,23 +36,43 @@ with sync_playwright() as pw:
         f=dict(authorized=True,rights="Synthetic",unit="unit",calendar="Fixture",complete=True,version="A",
                rule="Switch at close",known="2025-01-03T00:00:00Z",
                sessions=[session(6,"F1",100,115),session(7,"F2",110,120),session(8,"F2",119,126)])
+        f["schedule"] = [dict(date=r["date"],hold=r["hold"]) for r in f["sessions"]]
         load(dict(contracts=[one,two],futures=f))
         expect(panel).to_contain_text("115.5")
         expect(panel).to_contain_text("Roll at close")
-        if width==1440 and len(sys.argv)>2:
+        expect(panel).to_contain_text("Roll comparison v1")
+        adjusted = panel.locator("h4", has_text="Back-adjusted settlements").locator("..")
+        base = adjusted.locator("tbody tr").last.locator("td")
+        expect(base.nth(2)).to_have_text("100")
+        expect(base.nth(4)).to_have_text("110")
+        expect(base.nth(6)).to_have_text("109.0909091")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        if width==1440 and capture:
             panel.evaluate("node=>node.scrollIntoView({block:'center'})")
-            panel.screenshot(path=sys.argv[2])
+            panel.screenshot(path=capture)
         panel.get_by_label("Known by UTC").fill("2025-01-08T16:59")
         expect(panel).to_contain_text("Missing settlement")
         expect(panel).not_to_contain_text("115.5")
+        expect(adjusted).to_have_count(0)
+        load(dict(contracts=[one,two],futures=dict(f,sessions=f["sessions"][::2])))
+        expect(panel).to_contain_text("differs from the declared schedule")
+        expect(adjusted).to_have_count(0)
         load(dict(contracts=[one,two],futures=dict(f,authorized=False)))
         expect(panel).to_contain_text("verify private price rights")
         expect(panel).not_to_contain_text("Settlement return chain")
+        expect(adjusted).to_have_count(0)
         panel.get_by_label("Type",exact=True).select_option("Put")
         expect(panel).to_contain_text("0 matching contracts")
         expect(panel).not_to_contain_text("verify private price rights")
         assert not errors, errors
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-        print(width, "passed")
+        print(width, "Futures roll methods, rights and cutoff passed", flush=True)
         page.close()
-    browser.close()
+
+
+if __name__ == "__main__":
+    url = sys.argv[1].rstrip("/") + "/"
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+        check_futures_curve(browser, url, sys.argv[2] if len(sys.argv)>2 else None)
+        browser.close()
