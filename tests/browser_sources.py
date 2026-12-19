@@ -17,7 +17,9 @@ def fixture(route):
     if route.request.url == host+"series":
         assert "authorization" not in route.request.headers
         return route.fulfill(json={"checked":stamp, "series":{"gdp":[["2025Q1",0],["2025Q2",2.4]],
-            "CPI":[["2025-01",345.2]],"payroll":[["2025-09",0]],"other":"excluded"}},headers=headers)
+            "CPI":[["2025-01",345.2]],"payroll":[["2025-09",0]],"other":"excluded",
+            "t3m":[["2025-01-02",4]],"t2y":[["2025-01-02",4.3],["2025-01-03",5]],
+            "t10y":[["2025-01-02",4.1]],"t30y":[["2025-01-02",4.6]]}},headers=headers)
     assert route.request.url == host+"availability"
     if route.request.headers["authorization"] != "Bearer "+"a"*64:
         return route.fulfill(status=403,headers=headers)
@@ -50,13 +52,18 @@ def check(browser,width):
     area=page.locator("#official-series")
     expect(area.locator("[data-series]").first).to_be_visible(timeout=20000)
     rows=area.locator("[data-series]").count()
-    assert 3<=rows<=17,rows
+    assert 3<=rows<=27,rows
     select=area.get_by_label("Indicator group")
     select.select_option(label="Jobs and wages")
     expect(area.locator('[data-metric="gdp"]')).to_be_hidden()
     expect(area.locator('[data-metric="openings"]')).to_be_visible()
     select.select_option(label="All indicators")
     if not online:
+        expect(page.locator("#treasury-curve")).to_contain_text("-20 bp")
+        select.select_option(label="Energy")
+        expect(page.locator("#treasury-curve")).to_be_hidden()
+        expect(area.locator('[data-metric="cityPower"]')).to_be_visible()
+        select.select_option(label="All indicators")
         expect(area).to_contain_text("refresh overdue")
         expect(area).to_contain_text("Unavailable in this refresh")
         expect(area.locator('[data-series="payroll"] strong')).to_have_text("0")
@@ -67,7 +74,7 @@ def check(browser,width):
         expect(area).to_contain_text("Indicator refresh unavailable")
         expect(area.locator("[data-series]")).to_have_count(0)
     else:
-        assert area.locator("a").count()==17
+        assert area.locator("a").count()==27
         expect(area).not_to_contain_text("overdue")
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     assert not errors,errors

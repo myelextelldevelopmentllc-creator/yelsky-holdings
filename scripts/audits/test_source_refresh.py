@@ -79,3 +79,18 @@ class Sources(TestCase):
             validate({**data, "sources":{"BLS":"series"}})
         with self.assertRaises(ValueError):
             validate({**data,"sources":{**data["sources"], "BLS":"private account info"}})
+
+    @mock.patch.dict(os.environ, {"FRED_API_KEY":"test"})
+    def test_energy_and_rates(self):
+        def observations(url,params):
+            self.assertEqual(url,"https://api.stlouisfed.org/fred/series/observations")
+            self.assertEqual(params["api_key"],"test")
+            return {"observations":[{"date":"2025-01-01","value":"-2.3"},{"date":"2025-01-02","value":"."}]}
+        with mock.patch.object(r,"fetch",side_effect=observations):
+            status, data=r.run("FRED")
+            self.assertEqual(status,"series")
+            self.assertEqual(data["wti"],[("2025-01-01",-2.3)])
+            self.assertEqual(data["m2"],[("2025-01",-2.3)])
+        for bad in ("2025-02-29","2099-01-01"):
+            with mock.patch.object(r,"fetch",return_value={"observations":[{"date":bad,"value":"1"}]}):
+                self.assertEqual(r.run("FRED"),("schema",{}))
