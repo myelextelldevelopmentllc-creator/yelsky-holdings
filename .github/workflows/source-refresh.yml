@@ -1,23 +1,30 @@
 name: Check provider connections and refresh public indicators
 on:
+  schedule:
+    - cron: '47 12 * * *'
   workflow_dispatch:
     inputs:
+      publish:
+        description: Publish indicators and private connection checks
+        type: boolean
+        default: false
       recovery:
         description: Check only the six previously unsuccessful providers, without publishing
         type: boolean
         default: false
 permissions:
   contents: read
-concurrency: graphite-source-refresh
+concurrency: graphite-owner-prices
 jobs:
   refresh:
-    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.actor == github.repository_owner)
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - run: python3 -m unittest scripts.audits.test_source_refresh
       - name: Check provider responses and normalize public time series
         env:
           RECOVERY: ${{ inputs.recovery }}
@@ -71,3 +78,9 @@ jobs:
           path: source-check.json
           retention-days: 2
           if-no-files-found: error
+      - name: Update the indicator and owner report binding
+        if: github.event_name == 'schedule' || (inputs.publish && !inputs.recovery)
+        env:
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python3 -m scripts.publish_sources
