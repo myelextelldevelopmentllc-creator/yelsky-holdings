@@ -4,7 +4,8 @@ import secrets
 import time
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
+import re
 
 HOST = "https://yelsky-connected.myel-extelldevelopmentllc.workers.dev/"
 ORIGIN = "https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev"
@@ -12,7 +13,7 @@ errors = []
 
 
 def api(path, method="GET", auth="", rev=0, expected=200):
-    headers = {"Origin": ORIGIN, "If-Match": f'"{rev}"'}
+    headers = {"Origin": ORIGIN,"User-Agent":"YELSKY-Site-Health/1.0","Accept":"application/json", "If-Match": f'"{rev}"'}
     if auth:
         headers["Authorization"] = "Bearer " + auth
     body = secrets.token_urlsafe(64).encode() if method == "PUT" else None
@@ -45,9 +46,11 @@ def diagnose(kind):
     urls = {"flights":"https://api.adsb.lol/v2/lat/60/lon/25/dist/100",
             "vessels":"https://meri.digitraffic.fi/api/ais/v1/locations?from="+str(int(time.time()*1000)-300000),
             "trains":"https://rata.digitraffic.fi/api/v1/train-locations/latest/"}
-    with urlopen(Request(urls[kind],headers={"Digitraffic-User":"YelskyGraphite/1.0"}), timeout=20) as res:
+    with urlopen(Request(urls[kind],headers={"Digitraffic-User":"YelskyGraphite/1.0","User-Agent":"YELSKY-Site-Health/1.0","Accept":"application/json"}), timeout=20) as res:
         data = json.load(res)
     rows = data if isinstance(data,list) else data.get("features",data.get("ac",[]))
+    if rows:
+        print(kind,"time fields (digits)",[(k,len(str(v))) for k,v in rows[0].get("properties",{}).items() if "time" in k])
     print(kind,"count",len(rows),"fields",list(rows[0]) if rows else [],
           list(rows[0].get("properties",{})) if rows else [],flush=True)
 
@@ -76,13 +79,13 @@ with sync_playwright() as p:
         try:
             page.goto(HOST+"market?"+query,wait_until="domcontentloaded")
             page.wait_for_selector("iframe",timeout=12000)
-            frame=page.locator("iframe").first.element_handle().content_frame()
-            frame.wait_for_function("document.body && document.body.innerText.length > 80",timeout=20000)
+            frame=page.frame_locator("iframe").first
+            expect(frame.locator("body")).to_contain_text(re.compile(".{80,}",re.S),timeout=25000)
             print(query,"rendered",len(frame.locator("body").inner_text()),"characters",flush=True)
             if "quote" in query:
-                assert frame.get_by_text("Market cap",exact=False).count()>0
+                expect(frame.locator("body")).to_contain_text("Market cap",ignore_case=True,timeout=15000)
         except Exception as exc:
-            print(query,type(exc).__name__,[f.url.split("?")[0][:90] for f in page.frames])
+            print(query,type(exc).__name__,str(exc).splitlines()[0][:100],[f.url.split("?")[0][:90] for f in page.frames])
             errors.append(query)
         page.close()
     browser.close()

@@ -1,5 +1,11 @@
 name: Deploy and verify Graphite connected services
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy Worker before checking
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency: graphite-connected
@@ -17,6 +23,7 @@ jobs:
           node-version: '24'
       - run: node tests/test_connected.mjs
       - uses: cloudflare/wrangler-action@v4
+        if: inputs.deploy
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
