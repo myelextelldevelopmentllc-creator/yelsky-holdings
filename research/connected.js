@@ -956,16 +956,28 @@ function macroEvidence(packet, cutoff) {
 
 // Manual review only. Day-level cutoff is inclusive through end of UTC day.
 // First recorded in b345b2b86e7cf6c024061ae82d3d74e4f5bd5fed.
+// NASA's public Terra announcement is the dated evidence; the planned cutoff
+// remains owner-supplied until NASA/FIRMS publishes a matching notice.
 function sensorNotice(day, through) {
   const valid=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
     Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
   if (!valid(day) || !valid(through) || day>through) throw Error("Choose a date through the report date.");
   const published="2026-11-17", recorded="2026-11-27", planned="2026-12-01";
   if (day<published || day<recorded) return null;
+  const beforePlanned=day<planned;
   return {
+    mission:"Terra",platform:"EOS Terra",instrument:"MODIS",
     published,recorded,planned,
+    current_end:null,planned_end:planned,observed_end:null,
+    current_status:beforePlanned?"Historical mission retained; no current end observed":"Planned cutoff reached; observed end not supplied",
+    observation_status:"Unknown · no dated last observation in the reviewed evidence",
     source:"https://science.nasa.gov/blogs/science-news/2026/11/17/nasas-terra-mission-to-end/",
-    phase:day<planned?"Upcoming":day===planned?"Scheduled today":"Scheduled date passed"
+    evidence:[
+      {label:"NASA Terra mission announcement",url:"https://science.nasa.gov/blogs/science-news/2026/11/17/nasas-terra-mission-to-end/",date:published,kind:"official announcement"},
+      {label:"NASA Earthdata alerts and outages",url:"https://www.earthdata.nasa.gov/data/alerts-outages",date:null,kind:"official alert index; direct notice not verified"}
+    ],
+    successor:{candidates:["NOAA-20 VIIRS","NOAA-21 VIIRS"],availability:"Unverified",calibration:"Unverified",decision:"No automatic substitution"},
+    phase:beforePlanned?"Upcoming":day===planned?"Scheduled today":"Scheduled date passed"
   };
 }
 
@@ -974,7 +986,7 @@ function sensorNoticePanel(through) {
   panel.id="sensor-notice";
   date.type="date";
   date.value=date.max=through;
-  const status=tn("p","","val-note"), body=tn("div");
+  const status=tn("p","", "val-note"), body=tn("div");
   status.setAttribute("role","status");
   label.append(date);
   panel.append(tn("summary","Satellite mission notices · Manual review"),label,status,body);
@@ -984,13 +996,13 @@ function sensorNoticePanel(through) {
     try {notice=sensorNotice(date.value,through);}
     catch(e) {status.textContent=e.message;return;}
     if (!notice) {status.textContent="No notices recorded through this date.";return;}
-    status.textContent="Terra · "+notice.phase+" · Observed end unconfirmed";
-    body.append(terminalTable(["Platform","NASA announcement","Recorded (UTC)","FIRMS planned cutoff","Last observation","Archive coverage"],
-        [["Terra",notice.published,notice.recorded,notice.planned,"Unknown","Unverified"]]),
+    status.textContent=notice.mission+" · "+notice.phase+" · Observed end unconfirmed";
+    body.append(terminalTable(["Mission / platform","Current state","NASA announcement","Planned cutoff","Observed end","Last observation","Successor review"],
+        [[notice.mission+" / "+notice.platform,notice.current_status,notice.published,notice.planned,notice.observed_end||"Unknown",notice.observation_status,notice.successor.decision]]),
       connectedLink("NASA · Terra mission announcement",notice.source),
-      tn("p","The scheduled cutoff comes from an owner-supplied FIRMS notice. Verify the date, product version and archive before changing operations.","val-note"),
-      tn("p","Fire product candidates · NOAA-20 and NOAA-21 VIIRS. Availability and calibration unverified. No automatic substitution.","val-note"),
-      connectedLink("Check NASA Earthdata alerts","https://www.earthdata.nasa.gov/data/alerts-outages"));
+      connectedLink("NASA Earthdata · alerts and outages",notice.evidence[1].url),
+      tn("p","The planned cutoff is an owner-supplied FIRMS notice. It is not an observed end; the review records no last observation or verified archive coverage.", "val-note"),
+      tn("p","Successor candidates · "+notice.successor.candidates.join(" and ")+". Availability and cross-sensor calibration are unverified, so historical Terra observations remain intact and no fallback is automatic.", "val-note"));
   }
   date.oninput=draw;
   draw();

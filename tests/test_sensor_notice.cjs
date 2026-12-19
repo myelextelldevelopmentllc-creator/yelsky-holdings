@@ -13,3 +13,16 @@ assert.equal(record.observed,undefined);
 assert.equal(new URL(record.source).hostname,"science.nasa.gov");
 for (const d of ["",null,"2026-11-31","2026-12-20","2026-12-01T00:00Z"]) assert.throws(()=>at(d));
 assert.throws(()=>notice("2026-11-27","bad"));
+
+const lifecycle=at("2026-12-19");
+assert.equal(lifecycle.mission,"Terra");
+assert.equal(lifecycle.platform,"EOS Terra");
+assert.equal(lifecycle.current_end,null);
+assert.equal(lifecycle.planned_end,"2026-12-01");
+assert.equal(lifecycle.observed_end,null);
+assert.match(lifecycle.current_status,/Historical mission|Planned cutoff/);
+assert.equal(lifecycle.successor.availability,"Unverified");
+assert.equal(lifecycle.successor.calibration,"Unverified");
+assert.equal(lifecycle.successor.decision,"No automatic substitution");
+assert.equal(lifecycle.evidence[0].kind,"official announcement");
+assert.equal(new URL(lifecycle.evidence[1].url).hostname,"www.earthdata.nasa.gov");

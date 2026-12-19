@@ -27,6 +27,9 @@ with sync_playwright() as pw:
         if archive:
             expect(panel).to_contain_text("Scheduled date passed")
             expect(panel).to_contain_text("Observed end unconfirmed")
+            expect(panel).to_contain_text("Historical mission retained")
+            expect(panel).to_contain_text("NOAA-20 VIIRS")
+            expect(panel).to_contain_text("No automatic substitution")
             expect(panel.locator("a").first).to_have_attribute(
                 "href", "https://science.nasa.gov/blogs/science-news/2026/11/17/nasas-terra-mission-to-end/")
             cutoff.fill("2026-12-01")

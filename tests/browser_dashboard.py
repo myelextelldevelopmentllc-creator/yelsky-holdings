@@ -616,6 +616,17 @@ with local_server(root) as base_url, sync_playwright() as p:
   for tab in ('Overview','Assumptions & forecast','10-Q & assumptions','Historical statements','Time-period projections','Valuation & sensitivity','Three-statement model','Extended research','Sources'):
    page.get_by_role('tab',name=tab,exact=True).click()
    assert not page.evaluate('document.documentElement.scrollWidth>innerWidth'), (tab,width)
+ # Lifecycle coverage is a real desktop-width pass on the same loopback report.
+ for lifecycle_width in (1280,1440,1920,2560,3440):
+  page.set_viewport_size({'width':lifecycle_width,'height':960})
+  click_route(page,'desk')
+  page.get_by_role('button',name='MACRO · Economy',exact=True).click()
+  lifecycle=page.locator('#sensor-notice')
+  lifecycle.locator('summary').click()
+  assert 'Historical mission retained' in lifecycle.inner_text()
+  assert 'Observed end unconfirmed' in lifecycle.inner_text()
+  assert 'No automatic substitution' in lifecycle.inner_text()
+  lifecycle.locator('summary').click()
  page.reload();page.wait_for_function('window.yelskyReportReady===true')
  click_route(page,'investments')
  assert 'BRAVO' in page.locator('#investment-records').inner_text()
