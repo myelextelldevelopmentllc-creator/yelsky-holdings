@@ -384,6 +384,8 @@ function tradeBaseline(index,code,year,through) {
   results.after(profile);
   const cohort=node("section"), form=node("div"), date=node("input"), members=node("input"), ranking=node("div");
   cohort.id="country-fundamentals";
+  cohort.style.minWidth="0";
+  Object.assign(form.style,{display:"flex",flexWrap:"wrap",gap:"6px",alignItems:"center",marginBlock:"4px"});
   form.className="monitor-controls";
   date.type="date"; date.max=date.value=report.as_of;
   members.placeholder="ISO3 codes separated by spaces";members.maxLength=400;
@@ -409,13 +411,20 @@ function tradeBaseline(index,code,year,through) {
         return;
       }
       const fmt=(v,delta=false)=>v===null?"—":v.toLocaleString("en-US",{maximumFractionDigits:3,signDisplay:delta?"exceptZero":"auto"});
-      appendTable(ranking,"Annual WDI changes",["ISO3","Indicator","Unit",String(Number(year)-1),year,"Change","WDI update"],
+      const updates=[...new Set(rows.flatMap(r=>[r.updated,r.priorUpdate]).filter(Boolean))].sort();
+      const split=updates.length>1;
+      if (!split) ranking.firstChild.append(" WDI update "+updates[0]+".");
+      appendTable(ranking,"Annual WDI changes",["ISO3","Indicator","Unit",String(Number(year)-1),year,"Change",...(split?["WDI update"]:[])],
         rows.map(r=>[r.code,indicators[r.id][0],indicators[r.id][1],fmt(r.before),fmt(r.current),
           fmt(r.difference,true)+(r.difference===null?"":r.id==="SP.POP.TOTL"?" persons":" pp"),
-          [...new Set([r.priorUpdate,r.updated].filter(Boolean))].join(" / ")||"—"]));
+          ...(split?[[...new Set([r.priorUpdate,r.updated].filter(Boolean))].join(" / ")||"—"]:[])]));
+      for (const cell of ranking.querySelectorAll("th,td")) {
+        if (cell.cellIndex===1 || cell.cellIndex===2) cell.style.textAlign="left";
+        else cell.style.whiteSpace="nowrap";
+      }
     } catch(e) {ranking.append(node("p",e.message));}
   });
-  ranking.style.overflowX="auto";
+  Object.assign(ranking.style,{overflow:"auto",maxHeight:"380px"});
   form.append(compare);
   const score=tb("Compare investment conditions",()=>{
     invalidate();
