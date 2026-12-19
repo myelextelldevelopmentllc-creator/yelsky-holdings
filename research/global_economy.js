@@ -335,8 +335,24 @@ function wdiMembership(rows,filters) {
   })?"Match":"Outside";
 }
 
-// An annual no-change baseline on reported nominal merchandise totals.
-// Each origin uses only its immediately preceding calendar year.
+// Pair only comparable editions. Keep gaps visible between observed years,
+// including the tenth year used by the oldest baseline comparison.
+function merchandiseHistory(index,code,year,through) {
+  const rows=[];
+  for(let y=Number(year);y>=Math.max(1900,Number(year)-9);y--) {
+    const r=merchandiseComparison(index,code,String(y),through);
+    if(r.exports===null && r.imports===null && !rows.length) continue;
+    const total=r.update && Number.isFinite(r.exports+r.imports)?r.exports+r.imports:null;
+    const status=r.exports===null && r.imports===null?"No eligible data":
+      r.exports===null?"No eligible exports":r.imports===null?"No eligible imports":
+      !r.update?"Different updates":total===null?"Outside numeric range":"Matched";
+    rows.push({year:y,...r,total,status});
+  }
+  while(rows.length && rows.at(-1).status==="No eligible data") rows.pop();
+  return rows;
+}
+
+// The no-change baseline uses only the immediately preceding calendar year.
 function tradeBaseline(index,code,year,through) {
   const rows=[];
   for(let y=Number(year);y>=Math.max(1901,Number(year)-8);y--){
@@ -711,6 +727,34 @@ function tradeBaseline(index,code,year,through) {
       }
       trade.append(box,note);
       const series=codes.map(code=>[code,tradeBaseline(index,code,end,report.as_of)]);
+      const history=series.flatMap(([code,study])=>{
+        const errors=new Map(study.rows.map(r=>[r.year,r]));
+        return merchandiseHistory(index,code,end,report.as_of).map(r=>({
+          ...r,code,baseline:errors.get(r.year)?.baseline??null,error:errors.get(r.year)?.error??null
+        }));
+      });
+      if(history.length) {
+        const detail=node("details"),table=node("div");
+        detail.id="merchandise-history";
+        table.style.overflowX="auto";
+        appendTable(table,"Annual merchandise trade · current USD",
+          ["ISO3","Year","Exports","Imports","Balance","Total","Export update","Import update","Pairing"],
+          history.map(r=>[r.code,r.year,number(r.exports),number(r.imports),signed(r.balance),number(r.total),
+            r.dates[0]||"—",r.dates[1]||"—",r.status]));
+        const headers=["economy","year","exports_usd","imports_usd","balance_usd","total_usd","export_updated",
+          "import_updated","pairing","prior_total_usd","total_error_usd","report_cutoff","source","exports_url","imports_url"];
+        const exportRows=history.map(r=>[r.code,r.year,r.exports,r.imports,r.balance,r.total,...r.dates,r.status,
+          r.baseline,r.error,report.as_of,"WTO via World Bank WDI",
+          "https://data.worldbank.org/indicator/TX.VAL.MRCH.CD.WT","https://data.worldbank.org/indicator/TM.VAL.MRCH.CD.WT"]);
+        const download=tb("Export trade history CSV",()=>terminalCSV([headers,...exportRows],
+          "merchandise-"+codes.join("-")+"-"+end+".csv"));
+        download.id="merchandise-export";
+        detail.append(node("summary","Trade history and baseline inputs · through "+end),
+          node("p","Up to ten years of goods trade with the world in current USD. Current WDI revisions only. "+
+            "CSV includes the prior annual total and signed error when both years share an update. "+
+            "Blank values indicate missing or incompatible inputs."),download,table);
+        baseline.append(detail);
+      }
       if(series.some(([,s])=>s.rows.length)) {
         const review=node("details"), text=node("p","Annual merchandise exports + imports, current USD. Baseline = previous calendar year. Error = reported − baseline. Only adjacent years with the same WDI update qualify. Current revisions cannot establish historical forecasts, volumes or supply pressure.");
         review.id="trade-baseline";
@@ -771,7 +815,9 @@ function tradeBaseline(index,code,year,through) {
       trendHost.append(svg,node("p",codes.map((c,i)=>c+(i===0?" — solid blue":" — dashed gold")).join(" · ")+" · Shared units; gaps break lines."));
     } else trendHost.append(node("p","No reported numeric observations for this history."));
     const detail=node("details"); detail.append(node("summary","View annual observations and source update"));
-    appendTable(detail,"Annual history",["Year",...codes,"Source update"],years.map(p=>[p,...codes.map(c=>valueText(lookup(index,c,id,p))),observed[0].updated]));
+    appendTable(detail,"Annual history",["Year",...codes,...codes.map(c=>c+" update")],years.map(p=>[
+      p,...codes.map(c=>valueText(lookup(index,c,id,p))),...codes.map(c=>lookup(index,c,id,p)?.updated||"—")
+    ]));
     trendHost.append(detail);
   }
   function runEconomicScreen() {
