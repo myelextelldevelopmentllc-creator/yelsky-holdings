@@ -71,13 +71,62 @@ function initTraffic() {
   panel.id="live-traffic";
   const status=tn("p"), source=tn("p",undefined,"val-note"), display=tn("div");
   status.setAttribute("role","status");
-  panel.append(tn("summary","Live transport · Finland & Gulf of Finland"),controls,status,source,display);
+  panel.append(tn("summary","Live transport · worldwide"),controls,status,source,display);
   $("view-atlas").querySelector(".monitor-header").after(panel);
   const feeds={vessels:"Vessels · AIS",flights:"Flights · ADS-B",trains:"Rail"};
   const buttons={}, filter=tn("input");
   filter.placeholder="Find ID or callsign";
   filter.setAttribute("aria-label","Filter live transport");
-  let selected="", task, timer, expiry, data;
+  let selected="", task, timer, expiry, data, area;
+  const world=tn("div",undefined,"monitor-controls"), areaForm=tn("div",undefined,"monitor-controls");
+  world.id="world-traffic";
+  controls.before(world,areaForm,tn("strong","Finland & Gulf of Finland · local feeds"));
+  world.append(tn("strong","Global coverage"));
+  function showMap(key,url,content) {
+    stop();
+    selected=key;filter.hidden=true;
+    const frame=tn("iframe");
+    frame.title=key;
+    frame.referrerPolicy="no-referrer";
+    frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms");
+    frame.allow="fullscreen";
+    frame.src=url;
+    display.append(frame);
+    status.textContent=content;
+    source.append(connectedLink("Open "+key+" ↗",key==="MyShipTracking"?"https://www.myshiptracking.com/":url),
+      " · Third-party interactive map. Coverage and delays vary. For research only.");
+  }
+  const ships=tb("World vessels",()=>showMap("MyShipTracking",connectedHost+"maritime",
+    "MyShipTracking · worldwide AIS. Pan and zoom, then select a vessel to check its last report."));
+  ships.id="world-vessels";
+  const rail=tb("World rail & transit",()=>showMap("geOps","https://mobility.portal.geops.io/en/world.geops.transit",
+    "geOps · positions are estimated from timetables unless a real-time indicator is shown. Check the source for each vehicle."));
+  rail.id="world-rail";
+  world.append(ships,rail);
+  const airports=tn("select"), latitude=tn("input"),longitude=tn("input");
+  airports.id="flight-center";
+  airports.setAttribute("aria-label","Flight map center");
+  airports.append(new Option("Select airport or enter coordinates",""));
+  for(const [,name,x,y] of atlasData.points.filter(r=>r[0]==="airport").sort((a,b)=>a[1].localeCompare(b[1])))
+    airports.append(new Option(name,[y,x].join(",")));
+  for (const [el,name,max,start] of [[latitude,"Latitude",90,40.6],[longitude,"Longitude",180,-73.8]]) {
+    el.type="number";el.min=-max;el.max=max;el.step="any";el.value=start;
+    el.setAttribute("aria-label",name);
+    el.oninput=()=>{airports.value="";};
+  }
+  airports.onchange=()=>{
+    if(airports.value) [latitude.value,longitude.value]=airports.value.split(",");
+  };
+  const search=tb("Track flights",()=>{
+    if([latitude,longitude].some(input=>!Number.isFinite(input.valueAsNumber)||!input.checkValidity())) {
+      stop();status.textContent="Use latitude from −90 to 90 and longitude from −180 to 180.";return;
+    }
+    startFeed("flights",{lat:Math.round(latitude.valueAsNumber*10)/10,lon:Math.round(longitude.valueAsNumber*10)/10});
+  });
+  search.id="world-flights";
+  areaForm.append(tn("strong","World flights"),airports,"Lat",latitude,"Lon",longitude,search);
+  const filters=tn("div",undefined,"monitor-controls");
+  controls.after(filters);
   const format=time=>new Date(time).toISOString().slice(11,19);
   function stop() {
     task?.abort();
@@ -86,7 +135,7 @@ function initTraffic() {
     display.replaceChildren();
     status.textContent="Select a feed to start. Positions expire after five minutes. For research only.";
     source.replaceChildren();
-    data=null;
+    data=null;area=null;filter.hidden=false;
     selected="";
     for (const b of Object.values(buttons)) b.setAttribute("aria-pressed","false");
   }
@@ -104,9 +153,12 @@ function initTraffic() {
       return;
     }
     const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-    svg.setAttribute("viewBox","197 23 16 10");
+    const center=area||{lat:62,lon:25};
+    const width=area?Math.min(360,Math.max(10,6/Math.max(.01,Math.cos(center.lat*Math.PI/180)))):16;
+    const height=area?Math.max(7,Math.min(24,width*.5)):10,scale=Math.max(.7,width/16);
+    svg.setAttribute("viewBox",[180+center.lon-width/2,90-center.lat-height/2,width,height].join(" "));
     svg.setAttribute("role","img");
-    svg.setAttribute("aria-label",feeds[selected]+" · Finland and nearby waters");
+    svg.setAttribute("aria-label",feeds[selected]+" · "+center.lat+", "+center.lon);
     const draw=(tag,attrs,title)=>{
       const node=document.createElementNS(svg.namespaceURI,tag);
       for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
@@ -118,21 +170,27 @@ function initTraffic() {
       svg.append(node);
       return node;
     };
-    for (const [,name,d] of atlasData.areas) draw("path",{d,fill:"var(--surface-2)",stroke:"var(--muted)","stroke-width":.015},name);
+    const shifts=[0];
+    if (center.lon-width/2 < -180) shifts.push(-360);
+    if (center.lon+width/2 > 180) shifts.push(360);
+    for (const shift of shifts) for (const [,name,d] of atlasData.areas)
+      draw("path",{d,transform:"translate("+shift+" 0)",fill:"var(--surface-2)",stroke:"var(--muted)","stroke-width":.015*scale},name);
+    if(area) draw("circle",{cx:180+center.lon,cy:90-center.lat,r:.11*scale,fill:"var(--gold)"},"Search center");
     for (const [name,x,y] of [["Helsinki",24.94,60.17],["Tallinn",24.75,59.44],["Oulu",25.47,65.01],["Turku",22.27,60.45]])
       draw("text",{x:180+x,y:90-y,fill:"var(--ink)","font-size":.29}).textContent=name;
-    const dots=rows.map(r=>draw("circle",{cx:180+r.lon,cy:90-r.lat,r:.066,fill:"var(--accent)",stroke:"var(--ink)","stroke-width":.01},r.id+" · "+format(r.time)));
+    const xPos=x=>180+center.lon+((x-center.lon+540)%360)-180;
+    const dots=rows.map(r=>draw("circle",{cx:xPos(r.lon),cy:90-r.lat,r:.066*scale,fill:"var(--accent)",stroke:"var(--ink)","stroke-width":.01},r.id+" · "+format(r.time)));
     const table=tn("div"), detail=tn("p","Select a dot or identifier to locate a position.");
     let page=0, active;
     const focus=i=>{
-      active?.setAttribute("r",".066");
+      active?.setAttribute("r",.066*scale);
       active?.setAttribute("fill","var(--accent)");
       active=dots[i];
-      active.setAttribute("r",".16");
+      active.setAttribute("r",.16*scale);
       active.setAttribute("fill","var(--gold)");
       svg.append(active);
       const r=rows[i];
-      detail.textContent=[r.id,r.lat.toFixed(4)+"° N",r.lon.toFixed(4)+"° E",format(r.time)+" UTC"].join(" · ");
+      detail.textContent=[r.id,Math.abs(r.lat).toFixed(4)+(r.lat<0?"° S":"° N"),Math.abs(r.lon).toFixed(4)+(r.lon<0?"° W":"° E"),format(r.time)+" UTC"].join(" · ");
     };
     dots.forEach((dot,i)=>dot.onclick=()=>focus(i));
     function render() {
@@ -150,7 +208,11 @@ function initTraffic() {
     if (document.hidden || $("view-atlas").hidden || !panel.open) return stop();
     const controller=task=new AbortController();
     try {
-      const res=await fetch(connectedHost+selected,{credentials:"omit",redirect:"error",signal:controller.signal});
+      const res=await fetch(connectedHost+selected+(area?"?"+new URLSearchParams(area):""),{credentials:"omit",redirect:"error",signal:controller.signal});
+      if(res.headers.get("X-Feed-Status")==="flight-quota") {
+        if(task!==controller||controller.signal.aborted) return;
+        stop();status.textContent="The shared flight feed has reached its request limit. Try again later.";return;
+      }
       if(!res.ok) throw Error();
       const result=await res.json();
       if (task!==controller || controller.signal.aborted) return;
@@ -165,24 +227,26 @@ function initTraffic() {
     }
     timer=setTimeout(refresh,(data?.interval||60)*1000);
   }
-  for (const [key,label] of Object.entries(feeds)) {
-    buttons[key]=tb(label,()=>{
+  function startFeed(key,center=null) {
+      const label=feeds[key];
       stop();
       filter.value="";
-      selected=key;
+      selected=key;area=center;
       buttons[key].setAttribute("aria-pressed","true");
       status.textContent="Loading "+label+"…";
       source.append(...(key==="flights"?[connectedLink("ADSB.lol","https://www.adsb.lol/")," · ",
-        connectedLink("ODbL 1.0","https://opendatacommons.org/licenses/odbl/1-0/")," · Airline callsigns within 100 nm of 60° N, 25° E"]:
+        connectedLink("ODbL 1.0","https://opendatacommons.org/licenses/odbl/1-0/"),area?" · Airline callsigns within 150 nm of "+area.lat+"°, "+area.lon+"°":" · Airline callsigns within 100 nm of 60° N, 25° E"]:
         [connectedLink("Fintraffic / Digitraffic","https://www.digitraffic.fi/en/")," · ",
         connectedLink("CC BY 4.0","https://creativecommons.org/licenses/by/4.0/")]),
         " · Filtered and reformatted, up to 1,000 positions. No warranty. Never use for navigation. Independent of the historical cutoff.");
       refresh();
-    });
+  }
+  for (const [key,label] of Object.entries(feeds)) {
+    buttons[key]=tb(label,()=>startFeed(key));
     buttons[key].id="track-"+key;
     controls.append(buttons[key]);
   }
-  controls.append(filter,tb("Stop",stop));
+  filters.append(filter,tb("Stop",stop));
   filter.oninput=paint;
   panel.ontoggle=()=>{if(!panel.open) stop();};
   document.addEventListener("visibilitychange",()=>{if (document.hidden) stop();});
