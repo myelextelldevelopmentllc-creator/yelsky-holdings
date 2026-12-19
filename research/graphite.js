@@ -84,7 +84,7 @@ function atlasLayer(map, observed, selection) {
       el.style.fill = "hsl(208 39% "+(24+pct*54)+"%)";
       el.querySelector("title").textContent += " · "+value;
     });
-    note = values.length ? "WDI linear scale from dark "+lo+" to light "+hi+"." : "Import WDI observations in Macro.";
+    note = values.length ? "WDI linear scale from dark "+lo+" to light "+hi+"." : "Select a reported series and year in Macro.";
   }
   let shown=0;
   for (const [kind,name,lon,lat,date,,dx,dy] of points) {
@@ -127,7 +127,7 @@ function atlasLayer(map, observed, selection) {
 
 function renderAtlas() {
   const selection = $("atlas-place"), map = $("atlas-map");
-  const {code, year, label, rows} = graphiteGeography.current();
+  const {code, year, label, rows, published} = graphiteGeography.current();
   const observed = new Map(rows.map(r => [r.code, r]));
   const areas = new Map(atlasData.areas.filter(a => a[0]).map(([id, name]) => [id, name]));
   const names = new Map(areas);
@@ -141,15 +141,16 @@ function renderAtlas() {
   const legend = $("atlas-legend");
   $("atlas-legend").textContent = rows.length ?
     label + " · " + year + " · " + mapped + " regions with reported values · " +
-    rows.length + " imported economies. Blue = reported, graphite = missing, violet outline = selection." :
-    "No economic observations loaded. Import a World Bank WDI file in Macro to view coverage.";
+    rows.length + " economies · " + (published===true?"Published WDI":published===false?"Private WDI":"WDI") +
+    " · source updated " + rows[0].updated + ". Blue = reported, graphite = missing, violet outline = selection." :
+    "No economic observations loaded. Open Macro to load world indicators.";
   function paint() {
     const selected = selection.value;
     const row = observed.get(selected);
     $("atlas-detail").textContent = selected ? [
       names.get(selected), selected, areas.has(selected) ? "" : "No map geometry",
       row ? year + " · " + label + " · " + (row.value === null ? "Missing" : row.value.toLocaleString("en-US", {maximumFractionDigits:6})) + " · source updated " + row.updated :
-        "No imported observation for this selection"
+        "No observation for this selection"
     ].filter(Boolean).join(" · ") : "Select a region from the map or the geography list.";
     map.replaceChildren();
     for (const [id, name, d] of atlasData.areas) {
@@ -199,7 +200,7 @@ function renderAtlas() {
     navigateWorkspace("desk");
     (linked ? $("economy-profile") : $("global-economy")).scrollIntoView();
     if (!linked && selection.value) $("economy-status").textContent =
-      "No imported economy profile for " + selection.value + ". The current profile is unchanged.";
+      "No economy profile available for " + selection.value + ". The current profile is unchanged.";
   };
   paint();
 }
