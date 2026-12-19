@@ -102,7 +102,7 @@ function initTraffic() {
   panel.id="live-traffic";
   const status=tn("p"), source=tn("p",undefined,"val-note"), display=tn("div");
   status.setAttribute("role","status");
-  panel.append(tn("summary","Live transport · worldwide"),controls,status,source,display);
+  panel.append(tn("summary","Transport · world maps and regional feeds"),controls,status,source,display);
   $("view-atlas").querySelector(".monitor-header").after(panel);
   const feeds={vessels:"Vessels · AIS",flights:"Flights · ADS-B",trains:"Rail"};
   const buttons={}, filter=tn("input");
@@ -192,6 +192,19 @@ function initTraffic() {
   areaForm.append(tn("strong","World flights"),airports,"Lat",latitude,"Lon",longitude,search);
   const filters=tn("div",undefined,"monitor-controls");
   controls.after(filters);
+  // These are rectangular filters on the current Fintraffic response.
+  // Changing the window never requests additional AIS data.
+  const waters=tn("select");
+  waters.id="ais-window";
+  waters.setAttribute("aria-label","Vessel map window");
+  const windows=[
+    ["Full regional feed",17,33,57,67],
+    ["Gulf of Finland",22,31,59,61.5],
+    ["Archipelago Sea",19,23,59,61],
+    ["Gulf of Bothnia",17,26,60,67],
+  ];
+  for(const [i,[label]] of windows.entries()) waters.append(new Option(label,String(i)));
+  waters.onchange=()=>{tracked="";paint();};
   const format=time=>new Date(time).toISOString().slice(11,19);
   function stop() {
     task?.abort();
@@ -200,6 +213,7 @@ function initTraffic() {
     display.replaceChildren();
     status.textContent="Select a feed to start. Positions expire after five minutes. For research only.";
     source.replaceChildren();
+    waters.hidden=true;waters.value="0";
     data=null;area=null;filter.hidden=false;tracked="";trails.clear();
     selected="";
     for (const b of Object.values(buttons)) b.setAttribute("aria-pressed","false");
@@ -207,21 +221,32 @@ function initTraffic() {
   function paint() {
     clearTimeout(expiry);
     if (!data) return;
-    const fresh=data.rows.filter(r=>Date.now()-r.time<300000);
+    const now=Date.now();
+    const fresh=data.rows.filter(r=>Number.isFinite(r.time) && r.time<=now+5000 && now-r.time<300000);
+    const marineWindow=selected==="vessels"?windows[waters.selectedIndex]:null;
+    const [label,west,east,south,north]=marineWindow||[];
+    const visible=marineWindow?fresh.filter(r=>r.lon>=west&&r.lon<=east&&r.lat>=south&&r.lat<=north):fresh;
     const query=filter.value.trim().toLowerCase();
-    const rows=fresh.filter(r=>[r.id,r.ship?.name,r.ship?.call,r.ship?.destination,r.ship?.imo].join(" ").toLowerCase().includes(query));
+    const rows=visible.filter(r=>[r.id,r.ship?.name,r.ship?.call,r.ship?.destination,r.ship?.imo].join(" ").toLowerCase().includes(query));
     display.replaceChildren();
     status.textContent=rows.length+" of "+fresh.length+" recent positions · "+feeds[selected]+
       " · retrieved "+new Date(data.retrieved).toISOString().slice(0,19).replace("T"," ")+" UTC · refresh every "+data.interval+"s";
+    if(marineWindow) {
+      status.textContent+=" · "+label+" · "+south+"–"+north+"° N, "+west+"–"+east+"° E · "+visible.length+" in window";
+      if(rows.length) {
+        const latest=Math.max(...rows.map(r=>r.time));
+        status.textContent+=" · latest shown "+new Date(latest).toISOString().slice(0,19).replace("T"," ")+" UTC";
+      }
+    }
     if (fresh.length) expiry=setTimeout(paint,Math.max(100,Math.min(...fresh.map(r=>r.time))+300010-Date.now()));
     if (!rows.length) {
       display.append(tn("p",fresh.length?"No matching positions.":"No recent positions. Waiting for the next refresh."));
       return;
     }
     const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-    const center=area||{lat:62,lon:25};
-    const width=area?Math.min(360,Math.max(10,6/Math.max(.01,Math.cos(center.lat*Math.PI/180)))):16;
-    const height=area?Math.max(7,Math.min(24,width*.5)):10,scale=Math.max(.7,width/16);
+    const center=area||(marineWindow?{lat:(south+north)/2,lon:(west+east)/2}:{lat:62,lon:25});
+    const width=area?Math.min(360,Math.max(10,6/Math.max(.01,Math.cos(center.lat*Math.PI/180)))):marineWindow?east-west:16;
+    const height=area?Math.max(7,Math.min(24,width*.5)):marineWindow?north-south:10,scale=Math.max(.7,width/16);
     svg.setAttribute("viewBox",[180+center.lon-width/2,90-center.lat-height/2,width,height].join(" "));
     svg.setAttribute("role","img");
     svg.setAttribute("aria-label",feeds[selected]+" · "+center.lat+", "+center.lon);
@@ -246,9 +271,10 @@ function initTraffic() {
       draw("text",{x:180+x,y:90-y,fill:"var(--ink)","font-size":.29}).textContent=name;
     const xPos=x=>180+center.lon+((x-center.lon+540)%360)-180;
     const dots=rows.map(r=>draw("circle",{cx:xPos(r.lon),cy:90-r.lat,r:.066*scale,fill:"var(--accent)",stroke:"var(--ink)","stroke-width":.01},r.id+" · "+format(r.time)));
-    const table=tn("div"), detail=tn("p","Select a dot or identifier to locate a position.");
+    const table=tn("div"), detail=tn("div","Select a dot or identifier to locate a position.");
     let page=0, active, line;
     const focus=i=>{
+      if(Date.now()-rows[i].time>=300000) return paint();
       active?.setAttribute("r",.066*scale);
       active?.setAttribute("fill","var(--accent)");
       active=dots[i];
@@ -260,16 +286,25 @@ function initTraffic() {
       line?.remove();
       detail.textContent=[r.id,Math.abs(r.lat).toFixed(4)+(r.lat<0?"° S":"° N"),Math.abs(r.lon).toFixed(4)+(r.lon<0?"° W":"° E"),format(r.time)+" UTC"].join(" · ");
       if(selected==="vessels") {
-        const v=r.ship,history=trails.get(r.id)||[];
+        const v=r.ship,history=(trails.get(r.id)||[]).filter(p=>Date.now()-p.time<1800000);
         const label=[v?.name,v?.call,v?.imo&&"IMO "+v.imo,
           r.knots!=null&&r.knots+" kn",r.course!=null&&"Course "+r.course+"°",
           v?.type&&"AIS type "+v.type,v?.destination&&"Reported destination "+v.destination,
           v?.eta&&"ETA "+v.eta+" UTC (month-day, no year)",v?.draught&&"Draught "+(v.draught===25.5?"≥":"")+v.draught+" m",
           v?"Particulars reported "+new Date(v.updated).toISOString().slice(0,16).replace("T"," ")+" UTC":"No recent vessel particulars"];
         detail.append(tn("br"),label.filter(Boolean).join(" · "),tn("br"),
-          tn("span",history.length+" observed point"+(history.length===1?"":"s")+" in this tab · up to 30 minutes. "),
+          tn("span",history.length+" observed point"+(history.length===1?"":"s")+" in this tab · up to 30 minutes across all windows. "),
           tb("Locate on world map",()=>locate(r.id.slice(5))));
         if(history.length>1) {
+          detail.append(tn("span"," First to latest observation "+format(history[0].time)+"–"+format(history.at(-1).time)+
+            " UTC. Gaps over five minutes are disconnected."));
+          const log=tn("details");
+          log.append(tn("summary","Observed positions · UTC"),
+            terminalTable(["Observed","Latitude","Longitude","Gap (s)"],history.map((p,n)=>[
+              new Date(p.time).toISOString().slice(0,19).replace("T"," "),p.lat.toFixed(4),p.lon.toFixed(4),
+              n?String((p.time-history[n-1].time)/1000):"—"
+            ])));
+          detail.append(log);
           const d=history.map((p,n)=>(!n||p.time-history[n-1].time>300000?"M":"L")+xPos(p.lon)+" "+(90-p.lat)).join(" ");
           line=draw("path",{d,fill:"none",stroke:"var(--gold)","stroke-width":.035,"pointer-events":"none"});
         }
@@ -315,6 +350,10 @@ function initTraffic() {
       if (task!==controller || controller.signal.aborted) return;
       if (result.kind!==selected) throw Error();
       if(selected==="vessels") {
+        // Reject future signals at receipt, before indexing the trail. They
+        // must not appear later just because the wall clock caught up.
+        const received=Date.now();
+        result.rows=result.rows.filter(r=>Number.isFinite(r.time) && r.time<=received+5000 && received-r.time<300000);
         const live=new Set(result.rows.map(r=>r.id));
         for(const key of trails.keys()) if(!live.has(key)) trails.delete(key);
         for(const row of result.rows) {
@@ -338,6 +377,7 @@ function initTraffic() {
       stop();
       filter.value="";
       selected=key;area=center;
+      waters.hidden=key!=="vessels";
       filter.placeholder=key==="vessels"?"Ship, MMSI, IMO or destination":"Find ID or callsign";
       buttons[key].setAttribute("aria-pressed","true");
       status.textContent="Loading "+label+"…";
@@ -346,7 +386,7 @@ function initTraffic() {
         [connectedLink("Fintraffic / Digitraffic","https://www.digitraffic.fi/en/")," · ",
         connectedLink("CC BY 4.0","https://creativecommons.org/licenses/by/4.0/")]),
         " · Filtered and reformatted, up to 1,000 positions. No warranty. Never use for navigation. Independent of the historical cutoff.");
-      if(key==="vessels") source.append(" AIS voyage details are self-reported. Select a ship for its recent track. Stop or leave Atlas to clear this tab’s tracks.");
+      if(key==="vessels") source.append(" Map windows filter current positions by coordinates. Voyages are self-reported. Select a ship for its recent track. Stop or leave Atlas to clear this tab’s tracks.");
       refresh();
   }
   for (const [key,label] of Object.entries(feeds)) {
@@ -354,7 +394,7 @@ function initTraffic() {
     buttons[key].id="track-"+key;
     controls.append(buttons[key]);
   }
-  filters.append(filter,tb("Stop",stop));
+  filters.append(waters,filter,tb("Stop",stop));
   filter.oninput=paint;
   panel.ontoggle=()=>{if(!panel.open) stop();};
   document.addEventListener("visibilitychange",()=>{if (document.hidden) stop();});

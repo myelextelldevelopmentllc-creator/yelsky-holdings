@@ -377,6 +377,59 @@ def tracking(page):
     expect(page.locator("#live-traffic svg")).to_have_count(0)
 
 
+def check_ais_windows(browser):
+    for width in (1280,1440,1920,2560,3440):
+        page=browser.new_page(viewport={"width":width,"height":960},service_workers="block")
+        page.set_default_timeout(12000)
+        calls, errors = [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        now=int(time.time()*1000)
+        def positions(route):
+            calls.append(route.request.url)
+            point=now-240000 if len(calls)==1 else now
+            rows=[{"id":"MMSI 230123456","time":point,"lon":25,"lat":60},
+                  {"id":"MMSI 230000002","time":now,"lon":24,"lat":65},
+                  {"id":"MMSI 230000003","time":now,"lon":19,"lat":59},
+                  {"id":"MMSI 230000004","time":now-300000,"lon":25,"lat":60},
+                  {"id":"MMSI 230000005","time":now+5001,"lon":25,"lat":60}]
+            route.fulfill(json={"kind":"vessels","rows":rows,"retrieved":now,
+                                "interval":1 if len(calls)==1 else 60},
+                          headers={"Access-Control-Allow-Origin":"*"})
+        page.route(HOST+"vessels",positions)
+        page.goto(URL+"#atlas")
+        page.evaluate("instant => { Date.now = () => instant; }",now)
+        panel=page.locator("#live-traffic")
+        panel.locator("summary").first.click()
+        window=panel.locator("#ais-window")
+        expect(window).to_be_hidden()
+        panel.locator("#track-vessels").click()
+        expect(panel.locator("svg circle")).to_have_count(3)
+        expect(panel.locator("[role=status]")).to_contain_text("refresh every 60s",timeout=10000)
+        panel.get_by_role("button",name="MMSI 230123456",exact=True).click()
+        expect(panel).to_contain_text("2 observed points")
+        panel.get_by_text("Observed positions · UTC",exact=True).click()
+        expect(panel.locator("details tbody tr")).to_have_count(2)
+        # The point at 60 N, 25 E is on an inclusive boundary shared by two windows.
+        for label,identifiers in (("Gulf of Finland",["230123456"]),("Archipelago Sea",["230000003"]),
+                                  ("Gulf of Bothnia",["230123456","230000002"])):
+            window.select_option(label=label)
+            expect(panel.locator("svg circle")).to_have_count(len(identifiers))
+            expect(panel.locator("tbody button")).to_have_text(["MMSI "+i for i in identifiers])
+            expect(panel.locator("[role=status]")).to_contain_text("latest shown")
+            expect(panel.locator("details")).to_have_count(0)
+        assert calls==[HOST+"vessels"]*2, calls
+        page.evaluate("() => { const real=Date.now; Date.now=()=>real()+301000; }")
+        window.select_option(index=0)
+        expect(panel).to_contain_text("No recent positions")
+        expect(panel.locator("svg circle")).to_have_count(0)
+        panel.get_by_text("Stop",exact=True).click()
+        expect(window).to_be_hidden()
+        assert not errors,errors
+        assert page.locator("html").evaluate("el=>el.scrollWidth<=innerWidth")
+        page.close()
+        print(width, "AIS windows, observed track, expiry and request count passed",flush=True)
+
+
 with sync_playwright() as playwright:
     browser=playwright.chromium.launch(executable_path=shutil.which("chromium"))
     pages=[]
@@ -400,4 +453,6 @@ with sync_playwright() as playwright:
         tracking(page)
         assert page.locator("html").evaluate("el=>el.scrollWidth<=innerWidth")
     assert not errors,errors
+    if not online and URL.startswith('http://127.0.0.1:'):
+        check_ais_windows(browser)
     browser.close()
