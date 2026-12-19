@@ -115,7 +115,7 @@ function navigateWorkspace(view, changeHistory = true) {
   if (view === "desk") renderDesk();
   if (view === "news") renderNews();
   if (view === "calendar") renderFinancialCalendar();
-  if (view === "identity") renderIdentityReview();
+  if (view === "identity") { renderIdentityReview(); initBulkMatch(); }
   if (section === "universe") {
     page = 0;
     render();
@@ -1019,3 +1019,210 @@ $("calendar-today").onclick = () => { $("calendar-month").value = calendarToday(
 for (const id of ["calendar-month", "calendar-query", "calendar-kind", "calendar-from", "calendar-through", "calendar-watchlist"])
   $(id).addEventListener("input", renderFinancialCalendar);
 
+
+// Preview one column. Do not guess the identifier type, exchange or share class.
+function bulkSymbols(text) {
+  const rows = text.replace(/^\uFEFF/,"").replace(/\r?\n$/,"").split(/\r?\n/);
+  if (!/^ticker$/i.test(rows.shift()?.trim()) || !rows.length || rows.length>100)
+    throw Error("Use a ticker header followed by 1–100 US equity tickers, one per row.");
+  return rows.map((raw,i)=>{
+    const value=raw.trim().toUpperCase();
+    return {line:i+2,raw,symbol:/^[A-Z][A-Z0-9.]{0,11}$/.test(value)?value:null};
+  });
+}
+
+function bulkCandidates(data,symbol) {
+  const fields=["figi","compositeFIGI","shareClassFIGI"];
+  if (data?.symbol!==symbol || !Number.isSafeInteger(data.checked) || data.checked<=0 ||
+      !Array.isArray(data.candidates) || data.candidates.length>20) throw Error();
+  const candidates=data.candidates.map(item=>{
+    if (!fields.some(k=>item[k]!=null)) throw Error();
+    return fields.map(k=>{
+      const id=item[k];
+      if (id==null) return "—";
+      if (typeof id!=="string" || !/^[A-Z0-9]{12}$/.test(id)) throw Error();
+      return id;
+    }).join(" / ");
+  });
+  return {candidates,checked:new Date(data.checked).toISOString()};
+}
+
+function initBulkMatch() {
+  if ($("bulk-match")) return;
+  const panel=tn("details",undefined,"health-section"), input=tn("textarea"), file=tn("input");
+  panel.id="bulk-match";
+  input.setAttribute("aria-label","Ticker column");
+  input.placeholder="ticker";
+  input.rows=4;
+  input.maxLength=8192;
+  file.type="file";
+  file.accept=".csv,.txt,.xlsx";
+  file.setAttribute("aria-label","Ticker CSV or XLSX");
+  const controls=tn("div",undefined,"monitor-controls"), status=tn("p"), output=tn("div");
+  status.setAttribute("role","status");
+  const consent=tn("input"), label=tn("label");
+  consent.type="checkbox";
+  label.append(consent," Send the previewed US equity tickers to OpenFIGI for candidate lookup");
+  let rows=[], results=new Map(), job, version=0;
+  const preview=tb("Preview locally",read), send=tb("Look up batch",lookup);
+  function reset() {
+    version++;
+    job?.abort();
+    job=null;
+    consent.checked=false;
+    consent.disabled=send.disabled=true;
+    rows=[];
+    results.clear();
+    status.textContent="";
+    output.replaceChildren();
+  }
+  function render() {
+    const table=rows.map(({line,raw,symbol})=>{
+      const local=report.rows.filter(r=>r.ticker===symbol);
+      const result=results.get(symbol);
+      const ids=result?.candidates;
+      const list=tn("div");
+      for(const id of ids || []) list.append(tn("div",id));
+      const state=!symbol?"Invalid · excluded":!ids?"Local only":ids.length>1?
+        ids.length+" · ambiguous":ids.length?"1 candidate":"No match";
+      return [line,raw,symbol||"—",local.map(r=>r.exchange+" "+r.cik).join(", ")||"—",
+        state,ids?.length?list:"—",result?.checked||"—"];
+    });
+    output.replaceChildren(terminalTable(["Row","Input","Ticker","Local venue / CIK","Outcome",
+      "Instrument / composite / share class","Checked UTC"],table));
+  }
+  const symbols=()=>[...new Set(rows.map(r=>r.symbol).filter(Boolean))];
+  function read() {
+    reset();
+    try {
+      rows=bulkSymbols(input.value);
+      render();
+      const n=symbols().length;
+      consent.disabled=!marketDevice() || !n || n>10;
+      status.textContent=rows.length+" rows · "+n+" distinct valid tickers · SEC snapshot "+report.as_of+
+        (n>10?" · Limit external lookup to 10 distinct tickers.":!marketDevice()?" · Local matches only on this device.":"");
+    } catch(e) { status.textContent=e.message; }
+  }
+  async function lookup() {
+    const token=marketDevice(), batch=symbols();
+    if (!token || job || consent.disabled || !consent.checked || !batch.length || batch.length>10) return;
+    const controller=job=new AbortController();
+    consent.checked=false;
+    consent.disabled=send.disabled=true;
+    try {
+      for (const symbol of batch) {
+        if (job!==controller || marketDevice()!==token) throw Error();
+        status.textContent="Checking "+symbol+" · "+results.size+" of "+batch.length+" completed";
+        const response=await fetch(priceHost+"/identifiers/"+encodeURIComponent(symbol),{
+          credentials:"omit",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",
+          headers:{Authorization:"Bearer "+token},signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])});
+        if (!response.ok) throw Error();
+        const data=await response.json();
+        if (job!==controller || marketDevice()!==token) throw Error();
+        results.set(symbol,bulkCandidates(data,symbol));
+        render();
+      }
+      status.textContent=batch.length+" OpenFIGI results · candidates only · no identities changed.";
+    } catch {
+      if (job===controller) status.textContent="Stopped after "+results.size+" successful checks. Remaining rows are local only. No automatic retry.";
+    } finally { if (job===controller) job=null; }
+  }
+  consent.onchange=()=>{send.disabled=!consent.checked;};
+  input.oninput=reset;
+  file.onchange=async()=>{
+    const f=file.files[0];
+    file.value="";
+    clear();
+    const id=version;
+    if (!f) return;
+    try {
+      const xlsx=/\.xlsx$/i.test(f.name);
+      if (f.size>(xlsx?512000:8192)) throw Error();
+      const text=xlsx?await bulkWorkbook(f):await f.text();
+      if (text.length>8192) throw Error();
+      if (version!==id) return;
+      input.value=text;
+      read();
+    } catch {if (version===id) status.textContent="Use CSV up to 8 KiB or a single-sheet XLSX up to 512 KB with plain text in column A only.";}
+  };
+  function clear() { input.value=""; reset(); }
+  window.addEventListener("storage",e=>{if (!e.key || e.key===marketDeviceKey) clear();});
+  window.addEventListener("pagehide",clear);
+  new MutationObserver(()=>{if ($("view-identity").hidden) clear();})
+    .observe($("view-identity"),{attributes:true,attributeFilter:["hidden"]});
+  controls.append(file,preview,label,send,tb("Clear batch",clear));
+  panel.append(tn("summary","Bulk security reconciliation"),
+    tn("p","Paste one spreadsheet column or import CSV or single-sheet XLSX (text in A). Start with ticker and include up to 100 rows. Local SEC matches are current snapshot associations. Only the listed valid symbols can leave this tab, once per distinct ticker, up to 10 per batch and 20 candidates each.","val-note"),
+    input,controls,status,output);
+  $("view-identity").querySelector(".page-heading").after(panel);
+  reset();
+}
+
+// Read only plain shared or inline text in A1:A101 of one worksheet.
+// Bounded ZIP central directory, no link resolution, macros, formulas or file writes.
+async function bulkWorkbook(file) {
+  const data=new Uint8Array(await file.arrayBuffer()), dv=new DataView(data.buffer);
+  const u16=i=>dv.getUint16(i,true), u32=i=>dv.getUint32(i,true);
+  const check=ok=>{if(!ok) throw Error("Unsupported workbook");};
+  const decoder=new TextDecoder("utf-8",{fatal:true});
+  const end=data.length-22;
+  check(data.length<=512000 && end>0 && u32(end)===0x06054b50 && !u32(end+4) &&
+    u16(end+8)===u16(end+10) && u16(end+10)<=100);
+  let pos=u32(end+16);
+  const entries=new Map();
+  for(let i=0;i<u16(end+10);i++) {
+    check(pos<end && u32(pos)===0x02014b50);
+    const name=decoder.decode(data.slice(pos+46,pos+46+u16(pos+28)));
+    check(!entries.has(name) && !name.includes("..") && !/vbaProject|externalLinks/i.test(name));
+    entries.set(name,pos);
+    pos+=46+u16(pos+28)+u16(pos+30)+u16(pos+32);
+  }
+  check(pos===end && [...entries.keys()].filter(n=>/^xl\/worksheets\/[^/]+\.xml$/.test(n)).length===1);
+  async function xml(name) {
+    const i=entries.get(name);
+    check(i!==undefined);
+    const local=u32(i+42), method=u16(i+10), size=u32(i+24);
+    check(size<=128000 && !(u16(i+8)&1) && [0,8].includes(method) && u32(local)===0x04034b50);
+    const start=local+30+u16(local+26)+u16(local+28);
+    check(start+u32(i+20)<=u32(end+16));
+    let stream=new Blob([data.slice(start,start+u32(i+20))]).stream();
+    if(method===8) stream=stream.pipeThrough(new DecompressionStream("deflate-raw"));
+    const bytes=new Uint8Array(size);
+    let length=0;
+    for await (const chunk of stream) {
+      check(length+chunk.length<=size);
+      bytes.set(chunk,length);
+      length+=chunk.length;
+    }
+    let crc=-1;
+    for(const byte of bytes) {
+      crc^=byte;
+      for(let k=0;k<8;k++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+    }
+    check(length===size && (~crc>>>0)===u32(i+16));
+    const text=decoder.decode(bytes);
+    check(!/<!DOCTYPE|<!ENTITY/i.test(text));
+    const doc=new DOMParser().parseFromString(text,"application/xml");
+    check(!doc.querySelector("parsererror"));
+    return doc;
+  }
+  const book=await xml("xl/workbook.xml");
+  const sheets=book.querySelectorAll("sheet");
+  check(sheets.length===1 && (sheets[0].getAttribute("state")||"visible")==="visible");
+  const sheet=await xml("xl/worksheets/sheet1.xml");
+  check(!sheet.querySelector("f,mergeCell,hyperlink"));
+  const strings=entries.has("xl/sharedStrings.xml")?
+    [...(await xml("xl/sharedStrings.xml")).querySelectorAll("si")]:[];
+  const rows=[];
+  for(const cell of sheet.querySelectorAll("sheetData row c")) {
+    const row=Number(/^A([1-9]\d{0,2})$/.exec(cell.getAttribute("r"))?.[1]);
+    check(row<=101 && row>rows.length && cell.parentElement.getAttribute("hidden")!=="1");
+    const type=cell.getAttribute("t"), index=cell.querySelector("v")?.textContent;
+    const entry=type==="inlineStr"?cell.querySelector("is"):type==="s" && /^\d+$/.test(index)?strings[Number(index)]:null;
+    check(entry && entry.querySelectorAll("t").length===1);
+    const raw=entry.querySelector("t").textContent;
+    check(!/[\r\n]/.test(raw));
+    rows[row-1]=raw;
+  }
+  return rows.join("\n");
+}
