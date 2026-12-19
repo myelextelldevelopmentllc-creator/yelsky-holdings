@@ -18,6 +18,7 @@ with sync_playwright() as pw:
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
         import json
         page.goto(url+"#atlas")
+        expect(page.locator("#global-releases")).to_have_count(1)
         panel=page.locator("#global-releases")
         panel.locator("summary").first.click()
         def load(mode,rows,**opts):
