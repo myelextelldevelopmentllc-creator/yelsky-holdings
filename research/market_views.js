@@ -838,6 +838,64 @@ function filingTimeline(rows,cutoff) {
   return {ordered,conflicts:conflicts.size,rejected};
 }
 
+// Observe public publication metadata only. Never replace rows in a running analysis.
+function compareFilingPublication(current, candidate, now) {
+  function day(s) {
+    return typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+      new Date(s).toISOString().slice(0,10)===s;
+  }
+  const hash=s=>typeof s==="string" && /^[0-9a-f]{64}$/.test(s);
+  if (!day(current.as_of) || !hash(current.snapshot_id) ||
+      candidate?.release_policy!=="sec_issuers_v1" || !hash(candidate.snapshot_id) ||
+      !day(candidate.as_of) || candidate.as_of>now.toISOString().slice(0,10) ||
+      !Number.isSafeInteger(candidate.sec_issuers) || candidate.sec_issuers<3000 ||
+      !["filings","financial_facts"].every(k=>day(candidate.latest?.[k]) && candidate.latest[k]<candidate.as_of))
+    throw Error("Invalid publication");
+  const dayKey=candidate.as_of;
+  if (current.snapshot_id===candidate.snapshot_id) {
+    if (dayKey!==current.as_of) throw Error("Inconsistent publication");
+    return "Same SEC snapshot · filings before "+dayKey+".";
+  }
+  if (dayKey<current.as_of) return "Older publication returned · keep this snapshot.";
+  const difference=dayKey===current.as_of?"Different snapshot at the same cutoff":"Later cutoff available";
+  return difference+" · filings before "+dayKey+" · latest filing "+candidate.latest.filings+
+    ". Save your work before reloading to compare.";
+}
+
+// Reuse the workstation's single publication check. Hold the loaded snapshot
+// while the analyst is comparing filings. No issuer or watchlist is sent.
+let filingWatch=null;
+function mountPublicationWatch(panel) {
+  const label=tn("label"), opt=tn("input"), note=tn("p",undefined,"val-note");
+  opt.type="checkbox";
+  label.append(opt," Hold current snapshot and show SEC updates");
+  note.setAttribute("role","status");
+  panel.append(label,note);
+  const news=$("view-news");
+  function update() {
+    if (!panel.open || news.hidden) opt.checked=false;
+    if (!opt.checked) {
+      filingWatch=null;
+      note.textContent="Automatic refresh enabled. Select Hold to compare filings without a reload.";
+      return;
+    }
+    note.textContent="Holding this snapshot · checking the public manifest each minute while visible. Leaving resumes automatic refresh.";
+    filingWatch=latest=>{
+      try {
+        note.textContent="Holding this snapshot · "+compareFilingPublication(report,latest,new Date())+
+          " Checked "+new Date().toISOString().slice(11,19)+" UTC.";
+      } catch {
+        note.textContent="Holding this snapshot · publication unavailable or invalid. Next check in one minute while visible.";
+      }
+    };
+  }
+  opt.onchange=update;
+  panel.addEventListener("toggle",update);
+  window.addEventListener("pagehide",()=>{opt.checked=false;update();});
+  new MutationObserver(update).observe(news,{attributes:true,attributeFilter:["hidden"]});
+  update();
+}
+
 function mountFilingMonitor() {
   if ($("filing-monitor")) return;
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
@@ -916,6 +974,7 @@ function mountFilingMonitor() {
   panel.append(tn("summary","SEC filing monitor · Current reports and combination filings"),
     tn("p","Snapshot through "+lastDay+" · Search retained filings only. Alert after excludes the selected date. Watchlist checks run on this page. Tickers are current associations. Filings do not establish deal status.","val-note"),
     controls,status,output);
+  mountPublicationWatch(panel);
   panel.ontoggle=()=>draw(true);
   new MutationObserver(()=>{if(!$("view-news").hidden) draw(true);})
     .observe($("view-news"),{attributes:true,attributeFilter:["hidden"]});
