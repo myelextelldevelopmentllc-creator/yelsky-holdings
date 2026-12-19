@@ -32,7 +32,7 @@ def validate_manifest(data, now=None, max_hours=3):
         raise ValueError("Published snapshot timestamp has no timezone")
     age = now - stamp
     if age >= timedelta(hours=max_hours):
-        raise ValueError(f"Published snapshot is stale: generated {stamp.isoformat()}, age {age}")
+        raise StaleSnapshot(f"Published snapshot is stale: generated {stamp.astimezone(timezone.utc).isoformat()}")
     if age <= timedelta(minutes=-5):
         raise ValueError(f"Published snapshot is future dated: generated {stamp.isoformat()}")
     snapshot = data.get("snapshot_id")
@@ -106,7 +106,7 @@ def main():
         reason = "Cannot reach published site (not verified)"
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
         # Do not echo URLs, response bodies, credentials or untrusted values.
-        reason = "Invalid or stale published manifest (not verified)"
+        reason = "Invalid published manifest (not verified)"
     print(f"Published research health check failed: {reason}", file=sys.stderr)
     return 1
 

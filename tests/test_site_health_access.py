@@ -112,5 +112,5 @@ class SiteHealthAccessTests(unittest.TestCase):
                 patch.object(health, "fetch_manifest", return_value=expired), \
                 contextlib.redirect_stderr(io.StringIO()) as stderr:
             self.assertEqual(health.main(), 1)
-        self.assertIn("2000-01-01T00:00:00+00:00 is stale", stderr.getvalue())
+        self.assertIn("stale: generated 2000-01-01T00:00:00+00:00", stderr.getvalue())
         self.assertNotIn("PRIVATE", stderr.getvalue())
