@@ -36,7 +36,6 @@ def run():
             try:
                 with client.open(req,timeout=45) as response:
                     report=json.loads(response.read(2048))
-                    print("Kystverket",response.headers.get("X-Kystverket"))
                 break
             except HTTPError as exc:
                 if exc.code!=403:
