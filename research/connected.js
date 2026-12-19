@@ -23,7 +23,10 @@ function marketPanel(host, symbol, newsOnly=false, open=false) {
   const body=tn("div",undefined,"feed-grid");
   const title=newsOnly ? "Stock market news" : symbol+" · Price, market cap & news";
   const button=tb(title,()=>show(!body.childElementCount));
-  const prices=symbol?pricePanel(symbol):null;
+  const prices=symbol?pricePanel(symbol,()=>{
+    if(!body.childElementCount) show(true);
+    body.scrollIntoView({block:"nearest"});
+  }):null;
   function show(active) {
     prices?.disconnect();
     body.replaceChildren();
@@ -58,7 +61,7 @@ function initConnected() {
   heading.after(room);
   if (report.news_status!=="available") $("news-query").closest("section").hidden=true;
   marketPanel(room,"",true);
-  $("price-connection").textContent="Market · owner live quotes and public displays";
+  $("price-connection").textContent="Market · quotes and provider news";
   function disconnect() {
     $("personal-stream")?.disconnect();
     $("owner-price")?.disconnect();
@@ -438,11 +441,63 @@ function personalStream(symbol) {
 // The public widget and the private price service have distinct data paths.
 // The one-time approval code cannot be used as a bearer credential.
 const priceHost="https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev";
-function pricePanel(symbol) {
+const marketDeviceKey="yelsky.quote.device";
+function marketDevice() {
+  const key=readPreference(marketDeviceKey,"");
+  return /^[a-f0-9]{64}$/.test(key)?key:"";
+}
+// Private setup is intentional and isolated from all public research actions.
+function privateFeedSettings(onForget) {
+  const panel=tn("details"), box=tn("div"), note=tn("p");
+  panel.id="private-feed-settings";
+  note.setAttribute("role","status");
+  const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
+  let version=0;
+  const reset=()=>{
+    version++;
+    box.replaceChildren();
+    note.textContent=marketDevice()?"Device key saved locally. A saved key alone does not verify access.":"Using public sources.";
+    $("owner-price")?.disconnect();
+  };
+  const setup=tb("Set up private feeds",async()=>{
+    reset();
+    const current=version;
+    try {
+      const key=marketDevice()||hex(crypto.getRandomValues(new Uint8Array(32)));
+      localStorage.setItem(marketDeviceKey,key);
+      const input=new TextEncoder().encode("yelsky-market-v1/"+key);
+      const code=tn("input");
+      code.value=hex(new Uint8Array(await crypto.subtle.digest("SHA-256",input)));
+      if(version!==current||key!==marketDevice()||!panel.open) return;
+      code.readOnly=true;
+      code.setAttribute("aria-label","Public device fingerprint");
+      const copy=tb("Copy fingerprint",async()=>{
+        try {await navigator.clipboard.writeText(code.value);copy.textContent="Copied";}
+        catch {code.select();}
+      });
+      note.textContent="For private services only, run the GitHub workflow with approve and paste this public fingerprint into device. The 30-day grant replaces the previous browser. Then check connections.";
+      box.replaceChildren(code,copy,connectedLink("Device settings on GitHub ↗","https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/workflows/quote-device.yml"));
+    } catch {note.textContent="Private setup needs secure storage. Public sources remain available.";}
+  });
+  const forget=tb("Forget price access",()=>{
+    try {localStorage.removeItem(marketDeviceKey);onForget();reset();note.textContent="Local device key removed. Revoke its grant in GitHub if needed.";}
+    catch {note.textContent="Could not clear browser storage.";}
+  });
+  panel.append(tn("summary","Private feed settings"),setup,forget,note,box);
+  panel.ontoggle=reset;
+  window.addEventListener("storage",event=>{if(!event.key||event.key===marketDeviceKey) reset();});
+  window.addEventListener("pagehide",reset);
+  return panel;
+}
+function pricePanel(symbol,openPublic) {
   const ticker=symbol.split(":")[1], card=tn("section",undefined,"price-card");
   card.id="owner-price";
-  const status=tn("output"),details=tn("div");
-  const deviceKey="yelsky.quote.device";
+  const status=tn("output");
+  function publicIds() {
+    const row=terminalState.selected;
+    ids.replaceChildren(tn("span",symbol+(row?.cik?" · SEC CIK "+row.cik:"")+" · FIGI unverified · "),
+      connectedLink("Search OpenFIGI ↗","https://www.openfigi.com/search?query="+encodeURIComponent(ticker)));
+  }
   const ids=tn("div"), lookup=tb("Look up FIGIs",findIds);
   ids.setAttribute("role","status");
   let mapping;
@@ -456,9 +511,9 @@ function pricePanel(symbol) {
     const current=mapping=new AbortController();
     lookup.disabled=true;
     try {
-      const token=localStorage.getItem(deviceKey);
+      const token=marketDevice();
       if(!/^[a-f0-9]{64}$/.test(token)) {
-        ids.textContent="Select Live price to enroll this browser first.";
+        publicIds();
         return;
       }
       ids.textContent="Checking OpenFIGI for "+ticker+"…";
@@ -467,12 +522,12 @@ function pricePanel(symbol) {
         headers:{Authorization:"Bearer "+token},signal:AbortSignal.any([current.signal,AbortSignal.timeout(12000)])});
       if(current.signal.aborted||!card.isConnected) return;
       if(res.status===403||res.status===401) {
-        ids.textContent="Select Live price to approve this browser.";
+        publicIds();
         return;
       }
       if(!res.ok) throw Error();
       const data=await res.json();
-      if(current.signal.aborted||!card.isConnected||localStorage.getItem(deviceKey)!==token) return;
+      if(current.signal.aborted||!card.isConnected||marketDevice()!==token) return;
       if(data.symbol!==ticker||!Array.isArray(data.candidates)||data.candidates.length>20) throw Error();
       const count=data.candidates.length;
       const label=count>1?count+" candidates · ambiguous":count?"1 candidate":"No matching identifier";
@@ -487,35 +542,22 @@ function pricePanel(symbol) {
         ids.append(line);
       }
     } catch {
-      if(!current.signal.aborted) ids.textContent="Identifier lookup unavailable. No match assumed.";
+      if(!current.signal.aborted) publicIds();
     } finally {if(mapping===current) lookup.disabled=false;}
   }
   let timer,controller,running=false;
-  const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
   function stop() {
     clearIds();
     clearTimeout(timer);
     controller?.abort();
     running=false;
-    toggle.textContent="Live price";
-    details.replaceChildren();
+    toggle.textContent="Show price";
     status.textContent="";
   }
-  async function approval(device) {
-    const input=new TextEncoder().encode("yelsky-market-v1/"+device);
-    const fingerprint=hex(new Uint8Array(await crypto.subtle.digest("SHA-256",input)));
-    if(!running||!card.isConnected) return;
-    status.textContent="Owner approval required for this browser.";
-    const code=tn("input");
-    code.value=fingerprint;code.readOnly=true;
-    code.setAttribute("aria-label","Public device approval code");
-    const copy=tb("Copy approval code",async()=>{
-      try {await navigator.clipboard.writeText(fingerprint);copy.textContent="Copied";}
-      catch {code.select();}
-    });
-    details.replaceChildren(tn("p","Copy this browser’s public code. Open GitHub, select Run workflow, keep approve selected and paste the code into device. Run it, then check access here. Approval lasts 30 days and replaces your previous device."),
-      code,copy,connectedLink("Approve on GitHub ↗","https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/workflows/quote-device.yml"),
-      tb("Check access",()=>poll(device)));
+  function publicPrice(){
+    stop();
+    openPublic();
+    status.textContent=ticker+" · TradingView · US prices may be delayed.";
   }
   async function poll(device) {
     clearTimeout(timer);
@@ -531,13 +573,13 @@ function pricePanel(symbol) {
         credentials:"omit",redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",
         headers:{Authorization:"Bearer "+device},signal:AbortSignal.any([current.signal,AbortSignal.timeout(12000)])});
       if(current.signal.aborted) return;
-      if(result.status===403) return await approval(device);
+      if(result.status===401||result.status===403) return publicPrice();
       if(!result.ok) throw Error();
       const {price,observed,checked,symbol:returned}=await result.json();
       if(current.signal.aborted) return;
       if(ticker!==returned||!Number.isFinite(price)||price<=0||!Number.isFinite(observed)||
          !Number.isFinite(checked)||observed>checked+5000||observed<=0) throw Error();
-      details.replaceChildren();
+      if(marketDevice()!==device) return stop();
       const recent=checked-observed<60000;
       status.textContent=ticker+" · $"+price.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:6})+
         (recent?" · recent quote":" · last reported price")+" · "+new Date(observed).toISOString().slice(0,19).replace("T"," ")+
@@ -545,31 +587,20 @@ function pricePanel(symbol) {
       timer=setTimeout(()=>poll(device),5000);
     } catch {
       if(current.signal.aborted) return;
-      status.textContent="Price unavailable. Retrying in 30 seconds.";
-      timer=setTimeout(()=>poll(device),30000);
+      publicPrice();
     }
   }
-  const toggle=tb("Live price",()=>{
+  const toggle=tb("Show price",()=>{
     if(running) return stop();
+    const device=marketDevice();
+    if(!device) return publicPrice();
     running=true;
     toggle.textContent="Stop live price";
-    try {
-      let device=localStorage.getItem(deviceKey);
-      if(!/^[a-f0-9]{64}$/.test(device)) {
-        device=hex(crypto.getRandomValues(new Uint8Array(32)));
-        localStorage.setItem(deviceKey,device);
-      }
-      status.textContent="Checking owner access…";
-      poll(device);
-    } catch {stop();status.textContent="This browser must allow local storage.";}
+    status.textContent="Checking Finnhub…";
+    poll(device);
   });
-  const forget=tb("Forget price access",()=>{
-    stop();
-    localStorage.removeItem(deviceKey);
-    status.textContent="Browser access cleared. Revoke the previous device in GitHub if needed.";
-  });
-  card.append(toggle,tn("span"," Finnhub · owner access · no API token needed in Graphite","val-note"),status,details,forget);
-  card.append(tn("p","Send "+ticker+" as a US equity ticker to OpenFIGI. Candidates need independent confirmation.","val-note"),lookup,ids);
+  lookup.title="Look up US ticker candidates. Verify the exchange and share class independently.";
+  card.append(toggle,lookup,status,ids);
   card.disconnect=stop;
   return card;
 }

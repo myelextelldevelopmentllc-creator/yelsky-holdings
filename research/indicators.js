@@ -172,22 +172,29 @@ function initSourceDesk() {
     clear();
     const request=current=new AbortController();
     try {
-      const token=localStorage.getItem("yelsky.quote.device");
-      if(!/^[a-f0-9]{64}$/.test(token)) {
-        info.textContent="Enroll this browser under Market → Live price first.";
-        return;
-      }
-      info.textContent="Checking access…";
-      const res=await fetch(priceHost+"/availability",{credentials:"omit",redirect:"error",cache:"no-store",
-        headers:{Authorization:"Bearer "+token},signal:AbortSignal.any([request.signal,AbortSignal.timeout(12000)])});
+      const token=marketDevice();
+      const options={credentials:"omit",redirect:"error",cache:"no-store",
+        signal:AbortSignal.any([request.signal,AbortSignal.timeout(12000)])};
+      info.textContent="Checking published sources…";
+      const res=token?await fetch(priceHost+"/availability",{...options,headers:{Authorization:"Bearer "+token}}):null;
       if(request.signal.aborted) return;
-      if(res.status===403||res.status===401) {
-        info.textContent="Approval required. Open Market → Live price to enroll this browser.";
+      if(!res?.ok) {
+        const published=await fetch(priceHost+"/series",options);
+        if(!published.ok) throw Error();
+        const {checked,series}=await published.json();
+        if(request.signal.aborted) return;
+        for(const [id,[title,,source,url]] of Object.entries(metrics)) {
+          const last=series[id]?.at(-1);
+          if(!Array.isArray(last)||!Number.isFinite(last[1])) continue;
+          const row=tn("div",undefined,"source-line");
+          row.append(connectedLink(title+" ↗",url),tn("span",source+" · "+last[0]));
+          lines.append(row);
+        }
+        info.textContent=lines.childElementCount+" published series · "+when(checked)+" · Public coverage only";
         return;
       }
-      if(!res.ok) throw Error();
       const {checked,sources}=await res.json();
-      if(request.signal.aborted||localStorage.getItem("yelsky.quote.device")!==token) return;
+      if(request.signal.aborted||marketDevice()!==token) return;
       let passed=0;
       const list=Object.entries(sources).sort(([a],[b])=>(names[a]||a).localeCompare(names[b]||b));
       for(const [name,result] of list) {
@@ -207,11 +214,11 @@ function initSourceDesk() {
       if(!request.signal.aborted) {lines.replaceChildren();info.textContent="Provider report unavailable.";}
     }
   });
-  panel.append(tn("summary","Provider connections · owner only"),
+  panel.append(tn("summary","Provider connections"),
     tn("p","These checks cover individual requests. Access to a sample does not establish a live feed or publishing rights."),
-    inspect,info,lines);
+    inspect,info,lines,privateFeedSettings(clear));
   $("private-storage").append(panel);
-  panel.ontoggle=()=>{if(!panel.open) clear();};
+  panel.ontoggle=()=>{if(!panel.open) {clear();$("private-feed-settings").open=false;}};
   new MutationObserver(()=>{if($("view-data").hidden){panel.open=false;clear();}})
     .observe($("view-data"),{attributes:true,attributeFilter:["hidden"]});
   window.addEventListener("pagehide",clear);
@@ -238,26 +245,36 @@ function initUkRegister() {
     line.append(tn("strong",title),tn("span",value||"Not supplied"));
     return line;
   }
+  function registerLinks(action,value) {
+    const url=base+"company/"+encodeURIComponent(value);
+    if(action==="search") {
+      message.replaceChildren(connectedLink("Search Companies House for “"+value+"” ↗",base+"search/companies?q="+encodeURIComponent(value)));
+    } else {
+      message.replaceChildren(connectedLink(value+" · Profile ↗",url)," · ",
+        connectedLink("Filings ↗",url+"/filing-history")," · ",connectedLink("Registered charges ↗",url+"/charges"));
+    }
+  }
   async function request(action,value) {
     clear(action==="search");
     const controller=current=new AbortController();
     if(action==="search" && value.length<2) {message.textContent="Enter at least two characters.";return;}
     if(action!=="search" && !/^[A-Z0-9]{8}$/.test(value)) {message.textContent="Use the full eight-character registration number.";return;}
     try {
-      const key=localStorage.getItem("yelsky.quote.device");
-      if(!/^[a-f0-9]{64}$/.test(key)) {message.textContent="Enroll this browser under Market → Live price to search here, or use the official register.";return;}
+      const key=marketDevice();
+      if(!key) return registerLinks(action,value);
       message.textContent="Querying Companies House…";
       const res=await fetch(priceHost+"/uk-register",{method:"POST",credentials:"omit",redirect:"error",
         headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify({action,value}),
         signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]),referrerPolicy:"no-referrer",cache:"no-store"});
       if(controller.signal.aborted) return;
       if(!res.ok) {
-        message.textContent=({400:"Check your company name or number.",401:"Owner approval required.",403:"Owner approval required.",
+        if(res.status===401||res.status===403) return registerLinks(action,value);
+        message.textContent=({400:"Check your company name or number.",
           404:"No record returned for this request. Check the register directly.",429:"Request limit reached. Please wait."})[res.status]||"Register unavailable. Try the official site.";
         return;
       }
       const data=await res.json();
-      if(controller.signal.aborted||localStorage.getItem("yelsky.quote.device")!==key) return;
+      if(controller.signal.aborted||marketDevice()!==key) return;
       const stamp=" · Companies House · "+new Date(data.checked).toISOString().slice(0,16).replace("T"," ")+" UTC";
       if(action==="search") {
         message.textContent=data.matches.length+" matches shown (first 10)"+stamp;
@@ -301,7 +318,7 @@ function initUkRegister() {
   entry.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();search.click();}};
   controls.append(entry,search,direct,tb("Clear search",reset));
   host.append(tn("div","UK / COMPANY REGISTRY","eyebrow"),tn("h2","Companies House"),
-    tn("p","Owner lookup sends only this query or company number to Companies House. Results stay in this tab. Verify the number and filings before linking an issuer.","val-note"),
+    tn("p","Open the official register, or use a connected private feed for results here. Verify the number and filings before linking an issuer.","val-note"),
     controls,message,matches,detail,tn("p","Contains public sector information licensed under the Open Government Licence v3.0.","val-note"),
     connectedLink("Official register ↗",base)," · ",connectedLink("Licence ↗","https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"));
   const parent=$("view-identity");

@@ -175,7 +175,7 @@ def market(page):
     assert not page.locator("#issuer-market iframe").count()
     page.locator("#monitor-body tr").first.get_by_text("Market",exact=True).click()
     expect(page.locator("#issuer-market .feed-grid iframe")).to_have_count(2)
-    expect(page.locator("#owner-price").get_by_text("Live price",exact=True)).to_be_visible()
+    expect(page.locator("#owner-price").get_by_text("Show price",exact=True)).to_be_visible()
     assert all("NASDAQ%3AAAPL" in f.get_attribute("src") for f in page.locator("#issuer-market .feed-grid iframe").all())
     if online:
         for name in ("quote","news"):
@@ -186,19 +186,28 @@ def market(page):
                 expect(frame.locator("body")).to_contain_text(re.compile(r"\d+\.\d+"),timeout=20000)
             else:
                 expect(frame.locator("a[href]").first).to_be_attached(timeout=20000)
-    if online and "holdings-research" in URL:
-        owner=page.locator("#owner-price")
-        owner.get_by_text("Live price",exact=True).click()
-        expect(owner.locator("output")).to_contain_text("Owner approval required",timeout=15000)
-        code=owner.locator("input").input_value()
-        assert re.fullmatch(r"[a-f0-9]{64}",code)
-        assert page.evaluate("localStorage.getItem('yelsky.quote.device')")!=code
-        owner.get_by_text("Forget price access").click()
-        assert page.evaluate("localStorage.getItem('yelsky.quote.device')") is None
-        print("Unapproved owner quote denied and device forgotten")
+    owner=page.locator("#owner-price")
+    owner.get_by_text("Show price",exact=True).click()
+    expect(owner.locator("output")).to_contain_text("TradingView")
+    expect(page.locator("#issuer-market .feed-grid iframe")).to_have_count(2)
+    assert page.evaluate("localStorage.getItem('yelsky.quote.device')") is None
+    owner.get_by_text("Look up FIGIs").click()
+    expect(owner.locator("a")).to_have_attribute("href","https://www.openfigi.com/search?query=AAPL")
+    expect(owner).to_contain_text("SEC CIK")
     if not online:
-        owner=page.locator("#owner-price")
-        owner.get_by_text("Live price",exact=True).click()
+        page.evaluate("localStorage.setItem('yelsky.quote.device','b'.repeat(64))")
+        for status in (401,403):
+            target="https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev/"
+            for path in ("quote/","identifiers/"):
+                page.route(target+path+"**",lambda r:r.fulfill(status=status,headers={"Access-Control-Allow-Origin":"*"}),times=1)
+            owner.get_by_text("Show price",exact=True).click()
+            expect(owner.locator("output")).to_contain_text("TradingView")
+            owner.get_by_text("Look up FIGIs").click()
+            expect(owner).to_contain_text("FIGI unverified")
+            expect(page.locator("#issuer-market iframe")).to_have_count(2)
+            expect(owner).not_to_contain_text("approval")
+        page.evaluate("localStorage.setItem('yelsky.quote.device','a'.repeat(64))")
+        owner.get_by_text("Show price",exact=True).click()
         expect(owner.locator("output")).to_contain_text("last reported price")
         expect(owner.locator("output")).to_contain_text("$212.45")
         owner.get_by_text("Stop live price").click()
