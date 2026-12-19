@@ -125,7 +125,194 @@ function atlasLayer(map, observed, selection) {
     "Reference points are undated. The cutoff applies only to local asset observations. Open Live transport for current regional positions."].filter(Boolean).join(" · ");
 }
 
+// Static Natural Earth points only. No positions, uploads, live availability or
+// country assignment are derived from the selected coordinates.
+function atlasDirectory(points) {
+  const normalize = text => text.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+  const records = [];
+  for (const [id,row] of points.entries()) {
+    const [kind,name,lon,lat] = row;
+    if (!["port","airport"].includes(kind) || row.length !== 4) continue;
+    if (typeof name !== "string" || !name.trim() || !Number.isFinite(lon) || Math.abs(lon)>180 ||
+        !Number.isFinite(lat) || Math.abs(lat)>90) throw Error("Invalid transport reference.");
+    records.push({id,kind,name,lon,lat,search:normalize(name)});
+  }
+  const matches = query => {
+    const terms = normalize(query).trim().split(/\s+/);
+    return records.filter(r => terms.every(term => r.search.includes(term)));
+  };
+  const angular = Math.PI/180;
+  function nearest(origin, {kind="", query="", unit="km", radius=""}={}) {
+    const units = {km:1, nmi:1.852, mi:1.609344};
+    if (!Object.hasOwn(units,unit) || !["","port","airport"].includes(kind))
+      throw Error("Select a valid facility type and distance unit.");
+    if (!origin || !Number.isFinite(origin.lat) || Math.abs(origin.lat)>90 ||
+        !Number.isFinite(origin.lon) || Math.abs(origin.lon)>180)
+      throw Error("Enter latitude from −90 to 90 and longitude from −180 to 180.");
+    if (radius !== "" && (!Number.isFinite(radius) || radius<0))
+      throw Error("Enter a nonnegative radius in kilometres or leave it blank.");
+    const results = [];
+    for (const point of matches(query)) {
+      if (point.id === origin.id || (kind && point.kind !== kind)) continue;
+      // Haversine with shortest longitude difference, including ±180°.
+      const dy = (point.lat-origin.lat)*angular;
+      const delta = Math.abs(point.lon-origin.lon);
+      const dx = Math.min(delta,360-delta)*angular;
+      const poles = Math.abs(origin.lat)===90 || Math.abs(point.lat)===90;
+      const h = Math.sin(dy/2)**2 + (poles ? 0 :
+        Math.cos(origin.lat*angular)*Math.cos(point.lat*angular)*Math.sin(dx/2)**2);
+      const km = 2*6371.0088*Math.asin(Math.sqrt(Math.min(1,h)));
+      if (radius === "" || km <= radius) results.push({point,distance:km/units[unit]});
+    }
+    return results.sort((a,b)=>a.distance-b.distance || a.point.id-b.point.id);
+  }
+  return {records,matches,nearest};
+}
+
+function mountAtlasDistances() {
+  if ($("port-distance")) return;
+  const panel = tn("details");
+  panel.id = "port-distance";
+  panel.append(tn("summary","Nearest ports and airports · measure distance"));
+  $("atlas-input").closest("details").before(panel);
+  panel.ontoggle = () => {
+    if (!panel.open) return;
+    panel.ontoggle = null;
+    const directory = atlasDirectory(atlasData.points);
+    const source = tn("p","Natural Earth v5.1.2 · undated reference points · ","val-note");
+    for (const kind of ["port","airport"]) {
+      const count = directory.records.filter(row=>row.kind===kind).length;
+      const link = tn("a",count.toLocaleString("en-US")+" "+kind+"s");
+      link.href = atlasData.sources[kind].url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      source.append(link," · ");
+    }
+    source.append("Partial coverage. The map cutoff, imported observations and live traffic do not enter this calculation.");
+    const grid = tn("div",undefined,"scan-grid");
+    function field(title, options) {
+      const label = tn("label",title);
+      const input = tn(options ? "select" : "input");
+      if (options) {
+        for (const [value,text] of options) input.add(new Option(text,value));
+      } else {
+        input.autocomplete = "off";
+        input.maxLength = 80;
+        input.type = "search";
+      }
+      label.append(input);
+      grid.append(label);
+      return input;
+    }
+    const mode = field("Origin type",[["reference","Port or airport"],["manual","Enter coordinates"]]);
+    const search = field("Find origin");
+    search.placeholder = "Name or airport code";
+    const selected = field("Origin reference",[]);
+    const latitude = field("Latitude (°)");
+    const longitude = field("Longitude (°)");
+    const kind = field("Destination type",[["","Ports and airports"],["port","Ports"],["airport","Airports"]]);
+    const query = field("Find destination");
+    query.placeholder = "Optional name or code";
+    const range = field("Radius (km)");
+    range.placeholder = "Any distance";
+    const unit = field("Display unit",[["km","Kilometres (km)"],["nmi","Nautical miles (nmi)"],["mi","Miles (mi)"]]);
+    const status = tn("p"), results = tn("div"), controls = tn("div",undefined,"monitor-controls");
+    status.setAttribute("role","status");
+    const position = row => row.lat.toFixed(4)+"°, "+row.lon.toFixed(4)+"°";
+    const title = row => row.name+" · "+row.kind+" · "+position(row);
+    function choices() {
+      const available = directory.matches(search.value).sort((a,b)=>a.name.localeCompare(b.name,"en"));
+      selected.replaceChildren(new Option(available.length ? "Choose one of "+available.length+" matches" : "No matches",""));
+      for (const row of available) selected.add(new Option(title(row),String(row.id)));
+      if (available.length===1) selected.selectedIndex = 1;
+    }
+    function decimal(input) {
+      const value = input.value.trim();
+      if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value))
+        throw Error("Use decimal degrees and a numeric radius. Enter both coordinates when using a custom origin.");
+      return Number(value);
+    }
+    function draw() {
+      const manual = mode.value === "manual";
+      for (const input of [search,selected]) input.parentElement.hidden = manual;
+      for (const input of [latitude,longitude]) input.parentElement.hidden = !manual;
+      results.replaceChildren();
+      controls.replaceChildren();
+      controls.append(tb("Reset distance search",() => {
+        for (const input of [search,latitude,longitude,query,range]) input.value = "";
+        for (const input of [mode,kind,unit]) input.selectedIndex = 0;
+        choices();
+        draw();
+        search.focus();
+      }));
+      const ref = directory.records.find(r=>String(r.id)===selected.value);
+      if (!manual && !ref) {
+        status.textContent = selected.options.length>1 ?
+          "Choose an origin by name, type and coordinates or enter coordinates." : "No matching origin in these references.";
+        return;
+      }
+      let origin, rows;
+      const u = unit.value;
+      try {
+        origin = manual ? {name:"Entered coordinates",lat:decimal(latitude),lon:decimal(longitude)} : ref;
+        rows = directory.nearest(origin,{kind:kind.value, query:query.value, unit:u,
+          radius:range.value.trim() ? decimal(range) : ""});
+      } catch (err) {
+        status.textContent = err.message;
+        return;
+      }
+      const caption = (manual ? origin.name+" · "+origin.lat+"°, "+origin.lon+"°" : title(origin));
+      if (!rows.length) {
+        status.textContent = caption+" · No other matching reference in range.";
+        return;
+      }
+      let offset = 0;
+      const pageSize = 8;
+      const prev = tb("Previous distances",()=>{offset-=pageSize;page();});
+      const next = tb("Next distances",()=>{offset+=pageSize;page();});
+      controls.append(prev,next,tb("Export distances and coordinates",() => {
+        const sourceOf = p => p.kind ? atlasData.sources[p.kind].url : "User coordinates";
+        terminalCSV([["origin","origin_lat","origin_lon","origin_source","rank","kind","destination","latitude","longitude",
+          "distance","unit","method","reference_date","source"],...rows.map(({point,distance},i)=>
+          [origin.name,origin.lat,origin.lon,sourceOf(origin),i+1,point.kind,point.name,point.lat,point.lon,
+            Number(distance.toPrecision(8)),u,"Great circle, spherical radius 6371.0088 km","Undated",sourceOf(point)])],
+        "atlas-reference-distances.csv");
+      }));
+      function page() {
+        prev.disabled = offset===0;
+        next.disabled = offset+pageSize>=rows.length;
+        status.textContent = caption+" · Results "+(offset+1)+"–"+Math.min(rows.length,offset+pageSize)+" of "+rows.length;
+        results.replaceChildren(terminalTable(["Rank","Type","Destination","Latitude (°)","Longitude (°)","Distance ("+u+")","Compare"],
+          rows.slice(offset,offset+pageSize).map(({point,distance},i)=>{
+            const set = tb("Use as origin",()=>{
+              mode.value = "reference";
+              search.value = point.name;
+              choices();
+              selected.value = String(point.id);
+              query.value = "";
+              draw();
+              selected.focus();
+            });
+            set.setAttribute("aria-label","Use as origin · "+title(point));
+            return [offset+i+1,point.kind,point.name,point.lat.toFixed(4),point.lon.toFixed(4),
+              distance>0 && distance<0.1 ? "<0.1" : distance.toFixed(1),set];
+          })));
+      }
+      page();
+    }
+    grid.oninput = event => {
+      if (event.target===search) choices();
+      draw();
+    };
+    panel.append(source,grid,tn("p","Approximate great-circle distances · spherical radius 6,371.0088 km. No route, operating status or travel time. Coordinates stay in this tab unless you export them.","val-note"),
+      status,controls,results);
+    choices();
+    draw();
+  };
+}
+
 function renderAtlas() {
+  mountAtlasDistances();
   const selection = $("atlas-place"), map = $("atlas-map");
   const {code, year, label, rows, published} = graphiteGeography.current();
   const observed = new Map(rows.map(r => [r.code, r]));
