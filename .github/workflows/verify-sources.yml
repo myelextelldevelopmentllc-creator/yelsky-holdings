@@ -1,0 +1,27 @@
+name: Verify published Graphite indicators and privacy
+on:
+  workflow_dispatch:
+    inputs:
+      site:
+        type: choice
+        options: [yelsky-graphite, yelsky-holdings-research]
+        required: true
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check displayed releases from independent Chromium profiles
+        env:
+          SITE: ${{ inputs.site }}
+        run: |
+          [[ "$SITE" == yelsky-graphite || "$SITE" == yelsky-holdings-research ]]
+          python3 -m pip install playwright
+          python3 -m playwright install chromium
+          python3 -u tests/browser_sources.py "https://$SITE.myel-extelldevelopmentllc.workers.dev/"

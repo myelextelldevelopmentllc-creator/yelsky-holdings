@@ -69,6 +69,7 @@ function initConnected() {
   window.addEventListener("pagehide",disconnect);
   initTraffic();
   initVault();
+  initSourceDesk();
 }
 function initTraffic() {
   const panel=tn("details",undefined,"connected-panel"), controls=tn("div",undefined,"monitor-controls");

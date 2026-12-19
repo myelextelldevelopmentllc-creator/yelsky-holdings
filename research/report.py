@@ -297,7 +297,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     template = template.replace("/*TERMINAL_CODE*/", (Path(__file__).parent / "terminal.js").read_text(encoding="utf-8"))
     template = template.replace("/*TERMINAL_SHELL_CODE*/", (Path(__file__).parent / "terminal_shell.js").read_text(encoding="utf-8"))
     graphite = "\n".join((Path(__file__).parent / script).read_text(encoding="utf-8")
-                         for script in ("graphite_plots.js", "graphite.js", "connected.js", "vault.js"))
+                         for script in ("graphite_plots.js", "graphite.js", "connected.js", "vault.js", "indicators.js"))
     atlas = (Path(__file__).parent / "atlas_data.json").read_text(encoding="utf-8")
     template = template.replace("/*GRAPHITE_CODE*/", graphite.replace("/*ATLAS_DATA*/null", atlas))
     template = template.replace("/*INTERFACE_CODE*/", (Path(__file__).parent / "interface.js").read_text(encoding="utf-8"))
