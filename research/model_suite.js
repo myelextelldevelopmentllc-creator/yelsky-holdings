@@ -187,6 +187,7 @@ function dcfScenarioSet(
   });
 }
 function renderThreeStatement(host, row, onSections, draft = {}) {
+  if (report.sec_issuers) host.append(actionReviewPanel(row));
   if (row.category === "operating") renderDealModels(host, row);
   host.append(
     valElement("h3", "Linked three-statement forecast"),
@@ -830,5 +831,186 @@ function dealDirectoryPanel() {
   panel.append(tn("summary","Transactions · precedents, offerings, buybacks and participants"),
     tn("p","Local market sample independent of the model issuer. Search changes the credit universe. Use comparable terms and unscaled currency amounts. No industry league coverage implied.","val-note"),
     controls,help,status,output);
+  return panel;
+}
+
+// Review the form metadata retained by recent_event_filings, not the private
+// transaction directory. A CIK groups disclosures, never deals or instruments.
+function actionReviewCases(rows,asOf,before) {
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  if (!day(asOf) || !day(before) || before>asOf) throw Error("Use a valid filing cutoff through "+asOf+".");
+  const start=new Date(Date.parse(asOf)-90*86400000).toISOString().slice(0,10);
+  if (before<=start) throw Error("Select a filing cutoff after the retained window starts on "+start+".");
+  const forms=new Map([
+    ["S-4",["Registration","Check the securities, consideration and conditions in the registration statement."]],
+    ["425",["Communication","Check the speakers, parties and transaction references in the communication."]],
+    ["DEFM14A",["Merger proxy","Check the proposals, meeting date and voting requirements in the proxy."]],
+    ["13E-3",["Going private","Check the reporting parties, purpose, fairness and terms in the statement."]],
+    ["8-K",["Context","Check whether the current report or exhibits actually concern this review."]]
+  ]);
+  const byIssuer=new Map();
+  let rejected=0, conflicts=0;
+  for (const row of rows) {
+    if (!Array.isArray(row?.event_evidence) || !row.event_evidence.length) continue;
+    if (typeof row.cik!=="string" || !/^\d{1,10}$/.test(row.cik) || !Number(row.cik)) {
+      rejected+=row.event_evidence.length;
+      continue;
+    }
+    const cik=row.cik.padStart(10,"0");
+    if (!byIssuer.has(cik)) byIssuer.set(cik,{cik,name:row.name,symbols:new Set(),records:new Map()});
+    const issuer=byIssuer.get(cik);
+    if (typeof row.ticker==="string" && row.ticker) issuer.symbols.add(row.ticker);
+    for (const r of row.event_evidence) {
+      const filed=r?.filing_date, accession=r?.accession, form=r?.form;
+      if (!day(filed)) {rejected++;continue;}
+      if (filed<start || filed>=before) continue;
+      if (typeof accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(accession) ||
+          !Number(accession.slice(0,10)) || !Number(accession.slice(-6))) {rejected++;continue;}
+      const amendment=typeof form==="string" && form.endsWith("/A");
+      const base=amendment?form.slice(0,-2):form;
+      const doc=typeof r.primary_document==="string" && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}$/.test(r.primary_document)
+        ?r.primary_document:null;
+      const records=issuer.records;
+      if (records.has(accession)) {
+        const prior=records.get(accession);
+        if (prior && (prior.form!==form || prior.filed!==filed || prior.doc!==doc)) {
+          records.set(accession,null);
+          conflicts++;
+        }
+        continue;
+      }
+      // Index links are derived only from a validated issuer and accession.
+      const url="https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm";
+      records.set(accession,{filed,accession,form,base,amendment,doc,url});
+    }
+  }
+  const issuers=[];
+  for (const {cik,name,symbols,records} of byIssuer.values()) {
+    const filings=[...records.values()].filter(r=>r && forms.has(r.base) && r.form!=="425/A")
+      .sort((a,b)=>b.filed.localeCompare(a.filed)||a.accession.localeCompare(b.accession));
+    const candidates=filings.filter(r=>r.base!=="8-K");
+    if (!candidates.length) continue;
+    for (const r of filings) {
+      [r.kind,r.check]=forms.get(r.base);
+      if (r.amendment) r.earlier=filings.filter(x=>x.form===r.base && x.filed<r.filed).length;
+    }
+    const amendments=candidates.filter(r=>r.amendment).length;
+    const gaps=candidates.filter(r=>r.earlier===0).length;
+    issuers.push({cik,name,symbols:[...symbols].sort(),filings,candidates,amendments,gaps,
+      latest:candidates[0].filed});
+  }
+  issuers.sort((a,b)=>b.latest.localeCompare(a.latest)||a.cik.localeCompare(b.cik));
+  return {issuers,start,before,rejected,conflicts};
+}
+
+function actionReviewPanel(selected) {
+  const panel=tn("details",undefined,"health-section");
+  panel.id="action-review";
+  const controls=tn("div",undefined,"monitor-controls"), date=tn("input"), query=tn("input"), focus=tn("select");
+  const status=tn("p","","val-note"), queue=tn("div"), review=tn("div");
+  status.setAttribute("role","status");
+  date.type="date";
+  date.value=date.max=report.as_of;
+  query.type="search";
+  query.placeholder="Ticker or CIK";
+  for (const [title,value] of [["All candidates","all"],["With amendments","amended"],
+      ["No earlier base form retained","gap"],["Merger proxy","proxy"],["Multiple filing types","multiple"]])
+    focus.add(new Option(title,value));
+  for (const [text,input] of [["Action filings before",date],["Review issuer",query],["Evidence filter",focus]]) {
+    const label=tn("label",text+" ");
+    label.append(input);
+    controls.append(label);
+    input.oninput=()=>draw(0);
+  }
+  controls.append(tb("Model issuer",()=>{query.value=selected.cik;draw(0);}),
+    tb("Reset review",()=>{query.value="";focus.value="all";date.value=report.as_of;draw(0);}));
+  function inspect(issuer) {
+    review.replaceChildren();
+    const heading=tn("h4",issuer.name+" · CIK "+issuer.cik);
+    heading.tabIndex=-1;
+    const bar=tn("div",undefined,"monitor-controls"), left=tn("select"), right=tn("select"), detail=tn("div");
+    for (const [label,field] of [["Review filing",left],["Compare filing",right]]) {
+      if (field===right) field.add(new Option("No comparison",""));
+      for (const f of field===left?issuer.candidates:issuer.filings)
+        field.add(new Option(f.filed+" · "+f.form+" · "+f.accession,f.accession));
+      const wrapper=tn("label",label+" ");
+      wrapper.append(field);
+      field.onchange=show;
+      bar.append(wrapper);
+    }
+    bar.append(tb("Close filing review",()=>review.replaceChildren()));
+    review.append(heading,bar,detail);
+    function show() {
+      detail.replaceChildren();
+      for (const option of right.options) option.disabled=option.value===left.value;
+      if (right.value===left.value) right.value="";
+      const files=[left.value,right.value].filter(Boolean).map(id=>issuer.filings.find(r=>r.accession===id));
+      const link=f=>{
+        const a=tn("a",f.accession+" ↗");
+        a.href=f.url;
+        a.target="_blank";
+        a.rel="noopener noreferrer";
+        return a;
+      };
+      const rows=[
+        ["Filing date",f=>f.filed],["SEC index",link],["Primary document",f=>f.doc||"Unavailable"],
+        ["Review purpose",f=>f.kind],["Amendment",f=>f.amendment?"Yes · "+f.earlier+" earlier "+f.base+" filing"+(f.earlier===1?"":"s")+" retained":"No /A suffix"],
+        ["Inspect in source",f=>f.check]
+      ];
+      detail.append(terminalTable(["SEC EDGAR",...files.map(f=>f.form)],rows.map(([label,fn])=>[label,...files.map(fn)])));
+      if (files.length===2) {
+        const days=Math.abs(Date.parse(files[0].filed)-Date.parse(files[1].filed))/86400000;
+        detail.append(tn("p","Filing dates are "+days+" calendar days apart. Verify a shared transaction and original filing before treating either document as a revision.","val-note"));
+      }
+      detail.append(tn("p","Verify the affected security, approved terms, exchange or split ratio, record date and effective date in the original documents. Announcement, approval and completion are unconfirmed. No adjustments are applied.","val-note"));
+    }
+    show();
+    heading.focus();
+  }
+  let snapshot;
+  function draw(offset) {
+    queue.replaceChildren();
+    review.replaceChildren();
+    status.textContent="";
+    if (!panel.open) return;
+    try {
+      if (snapshot?.before!==date.value) snapshot=actionReviewCases(report.rows,report.as_of,date.value);
+    } catch(e) {status.textContent=e.message;return;}
+    const text=query.value.trim().toUpperCase();
+    const list=snapshot.issuers.filter(i=>{
+      if (text && !i.symbols.includes(text) && !(/^\d{1,10}$/.test(text) && text.padStart(10,"0")===i.cik)) return false;
+      if (focus.value==="amended") return i.amendments>0;
+      if (focus.value==="gap") return i.gaps>0;
+      if (focus.value==="proxy") return i.candidates.some(f=>f.base==="DEFM14A");
+      if (focus.value==="multiple") return new Set(i.candidates.map(f=>f.base)).size>1;
+      return true;
+    });
+    const count=list.reduce((n,i)=>n+i.candidates.length,0);
+    status.textContent=list.length+" issuer"+(list.length===1?"":"s")+" · "+count+
+      " candidate filing"+(count===1?"":"s")+" · From "+snapshot.start+" through the day before "+snapshot.before+
+      " · Snapshot exclusions: "+snapshot.rejected+" invalid, "+snapshot.conflicts+" conflicting.";
+    if (!list.length) return;
+    const shown=list.slice(offset,offset+10);
+    if (list.length>10) {
+      const bar=tn("div",undefined,"monitor-controls");
+      const prev=tb("Previous candidates",()=>draw(offset-10)), next=tb("Next candidates",()=>draw(offset+10));
+      prev.disabled=offset===0;
+      next.disabled=offset+10>=list.length;
+      bar.append(prev,tn("span",(offset+1)+"–"+(offset+shown.length)+" of "+list.length),next);
+      queue.append(bar);
+    }
+    queue.append(terminalTable(["Review · CIK","Current ticker(s)","Latest filed","Filing counts","Amended","No earlier base","Context · 8-K family"],
+      shown.map(i=>{
+        const counts=new Map();
+        for (const r of i.candidates) counts.set(r.form,(counts.get(r.form)||0)+1);
+        return [tb(i.cik,()=>inspect(i)),i.symbols.join(", "),i.latest,
+          [...counts].map(([form,n])=>form+" × "+n).join(" · "),i.amendments,i.gaps,i.filings.length-i.candidates.length];
+      })));
+  }
+  panel.append(tn("summary","Corporate actions · Review restructuring filings"),
+    tn("p","SEC EDGAR · S-4, 425, DEFM14A and 13E-3 filings and supported amendments. Current reports provide context only. Each CIK groups filings only. Earlier base counts refer to the same form type, without a verified amendment link. Up to 10 recent filings per issuer in the 90-day snapshot. Missing originals may fall outside that selection.","val-note"),
+    controls,status,review,queue);
+  panel.ontoggle=()=>draw(0);
   return panel;
 }

@@ -631,10 +631,12 @@ function initIssuerMonitor() {
     functions.append(b);
   }
   initInstitutionalShell(functions);
+  const cashFlow = mountCoverageDesk(monitor, row => open(row, "filing"));
   function filter() {
     const term = search.value.trim().toUpperCase(), key = sort.value;
     matches = report.rows.filter(r => (r.ticker + " " + r.name + " " + r.cik).toUpperCase().includes(term));
-    const value = r => key === "filed" ? Date.parse(eligibleQuarter(r)?.filed) : r.metrics[key];
+    const value = r => key === "filed" ? Date.parse(eligibleQuarter(r)?.filed) :
+      key === "free_cash_flow" ? cashFlow(r)?.value : r.metrics[key];
     matches.sort((a,b) => {
       if (term && (a.ticker === term) !== (b.ticker === term)) return a.ticker === term ? -1 : 1;
       if (key !== "ticker") {
@@ -671,8 +673,10 @@ function initIssuerMonitor() {
       company.append(tn("span", r.name));
       tr.append(company, tn("td", r.period_end || "—"));
       for (const key of ["revenue", "net_income", "free_cash_flow"]) {
-        const cell = tn("td", money(r.metrics[key]));
-        cell.title = fmt(r.metrics[key]);
+        const check = key === "free_cash_flow" ? cashFlow(r) : null;
+        const value = check ? check.value : r.metrics[key];
+        const cell = tn("td", money(value));
+        cell.title = check && value == null ? check.reason + " · See SEC coverage" : fmt(value);
         tr.append(cell);
       }
       tr.append(tn("td", eligibleQuarter(r)?.filed || "—"), tn("td", fmt(eligibleShares(r.reported_shares)?.shares)));
@@ -685,7 +689,7 @@ function initIssuerMonitor() {
     for (const r of matches) {
       const cap = eligibleShares(r.reported_shares);
       rows.push([cutoff,r.ticker,r.cik,r.exchange,r.period_end,r.metrics.revenue,
-        r.metrics.net_income,r.metrics.free_cash_flow,eligibleQuarter(r)?.filed,cap?.shares,
+        r.metrics.net_income,cashFlow(r)?.value,eligibleQuarter(r)?.filed,cap?.shares,
         cap?.shares_date,cap?.shares_filed,cap?.filing_url]);
     }
     terminalCSV(rows, "graphite-" + cutoff + ".csv");
@@ -1287,4 +1291,190 @@ function digitalActivity(p,through) {
       return [r.start,r.end,r.chain,r.pool,r.base,r.quote,r.baseReserve,r.quoteReserve,r.tvlUSD,
         ...(r.ohlc??[null,null,null,null]),cite(r)];
     }),"Trade bars in quote per base. Reserve ratios are not executed prices.");
+}
+
+// Audit one annual field over the published universe. Earlier cutoffs can only
+// remove evidence from this snapshot. No prior filing versions are substituted.
+function deskCoverage(snapshot, key, before) {
+  if (!snapshot?.sec_issuers || !Array.isArray(snapshot.rows) || !snapshot.snapshot_id ||
+      !publicFilingDay(snapshot.as_of) || !publicFilingDay(before) || before>snapshot.as_of)
+    throw Error("Choose a valid filing cutoff within this SEC publication.");
+  const fcf = key === "free_cash_flow";
+  if (!fcf && !Object.hasOwn(issuerAccountTags,key)) throw Error("Choose an annual SEC field.");
+  const groups = new Map();
+  let invalidIds = 0;
+  for (const row of snapshot.rows) {
+    if (typeof row?.cik!=="string" || !/^\d{10}$/.test(row.cik) || !Number(row.cik)) {
+      invalidIds++;
+      continue;
+    }
+    if (!groups.has(row.cik)) groups.set(row.cik,[]);
+    groups.get(row.cik).push(row);
+  }
+  function read(row,field) {
+    const value = row.metrics?.[field], p = row.evidence?.[field], end = row.period_end;
+    if (value == null && !p) return {issue:"Absent"};
+    if (!p) return {issue:"Missing receipt"};
+    if (!publicFilingDay(p.filed) || !publicFilingDay(end) || end>p.filed)
+      return {issue:"Invalid dates"};
+    if (p.filed>=before) return {issue:"Outside cutoff"};
+    const url = publishedIndex(row.cik,p.accession,p.filed,before);
+    if (!url || !issuerAccountTags[field].includes(p.tag) ||
+        (p.cik != null && p.cik!==row.cik) || (p.end != null && p.end!==end) ||
+        (p.taxonomy != null && p.taxonomy!=="us-gaap") ||
+        (p.unit != null && p.unit!=="USD") || (p.currency != null && p.currency!=="USD") ||
+        (p.form != null && !["10-K","10-K/A"].includes(p.form)) ||
+        (p.source_url != null && ![url,url+"l"].includes(p.source_url)))
+      return {issue:"Invalid receipt"};
+    if (!Number.isFinite(value) || Math.abs(value)>Number.MAX_SAFE_INTEGER) return {issue:"Invalid value"};
+    return {field,value,end,tag:p.tag,filed:p.filed,accession:p.accession,url};
+  }
+  function assess(row) {
+    const fields = fcf ? ["operating_cash","capex"] : [key];
+    const inputs = fields.map(f=>read(row,f));
+    const receipts = inputs.filter(r=>r.url);
+    const exclude = (status,reason=status) => ({status,reason,receipts});
+    const issues = inputs.flatMap((r,i)=>r.issue ? [fields[i]+" · "+r.issue] : []);
+    if (issues.length) return exclude(inputs.find(r=>r.issue).issue,issues.join(" / "));
+    const [first,payment] = inputs;
+    let value = first.value;
+    if (fcf) {
+      if (payment.value<0) return exclude("Signed payment","Negative PP&E payment · outlay direction unresolved");
+      if (first.accession!==payment.accession || first.filed!==payment.filed)
+        return exclude("Different filings","Cash flow and payment require one filing");
+      value = publishedStatementFCF(row.metrics);
+      if (!Number.isFinite(value) || Math.abs(value)>Number.MAX_SAFE_INTEGER)
+        return exclude("FCF mismatch","Published FCF absent or inconsistent with the two amounts");
+    }
+    const age = (Date.parse(before)-Date.parse(first.end))/86400000;
+    const status = age>540 ? "Older than 540 days" : "Current";
+    return {status,reason:status,receipts,value,age};
+  }
+  const rows = [], counts = new Map();
+  let covered = 0;
+  for (const [cik,list] of groups) {
+    let audit = assess(list[0]);
+    if (list.length>1) {
+      const expected = JSON.stringify(audit);
+      if (list.slice(1).some(row=>JSON.stringify(assess(row))!==expected))
+        audit = {status:"Listing conflict",reason:"Listings disagree for one CIK",receipts:[]};
+    }
+    if (audit.value != null) covered++;
+    counts.set(audit.status,(counts.get(audit.status)||0)+1);
+    const tickers = [...new Set(list.map(r=>r.ticker))].sort().join(", ");
+    rows.push({cik,tickers,...audit});
+  }
+  return {rows,counts,covered,invalidIds};
+}
+
+function mountCoverageDesk(monitor,openIssuer) {
+  const primary = new Map(report.rows.map(r=>[r.cik,r]));
+  const fcf = "free_cash_flow";
+  const cash = deskCoverage(report,fcf,report.as_of);
+  const byCIK = new Map(cash.rows.map(r=>[r.cik,r]));
+  const box = tn("details",undefined,"health-section");
+  box.id = "coverage-desk";
+  monitor.after(box);
+  const controls = tn("div",undefined,"monitor-controls");
+  const field = tn("select"), cutoff = tn("input"), filter = tn("select"), query = tn("input");
+  field.add(new Option("Free cash flow · derived",fcf));
+  for (const key of Object.keys(issuerAccountTags).sort()) {
+    const name = {capex:"PP&E payments",operating_cash:"Operating cash flow",
+      property_plant_equipment:"Net PP&E",debt_current:"Current portion of long-term debt",
+      debt_noncurrent:"Noncurrent long-term debt"}[key] || key[0].toUpperCase()+key.slice(1).replaceAll("_"," ");
+    field.add(new Option(name,key));
+  }
+  cutoff.type="date"; cutoff.max=cutoff.value=report.as_of;
+  query.type="search"; query.placeholder="Ticker or CIK"; query.maxLength=60;
+  for(const [label,control] of [["Annual field",field],["Coverage filed before",cutoff],
+    ["Coverage state",filter],["Find issuer",query]]) {
+    const wrap=tn("label",label+" ");
+    wrap.append(control);
+    controls.append(wrap);
+  }
+  const summary = tn("p",undefined,"val-note"), count = tn("span"), output = tn("div");
+  summary.setAttribute("role","status");
+  let audit, matches=[], offset=0;
+  const size=10;
+  const previous=tb("Previous gaps",()=>{offset-=size; draw();});
+  const next=tb("Next gaps",()=>{offset+=size; draw();});
+  const save=tb("Export coverage review",()=>{
+    const proof = r => [r?.field,r?.value,r?.end,r?.tag,r?.filed,r?.accession,r?.url];
+    const labels = ["field","usd","end","tag","filed","accession","sec_index"];
+    const header = ["cik","tickers","requested","state","reason","eligible_usd","age_days","filed_before",
+      "report_date","snapshot_id",...labels.map(k=>"input_1_"+k),...labels.map(k=>"input_2_"+k)];
+    terminalCSV([header,...matches.map(r=>[r.cik,r.tickers,field.value,r.status,r.reason,r.value,r.age,
+      cutoff.value,report.as_of,report.snapshot_id,...proof(r.receipts[0]),...proof(r.receipts[1])])],
+      "sec-coverage-"+field.value+"-"+cutoff.value+".csv");
+  });
+  const actions=tn("div",undefined,"terminal-actions");
+  actions.append(previous,next,count,save);
+  const note=tn("p","SEC EDGAR · annual US GAAP, USD. Coverage counts distinct CIKs with eligible receipts. Age runs from fiscal year end to the selected cutoff. FCF requires operating cash less nonnegative PP&E payments from one filing and agreement with published FCF. Earlier cutoffs hide later evidence without reconstructing prior filings. Issuer buttons open the full published snapshot.","val-note");
+  const guide=tn("a","SEC financial data documentation ↗");
+  guide.href="https://www.sec.gov/edgar/sec-api-documentation";
+  guide.rel="noopener noreferrer"; guide.target="_blank";
+  note.append(" ",guide);
+  box.append(tn("summary","SEC coverage · annual fields, exclusions and source filings"),controls,summary,
+    actions,output,note);
+  const format=v=>v==null ? "—" : v.toLocaleString("en-US",{maximumSignificantDigits:16});
+  function sources(receipts) {
+    const cell=tn("div");
+    for (const r of receipts) {
+      const line=tn("div",r.field+" "+format(r.value)+" · "+r.filed+" · ");
+      const link=tn("a",r.accession+" ↗");
+      link.href=r.url; link.target="_blank"; link.rel="noopener noreferrer";
+      line.append(link);
+      const tag=tn("div",r.tag,"val-note");
+      tag.style.overflowWrap="anywhere";
+      tag.style.whiteSpace="normal";
+      cell.append(line,tag);
+    }
+    return receipts.length ? cell : "—";
+  }
+  function draw() {
+    previous.disabled=offset<=0;
+    next.disabled=offset+size>=matches.length;
+    save.disabled=!matches.length;
+    count.textContent=matches.length ? (offset+1)+"–"+Math.min(offset+size,matches.length)+" of "+fmt(matches.length) : "No matching issuers";
+    output.replaceChildren();
+    if (matches.length) output.append(terminalTable(["Issuer / CIK","Decision","Fiscal end","Age · days","Eligible USD","Inputs · USD / filed / SEC index"],
+      matches.slice(offset,offset+size).map(r=>{
+        const button=tb(r.tickers,()=>openIssuer(primary.get(r.cik)));
+        const issuer=tn("div");
+        issuer.append(button,tn("div",r.cik,"val-note"));
+        return [issuer,r.reason,r.receipts[0]?.end,r.age,format(r.value),sources(r.receipts)];
+      })));
+  }
+  function narrow() {
+    const term=query.value.trim().toUpperCase();
+    matches=(audit?.rows||[]).filter(r=>
+      (filter.value==="all" || (filter.value==="excluded" ? r.value==null : r.status===filter.value)) &&
+      (!term || r.tickers.includes(term) || r.cik.includes(term)));
+    offset=0;
+    draw();
+  }
+  function refresh() {
+    const state=filter.value;
+    filter.replaceChildren();
+    try {
+      audit=field.value===fcf && cutoff.value===report.as_of ? cash : deskCoverage(report,field.value,cutoff.value);
+      const {rows,counts,covered,invalidIds}=audit;
+      const current=counts.get("Current")||0;
+      const pct=n=>rows.length ? (100*n/rows.length).toFixed(1)+"%" : "—";
+      summary.textContent=fmt(covered)+" / "+fmt(rows.length)+" issuers covered ("+pct(covered)+") · "+
+        fmt(current)+" within 540 days ("+pct(current)+") · "+fmt(invalidIds)+" listing rows with invalid CIK";
+      filter.add(new Option("Excluded · "+fmt(rows.length-covered),"excluded"));
+      filter.add(new Option("All issuers · "+fmt(rows.length),"all"));
+      for(const [key,n] of [...counts].sort()) filter.add(new Option(key+" · "+fmt(n),key));
+      if ([...filter.options].some(o=>o.value===state)) filter.value=state;
+    } catch (e) {
+      audit=null;
+      summary.textContent=e.message;
+    }
+    narrow();
+  }
+  field.onchange=cutoff.oninput=refresh;
+  filter.onchange=query.oninput=narrow;
+  box.ontoggle=()=>{if (box.open) refresh();};
+  return row=>byCIK.get(row.cik) || {reason:"Invalid issuer identity"};
 }

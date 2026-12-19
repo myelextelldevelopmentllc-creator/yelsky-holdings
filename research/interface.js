@@ -706,6 +706,7 @@ updateWatchlistBadge();
 initDesk();
 initPrivateSync();
 initTerminal();
+if (report.sec_issuers) mountEvidenceTables();
 navigateWorkspace(location.hash, false);
 initTerminalShell();
 
@@ -1998,4 +1999,223 @@ function initIdentifierDesk() {
   window.addEventListener("pagehide",leave);
   new MutationObserver(()=>{if ($("view-identity").hidden) leave();})
     .observe($("view-identity"),{attributes:true,attributeFilter:["hidden"]});
+}
+
+// Structured SEC facts already in this report. Keep the private Brain index,
+// extracted text, model values and issuer-level share counts outside this table.
+function evidenceFields() {
+  // Bounded subset of metrics.TAGS and filing_view, with explicit period families.
+  return [
+    ["revenue","Revenue","flow","RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"],
+    ["gross_profit","Gross profit","flow","GrossProfit"],
+    ["operating_income","Operating income","flow","OperatingIncomeLoss"],
+    ["net_income","Net income","flow","NetIncomeLoss"],
+    ["research_development","R&D expense","flow","ResearchAndDevelopmentExpense"],
+    ["tax_expense","Income tax","flow","IncomeTaxExpenseBenefit"],
+    ["operating_cash","Operating cash flow","flow","NetCashProvidedByUsedInOperatingActivities"],
+    ["capex","PP&E payments","flow","PaymentsToAcquirePropertyPlantAndEquipment"],
+    ["investing_cash","Investing cash flow","flow","NetCashProvidedByUsedInInvestingActivities"],
+    ["financing_cash","Financing cash flow","flow","NetCashProvidedByUsedInFinancingActivities"],
+    ["assets","Assets","balance","Assets"],
+    ["liabilities","Liabilities","balance","Liabilities"],
+    ["equity","Stockholders’ equity","balance","StockholdersEquity"],
+    ["cash","Cash and equivalents","balance","CashAndCashEquivalentsAtCarryingValue"],
+    ["basic_weighted_average_shares","Basic weighted shares","shares","WeightedAverageNumberOfSharesOutstandingBasic"],
+    ["diluted_weighted_average_shares","Diluted weighted shares","shares","WeightedAverageNumberOfDilutedSharesOutstanding"]
+  ].map(([key,label,family,...tags]) => ({key,label,family,tags}));
+}
+
+function evidenceTables(snapshot, input, before, basis, keys) {
+  if (!snapshot?.sec_issuers || !Array.isArray(snapshot.rows) || typeof snapshot.snapshot_id!=="string" ||
+      !/^[a-f0-9]{64}$/.test(snapshot.snapshot_id)) throw Error("A published SEC snapshot is required.");
+  if (!publicFilingDay(before) || !publicFilingDay(snapshot.as_of) || before>snapshot.as_of)
+    throw Error("Use a filing cutoff no later than "+snapshot.as_of+".");
+  const periods = ["annual","three_months","year_to_date","point_in_time"];
+  if (basis!=="all" && !periods.includes(basis)) throw Error("Choose a reporting basis.");
+  const fields = evidenceFields().filter(f=>keys.includes(f.key));
+  if (!fields.length || fields.length!==keys.length) throw Error("Choose one or more distinct fields.");
+  const requests = input.trim().toUpperCase().split(/[\s,]+/).filter(Boolean);
+  if (!requests.length || requests.length>20) throw Error("Enter 1–20 exact tickers or CIKs.");
+  const companies = new Map();
+  for (const code of requests) {
+    const byCIK = /^\d{1,10}$/.test(code);
+    const ids = new Set(snapshot.rows.filter(r=>byCIK ? r.cik===code.padStart(10,"0") : r.ticker===code).map(r=>r.cik));
+    if (!ids.size) throw Error("No published match for "+code+". Check the ticker or CIK.");
+    if (ids.size!==1) throw Error("Multiple issuers match "+code+". Specify the CIK.");
+    const [cik] = ids;
+    if (typeof cik!=="string" || !/^\d{10}$/.test(cik) || !Number(cik)) throw Error("Invalid issuer identity.");
+    if (!companies.has(cik)) companies.set(cik,snapshot.rows.filter(r=>r.cik===cik));
+  }
+
+  function extract(row, field, period) {
+    const annual = period==="annual", q = row.quarterly_filing;
+    const {key,tags,family} = field;
+    let fact, value, start = null, end, form;
+    if (annual) {
+      fact = row.evidence?.[key];
+      value = row.metrics?.[key];
+      end = row.period_end;
+      form = "10-K or 10-K/A";
+    } else {
+      if (q?.status!=="available" || !["10-Q","10-Q/A"].includes(q.form) ||
+          (q.cik!=null && q.cik!==row.cik) || !Array.isArray(q.facts)) return null;
+      const matches = q.facts.filter(f=>f?.key===key && f.basis===period);
+      if (matches.length!==1) return null;
+      [fact] = matches;
+      if (fact.accession!==q.accession || fact.filed!==q.filed || fact.end!==q.period_end ||
+          fact.unit!==(family==="shares" ? "shares" : "USD")) return null;
+      value = fact.value;
+      end = fact.end;
+      form = q.form;
+      if (period==="point_in_time") {
+        if (fact.start!=null) return null;
+      } else {
+        start = fact.start;
+        if (!publicFilingDay(start)) return null;
+        // Mirror filing_view's elapsed-day bands. Never substitute YTD for a quarter.
+        const days = (Date.parse(end)-Date.parse(start))/86400000;
+        if (period==="three_months" ? days<65 || days>105 : days<106 || days>310) return null;
+      }
+    }
+    const url = publishedIndex(row.cik,fact?.accession,fact?.filed,before);
+    if (!url || !publicFilingDay(end) || fact.filed<end || !tags.includes(fact.tag) ||
+        !Number.isFinite(value) || Math.abs(value)>Number.MAX_SAFE_INTEGER ||
+        (family==="shares" && (!Number.isSafeInteger(value) || value<=0)) ||
+        (fact.cik!=null && fact.cik!==row.cik) || (fact.taxonomy!=null && fact.taxonomy!=="us-gaap") ||
+        (fact.currency!=null && (family==="shares" || fact.currency!=="USD")) ||
+        (fact.end!=null && fact.end!==end) ||
+        (fact.source_url!=null && fact.source_url!==url && fact.source_url!==url+"l") ||
+        (annual && fact.form!=null && !["10-K","10-K/A"].includes(fact.form)) ||
+        (annual && fact.unit!=null && fact.unit!=="USD") ||
+        (!annual && q.source_url!=null && q.source_url!==url && q.source_url!==url+"l")) return null;
+    return {value,form,start,end,tag:fact.tag,filed:fact.filed,accession:fact.accession,url};
+  }
+
+  const rows = [];
+  for (const [cik,listings] of companies) {
+    const tickers = [...new Set(listings.map(r=>r.ticker))].sort().join(", ");
+    for (const period of periods) {
+      if (basis!=="all" && basis!==period) continue;
+      for (const field of fields) {
+        const {key,label,family} = field;
+        if (period==="annual" ? family==="shares" : (period==="point_in_time")!==(family==="balance")) continue;
+        const proofs = listings.map(row=>extract(row,field,period));
+        const conflict = new Set(proofs.map(p=>JSON.stringify(p))).size>1;
+        const evidence = conflict ? null : proofs[0];
+        const status = conflict ? "Listing conflict" : evidence ? "Cited" : "No eligible receipt";
+        const unit = family==="shares" ? "shares" : "USD";
+        const context = period==="annual" && family==="balance" ? "year_end" : period;
+        rows.push({cik,tickers,key,label,basis:context,unit,status,...evidence});
+      }
+    }
+  }
+  return rows;
+}
+
+function mountEvidenceTables() {
+  const panel = tn("details",undefined,"health-section");
+  panel.id = "evidence-tables";
+  panel.append(tn("summary","Extract a cited SEC table · multiple issuers"));
+  $("brain-status").before(panel);
+  const controls = tn("div",undefined,"scan-grid");
+  const input = tn("input"), date = tn("input"), basis = tn("select");
+  input.type = "search";
+  input.autocomplete = "off";
+  input.maxLength = 300;
+  input.placeholder = "Up to 20, separated by commas";
+  date.type = "date";
+  date.max = date.value = report.as_of;
+  const periods = {all:"All applicable bases",annual:"Annual and year-end",three_months:"Three months",
+    year_to_date:"Year to date",point_in_time:"Quarter-end",year_end:"Year-end"};
+  for (const [key,label] of Object.entries(periods)) if (key!=="year_end") basis.add(new Option(label,key));
+  for (const [name,control] of [["Tickers or CIKs",input],["Table filed before",date],["Reporting basis",basis]]) {
+    const label = tn("label",name);
+    control.style.padding = "4px 6px";
+    control.style.borderRadius = "2px";
+    label.append(control);
+    controls.append(label);
+  }
+  const checks = tn("div",undefined,"scan-checks"), boxes = [];
+  checks.style.display = "grid";
+  checks.style.gridTemplateColumns = "repeat(auto-fit, minmax(215px, 1fr))";
+  checks.style.marginBlock = "6px";
+  for (const field of evidenceFields()) {
+    const label = tn("label"), box = tn("input");
+    box.type = "checkbox";
+    Object.assign(label.style,{display:"flex",alignItems:"center",gap:"6px"});
+    Object.assign(box.style,{width:"16px",height:"16px",margin:"0"});
+    box.value = field.key;
+    box.checked = ["revenue","net_income","assets"].includes(field.key);
+    boxes.push(box);
+    label.append(box," "+field.label);
+    checks.append(label);
+  }
+  const status = tn("p"), output = tn("div"), actions = tn("div",undefined,"terminal-actions");
+  status.setAttribute("role","status");
+  let rows = [], offset = 0;
+  const size = 10;
+  const prev = tb("Previous rows",()=>{offset-=size;draw();});
+  const next = tb("Next rows",()=>{offset+=size;draw();});
+  const save = tb("Export SEC table",()=>{
+    const columns = ["cik","tickers","key","basis","value","unit","start","end","form","tag","filed","accession","url","status"];
+    terminalCSV([[...columns,"filed_before","snapshot_id"],...rows.map(r=>
+      [...columns.map(k=>r[k]),date.value,report.snapshot_id])],"sec-table-"+date.value+".csv");
+  });
+  function draw() {
+    output.replaceChildren();
+    prev.disabled = offset<=0;
+    next.disabled = offset+size>=rows.length;
+    const cited = rows.filter(r=>r.url).length;
+    save.disabled = !cited;
+    if (!rows.length) { status.textContent = "Choose fields available for this reporting basis."; return; }
+    status.textContent = cited+" of "+rows.length+" rows cited · Showing "+(offset+1)+"–"+Math.min(offset+size,rows.length)+
+      " · Export includes all matching rows and flags missing evidence.";
+    output.append(terminalTable(["Tickers / CIK","Field","Basis","Value","Unit","Start","End","Filed","Source / status"],
+      rows.slice(offset,offset+size).map(row=>{
+        const issuer = tn("div",row.tickers);
+        issuer.append(tn("div",row.cik,"val-note"));
+        const label = tn("div",row.label);
+        if (row.tag) {
+          const tag = tn("div",row.tag,"val-note");
+          tag.style.whiteSpace = "normal";
+          tag.style.overflowWrap = "anywhere";
+          label.append(tag);
+        }
+        const source = tn("div",row.form || row.status);
+        if (row.url) {
+          const a = tn("a",row.accession+" ↗");
+          a.href = row.url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          source.append(tn("br"),a);
+        }
+        return [issuer,label,periods[row.basis],row.value?.toLocaleString("en-US",{maximumSignificantDigits:16}),
+          row.unit,row.start,row.end,row.filed,source];
+      })));
+  }
+  function update() {
+    offset = 0;
+    rows = [];
+    try {
+      rows = evidenceTables(report,input.value,date.value,basis.value,boxes.filter(b=>b.checked).map(b=>b.value));
+    } catch (err) {
+      output.replaceChildren();
+      prev.disabled = next.disabled = save.disabled = true;
+      status.textContent = err.message;
+      return;
+    }
+    draw();
+  }
+  controls.oninput = checks.oninput = update;
+  actions.append(tb("Use terminal issuer",()=>{
+    input.value = terminalState.selected?.cik || "";
+    update();
+    if (!input.value) status.textContent = "Choose an issuer in Terminal or enter one above.";
+  }),tb("All fields",()=>{for (const box of boxes) box.checked = true; update();}),
+    tb("Clear fields",()=>{for (const box of boxes) box.checked = false; update();}),prev,next,save);
+  panel.append(tn("p","SEC EDGAR · latest published annual facts and selected 10-Q or 10-Q/A facts per issuer. "+
+    "Only supported field and period combinations appear. Earlier cutoffs withhold later filings without reconstructing prior versions. "+
+    "Annual start dates and exact annual form variants are unavailable. Weighted shares differ from outstanding shares. "+
+    "This table reads the public snapshot without using your private library.","val-note"),controls,checks,actions,status,output);
+  update();
 }

@@ -96,3 +96,186 @@ $('brain-market-ai').onclick = () => {
     'Hosted AI disabled. The local evidence review above remains available; no question or private passage was sent.', 'val-note'));
   $('brain-market-status').textContent = 'Local evidence review only; no AI-generated conclusion.';
 };
+
+// The public filing screen has a fixed grammar. It never enters the passage
+// search, private library or market-question path above.
+const filingScreenMeasures = new Map([
+  ["revenue", ["revenue", "Check revenue recognition and the treatment of discontinued operations."]],
+  ["gross profit", ["gross_profit", "Check the cost of sales classification and exclusions."]],
+  ["operating income", ["operating_income", "Review restructuring and other nonrecurring operating items."]],
+  ["net income", ["net_income", "Check attribution, taxes and discontinued operations."]],
+  ["operating cash flow", ["operating_cash", "Review working capital movements and cash flow classification."]],
+  ["assets", ["assets", "Check consolidation scope, acquisitions and impairment charges."]],
+  ["liabilities", ["liabilities", "Review lease obligations, maturities and contingencies."]],
+  ["cash", ["cash", "Check cash equivalents and restrictions on use."]],
+  ["equity", ["equity", "Check noncontrolling interests, issuance and buybacks."]]
+]);
+
+function parseFilingScreen(question) {
+  const reject = () => { throw Error("Use a supported annual measure and an inclusive USD threshold."); };
+  if (typeof question !== "string" || question.length > 240 || /[^a-zA-Z0-9 $.?-]/.test(question)) reject();
+  const match = /^(?:(?:find|show|list) companies with|which companies have) (.+?)\??$/
+    .exec(question.trim().toLowerCase().replace(/ +/g, " "));
+  if (!match) reject();
+  const clauses = match[1].split(" and ");
+  if (clauses.length > 3) reject();
+  const used = new Set();
+  return clauses.map(clause => {
+    const parts = /^([a-z ]+) at (least|most) (-?)\$?(0|[1-9]\d{0,15})(?:\.(\d{1,3}))?(?: (thousand|million|billion|trillion))?$/.exec(clause);
+    if (!parts) reject();
+    const [, label, direction, sign, whole, fraction = "", scale] = parts;
+    if (!filingScreenMeasures.has(label) || used.has(label)) reject();
+    used.add(label);
+    // Expand exact decimal units before conversion so equality remains inclusive.
+    const places = scale ? {thousand:3, million:6, billion:9, trillion:12}[scale] : 0;
+    if (fraction.length > places) reject();
+    const limit = Number(sign + whole + fraction.padEnd(places, "0"));
+    if (!Number.isSafeInteger(limit)) reject();
+    const [metric, check] = filingScreenMeasures.get(label);
+    return {label, metric, check, limit, minimum:direction === "least"};
+  });
+}
+
+function screenAnnualFilings(snapshot, question) {
+  const rules = parseFilingScreen(question);
+  const api = publishedSEC(snapshot);
+  const byIssuer = new Map();
+  for (const row of snapshot.rows) {
+    const cik = row.cik.padStart(10, "0");
+    if (!byIssuer.has(cik)) byIssuer.set(cik, []);
+    byIssuer.get(cik).push(row);
+  }
+  const results = [];
+  let missing = 0, conflicts = 0, outside = 0;
+  for (const [cik, rows] of byIssuer) {
+    // Count one issuer, never combine different periods or sources across listings.
+    const first = rows[0];
+    if (rows.slice(1).some(other => first.period_end !== other.period_end || rules.some(({metric}) => {
+      const a = first.evidence?.[metric], b = other.evidence?.[metric];
+      return first.metrics?.[metric] !== other.metrics?.[metric] || a?.filed !== b?.filed ||
+        a?.accession !== b?.accession || a?.tag !== b?.tag;
+    }))) { conflicts++; continue; }
+    const facts = rules.map(rule => api.annual(cik, rule.metric));
+    if (facts.some(f => !f)) { missing++; continue; }
+    if (rules.some(({minimum, limit}, i) => minimum ? facts[i].value < limit : facts[i].value > limit)) {
+      outside++;
+      continue;
+    }
+    const tickers = [...new Set(rows.map(r => r.ticker).filter(t => typeof t === "string" && t))].sort();
+    results.push({cik, tickers:tickers.join(", "), name:first.name, period:first.period_end, facts});
+  }
+  results.sort((a,b) => a.cik.localeCompare(b.cik));
+  return {rules, results, missing, conflicts, outside, total:api.count, cutoff:api.cutoffExclusive};
+}
+
+function initFilingScreen() {
+  const panel = tn("section", undefined, "health-section");
+  panel.id = "research-screen";
+  const controls = tn("div", undefined, "monitor-controls");
+  const input = tn("input"), status = tn("p", "", "val-note"), body = tn("div");
+  const sample = "Find companies with revenue at least $1 billion and operating income at least $0";
+  input.type = "text";
+  input.size = 78;
+  input.placeholder = sample;
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.setAttribute("aria-label", "Annual SEC screen");
+  status.setAttribute("role", "status");
+  const help = tn("details");
+  help.append(tn("summary", "Supported questions and measures"),
+    tn("p", "Start with “Find companies with” or “Which companies have”. Join up to three distinct measures with “and”. " +
+      "Use “at least” or “at most” with whole USD, or up to three decimal places with thousand, million, billion or trillion. " +
+      "Example — Which companies have cash at most $2.5 million and net income at least -$500000?", "val-note"),
+    tn("p", "Annual measures · " + [...filingScreenMeasures.keys()].join(", "), "val-note"));
+  const number = n => n.toLocaleString("en-US", {maximumFractionDigits:15});
+  const criterion = rule => rule.label + (rule.minimum ? " ≥ " : " ≤ ") + number(rule.limit) + " USD";
+  function clear() {
+    status.textContent = "";
+    body.replaceChildren();
+  }
+  function reset() { input.value = ""; clear(); }
+  function run() {
+    clear();
+    let screen;
+    try { screen = screenAnnualFilings(report, input.value); }
+    catch {
+      status.textContent = "Screen unavailable. Check the supported questions, units and published SEC snapshot.";
+      return;
+    }
+    const {rules, results, total, missing, conflicts, outside, cutoff} = screen;
+    status.textContent = rules.map(criterion).join(" AND ") + " · " + results.length + " of " + total +
+      " issuers match · Excluded " + outside + " outside thresholds, " + missing +
+      " missing eligible receipts, " + conflicts + " conflicting listings.";
+    if (!results.length) return;
+    const plan = tn("section"), list = tn("div"), pager = tn("div", undefined, "monitor-controls");
+    const step = 10;
+    let offset = 0;
+    function review(issuer) {
+      plan.replaceChildren();
+      const title = tn("h4", "Research plan · " + issuer.name + " · CIK " + issuer.cik);
+      title.tabIndex = -1;
+      plan.append(title, tn("p", "Period ended " + issuer.period + " · SEC EDGAR filings before " +
+        cutoff + " · Verify each threshold in the indexed filing.", "val-note"));
+      const evidence = issuer.facts.map((f,i) => {
+        const link = tn("a", f.accession + " ↗");
+        link.href = f.index;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        return [criterion(rules[i]), number(f.value), f.tag, f.filed, link];
+      });
+      plan.append(terminalTable(["Test", "Reported USD", "SEC tag", "Filed", "Filing index"], evidence));
+      const checks = rules.map(rule => rule.check);
+      checks.push("Check for subsequent amendments and confirm the fiscal period before comparing issuers.");
+      const progress = tn("span", "", "val-note"), fields = [];
+      const update = () => {
+        progress.textContent = fields.filter(el => el.checked).length + " / " + fields.length +
+          " manual checks marked · cleared on plan change or close";
+      };
+      for (const check of checks) {
+        const item = tn("label"), box = tn("input");
+        box.type = "checkbox";
+        box.onchange = update;
+        fields.push(box);
+        item.append(box, " " + check);
+        const line = tn("div");
+        line.append(item);
+        plan.append(line);
+      }
+      update();
+      plan.append(progress, tb("Close plan", () => plan.replaceChildren()));
+      title.focus();
+    }
+    const range = tn("span");
+    const prev = tb("Previous issuers", () => { offset -= step; page(); });
+    const next = tb("Next issuers", () => { offset += step; page(); });
+    pager.append(prev, range, next);
+    function page() {
+      plan.replaceChildren();
+      const shown = results.slice(offset, offset + step);
+      range.textContent = (offset + 1) + "–" + (offset + shown.length) + " of " + results.length + " · CIK order";
+      prev.disabled = !offset;
+      next.disabled = offset + step >= results.length;
+      list.replaceChildren(terminalTable(["Research plan", "Issuer", "Period end", ...rules.map(r => r.label + " · USD")],
+        shown.map(issuer => [
+          tb("Plan · " + (issuer.tickers || issuer.cik), () => review(issuer)),
+          issuer.name, issuer.period, ...issuer.facts.map(f => number(f.value))
+        ])));
+    }
+    page();
+    body.append(plan, pager, list);
+  }
+  controls.append(tn("h3", "Annual SEC screen"), input, tb("Screen issuers", run),
+    tb("Run example", () => { input.value = sample; run(); }), tb("Clear screen", reset));
+  panel.append(controls, tn("p", "SEC EDGAR · latest annual figures filed before " + report.as_of +
+    " · USD · fiscal periods vary · local rules only · no private sources or saved queries", "val-note"),
+    help, status, body);
+  $("brain-status").before(panel);
+  input.oninput = clear;
+  input.onkeydown = event => {
+    if (event.key === "Enter") { event.preventDefault(); run(); }
+    if (event.key === "Escape") reset();
+  };
+  window.addEventListener("pagehide", reset);
+}
+
+if (typeof document !== "undefined" && report.sec_issuers) initFilingScreen();

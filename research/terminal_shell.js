@@ -268,6 +268,7 @@ function initTerminalShell() {
     saveList("pins", [target, ...lists.pins]);
     renderShelf();
   }
+  if (report.sec_issuers) mountFilingClock(report.as_of);
   const showLab=report.sec_issuers ? mountEvidenceLab(window.YelskySEC) : null;
   function inspect() {
     const host = $("shell-evidence");
@@ -742,6 +743,108 @@ function annualRule(api,cik,left,right,comparison,threshold) {
   return {schema:"yelsky.annual-rule.v1",source:api.source,cutoffExclusive:api.cutoffExclusive,
     cik,left,right,comparison,threshold,ratio,reason,inputs:[a,b],
     match:reason ? null : comparison==="below" ? ratio<threshold : ratio>=threshold};
+}
+
+// SEC filing dates are inclusive here. Statements use a strict upper bound.
+// Source-specific dates, prices, models, imports and the page cutoff stay local.
+function linkedFilingDates(through,cutoff) {
+  function valid(day) {
+    return typeof day==="string" && /^\d{4}-\d{2}-\d{2}$/.test(day) && day>="1900-01-01" &&
+      Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10)===day;
+  }
+  if (!valid(cutoff) || !valid(through) || through>=cutoff) throw Error("Outside SEC snapshot");
+  return {through,before:new Date(Date.parse(through)+86400000).toISOString().slice(0,10)};
+}
+
+function mountFilingClock(cutoff) {
+  const panels=[
+    ["filing-monitor",'input[aria-label="Through"]',"through","Filing monitor"],
+    ["issuer-accounts",'input[type="date"]',"before","Annual accounts"],
+    ["brain-filing-digest",'input[type="date"]',"before","Filing changes"],
+    ["evidence-tables",'input[type="date"]',"before","SEC tables"],
+    ["action-review",'input[type="date"]',"before","Corporate actions"]
+  ];
+  const hub=tn("details"), day=tn("input"), label=tn("label","SEC filings through ");
+  hub.id="shell-filing-clock";
+  const lastDay=new Date(Date.parse(cutoff)-86400000).toISOString().slice(0,10);
+  day.type="date";
+  day.min="1900-01-01";
+  day.value=day.max=lastDay;
+  label.append(day);
+  const status=tn("p","Independent dates.","val-note");
+  status.setAttribute("role","status");
+  // The digest copies its last filter into a fresh input on issuer changes.
+  // Keep each panel's original date independently of its current DOM node.
+  const dates=new Map(), saved=new WeakMap();
+  let linked=null;
+
+  function sync() {
+    const names=[];
+    for (const [id,selector,kind,name] of panels) {
+      const panel=$(id), fields=panel?.querySelectorAll(selector);
+      if (fields?.length!==1) continue;
+      const field=fields[0], prior=saved.get(field);
+      if (field.type!=="date" || field.max!==(kind==="through"?lastDay:cutoff)) continue;
+      if (!linked && !prior) continue;
+      if (linked && !prior) {
+        const hint=tn("span"," · Linked in Inspector","val-note");
+        field.after(hint);
+        if (!dates.has(id)) dates.set(id,field.value);
+        saved.set(field,{readOnly:field.readOnly,hint});
+        field.readOnly=true;
+      } else if (!linked) {
+        prior.hint.remove();
+        field.readOnly=prior.readOnly;
+        saved.delete(field);
+      }
+      const next=linked?linked[kind]:dates.get(id);
+      if (field.value!==next) {
+        field.value=next;
+        field.dispatchEvent(new Event("input",{bubbles:true}));
+      }
+      names.push(name);
+    }
+    const message=linked?"Through "+linked.through+" · filed before "+linked.before+" · "+
+      (names.join(", ")||"Waiting for eligible panels"):"Independent dates.";
+    if(status.textContent!==message) status.textContent=message;
+  }
+  // Reapply on issuer switches and on local Reset buttons. Observe only while
+  // linked. Never initiate a document request or open a panel on the user's behalf.
+  const roots=panels.map(([id])=>"#"+id).join(",");
+  const observe=new MutationObserver(records=>{
+    if (linked && records.some(record=>[...record.addedNodes,...record.removedNodes].some(node=>
+      node.nodeType===1 && (node.matches(roots) || node.querySelector(roots))))) sync();
+  });
+  function afterReset(event) {
+    if (event.target.closest("button") && event.target.closest(roots))
+      queueMicrotask(()=>{if (linked) sync();});
+  }
+  const clear=tb("Unlink and restore",()=>{
+    observe.disconnect();
+    document.removeEventListener("click",afterReset);
+    linked=null;
+    sync();
+    dates.clear();
+    clear.disabled=true;
+    day.value=lastDay;
+  });
+  clear.disabled=true;
+  const apply=tb("Link dates",()=>{
+    try {
+      linked=linkedFilingDates(day.value,cutoff);
+    } catch {
+      status.textContent="Choose a date from 1900 through "+lastDay+". "+
+        (linked?"Still linked through "+linked.through+".":"Independent dates.");
+      return;
+    }
+    clear.disabled=false;
+    sync();
+    observe.observe(document.body,{subtree:true,childList:true});
+    document.addEventListener("click",afterReset);
+  });
+  hub.append(tn("summary","Link SEC filing dates"),label,apply,clear,status,
+    tn("p","This tab only. Linked filing filters exclude later filings. The rest of the workstation stays at its own dates. Earlier versions are not reconstructed.","val-note"));
+  $("shell-evidence").before(hub);
 }
 
 function mountEvidenceLab(api) {
