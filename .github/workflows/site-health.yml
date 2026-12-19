@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '7,37 * * * *'
   workflow_dispatch:
+    inputs:
+      quiet:
+        description: Check freshness without sending issue notifications
+        type: boolean
+        default: true
 permissions:
   contents: read
   issues: write
@@ -21,7 +26,7 @@ jobs:
           RESEARCH_SITE_URL: ${{ vars.RESEARCH_SITE_URL || 'https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev' }}
         run: python3 scripts/site_health.py
       - name: Record failure and optionally notify
-        if: failure()
+        if: failure() && (github.event_name != 'workflow_dispatch' || !inputs.quiet)
         env:
           GH_TOKEN: ${{ github.token }}
           ENABLE_REFRESH_ALERTS: ${{ vars.ENABLE_REFRESH_ALERTS }}
