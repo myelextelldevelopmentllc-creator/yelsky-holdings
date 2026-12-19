@@ -5,7 +5,11 @@ function investmentRecords() {
   const records=[];
   for (const key of Object.keys(localStorage).filter(key=>key.startsWith(investmentPrefix))) {
     const record=JSON.parse(localStorage.getItem(key));
-    if (!record||record.id!==key.slice(investmentPrefix.length))
+    if (!record || record.id!==key.slice(investmentPrefix.length) ||
+        typeof record.created_at_utc!=="string" || typeof record.review_date!=="string" ||
+        !["invest","watch","no_trade"].includes(record.choice) ||
+        [record.fills,record.sales].some(items=>items!==undefined &&
+          (!Array.isArray(items) || items.some(f=>!f || typeof f.reference!=="string"))))
       throw Error('Investment journal needs review. Export browser data before changing it.');
     records.push(record);
   }
@@ -14,10 +18,197 @@ function investmentRecords() {
 function investmentToday() {
   return new Intl.DateTimeFormat('sv-SE', {timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 }
-function renderInvestmentJournal() {
+// Private USD confirmations only. Replay within a decision, never across listings
+// or accounts. Existing records keep their buy-only fills array unchanged.
+function investmentLots(record, now) {
+  const {fills:buys=[],sales=[]}=record;
+  const created=Date.parse(record.created_at_utc);
+  if (!Array.isArray(buys) || !Array.isArray(sales) || buys.length+sales.length>100 ||
+      !Number.isFinite(now) || !Number.isFinite(created) || created>now || record.choice!=="invest")
+    throw Error("Review this decision before reconciling.");
+  const seen=new Set(), lots=[], closed=[];
+  let open=0, realized=0;
+  const events=[...buys.map(fill=>({fill,sale:false})),...sales.map(fill=>({fill,sale:true}))];
+  events.sort((a,b)=>Date.parse(a.fill.executed_at_utc)-Date.parse(b.fill.executed_at_utc));
+  let previous;
+  for (const {fill,sale} of events) {
+    const when=Date.parse(fill.executed_at_utc), units=Math.round(fill.quantity*1e6);
+    if (!Number.isFinite(when) || when<created || when>now ||
+        new Date(when).toISOString()!==fill.executed_at_utc ||
+        !Number.isSafeInteger(units) || units<=0 || units/1e6!==fill.quantity ||
+        !Number.isFinite(fill.price) || fill.price<=0 || !Number.isFinite(fill.fee) || fill.fee<0 ||
+        typeof fill.reference!=="string" || !fill.reference.trim())
+      throw Error("Check confirmation dates, amounts and quantities (up to six decimals).");
+    if (seen.has(fill.reference.trim())) throw Error("Confirmation reference already recorded.");
+    seen.add(fill.reference.trim());
+    if (previous===when) throw Error("Confirmations need distinct execution times for FIFO.");
+    previous=when;
+    const gross=fill.price*fill.quantity;
+    if (!Number.isSafeInteger(open+units) || gross+fill.fee>1e12)
+      throw Error("Confirmation exceeds the journal limits.");
+    if (!sale) {
+      lots.push({units,cost:gross+fill.fee,reference:fill.reference});
+      open+=units;
+      continue;
+    }
+    if (units>open) throw Error("Sale exceeds shares available for this decision at execution.");
+    let left=units, basis=0;
+    const matched=[];
+    while (left) {
+      const lot=lots[0], take=Math.min(left,lot.units), cost=lot.cost*(take/lot.units);
+      matched.push({reference:lot.reference,quantity:take/1e6,cost});
+      basis+=cost;
+      left-=take;
+      lot.units-=take;
+      lot.cost-=cost;
+      if (!lot.units) lots.shift();
+    }
+    open-=units;
+    const net=gross-fill.fee, gain=net-basis;
+    closed.push({fill,matched,basis,net,gain});
+    realized+=gain;
+  }
+  return {quantity:open/1e6,cost:lots.reduce((sum,l)=>sum+l.cost,0),realized,closed};
+}
+
+function investmentFiling(row, cutoff, today) {
+  const cap=row?.reported_shares;
+  function date(s) {
+    return typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+      Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  }
+  if (!cap || !Number.isSafeInteger(cap.shares) || cap.shares<1 ||
+      !date(cap.shares_date) || !date(cap.shares_filed) || !date(cutoff) || !date(today) ||
+      cap.shares_date>cap.shares_filed || cap.shares_filed>=cutoff || cap.shares_filed>today ||
+      !/^\d{1,10}$/.test(row.cik) || !Number(row.cik) ||
+      typeof cap.accession!=="string" || !/^\d{10}-\d{2}-\d{6}$/.test(cap.accession)) return null;
+  const url="https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+
+    cap.accession.replaceAll("-","")+"/"+cap.accession+"-index.htm";
+  return cap.filing_url===url || cap.filing_url===url+"l" ? cap : null;
+}
+
+function investmentBook(records, rows, cutoff, today, now) {
+  const listings=new Map();
+  for (const row of rows) {
+    const key=securityKey(row);
+    listings.set(key,listings.has(key)?null:row);
+  }
+  const references=new Set(), duplicates=new Set();
+  for (const record of records) {
+    for (const fill of [...(record.fills || []), ...(record.sales || [])]) {
+      const ref=fill.reference.trim();
+      if (references.has(ref)) duplicates.add(ref);
+      references.add(ref);
+    }
+  }
+  return records.map(record=>{
+    const row=record.key===securityKey(record) && listings.get(record.key);
+    const source=investmentFiling(row,cutoff,today);
+    const notices=[];
+    if (!row) notices.push("Check listing");
+    const created=Date.parse(record.created_at_utc), review=Date.parse(record.review_date);
+    const validDates=Number.isFinite(created) && created<=now &&
+      new Date(created).toISOString()===record.created_at_utc &&
+      Number.isFinite(review) && new Date(review).toISOString().slice(0,10)===record.review_date;
+    const duplicate=[...(record.fills || []), ...(record.sales || [])].some(f=>duplicates.has(f.reference.trim()));
+    if (duplicate) notices.push("Duplicate confirmation");
+    if (!validDates) notices.push("Check decision dates");
+    else if (record.review_date<=today) notices.push(record.review_date===today?"Due today":"Overdue");
+    // Published SEC snapshots exclude the cutoff day itself.
+    if (source && source.shares_filed>=record.cutoff) notices.push("New share filing");
+    let position=null;
+    if (row && validDates && !duplicate && record.choice==="invest") {
+      try { position=investmentLots(record,now); }
+      catch { notices.push("Reconcile fills"); }
+    }
+    return {record,source,notices,position,listed:Boolean(row)};
+  }).sort((a,b)=>a.record.review_date.localeCompare(b.record.review_date));
+}
+
+function investmentUSD(value) {
+  return value==null?"—":value.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+}
+
+function investmentSourceLink(source) {
+  const link=tn("a",source.shares_filed+" ↗");
+  link.href=source.filing_url;
+  link.target="_blank";
+  link.rel="noopener noreferrer";
+  link.title="SEC · "+source.accession+" · "+source.shares.toLocaleString("en-US")+" shares as of "+source.shares_date;
+  return link;
+}
+
+function renderInvestmentBook(records, cards) {
+  const panel=$("investment-book"), issuer=$("investment-security");
+  const today=investmentToday(), book=investmentBook(records,report.rows,report.as_of,today,Date.now());
+  const filter=$("investment-filter"), result=$("investment-positions");
+  const matches=report.rows.filter(r=>securityKey(r)===issuer.value);
+  const row=matches.length===1?matches[0]:null;
+  const source=investmentFiling(row,report.as_of,today);
+  const context=$("investment-evidence");
+  context.replaceChildren((row?.ticker || "Select company")+" · SEC snapshot "+report.as_of+" · ");
+  if (source) context.append(source.shares.toLocaleString("en-US")+" issuer shares at "+source.shares_date+
+    " · filed ",investmentSourceLink(source));
+  else context.append("No eligible reported share filing");
+  const attention=book.filter(e=>e.notices.length);
+  $("investment-notices").textContent=attention.length+" of "+book.length+
+    " decisions need attention · "+today+" ET · in this journal only";
+  function draw() {
+    const shown=filter.value==="notice"?attention:filter.value==="issuer"?
+      book.filter(e=>e.listed && e.record.key===issuer.value):filter.value==="open"?book.filter(e=>e.position?.quantity>0):book;
+    result.replaceChildren();
+    if (!shown.length) {
+      result.append(tn("p","No matching decisions.","val-note"));
+      return;
+    }
+    const trades=shown.filter(e=>e.record.choice==="invest");
+    if (trades.length) {
+      if (trades.some(e=>!e.position)) result.append(tn("p","Totals withheld until fills are reconciled.","val-alert"));
+      else {
+        const sum=field=>investmentUSD(trades.reduce((n,e)=>n+e.position[field],0));
+        result.append(tn("p","Shown decisions · Open cost USD "+sum("cost")+" · Realized P/L USD "+sum("realized"),"val-note"));
+      }
+    }
+    result.append(terminalTable(["Decision","Review ET","Notices","Open shares","Cost USD","Realized USD","Share filing"],
+      shown.map(({record:r,notices,position:p,source})=>{
+        const open=tb(r.ticker+" · "+r.exchange+" · "+r.created_at_utc.slice(0,10),()=>{
+          const card=cards.get(r);
+          card.open=true;
+          card.querySelector("summary").focus();
+          card.scrollIntoView({block:"center"});
+        });
+        return [open,r.review_date,notices.join(" · ")||"—",p?.quantity,investmentUSD(p?.cost),
+          investmentUSD(p?.closed.length?p.realized:null),source?investmentSourceLink(source):null];
+      })));
+  }
+  filter.onchange=draw;
+  panel.hidden=false;
+  draw();
+  return book;
+}
+
+// An unsaved decision belongs to the selected listing. Updating the dropdown
+// alone (including via a command) must never relabel prices or investment notes.
+function selectInvestmentDraft(key, replace=false) {
+  const issuer=$("investment-security"), form=$("investment-decision-form");
+  if (!replace && form.dataset.listing===key) return;
+  form.reset();
+  issuer.value=key;
+  form.dataset.listing=issuer.value;
+  investmentDraftBrain=null;
+  $("investment-status").textContent="";
+  $("investment-fill-status").textContent="";
+}
+function renderInvestmentJournal(followTerminal=true) {
   const host=$('investment-records'),select=$('investment-fill-decision');
-  host.replaceChildren();select.replaceChildren();
-  if (terminalState.selected) $('investment-security').value=securityKey(terminalState.selected);
+  host.replaceChildren();select.replaceChildren(new Option("Select a decision",""));
+  $("investment-book").hidden=true;
+  $("investment-positions").replaceChildren();
+  $("investment-evidence").replaceChildren();
+  $("investment-fill-form").reset();
+  $("investment-fill-side").onchange();
+  selectInvestmentDraft(followTerminal && terminalState.selected ?
+    securityKey(terminalState.selected) : $("investment-security").value);
   $('proxy-review')?.syncIssuer();
   $('grant-review')?.syncIssuer();
   $('issuer-disclosures')?.syncIssuer();
@@ -25,8 +216,14 @@ function renderInvestmentJournal() {
   try { records=investmentRecords(); }
   catch (error) { host.append(tn('p',error.message,'val-alert'));return; }
   if (!records.length) host.append(tn('p','No decisions recorded yet. Write one before a real order.','val-note'));
-  for (const record of records.filter(r=>r.choice==='invest')) {
-    const option=tn('option',record.ticker+' · '+record.created_at_utc.slice(0,10));
+  const cards=new Map(), book=renderInvestmentBook(records,cards);
+  const positions=new Map(book.map(e=>[e.record,e.position]));
+  select.originals=new Map();
+  for (const {record,position,listed} of book) {
+    if (!listed || !position || record.key!==$("investment-security").value) continue;
+    select.originals.set(record.id,JSON.stringify(record));
+    const option=tn('option',record.ticker+' · '+record.exchange+' · '+record.created_at_utc+
+      ' · '+position.quantity+' open');
     option.value=record.id;select.append(option);
   }
   const exportButton=tb('Download private investment journal JSON',()=>
@@ -35,6 +232,7 @@ function renderInvestmentJournal() {
   host.append(exportButton);
   for (const record of records.slice().reverse()) {
     const card=tn('details',undefined,'health-section'),title=tn('summary',record.ticker+' · '+record.choice.replaceAll('_',' ')+' · '+record.created_at_utc.slice(0,10));
+    cards.set(record,card);
     card.append(title);
     for (const [label,value] of [
       ['Original decision time',record.created_at_utc],['Snapshot',record.snapshot_id],
@@ -51,11 +249,52 @@ function renderInvestmentJournal() {
     for (const fill of record.fills || []) card.append(tn('p',
       'Broker-confirmed buy · '+fill.executed_at_utc+' · quantity '+fill.quantity+
       ' · $'+fill.price+' · fee $'+fill.fee+' · reference '+fill.reference,'val-note'));
+    const position=positions.get(record);
+    if (position?.closed.length) {
+      card.append(terminalTable(["Sale UTC","Reference","Shares","Price USD","Fee USD","Net USD","FIFO cost USD","P/L USD"],
+        position.closed.map(({fill:f,basis,net,gain})=>[f.executed_at_utc,f.reference,f.quantity,
+          f.price,f.fee,investmentUSD(net),investmentUSD(basis),investmentUSD(gain)])));
+      for (const sale of position.closed) card.append(tn("p","Sale "+sale.fill.reference+" · Matched buys "+
+        sale.matched.map(m=>m.reference+" × "+m.quantity+" ($"+investmentUSD(m.cost)+")").join(", "),"val-note"));
+    }
     host.append(card);
   }
 }
 function initInvestmentJournal() {
   terminalSecurityOptions($('investment-security'));
+  const panel=tn("section",undefined,"health-section"), filter=tn("select"), heading=tn("p","","val-note");
+  panel.id="investment-book";
+  heading.id="investment-notices";
+  heading.setAttribute("role","status");
+  filter.id="investment-filter";
+  for (const [v,label] of [["all","All decisions"],["issuer","Selected listing"],["notice","Needs attention"],["open","Open shares"]])
+    filter.add(new Option(label,v));
+  const controls=tn("div",undefined,"scan-grid"), field=tn("label","Journal view ");
+  field.append(filter);
+  controls.append(field,tb("Refresh journal",()=>renderInvestmentJournal(false)));
+  const result=tn("div"), context=tn("p","","val-note");
+  result.id="investment-positions";
+  context.id="investment-evidence";
+  panel.append(heading,controls,result,tn("p","Manual USD confirmations · FIFO within each decision, fees included. "+
+    "Assumes unchanged shares. Excludes distributions, taxes and corporate actions. Cost is not market value.","val-note"),context);
+  $("investment-from-brain").before(panel);
+  const form=$("investment-fill-form"), side=tn("select"), label=tn("label","Confirmation type ");
+  side.id="investment-fill-side";
+  side.add(new Option("Buy","buy"));
+  side.add(new Option("Sale","sale"));
+  label.append(side);
+  form.prepend(label);
+  form.parentElement.querySelector("summary").textContent="Record a broker-confirmed buy or sale · selected listing";
+  side.onchange=()=>{ form.querySelector("button").textContent="Record confirmed "+side.value; };
+  // A company-qualified JOURNAL command can change selection after opening the tab.
+  new MutationObserver(()=>{
+    if (terminalState.tab==="investments" && !$("view-terminal").hidden &&
+        terminalState.selected && securityKey(terminalState.selected)!==$("investment-security").value)
+      renderInvestmentJournal();
+  }).observe($("terminal-selected"),{childList:true});
+  $("investment-security").addEventListener("change",()=>{
+    renderInvestmentJournal(false);
+  });
   initProxyReview();
   initGrantReview();
   initIssuerDisclosures();
@@ -65,10 +304,15 @@ function initInvestmentJournal() {
     const notes=readBrainNotes();
     const note=notes.slice().reverse().find(item=>item.ticker===row.ticker);
     if (!note) { status.textContent='Save a dated Brain note for this company first.';return; }
+    if (report.rows.filter(item=>item.ticker===row.ticker).length!==1 || note.snapshot_id!==report.snapshot_id) {
+      status.textContent="Confirm the issuer and snapshot before copying this ticker-only note.";
+      return;
+    }
+    selectInvestmentDraft(securityKey(row),true);
     investmentDraftBrain={key:securityKey(row),created_at_utc:note.created_at_utc,snapshot_id:note.snapshot_id,
       state:note.evaluation?.state || null,model_source:note.evaluation?.model_source || null,
       base:note.evaluation?.assumptions?.base ?? null,bear:note.evaluation?.assumptions?.bear ?? null};
-    $('investment-security').value=securityKey(row);
+    renderInvestmentJournal(false);
     $('proxy-review').syncIssuer();
     $('grant-review').syncIssuer();
     $('issuer-disclosures').syncIssuer();
@@ -94,6 +338,7 @@ function initInvestmentJournal() {
       const records=investmentRecords();
       if (records.length>=200) throw Error('Export this journal before adding more than 200 decisions.');
       const key=$('investment-security').value;
+      if (key!==$("investment-decision-form").dataset.listing) throw Error("Re-select this company.");
       const row=report.rows.find(r=>securityKey(r)===key);
       if (!row) throw Error('Choose a published company.');
       const get=id=>$('investment-'+id).value.trim();
@@ -117,7 +362,7 @@ function initInvestmentJournal() {
       localStorage.setItem(investmentPrefix+record.id,JSON.stringify(record));
       investmentDraftBrain=null;
       status.textContent='Original decision saved in this browser. A broker fill must be recorded separately.';
-      renderInvestmentJournal();
+      renderInvestmentJournal(false);
     } catch(error) { status.textContent=error.message; }
   };
   $('investment-fill-form').onsubmit=event=>{
@@ -126,19 +371,26 @@ function initInvestmentJournal() {
     try {
       const records=investmentRecords(),record=records.find(r=>r.id===$('investment-fill-decision').value);
       if (!record||record.choice!=='invest') throw Error('Select an original investment decision.');
+      const select=$("investment-fill-decision");
+      if (record.key!==$("investment-security").value || select.originals.get(record.id)!==JSON.stringify(record))
+        throw Error("Decision changed. Refresh journal before recording a confirmation.");
+      const sale=$("investment-fill-side").value==="sale";
       const executed=new Date($('investment-fill-time').value),quantity=Number($('investment-fill-quantity').value),
         price=Number($('investment-fill-price').value),fee=Number($('investment-fill-fee').value),
         reference=$('investment-fill-reference').value.trim();
       if (!Number.isFinite(executed.getTime())||executed.getTime()>Date.now()||
           executed.getTime()<Date.parse(record.created_at_utc)||!Number.isFinite(quantity)||quantity<=0||
           !Number.isFinite(price)||price<=0||!Number.isFinite(fee)||fee<0||!reference)
-        throw Error('Enter a broker-confirmed buy after the original decision, with valid quantity, price, fee and reference.');
+        throw Error('Enter a broker-confirmed trade after the original decision, with valid quantity, price, fee and reference.');
       const fill={executed_at_utc:executed.toISOString(),quantity,price,fee,reference,recorded_at_utc:new Date().toISOString()};
-      if ((record.fills||[]).length>=100) throw Error('Export and reconcile this investment before adding more fills.');
-      record.fills=[...(record.fills||[]),fill];
+      if (records.some(r=>[...(r.fills||[]),...(r.sales||[])].some(f=>f.reference.trim()===reference)))
+        throw Error("Confirmation reference already recorded.");
+      const field=sale?"sales":"fills";
+      record[field]=[...(record[field]||[]),fill];
+      investmentLots(record,Date.now());
       localStorage.setItem(investmentPrefix+record.id,JSON.stringify(record));
-      status.textContent='Confirmed buy recorded from your manual entry. Reconcile against the broker statement.';
-      renderInvestmentJournal();
+      status.textContent="Confirmed "+(sale?"sale":"buy")+" recorded from your manual entry. Reconcile against the broker statement.";
+      renderInvestmentJournal(false);
     } catch(error) { status.textContent=error.message; }
   };
 }
