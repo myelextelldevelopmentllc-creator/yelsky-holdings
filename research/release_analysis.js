@@ -18,6 +18,9 @@ const releaseGuide={
   "Residential energy burden":"Annual · centsKwh, households, expenditure and income in USD for one identical population. Ratio of aggregates only.",
   "Energy intensity":"Annual · energy and sectorEnergy in TJ, population, gdp and sectorOutput in millions. Supply file basis and weighting. Intensity does not measure causal efficiency.",
   "SPS and TBT notices":"Daily · notification date as period. Use notice ID in category, kind (SPS or TBT), products, status and deadline (ISO date or null). A notice does not enact law.",
+  "Yield seasons":"Supply targetYears (2–10 distinct numeric years) with official annual rows as for Yield validation. Results hold out each season and each region.",
+  "Crop progress":"Use category as crop, period as observation day, seasonStart, seasonEnd, stage, cropClass, confidencePct, coveragePct, progressPct and ndvi. Optional outcomes use annual yield records. Null means missing.",
+  "Farmland":"Use category as farm type, period as year, landClass, stratum, weight, valuePerAcre, rentPerAcre and uncertainty. Supply expectedStrata names per file. Use comparable aggregate weights only.",
   "Quantitative restrictions":"Daily · notification date as period. Use measure ID and line in category. Include tariffLine, measure, justification, status, start and inclusive end (dates or null). Verify status independently."
 };
 
@@ -60,6 +63,9 @@ function releaseAnalysis(packet,cutoff) {
   const {analysis,definition,adjustment}=packet;
   check(Object.hasOwn(releaseGuide,analysis) && text(definition) && text(adjustment),"Supply definition, seasonal adjustment and analysis.");
   if (analysis==="Yield validation") return validateYields(packet,cutoff);
+  if (analysis==="Yield seasons") return yieldSeasons(packet,cutoff);
+  if (analysis==="Crop progress") return cropProgress(packet,cutoff);
+  if (analysis==="Farmland") return farmlandReview(packet,cutoff);
   const freq=releaseGuide[analysis].split(" ")[0];
   const stamp=s=>Date.parse(s)/86400000;
   function time(r) {
@@ -235,3 +241,105 @@ function releaseAnalysis(packet,cutoff) {
 if (typeof document!=="undefined" && typeof report!=="undefined") queueMicrotask(()=>
   aggregateTools.mount("release-analysis","Markets, banking, sector exposure and physical activity",releaseGuide,releaseAnalysis,
     "Supply analysis (menu label), definition (source series, units and scope), adjustment and rows. Each row needs area, category and period (YYYY, YYYY-Q1, YYYY-MM or ISO date). Yield validation uses numeric years."));
+
+function yieldSeasons(packet,cutoff) {
+  const years=packet.targetYears;
+  aggregateTools.check(Array.isArray(years) && years.length>=2 && years.length<=10 &&
+    new Set(years).size===years.length && years.every(y=>Number.isInteger(y) && y>=1950 && y<=2100),
+    "Supply two to ten distinct seasons from 1950 through 2100.");
+  const eligible=years.filter(y=>y<=Number(cutoff.slice(0,4))+1).sort((a,b)=>a-b);
+  const rows=[];
+  for (const targetYear of eligible) {
+    const study=validateYields({...packet,targetYear},cutoff);
+    const matched=study.rows.filter(r=>r[7]!=null);
+    const errors=matched.map(r=>r[7]), n=errors.length;
+    const mean=fn=>n?errors.reduce((s,v)=>s+fn(v),0)/n:null;
+    const inside=matched.filter(r=>r[6]>=r[4] && r[6]<=r[5]).length;
+    const boundary=(targetYear-1)+"-12-31";
+    rows.push([String(targetYear),cutoff<boundary?cutoff:boundary,study.rows.length,n,
+      mean(Math.abs),n?Math.sqrt(mean(x=>x*x)):null,mean(x=>x),n?inside+"/"+n:null,
+      n?100*inside/n:null,[...new Set(matched.map(r=>r[9]))].join(" / ")||null]);
+  }
+  return {headers:["Season","Training cutoff","Regions","Matched","MAE","RMSE","Mean error","In P10–P90","Inside %","Outcome sources"],
+    note:packet.definition+" · separate past vintages and region holdouts · peer bands are empirical · Yield validation shows individual errors",rows};
+}
+
+function cropProgress(packet,cutoff) {
+  const {latest,day,check,fields,text,number}=aggregateTools;
+  const obs=latest(packet.rows,cutoff,r=>{
+    fields(r,"area category stage cropClass",text);
+    fields(r,"period seasonStart seasonEnd",day);
+    check(r.seasonStart<=r.period && r.period<=r.seasonEnd && r.period<=r.known &&
+      Date.parse(r.seasonEnd)-Date.parse(r.seasonStart)<=366*86400000,"Check season bounds and publication timing.");
+    fields(r,"confidencePct coveragePct progressPct",v=>v===null || (number(v) && v>=0 && v<=100));
+    check(r.ndvi===null || (number(r.ndvi) && Math.abs(r.ndvi)<=1 && r.coveragePct>0),
+      "NDVI needs a value from −1 to 1 and positive coverage.");
+    return [r.area,r.category,r.seasonStart,r.stage,r.period];
+  });
+  const actual=new Map();
+  if(packet.outcomes!==undefined) {
+    const releases=latest(packet.outcomes,cutoff,r=>{
+      check(text(r.area) && text(r.category) && Number.isInteger(r.period) && r.period>=1900 &&
+        r.period<=Number(r.known.slice(0,4)) && (r.yield===null || number(r.yield) && r.yield>=0),
+        "Check official yield, unit and season.");
+      return [r.area,r.category,r.period];
+    });
+    for(const r of releases) actual.set(JSON.stringify([r.area,r.category,r.period]),r);
+  }
+  const prev=new Map(), seasons=new Map(), rows=[];
+  for(const r of obs.sort((a,b)=>a.period.localeCompare(b.period))) {
+    const season=JSON.stringify([r.area,r.category,r.seasonStart]);
+    check(!seasons.has(season) || seasons.get(season)===r.seasonEnd,"Use consistent season boundaries.");
+    seasons.set(season,r.seasonEnd);
+    const key=JSON.stringify([season,r.stage,r.cropClass]), previous=prev.get(key);
+    const change=previous && Date.parse(r.period)-Date.parse(previous.period)===7*86400000 &&
+      r.progressPct!==null && previous.progressPct!==null?r.progressPct-previous.progressPct:null;
+    const outcome=actual.get(JSON.stringify([r.area,r.category,Number(r.seasonEnd.slice(0,4))]));
+    rows.push([r.area,r.category,r.period,r.stage,r.progressPct,change,r.cropClass,r.confidencePct,r.coveragePct,
+      r.ndvi,r.seasonStart,r.seasonEnd,r.known,r.source,outcome?.yield??null,outcome?.known??null,outcome?.source??null]);
+    prev.set(key,r);
+  }
+  const headers=["Region","Crop","Date","Stage","Progress %","7d pp","Class","Confidence %","Coverage %","NDVI","Start","End","Known","Source","Observed yield","Released","Outcome source"];
+  const joined=packet.outcomes!==undefined;
+  return {headers:joined?headers:headers.slice(0,-3),
+    note:packet.definition+" · NDVI is a vegetation proxy · no yield inference"+
+      (joined?" · supplied annual outcomes repeat by region and harvest year":""),
+    rows:joined?rows:rows.map(row=>row.slice(0,-3))};
+}
+
+function farmlandReview(packet,cutoff) {
+  const {latest,check,text,number,fields}=aggregateTools;
+  const expected=packet.expectedStrata;
+  check(Array.isArray(expected) && expected.length && expected.length<=100 && expected.every(text) &&
+    new Set(expected).size===expected.length,"List each expected survey stratum once.");
+  const obs=latest(packet.rows,cutoff,r=>{
+    fields(r,"area category landClass stratum",text);
+    check(expected.includes(r.stratum) && typeof r.period==="string" && /^\d{4}$/.test(r.period) &&
+      r.period<=r.known.slice(0,4) && (r.uncertainty===null || text(r.uncertainty)),
+      "Check land year, survey stratum and uncertainty.");
+    fields(r,"weight valuePerAcre rentPerAcre",v=>v===null || number(v) && v>=0);
+    check(r.weight===null || r.weight>0,"Survey weights must be positive or null.");
+    return [r.area,r.category,r.landClass,r.period,r.stratum];
+  });
+  const groups=new Map();
+  for(const r of obs) {
+    const key=JSON.stringify([r.area,r.category,r.landClass,r.period]);
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(r);
+  }
+  const rows=[];
+  for (const cells of groups.values()) {
+    const first=cells[0], complete=cells.length===expected.length && cells.every(c=>c.weight!==null);
+    const weight=complete?cells.reduce((sum,c)=>sum+c.weight,0):null;
+    const average=key=>complete && cells.every(c=>c[key]!==null)?
+      cells.reduce((sum,c)=>sum+c.weight*c[key],0)/weight:null;
+    const value=average("valuePerAcre"), rent=average("rentPerAcre");
+    const ratio=value>0 && rent!==null?100*rent/value:null;
+    check([weight,value,rent,ratio].every(n=>n===null || Number.isFinite(n)),"Survey calculation out of range.");
+    const label=key=>cells.map(c=>c.stratum+" · "+(c[key]??"Unknown")).join(" / ");
+    rows.push([first.area,first.category,first.landClass,first.period,cells.length+"/"+expected.length,value,rent,ratio,
+      weight,complete?"All weights":"Incomplete",label("uncertainty"),label("known"),label("source")]);
+  }
+  return {headers:["Region","Farm type","Land","Year","Strata","Value / acre","Annual rent / acre","Gross rent %","Weight","Basis","Uncertainty by stratum","Known","Source"],
+    note:packet.definition+" · supplied aggregate acreage weights · gross annual rent / land value · no parcel valuation or farm balance sheet",rows};
+}
