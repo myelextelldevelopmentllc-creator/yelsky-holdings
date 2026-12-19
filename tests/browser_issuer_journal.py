@@ -46,7 +46,28 @@ with sync_playwright() as pw:
             "https://www.sec.gov/Archives/edgar/data/320193/000032019326000001/0000320193-26-000001-index.htm")
         assert p.evaluate("k=>JSON.parse(localStorage.getItem(k))", key) == record
         p.locator("#investment-filter").select_option("issuer")
+        def draft():
+            for name, value in (("thesis", "Private-Apple"), ("sources", "Private-SEC"),
+                                ("observed-price", "56"), ("price-date", "2026-10-01")):
+                p.locator("#investment-"+name).fill(value)
+
+        def cleared():
+            for name in ("thesis", "sources", "observed-price", "price-date"):
+                expect(p.locator("#investment-"+name)).to_have_value("")
+            expect(p.locator("#investment-status")).to_be_empty()
+            assert not p.locator("#investment-decision-form").evaluate("form=>form.checkValidity()")
+
+        draft()
         issuer.select_option(label=issuer.locator("option",has_text="MSFT").first.inner_text())
+        cleared()
+        issuer.select_option(record["key"])
+        draft()
+        p.keyboard.press("Control+k")
+        query = p.locator("#terminal-command-query")
+        query.fill("MSFT JOURNAL")
+        query.press("Enter")
+        expect(issuer).to_have_value("0000789019:N:MSFT")
+        cleared()
         expect(panel).to_contain_text("No matching decisions")
         expect(panel.locator("a")).to_have_count(0)
         expect(p.locator("#investment-fill-decision option")).to_have_count(1)

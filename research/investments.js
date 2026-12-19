@@ -93,16 +93,31 @@ function investmentBook(records, rows, cutoff, today, now) {
     const key=securityKey(row);
     listings.set(key,listings.has(key)?null:row);
   }
+  const references=new Set(), duplicates=new Set();
+  for (const record of records) {
+    for (const fill of [...(record.fills || []), ...(record.sales || [])]) {
+      const ref=fill.reference.trim();
+      if (references.has(ref)) duplicates.add(ref);
+      references.add(ref);
+    }
+  }
   return records.map(record=>{
     const row=record.key===securityKey(record) && listings.get(record.key);
     const source=investmentFiling(row,cutoff,today);
     const notices=[];
     if (!row) notices.push("Check listing");
-    if (record.review_date<=today) notices.push(record.review_date===today?"Due today":"Overdue");
+    const created=Date.parse(record.created_at_utc), review=Date.parse(record.review_date);
+    const validDates=Number.isFinite(created) && created<=now &&
+      new Date(created).toISOString()===record.created_at_utc &&
+      Number.isFinite(review) && new Date(review).toISOString().slice(0,10)===record.review_date;
+    const duplicate=[...(record.fills || []), ...(record.sales || [])].some(f=>duplicates.has(f.reference.trim()));
+    if (duplicate) notices.push("Duplicate confirmation");
+    if (!validDates) notices.push("Check decision dates");
+    else if (record.review_date<=today) notices.push(record.review_date===today?"Due today":"Overdue");
     // Published SEC snapshots exclude the cutoff day itself.
     if (source && source.shares_filed>=record.cutoff) notices.push("New share filing");
     let position=null;
-    if (record.choice==="invest") {
+    if (row && validDates && !duplicate && record.choice==="invest") {
       try { position=investmentLots(record,now); }
       catch { notices.push("Reconcile fills"); }
     }
@@ -140,7 +155,7 @@ function renderInvestmentBook(records, cards) {
     " decisions need attention · "+today+" ET · in this journal only";
   function draw() {
     const shown=filter.value==="notice"?attention:filter.value==="issuer"?
-      book.filter(e=>e.record.key===issuer.value):filter.value==="open"?book.filter(e=>e.position?.quantity>0):book;
+      book.filter(e=>e.listed && e.record.key===issuer.value):filter.value==="open"?book.filter(e=>e.position?.quantity>0):book;
     result.replaceChildren();
     if (!shown.length) {
       result.append(tn("p","No matching decisions.","val-note"));
@@ -172,6 +187,18 @@ function renderInvestmentBook(records, cards) {
   return book;
 }
 
+// An unsaved decision belongs to the selected listing. Updating the dropdown
+// alone (including via a command) must never relabel prices or investment notes.
+function selectInvestmentDraft(key, replace=false) {
+  const issuer=$("investment-security"), form=$("investment-decision-form");
+  if (!replace && form.dataset.listing===key) return;
+  form.reset();
+  issuer.value=key;
+  form.dataset.listing=issuer.value;
+  investmentDraftBrain=null;
+  $("investment-status").textContent="";
+  $("investment-fill-status").textContent="";
+}
 function renderInvestmentJournal(followTerminal=true) {
   const host=$('investment-records'),select=$('investment-fill-decision');
   host.replaceChildren();select.replaceChildren(new Option("Select a decision",""));
@@ -180,7 +207,8 @@ function renderInvestmentJournal(followTerminal=true) {
   $("investment-evidence").replaceChildren();
   $("investment-fill-form").reset();
   $("investment-fill-side").onchange();
-  if (followTerminal && terminalState.selected) $('investment-security').value=securityKey(terminalState.selected);
+  selectInvestmentDraft(followTerminal && terminalState.selected ?
+    securityKey(terminalState.selected) : $("investment-security").value);
   $('proxy-review')?.syncIssuer();
   $('grant-review')?.syncIssuer();
   $('issuer-disclosures')?.syncIssuer();
@@ -258,9 +286,13 @@ function initInvestmentJournal() {
   form.prepend(label);
   form.parentElement.querySelector("summary").textContent="Record a broker-confirmed buy or sale · selected listing";
   side.onchange=()=>{ form.querySelector("button").textContent="Record confirmed "+side.value; };
+  // A company-qualified JOURNAL command can change selection after opening the tab.
+  new MutationObserver(()=>{
+    if (terminalState.tab==="investments" && !$("view-terminal").hidden &&
+        terminalState.selected && securityKey(terminalState.selected)!==$("investment-security").value)
+      renderInvestmentJournal();
+  }).observe($("terminal-selected"),{childList:true});
   $("investment-security").addEventListener("change",()=>{
-    $("investment-fill-status").textContent="";
-    investmentDraftBrain=null;
     renderInvestmentJournal(false);
   });
   initProxyReview();
@@ -272,10 +304,14 @@ function initInvestmentJournal() {
     const notes=readBrainNotes();
     const note=notes.slice().reverse().find(item=>item.ticker===row.ticker);
     if (!note) { status.textContent='Save a dated Brain note for this company first.';return; }
+    if (report.rows.filter(item=>item.ticker===row.ticker).length!==1 || note.snapshot_id!==report.snapshot_id) {
+      status.textContent="Confirm the issuer and snapshot before copying this ticker-only note.";
+      return;
+    }
+    selectInvestmentDraft(securityKey(row),true);
     investmentDraftBrain={key:securityKey(row),created_at_utc:note.created_at_utc,snapshot_id:note.snapshot_id,
       state:note.evaluation?.state || null,model_source:note.evaluation?.model_source || null,
       base:note.evaluation?.assumptions?.base ?? null,bear:note.evaluation?.assumptions?.bear ?? null};
-    $('investment-security').value=securityKey(row);
     renderInvestmentJournal(false);
     $('proxy-review').syncIssuer();
     $('grant-review').syncIssuer();
@@ -302,6 +338,7 @@ function initInvestmentJournal() {
       const records=investmentRecords();
       if (records.length>=200) throw Error('Export this journal before adding more than 200 decisions.');
       const key=$('investment-security').value;
+      if (key!==$("investment-decision-form").dataset.listing) throw Error("Re-select this company.");
       const row=report.rows.find(r=>securityKey(r)===key);
       if (!row) throw Error('Choose a published company.');
       const get=id=>$('investment-'+id).value.trim();

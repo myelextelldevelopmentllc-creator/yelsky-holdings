@@ -50,3 +50,11 @@ assert.equal(audit({exchange:"Other"}).source,null);
 assert.equal(audit({},[row,row]).source,null);
 assert.equal(audit({},[{...row,cik:"0000000001"}]).source,null);
 console.log("Private journal FIFO, fractional balances, fees, sale matching, cutoffs, identity and notices passed");
+
+for (const bad of [{created_at_utc:"2026-02-31T00:00:00.000Z"},{review_date:"bogus"},{review_date:"2026-11-31"}]) {
+  assert.equal(audit(bad).position,null);
+  assert.ok(audit(bad).notices.includes("Check decision dates"));
+}
+const duplicates=book([entry,{...entry,fills:[{...a,reference:" first "}]}],[row],cutoff,today,now);
+assert.ok(duplicates.every(item=>item.position===null&&item.notices.includes("Duplicate confirmation")));
+assert.equal(audit({cik:"0000789019"}).position,null);
