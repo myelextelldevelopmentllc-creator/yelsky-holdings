@@ -1150,6 +1150,7 @@ function initBulkMatch() {
   window.addEventListener("pagehide",clear);
   new MutationObserver(()=>{if ($("view-identity").hidden) clear();})
     .observe($("view-identity"),{attributes:true,attributeFilter:["hidden"]});
+  preview.dataset.preview="";
   controls.append(file,preview,label,send,tb("Clear batch",clear));
   panel.append(tn("summary","Bulk security reconciliation"),
     tn("p","Paste one spreadsheet column or import CSV or single-sheet XLSX (text in A). Start with ticker and include up to 100 rows. Local SEC matches are current snapshot associations. Only the listed valid symbols can leave this tab, once per distinct ticker, up to 10 per batch and 20 candidates each.","val-note"),
@@ -1798,6 +1799,65 @@ async function identifierSnapshot(data) {
   return {id,when:data.retrieved_at,jobs,conflicts,missingParents};
 }
 
+// Read only the current SEC snapshot. A CIK can identify several listing rows.
+function issuerLookup(panel) {
+  const form=tn("form",undefined,"monitor-controls"), input=tn("input");
+  const state=tn("p",undefined,"val-note"), table=tn("div");
+  state.setAttribute("role","status");
+  input.type="search";
+  input.maxLength=16;
+  input.autocomplete="off";
+  input.setAttribute("aria-label","SEC ticker or CIK");
+  input.placeholder="Ticker or CIK";
+  const submit=tn("button","Search SEC","btn secondary");
+  submit.type="submit";
+  const reset=()=>{
+    table.replaceChildren();
+    state.textContent="SEC snapshot · "+report.as_of+" · Exact ticker or issuer CIK. Search stays in this tab.";
+  };
+  function preview(symbol) {
+    const batch=$("bulk-match"), column=batch.querySelector("textarea");
+    batch.open=true;
+    if (column.value) {
+      state.textContent="Existing batch preserved. Clear it before previewing another ticker.";
+    } else {
+      column.value="ticker\n"+symbol;
+      column.dispatchEvent(new Event("input"));
+      batch.querySelector("[data-preview]").click();
+    }
+    column.focus();
+  }
+  form.onsubmit=e=>{
+    e.preventDefault();
+    reset();
+    const key=input.value.trim().toUpperCase();
+    const cik=/^\d{1,10}$/.test(key) && Number(key)>0 ? key.padStart(10,"0") : null;
+    if (!cik && !/^[A-Z][A-Z0-9.-]{0,14}$/.test(key)) {
+      state.textContent="Enter a ticker or a positive CIK of up to ten digits.";
+      return;
+    }
+    const rows=report.rows.filter(r=>cik ? r.cik===cik : r.ticker===key);
+    state.textContent="SEC snapshot · "+report.as_of+" · "+(rows.length ?
+      rows.length+" listing matches. Preview opens the local batch. External lookup requires separate consent on an authorized device." :
+      "No match in this snapshot.");
+    if (!rows.length) return;
+    table.append(terminalTable(["Ticker","Issuer","Venue","CIK","OpenFIGI"],rows.map(r=>{
+      const link=tn("a",r.cik);
+      link.href="https://www.sec.gov/edgar/browse/?CIK="+encodeURIComponent(r.cik);
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      return [r.ticker,r.name||"—",r.exchange||"—",link,/^[A-Z][A-Z0-9.]{0,11}$/.test(r.ticker)?
+        tb("Preview "+r.ticker,()=>preview(r.ticker)):"Unsupported ticker"];
+    })));
+  };
+  input.oninput=reset;
+  const clear=()=>{input.value="";reset();};
+  form.append(input,submit,tb("Clear search",clear));
+  panel.append(form,state,table);
+  clear();
+  return clear;
+}
+
 function initIdentifierDesk() {
   if ($("identifier-desk")) return;
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
@@ -1884,6 +1944,8 @@ function initIdentifierDesk() {
     next.disabled=start+limit>=cells.length;
   }
   file.onchange=async()=>{
+    optional.hidden=false;
+    toggle.setAttribute("aria-expanded","true");
     const source=file.files[0];
     reset();
     if (!source) return;
@@ -1915,12 +1977,25 @@ function initIdentifierDesk() {
     draw();
   };
   controls.append(tb("Clear review",reset));
-  panel.append(tn("summary","Identifier converter · OpenFIGI candidates"),
-    tn("p","Only use authorized mapping files. This tab keeps review flags until cleared or you leave Identity. Candidates alone establish no issuer, ADR or listing link. No external lookup or reverse conversion.","val-note"),
+  panel.append(tn("summary","Identifier converter · SEC and OpenFIGI"));
+  const clearIssuer=issuerLookup(panel), optional=tn("div");
+  const toggle=tb("Optional OpenFIGI file review",()=>{
+    optional.hidden=!optional.hidden;
+    toggle.setAttribute("aria-expanded",String(!optional.hidden));
+  });
+  optional.hidden=true;
+  toggle.setAttribute("aria-expanded","false");
+  optional.append(tn("p","Review a permitted mapping file locally. Candidates alone establish no issuer, ADR or listing link. Review flags clear on leaving Identity.","val-note"),
     controls,receipt,status,results,pager);
+  panel.append(toggle,optional);
   $("bulk-match").before(panel);
-  reset();
-  window.addEventListener("pagehide",reset);
-  new MutationObserver(()=>{if ($("view-identity").hidden) reset();})
+  const leave=()=>{
+    reset();
+    clearIssuer();
+    optional.hidden=true;
+    toggle.setAttribute("aria-expanded","false");
+  };
+  window.addEventListener("pagehide",leave);
+  new MutationObserver(()=>{if ($("view-identity").hidden) leave();})
     .observe($("view-identity"),{attributes:true,attributeFilter:["hidden"]});
 }
