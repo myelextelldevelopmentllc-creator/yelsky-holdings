@@ -1,4 +1,59 @@
 // Independent terminal tools using the published dataset and explicit local inputs.
+// The SEC snapshot uses "PaymentsToAcquirePropertyPlantAndEquipment" as
+// a positive outlay. A negative fact cannot support CFO minus that outlay.
+// Keep the signed payment and receipts intact. Never infer a corrected sign.
+function negativeAnnualPayment(values) {
+  return Number.isFinite(values?.capex) && values.capex < 0;
+}
+function terminalAnnualHistory(history) {
+  if (!report.sec_issuers) return history;
+  return history.map(period => negativeAnnualPayment(period?.values)
+    ? {...period, values: {...period.values, free_cash_flow: null}}
+    : period);
+}
+function guardAnnualCash(row) {
+  if (Array.isArray(row.history)) row.history = terminalAnnualHistory(row.history);
+  if (!negativeAnnualPayment(row.metrics)) return;
+  // Preserve row identity for saved rankings and selections. Only replace
+  // derived presentation fields, never the source objects or saved runs.
+  row.metrics = {...row.metrics, free_cash_flow: null};
+  if (row.trailing?.status === "available" && row.period_end &&
+      row.trailing.annual_end === row.period_end) {
+    row.trailing = {...row.trailing, status: "unavailable",
+      reason: "negative_annual_payment", free_cash_flow: null};
+  }
+  if (row.selection?.values) {
+    row.selection = {...row.selection, values: {...row.selection.values,
+      fcf: null, fcf_consistency: null}};
+  }
+  if (Array.isArray(row.accounting_checks)) {
+    row.accounting_checks = row.accounting_checks.map(check =>
+      check.name === "FCF = operating cash − capex"
+        ? {...check, status: "analyst_review", difference: null} : check);
+  }
+  // Keep saved scores and ranks. Do not offer unsupported inputs to a
+  // fresh custom-weight scenario or repeat the number in company detail.
+  if (row.screens) {
+    const factors = ["free_cash_flow", "free_cash_flow_yield", "fcf_consistency",
+      "fcf_growth_1y", "fcf_margin", "fcf_yield"];
+    row.screens = {...row.screens};
+    for (const [name, screen] of Object.entries(row.screens)) {
+      if (!screen) continue;
+      const view = {...screen};
+      if (screen.signals) view.signals = {...screen.signals};
+      if (screen.components) view.components = {...screen.components};
+      for (const key of factors) {
+        if (Object.hasOwn(view.signals || {}, key)) view.signals[key] = null;
+        if (view.components) delete view.components[key];
+      }
+      row.screens[name] = view;
+    }
+  }
+}
+// Run once after all chunks load, before Scan, Brain or Graphite renders.
+if (typeof report !== "undefined" && report?.sec_issuers && Array.isArray(report.rows))
+  report.rows.forEach(guardAnnualCash);
+
 const terminalState = {
   selected: null,
   tab: "snapshot",
@@ -328,6 +383,10 @@ function renderTerminalSnapshot() {
     grid.append(card);
   });
   host.append(grid);
+  if (report.sec_issuers && negativeAnnualPayment(row.metrics)) {
+    host.append(tn("p", "Annual FCF withheld. The SEC filing reports a negative PP&E payment (" +
+      money(row.metrics.capex) + "). Review the signed amount in Cash. Saved rankings and raw downloads are unchanged.", "val-note"));
+  }
   host.append(
     tn(
       "p",
@@ -440,7 +499,7 @@ async function terminalLoadHistory(row) {
       !Array.isArray(data.history)
     )
       throw Error("History does not match the current snapshot.");
-    terminalState.history = data.history;
+    terminalState.history = terminalAnnualHistory(data.history);
     terminalState.historyRow = row;
     refreshGraphitePlots();
     terminalFinancialChart();
@@ -1330,10 +1389,11 @@ function initTerminal() {
       if (e.target.value !== key) return;
       if (
         data.snapshot_id !== report.snapshot_id ||
+        (report.sec_issuers && data.as_of !== report.as_of) ||
         !Array.isArray(data.history)
       )
         throw Error("Peer history snapshot mismatch.");
-      terminalState.peerHistory = data.history;
+      terminalState.peerHistory = terminalAnnualHistory(data.history);
       terminalState.peerName = row.ticker;
       renderTerminalChart();
     } catch (err) {
