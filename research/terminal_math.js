@@ -266,7 +266,7 @@ const TerminalMath = (() => {
       for (let index = 1; index < observations.length; index++) {
         const previous = observations[index - 1].value, current = observations[index].value;
         if (previous > 0 && current > 0)
-          changes.set(observations[index].date, Math.log(current / previous));
+          changes.set(observations[index - 1].date + "/" + observations[index].date, Math.log(current / previous));
       }
       return changes;
     }

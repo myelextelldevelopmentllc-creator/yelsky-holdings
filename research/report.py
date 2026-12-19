@@ -15,46 +15,50 @@ from .strategies import evaluate
 
 
 def read_prices(path: Path | None, as_of: str) -> dict[str, tuple[float, str]]:
+    return read_cap_records(path, as_of)[0]
+
+
+def read_cap_records(path: Path | None, as_of: str):
+    """Select each cap and its evidence together, rejecting ambiguous dated inputs."""
+    prices, details = {}, {}
     if path is None:
-        return {}
-    prices = {}
+        return prices, details
+    cutoff = date.fromisoformat(as_of)
+    seen = {}
     with path.open(newline="", encoding="utf-8-sig") as file:
         reader = csv.DictReader(file)
         if not reader.fieldnames or not {"ticker", "as_of", "market_cap_usd"} <= set(reader.fieldnames):
             raise ValueError("Price CSV requires ticker,as_of,market_cap_usd columns")
+        if len(set(reader.fieldnames)) != len(reader.fieldnames):
+            raise ValueError("Duplicate price CSV columns")
         for row in reader:
-            ticker = row["ticker"].strip().upper()
-            stamp = date.fromisoformat(row["as_of"])
-            cap = float(row["market_cap_usd"])
+            stamp = date.fromisoformat(row["as_of"] or "")
+            if stamp > cutoff:
+                continue
+            ticker = (row["ticker"] or "").strip().upper()
+            cap = float(row["market_cap_usd"] or "")
             if not ticker or not 0 < cap < float("inf"):
                 raise ValueError("Price CSV contains an invalid ticker or market cap")
-            if stamp > date.fromisoformat(as_of):
-                continue
+            item = {key: row.get(key) or None for key in (
+                "source", "shares_date", "shares_filed", "accession", "filing_url",
+                "price_date", "price_source", "split_source")}
+            item["source"] = item["source"] or "Supplied market-cap input"
+            item["estimated"] = {"true": True, "false": False}.get((row.get("estimated") or "").lower())
+            for key in ("shares", "split_adjustment"):
+                value = float(row[key]) if row.get(key) else None
+                if value is not None and not 0 < value < float("inf"):
+                    raise ValueError(f"Invalid {key} for {ticker}")
+                item[key] = value
+            for key in ("shares_date", "shares_filed", "price_date"):
+                if item[key] and date.fromisoformat(item[key]) > stamp:
+                    raise ValueError(f"{key} is later than the cap date for {ticker}")
+            record = (cap, item)
+            if seen.setdefault((ticker, stamp), record) != record:
+                raise ValueError(f"Conflicting market-cap data for {ticker} on {stamp}")
             if ticker not in prices or stamp.isoformat() > prices[ticker][1]:
                 prices[ticker] = cap, stamp.isoformat()
-    return prices
-
-
-def read_cap_details(path, prices):
-    details = {}
-    if path is None:
-        return details
-    with Path(path).open(newline='', encoding='utf-8-sig') as file:
-        for row in csv.DictReader(file):
-            ticker = (row.get('ticker') or '').strip().upper()
-            try:
-                if ticker not in prices or (float(row['market_cap_usd']), row['as_of']) != prices[ticker]:
-                    continue
-            except (ValueError,KeyError):
-                continue
-            item = {key: row.get(key) or None for key in ('source','shares_date','shares_filed','accession','filing_url','price_date','price_source','split_source')}
-            item['source'] = item['source'] or 'Supplied market-cap input'
-            item['estimated'] = True if row.get('estimated','').lower()=='true' else False if row.get('estimated','').lower()=='false' else None
-            for key in ('shares','split_adjustment'):
-                try:item[key] = float(row[key]) if row.get(key) else None
-                except ValueError:item[key] = None
-            details[ticker] = item
-    return details
+                details[ticker] = item
+    return prices, details
 
 
 def write_report_chunks(data: dict, output: Path, target_bytes: int = 1024 * 1024) -> dict:
@@ -97,8 +101,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     snapshot = db.execute("SELECT * FROM listing_snapshots ORDER BY created_at DESC,snapshot_id DESC LIMIT 1").fetchone()
     if not snapshot:
         raise ValueError("Run sync-tickers and build-universe before research-report")
-    prices = read_prices(price_csv, as_of)
-    cap_details = read_cap_details(price_csv, prices)
+    prices, cap_details = read_cap_records(price_csv, as_of)
     from .metrics import trailing_metrics
     from .filing_view import latest_quarterly_filing
     from .massive import read_eod

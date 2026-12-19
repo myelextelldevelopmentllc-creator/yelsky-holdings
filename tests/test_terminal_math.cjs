@@ -16,6 +16,11 @@ const points = Array.from({ length: 40 }, (_, i) => ({
 }));
 const paired = points.map((point, index) => ({ ...point, value: 100 + index * index }));
 assert.ok(M.returnCorrelation(paired, paired).value > .999);
+// Omitting a middle date invalidates both intervals touching it.
+const gap = paired.filter((_, i) => i !== 10);
+assert.equal(M.returnCorrelation(paired, gap).observations, 37);
+assert.equal(M.returnCorrelation(gap, paired, 38), null);
+assert.equal(M.returnCorrelation(gap, gap).observations, 38);
 assert.equal(M.returnCorrelation(paired.slice(0, 20), paired), null);
 assert.equal(M.technical(points, "sma", 3)[2].value, 2);
 assert.equal(M.technical(points, "ema", 3)[2].value, 2);
