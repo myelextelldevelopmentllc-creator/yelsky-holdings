@@ -281,5 +281,71 @@ const TerminalMath = (() => {
     if (varianceA <= 0 || varianceB <= 0) return null;
     return { value: covariance / Math.sqrt(varianceA * varianceB), observations: paired.length };
   }
-  return { series, transform, technical, csv, ledger, statistics, returnCorrelation };
+  // Analyst-reviewed contract values, one current record per contract. No FX
+  // assumptions, supplier inference, graph mutation or extrapolation to sales.
+  function contractScope(rows, { cik, through, direction, dimension, query = "", sole = false }) {
+    function day(s) {
+      if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s) ||
+          !finite(Date.parse(s)) || new Date(s).toISOString().slice(0,10) !== s)
+        throw Error("Use valid ISO dates.");
+      return Date.parse(s) / 86400000;
+    }
+    const dimensions = ["country", "commodity", "currency", "transport", "government", "regulation", "party", "sourcing"];
+    const validCik = id => typeof id === "string" && /^\d{10}$/.test(id) && Number(id) > 0;
+    const text = value => typeof value === "string" && value.trim() === value && value.length > 0 && value.length <= 300;
+    day(through);
+    if (!validCik(cik) || !["purchase","sale"].includes(direction) || !dimensions.includes(dimension))
+      throw Error("Enter a ten-digit issuer CIK and choose a direction and grouping.");
+    if (!Array.isArray(rows) || !rows.length || rows.length > 2000)
+      throw Error("Use a JSON array with 1 to 2,000 contracts.");
+    const selected = [], seen = new Set();
+    const term = query.trim().toLowerCase();
+    for (const r of rows) {
+      if (!r || !validCik(r.cik) || !text(r.id) || !text(r.party) ||
+          !["purchase","sale"].includes(r.direction) || !text(r.reviewer) ||
+          r.status !== "confirmed" || !text(r.citation) || !text(r.url))
+        throw Error("Each contract requires a distinct identity, party, direction, citation and confirmed review.");
+      const key = JSON.stringify([r.cik,r.id]);
+      if (seen.has(key)) throw Error("Duplicate contract. Reconcile amendments first.");
+      seen.add(key);
+      const url = new URL(r.url);
+      if (url.protocol !== "https:" || url.username || url.password) throw Error("Use HTTPS source links without credentials.");
+      const duration = day(r.end) - day(r.start);
+      if (duration <= 0 || day(r.reviewed) < day(r.known)) throw Error("Check contract term and review date.");
+      if (typeof r.currency !== "string" || !/^[A-Z]{3}$/.test(r.currency) ||
+          (r.value !== null && (!finite(r.value) || r.value < 0 || r.value > 1e15)))
+        throw Error("Use three-letter currency and a nonnegative full value or explicit null.");
+      if (r.country != null && (typeof r.country !== "string" || !/^[A-Z]{2}$/.test(r.country)))
+        throw Error("Use two-letter country codes.");
+      if (r.sourcing != null && !["sole","multiple"].includes(r.sourcing))
+        throw Error("Sourcing must be disclosed as sole, multiple or unknown (null).");
+      for (const name of dimensions) if (r[name] != null && !text(r[name]))
+        throw Error("Invalid contract field " + name + ".");
+      if (r.cik !== cik || r.direction !== direction || r.known > through || r.reviewed > through ||
+          r.start > through || through >= r.end || (sole && r.sourcing !== "sole")) continue;
+      if (term && ![r.id, ...dimensions.map(key => r[key])].some(s => s?.toLowerCase().includes(term))) continue;
+      selected.push({ ...r, url:url.href, duration, remaining:day(r.end) - day(through) });
+    }
+    const currencies = new Map();
+    for (const row of selected) {
+      if (!currencies.has(row.currency)) currencies.set(row.currency,{ value:0, groups:new Map() });
+      const bucket = currencies.get(row.currency), key = row[dimension] ?? null;
+      if (!bucket.groups.has(key)) bucket.groups.set(key, { currency:row.currency, key, count:0, known:0, value:0 });
+      const group = bucket.groups.get(key);
+      group.count++;
+      if (row.value !== null) {
+        group.known++;
+        group.value += row.value;
+        bucket.value += row.value;
+      }
+    }
+    const groups = [];
+    for (const bucket of currencies.values()) {
+      for (const g of bucket.groups.values())
+        groups.push({ ...g, value:g.known ? g.value : null,
+          share:g.known && bucket.value > 0 ? g.value / bucket.value : null });
+    }
+    return { selected, groups };
+  }
+  return { contractScope, series, transform, technical, csv, ledger, statistics, returnCorrelation };
 })();
