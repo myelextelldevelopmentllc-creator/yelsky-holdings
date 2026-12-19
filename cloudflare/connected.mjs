@@ -52,7 +52,7 @@ export function positions(kind,data,now) {
       add(id,Math.round(at-1000*a.seen_pos),a.lon,a.lat);
     }
   } else for (const row of data.features || data) {
-    const [lon,lat] = row.geometry?.coordinates || [];
+    const [lon,lat] = row.geometry?.coordinates || row.location?.coordinates || [];
     if (kind==="trains") {
       if (/^\d{1,6}$/.test(row.trainNumber)) add("Train "+row.trainNumber,Date.parse(row.timestamp),lon,lat);
     } else {
@@ -72,29 +72,39 @@ export class GraphiteStore {
   async refresh(kind) {
     const now = Date.now(), source=sources[kind];
     const prior = await this.db.get("cache");
-    if (prior?.until>now) return prior.payload;
-    const cache = {until:now+source.ttl*1000,payload:null};
+    if (prior?.until>now && prior.status) return prior;
+    const cache = {until:now+source.ttl*1000,payload:null,status:"pending"};
     await this.db.put("cache",cache);
     try {
-      const res=await fetch(source.url(now),{redirect:"error",signal:AbortSignal.timeout(12000),
-        headers:{"Digitraffic-User":"YelskyGraphite/1.0","User-Agent":"YelskyGraphite/1.0","Accept":"application/json"}});
+      const timer = new AbortController();
+      const abort=setTimeout(()=>timer.abort(),15000);
+      const res=await fetch(source.url(now),{redirect:"error",signal:timer.signal,
+        headers:{"Digitraffic-User":"Yelsky/Graphite 1.0","User-Agent":"YELSKY-Site-Health/1.0",
+          "Accept-Encoding":"gzip","Accept":"application/json","Cache-Control":"no-cache"}});
+      clearTimeout(abort);
+      cache.status="http-"+res.status;
       if(res.status===429) {
         const retry=Number(res.headers.get("Retry-After"));
         cache.until=now+1000*Math.max(source.ttl,Number.isFinite(retry)&&retry>0 ? retry : 900);
       }
       if (res.ok) {
-        const rows=positions(kind,await res.json(),Date.now());
+        const dataset=await res.json();
+        const rows=positions(kind,dataset,Date.now());
+        cache.status=rows.length?"ok":"no-recent-data";
         if(rows.length) cache.payload={kind,rows,region,retrieved:Date.now(),interval:source.ttl};
       }
-    } catch { /* No fallback to old positions. */ }
+    } catch(error) {
+      cache.status=error.name==="SyntaxError"?"invalid-json":error.name==="AbortError"?"timeout":"feed-error";
+    }
     await this.db.put("cache",cache);
-    return cache.payload;
+    return cache;
   }
   async fetch(req) {
     const kind = new URL(req.url).pathname.slice(1);
     if (Object.hasOwn(sources,kind)) {
       const data = await this.traffic(kind);
-      return data ? Response.json(data) : response(503);
+      return data.payload ? Response.json(data.payload) :
+        new Response(null,{status:503,headers:{"X-Feed-Status":data.status}});
     }
     // A random bearer selects a single vault. Neither the pairing key nor plaintext
     // is sent here. The object ID is derived by the front Worker, never by clients.
@@ -149,6 +159,7 @@ export default {
     const clean = new Request(req);
     clean.headers.delete("Authorization");
     const result=await stub.fetch(clean);
+    if (!vault && result.status===503) headers["X-Feed-Status"]=result.headers.get("X-Feed-Status");
     return new Response(result.body,{status:result.status,headers:{...headers,"Content-Type":"application/json"}});
   }
 };
