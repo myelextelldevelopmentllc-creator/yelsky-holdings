@@ -229,6 +229,48 @@ def test_atlas_and_risk(page):
     print("Atlas selection and zero/missing, Macro handoff, frozen risk, ledger rebuild and export passed")
 
 
+def check_brief_charts(browser, url):
+    for width in (1280, 1440, 1920, 2560, 3440):
+        page = browser.new_page(viewport={"width":width,"height":960}, service_workers="block")
+        page.set_default_timeout(10000)
+        errors, requests = [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        def board(route):
+            requests.append(route.request.url)
+            route.fulfill(content_type="text/html", body="<p>Fixture chart</p>")
+        host = "https://yelsky-connected.myel-extelldevelopmentllc.workers.dev/board?"
+        page.route(host+"*", board)
+        page.goto(url)
+        expect(page.locator("#monitor-body button").first).to_be_visible()
+        drawer = page.locator("#drawer-content")
+        frame = page.locator("#market-board iframe")
+        for index, ticker in enumerate(("AAPL","MSFT")):
+            # Trigger the same company brief as the search suggestion, even
+            # where the Graphite command bar replaces the legacy search input.
+            page.locator("#global-search").evaluate("""(input,ticker)=>{
+                input.value=ticker;
+                input.dispatchEvent(new Event("input"));
+                document.querySelector("#global-suggestion-0").click();
+            }""", ticker)
+            chart = drawer.locator("#brief-market-chart")
+            expect(chart).to_be_visible()
+            expect(chart).to_contain_text("NASDAQ:"+ticker)
+            expect(drawer).to_contain_text("TradingView · delayed")
+            expect(drawer.locator(".company-price-history input[type=file]")).to_have_count(1)
+            assert len(requests) == index, requests
+            assert chart.evaluate("el => el.getBoundingClientRect().right <= innerWidth")
+            chart.click()
+            expect(page.locator("#overlay")).to_have_attribute("aria-hidden","true")
+            expect(frame.content_frame.locator("p")).to_have_text("Fixture chart")
+            assert len(requests) == index+1 and requests[-1] == host+"view=chart&symbol=NASDAQ%3A"+ticker
+            expect(page.locator("#terminal-selected")).to_contain_text(ticker)
+            page.locator("#market-board > summary").click()
+            expect(frame).to_have_count(0)
+        assert not errors, errors
+        page.close()
+        print(width, "Issuer brief chart consent, private import and symbol switch passed", flush=True)
+
+
 def check(url, real):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
@@ -307,6 +349,8 @@ def check(url, real):
                 if errors:
                     print(errors[:2])
                 page.close()
+        if not real and url.startswith('http://127.0.0.1:'):
+            check_brief_charts(browser, url)
         browser.close()
 
 
