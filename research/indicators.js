@@ -266,6 +266,7 @@ function initUkRegister() {
   message.setAttribute("role","status");
   let current;
   const base="https://find-and-update.company-information.service.gov.uk/";
+  const screener=createUKScreen(base);
   function clear(reset=true) {
     current?.abort();message.textContent="";detail.replaceChildren();
     if(reset) matches.replaceChildren();
@@ -322,7 +323,8 @@ function initUkRegister() {
           row("SIC codes",c.sic.join(", ")),row("Last accounts made up to",c.lastAccounts),
           row("Next accounts due",c.nextAccounts));
         if(c.dissolved) detail.append(row("Ceased",c.dissolved));
-        detail.append(tb("Registered charges",()=>request("charges",c.id))," · ",
+        detail.append(tb("Add to screener",()=>screener.add(c,data.checked))," · ",
+          tb("Registered charges",()=>request("charges",c.id))," · ",
           connectedLink("Company record ↗",base+"company/"+c.id)," · ",
           connectedLink("Filing history ↗",base+"company/"+c.id+"/filing-history"));
       } else {
@@ -352,8 +354,9 @@ function initUkRegister() {
     controls,message,matches,detail,tn("p","Contains public sector information licensed under the Open Government Licence v3.0.","val-note"),
     connectedLink("Official register ↗",base)," · ",connectedLink("Licence ↗","https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"));
   const parent=$("view-identity");
-  parent.querySelector(".page-heading").after(host);
-  new MutationObserver(()=>{if(parent.hidden) reset();}).observe(parent,{attributes:true,attributeFilter:["hidden"]});
-  window.addEventListener("storage",e=>{if(!e.key||e.key==="yelsky.quote.device") reset();});
-  window.addEventListener("pagehide",reset);
+  parent.querySelector(".page-heading").after(host,screener.panel);
+  const leave=()=>{reset();screener.clear();};
+  new MutationObserver(()=>{if(parent.hidden) leave();}).observe(parent,{attributes:true,attributeFilter:["hidden"]});
+  window.addEventListener("storage",e=>{if(!e.key||e.key==="yelsky.quote.device") leave();});
+  window.addEventListener("pagehide",leave);
 }

@@ -1,0 +1,266 @@
+// UK company-level records only. Never submit the file, infer private status from a name,
+// or treat an incomplete extract as a full search of the register.
+const UKScreen = (() => {
+  const fields = ["CompanyNumber","CompanyName","CompanyCategory","CompanyStatus",
+    "Jurisdiction","IncorporationDate","SICCode.SicText_1","SICCode.SicText_2",
+    "SICCode.SicText_3","SICCode.SicText_4","DissolutionDate"];
+  const forms = new Map([
+    ["ltd","Private limited"], ["private limited company","Private limited"],
+    ["private-limited-guarant-nsc","Private guarantee"],
+    ["private-limited-guarant-nsc-limited-exemption","Private guarantee · exempt"],
+    ["private limited company by guarantee without share capital","Private guarantee"],
+    ["private limited company by guarantee without share capital use of 'limited' exemption","Private guarantee · exempt"],
+    ["private-unlimited","Private unlimited"], ["private unlimited company","Private unlimited"],
+    ["private-unlimited-nsc","Private unlimited · no share capital"],
+    ["private unlimited company without share capital","Private unlimited · no share capital"],
+    ["private-limited-shares-section-30-exemption","Private shares · exempt"],
+    ["private limited company by share capital use of 'limited' exemption","Private shares · exempt"]
+  ]);
+  function day(raw) {
+    const iso = raw.replace(/^(\d\d)\/(\d\d)\/(\d{4})$/, "$3-$2-$1");
+    if (!/^\d{4}-\d\d-\d\d$/.test(iso) || !Number.isFinite(Date.parse(iso)) ||
+        new Date(iso).toISOString().slice(0,10)!==iso) throw Error("Invalid calendar date.");
+    return iso;
+  }
+  function normalize(c, stamp, source) {
+    const asOf = day(stamp);
+    if (asOf > new Date().toISOString().slice(0,10)) throw Error("Use a snapshot date through today.");
+    const id = c.id.trim().toUpperCase(), name = c.name.trim();
+    if (!/^[A-Z0-9]{8}$/.test(id) || !name || name.length>200) throw Error("Check the company name and eight-character number.");
+    const form = forms.get((c.type || "").trim().toLowerCase());
+    if (!form) return null;
+    const formed = c.formed ? day(c.formed) : "";
+    if ((c.status||"").length>100 || (c.jurisdiction||"").length>100)
+      throw Error("Use company-level status and jurisdiction only.");
+    if (formed > asOf) throw Error("Incorporation follows the snapshot date.");
+    const dissolved = c.dissolved ? day(c.dissolved) : "";
+    const status = (c.status||"").trim().toLowerCase();
+    if (dissolved && (status!=="dissolved" || dissolved>asOf || (formed && dissolved<formed)))
+      throw Error("Check dissolution date, snapshot and dissolved status.");
+    const age = formed ? Number(asOf.slice(0,4))-Number(formed.slice(0,4))-
+      Number(asOf.slice(5)<formed.slice(5)) : null;
+    const sic = new Set();
+    for (const code of c.sic || []) {
+      if (!code) continue;
+      const match = /^(\d{4,5})(?:\s*-.*)?$/.exec(code);
+      if (!match) throw Error("Check SIC codes. Keep leading zeroes.");
+      sic.add(match[1]);
+    }
+    return {id,name,form,asOf,source,age,formed,dissolved,sic:[...sic],status,
+      jurisdiction:(c.jurisdiction||"").toLowerCase()};
+  }
+  // Single-line, comma-separated company fields. Quoted commas and doubled quotes are valid.
+  function cells(line) {
+    const items = [];
+    const field = /(?:^|,)[ \t]*(?:"((?:[^"]|"")*)"|([^",]*))[ \t]*(?=,|$)/y;
+    let pos = 0;
+    do {
+      field.lastIndex = pos;
+      const match = field.exec(line);
+      if (!match || field.lastIndex===pos) throw Error("Malformed CSV quoting.");
+      items.push((match[1]===undefined ? match[2] : match[1].replaceAll('""','"')).trim());
+      pos = field.lastIndex;
+    } while (pos<line.length);
+    return items;
+  }
+  function parse(text, stamp) {
+    if (text.length>2*1024*1024 || (text.match(/\n|\r(?!\n)/g)||[]).length>5001)
+      throw Error("Use up to 5,000 rows and 2 MiB.");
+    const lines = text.replace(/^\uFEFF/,"").split(/\r\n?|\n/).filter(s=>s.trim());
+    if (lines.length<2 || lines.length>5001 || lines.some(s=>s.length>4096 || /[\x00-\x08\x0b-\x1f\x7f\uFFFD]/.test(s)))
+      throw Error("Use 1–5,000 single-line company records in UTF-8.");
+    const headers = cells(lines.shift());
+    if (headers.some(h=>!fields.includes(h)) || new Set(headers).size!==headers.length ||
+        !fields.slice(0,3).every(h=>headers.includes(h)))
+      throw Error("Use the template headings only. Exclude addresses and personal fields.");
+    const seen = new Set(), rows = [];
+    let excluded = 0;
+    for (const [i,line] of lines.entries()) {
+      try {
+        const values = cells(line);
+        if (values.length!==headers.length) throw Error("Column count differs from the heading.");
+        const c = Object.fromEntries(headers.map((h,j)=>[h,values[j]]));
+        const id = c.CompanyNumber.toUpperCase();
+        if (seen.has(id)) throw Error("Duplicate company number. Check the extract.");
+        seen.add(id);
+        const row = normalize({id,name:c.CompanyName,type:c.CompanyCategory,status:c.CompanyStatus,
+          jurisdiction:c.Jurisdiction,formed:c.IncorporationDate,dissolved:c.DissolutionDate,sic:fields.slice(6,10).map(h=>c[h])},stamp,"Local CSV");
+        if (row) rows.push(row);
+        else excluded++;
+      } catch (e) { throw Error("Record "+(i+1)+" · "+e.message); }
+    }
+    return {rows,excluded};
+  }
+  function incomplete(c) {
+    return !c.sic.length || !c.status || !c.jurisdiction || !c.formed || (c.status==="dissolved" && !c.dissolved);
+  }
+  // Count each company once per dated event even when more than one SIC matches.
+  function events(rows) {
+    const years = new Map();
+    for (const row of rows) {
+      for (const field of ["formed","dissolved"]) {
+        if (!row[field]) continue;
+        const year = row[field].slice(0,4);
+        if (!years.has(year)) years.set(year,{year,formed:0,dissolved:0});
+        years.get(year)[field]++;
+      }
+    }
+    return [...years.values()].sort((a,b)=>b.year.localeCompare(a.year));
+  }
+  function filter(rows, f) {
+    return rows.filter(c=> (!f.query || (c.name+" "+c.id).toLowerCase().includes(f.query.toLowerCase()))
+      && (!f.sic || c.sic.some(s=>s.startsWith(f.sic)))
+      && ["status","jurisdiction","form"].every(k=>!f[k] || f[k]===(c[k]||"—"))
+      && (!f.age || (c.age===null ? f.age==="unknown" :
+        f.age===(c.age<2 ? "new" : c.age<5 ? "young" : c.age<10 ? "mature" : "older")))
+      && (!f.missing || incomplete(c)));
+  }
+  return {fields,normalize,parse,filter,incomplete,events};
+})();
+
+function createUKScreen(base) {
+  const panel=tn("section",undefined,"health-section");
+  panel.id="uk-screen";
+  const controls=tn("div",undefined,"uk-controls"), filters=tn("div",undefined,"uk-controls");
+  const note=tn("p",undefined,"val-note"), summary=tn("p",undefined,"val-note"), results=tn("div");
+  note.setAttribute("role","status");
+  summary.setAttribute("aria-live","polite");
+  function label(parent,caption,input) {
+    const l=tn("label",caption);
+    input.setAttribute("aria-label",caption);
+    l.append(input);
+    parent.append(l);
+    return input;
+  }
+  const stamp=label(controls,"Extract date",tn("input"));
+  stamp.type="date";
+  stamp.max=new Date().toISOString().slice(0,10);
+  const file=label(controls,"Company extract",tn("input"));
+  file.type="file";
+  file.accept=".csv,text/csv";
+  let rows=[], matched=[], offset=0, version=0, excluded=0;
+  const pageSize=10;
+  const query=label(filters,"Name or number",tn("input"));
+  query.type="search";
+  const sic=label(filters,"SIC prefix",tn("input"));
+  sic.inputMode="numeric";
+  sic.maxLength=5;
+  const menus={};
+  for (const [field,title] of [["jurisdiction","Jurisdiction"],["form","Legal form"],["status","Status"],["age","Years since formation"]]) {
+    menus[field]=label(filters,title,tn("select"));
+  }
+  for (const [text,value] of [["All",""],["Under 2","new"],["2–4","young"],["5–9","mature"],["10 or more","older"],["Unknown","unknown"]])
+    menus.age.add(new Option(text,value));
+  const missing=label(filters,"Show gaps only",tn("input"));
+  missing.type="checkbox";
+  const prev=tb("Previous",()=>{offset-=pageSize; draw();});
+  const next=tb("Next",()=>{offset+=pageSize; draw();});
+  const pageText=tn("span");
+  const view=label(filters,"View",tn("select"));
+  view.add(new Option("Companies","companies"));
+  view.add(new Option("Registry events","events"));
+  const context=tn("p",undefined,"val-note");
+  const pages=tn("div",undefined,"uk-controls");
+  pages.append(prev,pageText,next);
+  function draw() {
+    results.replaceChildren();
+    const counts=view.value==="events";
+    const data=counts ? UKScreen.events(matched) : matched;
+    context.hidden=!counts || !matched.length;
+    if (counts) {
+      const missingDate=matched.filter(c=>!c.formed).length;
+      const undated=matched.filter(c=>c.status==="dissolved"&&!c.dissolved).length;
+      context.textContent="Selected registration records only · "+missingDate+" without incorporation date · "+
+        undated+" dissolved without date. Counts reflect supplied dates, not operational openings or closures. "+
+        "Filters use snapshot classifications. Each company counts once per event.";
+    }
+    prev.disabled=offset===0;
+    next.disabled=offset+pageSize>=data.length;
+    pages.hidden=data.length<=pageSize;
+    if (!data.length) return;
+    pageText.textContent=(offset+1)+"–"+Math.min(offset+pageSize,data.length)+" of "+data.length;
+    const headers=counts ? ["Year","Registrations","Dissolutions"] : ["Company","Register","Form","Status","Jurisdiction","SIC","Formed","Years","Dissolved","Evidence"];
+    const cells=data.slice(offset,offset+pageSize).map(c=>counts ? [c.year,c.formed,c.dissolved] : [c.name,connectedLink(c.id+" ↗",base+"company/"+c.id),
+      c.form,c.status||"—",c.jurisdiction||"—",c.sic.join(", ")||"—",c.formed||"—",c.age,c.dissolved||"—",c.source+" · "+c.asOf]);
+    const table=terminalTable(headers,cells);
+    results.append(table);
+  }
+  function search() {
+    const f={query:query.value.trim(),sic:sic.value.trim(),missing:missing.checked};
+    for (const [key,menu] of Object.entries(menus)) f[key]=menu.value;
+    const invalid=!/^\d{0,5}$/.test(f.sic);
+    matched=invalid ? [] : UKScreen.filter(rows,f);
+    const gap=rows.filter(UKScreen.incomplete).length;
+    summary.textContent=(invalid?"Use digits for SIC. ":"")+matched.length+" of "+rows.length+
+      " private companies · "+gap+" with missing fields · "+excluded+" other or unknown legal forms excluded";
+    offset=0;
+    draw();
+  }
+  function resetFilters() {
+    query.value=sic.value="";
+    missing.checked=false;
+    view.value="companies";
+    for (const menu of Object.values(menus)) menu.value="";
+    search();
+  }
+  function update() {
+    for(const key of ["form","status","jurisdiction"]) {
+      const values=[...new Set(rows.map(c=>c[key]||"—"))].sort();
+      menus[key].replaceChildren(new Option("All",""));
+      const options=document.createDocumentFragment();
+      for (const value of values) options.append(new Option(value==="—"?"Unknown":value,value));
+      menus[key].append(options);
+    }
+    filters.hidden=!rows.length;
+    summary.hidden=!rows.length&&!excluded;
+    resetFilters();
+  }
+  function clear() {
+    version++;
+    rows=[];
+    excluded=0;
+    stamp.value=file.value=note.textContent="";
+    update();
+  }
+  async function load() {
+    const pick=file.files[0], cutoff=stamp.value, current=++version;
+    if (!pick || !cutoff) { note.textContent="Select a dated company CSV and its extract date."; return; }
+    try {
+      if (pick.size>2*1024*1024) throw Error("Use a CSV extract up to 2 MiB.");
+      const text=await pick.text();
+      if (current!==version) return;
+      const parsed=UKScreen.parse(text,cutoff);
+      rows=parsed.rows;
+      excluded=parsed.excluded;
+      file.value="";
+      note.textContent="Loaded local extract · "+cutoff+".";
+      update();
+    } catch(e) {
+      if (current===version) note.textContent="Import failed. "+e.message+" Existing selection unchanged.";
+    }
+  }
+  function add(profile, checked) {
+    try {
+      const row=UKScreen.normalize(profile,new Date(checked).toISOString().slice(0,10),"Companies House");
+      if (!row) throw Error("Legal form is outside the supported private company set.");
+      if (rows.some(c=>c.id===row.id)) throw Error("Number already present. No record replaced.");
+      if (rows.length>=5000) throw Error("Selection limit reached.");
+      version++;
+      rows.push(row);
+      note.textContent="Added "+row.name+" from Companies House.";
+      update();
+    } catch(e) { note.textContent=e.message; }
+    panel.scrollIntoView({block:"nearest"});
+  }
+  file.onchange=stamp.oninput=()=>{version++; note.textContent="Load CSV replaces the current list.";};
+  filters.oninput=search;
+  filters.append(tb("Reset filters",resetFilters));
+  controls.append(tb("Load CSV",load),tb("CSV template",()=>terminalCSV([UKScreen.fields],"uk-company-template.csv")),
+    tb("Clear list",clear));
+  panel.append(tn("h2","Private company screener"),
+    tn("p","Select register profiles or load a dated UK company extract using the template. Up to 5,000 rows. Kept in this view only. No addresses or personal data.","val-note"),
+    controls,note,filters,summary,context,results,pages,
+    tn("p","Years are measured at each record’s snapshot date. A dash means unavailable or not applicable. Coverage is limited to the selected records.","val-note"));
+  update();
+  return {panel,add,clear};
+}

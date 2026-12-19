@@ -3854,3 +3854,17 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
   }
   [data-graphite] #issuer-coverage td::before {content:attr(data-heading);text-align:left;color:var(--muted);font:12px/18px var(--ui)}
 }
+
+/* Private company filters use the common terminal controls and evidence table. */
+#uk-screen .uk-controls:not([hidden]) {
+  display:flex; align-items:end; flex-wrap:wrap; gap:5px 10px; margin:5px 0;
+}
+#uk-screen .uk-controls > * {max-width:100%; min-width:0}
+#uk-screen label {display:grid;gap:2px;color:var(--muted);font:13px/18px var(--ui)}
+#uk-screen label :is(input,select) {max-width:100%;min-width:0}
+#uk-screen label select {max-width:min(24ch,100%)}
+#uk-screen input[type=checkbox] {width:17px;height:17px}
+#uk-screen .terminal-table :is(th,td) {text-align:left;white-space:normal;overflow-wrap:anywhere}
+#uk-screen .terminal-table td:first-child {min-width:145px}
+#uk-screen .terminal-table td:is(:nth-child(2),:nth-child(7),:nth-child(8)) {white-space:nowrap;font-family:var(--figures)}
+#uk-screen .terminal-table td:nth-child(8) {text-align:right}
