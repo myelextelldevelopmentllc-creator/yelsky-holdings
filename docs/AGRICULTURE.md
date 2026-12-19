@@ -1,10 +1,10 @@
 # Agricultural data in Macro
 
-YEL-INTEL-035 and YEL-MACRO-070 · developer evidence
+YEL-INTEL-027, YEL-INTEL-035 and YEL-MACRO-070 · developer evidence
 
-## USDA NASS corn for grain · YEL-INTEL-035
+## USDA NASS corn for grain · YEL-INTEL-027 and YEL-INTEL-035
 
-Open Macro → USDA NASS · Corn for grain yield history. Select a state and a
+Open Macro → USDA NASS · Corn for grain history. Select a state and a
 knowledge date. The page includes a historical archive with the report.
 No account, request to USDA or file import is needed to inspect the numbers.
 Only following an edition link opens the source PDF.
@@ -31,6 +31,14 @@ grain acreage in thousands equals production in thousands of bushels for all
 the latest eligible edition for each season. Revision equals the difference
 from the earliest retained estimate, with no comparison on a single edition.
 The report builder excludes later editions from the payload.
+
+Choose **Harvest and production** for grain acres and output, each in
+thousands. These two columns come from the same USDA edition as the yield.
+The area links open the previous PDF page containing harvested acres.
+Year-over-year change compares production against the preceding season
+available at the cutoff. It is undefined if either season is missing.
+All 15 state sums for harvested area and all 15 for output match the
+published US totals. No silage or planted-area values enter these measures.
 
 Seasonal errors use the same regional holdouts as Yield validation below.
 The five-season training window ends on December 31 before the season and

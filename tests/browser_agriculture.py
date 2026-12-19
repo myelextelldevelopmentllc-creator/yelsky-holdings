@@ -30,10 +30,20 @@ with sync_playwright() as pw:
         expect(years.last.locator("a")).to_have_attribute("href",
             "https://esmis.nal.usda.gov/sites/default/release-files/795725/cropan26.pdf#page=10")
         expect(corn.locator("table").last.locator("tbody tr")).to_have_count(3)
+        measure = corn.get_by_label("Measure", exact=True)
+        measure.select_option("production")
+        expect(years.first.locator("td").nth(1)).to_have_text("13,200")
+        expect(years.first.locator("td").nth(2)).to_have_text("2,772,000")
+        expect(years.first.locator("td").nth(4)).to_have_text("+5.522")
+        expect(years.first.locator("a").first).to_have_attribute("href",
+            "https://esmis.nal.usda.gov/sites/default/release-files/795725/cropan26.pdf#page=9")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
         cutoff = corn.get_by_label("Known through")
         cutoff.fill("2026-01-11")
         expect(years).to_have_count(6)
         expect(corn.locator('a[href*="cropan26"]')).to_have_count(0)
+        expect(years.first.locator("td").first).to_have_text("2024")
+        measure.select_option("yield")
         cutoff.fill("2022-01-12")
         expect(years.last.locator("td").nth(1)).to_have_text("205")
         cutoff.fill("2023-01-12")

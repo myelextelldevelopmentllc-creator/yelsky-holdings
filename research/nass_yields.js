@@ -11,7 +11,8 @@ function nassCornHistory(archive, state, cutoff, asOf) {
       check(column.length===archive.states.length,"Incomplete corn table.");
       column.forEach((value,j)=>rows.push({
         area:archive.states[j],category:"Corn for grain",period:e.first+i,
-        yield:value,known:e.known,source:e.url
+        yield:value,known:e.known,source:e.url,
+        harvestedArea:e.harvested[i][j],production:e.production[i][j]
       }));
     });
   }
@@ -20,6 +21,14 @@ function nassCornHistory(archive, state, cutoff, asOf) {
   const first=new Map();
   for (const row of rows) if (row.area===state && !first.has(row.period)) first.set(row.period,row);
   const packet={definition:"USDA NASS corn for grain · bu/harvested acre",adjustment:"Annual",rows};
+  // Keep each pair in its original edition. Both scale factors are 1,000.
+  const production=releaseAnalysis({...packet,analysis:"Crops",
+    definition:"USDA NASS corn for grain · 1,000 bushels and 1,000 acres",
+    rows:rows.filter(r=>r.area===state).map(r=>({...r,period:String(r.period)}))
+  },cutoff).rows.map(line=>({
+    season:line[2],bushelsK:line[3],acresK:line[4],yield:line[5],growth:line[6],
+    known:line[7],source:line[8],areaSource:line[8].replace(/#page=(\d+)$/,(_,p)=>"#page="+(Number(p)-1))
+  }));
   const targetYears=[2023,2024,2025];
   const summary=releaseAnalysis({...packet,analysis:"Yield seasons",targetYears},cutoff).rows;
   const regional=history.map(r=>{
@@ -34,7 +43,7 @@ function nassCornHistory(archive, state, cutoff, asOf) {
       initial:original.known,change,median:result?.[3]??null,low:result?.[4]??null,
       high:result?.[5]??null,error:result?.[7]??null};
   });
-  return {editions,regional,summary:summary.filter(line=>line[3]>0)};
+  return {editions,regional,production,summary:summary.filter(line=>line[3]>0)};
 }
 
 function mountNassCorn() {
@@ -49,15 +58,18 @@ function mountNassCorn() {
   status.setAttribute("role","status");
   for (const name of report.nass_corn.states) state.add(new Option(name,name));
   state.value="Iowa";
+  const mode=tn("select");
+  mode.add(new Option("Yield and errors","yield"));
+  mode.add(new Option("Harvest and production","production"));
   cutoff.type="date";
   cutoff.value=cutoff.max=report.as_of;
-  for (const [name,input] of [["State",state],["Known through",cutoff]]) {
+  for (const [name,input] of [["State",state],["Measure",mode],["Known through",cutoff]]) {
     input.setAttribute("aria-label",name);
     const label=tn("label",name+" ");
     label.append(input);
     controls.append(label);
   }
-  panel.append(tn("summary","USDA NASS · Corn for grain yield history"),controls,status,output);
+  panel.append(tn("summary","USDA NASS · Corn for grain history"),controls,status,output);
   target.before(panel);
   const num=v=>v==null?"—":v.toLocaleString("en-US",{maximumFractionDigits:3});
   const signed=v=>v>0?"+"+num(v):num(v);
@@ -77,10 +89,19 @@ function mountNassCorn() {
         status.textContent="No USDA editions in this archive through "+cutoff.value+".";
         return;
       }
-      const {editions,regional,summary}=view;
+      const {editions,regional,production,summary}=view;
       const count=regional.filter(r=>r.observed!=null).length;
       status.textContent=state.value+" · "+count+" reported seasons · bushels per harvested acre"+
         " · historical archive through "+editions.at(-1).known+" · USDA NASS";
+      if (mode.value==="production") {
+        output.append(terminalTable(
+          ["Season","Harvest (000 acres)","Output (000 bu)","Yield (bu/ac)","Output YoY %","Area source","Output source"],
+          production.map(r=>[r.season,num(r.acresK),num(r.bushelsK),num(r.yield),signed(r.growth),
+            receipt(r.areaSource,r.known),receipt(r.source,r.known)])),
+          tn("p","Harvested for grain only. Yearly change uses the prior season as known at the selected date. "+
+            "A dash means no reported value or no comparison.","val-note"));
+        return;
+      }
       output.append(terminalTable(
         ["Season","Observed","Revision","Peer median","P10","P90","Error","USDA edition"],
         regional.map(r=>[String(r.season),num(r.observed),signed(r.change),num(r.median),
@@ -100,7 +121,7 @@ function mountNassCorn() {
       output.append(refs);
     } catch (e) { status.textContent=e.message; }
   }
-  cutoff.oninput=state.onchange=render;
+  cutoff.oninput=state.onchange=mode.onchange=render;
   panel.ontoggle=()=>{if (panel.open) render();};
 }
 if (typeof document!=="undefined" && typeof report!=="undefined") queueMicrotask(mountNassCorn);

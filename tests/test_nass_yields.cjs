@@ -58,3 +58,27 @@ assert.equal(replay.median,167.5);
 assert.equal(replay.observed,400);
 assert.equal(replay.error,-232.5);
 console.log("NASS corn releases, cutoff, missing states, revisions and 123 held-out comparisons passed");
+
+const harvested=last.production[0];
+assert.equal(harvested.season,"2025");
+assert.equal(harvested.acresK,13200);
+assert.equal(harvested.bushelsK,2772000);
+assert.equal(harvested.yield,210);
+assert.equal(harvested.growth.toFixed(3),"5.522");
+assert.match(harvested.areaSource,/cropan26\.pdf#page=9$/);
+assert.match(harvested.source,/cropan26\.pdf#page=10$/);
+assert.equal(prior.production[0].season,"2024");
+assert.equal(prior.production[0].known,"2025-01-10");
+assert.equal(prior.production.at(-1).growth,null);
+assert.ok(withheld.production.every(r=>[r.acresK,r.bushelsK,r.yield,r.growth].every(v=>v===null)));
+for(const state of archive.states){
+  const result=study("2026-01-12",state);
+  for (const [j,r] of result.production.entries()) {
+    const y=result.regional.at(-1-j);
+    assert.equal(r.season,String(y.season));
+    assert.equal(r.yield,y.observed);
+    assert.equal(r.known,y.known);
+    assert.equal(r.source,y.source);
+  }
+}
+console.log("NASS harvest, production and yield matched for 48 states across 7 seasons");

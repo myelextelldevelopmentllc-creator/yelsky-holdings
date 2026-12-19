@@ -33,3 +33,23 @@ class NassAssetTests(unittest.TestCase):
                 self.assertEqual(len(column), 48)
                 self.assertEqual(column.count(None), 7)
                 self.assertEqual(sum(v for v in column if v is not None), totals[i][j])
+
+    def test_harvest_and_production_against_usda_totals(self):
+        # Published national totals in thousands. Exclude the US row in the app.
+        area = [[81337, 82313, 85388], [82313, 85318, 79207], [84988, 78705, 86513],
+                [78705, 86506, 82896], [86506, 83046, 91258]]
+        output = [[13619928, 14111449, 15115170], [14111449, 15073820, 13729719],
+                  [15017788, 13650531, 15341595], [13650531, 15340520, 14866744],
+                  [15340520, 14891756, 17020549]]
+        for i, edition in enumerate(_nass_corn_archive("2026-01-12")["releases"]):
+            for j, yields in enumerate(edition["values"]):
+                acres = edition["harvested"][j]
+                bushels = edition["production"][j]
+                self.assertEqual(sum(v for v in acres if v is not None), area[i][j])
+                self.assertEqual(sum(v for v in bushels if v is not None), output[i][j])
+                for a, b, y in zip(acres, bushels, yields, strict=True):
+                    if y is None:
+                        self.assertEqual((a, b), (None, None))
+                    else:
+                        self.assertGreater(a, 0)
+                        self.assertEqual(a * y, b)
