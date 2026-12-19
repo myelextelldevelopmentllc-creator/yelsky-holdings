@@ -186,6 +186,29 @@ function eligibleShares(cap) {
   return Number.isSafeInteger(cap?.shares) && cap.shares > 0
     && secPeriodEligible(cap.shares_date, cap.shares_filed) ? cap : null;
 }
+// EPS denominators must refer to the same quarter in one filing. Never
+// substitute the point-in-time DEI count or a year-to-date observation.
+function quarterlyShareBridge(filing) {
+  if (!Array.isArray(filing?.facts) || filing.status!=="available" ||
+      !["10-Q","10-Q/A"].includes(filing.form) || !/^\d{10}-\d{2}-\d{6}$/.test(filing.accession) ||
+      !secPeriodEligible(filing.period_end,filing.filed)) return null;
+  function single(key,tag) {
+    const rows=filing.facts.filter(f=>f?.basis==="three_months" && f.key===key);
+    if (rows.length!==1) return null;
+    const [r]=rows;
+    return r.tag===tag && r.unit==="shares" && r.end===filing.period_end && r.filed===filing.filed &&
+      r.accession===filing.accession && secPeriodEligible(r.start,r.filed) &&
+      Number.isSafeInteger(r.value) && r.value>0 ? r : null;
+  }
+  const basic=single("basic_weighted_average_shares","WeightedAverageNumberOfSharesOutstandingBasic");
+  const diluted=single("diluted_weighted_average_shares","WeightedAverageNumberOfDilutedSharesOutstanding");
+  if (!basic || !diluted || basic.start!==diluted.start || diluted.value<basic.value) return null;
+  const days=(Date.parse(basic.end)-Date.parse(basic.start))/86400000+1;
+  if (days<77 || days>105) return null;
+  const difference=diluted.value-basic.value;
+  return {basic:basic.value,diluted:diluted.value,difference,pct:100*difference/basic.value,start:basic.start,end:basic.end};
+}
+
 function renderTerminalFiling() {
   const host = $("terminal-filing");
   host.replaceChildren();
@@ -225,6 +248,18 @@ function renderTerminalFiling() {
   host.append(line("Form / accession", filing.form + " · " + filing.accession),
     line("Filed / period ended", filing.filed + " / " + (filing.period_end || "Unavailable")),
     tn("p", "Source: SEC companyfacts and submissions archives. Facts were eligible after the filing date. This view contains selected standardized XBRL facts, not the entire filing text, notes, MD&A or risk disclosures.", "val-note"));
+  const bridge=quarterlyShareBridge(filing);
+  if (bridge) {
+    const block=tn("section",undefined,"health-section");
+    block.id="eps-share-bridge";
+    block.append(tn("h3","Quarterly EPS · Weighted-average shares"),
+      terminalTable(["Period","Basic","Diluted","Incremental shares","Increase over basic"],
+        [[bridge.start+" to "+bridge.end,fmt(bridge.basic),fmt(bridge.diluted),fmt(bridge.difference),
+          bridge.pct>0 && bridge.pct<0.005?"<0.01%":bridge.pct.toFixed(2)+"%"]]),
+      tn("p","SEC "+filing.form+" · "+filing.accession+" · Filed "+filing.filed+
+        ". The difference measures the EPS denominator only. Actual issuance and split-adjusted share growth require separate evidence.","val-note"));
+    host.append(block);
+  }
   const sections = [
     ["Three-month income and EPS share basis", "three_months"],
     ["Year-to-date income and cash flow", "year_to_date"],
@@ -1114,31 +1149,127 @@ function terminalAddTrade(event) {
     $("terminal-trade-status").textContent = e.message;
   }
 }
+// Opt-in lives only in this tab. Do not send an issuer, condition or price to
+// the OS, or start any background monitor when the panel is closed.
+let terminalNoticesOn = false;
+function terminalPriceRule(rule, rows, cutoff) {
+  const valid = d => typeof d === "string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10) === d;
+  if (!rule || typeof rule.key !== "string" || !rule.key ||
+      !["above","below"].includes(rule.direction) || !Number.isFinite(rule.level) || rule.level <= 0)
+    return {message:"Invalid rule"};
+  const candidates = rows.filter(r => securityKey(r) === rule.key);
+  if (candidates.length !== 1) return {message:candidates.length ? "Ambiguous security" : "Security unavailable"};
+  const row = candidates[0], price = row.market_price;
+  if (!price || !Number.isFinite(price.close) || price.close <= 0 ||
+      !valid(cutoff) || !valid(price.as_of) || price.as_of >= cutoff ||
+      Date.parse(cutoff)-Date.parse(price.as_of) > 7*86400000 ||
+      typeof price.source !== "string" || !price.source.trim() ||
+      price.currency !== "USD" || price.adjustment_policy !== "unadjusted")
+    return {row,message:"Price unavailable · check date, currency and source"};
+  const hit = rule.direction === "above" ? price.close > rule.level : price.close < rule.level;
+  const message = (hit ? "Threshold met" : "Threshold not met") +
+    " · unadjusted USD close $" + price.close + " · " + price.as_of + " · " + price.source;
+  return {row,message,match:hit ? JSON.stringify([rule.key,rule.direction,rule.level,
+    price.as_of,price.close,price.source]) : null};
+}
+
+function terminalPriceNotices(host, matches, rules) {
+  const state = tn("p", "", "val-note");
+  state.setAttribute("role","status");
+  const capable = window.isSecureContext && typeof window.Notification === "function" &&
+    navigator.locks?.request && window.crypto?.subtle;
+  const enabled = () => capable && Notification.permission === "granted" && terminalNoticesOn;
+  const visible = () => host.contains(state) && terminalState.tab === "alerts" && host.getClientRects().length>0;
+  const active = () => enabled() && visible();
+  const toggle = tb("", async () => {
+    if (terminalNoticesOn) {
+      terminalNoticesOn = false;
+      renderTerminalAlerts();
+      return;
+    }
+    toggle.disabled = true;
+    try {
+      const permission = Notification.permission === "default"
+        ? await Notification.requestPermission() : Notification.permission;
+      if (!visible()) return;
+      terminalNoticesOn = permission === "granted";
+      renderTerminalAlerts();
+    } catch {
+      state.textContent = "Desktop permission unavailable. Rules remain visible here.";
+      toggle.disabled = false;
+    }
+  });
+  if (!capable || Notification.permission !== "granted") terminalNoticesOn = false;
+  toggle.textContent = enabled() ? "Turn off desktop notices" : "Enable notices for this tab";
+  toggle.disabled = !capable || Notification.permission === "denied";
+  host.append(toggle,state);
+  state.textContent = !capable ? "Desktop notices unavailable in this browser." :
+    toggle.disabled ? "Desktop notices blocked by browser settings. Rules remain visible here." :
+    !enabled() ? "Optional generic desktop notice when this panel checks a matching close. Off after reload." :
+    "Notices on for this tab · no matching rules.";
+  if (!enabled() || !matches.length) return;
+
+  const key = "yelsky.terminal.noticeReceipts";
+  state.textContent = "Checking prior notices…";
+  async function deliver() {
+    const digests = await Promise.all([...new Set(matches)].map(async match => {
+      const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(match));
+      return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,"0")).join("");
+    }));
+    await navigator.locks.request(key, () => {
+      if (!active()) return;
+      if (JSON.stringify(terminalStore("alerts",null)) !== JSON.stringify(rules)) {
+        state.textContent = "Saved rules changed. Reopen Price rules to check them.";
+        return;
+      }
+      const previous = localStorage.getItem(key);
+      const seen = previous === null ? [] : JSON.parse(previous);
+      if (!Array.isArray(seen) || !seen.every(s => typeof s==="string" && /^[a-f0-9]{64}$/.test(s)))
+        throw Error("Invalid receipts");
+      const fresh = digests.filter(s => !seen.includes(s));
+      if (!fresh.length) {
+        state.textContent = "Notices on · already checked these matching closes.";
+        return;
+      }
+      localStorage.setItem(key, JSON.stringify([...seen,...fresh].slice(-500)));
+      try {
+        new Notification("YELSKY", {body:"A snapshot rule matched. Open Price rules to review."});
+        state.textContent = "Desktop notice requested · no background monitoring.";
+      } catch (error) {
+        localStorage.setItem(key, JSON.stringify(seen));
+        throw error;
+      }
+    });
+  }
+  deliver().catch(() => {
+    state.textContent = "Desktop notice unavailable. Check permission and browser storage. Rules remain visible here.";
+  });
+}
 function renderTerminalAlerts() {
   const host = $("terminal-alert-list");
   host.replaceChildren();
   const alerts = terminalStore("alerts", []);
+  if (!Array.isArray(alerts) || alerts.length > 100) {
+    host.append(tn("p","Saved price rules are unreadable."));
+    return;
+  }
+  const results = alerts.map(a => terminalPriceRule(a,report.rows,report.as_of));
+  terminalPriceNotices(host, results.map(r=>r.match).filter(Boolean), alerts);
   if (!alerts.length) host.append(tn("p", "No price rules saved."));
   alerts.forEach((a, i) => {
-    const row = report.rows.find((r) => securityKey(r) === a.key),
-      v = row?.market_price?.close,
-      hit =
-        Number.isFinite(v) &&
-        (a.direction === "above" ? v > a.level : v < a.level);
+    const {row,message} = results[i];
     const line = tn("div", undefined, "health-section");
     line.append(
-      tn("strong", (row?.ticker || a.key) + " " + a.direction + " $" + a.level),
-      tn(
-        "p",
-        !Number.isFinite(v)
-          ? "Price unavailable"
-          : (hit ? "Threshold met" : "Threshold not met") +
-              " · close $" +
-              v +
-              " · " +
-              row.market_price.as_of,
-      ),
+      tn("strong", message==="Invalid rule" ? "Invalid rule" :
+        (row?.ticker || a.key) + " " + a.direction + " $" + a.level),
+      tn("p", message),
       tb("Remove rule", () => {
+        if (JSON.stringify(terminalStore("alerts",null)) !== JSON.stringify(alerts)) {
+          renderTerminalAlerts();
+          host.prepend(tn("p","Saved rules changed. Review the refreshed list before removing a rule.","val-note"));
+          return;
+        }
         alerts.splice(i, 1);
         terminalSave("alerts", alerts);
         renderTerminalAlerts();
@@ -1167,6 +1298,7 @@ function renderTerminalIdeas() {
   });
 }
 function initTerminal() {
+  initDisclosurePairs();
   initInvestmentJournal();
   renderTerminalSearch();
   $("terminal-search").oninput = () => {
@@ -1312,11 +1444,13 @@ function initTerminal() {
     const all = terminalStore("alerts", []),
       level = Number($("terminal-alert-level").value);
     if (!Number.isFinite(level) || level <= 0 || all.length >= 100) return;
-    all.push({
-      key: $("terminal-alert-security").value,
-      direction: $("terminal-alert-direction").value,
-      level,
-    });
+    const key = $("terminal-alert-security").value, direction = $("terminal-alert-direction").value;
+    if (!Array.isArray(all) || all.some(a=>a?.key===key && a.direction===direction && a.level===level)) {
+      renderTerminalAlerts();
+      $("terminal-alert-list").prepend(tn("p","Rule already saved or local list unavailable.","val-note"));
+      return;
+    }
+    all.push({key,direction,level});
     terminalSave("alerts", all);
     renderTerminalAlerts();
   };
@@ -1536,4 +1670,136 @@ function initTerminalSettings() {
     apply(original);
     save();
   };
+}
+
+// The private disclosure ledger is independent of the selected US security.
+// Rows are analyst evidence, never provider-verified results.
+function disclosureRows(records,through) {
+  function date(s) {
+    return typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+      Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  }
+  const text=s=>typeof s==="string" && s.trim() && s.length<=4000;
+  if (!date(through) || !Array.isArray(records) || !records.length || records.length>200)
+    throw Error("Choose a valid cutoff and a JSON array of 1–200 records.");
+  const result=[], seen=new Set();
+  for (const [index,r] of records.entries()) {
+    function check(ok) { if(!ok) throw Error("Check disclosure fields on row "+(index+1)+"."); }
+    check(r && date(r.published) && date(r.known) && r.known>=r.published);
+    if (r.published>through || r.known>through) continue;
+    check([r.issuer,r.document,r.anchor,r.original,r.source].every(text));
+    const key=JSON.stringify([r.source,r.issuer,r.document,r.anchor,r.known]);
+    check(!seen.has(key));
+    seen.add(key);
+    let english="No English text available at this cutoff", label="Original only";
+    if (r.english!=null) {
+      check(date(r.englishKnown) && r.englishKnown>=r.published);
+      if (r.englishKnown<=through) {
+        check(text(r.english) && text(r.englishAnchor) && ["submitted","human","AI"].includes(r.translation));
+        label=({submitted:"Submitted English",human:"Human translation",AI:"AI translation"})[r.translation]+
+          " · "+r.englishAnchor+" · "+r.englishKnown;
+        english=r.english;
+      }
+    }
+    let tender=null, proceeds=null;
+    if (r.tender) {
+      const t=r.tender;
+      check(["offer","amendment","withdrawal","result"].includes(t.event) &&
+        [t.offer,t.bidder,t.target,t.terms].every(text) && date(t.start) && date(t.end) && t.start<=t.end);
+      tender=[t.offer,t.event,t.bidder,t.target,t.start,t.end,t.terms];
+    }
+    if (r.proceeds) {
+      const p=r.proceeds, amount=v=>typeof v==="string" && /^(0|[1-9]\d{0,24})$/.test(v);
+      check(["public","private"].includes(p.placement) && text(p.use) && text(p.unit) &&
+        date(p.asOf) && p.asOf<=r.published && amount(p.planned) && (p.actual===null || amount(p.actual)));
+      const delta=p.actual===null?"Unknown":String(BigInt(p.planned)-BigInt(p.actual));
+      proceeds=[p.asOf,p.placement,p.use,p.unit,p.planned,p.actual??"Unknown",delta];
+    }
+    result.push({r,label,english,tender,proceeds});
+  }
+  return result.sort((a,b)=>a.r.known.localeCompare(b.r.known)||a.r.published.localeCompare(b.r.published));
+}
+
+function initDisclosurePairs() {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="disclosure-pairs";
+  const file=tn("input"), day=tn("input"), pick=tn("select"), result=tn("div"), status=tn("p");
+  status.setAttribute("role","status");
+  file.type="file";
+  file.accept=".json";
+  day.type="date";
+  day.value=day.max=report.as_of;
+  for (const [title,field] of [["Disclosure JSON ",file],["Known through ",day],["Evidence ",pick]]) {
+    const label=tn("label",title);
+    label.append(field);
+    controls.append(label);
+  }
+  let records=null, version=0;
+  function render() {
+    pick.replaceChildren();
+    result.replaceChildren();
+    pick.onchange=null;
+    status.textContent="";
+    if (!records) return;
+    try {
+      if (!day.value || !day.validity.valid) throw Error("Choose a date through "+report.as_of+".");
+      const visible=disclosureRows(records,day.value);
+      status.textContent=visible.length+" records visible · analyst supplied · no completion or deployment inferred.";
+      if (!visible.length) return;
+      for (const [i,{r}] of visible.entries()) pick.add(new Option((i+1)+" · "+r.issuer+" · "+r.document+" · "+r.known,i));
+      const pair=tn("div");
+      function show() {
+        const {r,label,english}=visible[pick.selectedIndex];
+        pair.replaceChildren(tn("p",r.source+" · "+r.document+" · published "+r.published+" · known "+r.known),
+          terminalTable(["Original · "+r.anchor,label],[[r.original,english]]));
+        for(const cell of pair.querySelectorAll("td,th")) {
+          cell.style.whiteSpace="pre-wrap";
+          cell.style.overflowWrap="anywhere";
+          cell.style.width="50%";
+          cell.style.textAlign="left";
+        }
+      }
+      result.append(pair);
+      pick.onchange=show;
+      show();
+      for (const [key,title,headers] of [
+        ["tender","Tender events",["Offer","Event","Bidder","Target","Start","End","Disclosed terms"]],
+        ["proceeds","Placement proceeds · signed difference in disclosed units",["As of","Placement","Use","Unit","Planned","Actual","Plan − actual"]]
+      ]) {
+        const entries=visible.flatMap(({r,[key]:fields},i)=>fields?
+          [[tb(String(i+1),()=>{pick.selectedIndex=i;show();}),r.issuer,r.known,...fields]]:[]);
+        if (entries.length) result.append(tn("h3",title),terminalTable(["Evidence","Issuer","Known",...headers],entries));
+      }
+    } catch (e) { status.textContent=e.message; }
+  }
+  function clear() {
+    version++;
+    records=null;
+    file.value="";
+    render();
+  }
+  file.onchange=async()=>{
+    const input=file.files[0];
+    clear();
+    const id=version;
+    if (!input) return;
+    try {
+      if (input.size>1048576) throw Error();
+      const parsed=JSON.parse(await input.text());
+      if (id!==version) return;
+      if (!Array.isArray(parsed)) throw Error();
+      records=parsed;
+      render();
+    } catch { if(id===version) status.textContent="Use a disclosure JSON array up to 1 MiB."; }
+  };
+  day.oninput=render;
+  const help=tn("details");
+  help.append(tn("summary","Import fields and conventions"),
+    tn("p","Use one JSON object per anchored passage in an array. Required text fields are issuer, source, document, anchor, original, published and known. Use YYYY-MM-DD dates. Optional english requires englishAnchor, englishKnown and translation (submitted, human or AI). Derived text never changes the original."),
+    tn("p","Optional tender object fields are offer, event (offer, amendment, withdrawal or result), bidder, target, terms, start and end. Optional proceeds fields are placement (public or private), use, asOf, unit, planned and actual. Use whole amounts as digit strings in identical units or null for unknown actuals. A difference does not establish available cash."));
+  controls.append(tb("Clear disclosures",clear));
+  panel.append(tn("summary","Bilingual disclosures · Tender offers and proceeds"),
+    tn("p","Open permitted local extracts. Review original and English evidence side by side. Document labels come from your file. Records stay in this tab.","val-note"),
+    controls,help,status,result);
+  $("view-identity").append(panel);
 }
