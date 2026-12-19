@@ -19,3 +19,11 @@ Debt search also accepts an exact ticker or CIK without an upload. It uses the c
 Run node tests/test_filed_comparison.cjs and tests/browser_filed_comparison.py with a loopback report URL. Add --archive for the December 19 SEC archive. MSFT reports USD 331,839,000,000 revenue for June 2026 and USD 281,724,000,000 for June 2025 in the July 29, 2026 filing. The USD 50,115,000,000 increase is 17.79%. The same snapshot supplies USD 9,227,000,000 current and USD 31,067,000,000 noncurrent long-term debt.
 
 For YEL-UI-014 and YEL-UI-008 the active comparison can be downloaded as CSV or XLSX. Each contains the selected filing lines and an input receipt section, including opening balances where used. Values use USD in dollars, percentages as displayed and unrounded numeric changes. Missing calculations stay blank with a reason. These controls exclude private inputs, forecast drafts and provider data. The existing scenario workbook remains separate. This change does not establish PDF parity.
+
+## Historical factor inputs
+
+YEL-QUANT-024, YEL-TERMINAL-014 and YEL-TERMINAL-016. Select Factor history under Annual statements. The period selector sets the most recent fiscal end. Factor filings before applies an exclusive filing cutoff to the retained annual facts. Inspect the inputs for their SEC tags, filing dates and index links.
+
+Growth requires the same tag and an adjacent annual period. Free cash flow subtracts PP&E payments from operating cash. Cash conversion divides operating cash by positive net income. Each percentage requires a positive denominator. Missing evidence stays blank. The latest input date describes the displayed sources, including any prior revenue used for growth. Current source selections cannot reproduce previous editions or historical peer ranks.
+
+Run tests/test_annual_factors_view.cjs and tests/browser_annual_factors_view.py with a loopback URL. Add --archive for Microsoft in the saved December 19 report.

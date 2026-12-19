@@ -919,7 +919,58 @@ function publishedIssuerDebt(panel) {
   draw();
 }
 
+// Re-evaluate receipt eligibility using only the current archive's selected
+// observations. An earlier date cannot recover superseded versions.
+function annualFactorView(years,through,before) {
+  return years.filter(y=>y.period<=through && y.period<before).map((y,i,list)=>{
+    const prev=list[i+1];
+    const line=(year,key)=>year?.lines.find(r=>r.key===key && r.url && r.filed<before && Number.isFinite(r.value));
+    const rev=line(y,"revenue"), income=line(y,"operating_income"), cash=line(y,"operating_cash"),
+          capex=line(y,"capex"), net=line(y,"net_income"), assets=line(y,"assets"),
+          liabilities=line(y,"liabilities"), prior=y.prior===prev?.period?line(prev,"revenue"):null;
+    const inputs=[rev,income,cash,capex,net,assets,liabilities,prior].filter(Boolean);
+    const pct=(a,b)=>Number.isFinite(a) && b>0 && Number.isFinite(a/b*100)?a/b*100:null;
+    const growth=rev && prior && rev.tag===prior.tag ? pct(rev.value-prior.value,prior.value):null;
+    const fcf=cash&&capex?cash.value-capex.value:null;
+    return {period:y.period,inputs,growth,margin:pct(income?.value,rev?.value),fcf:pct(fcf,rev?.value),
+      conversion:pct(cash?.value,net?.value),leverage:pct(liabilities?.value,assets?.value),
+      latest:inputs.map(r=>r.filed).sort().at(-1)};
+  });
+}
+
+function showAnnualFactors(output,years,through,cutoff,selected,format) {
+  const host=valElement("div",undefined,"table-wrap"), date=valElement("input");
+  const label=valElement("label","Factor filings before ");
+  date.type="date";date.max=cutoff;date.value=selected.value;
+  label.append(date);
+  const note=valElement("p","Percentages use positive denominators. Growth requires adjacent years and the same revenue tag. Cash conversion uses operating cash / net income. These are the current archive’s surviving receipts, not a historical backtest.","val-note");
+  output.append(label,note,host);
+  function draw() {
+    host.replaceChildren();
+    selected.value=date.value;
+    if(!date.value || !date.validity.valid || date.value>cutoff) {
+      host.append(valElement("p","Choose a valid cutoff through "+cutoff+"."));return;
+    }
+    const data=annualFactorView(years,through,date.value);
+    if(!data.some(r=>r.inputs.length)){
+      host.append(valElement("p","No eligible receipts before "+date.value+"."));return;
+    }
+    host.append(terminalTable(["Fiscal end","Revenue growth %","Operating margin %","FCF margin %",
+      "Cash conversion %","Liabilities / assets %","Latest input filed","Evidence"],data.map(r=>{
+        const evidence=valElement("details");
+        evidence.append(valElement("summary",r.inputs.length+" inputs"));
+        for(const line of r.inputs) {
+          evidence.append(filedLink(line,line.tag+" · "+line.filed),valElement("br"));
+        }
+        return [r.period,...[r.growth,r.margin,r.fcf,r.conversion,r.leverage].map(format),r.latest||"—",r.inputs.length?evidence:"—"];
+      })));
+  }
+  date.oninput=draw;
+  draw();
+}
+
 function mountAnnualReceipts(root,row,cutoff) {
+  const factorDate={value:cutoff};
   const panel=valElement("details",undefined,"val-body");
   panel.id="annual-receipts";
   panel.append(valElement("summary","Annual statements · Filing receipts and ratios"));
@@ -930,7 +981,7 @@ function mountAnnualReceipts(root,row,cutoff) {
     const label=valElement("label",title);
     label.append(input);bar.append(label);
   }
-  for(const [key,name] of [["Income","Income statement"],["Balance","Balance sheet"],["Cash","Cash flow"],["Ratios","Returns and leverage"]])
+  for(const [key,name] of [["Income","Income statement"],["Balance","Balance sheet"],["Cash","Cash flow"],["Ratios","Returns and leverage"],["Factors","Factor history"]])
     section.add(new Option(name,key));
   let years;
   try {years=annualReceipts(row,cutoff);} catch(e) {panel.append(valElement("p",e.message));return;}
@@ -948,6 +999,11 @@ function mountAnnualReceipts(root,row,cutoff) {
     const format=n=>n===null?"—":n.toLocaleString("en-US",{maximumFractionDigits:2});
     output.append(valElement("p",row.ticker+" · SEC annual USD · filed before "+cutoff+
       " · Selected lines only. Missing values or incomplete filing receipts are withheld.","val-note"));
+    compareLabel.hidden=section.value==="Factors";
+    if(section.value==="Factors") {
+      showAnnualFactors(output,years,current.period,cutoff,factorDate,format);
+      return;
+    }
     if(compare.checked){
       output.append(comparisonTable(years,period.selectedIndex,section.value,format,row.cik,cutoff));
       return;
