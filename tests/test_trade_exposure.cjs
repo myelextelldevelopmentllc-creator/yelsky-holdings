@@ -1,0 +1,22 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const src=fs.readFileSync("research/workbench.js","utf8");
+const run=vm.runInNewContext(src.slice(src.indexOf("function tradeExposure("))+";"+ "tradeExposure");
+const p={permitted:true,edition:"v1",method:"Test",unit:"USD million"};
+const a={id:"A",published:"2025-02-02",known:"2025-02-03",source:"Fixture",year:2024};
+const calc=(mode,rows,props={},date="2025-05-01")=>run({...p,mode,rows,...props},date).rows;
+const m={...a,sectors:["A","B"],coefficients:[[0,0.5],[0.2,0]],demand:[90,0]};
+const x=calc("Requirements",[m]);
+assert.ok(Math.abs(x[0][5]-100)<1e-7 && Math.abs(x[1][5]-20)<1e-7);
+assert.ok(Math.abs(x[0][4]-10)<1e-7);
+assert.throws(()=>calc("Requirements",[{...m,coefficients:[[1,0],[0,0]]}]),/column/);
+assert.throws(()=>calc("Requirements",[{...m,coefficients:[[0,null],[0,0]]}]),/square/);
+const v={...a,economy:"A",partner:"B",industry:"Test",domestic:30,foreign:70};
+assert.equal(calc("Value added",[v])[0][6],30);
+const f={...a,home:"A",host:"B",industry:"Trade",affiliate:"Org",sales:10,jobs:5,capex:3,valueAdded:4,research:null,exports:6,imports:2};
+const agg=calc("Affiliates",[f,{...f,id:"B",affiliate:"Other",research:1}])[0];
+assert.equal(agg[6],10);assert.equal(agg[9],null);
+assert.throws(()=>calc("Affiliates",[f,{...f,id:"B"}]),/Duplicate/);
+const mineral={...a,mineral:"Example",market:"M",confidence:"Test",imports:100,exports:30,consumption:200,
+  issuer:null,usage:null,producers:[{area:"A",amount:50},{area:"B",amount:50}]};
+assert.equal(calc("Minerals",[mineral])[0].slice(3,5).join("/"),"5000/35");
+console.log("Two-sector model, incomplete inputs, foreign value added, affiliate suppression and producer HHI passed.");
