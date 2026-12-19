@@ -677,7 +677,7 @@ function brainFilingDigest(row, snapshot, before, threshold) {
   const rows = balances.map(([key, tag, name]) => {
     const annual = receipt(row.evidence?.[key], row.metrics?.[key], row.period_end, tag);
     const interim = quarter(key, tag);
-    const line = {name, tag, annual, interim, delta:null, percent:null, flagged:false};
+    const line = {key, name, tag, annual, interim, delta:null, percent:null, flagged:false};
     if (!annual || !interim) return {...line, reason:"Missing receipt"};
     const [from, to] = annual.period < interim.period ? [annual, interim] : [interim, annual];
     const days = (Date.parse(to.period)-Date.parse(from.period))/86400000;
@@ -694,8 +694,39 @@ function brainFilingDigest(row, snapshot, before, threshold) {
   const annual = rows.find(r => r.annual)?.annual.period;
   const quarterEnd = rows.find(r => r.interim)?.interim.period;
   const matched = rows.filter(r => r.delta !== null);
-  return {rows, annual, quarterEnd, form:quarterEnd ? q.form : null,
-    quarterFirst:Boolean(annual && quarterEnd && quarterEnd < annual),
+  const quarterFirst=Boolean(annual && quarterEnd && quarterEnd < annual);
+  // Derive each side from one filing. Never combine annual components from
+  // different amendments or use the snapshot date as an availability date.
+  function liquidityLine(name, numerator, difference=false) {
+    const left=rows.find(r=>r.key===numerator), right=rows.find(r=>r.key==="current_liabilities");
+    const empty=reason=>({name,reason,annual:null,interim:null,delta:null});
+    if(left.delta===null || right.delta===null) return empty("Need comparable receipts");
+    for(const item of [left,right]) {
+      const proof=row.evidence[item.key];
+      if((proof.end!=null && proof.end!==annual) || proof.start!=null ||
+         (proof.basis!=null && proof.basis!=="point_in_time")) return empty("Check period");
+    }
+    function derive(side) {
+      const a=left[side], b=right[side];
+      if(a.accession!==b.accession || a.filed!==b.filed || a.period!==b.period) return null;
+      if(a.value<0 || b.value<0 || (!difference && b.value===0)) return null;
+      const value=difference?a.value-b.value:a.value/b.value;
+      if(!Number.isFinite(value) || Math.abs(value)>Number.MAX_SAFE_INTEGER) return null;
+      return {...a,value,numerator:a.value,liabilities:b.value};
+    }
+    const first=derive("annual"), second=derive("interim");
+    if(!first || !second) return empty("Check filing or inputs");
+    const delta=quarterFirst?first.value-second.value:second.value-first.value;
+    if(Math.abs(delta)>Number.MAX_SAFE_INTEGER) return empty("Outside numeric range");
+    return {name,annual:first,interim:second,delta,difference,reason:"Matched filings"};
+  }
+  const liquidity=[
+    liquidityLine("Current ratio · ×","current_assets"),
+    liquidityLine("Cash and equivalents / current liabilities · ×","cash"),
+    liquidityLine("Working capital · USD","current_assets",true)
+  ];
+  return {rows, liquidity, annual, quarterEnd, form:quarterEnd ? q.form : null,
+    quarterFirst,
     matched:matched.length, rises:matched.filter(r => r.delta > 0).length,
     falls:matched.filter(r => r.delta < 0).length, flags:matched.filter(r => r.flagged).length};
 }
@@ -715,6 +746,7 @@ function renderBrainFilingDigest(row) {
   limit.value = previous?.querySelector("select").value || "20";
   view.add(new Option("All balances", "all"));
   view.add(new Option("Flagged only", "flags"));
+  view.add(new Option("Liquidity comparison", "liquidity"));
   for (const [title, control] of [["Digest filed before",date],["Review threshold",limit],["Show balances",view]]) {
     const label = tn("label", title+" ");
     label.append(control);
@@ -749,6 +781,25 @@ function renderBrainFilingDigest(row) {
     if (!data.annual && !data.quarterEnd) return;
     const annual = "Annual · "+(data.annual || "unavailable");
     const quarterly = (data.form || "Quarterly")+" · "+(data.quarterEnd || "unavailable");
+    if (view.value === "liquidity") {
+      const count=data.liquidity.filter(r=>r.delta!==null).length;
+      status.textContent=count+" of 3 liquidity measures comparable. Each pair uses one filing per period. "+
+        "Current ratio divides current assets by current liabilities. Working capital subtracts current liabilities "+
+        "from current assets. Ratio changes are in multiples. The review threshold applies to balances only.";
+      function measure(item, difference) {
+        if (!item) return "—";
+        const box=cell(item);
+        box.append(tn("div",number(item.numerator)+" USD"+(difference?" − ":" ÷ ")+number(item.liabilities)+" USD","val-note"));
+        return box;
+      }
+      result.append(terminalTable(["Liquidity",...(data.quarterFirst?[quarterly,annual]:[annual,quarterly]),
+        "Change","Evidence"],data.liquidity.map(item=>{
+          const pair=[item.annual,item.interim].map(receipt=>measure(receipt,item.difference));
+          return [item.name,...(data.quarterFirst?pair.reverse():pair),
+            item.delta===null?"—":number(item.delta,true),item.reason];
+        })));
+      return;
+    }
     const rows = data.rows.filter(r => view.value === "all" || r.flagged);
     if (!rows.length) { status.append(" No rows meet the review rule."); return; }
     const table = terminalTable(["Balance · USD", ...(data.quarterFirst ? [quarterly,annual] : [annual,quarterly]),
