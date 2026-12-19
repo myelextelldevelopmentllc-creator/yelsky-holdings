@@ -773,7 +773,9 @@ function mountFilingClock(cutoff) {
   label.append(day);
   const status=tn("p","Independent dates.","val-note");
   status.setAttribute("role","status");
-  const saved=new WeakMap();
+  // The digest copies its last filter into a fresh input on issuer changes.
+  // Keep each panel's original date independently of its current DOM node.
+  const dates=new Map(), saved=new WeakMap();
   let linked=null;
 
   function sync() {
@@ -787,14 +789,15 @@ function mountFilingClock(cutoff) {
       if (linked && !prior) {
         const hint=tn("span"," · Linked in Inspector","val-note");
         field.after(hint);
-        saved.set(field,{value:field.value,readOnly:field.readOnly,hint});
+        if (!dates.has(id)) dates.set(id,field.value);
+        saved.set(field,{readOnly:field.readOnly,hint});
         field.readOnly=true;
       } else if (!linked) {
         prior.hint.remove();
         field.readOnly=prior.readOnly;
         saved.delete(field);
       }
-      const next=linked?linked[kind]:prior.value;
+      const next=linked?linked[kind]:dates.get(id);
       if (field.value!==next) {
         field.value=next;
         field.dispatchEvent(new Event("input",{bubbles:true}));
@@ -821,6 +824,7 @@ function mountFilingClock(cutoff) {
     document.removeEventListener("click",afterReset);
     linked=null;
     sync();
+    dates.clear();
     clear.disabled=true;
     day.value=lastDay;
   });

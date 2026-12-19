@@ -46,6 +46,19 @@ with sync_playwright() as pw:
             day.fill(value)
             clock.get_by_text("Link dates", exact=True).click()
 
+        # Exercise a date field that copies its current value into a replacement
+        # when switching issuers, even on branches without the optional digest.
+        page.evaluate("""() => {
+          const panel = document.createElement('details');
+          panel.id = 'brain-filing-digest';
+          const field = document.createElement('input');
+          field.type = 'date';
+          field.max = document.querySelector('#issuer-accounts input[type=date]').max;
+          field.value = '2026-09-01';
+          panel.append(field);
+          document.body.prepend(panel);
+        }""")
+        digest = page.locator("#brain-filing-digest").first.locator("input[type=date]")
         apply("1999-12-31")
         expect(before).to_have_value("2000-01-01")
         expect(before).not_to_be_editable()
@@ -56,10 +69,25 @@ with sync_playwright() as pw:
         expect(before).to_have_value("2026-10-29")
         expect(through).to_have_value("2026-10-28")
         expect(accounts).to_contain_text("6 eligible fiscal ends" if real else "5 eligible fiscal ends")
+        expect(digest).to_have_value("2026-10-29")
+        digest.evaluate("""field => {
+          const panel = field.parentElement, replacement = document.createElement('details');
+          replacement.id = panel.id;
+          const next = document.createElement('input');
+          next.type = 'date';
+          next.max = field.max;
+          next.value = field.value;
+          replacement.append(next);
+          panel.replaceWith(replacement);
+        }""")
+        expect(digest).not_to_be_editable()
         apply("2099-11-01")
         expect(clock).to_contain_text("Still linked through 2026-10-28")
         expect(before).to_have_value("2026-10-29")
         clock.get_by_text("Unlink and restore").click()
+        expect(digest).to_be_editable()
+        expect(digest).to_have_value("2026-09-01")
+        digest.evaluate("field=>field.parentElement.remove()")
         expect(before).to_be_editable()
         expect(before).to_have_value(old[0])
         expect(through).to_have_value(old[1])
