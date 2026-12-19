@@ -8,6 +8,15 @@ from playwright.sync_api import expect, sync_playwright
 url = sys.argv[1].rstrip("/") + "/"
 if urlsplit(url).hostname != "127.0.0.1":
     raise SystemExit("Run against the local Graphite fixture")
+
+
+def ready(tab):
+    # The dashboard removes this marker immediately before setting the ready flag.
+    # Playwright's wait_for_function evaluates a string, blocked by the site CSP.
+    expect(tab.locator("html:not([data-preparing])")).to_have_count(1, timeout=30000)
+    assert tab.evaluate("window.yelskyReportReady") is True
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
     for width in (1440, 1280, 1920, 2560, 3440):
@@ -81,7 +90,7 @@ with sync_playwright() as pw:
         other=page.context.new_page()
         other.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
         other.goto(url)
-        other.wait_for_function("window.yelskyReportReady")
+        ready(other)
         other.locator("#shell-navigation summary").click()
         before=legacy()
         expand()
@@ -94,7 +103,7 @@ with sync_playwright() as pw:
         page.locator("#shell-template-name").fill("Review desk")
         page.locator("#shell-template-name").press("Enter")
         page.reload()
-        page.wait_for_function("window.yelskyReportReady")
+        ready(page)
         choose("MSFT FA")
         expect(page.locator("#terminal-selected")).to_contain_text("MSFT")
         choose("@pins AAPL")
@@ -112,7 +121,7 @@ with sync_playwright() as pw:
         expect(other.locator("#shell-pins li button")).to_have_count(page.locator("#shell-pins li button").count())
         assert legacy()==before
         page.reload()
-        page.wait_for_function("window.yelskyReportReady")
+        ready(page)
         open_query("@pins")
         expect(results).to_contain_text("No matching saved")
         query.press("Escape")
@@ -126,7 +135,7 @@ with sync_playwright() as pw:
             route.fulfill(response=response,json=data)
         page.route("**/chunk-*.json",duplicate_symbol)
         page.reload()
-        page.wait_for_function("window.yelskyReportReady")
+        ready(page)
         open_query("AAPL FA")
         expect(results.locator("[aria-selected=true]")).to_have_count(0)
         query.press("Enter")
