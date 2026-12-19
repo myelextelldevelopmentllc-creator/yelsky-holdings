@@ -65,11 +65,15 @@ with sync_playwright() as pw:
         compare.click()
         expect(panel).to_contain_text("unavailable or invalid")
         expect(panel).not_to_contain_text("Value changed")
-        compare.click()
-        assert len(held)==1
+        # A click may finish before Playwright receives the intercepted request.
+        with p.expect_request(url+path) as pending:
+            compare.click()
+        expect(panel).to_contain_text("Checking published")
         cutoff=panel.get_by_label("Filed before")
         cutoff.fill("2024-01-01")
-        held[0].fulfill(json={})
+        assert len(held)==1 and held[0].request==pending.value
+        with p.expect_event("requestfinished",predicate=lambda req:req==pending.value):
+            held[0].fulfill(json={})
         expect(panel).not_to_contain_text("Checking published")
         expect(panel).not_to_contain_text("unavailable or invalid")
         if archive:
