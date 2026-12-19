@@ -121,6 +121,9 @@ def extract(sentence, *, metadata, permission, aliases, public_cutoff=None):
                 continue
             a,b=next(iter(first)),next(iter(second))
             if a==b or metadata["issuer"] not in (a,b):
+                # A fully resolved but invalid alternate parse cannot be
+                # ignored merely because another punctuation variant works.
+                ambiguous=True
                 unresolved=True
                 continue
             if reverse:
