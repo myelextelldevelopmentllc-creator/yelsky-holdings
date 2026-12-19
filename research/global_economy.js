@@ -2,6 +2,52 @@
 // The report builder inlines this module into a shared non-strict script.
 // A bare block can leak function declarations (Annex B) into the dashboard scope.
 let graphiteGeography;
+// Country evidence only. Select one product edition, period and reporting basis per file.
+function countryEdges(batch,cutoff,countries) {
+  function check(ok) {if (!ok) throw Error("Check codes, dates, duplicate partners, units and reported totals.");}
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  const text=s=>typeof s==="string" && s.trim() && s.length<=180;
+  const usd=n=>Number.isSafeInteger(n) && n>=0;
+  check(day(cutoff) && countries.has(batch.reporter) && text(batch.product) && text(batch.edition)
+    && batch.unit==="USD" && day(batch.end) && day(batch.start) && batch.start<=batch.end
+    && ["import","export"].includes(batch.flow) && Array.isArray(batch.edges) && batch.edges.length<=250);
+  const edges=[], seen=new Set();
+  let sum=0;
+  for(const r of batch.edges) {
+    check(day(r.known) && r.known>=batch.end);
+    if (r.known>cutoff) continue;
+    check(countries.has(r.partner) && r.partner!==batch.reporter && !seen.has(r.partner) &&
+      usd(r.value) && text(r.evidence) && text(r.confidence) && text(r.basis));
+    seen.add(r.partner);
+    sum+=r.value;
+    check(usd(sum));
+    let mirror=null;
+    if (r.mirror!=null) {
+      const m=r.mirror;
+      check(day(m.known) && m.known>=batch.end);
+      if(m.known<=cutoff) {
+        check(text(m.basis) && text(m.evidence) && usd(m.value));
+        mirror=m;
+      }
+    }
+    const [from,to]=batch.flow==="export"?[batch.reporter,r.partner]:[r.partner,batch.reporter];
+    edges.push({from,to,partner:r.partner,known:r.known,value:r.value,basis:r.basis,
+      evidence:r.evidence,confidence:r.confidence,mirror,
+      difference:mirror ? (batch.flow==="export"?1:-1)*(r.value-mirror.value) : null});
+  }
+  let total=null;
+  if (batch.total!=null) {
+    check(day(batch.total.known) && batch.total.known>=batch.end);
+    if(batch.total.known<=cutoff) {
+      check(usd(batch.total.value) && batch.total.value>=sum && text(batch.total.evidence));
+      total=batch.total.value;
+    }
+  }
+  for(const edge of edges) edge.weight=total?100*edge.value/total:null;
+  edges.sort((a,b)=>b.value-a.value || a.partner.localeCompare(b.partner));
+  return {edges,sum,total,hhi:total && sum===total?edges.reduce((s,e)=>s+e.weight**2,0):null};
+}
 ;(() => {
   "use strict";
   const byId = id => document.getElementById(id);
@@ -93,6 +139,7 @@ let graphiteGeography;
   const screenStatus = node("p"); screenStatus.id = "economy-screen-status"; screenStatus.setAttribute("role","status");
   const screenResults = node("div"); screenResults.id = "economy-screen-results"; screenResults.style.overflowX = "auto";
   screen.append(screenStatus,screenResults); profile.after(screen);
+  initCountryEdges(screen,economies);
   const formatter = new Intl.NumberFormat("en-US",{maximumFractionDigits:4});
   const valueText = row => row == null ? "Not imported" : row.value === null ? "Not reported" : formatter.format(row.value);
   const indicatorLabel = id => indicators[id][0] + " (" + indicators[id][1] + ")";
@@ -381,3 +428,98 @@ let graphiteGeography;
     }
   });
 })();
+
+function initCountryEdges(anchor,countries) {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="country-edges";
+  const file=tn("input"), day=tn("input"), status=tn("p"), host=tn("div");
+  status.setAttribute("role","status");
+  file.type="file";
+  file.accept=".json";
+  day.type="date";
+  day.max=day.value=report.as_of;
+  for(const [label,input] of [["Trade JSON ",file],["Known through ",day]]) {
+    const group=tn("label",label);
+    group.append(input);
+    controls.append(group);
+  }
+  const number=v=>Number.isFinite(v)?v.toLocaleString("en-US",{maximumFractionDigits:3}):"—";
+  let data=null,version=0;
+  function draw() {
+    host.replaceChildren();
+    status.textContent="";
+    if (!data) return;
+    try {
+      if (!day.validity.valid) throw Error("Choose a day through "+report.as_of+".");
+      const {edges,sum,total,hhi}=countryEdges(data,day.value,countries);
+      if (!edges.length) {status.textContent="No reported partners known by this date.";return;}
+      status.textContent=[data.reporter,data.flow,data.edition,data.product,data.start+" to "+data.end,
+        "USD "+number(sum)+" reported / "+number(total)+" total","Partner HHI "+number(hhi)].join(" · ");
+      if(total!==null) host.append(tn("p","Total source · "+data.total.evidence+" · "+data.total.known));
+      const route=e=>e.from+" → "+e.to;
+      const shown=edges.slice(0,8), height=shown.length*26, mid=height/2;
+      const graph=document.createElementNS("http://www.w3.org/2000/svg","svg");
+      graph.setAttribute("viewBox","0 0 460 "+height);
+      graph.setAttribute("width","460");
+      graph.setAttribute("height",height);
+      graph.setAttribute("role","img");
+      graph.setAttribute("aria-label","Largest "+shown.length+" reported country flows by value. Exact figures follow.");
+      function glyph(tag,attrs,text) {
+        const el=document.createElementNS(graph.namespaceURI,tag);
+        for (const [key,value] of Object.entries(attrs)) el.setAttribute(key,value);
+        if (text) el.textContent=text;
+        graph.append(el);
+      }
+      const incoming=data.flow==="import";
+      const label=(x,y,t)=>glyph("text",{x,y:y+4,fill:"currentColor","font-size":13},t);
+      label(incoming?410:4,mid,data.reporter);
+      for (const [i,e] of shown.entries()) {
+        const y=13+26*i, start=incoming?y:mid, end=incoming?mid:y;
+        const x=incoming?108:45;
+        label(incoming?4:346,y,e.partner+"  "+(e.weight===null?"—":number(e.weight)+"%"));
+        glyph("path",{d:"M"+x+" "+start+" C216 "+start+" 216 "+end+" "+(x+275)+" "+end,
+          stroke:"currentColor","stroke-width":1,fill:"none"});
+        if(!incoming || !i) glyph("path",{d:"M"+(x+275)+" "+(end-4)+" l8 4 -8 4Z",fill:"currentColor"});
+      }
+      host.append(graph);
+      const weights=edges.map(e=>[route(e),e.weight===null?"—":number(e.weight)+"%",
+        number(e.value),e.basis,e.confidence,e.evidence+" · "+e.known]);
+      host.append(terminalTable(["Country flow","Partner weight","USD","Basis","Confidence","Evidence · known"],weights));
+      const mirrors=edges.filter(e=>e.mirror).map(e=>[route(e),number(e.mirror.value),number(e.difference),
+        e.mirror.basis,e.mirror.evidence+" · "+e.mirror.known]);
+      if (mirrors.length) host.append(terminalTable(
+        ["Country flow","Mirror USD","Exports − imports","Basis","Mirror evidence · known"],mirrors));
+      else host.append(tn("p","No eligible mirror reports."));
+    } catch(e) {status.textContent=e.message;}
+  }
+  function clear() {
+    version++;
+    data=null;
+    file.value="";
+    draw();
+  }
+  file.onchange=async()=>{
+    const f=file.files[0];
+    clear();
+    const id=version;
+    if (!f) return;
+    try {
+      if(f.size>1048576) throw Error();
+      const parsed=JSON.parse(await f.text());
+      if (id!==version) return;
+      if (!parsed) throw Error();
+      data=parsed;
+      draw();
+    } catch { if (id===version) status.textContent="Choose a trade JSON file up to 1 MiB."; }
+  };
+  day.oninput=draw;
+  controls.append(tb("Clear trade",clear));
+  const help=tn("details");
+  help.append(tn("summary","Trade file fields and calculation basis"),
+    tn("p","Local JSON fields are reporter (ISO3), flow (import or export), start and end (YYYY-MM-DD), product, edition, unit (USD) and edges (up to 250). Each edge needs partner (ISO3), value (whole USD), known (date), basis, confidence and evidence. Optional mirror requires value, known, basis and evidence for the opposite report of the same flow. Optional total requires value, known and evidence for the same universe."),
+    tn("p","Weights divide by the documented total. HHI sums squared percentage shares only when observed values reconcile to a positive total. Confidence comes from the file. Timing, CIF/FOB, reexports and classification can explain discrepancies. No inference about evasion, firms or domestic consumption."));
+  panel.append(tn("summary","Trade dependencies · Partner weights and mirror reports"),
+    tn("p","Open permitted local figures for one country, product, classification and period. Keep imports and exports separate.","val-note"),
+    controls,help,status,host);
+  anchor.after(panel);
+}
