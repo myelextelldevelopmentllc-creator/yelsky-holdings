@@ -1,0 +1,15 @@
+const assert=require("node:assert/strict"), fs=require("node:fs"), vm=require("node:vm");
+const notice=vm.runInNewContext(fs.readFileSync("research/connected.js","utf8")+"\nsensorNotice");
+const at=day=>notice(day,"2026-12-19");
+for (const d of ["2026-11-16","2026-11-17","2026-11-26"]) assert.equal(at(d),null);
+assert.equal(at("2026-11-27").phase,"Upcoming");
+assert.equal(at("2026-12-01").phase,"Scheduled today");
+const record=at("2026-12-19");
+assert.equal(record.phase,"Scheduled date passed");
+assert.equal(record.published,"2026-11-17");
+assert.equal(record.recorded,"2026-11-27");
+assert.equal(record.planned,"2026-12-01");
+assert.equal(record.observed,undefined);
+assert.equal(new URL(record.source).hostname,"science.nasa.gov");
+for (const d of ["",null,"2026-11-31","2026-12-20","2026-12-01T00:00Z"]) assert.throws(()=>at(d));
+assert.throws(()=>notice("2026-11-27","bad"));
