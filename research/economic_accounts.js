@@ -153,7 +153,7 @@ function economicAccounts(packet,cutoff) {
         else {
           const g=r.nationalTotal/p.nationalTotal-1,i=r.nationalIndustry/p.nationalIndustry-1;
           const change=r.localIndustry-p.localIndustry;
-          values=[lq,p.year,change,p.localIndustry*g,p.localIndustry*(i-g),change-p.localIndustry*i,"Same release"];
+          values=[lq,String(p.year),change,p.localIndustry*g,p.localIndustry*(i-g),change-p.localIndustry*i,"Same release"];
         }
         break;
       }
@@ -177,7 +177,7 @@ function economicAccounts(packet,cutoff) {
         break;
       }
     }
-    return [r.area,r.category,r.year,...values,r.known,r.source];
+    return [r.area,r.category,String(r.year),...values,r.known,r.source];
   });
   if (text(packet.priceBase)) note+=" · Base "+packet.priceBase;
   return {note,headers:["Area","Category","Year",...columns,"Known","Source"],rows:output};

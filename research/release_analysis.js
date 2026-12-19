@@ -46,7 +46,7 @@ function validateYields(packet,cutoff) {
     const estimate=valid?(values[Math.floor((n-1)/2)]+values[Math.floor(n/2)])/2:null;
     const error=valid && actual?.yield!=null?estimate-actual.yield:null;
     if (error!==null) {errors.push(error);if (actual.yield>=quantile(.1) && actual.yield<=quantile(.9)) inside++;}
-    return [area,target,n,estimate,valid?quantile(.1):null,valid?quantile(.9):null,actual?.yield,error,actual?.known,actual?.source];
+    return [area,String(target),n,estimate,valid?quantile(.1):null,valid?quantile(.9):null,actual?.yield,error,actual?.known,actual?.source];
   });
   const n=errors.length;
   const metrics=n?"MAE "+(errors.reduce((s,v)=>s+Math.abs(v),0)/n).toFixed(3)+" · RMSE "+

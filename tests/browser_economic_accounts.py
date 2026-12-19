@@ -30,6 +30,8 @@ with sync_playwright() as pw:
         b=dict(a,year=2023,localIndustry=15,localTotal=110,nationalIndustry=120,nationalTotal=2200)
         load("Industry specialization",[a,b,dict(b,area="Second",localIndustry=None)])
         expect(panel).to_contain_text("Same release")
+        expect(panel.locator("tbody tr").first.locator("td").nth(2)).to_have_text("2023")
+        expect(panel.locator("tbody")).not_to_contain_text("2,022")
         expect(panel).to_contain_text("2.5")
         expect(panel).to_contain_text("suppressed")
         if width==1440 and len(sys.argv)>2:

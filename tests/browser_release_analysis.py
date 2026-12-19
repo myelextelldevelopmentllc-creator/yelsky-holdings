@@ -36,6 +36,7 @@ with sync_playwright() as pw:
                  for region,base in zip(["A","B","C","D"],[10,11,12,13]) for year in range(2020,2026)]
         load("Yield validation",records)
         expect(panel).to_contain_text("MAE")
+        expect(panel.locator("tbody tr").first.locator("td").nth(1)).to_have_text("2025")
         expect(panel.locator("tbody tr")).to_have_count(4)
         if width==1440 and len(sys.argv)>2:
             panel.evaluate("node=>node.scrollIntoView({block:'center'})")
