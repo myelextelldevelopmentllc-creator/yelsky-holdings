@@ -276,7 +276,11 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             "(SELECT cik FROM listing_observations WHERE snapshot_id=?)",
             (as_of, snapshot["snapshot_id"])).fetchone()[0]
     template = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
-    page_data = write_report_chunks(data, output) if external_data else data
+    # Full issuer reports contain thousands of rows. Avoid dozens of sequential
+    # round trips on a cold edge while retaining the per-chunk identity checks.
+    if issuer_mode and external_data:
+        template = template.replace('<html lang="en">', '<html lang="en" data-theme="dark" data-preparing="true">', 1)
+    page_data = write_report_chunks(data, output, target_bytes=(4 if issuer_mode else 1) * 1024 * 1024) if external_data else data
     payload = json.dumps(page_data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
     template = template.replace("/*DESIGN_CSS*/", (Path(__file__).parent / "design.css").read_text(encoding="utf-8"))
     template = template.replace("/*MODEL_SUITE_CODE*/", (Path(__file__).parent / "model_suite.js").read_text(encoding="utf-8"))

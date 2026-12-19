@@ -457,27 +457,39 @@ function initDesk() {
       "Selection indicators JSON",
       "Market cap source",
       "Market cap estimated",
+      "CIK", "Market cap USD", "Market cap date", "Market cap status", "Research mode",
+      "Saved quality score", "Saved quality rank", "Saved growth score", "Saved growth rank",
+      "Saved value score", "Saved value rank",
     ];
-    const lines = activeScan.matches.map(({ row, score, rank }) => [
-      row.ticker,
-      row.name,
-      row.exchange,
-      score,
-      rank,
-      activeScan.config.strategy,
-      report.as_of,
-      report.snapshot_id,
-      activeScan.ranAt,
-      row.metrics.revenue,
-      row.metrics.free_cash_flow,
-      row.market_price?.close,
-      row.market_price?.as_of,
-      JSON.stringify(activeScan.config),
-      reviewedStage(row),
-      JSON.stringify(row.selection?.values || {}),
-      row.market_cap_provenance?.source,
-      row.market_cap_provenance?.estimated,
-    ]);
+    const lines = activeScan.matches.map(({ row, score, rank }) => {
+      const saved = originalScreens.get(row) || row.screens;
+      const status = row.market_cap_status || (Number.isFinite(row.market_cap_usd)
+        ? row.market_cap_provenance?.estimated ? "estimated" : "available"
+        : report.sec_issuers ? "no_quote_feed" : "missing");
+      return [
+        row.ticker,
+        row.name,
+        row.exchange,
+        score,
+        rank,
+        activeScan.config.strategy,
+        report.as_of,
+        report.snapshot_id,
+        activeScan.ranAt,
+        row.metrics.revenue,
+        row.metrics.free_cash_flow,
+        row.market_price?.close,
+        row.market_price?.as_of,
+        JSON.stringify(activeScan.config),
+        reviewedStage(row),
+        JSON.stringify(row.selection?.values || {}),
+        row.market_cap_provenance?.source,
+        row.market_cap_provenance?.estimated,
+        row.cik, row.market_cap_usd, row.market_cap_date, status,
+        activeScan.config.weights ? "custom_weights" : "saved_rankings",
+        ...["quality", "growth", "value"].flatMap(key => [saved[key]?.score, saved[key]?.rank]),
+      ];
+    });
     const url = URL.createObjectURL(
         new Blob(
           [

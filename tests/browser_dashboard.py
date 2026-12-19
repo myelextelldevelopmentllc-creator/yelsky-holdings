@@ -289,7 +289,18 @@ with local_server(root) as base_url, sync_playwright() as p:
   raise AssertionError(f'Initial scan did not return exactly seven rows: {diagnostics}') from error
  with page.expect_download() as download_info:page.locator('#export-scan').click()
  exported=download_info.value.path().read_text(encoding='utf-8-sig');import csv,io
- assert len(list(csv.DictReader(io.StringIO(exported))))==7
+ scan_export=list(csv.DictReader(io.StringIO(exported)))
+ assert len(scan_export)==7 and len(scan_export[0])==29
+ for record in scan_export:
+  source=next(r for r in rows if r['cik']==record['CIK'])
+  assert (record['Ticker'],record['Exchange'])==(source['ticker'],source['exchange'])
+  assert record["Research mode"]=="saved_rankings"
+  assert record["Market cap date"]==(source["market_cap_date"] or "")
+  assert record["Market cap status"]==("estimated" if source["market_cap_usd"] else "missing")
+  for lens in ("quality","growth","value"):
+   saved=source["screens"][lens]
+   assert float(record["Saved "+lens+" score"])==saved["score"]
+   assert int(record["Saved "+lens+" rank"])==saved["rank"]
  assert 'Scan criteria JSON' in exported
  assert page.locator('#selection-funnel .health-card').count()==6
  assert page.locator('#selection-funnel .health-card').nth(2).locator('strong').inner_text()=='30'
