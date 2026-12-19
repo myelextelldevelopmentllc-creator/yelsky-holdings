@@ -101,3 +101,4 @@ with tempfile.TemporaryDirectory() as tmp:
    check_trade_history(browser,'http://127.0.0.1:'+str(server.server_port)+'/trade-fixture/')
    assert not errors,errors;browser.close();print('Macro ranges, CPI YoY, keyboard inspection, news priority/latest/topics, pagination, watchlist, images, dark mode and mobile overflow checks passed.')
  finally:server.shutdown();server.server_close()
+   assert page.locator("#global-releases").count()==1\n

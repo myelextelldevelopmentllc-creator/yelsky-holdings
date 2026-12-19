@@ -64,3 +64,4 @@ with sync_playwright() as pw:
         print(width,"passed")
         page.close()
     browser.close()
+        expect(panel.get_by_role("button", name="Load NOAA station sample")).to_be_visible()\n

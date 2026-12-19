@@ -49,3 +49,6 @@ for(const mismatch of [{market:"Elsewhere"},{unit:"EUR/MWh"},{minutes:15},{locat
   assert.throws(()=>run({...packet2,rows:[{...power,...mismatch}]}),/Mixed/);
 assert.throws(()=>run({...climate,rows:[{...climate.rows[0],kind:"Grid"}]}),/Mixed/);
 console.log("Conflicting market, unit, resolution, location and climate type blocked");
+\nconst noaaStation={mode:"Climate",source:"NOAA NCEI Daily Summaries",basis:"Daily Summaries API",unit:"°F",kind:"Station",station:"USW00094728",stationName:"New York City Central Park, NY",location:"USW00094728 · New York City Central Park, NY",variable:"TAVG",level:"daily mean",reference:"No normal supplied",history:"NCEI station record",start:"2024-01-01",end:"2024-01-03",availabilityCutoff:"2025-02-01",dataUrl:"https://www.ncei.noaa.gov/access/services/data/v1?dataset=daily-summaries",rows:[{date:"2024-01-01",value:35,normal:null,quality:"Accepted",revision:"NCEI daily-summaries",published:"2024-01-01",known:"2025-02-01",citation:"https://www.ncei.noaa.gov/access/services/data/v1"}]};
+assert.match(run(noaaStation,"2025-02-01").note,/NOAA NCEI station USW00094728/);
+assert.throws(()=>run({...noaaStation,availabilityCutoff:"2025-03-01"},"2025-02-28"),/availability cutoff/);
