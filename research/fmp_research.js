@@ -337,8 +337,10 @@ function secSubmissionReview(source, issuer, cutoff, notesOnly = false) {
   if (primary.length !== 1) throw Error("Expected one matching primary filing document.");
   const raw = primary[0].match(/<TEXT>([\s\S]*?)<\/TEXT>/i)?.[1];
   if (!raw) throw Error("Primary document has no text.");
-  if (notesOnly===true) {
-    if (!form.startsWith("10-K")) throw Error("Annual notes require a 10-K or 10-K/A.");
+  if (notesOnly===true || notesOnly==="auditors") {
+    if (!form.startsWith("10-K")) throw Error(notesOnly==="auditors"?"Auditor history requires a 10-K or 10-K/A.":"Annual notes require a 10-K or 10-K/A.");
+    if (notesOnly==="auditors")
+      return {cik,accession,form,period,filed,url,auditor:annualSecNotes(raw,cik,period,true)};
     return {cik, accession, form, period, filed, url, notes:annualSecNotes(raw,cik,period)};
   }
   function readLines(raw) {
@@ -453,6 +455,7 @@ function renderSecComparison(host, row, cutoff) {
       }
       reports.sort((a,b) => a.filed.localeCompare(b.filed) || a.accession.localeCompare(b.accession));
       if (notesOnly==="passages") {renderFilingPassages(output,reports);return;}
+      if (notesOnly==="auditors") {renderAuditorHistory(output,reports);return;}
       if (notesOnly) {
         output.append(valElement("p","Reported USD facts only. Check members for overlap, omissions and eliminations. Maturity buckets may be incomplete. Each filing stands alone.","val-note"),
           ...reports.map(renderNoteTables));
@@ -520,12 +523,12 @@ function renderSecComparison(host, row, cutoff) {
     valElement("p",row.ticker+" · Select local complete submission .txt files for one issuer. Review extracted passages at the source. Heading matches are leads only. Formatting changes can produce differences. No uploads or exports.","val-note"),
     grid,action("Read filing sections",() => read(false)),
     action("Review events and covenants",()=>read("passages")),
-    action("Annual XBRL notes",() => read(true)),
+    action("Annual XBRL notes",() => read(true)),action("Auditor history",()=>read("auditors")),
     valElement("p","10-K inline XHTML · segment and geographic revenue, debt maturities and stock compensation · USD","val-note"),output);
 }
 // Parse only the primary XML-compatible annual inline document. Never create a
 // browsing context for a filing or import any of its nodes into the dashboard.
-function annualSecNotes(raw, cik, period) {
+function annualSecNotes(raw, cik, period, auditorsOnly=false) {
   if (raw.length > 12000000 || /<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(raw))
     throw Error("Use an XML-compatible primary document under 12 MB without DTDs.");
   const doc = new DOMParser().parseFromString(raw.trim(), "application/xml");
@@ -566,6 +569,9 @@ function annualSecNotes(raw, cik, period) {
     const start = single(ctx,instance,"startDate"), end = single(ctx,instance,"endDate");
     const instant = single(ctx,instance,"instant");
     const days = (Date.parse(period)-Date.parse(start))/86400000+1;
+    if (auditorsOnly && (nodes(ctx,instance,"period").length!==1 ||
+        nodes(ctx,instance,"startDate").length!==1 || nodes(ctx,instance,"endDate").length!==1 ||
+        nodes(ctx,instance,"instant").length || nodes(ctx,instance,"segment").length)) continue;
     const annual = end === period && /^\d{4}-\d\d-\d\d$/.test(start) && days >= 350 && days <= 380 &&
       new Date(start).toISOString().slice(0,10) === start && !instant;
     if (!annual && (instant !== period || start || end)) continue;
@@ -581,6 +587,21 @@ function annualSecNotes(raw, cik, period) {
       if (!namespace || !member) continue;
     }
     contexts.set(id,{annual,start,group,member,namespace});
+  }
+  if (auditorsOnly) {
+    const entries=[];
+    for (const el of nodes(doc,ix,"nonNumeric")) {
+      const [ns,tag]=resolve(el,el.getAttribute("name"));
+      if (!/^https?:\/\/xbrl\.sec\.gov\/dei\/20\d\d(?:-\d\d-\d\d)?$/.test(ns) ||
+          !["AuditorName","AuditorLocation","AuditorFirmId"].includes(tag)) continue;
+      const ref=el.getAttribute("contextRef"), ctx=contexts.get(ref);
+      if (!ctx?.annual || ctx.member) continue;
+      if (el.children.length || ["format","continuedAt","target"].some(key=>el.hasAttribute(key)) ||
+          el.hasAttributeNS("http://www.w3.org/2001/XMLSchema-instance","nil"))
+        return {reason:"Unsupported auditor tag"};
+      entries.push({ns,ref,start:ctx.start,tag,value:el.textContent.trim().replace(/\s+/g," ")});
+    }
+    return auditorIdentity(entries);
   }
   const revenue = ["RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"];
   const debt = ["NextTwelveMonths","YearTwo","YearThree","YearFour","YearFive","AfterYearFive"]
@@ -628,6 +649,55 @@ function annualSecNotes(raw, cik, period) {
     }
   }
   return {rows,bridges};
+}
+
+// Keep the three DEI facts in one consolidated duration context. Never fill
+// missing fields from a prior filing, amended period or similarly named firm.
+function auditorIdentity(entries) {
+  if (!entries.length) return {reason:"No eligible auditor facts"};
+  const {ref,start,ns}=entries[0], fields=new Map();
+  for (const fact of entries) {
+    if (fact.ns!==ns || fact.ref!==ref || fact.start!==start)
+      return {reason:"Multiple auditor contexts"};
+    if (fields.has(fact.tag) && fields.get(fact.tag)!==fact.value)
+      return {reason:"Conflicting auditor facts"};
+    fields.set(fact.tag,fact.value);
+  }
+  const id=fields.get("AuditorFirmId"), name=fields.get("AuditorName"), location=fields.get("AuditorLocation");
+  if (!id || !name || !location) return {reason:"Incomplete auditor facts"};
+  if (!/^[1-9]\d*$/.test(id) || id.length>20 ||
+      ![name,location].every(v=>/^[\p{L}\p{N}].{0,149}$/u.test(v)))
+    return {reason:"Invalid auditor facts"};
+  return {ref,start,id,name,location};
+}
+
+function auditorHistory(reports) {
+  const rows=[...reports].sort((a,b)=>a.period.localeCompare(b.period) || a.filed.localeCompare(b.filed));
+  return rows.map((r,i)=>{
+    const prev=rows[i-1], a=r.auditor;
+    const revision=row=>row.form.endsWith("/A") || rows.some(other=>other!==row && other.period===row.period);
+    let status=a.reason;
+    if (!status) {
+      if (revision(r)) status="Review filing versions";
+      else if (!prev) status="First supplied period";
+      else if (prev.cik!==r.cik || prev.auditor.reason || revision(prev) || prev.filed>=r.filed ||
+               Date.parse(a.start)-Date.parse(prev.period)!==86400000) status="No comparable prior period";
+      else if (a.id!==prev.auditor.id) status="Different firm ID";
+      else if (a.name!==prev.auditor.name || a.location!==prev.auditor.location) status="Same ID · details differ";
+      else status="Same firm ID";
+    }
+    return {report:r,status};
+  });
+}
+
+function renderAuditorHistory(host,reports) {
+  const rows=auditorHistory(reports).map(({report:r,status})=>{
+    const a=r.auditor, link=valElement("a",r.accession);
+    link.href=r.url;link.target="_blank";link.rel="noopener noreferrer";
+    return [r.period,a.name||"—",a.id||"—",a.location||"—",status,r.form,r.filed,link,a.start||"—",a.ref||"—"];
+  });
+  host.append(valElement("p","Auditor history · SEC DEI · supplied filings only. Compare adjacent annual periods by reported PCAOB firm ID. Check appointment and resignation dates in Items 9 and 4.01. No tenure inferred.","val-note"),
+    terminalTable(["Period end","Auditor","PCAOB ID","Location","Comparison","Form","Filed","SEC index","Period start","Context"],rows));
 }
 
 function renderNoteTables(r) {
