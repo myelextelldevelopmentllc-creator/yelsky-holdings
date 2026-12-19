@@ -313,7 +313,8 @@ function initGraphitePlots() {
         (curve?.points || []).map(p=>({date:p.months+" mo",value:p.yield_pct})), "Import one dated sovereign curve."];
     }
     const source = row && inputs.get(securityKey(row));
-    if (!source) return ["Local USD price data",[], "Import OHLCV for this ticker. Published quotes are unavailable."];
+    if (!source) return ["No local price history",[],
+      "Local studies and price exports use private OHLCV data."];
     const windowSize=Number(range.value);
     const canPan=["Candles","OHLC","Line","Area","Volume"].includes(view)&&windowSize>0;
     const maxOffset=canPan?Math.max(0,source.points.length-windowSize):0;
@@ -368,7 +369,21 @@ function initGraphitePlots() {
       const [source,points,missing] = dataset(view,row);
       const context = ["Sector","Allocation","Economics","Sovereign curve"].includes(view) ? "" : row?.ticker || "";
       status.textContent = [view,context,source,points.length+" observations",points.length ? "" : missing].filter(Boolean).join(" · ");
-      if (!points.length) return;
+      if (!points.length) {
+        if (["Candles","OHLC","Line","Area","Volume","Relative","Correlation","Drawdown"].includes(view) &&
+            row && !inputs.has(securityKey(row)) && currentSymbol(row) && $("market-chart")) {
+          const symbol=currentSymbol(row);
+          const chart=tb("Chart "+symbol+" on TradingView",()=>{
+            if (terminalState.selected!==row || currentSymbol(row)!==symbol) return;
+            if ($("gp").classList.contains("expanded")) zoom(false);
+            $("market-chart").click();
+          });
+          chart.id="gp-provider-chart";
+          host.append(chart,tn("p","Opens the market board. US quotes may be delayed. "+
+            "Provider data stays separate from local calculations, downloads and the SEC cutoff.","val-note"));
+        }
+        return;
+      }
       let width,expanded;
       repaint=()=>{
         const full=$("gp").classList.contains("expanded");

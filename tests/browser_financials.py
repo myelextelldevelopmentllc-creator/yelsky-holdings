@@ -87,12 +87,36 @@ def check_plots(page):
     page.unroute(endpoint, rates)
     print("GP Treasury common dates, source links, CSV, outage and recovery passed")
 
+    # Explicit provider handoff, with no transfer of uploaded or raw market data.
+    board = "https://yelsky-connected.myel-extelldevelopmentllc.workers.dev/board?*"
+    requests = []
+    def chart(route):
+        requests.append(route.request.url)
+        route.fulfill(content_type="text/html", body="<p>Test chart</p>")
+    page.route(board, chart)
+    page.locator("#gp-mode").select_option("Candles")
+    handoff = page.locator("#gp-provider-chart")
+    expect(handoff).to_contain_text("AAPL")
+    expect(page.locator("#gp-output")).to_be_disabled()
+    assert not requests
+    page.locator("#gp-expand").click()
+    handoff.click()
+    frame = page.locator("#market-board iframe")
+    expect(frame).to_be_visible()
+    expect(frame.content_frame.locator("p")).to_have_text("Test chart")
+    assert len(requests) == 1 and requests[0].endswith("view=chart&symbol=NASDAQ%3AAAPL"), requests
+    page.locator("#graphite-functions").get_by_text("Charts", exact=True).click()
+    expect(page.locator("#gp-expand")).to_have_attribute("aria-pressed", "false")
+    page.unroute(board, chart)
+    print("GP opt-in chart handoff without OHLCV or local export passed")
+
     def upload(kind, data):
         page.locator("#gp-" + kind).set_input_files({"name":kind+".csv","mimeType":"text/csv","buffer":data.encode()})
         expect(page.locator("#gp-load")).to_contain_text(kind+".csv")
     series = "date,open,high,low,close,volume\n" + "\n".join(
         f"{date(2026, 1, 1) + timedelta(days=i)},10,14,9,{10+i%4},1000" for i in range(45))
     upload("price", series)
+    expect(page.locator("#gp-provider-chart")).to_have_count(0)
     upload("benchmark", series)
     upload("curve", "date,months,yield_pct\n2026-01-01,3,2.75\n2026-01-01,120,4")
     expect(page.locator("#gp-curve-origin")).to_have_value("private")
