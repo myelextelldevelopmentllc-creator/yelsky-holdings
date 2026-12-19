@@ -1449,10 +1449,29 @@ function fundDisclosures(packet,through,query="",history=false) {
       r.released<=r.known,"Check period, filing, public release and knowledge dates.");
     if(r.known>through) continue;
     check([r.authority,r.fund,r.name,r.series,r.shareClass,r.accession,r.source,r.currency].every(text) &&
-      ["EDINET","Open DART","SEC N-PORT"].includes(r.authority) && /^[A-Z]{3}$/.test(r.currency),
+      ["EDINET","Open DART","SEC N-PORT","SEC N-MFP","SEC N-CEN"].includes(r.authority) && /^[A-Z]{3}$/.test(r.currency),
       "Supply a filing authority, fund, series, share class, accession, currency and source.");
     check([r.strategy,r.fees,r.risks,r.liquidity,r.leverage].every(v=>v===null || text(v)),
       "Use reported terms or explicit null values.");
+    const positive=v=>v===null || value(v) && v>=0;
+    if(r.authority==="SEC N-MFP") {
+      check(text(r.category) && [r.wamDays,r.walDays,r.assets].every(positive) &&
+        (r.wamDays===null || r.walDays===null || r.wamDays<=r.walDays),
+        "Verify money market category, assets, WAM and WAL in days.");
+    }
+    if(r.authority==="SEC N-CEN") {
+      check(text(r.structure) && r.holdings===null && Array.isArray(r.providers) && r.providers.length<=100 &&
+        r.providers.every(x=>text(x?.role) && text(x.name) && text(x.source)),
+        "Supply census structure and cited service providers separately from holdings.");
+    }
+    if(r.flows!==undefined) {
+      const f=r.flows;
+      check(r.authority==="SEC N-PORT" && [f?.netAssets,f?.shares,f?.subscriptions,f?.redemptions].every(positive) &&
+        (f.returnPct===null || Number.isFinite(f.returnPct) && f.returnPct>=-100 && f.returnPct<=10000) &&
+        (f.from===null || day(f.from) && f.from<r.period) && text(f.basis) &&
+        ["Class","Series"].includes(f.scope) && typeof f.comparable==="boolean",
+        "Check N-PORT asset scope, opening date, cash activity, total return and comparability.");
+    }
     const key=JSON.stringify([r.authority,r.fund,r.series,r.shareClass,r.period]);
     const version=JSON.stringify([key,r.accession]), stamp=JSON.stringify([key,r.filed]);
     check(!seen.has(version) && !seen.has(stamp),"Resolve duplicate accessions or same-day amendments before import.");
@@ -1468,10 +1487,21 @@ function fundDisclosures(packet,through,query="",history=false) {
     if(!latest.has(key) || latest.get(key).filed<r.filed) latest.set(key,r);
     reports.push({r,key,lag:(Date.parse(r.released)-Date.parse(r.period))/86400000});
   }
+  function bridge(r) {
+    if(!r.flows) return null;
+    const f=r.flows,prior=latest.get(JSON.stringify([r.authority,r.fund,r.series,r.shareClass,f.from]));
+    const net=f.subscriptions!==null && f.redemptions!==null?f.subscriptions-f.redemptions:null;
+    if(!prior?.flows || prior.currency!==r.currency || !f.comparable || prior.flows.scope!==f.scope ||
+        prior.flows.basis!==f.basis || prior.flows.netAssets===null || f.netAssets===null ||
+        f.returnPct===null || latest.get(JSON.stringify([r.authority,r.fund,r.series,r.shareClass,r.period]))!==r)
+      return {net,prior:null,market:null,estimate:null};
+    const market=prior.flows.netAssets*f.returnPct/100;
+    return {net,prior:prior.accession,market,estimate:f.netAssets-prior.flows.netAssets-market};
+  }
   const q=query.trim().toLowerCase();
   return reports.filter(({r,key})=>(history || latest.get(key)===r) &&
     [r.authority,r.fund,r.series,r.name,r.shareClass,r.accession].some(v=>v.toLowerCase().includes(q)))
-    .map(({r,key,lag})=>({r,lag,current:latest.get(key)===r}))
+    .map(({r,key,lag})=>({r,lag,current:latest.get(key)===r,bridge:bridge(r)}))
     .sort((a,b)=>b.r.period.localeCompare(a.r.period) || b.r.filed.localeCompare(a.r.filed));
 }
 
@@ -1504,6 +1534,26 @@ function initFundDisclosures() {
       terminalTable(["Authority","Accession","Period","Filed","Public","Known","Public lag · days","Version","Source"],
         [[r.authority,r.accession,r.period,r.filed,r.released,r.known,lag,current?"Latest for period":"Earlier",r.source]]),
       terminalTable(["Strategy","Fees","Risks","Liquidity","Leverage"],[[r.strategy,r.fees,r.risks,r.liquidity,r.leverage]]));
+    const amount=v=>v===null?null:v.toLocaleString("en-US",{maximumFractionDigits:6});
+    if(r.authority==="SEC N-CEN") {
+      output.append(tn("h3","Reported structure · "+r.structure));
+      if(r.providers.length) output.append(terminalTable(["Service","Provider","Source"],
+        r.providers.map(x=>[x.role,x.name,x.source])));
+      else output.append(tn("p","No public provider rows supplied.","val-note"));
+      return;
+    }
+    if(r.authority==="SEC N-MFP") output.append(terminalTable(
+      ["Money market category","Reported assets · "+r.currency,"WAM days","WAL days"],
+      [[r.category,amount(r.assets),amount(r.wamDays),amount(r.walDays)]]));
+    if(item.bridge) {
+      const f=r.flows,b=item.bridge;
+      output.append(tn("h3","Net asset bridge · "+r.currency+" · "+f.scope+" · "+f.basis),
+        terminalTable(["From","Opening filing","Net assets","Shares","Subscriptions","Redemptions","Net cash"],
+          [[f.from,b.prior,amount(f.netAssets),amount(f.shares),amount(f.subscriptions),amount(f.redemptions),amount(b.net)]]),
+        terminalTable(["Total return %","Return effect","Estimated flow"],
+          [[amount(f.returnPct),amount(b.market),amount(b.estimate)]]),
+        tn("p","Estimated flow is the change less return on opening assets. Assumes end-period flows. Distributions, mergers and timing can cause discrepancies.","val-note"));
+    }
     if(!records?.length) {
       output.append(tn("p",records===null?"Holdings unavailable.":"No holdings supplied. Coverage unknown.","val-note"));
       return;
@@ -1548,7 +1598,8 @@ function initFundDisclosures() {
   bar.append(tb("Clear fund file",clear));
   const help=tn("details");
   help.append(tn("summary","Public extract fields"),
-    tn("p","Supply an array with public true, authority (EDINET, Open DART or SEC N-PORT), fund, name, series, shareClass, accession, source, currency, period, filed, released and known. Give strategy, fees, risks, liquidity, leverage and holdings, using null if unavailable.","val-note"),
+    tn("p","Supply an array with public true, authority (EDINET, Open DART, SEC N-PORT, SEC N-CEN or SEC N-MFP), fund, name, series, shareClass, accession, source, currency, period, filed, released and known. Give strategy, fees, risks, liquidity, leverage and holdings, using null if unavailable.","val-note"),
+    tn("p","SEC N-MFP · category, assets, wamDays and walDays. SEC N-CEN · structure, holdings null and providers with role, name and source. SEC N-PORT optional flows · scope (Class or Series), basis, from (prior period or null), comparable flag, netAssets, shares, subscriptions, redemptions and returnPct. Use null for missing amounts.","val-note"),
     tn("p","Each holding needs public true, id, instrument, type, marketValue, notional, exposure and source. Supply only authorized public values in the report currency. Keep missing amounts null.","val-note"));
   panel.append(tn("summary","Fund disclosures · public reports and holdings"),
     tn("p","Private file review. Check disclosure and reuse rights first. Reported notional, market value and exposure stay separate. No current NAV.","val-note"),
