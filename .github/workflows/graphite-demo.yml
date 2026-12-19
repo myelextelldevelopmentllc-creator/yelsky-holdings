@@ -1,0 +1,42 @@
+name: Publish fictional Graphite demo
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: graphite-demo
+jobs:
+  demo:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install UI testing dependencies
+        run: |
+          python -m pip install '.[modeling,ui]'
+          python -m playwright install --with-deps chromium
+      - name: Build and check synthetic assets without provider credentials
+        run: |
+          python tests/browser_dashboard.py --export-preview data/graphite-demo
+          python -m http.server 8765 --bind 127.0.0.1 --directory data/graphite-demo &
+          server=$!
+          trap 'kill "$server"' EXIT
+          python tests/browser_graphite.py http://127.0.0.1:8765/
+      - name: Publish only to the demo Worker
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4'
+          command: deploy --config wrangler.graphite.jsonc
+      - name: Verify online demo in Chromium
+        run: |
+          for delay in 5 15 30; do
+            sleep "$delay"
+            if python tests/browser_graphite.py https://yelsky-graphite-demo.myel-extelldevelopmentllc.workers.dev/; then exit 0; fi
+          done
+          exit 1
