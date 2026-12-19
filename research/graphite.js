@@ -526,6 +526,46 @@ function portfolioPanels(book,total,holdings,amount,issuers,marked) {
   $("risk-table").append(grid);
 }
 
+// Local spreadsheet entry. Convert closing values to the validated session-return format.
+function riskEntryCSV(text, mode) {
+  if (!["returns","values"].includes(mode)) throw Error("Choose a return format.");
+  if (typeof text!=="string" || text.length>1000000) throw Error("Use at most 1 million characters.");
+  const lines=text.replace(/\r\n?/g,"\n").replace(/\n+$/,"").split("\n");
+  const values=mode==="values", count=lines.length-Number(values);
+  if (count<30 || count>10000) throw Error("Supply 30–10,000 sessions plus an opening row for closing values.");
+  const delimiter=lines[0].includes("\t")?"\t":",";
+  const fields=lines[0].split(delimiter).length, base=values?3:2;
+  const paired=fields===base+1;
+  if (!paired && fields!==base) throw Error("Check the number of columns and input format.");
+  const out=["date,return_pct"+(paired?",benchmark_pct":"")];
+  let previous, index, lastDate="";
+  function change(end,start) {
+    const pct=100*((end-start)/start);
+    if (!Number.isFinite(pct) || pct<=-100 || pct>10000) throw Error("Return outside supported range.");
+    return pct.toFixed(12);
+  }
+  for (let i=0;i<lines.length;i++) {
+    const parts=lines[i].split(delimiter).map(s=>s.trim());
+    const day=parts.shift();
+    if (parts.length!==fields-1 || !/^\d{4}-\d\d-\d\d$/.test(day) ||
+        !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0,10)!==day || day<=lastDate ||
+        parts.some(v=>!/^-?\d+(?:\.\d+)?$/.test(v) || !Number.isFinite(+v)))
+      throw Error("Check row "+(i+1)+". Use ascending dates and plain decimals without headers.");
+    lastDate=day;
+    if (!values) {
+      out.push([day,...parts].join(","));
+      continue;
+    }
+    const [close,flow,benchmark]=parts.map(Number);
+    if (close<=0 || close-flow<=0 || (paired && benchmark<=0) || (!i && flow!==0))
+      throw Error("Closing, pre-flow and benchmark values must be positive. Opening flow must be zero.");
+    if (i) out.push([day,change(close-flow,previous),...(paired?[change(benchmark,index)]:[])].join(","));
+    previous=close;
+    index=benchmark;
+  }
+  return out.join("\n");
+}
+
 function initReturnAnalysis() {
   const panel=tn("section",undefined,"health-section"), grid=tn("div",undefined,"risk-panels");
   panel.id="risk-history";
@@ -535,7 +575,15 @@ function initReturnAnalysis() {
   note.setAttribute("role","status");
   rate.id="risk-hurdle";rate.type="number";rate.step="any";rate.value="0";
   load.id="risk-import";load.type="file";load.accept=".csv";load.setAttribute("aria-label","Daily returns CSV");
-  let version=0, input="", observer;
+  let version=0, input="", observer, source="";
+  const paste=tn("details"), mode=tn("select"), editor=tn("textarea"), guide=tn("p",undefined,"val-note");
+  mode.setAttribute("aria-label","Return input format");
+  mode.append(new Option("Session returns (%)","returns"),new Option("Closing values and flows","values"));
+  editor.setAttribute("aria-label","Private risk observations");
+  editor.rows=5;editor.cols=52;editor.autocomplete="off";editor.spellcheck=false;
+  editor.style.maxWidth="100%";editor.style.display="block";
+  const fileBox=tn("details");
+  fileBox.append(tn("summary","Use a return CSV instead"),load);
   const rolling=tn("div");
   function resetResults() {
     rolling.replaceChildren();
@@ -544,7 +592,7 @@ function initReturnAnalysis() {
     grid.replaceChildren();
   }
   function clear() {
-    version++;input="";resetResults();load.value="";note.textContent="No return history loaded.";
+    version++;input="";source="";resetResults();load.value=editor.value="";note.textContent="No return history loaded.";
   }
   function draw() {
     resetResults();
@@ -585,15 +633,15 @@ function initReturnAnalysis() {
       renderChart();
       observer=new ResizeObserver(renderChart);
       observer.observe(chart);
-      note.textContent=r.data[0].day+" through "+r.data.at(-1).day+" · "+r.data.length+" local session returns · "+
+      note.textContent=source+" · "+r.data[0].day+" through "+r.data.at(-1).day+" · "+r.data.length+" local session returns · "+
         (r.benchmark?"paired benchmark":"no benchmark supplied")+" · — undefined ratio.";
     } catch(error){grid.replaceChildren();note.textContent=error.message;}
   }
   load.onchange=async()=>{
     const file=load.files[0];
-    if(!file) return;
+    if(!file) return clear();
     resetResults();
-    input="";
+    editor.value="";paste.open=false;source="CSV";input="";
     note.textContent="Reading local file…";
     const current=++version;
     if(file.size>1000000){note.textContent="File exceeds 1 MB.";return;}
@@ -605,13 +653,35 @@ function initReturnAnalysis() {
     } catch {if(version===current) note.textContent="Cannot read this return file.";}
   };
   rate.oninput=draw;
-  form.append(load,label,tb("Clear returns",clear));
+  function invalidate() {
+    version++;input="";source="";load.value="";resetResults();
+    note.textContent="Apply the observations to calculate risk.";
+  }
+  editor.oninput=invalidate;
+  mode.onchange=()=>{
+    invalidate();
+    guide.textContent=mode.value==="values"
+      ?"Date, closing value after flow, net flow at close, optional benchmark total-return index. Start with an opening value and zero flow. Deposits are positive. Withdrawals are negative. Use one currency. Exclude intraday flows."
+      :"Date, session return in percentage points, optional benchmark return in percentage points. Adjust for external flows first.";
+  };
+  mode.onchange();
+  paste.append(tn("summary","Enter or paste history"),mode,guide,
+    tn("p","No header. Use tabs or commas, YYYY-MM-DD and plain decimals. Enter 30–10,000 consecutive sessions. Dates and gaps are your responsibility.","val-note"),
+    editor,tb("Apply observations",()=>{
+      invalidate();
+      try {
+        input=riskEntryCSV(editor.value,mode.value);
+        source=mode.value==="values"?"Closing values · end-of-session flows":"Entered returns";
+        draw();
+      } catch(error){note.textContent=error.message;}
+    }));
+  form.append(label,tb("Clear returns",clear));
   const method=tn("details");
   method.append(tn("summary","Input and calculation conventions"),
     tn("p","CSV header date,return_pct or date,return_pct,benchmark_pct. Supply 30–10,000 consecutive trading sessions in ascending YYYY-MM-DD order, with simple returns in percentage points adjusted for external cash flows. No calendar checks or gap filling. Dates cannot exceed the report cutoff."),
     tn("p","Volatility and tracking error use sample standard deviation × √252. Sharpe uses mean excess return over the daily equivalent of the annual hurdle. Sortino uses the root mean square of negative excess returns across all observations. Both ratios scale by √252. Drawdown includes the initial investment as a peak. VaR uses nearest rank on losses. Expected shortfall averages the worst tail with a fractional boundary when needed."));
   panel.append(tn("h2","Return history · local analysis"),
-    tn("p","Separate from the paper ledger. Import daily returns to measure risk. No file leaves this tab.","val-note"),form,method,note,grid,rolling);
+    tn("p","Separate from the paper ledger. Enter private observations or use a local file. Both stay in this tab.","val-note"),paste,fileBox,form,method,note,grid,rolling);
   $("view-risk").append(panel,optionRiskPanel());
   clear();
 }

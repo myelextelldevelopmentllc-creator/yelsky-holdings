@@ -41,3 +41,33 @@ for(const bad of [sample.replace("01-02","01-01"),sample.replace("01-02","02-31"
   sample.replace(",20,",",20,1,"),input(series.slice(1)),sample.replace("return_pct","value")])
   assert.throws(()=>analyse(bad,"2026-02-01"));
 console.log("Daily returns, drawdown, paired risk, volatility, Sharpe, Sortino, VaR, fractional expected shortfall, zero variance and validation passed.");
+
+const entry=vm.runInNewContext(fs.readFileSync("research/graphite.js","utf8")+";riskEntryCSV");
+const values=Array.from({length:31},(_,i)=>
+  ["2026-01-"+String(i+1).padStart(2,"0"),[100,160,124][i]??124,[0,50,-20][i]??0,
+   [100,105,100][i]??100].join("\t")).join("\r\n");
+const convert=(v,mode="values",through="2026-01-31")=>analyse(entry(v,mode),through);
+const adjusted=convert(values);
+assert.equal(adjusted.data.length,30);
+close(adjusted.data[0].r,.1);
+close(adjusted.data[1].r,-.1);
+close(adjusted.data[1].b,100/105-1);
+close(adjusted.compound,-.01);
+close(adjusted.worst,-.1);
+const noBenchmark=values.split("\r\n").map(line=>line.split("\t").slice(0,3).join(",")).join("\n");
+assert.equal(convert(noBenchmark).benchmark,undefined);
+close(convert(noBenchmark).compound,-.01);
+const pasted=sample.split("\n").slice(1).join("\n");
+assert.equal(JSON.stringify(convert(pasted.replaceAll(",","\t"),"returns")),JSON.stringify(result));
+assert.equal(convert(pasted.split("\n").map(line=>line.split(",").slice(0,2).join(",")).join("\n"),"returns").benchmark,undefined);
+assert.throws(()=>convert(values,"values","2026-01-30"));
+assert.throws(()=>entry(values,"ambiguous"));
+assert.throws(()=>entry("1".repeat(1000001),"returns"));
+assert.throws(()=>convert(pasted.replace("-10","=1+1"),"returns"));
+for(const bad of [values.replace("01-01","02-31"),values.replace("01-01","01-02"),
+  values.replace("100\t0","100\t10"),values.replace("100\t0","0\t0"),
+  values.replace("160\t50","160\t160"),values.replace("105","0"),
+  values.replace("105",""),values.replace("105","NaN"),values.replace("105","1e9"),
+  values.replace("-20","−20"),values.slice(values.indexOf("\n")+1),values+"\t"])
+  assert.throws(()=>convert(bad));
+console.log("Private entry, end-of-session flows, benchmark levels, validation and cutoffs passed.");
