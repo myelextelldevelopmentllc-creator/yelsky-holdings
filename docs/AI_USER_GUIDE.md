@@ -50,6 +50,8 @@ Open **Map → Live transport**. **World vessels** opens the [MyShipTracking map
 
 In **World AIS**, choose a reference port and **View port**, or enter a nine-digit vessel MMSI and select **Locate vessel**. MyShipTracking receives the selected coordinates or MMSI. Confirm the vessel and check how recent its last signal is. The worldwide map needs no AISStream key. It provides a visual display with regional gaps and delays. No global position archive is available.
 
+If the world map is blank or you want a group of vessels, select **Fleet map · Shyppy** inside the vessel panel. Enter up to 50 public seven-digit IMO or nine-digit MMSI numbers separated by commas. **Show fleet** shares the identifiers with [Shyppy](https://getshyppy.com/vessel-widget). The embedded map refreshes every five minutes. Grey positions are more than six hours old. Check each report time. Editing the list or returning to **World AIS** clears the fleet display.
+
 For the Baltic area, select **Vessels · AIS** and filter by name, MMSI, IMO, callsign or destination. Select a dot or row to see the most recent position and available voyage details, including speed, course, reported draught and ETA. Voyage details can be up to 24 hours old. AIS ETA has no year. Tracks only include observations collected while the view is open, up to 30 minutes. Leaving Atlas clears them. Never use this information for navigation.
 
 If the flight provider imposes a quota, the app stops polling and offers a link to its external map. The link passes the selected latitude and longitude. External maps may include unfiltered traffic.

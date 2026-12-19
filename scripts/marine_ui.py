@@ -28,6 +28,8 @@ with sync_playwright() as pw:
         panel.get_by_text("Locate on world map",exact=True).click()
         expect(panel.locator("iframe")).to_be_attached()
         assert "?mmsi=" in panel.locator("iframe").get_attribute("src")
+        panel.locator("#world-rail").click()
+        expect(panel.frame_locator("iframe").locator("canvas, .ol-viewport, .maplibregl-map").first).to_be_visible(timeout=45000)
         panel.locator("#ais-port").select_option("1.2928,103.7221")
         panel.locator("#ais-open-port").click()
         expect(panel.locator("iframe")).to_have_attribute("src","https://yelsky-connected.myel-extelldevelopmentllc.workers.dev/maritime?lat=1.2928&lon=103.7221")
