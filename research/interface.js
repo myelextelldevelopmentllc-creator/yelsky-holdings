@@ -115,7 +115,7 @@ function navigateWorkspace(view, changeHistory = true) {
   if (view === "desk") renderDesk();
   if (view === "news") renderNews();
   if (view === "calendar") renderFinancialCalendar();
-  if (view === "identity") { renderIdentityReview(); initBulkMatch(); initDerivativeContracts(); initFundDisclosures(); }
+  if (view === "identity") { renderIdentityReview(); initBulkMatch(); initIdentifierDesk(); initDerivativeContracts(); initFundDisclosures(); }
   if (section === "universe") {
     page = 0;
     render();
@@ -1732,4 +1732,195 @@ function futuresCurve(packet,cutoff) {
   return {curve,chain:chain.reverse(),evidence:evidence.reverse(),
     note:[last.held.underlying,last.held.venue,last.held.currency+" / "+f.unit,last.date,f.calendar,
       "Schedule "+f.version,f.rule,f.known,f.rights,"Simple annualized adjacent slope. Index starts at 100. No fees or collateral interest."].join(" · ")};
+}
+
+// Read the existing openfigi_pilot.normalize format without touching live mapping,
+// listing resolution, browser storage or the offline confirmation ledger.
+async function identifierSnapshot(data) {
+  function requireField(ok) {
+    if (!ok) throw Error("Invalid OpenFIGI snapshot. Check scope, caps, dates, order and receipt IDs.");
+  }
+  const hex = value => typeof value==="string" && /^[a-f0-9]{64}$/.test(value);
+  async function digest(...parts) {
+    const bytes = new TextEncoder().encode(parts.join("\0"));
+    const result = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(result), b=>b.toString(16).padStart(2,"0")).join("");
+  }
+  requireField(data?.format==="yelsky-openfigi-candidates-v1" && data.source==="OpenFIGI v3 mapping" &&
+    data.source_url==="https://www.openfigi.com/api/documentation" &&
+    data.terms_url==="https://www.openfigi.com/docs/terms-of-service" &&
+    hex(data.request_sha256) && hex(data.response_sha256) && hex(data.snapshot_id) &&
+    typeof data.retrieved_at==="string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(data.retrieved_at) &&
+    Number.isFinite(Date.parse(data.retrieved_at)) &&
+    new Date(data.retrieved_at).toISOString().slice(0,19)===data.retrieved_at.slice(0,19) &&
+    Array.isArray(data.jobs) && data.jobs.length===data.job_count && data.job_count>0 && data.job_count<=10);
+  const id = await digest(data.response_sha256,data.request_sha256,data.retrieved_at);
+  requireField(data.snapshot_id===id);
+  const figi = value=>typeof value==="string" && /^[A-Z0-9]{12}$/.test(value);
+  const jobs=[], roles=new Map(), receipts=[];
+  let missingParents=0;
+  for (const [index,job] of data.jobs.entries()) {
+    requireField(job?.job_index===index && ["TICKER","ID_ISIN"].includes(job.id_type) &&
+      typeof job.id_value==="string" && typeof job.scope==="string" &&
+      Array.isArray(job.candidates) && job.candidates.length<=200 &&
+      ["matched","warning","error"].includes(job.outcome) &&
+      (job.outcome==="matched")===(job.candidates.length>0));
+    const isin=job.id_type==="ID_ISIN", value=job.id_value.toUpperCase();
+    requireField(isin ? /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(value) : /^[A-Z0-9][A-Z0-9. /-]{0,31}$/.test(value));
+    requireField((isin && job.scope_type==="" && job.scope==="") ||
+      (job.scope_type==="exchCode" && /^[A-Z0-9]{1,12}$/.test(job.scope)) ||
+      (job.scope_type==="micCode" && /^[A-Z0-9]{4}$/.test(job.scope)));
+    const scope=job.scope_type ? job.scope_type+" "+job.scope : "Unscoped";
+    const outcome=job.outcome==="error"?"Provider error":job.outcome==="warning"?
+      (job.message==="No identifier found."?"No match":"Provider warning"):
+      job.candidates.length>1?"Ambiguous":"One candidate";
+    const candidates=[];
+    for (const [i,item] of job.candidates.entries()) {
+      requireField(item?.result_index===i && hex(item.candidate_id) && figi(item.figi) &&
+        (item.composite_figi==null || figi(item.composite_figi)) &&
+        (item.share_class_figi==null || figi(item.share_class_figi)));
+      const {figi:instrument,composite_figi:composite,share_class_figi:shareClass}=item;
+      receipts.push({index,i,instrument,expected:item.candidate_id});
+      if (!roles.has(instrument)) roles.set(instrument,{composites:new Set(),classes:new Set()});
+      const parents=roles.get(instrument);
+      if (composite) parents.composites.add(composite);
+      if (shareClass) parents.classes.add(shareClass);
+      if (!shareClass || !composite) missingParents++;
+      candidates.push({instrument,composite,shareClass});
+    }
+    jobs.push({index,type:job.id_type,value,scope,outcome,candidates});
+  }
+  requireField(receipts.length===data.candidate_count);
+  await Promise.all(receipts.map(async r=>requireField(await digest(id,r.index,r.i,r.instrument)===r.expected)));
+  const conflicts=new Set();
+  for (const [instrument,p] of roles)
+    if (p.composites.size>1 || p.classes.size>1) conflicts.add(instrument);
+  return {id,when:data.retrieved_at,jobs,conflicts,missingParents};
+}
+
+function initIdentifierDesk() {
+  if ($("identifier-desk")) return;
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="identifier-desk";
+  const file=tn("input"), type=tn("select"), query=tn("input"), scope=tn("select"), filter=tn("select");
+  const status=tn("p"), results=tn("div"), receipt=tn("p",undefined,"val-note"), pager=tn("div",undefined,"monitor-controls");
+  status.setAttribute("role","status");
+  file.type="file";
+  file.accept=".json";
+  query.type="search";
+  query.autocomplete="off";
+  query.maxLength=32;
+  query.placeholder="Exact identifier";
+  for (const [name,input] of [["Authorized candidate file",file],["Identifier type",type],
+      ["Identifier",query],["Venue scope",scope],["Review queue",filter]]) {
+    const label=tn("label",name+" ");
+    input.setAttribute("aria-label",name);
+    label.append(input);
+    controls.append(label);
+  }
+  type.add(new Option("Ticker","TICKER"));
+  type.add(new Option("ISIN","ID_ISIN"));
+  for (const option of ["All outcomes","Ambiguous","No match","Provider error","Provider warning","Parent conflict","Missing parent","Flagged"])
+    filter.add(new Option(option,option));
+  const back=tb("Previous",()=>{page--;draw();}), next=tb("Next",()=>{page++;draw();});
+  const count=tn("span"), flagged=new Map(), limit=20;
+  let version=0, snapshot, page=0;
+  pager.append(back,count,next);
+  function reset() {
+    version++;
+    snapshot=null;
+    page=0;
+    flagged.clear();
+    query.value=file.value="";
+    scope.replaceChildren(new Option("All venues",""));
+    type.selectedIndex=filter.selectedIndex=0;
+    results.replaceChildren();
+    receipt.textContent=status.textContent="";
+    pager.hidden=true;
+  }
+  function draw() {
+    if (!snapshot) return;
+    const {jobs,conflicts,missingParents}=snapshot, wanted=query.value.trim().toUpperCase();
+    const visible=jobs.filter(job=>job.type===type.value && (!wanted || job.value===wanted) &&
+      (!scope.value || job.scope===scope.value));
+    const cells=[];
+    for (const job of visible) {
+      for (const [i,row] of (job.candidates.length?job.candidates:[null]).entries()) {
+        const conflict=row && conflicts.has(row.instrument);
+        const missing=row && (!row.composite || !row.shareClass);
+        const key=job.index+"/"+i, f=filter.value;
+        if (f!=="All outcomes" && f!==job.outcome && !(f==="Parent conflict" && conflict) &&
+            !(f==="Missing parent" && missing) && !(f==="Flagged" && flagged.has(key))) continue;
+        cells.push({job,row,conflict,missing,key});
+      }
+    }
+    page=Math.max(0,Math.min(page,Math.ceil(cells.length/limit)-1));
+    const start=page*limit;
+    const lines=cells.slice(start,start+limit).map(({job,row,conflict,missing,key})=>{
+      const reason=tn("select");
+      reason.setAttribute("aria-label","Review "+key);
+      for (const label of ["Unmarked","Check venue","Check parents","Check ADR","Check issuer","Recheck source"])
+        reason.add(new Option(label,label));
+      reason.value=flagged.get(key)||"Unmarked";
+      reason.onchange=()=>{
+        if (!reason.selectedIndex) flagged.delete(key);
+        else flagged.set(key,reason.value);
+        draw();
+        (results.querySelector('[aria-label="Review '+key+'"]')||filter).focus({preventScroll:true});
+      };
+      return [job.index+1, job.value, job.scope, job.outcome, row?.instrument, row?.composite,
+        row?.shareClass, [conflict?"Parent conflict":"",missing?"Missing parent":""].filter(Boolean).join(" · ")||"—",reason];
+    });
+    results.replaceChildren();
+    if (lines.length) results.append(terminalTable(["Job","Input","Venue","Outcome","Instrument FIGI",
+      "Composite FIGI","Share class FIGI","Evidence gaps","Flag"],lines));
+    status.textContent=(visible.length?cells.length+" rows · "+visible.length+" matching jobs":"No such input in this file")+
+      " · File totals · "+jobs.filter(j=>j.outcome==="Ambiguous").length+" ambiguous jobs · "+
+      jobs.filter(j=>j.outcome==="No match").length+" no match · "+missingParents+" incomplete parents · "+
+      conflicts.size+" conflicting instruments · "+flagged.size+" flagged";
+    pager.hidden=cells.length<=limit;
+    count.textContent=(start+1)+"–"+(start+lines.length)+" of "+cells.length;
+    back.disabled=!page;
+    next.disabled=start+limit>=cells.length;
+  }
+  file.onchange=async()=>{
+    const source=file.files[0];
+    reset();
+    if (!source) return;
+    const token=version;
+    status.textContent="Checking local receipt…";
+    try {
+      if (source.size>2000000) throw Error();
+      const packet=JSON.parse(await source.text());
+      if (version!==token) return;
+      const checked=await identifierSnapshot(packet);
+      if (version!==token) return;
+      snapshot=checked;
+      type.value=snapshot.jobs[0].type;
+      for (const value of new Set(snapshot.jobs.map(job=>job.scope))) scope.add(new Option(value,value));
+      receipt.textContent="OpenFIGI v3 mapping · Retrieved "+snapshot.when+" · Snapshot "+snapshot.id+
+        " · Supplied receipt IDs checked. Original payloads and historical effective dates unverified.";
+      receipt.style.overflowWrap="anywhere";
+      draw();
+    } catch {
+      if (version===token) {
+        reset();
+        status.textContent="Cannot verify this file. Use a sanitized v1 mapping snapshot up to 2 MB from the YELSKY importer.";
+      }
+    }
+  };
+  for (const input of [type,scope,filter,query]) input.oninput=()=>{
+    if (input===type) {query.value="";scope.selectedIndex=0;}
+    page=0;
+    draw();
+  };
+  controls.append(tb("Clear review",reset));
+  panel.append(tn("summary","Identifier converter · OpenFIGI candidates"),
+    tn("p","Only use authorized mapping files. This tab keeps review flags until cleared or you leave Identity. Candidates alone establish no issuer, ADR or listing link. No external lookup or reverse conversion.","val-note"),
+    controls,receipt,status,results,pager);
+  $("bulk-match").before(panel);
+  reset();
+  window.addEventListener("pagehide",reset);
+  new MutationObserver(()=>{if ($("view-identity").hidden) reset();})
+    .observe($("view-identity"),{attributes:true,attributeFilter:["hidden"]});
 }
