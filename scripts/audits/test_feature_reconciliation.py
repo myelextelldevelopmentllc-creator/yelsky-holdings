@@ -34,7 +34,7 @@ class Reconciliation(unittest.TestCase):
                          {"Pending":444, "Partial":78, "Fixture verified":5, "Offline ledger tests pass":1})
         pending = [r for r in self.rows if r["Checkpoint"] == "Pending"]
         self.assertEqual(Counter(r["Implementation"] for r in pending),
-                         {"Implemented":21, "Partial":121, "Offline":24, "Open PR":120, "Missing":158})
+                         {"Implemented":21, "Partial":259, "Offline":24, "Open PR":120, "Missing":20})
         self.assertEqual(Counter(r["Priority"] for r in pending), {"P0":16, "P1":161, "P2":260, "P3":7})
 
     def test_routes_and_evidence(self):
@@ -67,7 +67,7 @@ class Reconciliation(unittest.TestCase):
             ("Standard", "Open PR"): 45, ("Standard", "Partial"): 4,
             ("Service access", "Partial"): 6, ("Provider review", "Partial"): 5})
         self.assertEqual(Counter(r["Gate"] for r in self.rows if r["Implementation"] == "Missing"),
-                         {"Provider review": 135, "Security review": 17,
+                         {"Security review": 14,
                           "Visual review": 4, "Deferred access": 2})
         for row in batch:
             self.assertEqual(len(row["OpenPRs"].split()), 1)
@@ -114,3 +114,57 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(counts, {("P1", "Provider review"): 18, ("P2", "Standard"): 4, ("P2", "Provider review"): 28})
         self.assertFalse(any(r["Priority"] == "P1" and r["Gate"] == "Provider review"
                              and r["Implementation"] == "Missing" for r in self.rows))
+
+    def test_manual_desktop_evidence(self):
+        expected = {
+            "crop_trade": ("#238", "YEL-MACRO-073 YEL-MACRO-074"),
+            "labor_vintages": ("#238", "YEL-MACRO-066"),
+            "futures_curve": ("#243", "YEL-TERMINAL-062 YEL-TERMINAL-063"),
+            "command_directory": ("#246", "YEL-CORE-014 YEL-UI-002 YEL-UI-003 YEL-UI-017 YEL-UI-020 YEL-UI-021 YEL-UI-023 YEL-UI-024"),
+            "evidence_lab": ("#246", "YEL-UI-012 YEL-UI-015 YEL-UI-016"),
+            "annual_receipts": ("#242", "YEL-TERMINAL-014 YEL-TERMINAL-015 YEL-TERMINAL-016 YEL-TERMINAL-022 YEL-TERMINAL-023 YEL-UI-008 YEL-UI-024"),
+            "issuer_roles": ("#258", "YEL-EQUITY-015 YEL-EQUITY-016 YEL-EQUITY-020 YEL-EQUITY-021 YEL-EQUITY-022 YEL-EQUITY-033 YEL-EQUITY-017"),
+            "ownership_events": ("#258", "YEL-EQUITY-003 YEL-EQUITY-006 YEL-EQUITY-007 YEL-EQUITY-012"),
+            "public_awards": ("#258", "YEL-EQUITY-025 YEL-EQUITY-026 YEL-INTEL-016 YEL-INTEL-017 YEL-INTEL-018 YEL-INTEL-049"),
+            "port_activity": ("#247", "YEL-ATLAS-017 YEL-ATLAS-018 YEL-ATLAS-019 YEL-ATLAS-021 YEL-ATLAS-022 YEL-ATLAS-023 YEL-ATLAS-024"),
+            "corridor_activity": ("#247", "YEL-ATLAS-025 YEL-ATLAS-026 YEL-ATLAS-027 YEL-ATLAS-028 YEL-ATLAS-081"),
+            "air_activity": ("#247", "YEL-ATLAS-034 YEL-ATLAS-035 YEL-ATLAS-078 YEL-ATLAS-079 YEL-ATLAS-080"),
+            "transport_intensity": ("#247", "YEL-ATLAS-036 YEL-ATLAS-082"),
+            "transport_costs": ("#247", "YEL-TERMINAL-055 YEL-MACRO-071 YEL-EXPOSURE-035"),
+            "fisheries": ("#247", "YEL-ATLAS-076 YEL-ATLAS-077 YEL-INTEL-046 YEL-INTEL-047 YEL-INTEL-048 YEL-EXPOSURE-034"),
+            "publication_trends": ("#251", "YEL-INTEL-003 YEL-INTEL-030 YEL-INTEL-031"),
+            "regulator_notices": ("#251", "YEL-INTEL-020 YEL-INTEL-021 YEL-INTEL-022 YEL-INTEL-025 YEL-INTEL-045 YEL-EQUITY-028"),
+            "public_health": ("#251", "YEL-INTEL-023 YEL-INTEL-024 YEL-INTEL-050"),
+            "innovation_records": ("#251", "YEL-INTEL-019 YEL-INTEL-032 YEL-INTEL-033 YEL-INTEL-034 YEL-INTEL-044 YEL-EQUITY-027"),
+            "project_records": ("#251", "YEL-INTEL-036 YEL-INTEL-037 YEL-INTEL-038"),
+            "earth_catalog": ("#257", "YEL-ATLAS-037 YEL-ATLAS-056 YEL-ATLAS-068"),
+            "surface_observations": ("#257", "YEL-ATLAS-039 YEL-ATLAS-041 YEL-ATLAS-044 YEL-ATLAS-048 YEL-ATLAS-050 YEL-ATLAS-051 YEL-ATLAS-052 YEL-ATLAS-053 YEL-ATLAS-061 YEL-ATLAS-062 YEL-ATLAS-064 YEL-ATLAS-065 YEL-ATLAS-067"),
+            "area_anomalies": ("#257", "YEL-ATLAS-049 YEL-ATLAS-054 YEL-ATLAS-057 YEL-ATLAS-063"),
+            "generation_mix": ("#257", "YEL-ATLAS-046 YEL-ATLAS-047 YEL-ATLAS-070"),
+            "climate_ensembles": ("#257", "YEL-ATLAS-066 YEL-EXPOSURE-030 YEL-EXPOSURE-033"),
+            "activity_validation": ("#257", "YEL-ATLAS-038 YEL-ATLAS-045 YEL-MACRO-050"),
+            "asset_register": ("#247", "YEL-ATLAS-004 YEL-ATLAS-005 YEL-ATLAS-006 YEL-ATLAS-007 YEL-ATLAS-011 YEL-ATLAS-012 YEL-ATLAS-013 YEL-ATLAS-014 YEL-ATLAS-015"),
+            "flight_reports": ("#247", "YEL-ATLAS-029 YEL-ATLAS-031"),
+            "trade_exposure": ("#253", "YEL-EXPOSURE-026 YEL-EXPOSURE-027 YEL-EXPOSURE-029 YEL-EXPOSURE-031 YEL-MACRO-042"),
+            "policy_series": ("#253", "YEL-MACRO-021 YEL-MACRO-023 YEL-MACRO-024 YEL-MACRO-049 YEL-EXPOSURE-028"),
+            "issuer_directory": ("#252", "YEL-EQUITY-014 YEL-EQUITY-019 YEL-EQUITY-023 YEL-EQUITY-024 YEL-EQUITY-029 YEL-EQUITY-030 YEL-EQUITY-036"),
+            "owner_pairs": ("#252", "YEL-EQUITY-032"),
+            "digital_supply": ("#245", "YEL-DIGITAL-002 YEL-DIGITAL-005 YEL-DIGITAL-008"),
+            "digital_liquidity": ("#245", "YEL-DIGITAL-003 YEL-DIGITAL-004 YEL-DIGITAL-006 YEL-DIGITAL-007"),
+        }
+        by_id = {r["ID"]: r for r in self.rows}
+        covered = set()
+        for suite, (pr, ids) in expected.items():
+            for fid in ids.split():
+                row = by_id[fid]
+                covered.add(fid)
+                status = "Open PR" if fid in {"YEL-UI-023", "YEL-UI-024"} else "Partial"
+                self.assertEqual(row["Implementation"], status)
+                self.assertIn(pr, row["OpenPRs"].split())
+                self.assertIn(f"tests/test_{suite}.cjs", row["Tests"].split())
+                self.assertIn(f"tests/browser_{suite}.py", row["Tests"].split())
+        self.assertEqual(len(covered), 153)
+        self.assertEqual(Counter(by_id[fid]["Gate"] for fid in covered),
+                         {"Standard": 15, "Provider review": 135, "Security review": 3})
+        self.assertEqual(Counter(r["Implementation"] for r in self.rows),
+                         {"Implemented": 31, "Partial": 328, "Offline": 25, "Open PR": 124, "Missing": 20})
