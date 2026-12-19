@@ -1,6 +1,56 @@
 // Optional navigation around the existing workspaces. Research records stay with their original owners.
 let terminalShell = null;
 
+// Only declared destinations may be visited from saved browser data. Labels and
+// keywords are static: never index uploaded content, notes or account settings.
+function researchDestinations() {
+  return [
+    ["desk", "market-activity", "Off-exchange activity", "short volume ATS trading"],
+    ["desk", "venue-sessions", "Exchange sessions", "market hours holidays closures volume"],
+    ["desk", "sensor-notice", "Satellite mission notices", "sensor lifecycle"],
+    ["desk", "forecast-review", "Forecast revisions", "energy economic forecasts"],
+    ["universe", "annual-diagnostics", "Annual diagnostics", "liquidity DuPont financial ratios"],
+    ["universe", "saved-universe", "Compare saved strategies", "strategy comparison"],
+    ["universe", "credit-review", "Credit and downside review", "credit risk financial stress"],
+    ["universe", "operating-screens", "Operating company screens", "magic formula Beneish"],
+    ["terminal", "source-spread", "Compare price sources", "prices differences gaps"],
+    ["terminal", "intraday-sample", "Intraday research", "spreads depth VWAP"],
+    ["terminal", "constituent-review", "Market breadth", "constituents ranks"],
+    ["investments", "proxy-review", "Proxy review", "executive compensation board directors"],
+    ["investments", "grant-review", "Patent evidence", "patents assignee grants"],
+    ["investments", "issuer-disclosures", "Issuer disclosures", "ownership roles public filings"],
+    ["investments", "interest-history", "Corporate interests over time", "ownership history"],
+    ["atlas", "live-traffic", "Live transport", "track aircraft flights vessels ships trains rail"],
+    ["atlas", "customs-districts", "US customs districts", "merchandise trade ports"],
+    ["atlas", "energy-assets", "Energy facilities", "power infrastructure issuer assets"],
+    ["atlas", "global-releases", "Regional releases", "climate trade electricity"],
+    ["risk", "option-risk", "Options and implied volatility", "greeks derivatives"],
+    ["identity", "disclosure-pairs", "Bilingual disclosures", "tender offers procurement"],
+    ["identity", "commodity-codes", "Commodity classification", "codes converter"],
+    ["identity", "trade-exposure", "Trade requirements", "tariffs policy exposure"],
+    ["identity", "uk-register", "Companies House", "UK register company lookup charges"],
+    ["identity", "uk-screen", "Private company screener", "UK screening"],
+    ["exposure", "contract-scope", "Contract screener", "concentration single source"],
+    ["models", "bond-study", "Bond yield and duration", "bonds convexity fixed income"],
+    ["models", "debt-directory", "Debt search", "municipal bonds disclosures"],
+    ["data", "provider-status", "Provider connections", "data availability API status"],
+    ["data", "device-vault", "Encrypted device sync", "vault pair devices private storage"],
+  ].map(([route, panel, label, keywords]) => ({
+    route, panel, label, keywords,
+    tab: route === "terminal" ? "charts" : route === "investments" ? "investments" : null,
+  }));
+}
+
+function matchResearchDestination(items, input) {
+  const words = text => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const terms = words(input).filter(s => !["how","do","i","where","can","find","show","me","the","a","to","for","and","of"].includes(s));
+  if (input && !terms.length) return [];
+  return items.filter(item => {
+    const haystack = words([item.label,item.keywords,item.route].join(" "));
+    return terms.every(term => haystack.some(word => word.startsWith(term)));
+  });
+}
+
 function initTerminalShell() {
   if (report.sec_issuers) Object.defineProperty(window,"YelskySEC",{value:publishedSEC(report)});
   const prefix = "yelsky.shell.v1.";
@@ -34,6 +84,10 @@ function initTerminalShell() {
 
   // The terminal and inspector can keep their own security or join either named group.
   const blankLayout = () => ({research: "", inspector: "", entities: {}, dock: inspectorDock(), open: false, metric: "revenue"});
+  const destinations = report.sec_issuers ? researchDestinations() : [];
+  const destinationFor = target => destinations.find(d => d.panel === target.panel &&
+    d.route === target.route && d.tab === target.tab);
+  let activeDetail = null;
   let layout = blankLayout();
   let byKey;
   let paused = false;
@@ -51,6 +105,9 @@ function initTerminalShell() {
   function validTarget(target) {
     return target && Object.hasOwn(viewNames, target.route) &&
       (defaultTab.has(target.route) ? tabs.has(target.tab) : target.tab === null) &&
+      (!Object.hasOwn(target,"panel") || !!destinationFor(target)) &&
+      (!Object.hasOwn(target,"publication") || (report.sec_issuers && target.route === "desk" &&
+        !target.panel && publications.some(([code]) => code === target.publication))) &&
       (target.key == null || typeof target.key === "string");
   }
   function readList(name) {
@@ -84,13 +141,22 @@ function initTerminalShell() {
   function selection() { return terminalState.selected ? securityKey(terminalState.selected) : null; }
   function current() {
     const route = normalizeView(location.hash);
-    return {route, tab: defaultTab.has(route) ? terminalState.tab : null, key: selection()};
+    const tab = defaultTab.has(route) ? terminalState.tab : null;
+    if (activeDetail && (activeDetail.route !== route || activeDetail.tab !== tab)) activeDetail = null;
+    if (activeDetail?.panel) {
+      const panel = $(activeDetail.panel);
+      if (!panel || panel.hidden || (panel.tagName === "DETAILS" && !panel.open)) activeDetail = null;
+    }
+    return {route, tab, key: selection(), ...activeDetail};
   }
   function same(a, b) {
-    return a && b && a.route === b.route && a.tab === b.tab && a.key === b.key;
+    return a && b && a.route === b.route && a.tab === b.tab && a.key === b.key &&
+      a.panel === b.panel && a.publication === b.publication;
   }
   function nameOf(target) {
-    const label = target.tab && target.tab !== defaultTab.get(target.route) ? tabs.get(target.tab) : viewNames[target.route];
+    const publication = publications.find(([code]) => code === target.publication);
+    if (publication) return publication[0] + " · " + publication[1];
+    const label = destinationFor(target)?.label || (target.tab && target.tab !== defaultTab.get(target.route) ? tabs.get(target.tab) : viewNames[target.route]);
     if (!target.key || !defaultTab.has(target.route)) return label;
     const row = byKey.get(target.key);
     return label + " · " + (row ? row.ticker + " / " + row.exchange : target.key);
@@ -134,19 +200,40 @@ function initTerminalShell() {
     if(detail) detail.open=true;
     if(!load.disabled && !area.querySelector("[data-series]")) load.click();
   }
+  function openDetail(target) {
+    activeDetail = null;
+    const {route, tab} = target;
+    if (route === "desk" && target.publication) {
+      activeDetail = {route, tab, publication: target.publication};
+      showPublication(target.publication);
+      return;
+    }
+    const item = destinationFor(target);
+    if (!item) return;
+    const panel = $(item.panel);
+    if (!panel || panel.hidden) return status("This function is unavailable in the current report.");
+    for (let parent = panel; parent; parent = parent.parentElement)
+      if (parent.tagName === "DETAILS") parent.open = true;
+    activeDetail = {route, tab, panel:item.panel};
+    const anchor = panel.querySelector(":scope > summary") || panel;
+    if (anchor === panel) anchor.tabIndex = -1;
+    anchor.focus({preventScroll:true});
+    anchor.scrollIntoView({block:"center"});
+  }
   function visit(target, savedLayout) {
     if (target.key && !byKey.has(target.key)) {
       status("This company is unavailable in the current snapshot.");
       return;
     }
     if (savedLayout) layout = loadLayout(savedLayout);
-    navigateWorkspace(target.route);
+    // Entering the journal renders its form immediately for the selected issuer.
     if (Object.hasOwn(target, "key")) selectKey(target.key);
+    navigateWorkspace(target.route);
     if (target.tab && terminalState.tab !== target.tab) terminalTab(target.tab);
     if (report.sec_issuers && target.tab==="charts" && terminalState.selected)
       terminalLoadHistory(terminalState.selected);
     $("main-content").focus({preventScroll: true});
-    if(target.route==="desk" && target.publication) showPublication(target.publication);
+    openDetail(target);
   }
   function addEntries(host, items, describe, open, remove) {
     host.replaceChildren();
@@ -313,7 +400,7 @@ function initTerminalShell() {
     // The legacy router already pushes when the hash changes. Same-hash company/tab changes need an entry here.
     if (push && validTarget(previous) && !same(previous, target)) history.pushState(state, "");
     else history.replaceState(state, "");
-    const recent = target.tab ? target : {route: target.route, tab: null};
+    const recent = target.tab ? target : {route: target.route, tab: null, ...activeDetail};
     if (!same(lists.recent[0], recent))
       saveList("recent", [recent, ...lists.recent.filter(item => !same(item, recent))].slice(0, limits.recent));
     render();
@@ -332,11 +419,15 @@ function initTerminalShell() {
     const hasTarget = validTarget(saved?.target) && saved.target.route === route;
     paused = true;
     try {
-      navigateWorkspace(location.hash, false);
+      activeDetail = null;
       if (hasTarget) {
         layout = loadLayout(saved.layout);
         selectKey(saved.target.key);
+      }
+      navigateWorkspace(location.hash, false);
+      if (hasTarget) {
         if (saved.target.tab && terminalState.tab !== saved.target.tab) terminalTab(saved.target.tab);
+        openDetail(saved.target);
       }
       sync(false);
     } finally { paused = false; }
@@ -362,7 +453,7 @@ function initTerminalShell() {
   }
   const help=tn("p","","val-note"), feedback=tn("p","","val-note");
   help.id="shell-command-help";
-  help.textContent="Type ? for codes · ? RATES · ? WDI · CIK 320193 FA · TICKER@EXCHANGE GP · @pins · @recent · @saved";
+  help.textContent="? functions · ? bond yield · CIK 320193 FA · TICKER@EXCHANGE GP · @related · @pins · @recent · @saved";
   feedback.id="shell-command-status";
   feedback.setAttribute("role","status");
   feedback.setAttribute("aria-atomic","true");
@@ -370,6 +461,7 @@ function initTerminalShell() {
   function commands() {
     const text=query.value.trim().toLowerCase().replace(/\s*<go>$/,"").trim();
     const saved=text.match(/^@(pins|recent|saved)(?:\s+(.*))?$/);
+    const related=text.match(/^@related(?:\s+(.*))?$/);
     const guide=text.startsWith("?");
     const term=(guide?text.slice(1).trim():text).replace(/(^|\s)gp$/,"$1chart")
       .replace(/^splc$/,"exposure").replace(/^mon$/,"home");
@@ -387,7 +479,18 @@ function initTerminalShell() {
       commandActions.push(run);
     }
     let ambiguous=false,extra="";
-    if(saved) {
+    function panelResults(input, relatedOnly) {
+      const route = normalizeView(location.hash);
+      const available = destinations.filter(d => (!relatedOnly || d.route === route ||
+        (route === "watchlist" && d.route === "universe") ||
+        (route === "storage" && d.route === "data") ||
+        (defaultTab.has(route) && defaultTab.has(d.route))) && $(d.panel) && !$(d.panel).hidden);
+      for (const {route,tab,panel,label} of matchResearchDestination(available,input))
+        option(label+" · "+viewNames[route],{route,tab,panel});
+    }
+    if(related) {
+      panelResults(related[1] || "", true);
+    } else if(saved) {
       const name=saved[1]==="saved"?"templates":saved[1];
       for(const entry of lists[name]) {
         const template=name==="templates";
@@ -412,6 +515,7 @@ function initTerminalShell() {
           (code==="MACRO" && "macro economy".includes(term)) || term==="macro "+word;
         if(match) option(code+" · "+label,{route:"desk",tab:null,publication:code});
       }
+      if (guide) panelResults(term,false);
       if(term && !guide) {
         const words=term.split(/\s+/);
         const fn=words.length>1 && functions.find(f=>
@@ -419,6 +523,7 @@ function initTerminalShell() {
         if(fn) words.pop();
         const found=directoryLookup(report.rows,words.join(" "));
         ambiguous=found.ambiguous;
+        if (!fn && !found.count && !term.includes("@") && !/^cik[: ]/.test(term)) panelResults(term,false);
         if(found.count>found.rows.length) extra=" · Showing 40 of "+found.count+" securities. Refine the query.";
         for(const row of found.rows) {
           const label=row.ticker+" · "+row.name+" / "+row.exchange+" · CIK "+row.cik+(fn?" · "+fn.label:"");
@@ -434,6 +539,7 @@ function initTerminalShell() {
     if(!commandActions.length) results.append(tn("p",saved?"No matching saved entries.":"No matching function or published company."));
   }
   function enable(on, fromLoad = false) {
+    if (!on) activeDetail = null;
     if (on && !byKey) byKey = new Map(report.rows.map(row => [securityKey(row), row]));
     terminalShell = on ? {changed, restore, commands} : null;
     document.documentElement.dataset.shell = on ? "v2" : "classic";
@@ -443,6 +549,7 @@ function initTerminalShell() {
     toggle.textContent = on ? "Hide terminal tools" : "Show terminal tools";
     toggle.setAttribute("aria-pressed", String(on));
     launcher.textContent = on ? "Functions / Ctrl K" : launcherText;
+    launcher.setAttribute("aria-keyshortcuts","Control+k Meta+k");
     launcher.setAttribute("aria-label", on ? "Open function directory" : "Open command search");
     help.hidden=feedback.hidden=!on;
     if(on) query.setAttribute("aria-describedby",help.id+" "+feedback.id);
@@ -506,7 +613,7 @@ function initTerminalShell() {
   $("shell-navigation").ontoggle = () => { if (terminalShell && $("shell-navigation").open) renderShelf(); };
   $("shell-pin-function").onclick = () => {
     const {route, tab} = current();
-    pin({route, tab});
+    pin({route, tab, ...activeDetail});
   };
   $("shell-pin-company").onclick = () => {
     if (selection()) pin({route: "terminal", tab: "snapshot", key: selection()});
@@ -529,6 +636,9 @@ function initTerminalShell() {
     if (event.key === "Enter") {
       event.preventDefault();
       if(commandIndex>=0) commandActions[commandIndex]();
+    } else if ((event.ctrlKey || event.metaKey) && (event.key==="Home" || event.key==="End")) {
+      event.preventDefault();
+      markOption(event.key==="Home" ? 0 : commandActions.length-1);
     } else if (event.key==="PageDown" || event.key==="PageUp") {
       event.preventDefault();
       markOption(Math.max(0,Math.min(commandActions.length-1,commandIndex+(event.key==="PageDown"?8:-8))));
