@@ -613,7 +613,7 @@ function initIssuerMonitor() {
     ["GP", "Charts", () => open(terminalState.selected, "charts")],
     ["SPLC", "Exposure", () => navigateWorkspace("exposure")],
     ["ATLAS", "Map", () => navigateWorkspace("atlas")],
-    ["MACRO", "Economy", () => { navigateWorkspace("desk"); $("global-economy").scrollIntoView(); }],
+    ["MACRO", "Economy", () => { navigateWorkspace("desk"); $("official-series").scrollIntoView(); if (!$("official-series").querySelector("[data-series]")) $("load-series").click(); }],
     ["EQS", "Scan", () => navigateWorkspace("universe")],
     ["BRAIN", "Library", () => navigateWorkspace("brain")],
     ["RISK", "Portfolio", () => navigateWorkspace("risk")],

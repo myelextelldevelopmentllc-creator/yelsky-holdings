@@ -3525,3 +3525,12 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 #live-traffic iframe {width:100%;height:clamp(510px,75vh,900px);border:0;display:block;background:var(--bg)}
 #live-traffic input[type=number]{width:7rem}
 #flight-center {max-width:min(100%,23rem)}
+#official-series .health-grid {grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr));gap:10px;margin:10px 0}
+#official-series .health-grid:empty {display:none}
+#official-series .health-card {padding:14px;min-width:0;font-variant-numeric:tabular-nums}
+#official-series .health-card strong {font-size:clamp(19px,2vw,24px);overflow-wrap:anywhere}
+#official-series .health-card details {margin:10px 0}
+#official-series summary {cursor:pointer}
+#official-series .health-card a {display:block;margin-top:10px;font-size:12px}
+.source-line {display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;border-top:1px solid var(--border);padding:6px 0}
+.source-line span {color:var(--text)}

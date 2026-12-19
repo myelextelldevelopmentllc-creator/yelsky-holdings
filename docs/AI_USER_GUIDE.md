@@ -12,6 +12,14 @@ The SEC monitor connects current ticker associations to issuer filings and USD f
 
 ## Connected features
 
+### Official indicators and provider checks
+
+Select **MACRO** on the desk to see the latest available official periods. Use **Compare periods** on a series to review up to six observations. **Refresh indicators** reads the latest daily report without consuming an individual provider request. Read the period next to the figure. The time at the top identifies the check and may be later than publication. A check older than 36 hours is marked overdue. These indicators use current revisions, separately from the dated SEC screen and its CSV.
+
+The figures come from [BEA](https://www.bea.gov/data/gdp/gross-domestic-product), [BLS](https://www.bls.gov/), [Census](https://www.census.gov/programs-surveys/acs), [EIA](https://www.eia.gov/) and [NASA](https://kauai.ccmc.gsfc.nasa.gov/DONKI/). A missed response leaves that series unavailable. CPI is an index level. The two Census estimates cover the five years ending in 2024. Solar activity counts events returned by NASA for seven full UTC days. Government data providers do not endorse this application.
+
+Under **Private storage → Provider connections**, select **Check connections** on the browser enrolled for live prices. The report distinguishes samples from metadata and authentication. A sample can be historical. The report contains no API keys and grants no further access. Codes 403 and 500 describe one endpoint response. They do not establish whether a key expired. Closing the panel clears the displayed results. The repository owner can trigger [a new check](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/workflows/source-refresh.yml). Select **publish** to update the report. The six-provider recovery option runs diagnostics only.
+
 ### Price, market cap and news
 
 Find an issuer in the monitor and select **Market** beside the ticker. Check the exchange and company name inside TradingView. The provider controls availability and timing. [US widget prices are delayed](https://www.tradingview.com/widget-docs/markets/north-america/). The provider opens when you request it and receives the selected symbol. Select another issuer to clear the previous display. Open **News & events** for market-wide headlines. Articles may require publisher access.

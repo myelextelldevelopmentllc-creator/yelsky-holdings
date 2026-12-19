@@ -1,0 +1,77 @@
+"""Verify real published indicators or simulate owner/stale/error states locally."""
+from datetime import datetime, timezone, timedelta
+import shutil
+import sys
+from playwright.sync_api import sync_playwright, expect
+
+url = sys.argv[1].rstrip("/")+"/"
+online = url.startswith("https:")
+host = "https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev/"
+stamp = (datetime.now(timezone.utc)-timedelta(days=2)).isoformat()
+
+
+def fixture(route):
+    headers={"Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"Authorization"}
+    if route.request.method=="OPTIONS":
+        return route.fulfill(status=204,headers=headers)
+    if route.request.url == host+"series":
+        assert "authorization" not in route.request.headers
+        return route.fulfill(json={"checked":stamp, "series":{"gdp":[["2025Q1",0],["2025Q2",2.4]],
+            "CPI":[["2025-01",345.2]],"payroll":[["2025-09",0]],"other":"excluded"}},headers=headers)
+    assert route.request.url == host+"availability"
+    if route.request.headers["authorization"] != "Bearer "+"a"*64:
+        return route.fulfill(status=403,headers=headers)
+    route.fulfill(json={"checked":stamp,"sources":{"EIA":"403","BLS":"series","OpenAI":"metadata"}},headers=headers)
+
+
+def check(browser,width):
+    page = browser.new_page(viewport={"width":width,"height":910})
+    errors=[]
+    page.on("pageerror",lambda err:errors.append(err.name))
+    if not online:
+        page.route(host+"**",fixture)
+    page.goto(url+"#storage",wait_until="domcontentloaded",timeout=90000)
+    panel = page.locator("#provider-status")
+    panel.locator("summary").click(timeout=130000)
+    inspect=panel.get_by_text("Check connections",exact=True)
+    inspect.click()
+    expect(panel).to_contain_text("Enroll this browser")
+    if not online:
+        page.evaluate("localStorage.setItem('yelsky.quote.device','b'.repeat(64))")
+        inspect.click()
+        expect(panel).to_contain_text("Approval required")
+        page.evaluate("localStorage.setItem('yelsky.quote.device','a'.repeat(64))")
+        inspect.click()
+        expect(panel).to_contain_text("2 of 3")
+        expect(panel).to_contain_text("HTTP 403")
+    page.evaluate("location.hash='desk'")
+    expect(panel.locator(".source-line")).to_have_count(0)
+    page.get_by_role("button",name="MACRO · Economy",exact=True).click()
+    area=page.locator("#official-series")
+    expect(area.locator("[data-series]").first).to_be_visible(timeout=20000)
+    rows=area.locator("[data-series]").count()
+    assert 3<=rows<=8,rows
+    if not online:
+        expect(area).to_contain_text("refresh overdue")
+        expect(area).to_contain_text("Unavailable in this refresh")
+        expect(area.locator('[data-series="payroll"] strong')).to_have_text("0")
+        area.locator('[data-series="gdp"] summary').click()
+        expect(area).to_contain_text("2025Q1")
+        page.route(host+"series",lambda r:r.abort())
+        page.locator("#load-series").click()
+        expect(area).to_contain_text("Indicator refresh unavailable")
+        expect(area.locator("[data-series]")).to_have_count(0)
+    else:
+        assert area.locator("a").count()==8
+        expect(area).not_to_contain_text("overdue")
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    assert not errors,errors
+    print(width,rows,"official series, Macro navigation and provider privacy passed",flush=True)
+    page.close()
+
+
+with sync_playwright() as p:
+    browser=p.chromium.launch(executable_path=shutil.which("chromium"))
+    for width in (1440,390):
+        check(browser,width)
+    browser.close()
