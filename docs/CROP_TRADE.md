@@ -1,0 +1,21 @@
+# Agricultural balance and export releases
+
+YEL-MACRO-073 and YEL-MACRO-074. Open Macro → Economy and import one authorized aggregate JSON object under release analysis. No API access or retention. Use analysis, commodity, area, unit, definition, adjustment and up to 10,000 rows (5 MB). Use a single set of definitions, origin, reporting convention and quantity units. Missing numbers must be null.
+
+Each row has source, vintage ID, issued publication date, known date, seasonStart and seasonEnd. Use YYYY-MM-DD and the actual inclusive marketing year, including for forecasts. Supply full comparable replacements. The cutoff excludes unavailable releases. Among eligible versions, newest publication wins. Duplicate publication days and ambiguous revisions are rejected. Earlier evidence identifies the first supplied eligible version, which may omit an earlier publication.
+
+## Crop balance
+
+Set analysis to Crop balance and useBasis to Domestic or Domestic plus exports. Supply status (Forecast, Estimate, Reported or Final), opening, production, imports, domestic, exports and ending. Stocks to use is 100 times ending stocks divided by positive use. A missing field or nonzero residual (opening plus output and imports less domestic consumption, exports and ending stocks) withholds the ratio. No automatic reconciliation of rounding or losses. Compare ratios in percentage points with the first supplied eligible vintage. Verify the provider's denominator, including world trade treatment.
+
+## Export sales
+
+Set analysis to Export sales and supply destination. Use period for week ending, netSales including cancellations, shipped and outstanding at week end. Match a prior observation exactly seven days earlier in the same marketing year. Unexplained is the change in outstanding commitments less net sales plus shipments. Check amendments, transfers, reporting conventions and rounding before interpretation. No cargo, vessel or delivery inference.
+
+## Reproduce
+
+Run `node tests/test_crop_trade.cjs`. Generate and serve the local Graphite fixture from `tests/browser_financials.py --fixture` on loopback. Run `python3 tests/browser_crop_trade.py http://127.0.0.1:PORT/` with an optional capture path. The [desktop capture](design/review/crop-trade.png) uses synthetic inputs. Independent review, source rights, live coverage and release remain outstanding.
+
+## Published control
+
+[USDA WASDE 677, November 10, 2026, page 11](https://esmis.nal.usda.gov/sites/default/release-files/796142/wasde1126.pdf#page=11) reports US wheat in million bushels for 2024/25, 2025/26 and 2026/27. All three reconcile to total use of 1,970, 2,049 and 1,856 respectively. The November 2026/27 projection has 743 ending stocks against 1,856 use. Treat all three rows as available from this bulletin date only. This tests the accounting and date filter. USDA FAS ingestion, licensing and compatibility with PSD definitions require further review.
