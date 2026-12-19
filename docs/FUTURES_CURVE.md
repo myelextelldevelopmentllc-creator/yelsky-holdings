@@ -10,6 +10,12 @@ Sessions are an ascending sessions array of up to 2,500 trading dates. Each entr
 
 Supply a maximum of 10,000 price records within 2 MiB. Each has id, value, source and known UTC timestamp ending in seconds and Z. Use the underlying ID for cash. Price per unit times multiplier gives value per lot. Supply same-session comparable cash only. The latest eligible record wins per session and instrument. Revisions at the same instant are ambiguous. Never use positioning reports as settlement prices.
 
+## Basis changes
+
+For consecutive sessions, compare the prior closing contract with its own settlement at the next close. Subtract the change in same-underlying cash to isolate the basis move before switching. A switch adds the new settlement less the old settlement at that close. The result equals the change in closing basis, in the supplied price units. The switch gap contributes no investment return. Signed and zero prices support absolute differences even where the percentage index is withheld.
+
+Missing cash, missing settlements on either side of the comparison, or an unverified calendar withhold the decomposition. A raw closing basis can still appear when both closing prices exist. Later complete pairs can be compared independently without restarting the return index.
+
 ## Method
 
 Compare adjacent expiry settlements in the last supplied eligible session. The slope equals 100 times (far minus near) divided by positive near, annualized by 365 over the expiry-day difference. Cash basis is future minus cash. Neither is an implied financing rate or expected return.

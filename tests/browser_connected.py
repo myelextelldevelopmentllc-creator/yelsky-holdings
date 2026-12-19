@@ -455,4 +455,6 @@ with sync_playwright() as playwright:
     assert not errors,errors
     if not online and URL.startswith('http://127.0.0.1:'):
         check_ais_windows(browser)
+        from browser_ntrs_citations import check_ntrs_citations
+        check_ntrs_citations(browser, URL)
     browser.close()

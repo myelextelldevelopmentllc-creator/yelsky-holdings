@@ -98,6 +98,9 @@ with tempfile.TemporaryDirectory() as tmp:
    trade_root=root/'trade-fixture'
    trade_root.mkdir()
    fixture(trade_root)
-   check_trade_history(browser,'http://127.0.0.1:'+str(server.server_port)+'/trade-fixture/')
+   from browser_global_releases import check_global_releases
+   fixture_url='http://127.0.0.1:'+str(server.server_port)+'/trade-fixture/'
+   check_trade_history(browser,fixture_url)
+   check_global_releases(browser,fixture_url)
    assert not errors,errors;browser.close();print('Macro ranges, CPI YoY, keyboard inspection, news priority/latest/topics, pagination, watchlist, images, dark mode and mobile overflow checks passed.')
  finally:server.shutdown();server.server_close()

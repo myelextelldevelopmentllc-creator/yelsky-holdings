@@ -6,6 +6,11 @@ let terminalShell = null;
 function researchDestinations() {
   return [
     ["desk", "coverage-desk", "SEC coverage by issuer", "annual receipts gaps accounting free cash flow"],
+    ["desk", "release-analysis", "USDA wheat balances and sales", "WASDE FAS grain exports crop supply demand releases"],
+    ["identity", "derivative-contracts", "Options and futures contracts", "derivatives roll adjustment curve contract specifications"],
+    ["identity", "fund-disclosures", "Fund disclosures and holdings", "funds public portfolio reports"],
+    ["identity", "bulk-match", "Bulk ticker reconciliation", "security match symbols spreadsheet CSV XLSX"],
+    ["identity", "identifier-desk", "Identifier converter", "security identifiers OpenFIGI SEC mapping"],
     ["desk", "growth-forecast", "GDP growth forecast", "annual baseline score persistence WDI backtest"],
     ["universe", "issuer-checks", "Issuer research checks", "SEC batch validation audit scenarios"],
     ["brain", "evidence-tables", "Extract SEC tables", "cited inputs evidence financial filings"],
@@ -148,12 +153,17 @@ function initTerminalShell() {
     return next;
   }
   function selection() { return terminalState.selected ? securityKey(terminalState.selected) : null; }
+  function destinationPanel(id) {
+    const host = $(id);
+    // The aggregate reader has a section around the disclosure control.
+    return id === "release-analysis" ? host?.querySelector(":scope > details") : host;
+  }
   function current() {
     const route = normalizeView(location.hash);
     const tab = defaultTab.has(route) ? terminalState.tab : null;
     if (activeDetail && (activeDetail.route !== route || activeDetail.tab !== tab)) activeDetail = null;
     if (activeDetail?.panel) {
-      const panel = $(activeDetail.panel);
+      const panel = destinationPanel(activeDetail.panel);
       if (!panel || panel.hidden || (panel.tagName === "DETAILS" && !panel.open)) activeDetail = null;
     }
     return {route, tab, key: selection(), ...activeDetail};
@@ -219,7 +229,7 @@ function initTerminalShell() {
     }
     const item = destinationFor(target);
     if (!item) return;
-    const panel = $(item.panel);
+    const panel = destinationPanel(item.panel);
     if (!panel || panel.hidden) return status("This function is unavailable in the current report.");
     for (let parent = panel; parent; parent = parent.parentElement)
       if (parent.tagName === "DETAILS") parent.open = true;
@@ -497,6 +507,10 @@ function initTerminalShell() {
       switch (id) {
         case "filing-monitor": return !!$("view-news");
         case "port-distance": return !!$("atlas-input");
+        case "bulk-match":
+        case "identifier-desk":
+        case "derivative-contracts":
+        case "fund-disclosures":
         case "entity-crosswalk": return !!$("identity-candidate");
         case "brain-filing-digest": return !!terminalState.selected && !!$("brain-status");
         default: return false;

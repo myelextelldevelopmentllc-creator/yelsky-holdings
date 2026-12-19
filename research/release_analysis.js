@@ -357,7 +357,7 @@ function wheatArchive(analysis) {
   const annual=analysis==="Crop balance";
   if (!annual && analysis!=="Export sales") throw Error("Unknown USDA wheat view.");
   const wasde="https://esmis.nal.usda.gov/sites/default/release-files/";
-  const fas="https://apps.fas.usda.gov/export-sales/";
+  const fas="https://apps.fas.usda.gov/";
   const editions=annual?[
     ["WASDE 652","2024-09-12",wasde+"3t945q76s/rf5610383/t148h943n/wasde0924.pdf#page=11",[
       [2023,"Estimate",570,1812,138,1111,707,702],
@@ -367,17 +367,24 @@ function wheatArchive(analysis) {
       [2025,"Estimate",855,1989,125,1141,908,920],
       [2026,"Forecast",920,1534,145,1106,750,743]]]
   ]:[
-    ["FAS 2023-12-21","2023-12-21",fas+"Year2023/CAM%2012-14-23.pdf#page=1",[
+    ["FAS 2023-12-21","2023-12-21",fas+"export-sales/Year2023/CAM%2012-14-23.pdf#page=4",[
       [2023,"2023-12-07",1490.5,289.6,6142.5],
       [2023,"2023-12-14",322.7,337.4,6127.9]]],
-    ["FAS 2026-02-20","2026-02-20",fas+"Year2026/CAM%202-12-26.pdf#page=1",[
+    ["FAS 2026-02-20","2026-02-20",fas+"export-sales/Year2026/CAM%202-12-26.pdf#page=4",[
       [2025,"2026-02-12",288,322.6,5175]]],
-    ["FAS 2026-02-26","2026-02-26",fas+"Year2026/CAM%202-19-26.pdf#page=1",[
-      [2025,"2026-02-19",243,540,4878]]]
+    ["FAS 2026-02-26","2026-02-26",fas+"export-sales/Year2026/CAM%202-19-26.pdf#page=4",[
+      [2025,"2026-02-12",288,322.6,5175],
+      [2025,"2026-02-19",243,540,4878]]],
+    ["FAS 2026-03-05","2026-03-05",fas+"export-Sales/Year2026/CAM%202-26-26.pdf#page=4",[
+      [2025,"2026-02-19",243,540,4878],
+      [2025,"2026-02-26",203.1,348.9,4732.2]]],
+    ["FAS 2026-03-12","2026-03-12",fas+"export-Sales/Year2026/CAM%203-5-26.pdf#page=4",[
+      [2025,"2026-02-26",203.1,348.9,4732.2],
+      [2025,"2026-03-05",455.4,432,4755.6]]]
   ];
   const rows=[],publications=[];
   for (const [vintage,issued,url,values] of editions) {
-    const source=annual?"USDA WASDE p. 11":"USDA FAS pp. 1–2";
+    const source=annual?"USDA WASDE p. 11":"USDA FAS · All wheat transactions";
     publications.push({vintage,issued,url});
     for (const [year,...fields] of values) {
       const keys=annual?["status","opening","production","imports","domestic","exports","ending"]:
@@ -431,7 +438,9 @@ function cropTrade(p,cutoff) {
     check(start>priorEnd,"Overlapping marketing years.");
     priorEnd=end;
   }
-  const rows=[];
+  const rows=[],history=[];
+  const changes=(current,prior,keys)=>keys.map(key=>
+    prior && current[key]!==null && prior[key]!==null?current[key]-prior[key]:null);
   const ratios=r=>{
     const complete=[r.opening,r.production,r.imports,r.domestic,r.exports,r.ending].every(number);
     const supply=complete?r.opening+r.production+r.imports:null;
@@ -451,6 +460,22 @@ function cropTrade(p,cutoff) {
       new Set(versions.map(x=>x.vintage)).size===versions.length,"Resolve duplicate release dates or vintage IDs.");
     const evidence=x=>[x.vintage,x.issued,x.known,x.source].join(" · ");
     const revision=versions.length>1?evidence(first):null;
+    // Same observation only. A release can become known after its issue date.
+    let prior;
+    for(const item of versions) {
+      const context=[key,item.vintage,item.issued,item.known,prior?.vintage??null];
+      if(balance) {
+        const {ratio,residual}=ratios(item);
+        const priorRatio=prior?ratios(prior).ratio:null;
+        history.push([...context,item.status,item.ending,residual,ratio,
+          ratio!==null && priorRatio!==null?ratio-priorRatio:null,
+          ...changes(item,prior,["opening","production","imports","domestic","exports","ending"]),item.source]);
+      } else {
+        history.push([...context,item.netSales,item.shipped,item.outstanding,
+          ...changes(item,prior,["netSales","shipped","outstanding"]),item.seasonStart,item.source]);
+      }
+      prior=item;
+    }
     if(balance) {
       const current=ratios(r),original=ratios(first);
       const delta=revision && current.ratio!==null && original.ratio!==null?current.ratio-original.ratio:null;
@@ -462,13 +487,22 @@ function cropTrade(p,cutoff) {
       const gap=r.netSales!==null && r.shipped!==null?r.netSales-r.shipped:null;
       const change=matched && r.outstanding!==null && previous.outstanding!==null?r.outstanding-previous.outstanding:null;
       rows.push([r.seasonStart,r.seasonEnd,key,r.netSales,r.shipped,r.outstanding,gap,change,
-        gap!==null && change!==null?change-gap:null,evidence(r),revision]);
+        gap!==null && change!==null?change-gap:null,evidence(r),revision,matched?evidence(previous):null]);
     }
     previous=r;
   }
-  return {headers:balance?
+  const historyView={
+    headers:[balance?"Season start":"Week end","Vintage","Issued","Known","Prior vintage",
+      ...(balance?["Status","Ending","Residual","Stocks / use %","Δ pp","Δ opening","Δ output",
+        "Δ imports","Δ domestic","Δ exports","Δ ending"]:
+        ["Net sales","Shipped","Outstanding","Δ sales","Δ shipped","Δ outstanding","Season start"]),"Source"],
+    rows:history,
+    note:"Changes compare consecutive eligible publications for the same "+(balance?"marketing year":"week")+
+      ". A dash indicates missing data or no valid comparison."
+  };
+  return {historyView,headers:balance?
     ["Start","End","Status","Opening","Output","Imports","Domestic","Exports","Ending","Residual","Use","Stocks / use %","Δ pp vs first","Latest · issued / known / source","First supplied"]:
-    ["Start","End","Week end","Net sales","Shipped","Outstanding","Sales − shipped","7d change","Unexplained","Latest · issued / known / source","First supplied"],
+    ["Start","End","Week end","Net sales","Shipped","Outstanding","Sales − shipped","7d change","Unexplained","Latest · issued / known / source","First supplied","Prior week · issued / known / source"],
     rows,note:[p.commodity,p.area,balance?p.useBasis:p.destination,p.unit,p.definition,p.adjustment,balance?
       "Ratios require complete balanced rows and positive use. Revisions compare supplied vintages.":
       "Unexplained = change in outstanding − (net sales − shipped). No cargo inference."].join(" · ")};

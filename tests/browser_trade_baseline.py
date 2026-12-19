@@ -10,6 +10,9 @@ from playwright.sync_api import expect, sync_playwright
 def check_trade_history(browser, url, archive=False):
     if urlsplit(url).hostname != "127.0.0.1":
         raise SystemExit("Use a local report")
+    if not archive:
+        from browser_trade_exposure import check_trade_exposure
+        check_trade_exposure(browser, url)
     for width in (1280, 1440, 1920, 2560, 3440):
         p = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
         p.set_default_timeout(40000)

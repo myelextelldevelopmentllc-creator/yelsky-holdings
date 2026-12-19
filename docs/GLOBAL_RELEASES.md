@@ -1,6 +1,6 @@
 # Regional releases in Atlas
 
-Under **Regional releases**, choose an authorized local JSON object. Use **Through** to change the knowledge cutoff. No requests, map changes, licensing decisions or public distribution are performed. Each file needs mode, source, unit, basis and 1–20,000 rows within 5 MB. Each row needs published, known and citation. Dates use YYYY-MM-DD. Use null for missing values. Prefer the most recent eligible publication per cell, then the most recent knowledge date. Resolve same-day ties before loading. Search narrows display only. Calculations use the entire eligible sample.
+Under **Regional releases**, select Central Park daily climate or open an authorized local JSON object. Use **Through** to change the knowledge cutoff. No requests, map changes, licensing decisions or public distribution are performed. Each file needs mode, source, unit, basis and 1–20,000 rows within 5 MB. Each row needs published, known and citation. Dates use YYYY-MM-DD. Use null for missing values. Prefer the most recent eligible publication per cell, then the most recent knowledge date. Resolve same-day ties before loading. Search narrows display only. Calculations use the entire eligible sample.
 
 ## Services and procedures
 
@@ -12,6 +12,12 @@ Under **Regional releases**, choose an authorized local JSON object. Use **Throu
 YEL-MACRO-064. Provide a single period (annual string), edition, reporters (ISO3) and products. Each row needs reporter, product, year, edition and exports. Use annual exports in a single currency on the same classification and flow basis. Avoid parent and child codes in one basket. Supply the full intended matrix including true zeros. Missing or withheld cells suppress all indicators.
 
 Divide each product's share of the reporter's exports by the corresponding product share of the cohort's exports. A zero denominator leaves revealed comparative advantage (RCA) undefined. Diversity counts products with RCA at least one. Ubiquity counts qualifying reporters per product. Mean ubiquity is the average of those counts over products meeting the threshold for the reporter, the first reflection step. These depend on the supplied cohort. They do not establish a world ranking or a spectral economic complexity index.
+
+## Central Park daily climate
+
+The [NWS New York station history](https://www.weather.gov/okx/centralparkhistorical) provides station context. The displayed values are a fixed selection from NOAA's CLINYC morning climate reports, issued under CDUS41 KOKX. The last six digits of each bulletin reference identify day of month, hour and minute in UTC. The reports cover November 1–3 and December 1, 4, 8, 11–13 of 2026. Only completed days are used. Each becomes available on the following publication date at day precision.
+
+High, low and average temperatures use their own reported 1991–2020 normals in degrees Fahrenheit. Missing dates stay missing. Accepted indicates a reported numeric observation in this selection. It provides no independent station quality or relocation review. Sample maxima describe the displayed series. No return periods, forecasts, grid conversion or live feed are supplied.
 
 ## Climate
 

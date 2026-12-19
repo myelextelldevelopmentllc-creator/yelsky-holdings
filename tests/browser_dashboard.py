@@ -82,6 +82,8 @@ with local_server(root) as base_url, sync_playwright() as p:
  b=p.chromium.launch(**options)
  from browser_power_continuity import check_residential_power
  check_residential_power(b,local_server)
+ from browser_sensor_notice import check_dated_notice
+ check_dated_notice(b,local_server)
  calendar_page=b.new_page(viewport={'width':1280,'height':900})
  calendar_page.goto(base_url+'/index.html#calendar')
  calendar_page.wait_for_function("window.yelskyReportReady===true || document.getElementById('report-load-status').textContent.includes('Unable to load')")

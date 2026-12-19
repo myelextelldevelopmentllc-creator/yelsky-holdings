@@ -353,6 +353,8 @@ def check(url, real):
                 page.close()
         if not real and url.startswith('http://127.0.0.1:'):
             check_brief_charts(browser, url)
+            from browser_filing_digest import check_filing_digest
+            check_filing_digest(browser, url)
         browser.close()
 
 

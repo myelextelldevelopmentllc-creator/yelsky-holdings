@@ -360,6 +360,44 @@ function tradeExposure(p,through) {
     }),"Program notices only. No person matching or legal clearance.");
 }
 
+// USGS Mineral Commodity Summaries 2026 v1.3, Figure 2. These figures
+// use the USGS definition, separate from the user's raw trade-flow ratio.
+function mineralReliance(through,query="") {
+  if(typeof through!=="string" || !/^\d{4}-\d\d-\d\d$/.test(through) ||
+     !Number.isFinite(Date.parse(through)) || new Date(through).toISOString().slice(0,10)!==through)
+    throw Error("Choose a valid date.");
+  if(through<"2026-05-27") return {rows:[],note:"No selected USGS edition available by this date."};
+  const records=[
+    ["Fluorspar",100,"Mexico, Vietnam, China (including Hong Kong), South Africa"],
+    ["Gallium",100,"Canada, Japan, China, Germany"],
+    ["Graphite (natural)",100,"China (including Hong Kong), Canada, Mozambique, Mexico"],
+    ["Indium",100,"Republic of Korea, Japan, China (including Hong Kong), Canada"],
+    ["Manganese",100,"Gabon, South Africa, Malaysia, Australia"],
+    ["Mica (natural), sheet",100,"China, Vietnam, Brazil, India"],
+    ["Niobium (columbium)",100,"Brazil, Canada"],
+    ["Rubidium",100,"China, Germany, Russia"],
+    ["Scandium",100,"Japan, China"],
+    ["Strontium",100,"Mexico, Germany, China"],
+    ["Tantalum",100,"China (including Hong Kong), Australia, Germany, Indonesia"],
+    ["Titanium, sponge metal",100,"Japan, Saudi Arabia, Kazakhstan"],
+    ["Yttrium",100,"China (including Hong Kong), Germany, Austria, Republic of Korea"],
+    ["Bismuth",92,"China (including Hong Kong), Republic of Korea, Germany"],
+    ["Potash",92,"Canada, Russia, Israel"],
+    ["Antimony, metal and oxide",91,"China, Belgium, Thailand, India"],
+    ["Platinum",89,"South Africa, Belgium, Germany, Italy"],
+    ["Titanium mineral concentrates",88,"South Africa, Canada, Madagascar, Mozambique"],
+    ["Chromium, all forms",79,"South Africa, Kazakhstan, Finland, Canada"],
+    ["Cobalt",79,"Norway, Finland, Canada, Japan"]
+  ];
+  const terms=query.trim().toLowerCase().split(/\s+/);
+  const rows=records.filter(([name,,areas])=>terms.every(term=>(name+" "+areas).toLowerCase().includes(term)));
+  return {head:["Commodity","US net import reliance · 2025 (%)","Leading import sources · 2021–24"],
+    rows,url:"https://pubs.usgs.gov/periodicals/mcs2026/mcs2026.pdf#page=15",
+    note:"USGS Mineral Commodity Summaries 2026 · v1.3 · May 27, 2026 · "+rows.length+" of "+records.length+
+      " selected commodities. Reliance is a share of US apparent consumption. Source countries cover earlier years. "+
+      "Country weights and issuer dependencies are unknown."};
+}
+
 function mountTradeExposure(anchor) {
   const panel=tn("details",undefined,"health-section"), bar=tn("div",undefined,"monitor-controls");
   panel.id="trade-exposure";
@@ -369,18 +407,27 @@ function mountTradeExposure(anchor) {
   const field=(name,input,root)=>{
     const label=tn("label",name);input.setAttribute("aria-label",name);label.append(input);root.append(label);
   };
-  field("Trade JSON",file,bar);field("Through",date,bar);
-  let packet,version=0,inputs={};
+  const local=tn("details"), search=tn("input");
+  local.append(tn("summary","Use a private trade file"));
+  field("Trade JSON",file,local);
+  search.type="search";search.maxLength=100;
+  field("Through",date,bar);
+  let packet,version=0,inputs={},published=false;
   function draw(){
     output.replaceChildren();status.textContent="";
-    if(!packet) return;
+    if(!packet && !published) return;
     try {
       if(!date.value || !date.validity.valid) throw Error("Choose a date through "+report.as_of+".");
       const assumptions=Object.fromEntries(Object.entries(inputs).map(([name,i])=>[name,i.valueAsNumber]));
-      const result=tradeExposure({...packet,...assumptions},date.value);
+      const result=published?mineralReliance(date.value,search.value):tradeExposure({...packet,...assumptions},date.value);
       status.textContent=result.note+" · "+result.rows.length+" results through "+date.value;
       function page(at){
         output.replaceChildren();
+        if(published && result.url) {
+          const link=tn("a","USGS Figure 2 ↗");
+          link.href=result.url;link.target="_blank";link.rel="noopener noreferrer";
+          output.append(link);
+        }
         if(!result.rows.length) return;
         output.append(terminalTable(result.head,result.rows.slice(at,at+15).map(row=>row.map(x=>
           typeof x==="number"?x.toLocaleString("en-US",{maximumSignificantDigits:8}):x))));
@@ -390,7 +437,18 @@ function mountTradeExposure(anchor) {
       page(0);
     } catch(e) {status.textContent=e.message;}
   }
-  function clear(){version++;packet=null;inputs={};settings.replaceChildren();file.value="";draw();}
+  function clear(){
+    version++;packet=null;inputs={};published=false;settings.replaceChildren();
+    file.value=search.value="";draw();
+  }
+  search.oninput=draw;
+  bar.append(tb("US mineral reliance",()=>{
+    clear();
+    local.open=false;
+    published=true;
+    field("Mineral or source country",search,settings);
+    draw();
+  }));
   date.oninput=draw;
   file.onchange=async()=>{
     const item=file.files[0];clear();const id=version;
@@ -419,6 +477,7 @@ function mountTradeExposure(anchor) {
     "Tariffs · hs, origin, destination, start, end, ratePct and customsValue. Minerals · year, mineral, market, confidence, producers (area and amount), imports, exports, consumption, issuer and usage.",
     "Affiliates · home, host, affiliate, industry, year, sales, jobs, capex, valueAdded, research, exports, imports. Policy · area, series, month and value. Sanctions notices · authority, program, jurisdiction, start, end and status."
   ]) help.append(tn("p",line,"val-note"));
-  panel.append(tn("summary","Trade requirements, tariffs and policy · Local review"),bar,settings,status,output,help);
+  local.append(help);
+  panel.append(tn("summary","Trade requirements, tariffs and policy · Mineral reliance"),bar,settings,local,status,output);
   anchor.after(panel);
 }

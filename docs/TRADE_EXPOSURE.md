@@ -11,3 +11,7 @@ In Identity open Trade requirements. Supply permitted true, mode, method, unit, 
 ## Reproduce
 
 Run `node tests/test_trade_exposure.cjs`. Generate and serve the local Graphite fixture from `tests/browser_financials.py --fixture` on loopback. Run `python3 tests/browser_trade_exposure.py http://127.0.0.1:PORT/` with an optional capture path. The [desktop capture](design/review/trade-exposure.png) uses synthetic inputs. Independent review, source rights, live coverage and release remain outstanding.
+
+## Public US mineral reliance
+
+For YEL-EXPOSURE-029, open Identity → Trade requirements → US mineral reliance. [USGS Mineral Commodity Summaries 2026](https://doi.org/10.3133/mcs2026), version 1.3, revised May 27, supplies [Figure 2](https://pubs.usgs.gov/periodicals/mcs2026/mcs2026.pdf#page=15). The table appears from this revision date only. Its 20 selected lines show US net import reliance for 2025 as a percentage of apparent consumption. Supplier names describe the separate 2021–24 period. Search words filter across the product and leading countries. The selection is incomplete and cannot establish market shares, producer concentration or issuer dependencies. The private calculator remains separate and uses supplied flows.
