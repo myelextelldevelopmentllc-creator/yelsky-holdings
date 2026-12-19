@@ -285,7 +285,7 @@ function initTerminalShell() {
     $("shell-tools").hidden = !on;
     mobileNav.hidden = !on;
     mobileNav.setAttribute("aria-expanded", "false");
-    toggle.textContent = on ? "Use classic view" : "Use Terminal 2.0";
+    toggle.textContent = on ? "Hide terminal tools" : "Show terminal tools";
     toggle.setAttribute("aria-pressed", String(on));
     launcher.textContent = on ? "Functions / Ctrl K" : launcherText;
     launcher.setAttribute("aria-label", on ? "Open function directory" : "Open command search");

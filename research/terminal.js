@@ -1470,7 +1470,7 @@ function initTerminalSettings() {
     media = matchMedia("(prefers-color-scheme: dark)");
   let theme = terminalStore(
     "theme",
-    readPreference("yelsky.appearance", "light"),
+    readPreference("yelsky.appearance", "dark"),
   );
   select.value = ["light", "dark", "system"].includes(theme) ? theme : "light";
   const applyTheme = () =>

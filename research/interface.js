@@ -471,7 +471,7 @@ function setAppearance(theme) {
   $("theme-toggle").textContent = theme === "dark" ? "☀" : "◐";
 }
 setAppearance(
-  readPreference("yelsky.appearance", "light") === "dark" ? "dark" : "light",
+  readPreference("yelsky.appearance", "dark") === "dark" ? "dark" : "light",
 );
 $("theme-toggle").onclick = () =>
   setAppearance(

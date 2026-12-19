@@ -1,4 +1,11 @@
+/* Imperial Graphite v1. Both workspace layouts share the same visual system. */
 :root {
+  --toolbar: #382d48;
+  --selected: #34516a;
+  --field: #aa96c5;
+  --chrome: #111113;
+  --chrome-text: #e0ddd8;
+  --chrome-label: #b9a9cc;
   --bg: #f5f7fa;
   --paper: #fff;
   --surface: #f8fafc;
@@ -8,12 +15,12 @@
   --ink: #152238;
   --text: #34465c;
   --muted: #6c7d91;
-  --accent: #147e70;
-  --accent-soft: #e9f5f1;
-  --gold: #147e70;
-  --gold-soft: #e9f5f1;
-  --teal: #147e70;
-  --focus: #168c7b;
+  --accent: #34516a;
+  --accent-soft: #e7eef6;
+  --gold: #34516a;
+  --gold-soft: #e7eef6;
+  --teal: #34516a;
+  --focus: #674882;
   --shadow: 0 2px 8px #13263b05;
   font:
     14px/1.5 ui-monospace,
@@ -28,21 +35,21 @@
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #111923;
-  --paper: #192432;
-  --surface: #1d2a39;
-  --surface-2: #243345;
-  --border: #2d3b4d;
-  --border-strong: #40536a;
-  --ink: #ecf2f9;
-  --text: #c6d2e2;
-  --muted: #92a5bc;
-  --accent: #6bd2b8;
-  --accent-soft: #203e3d;
-  --gold: #6bd2b8;
-  --gold-soft: #203e3d;
-  --teal: #6bd2b8;
-  --focus: #76d8c1;
+  --bg: #080809;
+  --paper: var(--chrome);
+  --surface: #19191c;
+  --surface-2: #242429;
+  --border: #353339;
+  --border-strong: #615d68;
+  --ink: var(--chrome-text);
+  --text: #cdcbd2;
+  --muted: #aaa7b0;
+  --accent: #9db7cf;
+  --accent-soft: #1d3041;
+  --gold: #c4a36c;
+  --gold-soft: #342b20;
+  --teal: #83b39a;
+  --focus: #cfb7ee;
   --shadow: none;
   color-scheme: dark;
 }
@@ -107,10 +114,10 @@ select:focus {
   min-height: 100vh;
 }
 .sidebar {
-  background: #101e2e;
-  color: #e6edf5;
-  border-right: 1px solid #263647;
-  padding: 30px 16px 20px;
+  background: var(--chrome);
+  color: var(--chrome-text);
+  border-right: 1px solid #353339;
+  padding: 18px 12px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -124,9 +131,9 @@ select:focus {
   scrollbar-gutter: stable;
 }
 .side-drawer { min-width: 0; }
-.side-drawer > summary { cursor: pointer; padding: 10px 12px; border: 1px solid #34475b; border-radius: 7px; color: #c9d8e9; font-size: 13px; font-weight: 650; }
-.side-drawer[open] > summary { margin-bottom: 8px; color: #b5f0df; }
-.side-drawer > summary:focus-visible { outline: 2px solid #76d8c1; outline-offset: 2px; }
+.side-drawer > summary { cursor: pointer; padding: 10px 12px; border: 1px solid #48464d; border-radius: 7px; color: var(--chrome-text); font-size: 13px; font-weight: 650; }
+.side-drawer[open] > summary { margin-bottom: 8px; color: #fff; }
+.side-drawer > summary:focus-visible { outline: 2px solid var(--field); outline-offset: 2px; }
 .identity {
   display: flex;
   align-items: center;
@@ -136,8 +143,8 @@ select:focus {
 .mark {
   height: 38px;
   width: 38px;
-  background: #203748;
-  border: 1px solid #3c5862;
+  background: var(--toolbar);
+  border: 1px solid #635772;
   border-radius: 9px;
   display: grid;
   place-content: center;
@@ -149,7 +156,7 @@ select:focus {
   position: absolute;
   bottom: 6px;
   right: 5px;
-  color: #6ed4bc;
+  color: var(--field);
 }
 .identity strong {
   display: block;
@@ -160,7 +167,7 @@ select:focus {
   font-size: 8px;
   letter-spacing: 0.12em;
   white-space: nowrap;
-  color: #91a4b8;
+  color: var(--chrome-label);
   display: block;
   margin-top: 3px;
 }
@@ -168,7 +175,7 @@ select:focus {
   font-size: 10px;
   font-weight: 650;
   letter-spacing: 0.14em;
-  color: #8195aa;
+  color: var(--chrome-label);
   margin: 0 12px 12px;
 }
 .side-nav {
@@ -179,21 +186,21 @@ select:focus {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 12px;
-  color: #afbed0;
+  padding: 7px 10px;
+  color: #cbc8d0;
   border-radius: 7px;
   font-size: 13px;
   font-weight: 550;
-  min-height: 42px;
+  min-height: 36px;
 }
 .side-nav a:hover {
-  background: #1b2d40;
+  background: #242429;
   color: white;
 }
 .side-nav a.active {
-  background: #213b46;
-  color: #b5f0df;
-  box-shadow: inset 2px 0 #69cdb6;
+  background: var(--selected);
+  color: #fff;
+  box-shadow: inset 2px 0 var(--field);
 }
 .nav-icon {
   font-size: 17px;
@@ -208,17 +215,17 @@ select:focus {
   background: #ffffff0b;
   padding: 2px 6px;
   border-radius: 4px;
-  color: #9fbdc5;
+  color: #dfdce5;
 }
 .side-bottom {
   margin-top: auto;
-  border-top: 1px solid #2a3c4e;
+  border-top: 1px solid #353339;
   padding: 20px 12px 0;
 }
 .source-label {
   font-size: 9px;
   letter-spacing: 0.1em;
-  color: #8ea6b6;
+  color: var(--chrome-label);
   display: flex;
   align-items: center;
   gap: 7px;
@@ -237,7 +244,7 @@ select:focus {
   font-weight: 550;
 }
 .side-bottom small {
-  color: #8298ad;
+  color: #aaa7b0;
   font-size: 11px;
 }
 .side-bottom a {
@@ -380,12 +387,12 @@ h1 {
   color: var(--accent);
 }
 .btn.primary {
-  background: #147e70;
-  border-color: #147e70;
+  background: #34516a;
+  border-color: #34516a;
   color: #fff;
 }
 .btn.primary:hover {
-  background: #10695e;
+  background: #263e54;
 }
 .btn.secondary {
   background: var(--paper);
@@ -1168,9 +1175,9 @@ h1 {
   flex-wrap: wrap;
 }
 .val-actions .btn:first-child {
-  background: #147e70;
+  background: #34516a;
   color: white;
-  border-color: #147e70;
+  border-color: #34516a;
 }
 .val-footer {
   padding: 15px 24px;
@@ -2043,8 +2050,8 @@ h1 {
     --ink: #172b43;
     --text: #34465c;
     --muted: #6c7d91;
-    --accent: #147e70;
-    --accent-soft: #e9f5f1;
+    --accent: #34516a;
+    --accent-soft: #e7eef6;
   }
 }
 /* Research desk: restrained panels, explicit inputs, and compact event feeds. */
@@ -2502,7 +2509,7 @@ textarea {
 }
 .news-story:hover {
   border-color: var(--border-strong);
-  box-shadow: 0 8px 24px #101e2e0a;
+  box-shadow: 0 8px 24px #1111130a;
 }
 .news-story.lead-story {
   grid-column: 1/-1;
@@ -3220,42 +3227,15 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 .shell-switch {
   align-self: flex-start;
   padding: .48rem .8rem;
-  color: #f0d6a1;
-  background: #192c42;
-  border: 1px solid #637185;
+  color: var(--chrome-text);
+  background: var(--toolbar);
+  border: 1px solid #736982;
   border-radius: 4px;
   font: inherit;
   font-size: .84rem;
 }
 #shell-layout, #shell-sidebar-nav { display: contents; }
 #shell-mobile-nav { display: none; }
-:root[data-shell="v2"] {
-  --accent: #755312;
-  --accent-soft: #f5eddb;
-  --gold: #755312;
-  --gold-soft: #f5eddb;
-  --focus: #9a680b;
-}
-:root[data-shell="v2"][data-theme="dark"] {
-  --bg: #090e15;
-  --paper: #121e2c;
-  --surface: #17283d;
-  --surface-2: #20344c;
-  --border: #34455b;
-  --border-strong: #53677f;
-  --ink: #edf1f6;
-  --text: #dce4ed;
-  --muted: #a7b5c6;
-  --accent: #e0be83;
-  --accent-soft: #3a3226;
-  --gold: #e0be83;
-  --gold-soft: #3a3226;
-  --focus: #f4ce8b;
-}
-[data-shell="v2"] .sidebar { background: #0c1725; border-color: #34465c; gap: .9rem; }
-[data-shell="v2"] .mark { border-radius: 2px; background: #182c43; border-color: #887450; }
-[data-shell="v2"] .mark span, [data-shell="v2"] .side-drawer[open] > summary { color: #ebc98d; }
-[data-shell="v2"] .side-nav a.active { color: #f2d9aa; background: #23364b; box-shadow: inset 3px 0 #d7b679; }
 [data-shell="v2"] .topline { margin-bottom: 0; }
 [data-shell="v2"] .terminal-tabs button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
 [data-shell="v2"] .workspace-view :is(.health-section, .health-card, .metric-card) { border-radius: 4px; }
@@ -3268,12 +3248,12 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
   gap: .55rem;
   padding: .7rem .9rem;
   color: #e3eaf2;
-  background: #16273c;
-  border-top: 2px solid #d7b679;
+  background: var(--toolbar);
+  border-top: 2px solid var(--field);
 }
 .shell-edition { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .8rem; margin-right: auto; }
-.shell-edition strong { color: #f2d9aa; }
-.shell-edition span { color: #bdc9d8; font-size: .78rem; font-variant-numeric: tabular-nums; }
+.shell-edition strong { color: #fff; }
+.shell-edition span { color: #ded6e9; font-size: .78rem; font-variant-numeric: tabular-nums; }
 #shell-tools :is(button, input, select), #shell-inspector :is(button, select) {
   max-width: 100%;
   min-height: 2.2rem;
@@ -3286,12 +3266,12 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
   font-size: .84rem;
 }
 #shell-tools .shell-bar :is(button, select) {
-  background: #20354b;
-  border-color: #62748a;
+  background: #242429;
+  border-color: #82778e;
   color: #f2f5fa;
   color-scheme: dark;
 }
-#shell-tools .shell-bar button[aria-expanded="true"] { border-color: #e1c28d; color: #f2d9aa; }
+#shell-tools .shell-bar button[aria-expanded="true"] { border-color: var(--field); color: #fff; }
 .shell-bar label, #shell-inspector label { font-size: .82rem; }
 #shell-navigation > summary { cursor: pointer; padding: .5rem .9rem; color: var(--text); font-size: .84rem; }
 .shell-shelf { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; padding: .8rem .9rem; border-top: 1px solid var(--border); }
@@ -3419,4 +3399,34 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
   #global-economy .filters, #global-economy .economy-profile-controls,
   #global-economy .economy-screen-criterion { grid-template-columns: minmax(0, 1fr); }
   #economy-screen-run { width: 100%; }
+}
+
+
+@media screen {
+  :root :is(.sidebar a, .side-drawer > summary, .mark, .shell-switch, .btn,
+    .val-button, .health-section, .health-card, .metric-card, .terminal-tabs button,
+    input, select, textarea, .tablewrap, dialog) {
+    border-radius: 2px;
+  }
+  :root :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .sidebar :focus-visible, .shell-bar :focus-visible { outline-color: #e5d2fa; }
+  :root[data-theme="dark"] :is(input[type="search"], #terminal-command-query,
+    #terminal-search, #shell-template-name):enabled {
+    background: var(--field);
+    border-color: var(--chrome-label);
+    color: #141119;
+    caret-color: #080809;
+  }
+  :root[data-theme="dark"] input[type="search"]::placeholder,
+  :root[data-theme="dark"] :is(#terminal-command-query, #terminal-search, #shell-template-name)::placeholder {
+    color: #32273f;
+    opacity: 1;
+  }
+  :root .terminal-tabs button[aria-pressed="true"] {
+    background: var(--selected);
+    color: white;
+    border-color: #829cb4;
+  }
+  .terminal-table { font-variant-numeric: tabular-nums; }
+  .terminal-table :is(td, th) { padding-block: .35rem; }
 }
