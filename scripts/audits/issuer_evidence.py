@@ -53,6 +53,7 @@ def evidence(row, cutoff):
         require(share["filing_url"] == index_url(cik, share["accession"]), "Wrong share index")
     q = row["quarterly_filing"]
     if q["status"] == "available":
+        require(q.get("form") in ("10-Q", "10-Q/A"), "Invalid quarterly form")
         dates(q["period_end"], q["filed"], cutoff)
         url = index_url(cik, q["accession"])
         require(q["source_url"] in (url, url + "l"), "Wrong quarterly index")
@@ -103,14 +104,25 @@ def annual(row, history, cutoff):
     return records
 
 
-def check_export(row, line):
+def check_export(row, line, report):
     shares = row["reported_shares"] or {}
-    fields = {"ticker": row["ticker"], "exchange": row["exchange"], "cik": row["cik"],
+    name = row["name"]
+    if name.lstrip().startswith(("=", "+", "-", "@")):
+        name = "'" + name
+    fields = {"issuer_name": name, "sic": row["sic"], "ticker": row["ticker"], "exchange": row["exchange"], "cik": row["cik"],
               "fiscal_period_end": row["period_end"], "revenue_usd": row["metrics"].get("revenue"),
               "free_cash_flow_usd": row["metrics"].get("free_cash_flow"),
               "reported_shares": shares.get("shares"), "shares_observed_date": shares.get("shares_date"),
               "shares_filed_date": shares.get("shares_filed"), "share_filing_url": shares.get("filing_url")}
-    for field in ("daily_close_usd", "daily_close_date", "market_cap_usd", "market_cap_date"):
+    unavailable = report["unavailable_strategies"]
+    for key in dict.fromkeys(("quality", "growth", "value", *report["screen_configs"], *unavailable)):
+        screen = row["screens"].get(key, {})
+        fields[key + "_score"] = screen.get("score")
+        fields[key + "_reason"] = screen.get("reason", unavailable.get(key, "not_run"))
+    market = ("daily_close_usd", "daily_close_date", "market_cap_usd", "market_cap_date",
+              "daily_close_source", "market_cap_source", "market_cap_estimated")
+    require(set(line) == set(fields).union(market), "Unexpected CSV columns")
+    for field in market:
         require(line[field] == "", "Unexpected market data in SEC CSV")
     for field, value in fields.items():
         require(line[field] == ("" if value is None else str(value)), f"CSV mismatch in {field}")
@@ -151,10 +163,10 @@ def read_site(root):
                 line = next(export, None)
                 require(line is not None and None not in line and None not in line.values(), "Invalid CSV row")
                 try:
-                    require(all(row[key] is None for key in ("market_price", "market_cap_usd",
+                    require(all(row[key] is None for key in ("market_price", "market_cap_usd", "market_cap_date",
                                 "market_cap_provenance", "published_price_history", "fmp_research")),
                             "Unexpected market data in SEC report")
-                    check_export(row, line)
+                    check_export(row, line, report)
                     evidence(row, cutoff)
                     filename = f"index-financials/{cik}.json"
                     require(row["history_path"] == filename, "Incorrect history path")

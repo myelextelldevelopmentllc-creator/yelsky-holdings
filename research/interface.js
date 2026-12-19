@@ -157,27 +157,21 @@ function renderIssuerCoverage(host) {
   const panel = tn("section", undefined, "health-section");
   panel.id = "issuer-coverage";
   const fields = ["revenue", "operating_income", "net_income", "operating_cash", "capex"];
-  const dateValid = value => typeof value === "string" && /^\d{4}-\d\d-\d\d$/.test(value)
-    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
-  const eligible = (period, filed) => dateValid(period) && dateValid(filed)
-    && period <= filed && filed < report.as_of;
   const companies = new Map();
   for (const row of report.rows) {
     if (!companies.has(row.cik)) companies.set(row.cik, []);
     companies.get(row.cik).push(row);
   }
   const entries = Array.from(companies.values(), listings => {
-    const row = listings[0], cap = row.reported_shares, q = row.quarterly_filing;
+    const row = listings[0], cap = eligibleShares(row.reported_shares);
     const tickers = listings.map(r => r.ticker).join(", ");
     const valid = fields.filter(key => {
       const proof = row.evidence?.[key];
-      return Number.isFinite(row.metrics?.[key]) && eligible(row.period_end, proof?.filed)
+      return Number.isFinite(row.metrics?.[key]) && secPeriodEligible(row.period_end, proof?.filed)
         && proof.tag && proof.accession;
     });
-    const quarter = q?.status === "available" && eligible(q.period_end, q.filed)
-      && q.accession && ["10-Q","10-Q/A"].includes(q.form) ? q.filed : "";
-    const shares = Number.isSafeInteger(cap?.shares) && cap.shares > 0
-      && eligible(cap.shares_date, cap.shares_filed) ? cap.shares_filed : "";
+    const quarter = eligibleQuarter(row)?.filed || "";
+    const shares = cap?.shares_filed || "";
     let index = "";
     if (shares && /^[0-9]{10}$/.test(row.cik) && +row.cik > 0 &&
         /^[0-9]{10}-[0-9]{2}-[0-9]{6}$/.test(cap.accession)) {

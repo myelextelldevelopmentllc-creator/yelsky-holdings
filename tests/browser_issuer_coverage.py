@@ -84,6 +84,10 @@ def check(browser, url, width, height, out, before):
     search.fill("second")
     expect(rows).to_have_count(1)
     expect(rows.first).to_contain_text("SECOND")
+    row["reported_shares"]["filing_url"] = ("https://www.sec.gov/Archives/edgar/data/"
+        "320193/000032019326000001/0000320193-26-000001-index.htm")
+    row["quarterly_filing"]["source_url"] = ("https://www.sec.gov/Archives/edgar/data/"
+        "320193/000032019326000002/0000320193-26-000002-index.html")
     row["reported_shares"]["shares_filed"] = "2026-11-17"
     row["quarterly_filing"]["filed"] = "2026-11-17"
     page.reload()
@@ -91,6 +95,19 @@ def check(browser, url, width, height, out, before):
     expect(rows.first).not_to_contain_text("2026-11-17")
     scope.select_option(index=3)
     expect(rows).to_have_count(1)
+    panel.get_by_text("SECOND", exact=True).click()
+    filing = page.locator("#terminal-filing")
+    expect(filing).to_contain_text("SECOND")
+    expect(filing.locator("a")).to_have_count(0)
+    expect(filing).not_to_contain_text("2026-11-17")
+    expect(page.locator("#monitor-body")).not_to_contain_text("2026-11-17")
+    with page.expect_download() as download:
+        page.locator("#monitor-export").evaluate("button => button.click()")
+    with open(download.value.path(), encoding="utf-8-sig") as stream:
+        export = list(csv.DictReader(stream))
+        assert len(export) == 2
+        for item in export:
+            assert all(item[key] == "" for key in ("10q_filed", "reported_shares", "observed", "filed", "share_filing"))
     assert not errors, errors
     print(width, "coverage counts, filtered CSV, detail, eligibility, zeros and issuer grouping passed")
     page.close()

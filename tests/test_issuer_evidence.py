@@ -1,4 +1,5 @@
 """Read-only audit of generated Graphite exports and independent SEC sources."""
+import csv
 import json
 import unittest
 
@@ -103,8 +104,13 @@ class IssuerEvidenceTests(unittest.TestCase):
         cutoff = date(2026, 11, 17)
         accession = "0000320193-26-000099"
         q = row["quarterly_filing"] = {
-            "status": "available", "period_end": "2026-09-30", "filed": "2026-11-09",
+            "status": "available", "form": "10-Q", "period_end": "2026-09-30", "filed": "2026-11-09",
             "accession": accession, "source_url": index_url(row["cik"], accession) + "l", "facts": []}
+        evidence(row, cutoff)
+        q["form"] = "10-K"
+        with self.assertRaisesRegex(ValueError, "quarterly form"):
+            evidence(row, cutoff)
+        q["form"] = "10-Q/A"
         evidence(row, cutoff)
         q["facts"].append({"accession": row["reported_shares"]["accession"], "filed": q["filed"]})
         with self.assertRaisesRegex(ValueError, "Quarterly filing mismatch"):
@@ -141,3 +147,23 @@ class IssuerEvidenceTests(unittest.TestCase):
             path.write_text(wrong)
             with self.assertRaisesRegex(ValueError, "CSV"):
                 audit(self.site)
+
+    def test_csv_identity_and_market_provenance(self):
+        self.mutate(self.chunk, lambda c: c["rows"][0].update(market_cap_date="2026-10-01"), "market data")
+        path = self.site / "index.csv"
+        with path.open(newline="") as f:
+            reader = csv.DictReader(f)
+            rows = list(reader)
+        for field in ("issuer_name", "sic", "daily_close_source", "market_cap_source",
+                      "market_cap_estimated", "quality_score", "growth_reason"):
+            with self.subTest(field=field):
+                with path.open("w", newline="") as f:
+                    writer = csv.DictWriter(f, fieldnames=reader.fieldnames)
+                    writer.writeheader()
+                    writer.writerows([rows[0] | {field: "changed"}, *rows[1:]])
+                with self.assertRaisesRegex(ValueError, "CSV"):
+                    audit(self.site)
+
+    def test_escaped_issuer_name_matches_report_writer(self):
+        self.db.execute("UPDATE listing_observations SET security_name='  =Test, Inc.'")
+        self.assertEqual(audit(self.build("2026-11-18"))["issuers"], 2)

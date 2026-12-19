@@ -632,7 +632,7 @@ function initIssuerMonitor() {
   function filter() {
     const term = search.value.trim().toUpperCase(), key = sort.value;
     matches = report.rows.filter(r => (r.ticker + " " + r.name + " " + r.cik).toUpperCase().includes(term));
-    const value = r => key === "filed" ? Date.parse(r.quarterly_filing?.filed) : r.metrics[key];
+    const value = r => key === "filed" ? Date.parse(eligibleQuarter(r)?.filed) : r.metrics[key];
     matches.sort((a,b) => {
       if (term && (a.ticker === term) !== (b.ticker === term)) return a.ticker === term ? -1 : 1;
       if (key !== "ticker") {
@@ -673,16 +673,19 @@ function initIssuerMonitor() {
         cell.title = fmt(r.metrics[key]);
         tr.append(cell);
       }
-      tr.append(tn("td", r.quarterly_filing?.filed || "—"), tn("td", fmt(r.reported_shares?.shares)));
+      tr.append(tn("td", eligibleQuarter(r)?.filed || "—"), tn("td", fmt(eligibleShares(r.reported_shares)?.shares)));
       $("monitor-body").append(tr);
     }
   }
   $("monitor-export").onclick = () => {
     const rows = [["cutoff","ticker","cik","venue","fiscal_end","revenue_usd","net_income_usd",
       "free_cash_flow_usd","10q_filed","reported_shares","observed","filed","share_filing"]];
-    for (const r of matches) rows.push([cutoff,r.ticker,r.cik,r.exchange,r.period_end,r.metrics.revenue,
-      r.metrics.net_income,r.metrics.free_cash_flow,r.quarterly_filing?.filed,r.reported_shares?.shares,
-      r.reported_shares?.shares_date,r.reported_shares?.shares_filed,r.reported_shares?.filing_url]);
+    for (const r of matches) {
+      const cap = eligibleShares(r.reported_shares);
+      rows.push([cutoff,r.ticker,r.cik,r.exchange,r.period_end,r.metrics.revenue,
+        r.metrics.net_income,r.metrics.free_cash_flow,eligibleQuarter(r)?.filed,cap?.shares,
+        cap?.shares_date,cap?.shares_filed,cap?.filing_url]);
+    }
     terminalCSV(rows, "graphite-" + cutoff + ".csv");
   };
   search.oninput = sort.onchange = filter;
