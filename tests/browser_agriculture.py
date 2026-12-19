@@ -1,22 +1,21 @@
 """Desktop integration check against the local synthetic SEC report."""
+import json
 import shutil
 import sys
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-url = sys.argv[1].rstrip("/") + "/"
-if urlsplit(url).hostname != "127.0.0.1":
-    raise SystemExit("Run against the local Graphite fixture")
-with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+
+def check_agriculture(browser, url, screenshot=None):
+    if urlsplit(url).hostname != "127.0.0.1":
+        raise SystemExit("Run against the local Graphite fixture")
     for width in (1440, 1280, 1920, 2560, 3440):
         page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
         page.set_default_timeout(4500)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
-        import json
         page.goto(url+"#desk")
         page.get_by_role("button",name="MACRO · Economy",exact=True).click()
         corn = page.locator("#nass-corn")
@@ -79,9 +78,9 @@ with sync_playwright() as pw:
                  stage="Planted",cropClass="Cereal",confidencePct=85,coveragePct=88,progressPct=36,ndvi=.56)
         load("Crop progress",[row,dict(row,period="2025-05-09",progressPct=57,ndvi=.59)])
         expect(panel.locator("tbody tr").last.locator("td").nth(5)).to_have_text("21")
-        if width==1440 and len(sys.argv)>2:
+        if width == 1440 and screenshot:
             panel.evaluate("node=>node.scrollIntoView({block:'center'})")
-            panel.screenshot(path=sys.argv[2])
+            panel.screenshot(path=screenshot)
         load("Crop progress",[dict(row,coveragePct=0)])
         expect(panel).to_contain_text("positive coverage")
         expect(panel.locator("table")).to_have_count(0)
@@ -95,4 +94,10 @@ with sync_playwright() as pw:
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         print(width,"passed")
         page.close()
-    browser.close()
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+        check_agriculture(browser, sys.argv[1].rstrip("/") + "/", sys.argv[2] if len(sys.argv) > 2 else None)
+        browser.close()
