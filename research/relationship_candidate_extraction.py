@@ -47,6 +47,8 @@ def _source(metadata, permission, public_cutoff):
         raise ValueError("invalid_passage_metadata")
     for key in fields:
         _bounded(metadata[key],2048 if key=="url" else 300)
+    if any(c.isspace() or ord(c)<32 or ord(c)==127 for c in metadata["url"]):
+        raise ValueError("invalid_metadata_text")
     url=urlsplit(metadata["url"])
     # Production provider controls are separate. Accept only exact EDGAR
     # archive document URLs for this SEC-specific pilot, never external links.
@@ -121,6 +123,9 @@ def extract(sentence, *, metadata, permission, aliases, public_cutoff=None):
                 continue
             a,b=next(iter(first)),next(iter(second))
             if a==b or metadata["issuer"] not in (a,b):
+                # A fully resolved but invalid alternate parse cannot be
+                # ignored merely because another punctuation variant works.
+                ambiguous=True
                 unresolved=True
                 continue
             if reverse:

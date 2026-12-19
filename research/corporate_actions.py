@@ -99,7 +99,22 @@ def _decimal(value: str | int | float | Decimal | None, name: str, *, positive: 
         raise ValueError(f"{name}_invalid") from exc
     if not parsed.is_finite() or (positive and parsed <= 0):
         raise ValueError(f"{name}_invalid")
-    return format(parsed.normalize(), "f")
+    # Decimal.normalize() rounds in the ambient context before hashing.
+    # Canonicalize the exact coefficient instead, retaining legacy signed zero.
+    sign, digits, exponent = parsed.as_tuple()
+    if parsed.is_zero():
+        return "-0" if sign else "0"
+    end = len(digits)
+    while digits[end - 1] == 0:
+        end -= 1
+        exponent += 1
+    # Match the retained-return reader's existing 100-character bound before
+    # expanding exponent notation (which could otherwise allocate huge strings).
+    point = end + exponent
+    length = (point if exponent >= 0 else end + 1 if point > 0 else 2 - exponent) + sign
+    if length > 100:
+        raise ValueError(f"{name}_invalid")
+    return format(Decimal((sign, digits[:end], exponent)), "f")
 
 
 def record_observation(db: sqlite3.Connection, *, security_id: int, action_type: str,
