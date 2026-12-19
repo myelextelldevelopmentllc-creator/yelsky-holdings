@@ -159,11 +159,25 @@
   </section>
 </section>
 <section class="workspace-view health-section" data-workspace="atlas" id="view-atlas" hidden>
-  <div class="monitor-header"><h1>ATLAS · Economy map</h1>
+  <div class="monitor-header"><h1>ATLAS</h1>
+  <label>View <select id="atlas-layer"><option>World</option><option>Globe</option><option>Maritime</option><option>Aviation</option><option>Commodities</option><option>Choropleth</option><option>Trade flows</option><option>Terrain</option><option>History</option><option>Asset ledger</option></select></label>
   <label>Geography <select id="atlas-place"></select></label>
   <button id="atlas-macro" class="btn secondary">Open in Macro</button></div>
+  <div class="monitor-controls">
+    <label>Find assets <input id="atlas-query" type="search" placeholder="Name or category"></label>
+    <label>Central longitude <input id="atlas-rotate" type="range" min="-180" max="180" value="0" step="5"></label>
+    <label>Through <input type="date" id="atlas-through"></label>
+    <button type="button" id="atlas-export" class="btn secondary">Output CSV</button>
+  </div>
+  <details><summary>Import dated observations</summary>
+    <p>Local CSV up to 2 MB. Use kind,name,longitude,latitude,date,known,destination_lon,destination_lat. Allowed categories are commodity, vessel, aircraft and trade. Dates use YYYY-MM-DD for observation and first availability. Only trade requires destination coordinates. Use plain fields without embedded commas. Files stay in this tab.</p>
+    <input id="atlas-input" type="file" accept=".csv">
+    <button id="atlas-clear" type="button" class="btn secondary">Clear imports</button>
+    <p id="atlas-import-result" role="status"></p>
+  </details>
   <div id="atlas-detail" role="status"></div>
   <svg id="atlas-map" viewBox="0 0 360 180" role="img" aria-label="Country boundaries with selected economy and imported data coverage"></svg>
+  <p id="atlas-coverage" role="status"></p><div id="atlas-ledger"></div>
   <p id="atlas-legend" class="val-note"></p>
   <p class="val-note">Natural Earth 1:110m public domain · simplified borders and geographic coverage. This view omits some small territories. Country assignments carry no sovereignty claim.</p>
 </section>
