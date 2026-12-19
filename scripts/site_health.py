@@ -78,7 +78,7 @@ def reject_constant(value):
 def fetch_manifest(site, *, opener=None):
     url = manifest_url(site)
     opener = opener if opener is not None else build_opener(NoRedirect())
-    with opener.open(Request(url, headers={"Cache-Control": "no-cache",
+    with opener.open(Request(url, headers={"User-Agent": "YELSKY-Site-Health/1.0 (+https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings)", "Cache-Control": "no-cache",
                                           "Accept": "application/json"}), timeout=30) as response:
         if (response.getcode() != 200 or response.geturl() != url
                 or response.headers.get_content_type() != "application/json"):
