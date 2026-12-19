@@ -1,4 +1,4 @@
-/* Private, in-memory annual WDI comparison. No network or persistent storage. */
+/* Annual WDI comparison. Private imports stay in memory. Public snapshots load on demand. */
 // The report builder inlines this module into a shared non-strict script.
 // A bare block can leak function declarations (Annex B) into the dashboard scope.
 let graphiteGeography;
@@ -6,6 +6,8 @@ let graphiteGeography;
   "use strict";
   const byId = id => document.getElementById(id);
   const indicators = {
+    "TX.VAL.MRCH.CD.WT": ["Merchandise exports · WTO", "current US$"],
+    "TM.VAL.MRCH.CD.WT": ["Merchandise imports · WTO", "current US$"],
     "NY.GDP.MKTP.CD": ["Nominal GDP", "current US$"],
     "NY.GDP.MKTP.KD.ZG": ["Real GDP growth", "% annual"],
     "NY.GDP.PCAP.CD": ["Nominal GDP per capita", "current US$ per person"],
@@ -23,6 +25,8 @@ let graphiteGeography;
   const indicator = byId("economy-indicator"), year = byId("economy-year");
   const search = byId("economy-search"), sort = byId("economy-sort");
   const input = byId("economy-import"), rights = byId("economy-rights");
+  const official = byId("economy-official");
+  let published = false;
   const status = byId("economy-status"), results = byId("economy-results");
   const coverage = byId("economy-coverage");
   const node = (tag, text) => {
@@ -240,7 +244,7 @@ let graphiteGeography;
       for (const raw of rows) {
         const code = raw?.countryiso3code, id = raw?.indicator?.id;
         if (!Object.prototype.hasOwnProperty.call(indicators, id))
-          throw Error("Unsupported indicator: use one of the eight documented series");
+          throw Error("Unsupported indicator: use one of the ten documented series");
         if (!economies.has(code)) { skipped++; continue; }
         const name = raw.country?.value, period = raw.date, value = raw.value;
         if (typeof name !== "string" || !name.trim() || name.length > 200 ||
@@ -248,7 +252,7 @@ let graphiteGeography;
             Number(period) < 1900 || Number(period) > 2100 ||
             !Object.prototype.hasOwnProperty.call(raw, "value") ||
             (value !== null && (typeof value !== "number" || !Number.isFinite(value))) ||
-            (value !== null && ["NY.GDP.MKTP.CD","NY.GDP.PCAP.CD","SP.POP.TOTL","SL.UEM.TOTL.ZS"].includes(id) && value < 0) ||
+            (value !== null && ["TX.VAL.MRCH.CD.WT","TM.VAL.MRCH.CD.WT","NY.GDP.MKTP.CD","NY.GDP.PCAP.CD","SP.POP.TOTL","SL.UEM.TOTL.ZS"].includes(id) && value < 0) ||
             (value !== null && id === "SL.UEM.TOTL.ZS" && value > 100))
           throw Error("Invalid annual observation");
         if (vintages.has(id) && vintages.get(id) !== meta.lastupdated)
@@ -288,9 +292,9 @@ let graphiteGeography;
     const unit = indicators[indicator.value][1];
     const available = selected.filter(r => r.value !== null).length;
     coverage.textContent = available + " reported values / " + selected.length +
-      " imported economies for " + year.value + " · " + visible.length +
+      (published ? " economies in the snapshot for " : " imported economies for ") + year.value + " · " + visible.length +
       " shown · WDI source update " + selected[0].updated + " · " + unit +
-      ". Coverage is limited to the selected files.";
+      (published ? ". Latest revisions, separate from historical equity screens." : ". Coverage is limited to the selected files.");
     const table = node("table"), head = node("thead"), hr = node("tr"), body = node("tbody");
     table.setAttribute("aria-label", "Annual economy comparison");
     for (const label of ["Economy","ISO code","Reported value (" + unit + ")","Year"]) {
@@ -308,7 +312,7 @@ let graphiteGeography;
     if (!visible.length) results.append(node("p","No imported economies match this search."));
   }
   function clear() {
-    revision++; records = []; loading = false;
+    revision++; records = []; loading = false; published = false; official.disabled = false;
     input.value = ""; rights.checked = false; input.disabled = true;
     for (const control of [indicator,year,search,sort]) control.disabled = true;
     indicator.replaceChildren(); year.replaceChildren(); search.value = ""; sort.value = "desc";
@@ -322,30 +326,58 @@ let graphiteGeography;
   year.addEventListener("change",()=>{ renderEconomyComparison(); clearScreen("Year changed. Run the screen."); });
   search.addEventListener("input",renderEconomyComparison);
   sort.addEventListener("change",renderEconomyComparison);
+  function applyBatch(parsed,publicData) {
+    records = parsed.rows;
+    published = publicData;
+    const ids = [...new Set(records.map(r => r.id))].sort();
+    setOptions(indicator,ids.map(id => [id,indicators[id][0]]),publicData ? "TX.VAL.MRCH.CD.WT" : indicator.value);
+    if (publicData) { year.replaceChildren(); search.value = ""; sort.value = "desc"; }
+    updateYears();
+    for (const control of [indicator,year,search,sort]) control.disabled = false;
+    const absent = Object.keys(indicators).filter(id => !ids.includes(id)).map(id=>indicators[id][0]);
+    status.textContent = (publicData ? "World Bank WDI · " : "Imported ") + records.length + " unique annual observations across " +
+      new Set(records.map(r => r.code)).size + " economies and " + ids.length +
+      " indicators. Excluded " + parsed.skipped + " aggregate or non-country rows." +
+      (publicData ? (absent.length ? " Unavailable: " + absent.join(", ") : "") : " Local only.");
+    renderEconomyComparison();
+    syncResearchControls(true);
+  }
+  official.addEventListener("click",async()=>{
+    const token=++revision;
+    loading = true; official.disabled = input.disabled = true;
+    status.textContent = "Loading the published World Bank snapshot…";
+    try {
+      const response=await fetch("./world-indicators.json",{credentials:"omit",redirect:"error",
+        referrerPolicy:"no-referrer",mode:"same-origin",signal:AbortSignal.timeout(30000)});
+      if(!response.ok || !response.headers.get("Content-Type")?.startsWith("application/json")) throw Error();
+      const body=await response.text();
+      if (token !== revision) return;
+      if (body.length>10000000) throw Error();
+      const pages=JSON.parse(body);
+      if(!Array.isArray(pages)||pages.length>Object.keys(indicators).length) throw Error();
+      applyBatch(parseFiles(pages),true);
+    } catch {
+      if(token===revision) status.textContent = "World Bank snapshot unavailable." +
+        (records.length ? " Previous valid batch retained." : " Try again later or import permitted files.");
+    } finally {
+      if(token===revision) { loading = false; official.disabled = false; input.disabled = !rights.checked; }
+    }
+  });
   input.addEventListener("change",async () => {
     const files = [...input.files], token = ++revision;
     if (!files.length || !rights.checked) return;
-    loading = true; input.disabled = true;
+    loading = true; official.disabled = input.disabled = true;
     try {
       if (files.length > maxFiles || files.some(f => f.size > maxBytes))
         throw Error("Choose at most 40 JSON files, each up to 2 MB");
       const parsed = parseFiles(await Promise.all(files.map(async f => JSON.parse(await f.text()))));
       if (token !== revision || !rights.checked) return;
-      records = parsed.rows;
-      const ids = [...new Set(records.map(r => r.id))];
-      setOptions(indicator, ids.sort().map(id => [id,indicators[id][0]]), indicator.value);
-      updateYears();
-      for (const control of [indicator,year,search,sort]) control.disabled = false;
-      status.textContent = "Imported " + records.length + " unique annual observations across " +
-        new Set(records.map(r => r.code)).size + " economies and " + ids.length +
-        " indicators. Excluded " + parsed.skipped + " aggregate or non-country rows. Local only.";
-      renderEconomyComparison();
-      syncResearchControls(true);
+      applyBatch(parsed,false);
     } catch (error) {
       if (token === revision) status.textContent = "Import rejected: " + error.message +
         (records.length ? ". Previous valid batch retained." : ".");
     } finally {
-      if (token === revision) { loading = false; input.disabled = !rights.checked; input.value = ""; }
+      if (token === revision) { loading = false; official.disabled = false; input.disabled = !rights.checked; input.value = ""; }
     }
   });
 })();

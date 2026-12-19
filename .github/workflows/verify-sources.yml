@@ -25,3 +25,4 @@ jobs:
           python3 -m pip install playwright
           python3 -m playwright install chromium
           python3 -u tests/browser_sources.py "https://$SITE.myel-extelldevelopmentllc.workers.dev/"
+          python3 -u tests/browser_world.py "https://$SITE.myel-extelldevelopmentllc.workers.dev/"
