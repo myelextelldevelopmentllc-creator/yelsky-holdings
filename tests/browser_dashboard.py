@@ -12,6 +12,7 @@ sys.path.insert(0,str(REPO))
 sys.path.insert(0,str(REPO/'tests'))
 parser=argparse.ArgumentParser()
 parser.add_argument('--screenshots',type=Path)
+parser.add_argument('--export-preview',type=Path)
 args=parser.parse_args()
 if args.screenshots:args.screenshots.mkdir(parents=True,exist_ok=True)
 def screenshot(page,name):
@@ -71,6 +72,9 @@ gleif_file=root/'gleif-candidates.json'
 gleif_file.write_text(json.dumps({'source':'GLEIF','query':'Aster Technologies','retrieved_at':'2026-11-28T12:00:00+00:00','candidates':[{'candidate_id':'a'*64,'lei':'5493001KJTIIGC8Y1R12','legal_name':'Aster Technologies, Inc.','jurisdiction':'US-DE','entity_status':'ACTIVE','registration_status':'ISSUED','query':'Aster Technologies','retrieved_at':'2026-11-28T12:00:00+00:00'}]}))
 relationship_file=root/'relationship-candidates.json'
 relationship_file.write_text(json.dumps({'format':'yelsky-disclosed-relationships-v1','candidates':[{'candidate_id':'synthetic-supply-link','source':{'kind':'issuer','cik':data['rows'][0]['cik'],'name':data['rows'][0]['name']},'target':{'kind':'legal_entity','legal_name':'Synthetic Components LLC','jurisdiction':'US-DE'},'kind':'supplies','evidence_url':'https://example.org/synthetic-agreement','evidence_label':'Synthetic agreement fixture','observed_at':'2026-11-28T12:00:00Z','reviewer':'','note':''}]}))
+if args.export_preview:
+ from graphite_preview import export_preview
+ export_preview(root, args.export_preview, html, data)
 with local_server(root) as base_url, sync_playwright() as p:
  executable=shutil.which('chromium') or shutil.which('google-chrome')
  options={'headless':True,'args':['--no-sandbox']}
