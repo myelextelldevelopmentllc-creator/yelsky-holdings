@@ -14,6 +14,7 @@ URL="https://yelsky-agencies.myel-extelldevelopmentllc.workers.dev/refresh"
 
 def run():
     client=build_opener(NoRedirect())
+    client.addheaders=[("User-Agent","YELSKY-Site-Health/1.0")]
     account=os.environ["ACCOUNT"]
     if not re.fullmatch("[a-fA-F0-9]{32}",account):
         raise ValueError("Account unavailable")
@@ -39,6 +40,7 @@ def run():
             except HTTPError as exc:
                 if exc.code!=403:
                     raise
+                print("Authorization pending" if exc.headers.get("X-Agency-Service")=="denied" else "Service gateway denied",flush=True)
         else:
             raise ValueError("Job authorization did not propagate")
     finally:
@@ -57,7 +59,7 @@ def run():
         with client.open(Request(URL,method="POST",data=b""),timeout=12):
             raise ValueError("Unexpected anonymous access")
     except HTTPError as exc:
-        if exc.code!=403:
+        if exc.code!=403 or exc.headers.get("X-Agency-Service")!="denied":
             raise
     print("Anonymous agency request denied")
 
