@@ -1,5 +1,11 @@
 name: Verify and publish Graphite financials
 on:
+  workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
   workflow_dispatch:
     inputs:
       source_run:
@@ -12,7 +18,10 @@ permissions:
 concurrency: graphite-financials
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && endsWith(github.workflow_ref, '/.github/workflows/sec-issuers.yml@refs/heads/main')))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -23,6 +32,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Verify trusted SEC workflow origin
+        if: github.event_name == 'workflow_dispatch'
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,12 +47,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: sec-issuer-input
-          run-id: ${{ inputs.source_run }}
+          run-id: ${{ inputs.source_run || github.run_id }}
           github-token: ${{ github.token }}
           path: data/sec-build
       - name: Generate isolated report and verify coverage
         env:
-          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit || github.sha }}
         run: |
           jq -e '.source_commit == env.SOURCE_COMMIT' data/sec-build/sources.json
           python -m research.graphite_public
