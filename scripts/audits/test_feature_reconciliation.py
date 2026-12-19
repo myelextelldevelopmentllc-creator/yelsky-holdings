@@ -34,7 +34,7 @@ class Reconciliation(unittest.TestCase):
                          {"Pending":444, "Partial":78, "Fixture verified":5, "Offline ledger tests pass":1})
         pending = [r for r in self.rows if r["Checkpoint"] == "Pending"]
         self.assertEqual(Counter(r["Implementation"] for r in pending),
-                         {"Implemented":21, "Partial":56, "Offline":24, "Open PR":52, "Missing":291})
+                         {"Implemented":21, "Partial":60, "Offline":24, "Open PR":71, "Missing":268})
         self.assertEqual(Counter(r["Priority"] for r in pending), {"P0":16, "P1":161, "P2":260, "P3":7})
 
     def test_routes_and_evidence(self):
@@ -56,7 +56,7 @@ class Reconciliation(unittest.TestCase):
                     self.assertIn(Path(path).parts[0], ("tests", "scripts", "config", "research", "cloudflare"))
                     if not expected:
                         self.assertTrue((ROOT / path).is_file(), path)
-        self.assertEqual(opened, {f"#{i}" for i in range(238, 254) if i != 249})
+        self.assertEqual(opened, {f"#{i}" for i in range(238, 258) if i != 249})
 
     def test_deferred_access_is_not_completion(self):
         deferred = {r["ID"] for r in self.rows if r["Gate"] == "Deferred access"}
