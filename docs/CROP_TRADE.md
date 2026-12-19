@@ -23,3 +23,7 @@ Run `node tests/test_crop_trade.cjs`. Generate and serve the local Graphite fixt
 ## Published control
 
 [USDA WASDE 677, November 10, 2026, page 11](https://esmis.nal.usda.gov/sites/default/release-files/796142/wasde1126.pdf#page=11) reports US wheat in million bushels for 2024/25, 2025/26 and 2026/27. All three reconcile to total use of 1,970, 2,049 and 1,856 respectively. The November 2026/27 projection has 743 ending stocks against 1,856 use. Treat all three rows as available from this bulletin date only. This tests the accounting and date filter. USDA FAS ingestion, licensing and compatibility with PSD definitions require further review.
+
+## Weekly controls
+
+The [March 5](https://apps.fas.usda.gov/export-Sales/Year2026/CAM%202-26-26.pdf#page=4) and [March 12](https://apps.fas.usda.gov/export-Sales/Year2026/CAM%203-5-26.pdf#page=4) 2026 USDA FAS transaction tables show current marketing year wheat for all destinations. The week ending February 26 has 203.1 thousand metric tons of net sales, 348.9 shipped and 4,732.2 outstanding. The week ending March 5 has 455.4, 432 and 4,755.6 respectively. Each appears on its publication date. The supplied February and March sequence contains three repeat observations. These produce zero revision at published precision and do not add to the number of distinct weeks.

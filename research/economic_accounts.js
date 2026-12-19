@@ -83,6 +83,7 @@ const aggregateTools=(()=>{
             const note=mode.value==="Crop balance"?
               "Selected editions only. Latest observations compare the earliest and latest eligible editions shown.":
               "Net sales use current marketing year totals. Dec 7, 2023 uses reported new sales less purchases and cancellations. "+
+              "Weekly tables repeat the prior week. Zero change means unchanged at published precision. "+
               "Rounding can leave a residual. Sales outstanding do not predict shipments.";
             citations.append(tn("span",note,"val-note"));
           } else study.note="No archived wheat report was published by this date.";
