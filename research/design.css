@@ -3910,6 +3910,14 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
   border-color:var(--focus);
 }
 [data-graphite] #terminal-command {border-radius:var(--corner);border:1px solid var(--focus);box-shadow:none}
+/* Command options set their foreground inline via --chrome-text. */
+[data-graphite][data-theme=dark] #terminal-command-results button[aria-selected=true] {
+  --chrome-text:var(--selection-ink);
+}
+[data-graphite][data-theme=light] #terminal-command-results button:not([aria-selected=true]) {
+  --chrome-text:var(--ink);
+  color:var(--ink);
+}
 [data-graphite] #terminal-command #terminal-command-results button[aria-selected=true] {
   color:var(--selection-ink);background:var(--selection-fill);
   border-color:currentColor;text-decoration:underline;
