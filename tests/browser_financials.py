@@ -20,9 +20,45 @@ def fixture(path):
         db.execute("UPDATE listing_observations SET classification='sec_issuer'")
         run_screens(db, Path("config/screens.json"), "2026-11-17", case.case.path / "screens.csv")
         result = build_report(db, path / "index.html", "2026-11-17", external_data=True)
+        html = path / "index.html"
+        csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+        html.write_text(html.read_text().replace("<head>", f'<head><meta http-equiv="Content-Security-Policy" content="{csp}">'))
         (path / "refresh.json").write_text(json.dumps({"build_commit": result["build_commit"]}))
     finally:
         case.tearDown()
+
+
+def check_plots(page):
+    from datetime import date, timedelta
+    expect(page.locator("#gp-plot svg")).to_be_visible()
+    def upload(kind, data):
+        page.locator("#gp-" + kind).set_input_files({"name":kind+".csv","mimeType":"text/csv","buffer":data.encode()})
+        expect(page.locator("#gp-load")).to_contain_text(kind+".csv")
+    series = "date,open,high,low,close,volume\n" + "\n".join(
+        f"{date(2026, 1, 1) + timedelta(days=i)},10,14,9,{10+i%4},1000" for i in range(45))
+    upload("price", series)
+    upload("benchmark", series)
+    upload("curve", "date,months,yield_pct\n2026-01-01,3,2.75\n2026-01-01,120,4")
+    mode = page.locator("#gp-mode")
+    assert mode.locator("option").count() == 14
+    for view in ("Financials","Candles","OHLC","Line","Area","Volume","Relative","Sovereign curve",
+                 "Sector","Correlation","Drawdown"):
+        mode.select_option(view)
+        expect(page.locator("#gp-plot svg")).to_have_attribute("aria-label", view+" · equally spaced observations")
+    mode.select_option("Factors")
+    expect(page.locator("#gp-source")).to_contain_text("quality factor peer percentiles")
+    mode.select_option("Candles")
+    page.locator("#gp-interval").select_option("week")
+    slider = page.locator("#gp-plot input")
+    before = slider.input_value()
+    slider.press("ArrowLeft")
+    assert int(before) - 1 == int(slider.input_value())
+    with page.expect_download() as export:
+        page.locator("#gp-output").click()
+    with open(export.value.path()) as file:
+        bars = list(csv.DictReader(file))
+    assert bars[0]["volume"] == "4000" and bars[-1]["label"] == "2026-02-14"
+    print("GP price, fundamental, curve, sector, relative, correlation, weekly keyboard inspection and CSV passed")
 
 
 def test_atlas_and_risk(page):
@@ -63,6 +99,11 @@ def test_atlas_and_risk(page):
     with open(export.value.path()) as file:
         first, cash = list(csv.DictReader(file))
     assert float(first["scenario_usd"]) == 400 and float(cash["scenario_usd"]) == 500
+    functions.get_by_text("Charts", exact=True).click()
+    for view in ("Allocation", "Economics"):
+        page.locator("#gp-mode").select_option(view)
+        expect(page.locator("#gp-plot svg")).to_have_attribute("aria-label", view+" · equally spaced observations")
+    functions.get_by_text("Portfolio", exact=True).click()
     page.locator("#risk-rebuild").click()
     expect(page.locator("#risk-table")).to_contain_text("No open positions")
     print("Atlas selection and zero/missing, Macro handoff, frozen risk, ledger rebuild and export passed")
@@ -77,12 +118,12 @@ def check(url, real):
             page.on("pageerror", lambda error: errors.append(str(error)))
             assert page.goto(url, timeout=90000).status == 200
             try:
-                page.wait_for_function("""window.yelskyReportReady ||
-                    document.getElementById('report-load-status')?.getAttribute('role')==='alert'""",
-                                       timeout=180000)
-                assert page.evaluate("window.yelskyReportReady === true"), page.locator("#report-load-status").inner_text()
-                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-                manifest = page.evaluate("async () => (await fetch('/refresh.json')).json()")
+                # Match the production CSP. Playwright wait_for_function uses eval in the page.
+                page.locator("#issuer-monitor:not([hidden]), #report-load-status[role=alert]").first.wait_for(
+                    state="visible", timeout=180000)
+                expect(page.locator("#monitor-body button").first).to_be_visible(timeout=30000)
+                assert page.locator("html").evaluate("el => el.scrollWidth <= innerWidth")
+                manifest = page.request.get(url.rstrip("/") + "/refresh.json").json()
                 if real:
                     assert manifest["build_commit"] == os.environ["GITHUB_SHA"]
                     assert manifest["release_policy"] == "sec_issuers_v1" and manifest["sec_issuers"] >= 3000
@@ -106,6 +147,8 @@ def check(url, real):
                 expect(link).to_be_visible()
                 page.locator("#graphite-functions").get_by_text("Charts").click()
                 expect(page.locator("#terminal-chart")).not_to_be_empty(timeout=30000)
+                if not real:
+                    check_plots(page)
                 page.locator("#graphite-functions").get_by_text("Scan").click()
                 page.get_by_role("button", name="Run scan", exact=True).click()
                 page.locator("#graphite-functions").get_by_text("Monitor").click()
