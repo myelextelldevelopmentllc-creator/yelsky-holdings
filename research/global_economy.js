@@ -929,6 +929,218 @@ function globalRelease(packet,through,countries) {
   }
   const cite=r=>r?[r.published,r.known,r.citation].join(" / "):null;
   function table(headers,rows,note) {return {headers,rows,note:label+" · "+note};}
+  if(["Ports","Corridors","Fleet","Liner","Air routes","Air operations","Visitors","Transport fuel",
+      "Airline costs","Freight rates","Mode shift","Fishing effort","Seafood","Sourcing"].includes(mode)) {
+    check(packet.permitted===true && packet.aggregate===true && text(packet.edition),
+      "Use permitted public aggregates and specify the method edition.");
+    const amount=v=>numeric(v) && v>=0;
+    const optional=v=>v===null || amount(v);
+    const count=v=>Number.isSafeInteger(v) && v>=0 && v<=1e12;
+    const ratio=(a,b)=>a!==null && b>0?100*a/b:null;
+    const bounds=r=>amount(r.low) && amount(r.estimate) && amount(r.high) && r.low<=r.estimate && r.estimate<=r.high;
+    const evidence="Published / known / source";
+    function monthly(fields,validate) {
+      return latest(r=>{
+        const keys=fields.split(" ").map(name=>r[name]);
+        check(keys.every(text) && text(r.month) && day(r.month+"-01") && r.month<r.published.slice(0,7),
+          "Check group identifiers and completed YYYY-MM before publication.");
+        check(validate(r),"Check "+mode+" units, bounds and coverage.");
+        return [r.month,...keys];
+      }).sort((a,b)=>b.month.localeCompare(a.month));
+    }
+    const note=packet.edition+" · Completed months · ";
+    const currency=s=>text(s) && /^[A-Z]{3}$/.test(s);
+    if(mode==="Airline costs") {
+      const data=monthly("carrier scope",r=>currency(unit) && amount(r.asm) && amount(r.rpm) && r.rpm<=r.asm &&
+        amount(r.revenue) && amount(r.passenger) && r.passenger<=r.revenue && amount(r.cost) &&
+        optional(r.fuel) && optional(r.labor) && (r.fuel??0)+(r.labor??0)<=r.cost);
+      return table(["Month","Carrier","Scope",evidence,"ASM","RPM","Yield / RPM","RASM","CASM","Fuel","Labor","Other"],
+        data.map(r=>[r.month,r.carrier,r.scope,cite(r),r.asm,r.rpm,r.rpm?r.passenger/r.rpm:null,
+          r.asm?r.revenue/r.asm:null,r.asm?r.cost/r.asm:null,r.fuel,r.labor,
+          r.fuel===null || r.labor===null?null:r.cost-r.fuel-r.labor]),
+        note+"Currency units per mile of passenger or seat capacity. Match accounts and service scope.");
+    }
+    if(mode==="Freight rates") {
+      const data=monthly("route routeClass container pricing",r=>currency(unit) &&
+        ["Spot","Contract"].includes(r.pricing) && ["TEU","FEU"].includes(r.container) && optional(r.rate));
+      const index=new Map();
+      const key=(r,m)=>JSON.stringify([r.route,r.routeClass,r.container,r.pricing,m]);
+      for(const r of data) index.set(key(r,r.month),r);
+      return table(["Month","Route","Class","Container","Pricing",evidence,"Rate","Prior rate","Change %","Prior evidence"],
+        data.map(r=>{
+          const month=new Date(Date.parse(r.month+"-01")-86400000).toISOString().slice(0,7);
+          const prior=index.get(key(r,month));
+          return [r.month,r.route,r.routeClass,r.container,r.pricing,cite(r),r.rate,prior?.rate??null,
+            prior?.rate>0 && r.rate!==null?100*(r.rate/prior.rate-1):null,cite(prior)];
+        }),note+"Month-on-month per container with identical route, class and pricing basis. No conversion.");
+    }
+    if(mode==="Mode shift") {
+      const modes=["Sea","Rail","Road","Air"];
+      const data=monthly("route fromMode toMode",r=>currency(unit) && modes.includes(r.fromMode) &&
+        modes.includes(r.toMode) && r.fromMode!==r.toMode && amount(r.tonnes) && amount(r.fromPct) &&
+        amount(r.toPct) && r.fromPct+r.toPct<=100 && amount(r.requestPct) && r.requestPct<=100 &&
+        amount(r.freeTonnes) && amount(r.fromCost) && amount(r.toCost));
+      return table(["Month","Route","From","To",evidence,"Requested t","Shift t","Unfilled t","New from %","New to %","Cost change"],
+        data.map(r=>{
+          const requested=r.tonnes*(r.fromPct/100)*(r.requestPct/100);
+          const moved=Math.min(requested,r.freeTonnes), share=ratio(moved,r.tonnes);
+          return [r.month,r.route,r.fromMode,r.toMode,cite(r),requested,moved,requested-moved,
+            share===null?null:Math.max(0,r.fromPct-share),share===null?null:r.toPct+share,moved*(r.toCost-r.fromCost)];
+        }),note+"Independent hypothetical shifts capped at spare tonnes, cost per tonne held fixed. No execution.");
+    }
+    if(mode==="Fishing effort") {
+      const data=monthly("jurisdiction zone zoneVersion flag gear",r=>unit==="hours" && r.coarse===true &&
+        text(r.method) && bounds(r) && amount(r.areaKm2) && r.areaKm2>0 && typeof r.protected==="boolean" &&
+        (r.authorizations===null || count(r.authorizations)) && text(r.authority));
+      const grouped=new Map(), key=r=>JSON.stringify([r.month,r.jurisdiction,r.zone,r.zoneVersion,r.flag]);
+      for(const r of data) {
+        const g=grouped.get(key(r))??{total:0,area:r.areaKm2,protected:r.protected,method:r.method};
+        check(g.area===r.areaKm2 && g.protected===r.protected && g.method===r.method,"Verify matching zone and effort method.");
+        g.total+=r.estimate;
+        grouped.set(key(r),g);
+      }
+      return table(["Month","Jurisdiction","Zone / edition","Flag","Gear",evidence,"Hours low","Model h","High","Gear %","Protected h/km²","Authority","Authorizations","Method"],
+        data.map(r=>[r.month,r.jurisdiction,r.zone+" / "+r.zoneVersion,r.flag,r.gear,cite(r),r.low,r.estimate,r.high,
+          ratio(r.estimate,grouped.get(key(r)).total),r.protected?r.estimate/r.areaKm2:null,r.authority,r.authorizations,r.method]),
+        note+"Modeled effort by zone and flag. Authority counts are separate aggregate statistics. No catch or violation inference.");
+    }
+    if(mode==="Seafood") {
+      const data=latest(r=>{
+        check(year(r.year) && r.year<r.published.slice(0,4) && countries.has(r.country) && text(r.species) &&
+          ["Capture","Aquaculture","Landings"].includes(r.series) && ["Live","Processed","Landed"].includes(r.weight) &&
+          (r.series==="Landings")===(r.weight==="Landed") && unit==="tonnes" && typeof r.suppressed==="boolean" &&
+          (r.suppressed?r.tonnes===null && r.value===null:amount(r.tonnes) && optional(r.value)) &&
+          (r.series==="Landings"?currency(r.currency):r.value===null),"Check species, annual production basis, value and suppression.");
+        return [r.year,r.country,r.species,r.series,r.weight];
+      });
+      return table(["Year","Country","Species","Series","Weight",evidence,"Tonnes","Currency","Ex-vessel value","Per tonne","Disclosure"],
+        data.map(r=>[r.year,r.country,r.species,r.series,r.weight,cite(r),r.tonnes,r.series==="Landings"?r.currency:null,r.value,
+          r.tonnes>0 && r.value!==null?r.value/r.tonnes:null,r.suppressed?"Suppressed":"Published"]),
+        packet.edition+" · Separate annual live, processed and landed weight. Suppression excludes both value and quantity.");
+    }
+    if(mode==="Sourcing") {
+      const data=monthly("issuer region species",r=>unit==="tonnes" && text(r.disclosure) &&
+        day(r.disclosed) && r.disclosed<=r.published && amount(r.regionTonnes) && amount(r.issuerTonnes) &&
+        r.regionTonnes<=r.issuerTonnes && optional(r.production) && text(r.productionBasis));
+      const series=new Map();
+      for(const r of data) {
+        const id=JSON.stringify([r.issuer,r.species,r.month]);
+        const group=series.get(id)??{total:r.issuerTonnes,sum:0};
+        group.sum+=r.regionTonnes;
+        check(group.total===r.issuerTonnes && group.sum<=group.total,"Reconcile supplier regions to disclosed total.");
+        series.set(id,group);
+      }
+      return table(["Month","Issuer","Region","Species",evidence,"Disclosed","Filing","Sourced t","Issuer share %","Regional production t","Basis"],
+        data.map(r=>[r.month,r.issuer,r.region,r.species,cite(r),r.disclosed,r.disclosure,r.regionTonnes,
+          ratio(r.regionTonnes,r.issuerTonnes),r.production,r.productionBasis]),
+        note+"Company share by disclosed region and species. Aggregate production is context only. No supplier or vessel attribution.");
+    }
+    if(mode==="Ports") {
+      const data=monthly("port terminal cargo",r=>["tonnes","TEU"].includes(unit) &&
+        ["Oil","LNG","Container","Bulk","Other"].includes(r.cargo) && (unit!=="TEU" || r.cargo==="Container") &&
+        text(r.infrastructure) && (r.owner===null || text(r.owner)) &&
+        count(r.arrivals) && count(r.departures) && count(r.sample) && r.sample<=r.arrivals &&
+        (r.sample?amount(r.waitHours) && count(r.queued) && r.queued<=r.sample:r.waitHours===null && r.queued===null) &&
+        optional(r.throughput) && optional(r.capacity) && optional(r.portTotal) &&
+        (r.portTotal===null || r.throughput===null || r.portTotal>=r.throughput));
+      const denominators=new Map();
+      for(const r of data) {
+        const key=JSON.stringify([r.port,r.cargo,r.month]);
+        const group=denominators.get(key)??{total:r.portTotal,sum:0};
+        group.sum+=r.throughput??0;
+        check(group.total===r.portTotal && (group.total===null || group.sum<=group.total),
+          "Reconcile terminal coverage to one port total per cargo and month.");
+        denominators.set(key,group);
+      }
+      return table(["Month","Port","Terminal","Cargo",evidence,"In","Out","Sample","Queued %","Mean wait h",
+        "Throughput","Port share %","Monthly capacity","Use %","Reported owner","Infrastructure"],
+        data.map(r=>[r.month,r.port,r.terminal,r.cargo,cite(r),r.arrivals,r.departures,r.sample,ratio(r.queued,r.sample),
+          r.sample?r.waitHours/r.sample:null,r.throughput,ratio(r.throughput,r.portTotal),r.capacity,
+          ratio(r.throughput,r.capacity),r.owner,r.infrastructure]),
+        note+"Queues and wait times use sampled arrivals only. Port share uses matching cargo. Capacity is monthly nameplate.");
+    }
+    if(mode==="Corridors" || mode==="Fleet") {
+      if(mode==="Corridors") {
+        const data=monthly("origin destination commodity",r=>unit==="tonnes" && r.origin!==r.destination &&
+          bounds(r) && text(r.method) && optional(r.observed));
+        return table(["Month","From","To","Commodity",evidence,"Reported","Low","Estimate","High","Method"],
+          data.map(r=>[r.month,r.origin,r.destination,r.commodity,cite(r),r.observed,r.low,r.estimate,r.high,r.method]),
+          note+"Directional intervals from supplied models. Keep estimates separate from reported flows.");
+      }
+      const data=monthly("region fleet commodity",r=>unit==="vessel-days" && count(r.available) && count(r.operating) &&
+        r.operating<=r.available && count(r.eligibleDays) && r.eligibleDays>0 && text(r.method) &&
+        bounds(r) && r.high<=r.available && count(r.covered) && r.covered<=r.available);
+      return table(["Month","Region","Fleet","Commodity",evidence,"Available","Operating","Use %","Covered %","Min days",
+        "Storage low","Estimate","High","Method"],
+        data.map(r=>[r.month,r.region,r.fleet,r.commodity,cite(r),r.available,r.operating,ratio(r.operating,r.available),
+          ratio(r.covered,r.available),r.eligibleDays,r.low,r.estimate,r.high,r.method]),
+        note+"Storage ranges in vessel-days are supplied estimates. Idle time alone cannot establish storage or cargo quantity.");
+    }
+    if(mode==="Liner") {
+      const data=monthly("scope origin partner",r=>unit==="index points" && optional(r.value) &&
+        (r.scope==="Bilateral"?r.partner!=="World" && r.origin!==r.partner:
+          ["Country","Port"].includes(r.scope) && r.partner==="World"));
+      const index=new Map();
+      const key=(r,m)=>JSON.stringify([r.scope,r.origin,r.partner,m]);
+      for(const r of data) index.set(key(r,r.month),r);
+      return table(["Month","Scope","From","Partner",evidence,"Index","Prior year","Change (pt)","Prior evidence"],
+        data.map(r=>{
+          const prior=index.get(key(r,(Number(r.month.slice(0,4))-1)+r.month.slice(4)));
+          const earlier=prior?.value??null;
+          return [r.month,r.scope,r.origin,r.partner,cite(r),r.value,earlier,
+            earlier!==null && r.value!==null?r.value-earlier:null,cite(prior)];
+        }),note+"Same month last year within the selected edition. Index points do not measure tonnage.");
+    }
+    if(mode==="Air routes") {
+      const data=monthly("origin destination carrier",r=>unit==="miles" && r.origin!==r.destination && count(r.flights) &&
+        count(r.cargoFlights) && r.cargoFlights<=r.flights && count(r.seats) &&
+        amount(r.asm) && amount(r.rpm) && r.rpm<=r.asm && (r.flights>0 || r.seats===0 && r.asm===0));
+      const groups=new Map(), unique=r=>JSON.stringify([r.month,r.origin]);
+      for(const r of data) {
+        const group=groups.get(unique(r))??{total:0,dest:new Map(),hhi:0};
+        group.total+=r.flights;
+        check(Number.isSafeInteger(group.total),"Service count exceeds supported precision.");
+        if(r.flights) group.dest.set(r.destination,(group.dest.get(r.destination)??0)+r.flights);
+        groups.set(unique(r),group);
+      }
+      for(const g of groups.values()) for(const flights of g.dest.values()) g.hhi+=10000*(flights/g.total)**2;
+      return table(["Month","From","To","Carrier",evidence,"Flights","Cargo flights","Seats","ASM","RPM","Load %","Destinations","Origin HHI"],
+        data.map(r=>{
+          const g=groups.get(unique(r));
+          return [r.month,r.origin,r.destination,r.carrier,cite(r),r.flights,r.cargoFlights,r.seats,r.asm,r.rpm,
+            ratio(r.rpm,r.asm),g.dest.size,g.total?g.hhi:null];
+        }),note+"RPM / available seat miles. HHI sums squared destination flight shares × 10,000 across supplied carriers for each origin and month.");
+    }
+    if(mode==="Air operations") {
+      const data=monthly("airport carrier",r=>unit==="flights" &&
+        ["scheduled","cancelled","diverted","late","weather","carrierDelay","other"].every(k=>count(r[k])) &&
+        r.cancelled+r.diverted+r.late<=r.scheduled && r.weather+r.carrierDelay+r.other===r.late);
+      return table(["Month","Airport","Carrier",evidence,"Scheduled","Cancelled %","Diverted %","On time %","Late","Weather","Carrier cause","Other"],
+        data.map(r=>{
+          const eligible=r.scheduled-r.cancelled-r.diverted;
+          return [r.month,r.airport,r.carrier,cite(r),r.scheduled,ratio(r.cancelled,r.scheduled),ratio(r.diverted,r.scheduled),
+            ratio(eligible-r.late,eligible),r.late,r.weather,r.carrierDelay,r.other];
+        }),note+"On time excludes cancellations and diversions. Late counts use one primary cause per flight and the supplied threshold.");
+    }
+    if(mode==="Visitors") {
+      const data=monthly("region origin",r=>unit==="visits" && count(r.visits) &&
+        count(r.overnight) && r.overnight<=r.visits && count(r.nights) && r.nights>=r.overnight &&
+        (r.overnight>0 || !r.nights));
+      return table(["Month","Region","Origin",evidence,"Visits","Overnight %","Nights","Mean stay (nights)"],
+        data.map(r=>[r.month,r.region,r.origin,cite(r),r.visits,ratio(r.overnight,r.visits),r.nights,
+          r.overnight?r.nights/r.overnight:null]),note+"Published visitor series only. Passenger traffic does not establish tourism.");
+    }
+    const data=monthly("transport region fuel boundary",r=>["tonne-km","passenger-km"].includes(unit) &&
+      ["Aviation","Shipping"].includes(r.transport) && amount(r.activity) && bounds(r) &&
+      text(r.factorSource) && day(r.factorPublished) && r.factorPublished<=r.published && amount(r.kgCO2ePerKg) &&
+      text(r.assumption) && text(r.interval));
+    return table(["Month","Mode","Region","Fuel",evidence,"Boundary","Activity","Low kg","Fuel kg","High kg",
+      "kg CO₂e/kg","g CO₂e/unit low","Estimate","High","Interval","Factor date and source","Assumption"],
+      data.map(r=>[r.month,r.transport,r.region,r.fuel,cite(r),r.boundary,r.activity,r.low,r.estimate,r.high,
+        r.kgCO2ePerKg,...[r.low,r.estimate,r.high].map(v=>r.activity?v*r.kgCO2ePerKg*1000/r.activity:null),
+        r.interval,r.factorPublished+" · "+r.factorSource,r.assumption]),
+      note+"Fuel in kg from the supplied demand model. Intensity range holds the emission factor fixed. No conversion between freight and passenger activity.");
+  }
   if(mode==="Services") {
     check(text(packet.edition) && Array.isArray(packet.classes) && packet.classes.length &&
       packet.classes.length<=500 && packet.classes.every(text),"Supply the EBOPS edition and allowed classes.");
@@ -1145,13 +1357,19 @@ function initGlobalReleases(countries) {
   help.append(tn("summary","File fields and methods"));
   for(const line of [
     "Supply mode, source, basis, unit and rows. Each row needs published, known and citation. Dates YYYY-MM-DD. Use null for unavailable numbers.",
+    "Monthly transport · permitted and aggregate true, edition, month YYYY-MM. Ports · port, terminal, infrastructure, owner, cargo, arrivals, departures, sample, queued, waitHours total, throughput, portTotal, capacity.",
+    "Corridors · origin, destination, commodity, observed, method, low, estimate, high. Fleet · region, fleet, commodity, available, operating, covered, eligibleDays, method, low, estimate, high. Liner · scope, origin, partner, value.",
+    "Air routes · origin, destination, carrier, flights, cargoFlights, seats, asm, rpm. Air operations · airport, carrier, scheduled, cancelled, diverted, late, weather, carrierDelay, other. Visitors · region, origin, visits, overnight, nights.",
+    "Transport fuel · transport, region, fuel, boundary, activity, low, estimate, high, kgCO2ePerKg, factorSource, factorPublished, assumption, interval.",
+    "Airline costs · carrier, scope, asm, rpm, passenger, revenue, cost, fuel, labor. Freight rates · route, routeClass, container, pricing, rate. Mode shift · route, fromMode, toMode, tonnes, fromPct, toPct, requestPct, freeTonnes, fromCost, toCost.",
+    "Fishing effort · jurisdiction, zone, zoneVersion, flag, gear, coarse, protected, areaKm2, method, low, estimate, high, authority, authorizations. Seafood · year, country, species, series, weight, suppressed, tonnes, currency, value. Sourcing · issuer, region, species, disclosed, disclosure, regionTonnes, issuerTonnes, production, productionBasis.",
     "Services · edition, classes. Annual reporter, partner, year, code, flow (Imports or Exports) and value. Facilitation · reporter, article, measure, updated, implementation, singleWindow and enquiry.",
     "Export complexity · period (year), edition, reporters, products. Rows need year, edition, reporter, product and exports. Diversity counts products with revealed comparative advantage ≥ 1. Ubiquity counts qualifying reporters. Mean ubiquity averages those product counts within each reporter.",
     "Climate · daily start and end, kind (Station or Grid), location, variable, level, history and reference. Supply date, value, normal, quality (Accepted, Flagged or Missing) and revision.",
     "Storage, Exchange and Reserves · market, location, minutes, start and exclusive end in UTC. Each row needs at (YYYY-MM-DDTHH:mmZ) and version. Storage (MW) · chargeMW, dischargeMW, availableMW and energyMWh. Exchange (MW) · add to in header, from (location), to, scheduledMW and physicalMW per row. Reserves (e.g. USD/MW-h) · product in header and row, price, requiredMW and awardedMW.",
     "Electricity · one market, location, currency/MWh, resolution in minutes, start and exclusive end. Use YYYY-MM-DDTHH:mmZ. Supply at, product (Day ahead, Real time or Intraday), version, price, energy, congestion and loss. SD requires a complete window."
   ]) help.append(tn("p",line,"val-note"));
-  panel.append(tn("summary","Regional releases · trade, climate and electricity"),
+  panel.append(tn("summary","Regional releases · trade, climate, electricity and transport"),
     tn("p","Private permitted files only. Atlas Through controls release eligibility. Filtering narrows the table and keeps the full calculation sample.","val-note"),
     bar,help,status,output);
   $("atlas-detail").before(panel);
