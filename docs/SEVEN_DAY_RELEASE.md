@@ -30,3 +30,25 @@ Work on independent items as soon as dependencies allow. At each handoff record 
 2. Run registry validation, all Python tests, scripts/check_javascript.py and the four browser suites. Validate the full SEC build and inspect coverage, freshness, split-adjusted share provenance, source URLs and data gaps. Keep the original-document proxy disabled pending clearance.
 3. Preserve the prior known-good artifact and private records. Rehearse rollback. Publish the reviewed build to the [existing Worker](https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev). Remove old visual entry points only after their essential workflows work in the replacement.
 4. Check refresh.json, anonymous research, owner-only writes, a second account denial, exports, restored settings, error states and the next scheduled refresh. Roll back if security, data integrity or essential workflows regress. A successful build alone cannot close the release.
+
+## December 19 reconciliation
+
+The December 13 master implementation audit mapped 170 IDs to related implementation or test locations and 41 to sampled synthetic observations. Neither measure establishes feature acceptance. The original feature, sprint and coverage registries agree on 528 IDs across 13 modules and 35 blueprint chapters. Keep the V8 and Imperial Graphite preview evidence separate from the production Worker and the implementation in this repository.
+
+| Work | Evidence | What remains |
+|---|---|---|
+| Refresh precheck and UI | #168 restored the reviewed clock fixture and cloud browser compatibility. #169 introduced common Graphite styling and retained user preferences. | Verify the actual nine-workspace Graphite experience. The shared theme alone does not migrate that prototype. |
+| Filing evidence | #167 checks issuer, directory, accession, filing date and missing sources. #171 removes original-document mirroring while preserving direct links. | Verify real issuer input through published report, including usability when no price is licensed. Keep SEC-reported shares separate from estimated capitalization. |
+| Live service | #172 checks manifest status, type, timestamps and completeness. [Hosted check 50433108477](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50433108477) received HTTP 403. | Determine the intended Cloudflare audience and use an approved authenticated monitor if required. Never weaken Access to make a check green. |
+| Data isolation | #173 separates the public SEC/listings build and deployment. Local optional providers remain available under their own controls. | Verify both exchange file licenses, provider-specific agreements, security acceptance and a rollback artifact. A data-reduced build is not feature parity. |
+| Financial accuracy | #174 addresses conflicting dated cap inputs, evidence linkage and mismatched return intervals. | Verify source and export parity, delisted membership, stale quotes and missing debt. Require matched adjustment methods and show observation counts. |
+
+### Required migration scenarios from the December 13 audit
+
+- Compare the current scan export against the 29-column V8 reference. Check row counts, dates, sort order, units, evidence, exclusions and missing values. Test export from price and risk workspaces.
+- Switch holdings without rebuilding the risk basket. Compare constituent weights and the basket ID before and after drilldown. Carry the selected country from Macro to Atlas.
+- Reconcile all nine workspaces, 14 chart modes and ten Atlas views against the approved design and existing browser workflows. Test keyboard-only and phone navigation. Synthetic interactions remain design evidence only.
+- Check statement, source, revision and export together after changing the cutoff. Preserve historical observations when an economic release changes within the same vintage. Surface unknown net debt and withhold unsupported per-share outputs.
+- Require source-specific evidence before enabling AI retrieval, uploads or recommendations. Verify private account separation and cited abstention behavior.
+
+The public preview is a design reference. Preserve the existing application as a rollback artifact during migration, then retire its visual entry points once equivalent essential flows pass in the redesigned app.
