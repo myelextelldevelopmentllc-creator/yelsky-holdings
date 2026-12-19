@@ -1,0 +1,17 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const src=fs.readFileSync("research/market_views.js","utf8");
+const run=vm.runInNewContext(src.slice(src.indexOf("function publicationReview("))+";"+ "publicationReview");
+const row={id:"A",issued:"2025-03-01",known:"2025-03-03",source:"Synthetic",version:1};
+const batch=(mode,rows,extra={},day="2025-05-01")=>run({permitted:true,publicOnly:true,publisher:"Test",mode,rows,...extra},day).rows;
+const edit={version:2,issued:"2025-04-01",known:"2025-04-02"};
+const x={...row,assignee:"Organization",family:"F",jurisdiction:"JP",priority:"2024-01-01",scheme:"IPC",classEdition:"v1",code:null,theme:null};
+const out=batch("Patents",[x,{...x,id:"2",jurisdiction:"US"},{...x,id:"3"}]);
+assert.equal(out[0].at(-1),2);
+assert.equal(out[0][7],"Unknown");
+assert.throws(()=>batch("Patents",[{...x,theme:"Technology"}]),/classification/);
+const a={...row,institutions:["B","A"],patents:["P"]};
+const edges=batch("Research",[a,{...a,id:"2",institutions:["A","B"],patents:[]}]);
+assert.equal(edges.find(x=>x[0]==="Shared work")[3],2);
+assert.equal(edges.filter(x=>x[0]==="Patent reference").length,1);
+assert.throws(()=>batch("Research",[{...a,institutions:["A","A"]}]),/unique/);
+console.log("Publication families, unknown classifications, institution pairs and patent references passed.");

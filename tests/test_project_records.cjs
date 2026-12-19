@@ -1,0 +1,17 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const src=fs.readFileSync("research/market_views.js","utf8");
+const run=vm.runInNewContext(src.slice(src.indexOf("function publicationReview("))+";"+ "publicationReview");
+const row={id:"A",issued:"2025-03-01",known:"2025-03-03",source:"Synthetic",version:1};
+const batch=(mode,rows,extra={},day="2025-05-01")=>run({permitted:true,publicOnly:true,publisher:"Test",mode,rows,...extra},day).rows;
+const edit={version:2,issued:"2025-04-01",known:"2025-04-02"};
+const a={...row,theme:"Compute",organizations:["Org"],issuer:"Org",association:"Reference",status:"Active",start:"2025-01-01",end:null};
+const opts={taxonomy:"T1",minimumProjects:2};
+const list=batch("Projects",[a,{...a,id:"B"},{...a,id:"C",theme:"Data"}],opts);
+assert.equal(list.length,2);
+assert.equal(list[0][1],2);
+assert.throws(()=>batch("Projects",[{...a,issuer:"Other"}],opts),/participation/);
+assert.throws(()=>batch("Projects",[{...a,association:null}],opts),/participation/);
+const s={...row,organism:"Plant",mission:"M",theme:"Monitoring",date:"2024-01-01",organization:null,association:null};
+assert.equal(batch("Space studies",[s])[0][2],"M");
+assert.throws(()=>batch("Space studies",[{...s,organization:"Unsupported"}]),/citation/);
+console.log("Theme ranking, minimum project coverage, public mission metadata and unsupported issuer links passed.");
