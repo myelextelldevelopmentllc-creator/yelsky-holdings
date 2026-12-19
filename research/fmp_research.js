@@ -337,16 +337,33 @@ function secSubmissionReview(source, issuer, cutoff, notesOnly = false) {
   if (primary.length !== 1) throw Error("Expected one matching primary filing document.");
   const raw = primary[0].match(/<TEXT>([\s\S]*?)<\/TEXT>/i)?.[1];
   if (!raw) throw Error("Primary document has no text.");
-  if (notesOnly) {
+  if (notesOnly===true) {
     if (!form.startsWith("10-K")) throw Error("Annual notes require a 10-K or 10-K/A.");
     return {cik, accession, form, period, filed, url, notes:annualSecNotes(raw,cik,period)};
   }
+  function readLines(raw) {
   const clean = raw.replace(/<(script|style|ix:header|ix:hidden)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
     .replace(/<\/?(?:p|div|li|br|h[1-6]|tr|table)\b[^>]*>/gi, "\n")
     .replace(/<[^<>]+>/g, " ").replace(/&(?:nbsp|#160|#xa0);/gi, " ")
     .replace(/&(?:#8217|rsquo);/gi, "'").replace(/&amp;/gi, "&");
   const lines = clean.split(/\r?\n/).map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
   if (lines.length > 150000) throw Error("Too many document lines for this view.");
+  return lines;
+  }
+  const lines=readLines(raw);
+  if (notesOnly==="passages") {
+    const matches=filingPassages(lines,form);
+    for (const doc of documents) {
+      const type=doc.match(/^\s*<TYPE>(EX-10(?:[.\-]\d+)?)\s*$/im)?.[1];
+      const sequence=doc.match(/^\s*<SEQUENCE>(\d+)\s*$/im)?.[1];
+      if (!type || !sequence || sequence==="1") continue;
+      const contract=doc.match(/<TEXT>([\s\S]*?)<\/TEXT>/i)?.[1];
+      if (!contract) continue;
+      matches.push(...filingPassages(readLines(contract),type+" #"+sequence,true));
+      if (matches.length>2000) throw Error("Too many passage candidates. Review individual contracts.");
+    }
+    return {cik,accession,form,period,filed,url,matches};
+  }
   const kinds = form.startsWith("8-K") ? {
     "1.03": ["Bankruptcy or receivership", /bankruptcy|receivership/i],
     "4.01": ["Auditor changes", /accountant|auditor/i],
@@ -435,6 +452,7 @@ function renderSecComparison(host, row, cutoff) {
         reports.push(r);
       }
       reports.sort((a,b) => a.filed.localeCompare(b.filed) || a.accession.localeCompare(b.accession));
+      if (notesOnly==="passages") {renderFilingPassages(output,reports);return;}
       if (notesOnly) {
         output.append(valElement("p","Reported USD facts only. Check members for overlap, omissions and eliminations. Maturity buckets may be incomplete. Each filing stands alone.","val-note"),
           ...reports.map(renderNoteTables));
@@ -501,6 +519,7 @@ function renderSecComparison(host, row, cutoff) {
   box.append(valElement("summary","SEC filing comparison · risks, legal proceedings, auditors and 8-K items"),
     valElement("p",row.ticker+" · Select local complete submission .txt files for one issuer. Review extracted passages at the source. Heading matches are leads only. Formatting changes can produce differences. No uploads or exports.","val-note"),
     grid,action("Read filing sections",() => read(false)),
+    action("Review events and covenants",()=>read("passages")),
     action("Annual XBRL notes",() => read(true)),
     valElement("p","10-K inline XHTML · segment and geographic revenue, debt maturities and stock compensation · USD","val-note"),output);
 }
@@ -627,4 +646,72 @@ function renderNoteTables(r) {
     rows:r.notes.rows.map(f => [f.tag, f.member ? f.group+" · "+f.member : "Consolidated",
       f.start ?? "At period end", money(f.value), "ID · " + f.context])}));
   return box;
+}
+
+// Candidate lines are never promoted to facts. Preserve conflicting amendments.
+function filingPassages(lines,documentName,contract=false) {
+  const matches=[];
+  let section="Unidentified section";
+  const positive=/\b(?:improved|outperformed|exceeded expectations|raised guidance|record profit)\b/i;
+  const negative=/\b(?:deteriorated|underperformed|missed expectations|lowered guidance|material weakness)\b/i;
+  for (const [index,line] of lines.entries()) {
+    const heading=line.match(/^(?:item|section|article)\s+[\dA-Z.()\-]+\b/i);
+    if (heading) section=heading[0];
+    const uncertain=/\b(?:may|might|could|would|if|possible|hypothetical|potential|risk of)\b/i.test(line);
+    const negated=/\b(?:not|no|never|denied|without|neither|withdrawn|rescinded)\b/i.test(line);
+    const actor=line.match(/\b(?:SEC|DOJ|FTC|FDA|EPA|CFPB|OCC|Federal Reserve|Department of Justice|Securities and Exchange Commission)\b/i)?.[0];
+    const iso=line.match(/\beffective(?: as of| on)?\s+(\d{4}-\d\d-\d\d)\b/i)?.[1];
+    const effective=iso && Number.isFinite(Date.parse(iso)) && new Date(iso).toISOString().slice(0,10)===iso?iso:null;
+    function add(topic,signal,detail) {
+      if (matches.length>=2000 || line.length>12000) throw Error("Passage limit exceeded. Review the source directly.");
+      matches.push({topic,documentName,section,line:index+1,signal,detail,effective,text:line});
+    }
+    const caveat=negated?"Negation or withdrawal":uncertain?"Conditional":"Review";
+    if (!contract) {
+      if (/\b(?:layoffs?|laid off|workforce reduction|reduction in force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i.test(line))
+        add("Workforce",caveat,line.match(/\b[\d,]+ (?:positions|employees|jobs|workers)\b/i)?.[0]||"Count not extracted");
+      if (actor && /\b(?:investigation|enforcement action|consent order|subpoena|settlement|notice of violation|final rule|approval)\b/i.test(line))
+        add("Regulatory",caveat,actor);
+      const up=line.match(positive)?.[0], down=line.match(negative)?.[0];
+      if (up || down) add("Tone",negated||uncertain?caveat:up&&down?"Mixed":up?"Positive wording":"Negative wording",
+        [up,down].filter(Boolean).join(" · "));
+    }
+    if (/\b(?:covenants?|leverage ratio|interest coverage ratio|debt service coverage|restricted payments?|minimum liquidity)\b/i.test(line)) {
+      const limit=line.match(/(?:not (?:exceed|less than|greater than)|at (?:most|least)|no (?:more|less) than|less than|greater than|[<>]=?)\s*\$?[\d,.]+(?:\s*(?::\s*1(?:\.0+)?|to 1(?:\.0+)?|%|x|million|billion))?/i)?.[0];
+      const exception=/\b(?:except|unless|provided that|subject to|waiv\w*|carve.out|notwithstanding)\b/i.test(line);
+      add("Covenants",exception?"Exception or waiver":"Check definitions",limit||"Read clause");
+    }
+  }
+  return matches;
+}
+
+function renderFilingPassages(host,reports) {
+  const select=valElement("select"), result=valElement("div");
+  select.setAttribute("aria-label","Passage type");
+  for(const name of ["Workforce","Regulatory","Tone","Covenants"]) select.add(new Option(name));
+  const candidates=reports.flatMap(report=>report.matches.map(m=>({m,report,review:"Unchecked"})));
+  let offset=0;
+  function draw() {
+    const rows=candidates.filter(r=>r.m.topic===select.value);
+    result.replaceChildren(valElement("p",rows.length+" candidate lines in "+reports.length+" filings · "+
+      rows.filter(r=>r.review==="Relevant").length+" marked relevant. Review state stays in this result only.","val-note"));
+    for (const item of rows.slice(offset,offset+10)) {
+      const {m,report:r}=item, link=valElement("a",r.accession), status=valElement("select");
+      link.href=r.url;link.target="_blank";link.rel="noopener noreferrer";
+      status.setAttribute("aria-label","Review "+r.accession+" "+m.documentName+" line "+m.line);
+      for (const value of ["Unchecked","Relevant","False positive","Needs context"]) status.add(new Option(value));
+      status.value=item.review;
+      status.onchange=()=>{item.review=status.value;draw();};
+      const title=valElement("p",[r.cik,r.form,r.filed,m.documentName,m.section,"Line "+m.line].join(" · ")+" · ");
+      title.append(link);
+      const quote=valElement("p",m.text);
+      quote.style.overflowWrap="anywhere";
+      result.append(title,valElement("strong",[m.signal,m.detail,"Effective "+(m.effective||"unknown")].join(" · ")),quote,status);
+    }
+    if(offset) result.append(action("Previous passages",()=>{offset-=10;draw();}));
+    if(offset+10<rows.length) result.append(action("More passages",()=>{offset+=10;draw();}));
+  }
+  select.onchange=()=>{offset=0;draw();};
+  host.append(valElement("p","Unverified lexical matches in primary filings. Covenants also include EX-10 text. Check parties, exceptions, amendments and adjacent lines. Tone describes wording only. No match does not rule out an event.","val-note"),select,result);
+  draw();
 }
