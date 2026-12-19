@@ -1,5 +1,21 @@
 # YELSKY HOLDINGS: path to an operational research site
 
+## December 19 web release controls
+
+The public GitHub refresh workflow is manual. This section supersedes earlier automatic deployment and hourly scheduling instructions. Running the local CLI without `--sec-listings-only` preserves the existing research workflow and may use configured providers. Do not publish its output as a contained build.
+
+The public build uses `--sec-listings-only` and a clean report directory. It preserves local optional caches and excludes their data from the new snapshot. This leaves price-dependent estimates, paid news and provider-specific features unavailable. A limited artifact cannot certify completion of the full product.
+
+Before dispatch, verify the Actions allowance, storage rights for the SEC and both exchange directory files, and an actual SEC contact. Review the artifact, coverage, issuer samples, missing data states and Worker privacy controls. For publication, also verify public display rights, the intended audience and release security, then check that the deployment uses the same build revision. Keep a known-good rollback version and verify refresh.json and the app after publication. A 403 cannot establish freshness.
+
+### Source review
+
+- [Nasdaq symbol directory](https://www.nasdaqtrader.com/Trader.aspx?id=symbollookup) distinguishes data categories. Verify the terms for both nasdaqlisted.txt and otherlisted.txt before relying on an exception.
+- [Massive market data terms](https://massive.com/terms/market_data_terms.pdf) limit the personal license. Check contractual rights for prices, corporate actions, derived fields and news separately.
+- [FMP plans](https://site.financialmodelingprep.com/pricing-plans?planType=commercial) and [Finnhub enterprise terms](https://api.finnhub.io/pricing-startups-and-enterprise) describe redistribution options. A working key does not establish those rights.
+- [FRED storage restrictions](blueprint/FRED_PERSISTENCE_RIGHTS_GATE.md) still apply. Review direct publisher alternatives individually.
+
+
 This release is a **local, reproducible research workbench**. The HTML output is a dated snapshot. It is not a live market terminal. A public, automatically refreshed site needs durable storage, scheduling, deployment credentials, and a reviewed policy for each data source.
 
 ## Run the expanded workbench in Codespaces
