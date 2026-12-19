@@ -476,3 +476,168 @@ function laborVintages(packet,cutoff) {
     note:"JOLTS · "+packet.definition+" · "+packet.adjustment+
       " · Changes vs earliest supplied release of the same month. Openings are a last-business-day stock. Other measures are monthly flows. Published rates use their own denominators."};
 }
+
+// Use the same public GDP page, date checks and 19 economies as Country cycles.
+// Keep this separate from personal uploads and the private forecast review.
+function growthHistory(pages, cutoff) {
+  const series = "NY.GDP.MKTP.KD.ZG";
+  if (!Array.isArray(pages) || pages.length > 10 || typeof cutoff !== "string")
+    throw Error("Invalid World Bank snapshot.");
+  const selected = pages.filter(page => Array.isArray(page?.[1]) &&
+    page[1].some(row => row?.indicator?.id === series));
+  if (selected.length !== 1 || selected[0][1][0]?.indicator?.id !== series)
+    throw Error("Expected one complete real GDP growth series.");
+  const end = Number(cutoff.slice(0,4)) - 1;
+  const cycle = countryCycle(selected,end,cutoff);
+  const [meta,rows] = selected[0];
+  const economies = new Map(cycle.rows.map(r => [r.code,new Map()]));
+  for (const row of rows) {
+    if (economies.has(row.countryiso3code)) {
+      if (row.value !== null && row.value < -100) throw Error("Invalid real GDP growth.");
+      economies.get(row.countryiso3code).set(Number(row.date),row.value);
+    }
+  }
+  return {economies,end,cutoff,updated:meta.lastupdated,series};
+}
+
+// Preserve the sign of the published decimal sum near zero. A residual from
+// adding binary floats can otherwise turn a flat estimate into a contraction.
+function annualGrowthMean(values) {
+  const parts = values.map(n => {
+    const [digits,exp="0"] = String(n).split("e");
+    return [BigInt(digits.replace(".","")),Number(exp)-(digits.split(".")[1]?.length || 0)];
+  });
+  const scale = Math.min(...parts.map(([,power])=>power));
+  const sum = parts.reduce((total,[n,power])=>total+n*10n**BigInt(power-scale),0n);
+  return Number(String(sum)+"e"+scale) / values.length;
+}
+
+function growthScore(history, code, span) {
+  if (![3,5].includes(span) || !history.economies.has(code))
+    throw Error("Choose a covered economy and a three- or five-year mean.");
+  const {end,cutoff,updated,series} = history;
+  const observations = history.economies.get(code);
+  const value = year => observations.get(year) ?? null;
+  const first = end - 9;
+  const rows = [];
+  // Each estimate sees only the preceding calendar years in this ten-year
+  // observation window. A missing year never shifts the training window.
+  for (let year = first; year <= end + 1; year++) {
+    const actual = year <= end ? value(year) : null;
+    const prior = year > first ? value(year-1) : null;
+    const start = year - span;
+    const training = start < first ? [] : Array.from({length:span},(_,i)=>value(start+i));
+    const mean = training.length && training.every(Number.isFinite)
+      ? annualGrowthMean(training) : null;
+    const state = year > end ? "Projection" : actual === null
+      ? (observations.has(year) ? "Unreported" : "Absent")
+      : actual < 0 ? "Contraction" : actual === 0 ? "Flat" : "Growth";
+    const paired = actual !== null && mean !== null;
+    rows.push({year,actual,state,prior,mean,
+      meanError:paired ? actual-mean : null, priorError:paired ? actual-prior : null});
+  }
+  const scored = rows.filter(r => r.meanError !== null);
+  function metrics(key) {
+    const errors = scored.map(r => r[key+"Error"]);
+    if (!errors.length) return null;
+    const average = f => errors.reduce((sum,e)=>sum+f(e),0)/errors.length;
+    return {mae:average(Math.abs),rmse:Math.sqrt(average(e=>e*e)),bias:average(e=>e),
+      missedContractions:scored.filter(r=>r.actual<0 && r[key]>=0).length,
+      falseContractions:scored.filter(r=>r.actual>=0 && r[key]<0).length};
+  }
+  return {method:"annual-gdp-v1",code,span,first,end,cutoff,updated,series,
+    source:"https://data.worldbank.org/indicator/"+series,
+    basis:"World Bank WDI latest revised annual real GDP growth (%). No historical release vintages.",
+    rule:"One-year baseline from preceding consecutive years. Errors = actual minus estimate (pp). Both methods scored only on complete pairs. Contraction = growth below zero.",
+    pairedYears:scored.length,contractions:scored.filter(r=>r.actual<0).length,
+    mean:metrics("mean"),prior:metrics("prior"),rows};
+}
+
+function initGrowthForecast() {
+  const macro = $("global-economy").closest(".macro-workspace");
+  if (!macro) return;
+  const panel = tn("details",undefined,"health-section");
+  panel.id = "growth-forecast";
+  panel.style.gridColumn = "1 / -1";
+  const controls = tn("div",undefined,"monitor-controls"), output = tn("div");
+  const country = tn("select"), windowSize = tn("select"), status = tn("span");
+  status.setAttribute("role","status");
+  const economy = tn("label","Economy "), mean = tn("label","Trailing mean ");
+  economy.append(country);
+  mean.append(windowSize);
+  for (const n of [3,5]) windowSize.add(new Option(n+" years",n));
+  const reload = tb("Reload WDI",load);
+  controls.append(economy,mean,reload,status);
+  panel.append(tn("summary","Real GDP growth · annual forecast baseline and historical errors"),
+    controls,output);
+  macro.prepend(panel);
+  let history = null;
+  function table(label, headers, rows) {
+    const wrap = terminalTable(headers, rows);
+    wrap.querySelector("table").setAttribute("aria-label",label);
+    for (const cell of wrap.querySelectorAll("td,th")) {
+      if (cell.cellIndex && headers[cell.cellIndex] !== "Annual state") cell.style.textAlign = "right";
+    }
+    return wrap;
+  }
+  function render() {
+    output.replaceChildren();
+    if (!history) return;
+    const study = growthScore(history,country.value,Number(windowSize.value));
+    const forecast = study.rows.at(-1);
+    const number = n => n === null ? "—" : n !== 0 && Math.abs(n)<0.005
+      ? n.toExponential(2) : n.toFixed(2);
+    const name = study.span+"Y mean";
+    status.textContent = forecast.year+" baseline · "+(forecast.mean===null ?
+      "Unavailable due to gaps" : number(forecast.mean)+"%")+" · "+study.pairedYears+
+      " paired years · Contractions in sample "+study.contractions;
+    const audit = tb("Export review JSON",()=>saveDownload(JSON.stringify(study,null,2),
+      "wdi-growth-"+study.code+"-"+study.span+"y-"+study.cutoff+".json","application/json"));
+    const source = tn("p",undefined,"val-note");
+    source.append(connectedLink("World Bank WDI · "+study.series+" ↗",study.source),
+      " · Source update "+study.updated+" · Report "+study.cutoff+
+      " · Latest revisions only. Historical estimates use revised data and cannot reconstruct historical releases.");
+    output.append(source,tn("p","Each estimate uses only preceding consecutive years. Errors in percentage points (pp) equal observed growth minus estimate. A missing input withholds the mean. Both scores use identical years.","val-note"));
+    if (study.pairedYears) {
+      const metrics = ([label,m]) => [label,number(m.mae),number(m.rmse),number(m.bias),
+        m.missedContractions,m.falseContractions];
+      output.append(table("Paired historical scores",["Method","MAE (pp)","RMSE (pp)","Mean error (pp)","Missed contractions","False contractions"],
+        [[name,study.mean],["Prior year",study.prior]].map(metrics)));
+    } else output.append(tn("p","No complete estimate and observation pairs."));
+    output.append(table("Annual GDP estimates and errors",["Year","Real GDP growth %","Annual state",name+" %","Prior year %",name+" error (pp)","Prior error (pp)"],
+      study.rows.slice().reverse().map(r=>[r.year,number(r.actual),r.state,number(r.mean),number(r.prior),
+        number(r.meanError),number(r.priorError)])),
+      tn("p","Contraction means annual growth below zero. This baseline cannot date or predict official recessions. Dashes indicate unavailable or unscored values.","val-note"),audit);
+  }
+  async function load() {
+    if (reload.disabled) return;
+    country.disabled = windowSize.disabled = reload.disabled = true;
+    history = null;
+    output.replaceChildren();
+    status.textContent = "Reading published GDP growth…";
+    try {
+      const response = await fetch("./world-indicators.json",{mode:"same-origin",credentials:"omit",
+        referrerPolicy:"no-referrer",redirect:"error",signal:AbortSignal.timeout(30000)});
+      if (!response.ok || !response.headers.get("Content-Type")?.startsWith("application/json"))
+        throw Error();
+      const body = await response.text();
+      if (body.length > 10000000) throw Error();
+      history = growthHistory(JSON.parse(body),report.as_of);
+      const code = country.value || "USA";
+      country.replaceChildren(...[...history.economies.keys()].sort().map(c=>new Option(c,c)));
+      country.value = code;
+      render();
+    } catch {
+      history = null;
+      output.replaceChildren();
+      status.textContent = "No valid GDP snapshot through "+report.as_of+". Reload WDI to retry.";
+    } finally {
+      reload.disabled = false;
+      country.disabled = windowSize.disabled = !history;
+    }
+  }
+  country.onchange = windowSize.onchange = render;
+  panel.ontoggle = () => { if (panel.open && !history) load(); };
+}
+
+if (typeof document !== "undefined") queueMicrotask(initGrowthForecast);

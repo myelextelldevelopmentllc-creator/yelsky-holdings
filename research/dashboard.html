@@ -460,16 +460,30 @@ delete document.documentElement.dataset.preparing;
 window.yelskyReportReady=true;
 let modelDraftEdited=false;
 document.getElementById('valuation-studio').addEventListener('input',event=>{if(event.target.type==='number')modelDraftEdited=true;});
+let checkingPublication=false;
 setInterval(async()=>{
-  if(document.hidden)return;
+  if(document.hidden || checkingPublication)return;
+  const held=filingWatch;
+  checkingPublication=true;
+  const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),15000);
   try{
-    const response=await fetch(new URL('refresh.json',location.href),{cache:'no-store'});if(!response.ok)return;
+    const response=await fetch(new URL('refresh.json',location.href),{
+      cache:'no-store',mode:'same-origin',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal
+    });
+    if(!response.ok)throw Error();
     const latest=await response.json(),signature=ids=>JSON.stringify(Object.entries(ids||{}).sort(([a],[b])=>a.localeCompare(b)));
+    if(document.hidden || held!==filingWatch)return;
+    if(held){held(latest);return;}
     if(latest.snapshot_id===report.snapshot_id&&latest.as_of===report.as_of&&signature(latest.screen_runs)===signature(report.run_ids))return;
     if(!latest.snapshot_id||!latest.screen_runs)return;
     if(!modelDraftEdited){location.reload();return;}
     const status=document.getElementById('report-load-status');status.hidden=false;status.replaceChildren(document.createTextNode('A newer research snapshot is available. Your edited model has been kept open. '));const button=document.createElement('button');button.textContent='Reload latest snapshot';button.onclick=()=>{if(confirm('Reload and discard the current unsaved model edits?'))location.reload();};status.append(button);
-  }catch{}
+  }catch{
+    if(!document.hidden && held && held===filingWatch)held(null);
+  }finally{
+    clearTimeout(timeout);
+    checkingPublication=false;
+  }
 },60000);
 
 })().catch(error=>{const status=document.getElementById('report-load-status');status.hidden=false;status.setAttribute('role','alert');status.textContent='Unable to load the research dashboard: '+error.message+' Reload this page to retry.';});

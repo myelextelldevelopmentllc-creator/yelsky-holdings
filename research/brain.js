@@ -381,6 +381,7 @@ function renderBrainCompany() {
         " · base $" + brainModelSource.base.toFixed(2) + " · bull $" + brainModelSource.bull.toFixed(2) +
         ". Verify all assumptions before evaluating.", "val-note"));
   }
+  renderBrainFilingDigest(row);
   renderBrainNews();
   updateBrainNotes(row);
   renderBrainNotes();
@@ -627,3 +628,148 @@ $("brain-ai-draft").onclick = () => {
 window.addEventListener("focus", enforceBrainEligibility);
 document.addEventListener("visibilitychange", enforceBrainEligibility);
 setInterval(enforceBrainEligibility, 30_000);
+
+// Compare only dated balances already in the public report. The annual extract
+// can contain multiple accessions, so keep every receipt attached to its value.
+function brainFilingDigest(row, snapshot, before, threshold) {
+  const cik = row?.cik;
+  if (!snapshot?.sec_issuers || !snapshot.snapshot_id || typeof cik !== "string" ||
+      !/^\d{10}$/.test(cik) || !Number(cik)) throw Error("Choose a published SEC issuer.");
+  if (!publicFilingDay(snapshot.as_of) || !publicFilingDay(before) || before > snapshot.as_of)
+    throw Error("Use a filing cutoff no later than " + snapshot.as_of + ".");
+  if (![10, 20, 50].includes(threshold)) throw Error("Choose a supported review threshold.");
+  const balances = [
+    ["assets", "Assets", "Assets"],
+    ["liabilities", "Liabilities", "Liabilities"],
+    ["equity", "StockholdersEquity", "Stockholders’ equity"],
+    ["cash", "CashAndCashEquivalentsAtCarryingValue", "Cash and equivalents"],
+    ["current_assets", "AssetsCurrent", "Current assets"],
+    ["current_liabilities", "LiabilitiesCurrent", "Current liabilities"],
+    ["debt_current", "LongTermDebtCurrent", "Current portion of long-term debt"],
+    ["debt_noncurrent", "LongTermDebtNoncurrent", "Noncurrent long-term debt"],
+    ["property_plant_equipment", "PropertyPlantAndEquipmentNet", "Net PP&E"],
+    ["retained_earnings", "RetainedEarningsAccumulatedDeficit", "Retained earnings / deficit"]
+  ];
+  const q = row.quarterly_filing;
+  const interim = q?.status === "available" && ["10-Q", "10-Q/A"].includes(q.form) &&
+    Array.isArray(q.facts) && (q.cik == null || q.cik === cik);
+  function receipt(proof, value, period, tag) {
+    const url = publishedIndex(cik, proof?.accession, proof?.filed, before);
+    if (!url || !publicFilingDay(period) || proof.filed < period || proof.tag !== tag ||
+        !Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER ||
+        (proof.cik != null && proof.cik !== cik) ||
+        (proof.taxonomy !== undefined && proof.taxonomy !== "us-gaap") ||
+        (proof.unit !== undefined && proof.unit !== "USD") ||
+        (proof.currency !== undefined && proof.currency !== "USD")) return null;
+    return {period, value, url, filed:proof.filed, accession:proof.accession};
+  }
+  function quarter(key, tag) {
+    if (!interim) return null;
+    const rows = q.facts.filter(f => f?.key === key);
+    if (rows.length !== 1) return null;
+    const [f] = rows;
+    if (f.accession !== q.accession || f.filed !== q.filed || f.end !== q.period_end ||
+        f.unit !== "USD" || f.basis !== "point_in_time" || f.start != null) return null;
+    const fact = receipt(f, f.value, f.end, tag);
+    if (!fact || (q.source_url != null && ![fact.url, fact.url+"l"].includes(q.source_url))) return null;
+    return fact;
+  }
+  const rows = balances.map(([key, tag, name]) => {
+    const annual = receipt(row.evidence?.[key], row.metrics?.[key], row.period_end, tag);
+    const interim = quarter(key, tag);
+    const line = {name, tag, annual, interim, delta:null, percent:null, flagged:false};
+    if (!annual || !interim) return {...line, reason:"Missing receipt"};
+    const [from, to] = annual.period < interim.period ? [annual, interim] : [interim, annual];
+    const days = (Date.parse(to.period)-Date.parse(from.period))/86400000;
+    if (!days || days > 310) return {...line, reason:"Period gap"};
+    if (from.accession === to.accession || from.filed >= to.filed) return {...line, reason:"Check filing order"};
+    const delta = to.value - from.value;
+    if (Math.abs(delta) > Number.MAX_SAFE_INTEGER) return {...line, reason:"Outside numeric range"};
+    const percent = from.value > 0 ? 100 * delta / from.value : null;
+    const sign = from.value * to.value < 0;
+    const large = percent !== null && Number.isFinite(percent) && Math.abs(percent) >= threshold;
+    return {...line, delta, percent:Number.isFinite(percent) ? percent : null, flagged:sign || large,
+      reason:sign ? "Sign reversal" : large ? "Threshold" : percent === null ? "Nonpositive base" : "Within band"};
+  });
+  const annual = rows.find(r => r.annual)?.annual.period;
+  const quarterEnd = rows.find(r => r.interim)?.interim.period;
+  const matched = rows.filter(r => r.delta !== null);
+  return {rows, annual, quarterEnd, form:quarterEnd ? q.form : null,
+    quarterFirst:Boolean(annual && quarterEnd && quarterEnd < annual),
+    matched:matched.length, rises:matched.filter(r => r.delta > 0).length,
+    falls:matched.filter(r => r.delta < 0).length, flags:matched.filter(r => r.flagged).length};
+}
+
+function renderBrainFilingDigest(row) {
+  const previous = $("brain-filing-digest");
+  if (!report.sec_issuers || !row) { previous?.remove(); return; }
+  const panel = tn("details", undefined, "health-section");
+  panel.id = "brain-filing-digest";
+  panel.open = previous?.open || false;
+  const summary = tn("summary"), controls = tn("div", undefined, "monitor-controls");
+  const date = tn("input"), limit = tn("select"), view = tn("select");
+  date.type = "date";
+  date.max = report.as_of;
+  date.value = previous?.querySelector("input").value ?? report.as_of;
+  for (const n of [10,20,50]) limit.add(new Option("±"+n+"%", n));
+  limit.value = previous?.querySelector("select").value || "20";
+  view.add(new Option("All balances", "all"));
+  view.add(new Option("Flagged only", "flags"));
+  for (const [title, control] of [["Digest filed before",date],["Review threshold",limit],["Show balances",view]]) {
+    const label = tn("label", title+" ");
+    label.append(control);
+    controls.append(label);
+  }
+  const status = tn("p", "", "val-note"), result = tn("div");
+  status.setAttribute("role","status");
+  const heading = "SEC filing changes · " + row.ticker + " · CIK " + row.cik;
+  const number = (v,signed=false) => v.toLocaleString("en-US", {
+    maximumFractionDigits:6, signDisplay:signed ? "exceptZero" : "auto"
+  });
+  function cell(r) {
+    if (!r) return "—";
+    const link = tn("a", r.accession+" ↗");
+    link.href = r.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const box = tn("div", number(r.value));
+    box.append(tn("br"), link, tn("br"), "Filed "+r.filed);
+    return box;
+  }
+  function draw() {
+    result.replaceChildren();
+    summary.textContent = heading;
+    let data;
+    try { data = brainFilingDigest(row, report, date.value, Number(limit.value)); }
+    catch (e) { status.textContent = e.message; return; }
+    summary.textContent += " · " + data.matched + " comparable · " + data.flags + " flagged";
+    status.textContent = data.matched ? "Of "+data.matched+" comparable balances, "+data.rises+" rose, "+
+      data.falls+" fell and "+(data.matched-data.rises-data.falls)+" were unchanged." :
+      "No comparable balances. Check the filing cutoff and available receipts.";
+    if (!data.annual && !data.quarterEnd) return;
+    const annual = "Annual · "+(data.annual || "unavailable");
+    const quarterly = (data.form || "Quarterly")+" · "+(data.quarterEnd || "unavailable");
+    const rows = data.rows.filter(r => view.value === "all" || r.flagged);
+    if (!rows.length) { status.append(" No rows meet the review rule."); return; }
+    const table = terminalTable(["Balance · USD", ...(data.quarterFirst ? [quarterly,annual] : [annual,quarterly]),
+      "Change · USD", "Change %", "Review"], rows.map(r => {
+        const label = tn("div",r.name);
+        const tag = tn("div",r.tag,"val-note");
+        tag.style.overflowWrap = "anywhere";
+        label.append(tag);
+        const pair = [cell(r.annual),cell(r.interim)];
+        return [label,...(data.quarterFirst ? pair.reverse() : pair),
+          r.delta === null ? "—" : number(r.delta,true),
+          r.percent === null ? "—" : number(r.percent,true)+"%", r.reason];
+      }));
+    table.style.maxHeight = "440px";
+    table.style.overflow = "auto";
+    result.append(table);
+  }
+  controls.addEventListener("input",draw);
+  panel.append(summary, controls, status, tn("p",
+    "SEC EDGAR · published 10-K and 10-Q balances, including amendments. Changes run from earlier to later, up to 310 days apart. Review flags mark sign reversals or moves at or above the threshold from a positive base. Dashes indicate unavailable comparisons. This check covers selected XBRL facts only.","val-note"), result);
+  if (previous) previous.replaceWith(panel);
+  else $("brain-status").after(panel);
+  draw();
+}

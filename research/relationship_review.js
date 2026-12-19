@@ -106,6 +106,41 @@
       percent:part && bp === 0n ? "<0.01%" : part < total && bp === 10000n ? ">99.99%" :
         String(bp/100n) + "." + String(bp%100n).padStart(2,"0") + "%"};
   }
+  // The display borrows only direct, eligible decisions. A legacy graph weight
+  // has no accounting basis and is never used for size, color or ranking.
+  function comparisonKey(focal,v) {
+    return JSON.stringify([focal,v.metric,v.start,v.end,v.currency,v.scope,v.basis,v.total,
+      v.totalUrl,v.totalRef,v.totalDate]);
+  }
+  function exposurePreview(edges, settings, measures, metric, basisId) {
+    const {focal, cutoff, reviewedThrough} = settings;
+    const direct = snapshot(edges,{...settings,depth:1});
+    const groups = new Map(), rows = [];
+    for (const [id,[edge]] of direct) {
+      const out = edge.source.kind==="issuer" && edge.source.cik===focal;
+      const party = out ? edge.target : edge.source;
+      const lane = edge.kind==="competes_with" ? "Competitor" :
+        edge.kind==="owns" ? (out ? "Owned entity" : "Owner") : (out ? "Customer" : "Supplier");
+      const row = {id,edge,out,party,lane,focal:out ? edge.source : edge.target,measure:null};
+      rows.push(row);
+      const saved = measures.get(id);
+      if (!saved || saved.decision!==edge || !Number.isFinite(saved.at) || saved.at>reviewedThrough ||
+          saved.input.metric!==metric || (out ? "revenue" : "procurement")!==metric) continue;
+      const v = saved.input;
+      let share;
+      try { share = dependency(edge,v,cutoff,reviewedThrough); }
+      catch { continue; } // The cutoff may now exclude one of the disclosures.
+      const key = comparisonKey(focal,v);
+      if (!groups.has(key)) groups.set(key,v);
+      row.measure = {key,v,percent:share.percent,ratio:Number(v.part)/Number(v.total)};
+    }
+    const active = groups.has(basisId) ? basisId : groups.keys().next().value;
+    for (const row of rows) {
+      if (row.measure && row.measure.key!==active) row.measure = null;
+    }
+    return {rows,groups,active};
+  }
+
   function parseEdge(row) {
     if (!row || !nodeValid(row.source) || !nodeValid(row.target) ||
         !["supplies", "manufactures_for", "owns", "competes_with"].includes(row.kind) ||
@@ -188,7 +223,7 @@
     },
   ];
   if (typeof document === "undefined") {
-    module.exports = {parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
+    module.exports = {exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
     return;
   }
   function decisionFor(edge) {
@@ -364,14 +399,246 @@
     return {focal:imported.focal, cutoff, reviewedThrough:mode.value === "now" ? now : cutoff,
       direction:direction.value, depth:Number(depth.value), kind:kind.value};
   }
+  // Preview entries are explicit, disposable copies of checked worksheet values.
+  // Keep them out of the decision ledger, handoff and browser storage.
+  const preview = element("details",null,"health-section");
+  preview.id = "exposure-preview";
+  filters.after(preview);
+  const previewTitle = element("summary","Owner review preview · direct supply network and competitors");
+  const toolbar = element("div",null,"terminal-actions");
+  const date = field(toolbar,"Preview through UTC","date");
+  const metric = field(toolbar,"Color and width",[["revenue","Focal revenue share"],
+    ["procurement","Focal procurement share"],["none","Relationships only"]]);
+  const basis = field(toolbar,"Comparable basis",[]);
+  const view = element("div"), measures = new Map();
+  let chosen, basisId, offset = 0;
+  const finder = element("div",null,"terminal-actions");
+  const search = field(finder,"Filter register","search",100);
+  const sort = field(finder,"Order by",[["party","Counterparty"],["share","Largest share"],["recent","Latest observation"]]);
+  const register = element("div"), tally = element("span");
+  const prev = action(finder,"Previous",()=>{ offset-=10; drawPreview(); });
+  const next = action(finder,"Next",()=>{ offset+=10; drawPreview(); });
+  finder.append(tally);
+  function clearShares() {
+    measures.clear();
+    basisId = null;
+    worksheet.replaceChildren();
+  }
+  action(toolbar,"Clear shares",()=>{ clearShares(); drawPreview(); });
+  preview.append(previewTitle,toolbar,view,finder,register);
+  preview.ontoggle = () => {
+    if (!preview.open) {
+      clearShares();
+      chosen = null;
+      search.value = "";
+    }
+    worksheet.querySelector("[data-add-share]")?.remove();
+    drawPreview();
+  };
+  date.oninput = () => { asOf.value=date.value; renderGraph(); };
+  metric.oninput = () => { basisId=null; drawPreview(); };
+  basis.oninput = () => { basisId=basis.selectedOptions[0]?.group; drawPreview(); };
+  finder.oninput = () => { offset=0; drawPreview(); };
+  for (const bar of [toolbar,finder]) {
+    bar.style.cssText = "margin:6px 0;gap:10px;align-items:center";
+    for (const label of bar.querySelectorAll("label"))
+      label.style.cssText = "display:flex;gap:5px;align-items:center";
+  }
+  previewTitle.style.cssText = "padding:6px 8px;background:var(--toolbar);color:var(--chrome-text);font-weight:700";
+  const utcDay = value => new Date(instant(value)).toISOString().slice(0,10);
+  const partyName = node => node.kind==="issuer" ? node.name : node.legal_name;
+  function block(parent,tag,text,style) {
+    const node = element(tag,text);
+    node.style.cssText = style;
+    parent.append(node);
+    return node;
+  }
+  function drawPreview() {
+    view.replaceChildren();
+    register.replaceChildren();
+    basis.replaceChildren();
+    finder.hidden = true;
+    date.max = asOf.max;
+    date.value = asOf.value;
+    if (!preview.open) return;
+    const edges = imported.edges.map(decisionFor).filter(Boolean);
+    for (const [key,entry] of measures)
+      if (!edges.includes(entry.decision) || entry.decision.decision!=="confirmed") measures.delete(key);
+    let model;
+    try { model = exposurePreview(edges,settings(),measures,metric.value,basisId); }
+    catch (error) { view.textContent=error.message; return; }
+    const {rows,groups,active} = model;
+    basisId = active;
+    for (const [key,v] of groups) {
+      const option = new Option((basis.options.length+1)+" · "+v.start+" – "+v.end+" · "+v.currency);
+      option.title = v.scope+" · "+v.basis+" · "+v.total+" · "+v.totalRef;
+      option.group = key;
+      basis.add(option);
+      option.selected = key===active;
+    }
+    if (!groups.size) basis.add(new Option(metric.value==="none" ? "Unweighted" : "No comparable shares"));
+    basis.disabled = groups.size<2;
+    if (!rows.length) {
+      view.append(element("p","Choose a focal issuer with a confirmed direct relationship for these dates and filters. No inferred links are shown."));
+      return;
+    }
+    const selected = rows.find(r=>r.id===chosen) || rows[0];
+    chosen = selected.id;
+    function inspect(row) {
+      chosen = row.id;
+      drawPreview();
+      view.querySelector("aside").focus({preventScroll:true});
+    }
+    const supplies = rows.filter(r=>r.lane==="Supplier");
+    const customers = rows.filter(r=>r.lane==="Customer");
+    const peers = rows.filter(r=>r.lane==="Competitor");
+    const measured = rows.filter(r=>r.measure).length;
+    const comparable = groups.get(active);
+    const strip = "padding:4px 8px;background:var(--surface-2);font-weight:600;color:var(--label)";
+    const border = "1px solid var(--border)";
+    const synthetic = rows.some(r=>new URL(r.edge.evidence_url).hostname.endsWith(".invalid"));
+    block(view,"div",(synthetic ? "SYNTHETIC DATA · " : "")+"Direct evidence · "+rows.length+" records · "+
+      measured+" comparable shares · "+asOf.value+" UTC · "+mode.selectedOptions[0].textContent+
+      " · "+direction.selectedOptions[0].textContent+" · "+kind.selectedOptions[0].textContent,strip);
+    if (comparable) {
+      const note = block(view,"div","Denominator · "+comparable.scope+" · "+comparable.basis+" · "+
+        comparable.currency+" "+comparable.total+" · ","padding:4px 8px;overflow-wrap:anywhere");
+      citation(note,comparable.totalRef+" · "+comparable.totalDate,comparable.totalUrl);
+    }
+    const layout = block(view,"div",null,"display:grid;grid-template-columns:minmax(0,3fr) minmax(250px,1fr);gap:6px;margin-block:5px");
+    const graph = block(layout,"div",null,"min-width:0;background:var(--bg);border:"+border+";padding:6px");
+    const header = block(graph,"div",null,"display:flex;justify-content:space-between;gap:8px;padding:3px;color:var(--accent)");
+    header.append(element("strong","Suppliers · "+supplies.length),element("strong","Customers · "+customers.length));
+    const count = Math.min(5,Math.max(3,supplies.length,customers.length));
+    const diagram = block(graph,"div",null,"position:relative;height:"+count*56+"px");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 1000 1000");
+    svg.setAttribute("preserveAspectRatio","none");
+    svg.setAttribute("aria-hidden","true");
+    svg.style.cssText = "position:absolute;width:100%;height:100%;inset:0";
+    diagram.append(svg);
+    function show(items) {
+      const list = items.slice(0,5);
+      if (items.includes(selected) && !list.includes(selected)) list[4] = selected;
+      return list;
+    }
+    function counterparty(parent,row) {
+      const b = action(parent,"",()=>inspect(row));
+      b.setAttribute("aria-pressed",String(row===selected));
+      b.title = label(row.party)+" · "+row.edge.evidence_label;
+      const ratio = row.measure?.ratio;
+      // Accent-soft follows the live theme. Keep even a full share legible against its ink.
+      const steel = "color-mix(in srgb, var(--selected) 40%, var(--accent-soft))";
+      const fill = ratio==null ? "var(--surface)" :
+        "color-mix(in srgb, "+steel+" "+(ratio*100)+"%, var(--surface))";
+      b.style.cssText = "display:flex;align-items:center;gap:5px;text-align:left;min-width:0;overflow:hidden;background:"+fill+
+        ";color:var(--ink);border:"+(row===selected?"2px solid var(--focus)":border);
+      const info = block(b,"span",null,"min-width:0;flex:1");
+      const ellipsis = "display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+      block(info,"strong",partyName(row.party),ellipsis);
+      block(info,"span",row.edge.kind.replaceAll("_"," ")+" · "+utcDay(row.edge.observed_at),ellipsis+";font-size:12px");
+      return b;
+    }
+    function side(items,left) {
+      const list = show(items);
+      list.forEach((row,i)=>{
+        const y = (i+.5)/list.length;
+        const path = document.createElementNS(svg.namespaceURI,"path");
+        const at = y*1000, port = 500+(y-.5)*300;
+        path.setAttribute("d",left ? "M306 "+at+" C350 "+at+" 350 "+port+" 390 "+port :
+          "M610 "+port+" C650 "+port+" 650 "+at+" 694 "+at);
+        path.setAttribute("fill","none");
+        path.setAttribute("vector-effect","non-scaling-stroke");
+        path.setAttribute("stroke","var(--accent)");
+        path.setAttribute("stroke-width",row.measure ? 1+5*row.measure.ratio : 1);
+        if (!row.measure) path.setAttribute("stroke-dasharray","4 4");
+        svg.append(path);
+        const b = counterparty(diagram,row);
+        Object.assign(b.style,{position:"absolute",top:y*100+"%",left:left?"0":"69.4%",width:"30.6%",
+          transform:"translateY(-50%)",height:"47px"});
+        const pct = element("strong",row.measure?.percent || "—");
+        b.append(pct);
+        const arrow = block(diagram,"span","▶","position:absolute;color:var(--accent);font-size:12px;transform:translate(-95%,-50%)");
+        arrow.style.left = left?"39%":"69.4%";
+        arrow.style.top = (left?port:at)/10+"%";
+      });
+    }
+    side(supplies,true);
+    side(customers,false);
+    const center = block(diagram,"div",null,
+      "position:absolute;top:50%;left:39%;width:22%;transform:translateY(-50%);padding:12px 4px;text-align:center;border:2px solid var(--focus);background:var(--surface);overflow-wrap:anywhere");
+    block(center,"strong",partyName(selected.focal),
+      "display:block;font-size:15px;max-height:72px;overflow:auto").title = label(selected.focal);
+    block(center,"div","CIK "+imported.focal,"margin-top:5px;color:var(--accent)");
+    if (peers.length) {
+      block(graph,"div","Confirmed competitors · "+peers.length,strip);
+      const lane = block(graph,"div",null,"display:grid;grid-template-columns:repeat("+Math.min(5,peers.length)+",minmax(0,1fr));gap:5px;margin-top:5px");
+      lane.dataset.peers = "";
+      for (const peer of show(peers)) counterparty(lane,peer);
+    }
+    const details = block(layout,"aside",null,"border:"+border+";padding:6px;overflow-wrap:anywhere");
+    details.tabIndex = -1;
+    const {edge,measure} = selected;
+    block(details,"div",selected.lane+" · confirmed locally",strip);
+    block(details,"p",label(edge.source)+" → "+label(edge.target),"font-weight:bold");
+    details.append(element("p",edge.kind.replaceAll("_"," ")+" · observed "+utcDay(edge.observed_at)+" UTC"));
+    citation(details,edge.evidence_label,edge.evidence_url);
+    block(details,"p","Reviewed "+utcDay(edge.reviewed_at)+" UTC · "+edge.reviewer,"color:var(--muted)");
+    if (measure) {
+      const {v,percent} = measure;
+      block(details,"div","Analyst calculation · "+percent,strip);
+      details.append(element("p",v.start+" – "+v.end+" · "+v.scope),
+        element("p",v.currency+" "+v.part+" / "+v.total+" · "+v.basis));
+      citation(details,v.partRef+" · "+v.partDate,v.partUrl);
+      details.append(element("br"));
+      citation(details,v.totalRef+" · "+v.totalDate,v.totalUrl);
+    } else details.append(element("p","No comparable share for this selection."));
+    if (["Customer","Supplier"].includes(selected.lane))
+      action(details,"Open share worksheet",()=>dependencyPanel(edge)).style.display="block";
+    block(view,"p","Direct records only · up to five per lane. Select a register row to inspect the source. "+
+      (comparable ? "Steel fill and line width increase with the selected share from 0 to 100%. " : "")+
+      "Dashed line or — means no comparable measure. Ownership stays in the register. No totals or control inferred.","color:var(--muted)");
+    finder.hidden = false;
+    const needle = search.value.trim().toLowerCase();
+    const list = rows.filter(r=>(label(r.party)+" "+r.lane+" "+r.edge.evidence_label).toLowerCase().includes(needle));
+    list.sort((a,b)=>sort.value==="recent" ? instant(b.edge.observed_at)-instant(a.edge.observed_at) :
+      sort.value==="share" ? (b.measure?.ratio??-1)-(a.measure?.ratio??-1) : partyName(a.party).localeCompare(partyName(b.party)));
+    if (offset>=list.length) offset=0;
+    prev.disabled = !offset;
+    next.disabled = offset+10>=list.length;
+    tally.textContent = list.length ? (offset+1)+"–"+Math.min(list.length,offset+10)+" of "+list.length : "No register matches";
+    if (!list.length) return;
+    const table = element("table",null,"terminal-table");
+    register.style.overflow = "auto";
+    register.append(table);
+    const head = table.createTHead().insertRow();
+    for (const title of ["Counterparty","Role","Relationship","Share","Evidence","Observed UTC","Source"])
+      head.append(element("th",title));
+    const body = table.createTBody();
+    for (const r of list.slice(offset,offset+10)) {
+      const tr = body.insertRow();
+      if (r===selected) tr.style.background="var(--surface-2)";
+      action(tr.insertCell(),partyName(r.party),()=>inspect(r));
+      for (const value of [r.lane,r.edge.kind.replaceAll("_"," "),r.measure?.percent || "—",
+        r.measure?"Reviewed calculation":"Relationship only",utcDay(r.edge.observed_at)])
+        tr.insertCell().textContent=value;
+      citation(tr.insertCell(),"Open citation ↗",r.edge.evidence_url);
+    }
+  }
+
   const worksheet = element("section");
   worksheet.id = "exposure-dependency";
   $("exposure-graph").append(worksheet);
+  function directReporter(node) {
+    return node.kind==="issuer" && node.cik===imported.focal;
+  }
   function dependencyPanel(edge) {
     const form = element("section");
     form.append(element("h3",label(edge.source) + " → " + label(edge.target)),
       element("p",edge.evidence_label),
-      element("p","Enter both figures in whole currency units for the same reporting period. Private inputs last only until this view changes. No FX conversion, aggregation or graph weights.","val-note"));
+      element("p",preview.open ?
+        "Use the same period and whole currency units. A share added to the preview stays in this tab until you close the preview or clear shares." :
+        "Enter both figures in whole currency units for the same reporting period. Private inputs last only until this view changes. No FX conversion, aggregation or graph weights.","val-note"));
     const inputs = element("div",null,"scan-grid");
     const fields = {
       metric:field(inputs,"Reporting side",[["revenue","Supplier revenue"],["procurement","Buyer procurement"]]),
@@ -416,6 +683,28 @@
         citation(result,input.partRef + " (" + input.partDate + ")",input.partUrl);
         result.append(" / ");
         citation(result,input.totalRef + " (" + input.totalDate + ")",input.totalUrl);
+        if (preview.open && directReporter(reporter)) {
+          const add = action(result,"Add share to preview",()=>{
+            const current = decisionFor(edge);
+            if (!preview.open || !directReporter(reporter) || current?.decision!=="confirmed") return;
+            const {cutoff,reviewedThrough} = settings();
+            const at = Date.now();
+            if (at>reviewedThrough && mode.value==="then" && asOf.value!==new Date(at).toISOString().slice(0,10)) {
+              result.append(" Choose current reviews to include a calculation made today.");
+              return;
+            }
+            const values = {...input,attest:true};
+            dependency(current,values,cutoff,reviewedThrough);
+            measures.set(edge.candidate_id,{decision:current,input:values,at});
+            metric.value = input.metric;
+            chosen = edge.candidate_id;
+            basisId = comparisonKey(imported.focal,values);
+            drawPreview();
+            preview.scrollIntoView({block:"nearest"});
+          });
+          add.dataset.addShare = "";
+        } else if (preview.open) result.append(" Only the focal issuer’s sales or purchases can be compared.");
+
       } catch (error) { result.textContent = error.message; }
     });
     action(form,"Clear worksheet",() => worksheet.replaceChildren());
@@ -425,6 +714,7 @@
     form.scrollIntoView({block:"nearest"});
   }
   function renderGraph() {
+    drawPreview();
     const host = $("exposure-edges"), section = $("exposure-graph");
     host.replaceChildren();
     worksheet.replaceChildren();
@@ -562,6 +852,8 @@
   });
   $("exposure-clear").addEventListener("click", () => {
     imported.edges = []; imported.focal = ""; decisions.clear();
+    clearShares();
+    search.value = "";
     journal.length = 0; // Explicit clear discards the local handoff, not private history.
     try { localStorage.removeItem(KEY); } catch {}
     renderFocals(); renderCandidate(); $("exposure-status").textContent = "Imported relationship queue and browser decisions cleared.";

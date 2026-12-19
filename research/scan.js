@@ -292,6 +292,7 @@ function mountCreditReview() {
   $("scan-form").before(panel);
   mountOperatingScreens(panel);
   mountSavedUniverse(panel);
+  mountIssuerChecks(panel);
 }
 
 if(typeof report!=="undefined" && report.sec_issuers && typeof document!=="undefined")
@@ -620,5 +621,200 @@ function mountSavedUniverse(anchor) {
   controls.append(filter,prev,next);
   panel.append(tn("summary","Compare saved strategies"),controls,note,table,source,
     tn("p","Saved scores and original ranks for the same listing. Filters keep ranks fixed. Cohorts come from the saved runs. Listings may share an issuer. No country assignment, historical performance or investment return is implied.","val-note"));
+  anchor.before(panel);
+}
+
+// Human-invoked checks over one published listing. No expression language,
+// background execution, notes, model calls or user-supplied documents.
+const issuerCheckNames=Object.freeze({
+  equity:"Equity · reported shares",
+  macro:"Macro · rate sensitivity",
+  quant:"Quant · operating margin",
+  risk:"Risk · working capital",
+  supply:"Supply · input cost stress",
+  forensic:"Accounting · cash less earnings",
+  banking:"Banking · equity / assets",
+  news:"News · latest retained 8-K",
+  audit:"Audit · annual FCF reconciliation"
+});
+
+function runIssuerChecks(snapshot, query, before, roles, shock) {
+  if (!snapshot?.sec_issuers || !Array.isArray(snapshot.rows) ||
+      typeof snapshot.snapshot_id!=="string" || !/^[a-f0-9]{64}$/.test(snapshot.snapshot_id) ||
+      !publicFilingDay(snapshot.as_of) || !publicFilingDay(before) || before>snapshot.as_of)
+    throw Error("Use an SEC publication and a filing cutoff no later than its snapshot date.");
+  if (!Array.isArray(roles) || !roles.length || roles.length>Object.keys(issuerCheckNames).length ||
+      new Set(roles).size!==roles.length || ![...roles].every(k=>typeof k==="string" && Object.hasOwn(issuerCheckNames,k)) ||
+      ![1,5,10].includes(shock)) throw Error("Unsupported check or cost shock.");
+  const term=typeof query==="string"?query.trim().toUpperCase():"";
+  const cik=/^\d{1,10}$/.test(term)?term.padStart(10,"0"):null;
+  const matches=snapshot.rows.filter(r=>term && (cik?r?.cik===cik:r?.ticker===term));
+  if (matches.length!==1)
+    throw Error(matches.length?"Multiple listings. Use a unique ticker or CIK.":"Enter an exact published ticker or CIK.");
+  const [row]=matches;
+  if (typeof row.cik!=="string" || !/^\d{10}$/.test(row.cik) || !Number(row.cik) ||
+      typeof row.ticker!=="string" || !/^[A-Z0-9.-]{1,20}$/.test(row.ticker))
+    throw Error("Invalid published issuer identity.");
+  const tags={
+    revenue:["Revenues","SalesRevenueNet","RevenueFromContractWithCustomerExcludingAssessedTax"],
+    operating_income:["OperatingIncomeLoss"], operating_cash:["NetCashProvidedByUsedInOperatingActivities"],
+    net_income:["NetIncomeLoss"], cost_of_revenue:["CostOfRevenue","CostOfGoodsAndServicesSold"],
+    current_assets:["AssetsCurrent"],current_liabilities:["LiabilitiesCurrent"],
+    debt_current:["LongTermDebtCurrent"],debt_noncurrent:["LongTermDebtNoncurrent"],
+    equity:["StockholdersEquity"],assets:["Assets"],capex:["PaymentsToAcquirePropertyPlantAndEquipment"]
+  };
+  const signed=["operating_income","net_income","operating_cash","equity"];
+  const rules={
+    equity:[[], "Point-in-time common shares. No price, dilution or share-class allocation."],
+    macro:[["debt_current","debt_noncurrent"],"Extra annual interest if all reported long-term debt reprices +100 bp. No rate feed, maturity schedule or hedge effects."],
+    quant:[["operating_income","revenue"],"Operating income ÷ positive revenue × 100."],
+    risk:[["current_assets","current_liabilities"],"Current assets less current liabilities. No cash forecast."],
+    supply:[["cost_of_revenue","operating_income"],"Operating income after a "+shock+"% rise in total cost of revenue, other inputs fixed. Supplier, commodity and location exposures unavailable."],
+    forensic:[["operating_cash","net_income"],"Operating cash less net income. A difference alone does not establish misstatement."],
+    banking:[["equity","assets"],"Book equity ÷ positive assets × 100 for bank or broker listings. Regulatory capital unavailable."],
+    news:[[], "SEC filing date only. No licensed headlines, event interpretation or complete event history."],
+    audit:[["operating_cash","capex"],"Operating cash less nonnegative PP&E payments must equal published annual free cash flow."]
+  };
+  function check(id) {
+    const [keys,method]=rules[id], inputs=[];
+    const result=(state,value=null,unit="",reason="")=>({id,name:issuerCheckNames[id],state,value,unit,method,reason,inputs});
+    const gap=reason=>result("Unavailable",null,"",reason);
+    const withheld=reason=>result("Withheld",null,"",reason);
+    try {
+      if (id==="equity") {
+        const cap=row.reported_shares;
+        const url=publishedIndex(row.cik,cap?.accession,cap?.shares_filed,before);
+        if (!url || ![url,url+"l"].includes(cap.filing_url) || !publicFilingDay(cap.shares_date) ||
+            cap.shares_date>cap.shares_filed || !Number.isSafeInteger(cap.shares) || cap.shares<=0 ||
+            (cap.cik!=null && cap.cik!==row.cik) || (cap.unit!==undefined && cap.unit!=="shares"))
+          return gap("No eligible share count and canonical filing index.");
+        inputs.push({tag:"EntityCommonStockSharesOutstanding",value:cap.shares,unit:"shares",period:cap.shares_date,
+          filed:cap.shares_filed,accession:cap.accession,url:cap.filing_url});
+        return result("Reported",cap.shares,"shares");
+      }
+      if (id==="news") {
+        if (!Array.isArray(row.event_evidence) || row.event_evidence.length>10)
+          return gap("No bounded SEC event extract.");
+        const events=[];
+        for (const e of row.event_evidence) {
+          if (!["8-K","8-K/A"].includes(e?.form)) continue;
+          const url=publishedIndex(row.cik,e.accession,e.filing_date,before);
+          if (url && (e.cik==null || e.cik===row.cik))
+            events.push({tag:e.form,accession:e.accession,filed:e.filing_date,url});
+        }
+        if (!events.length) return gap("No eligible 8-K or amendment in retained SEC records.");
+        const latest=events.map(e=>e.filed).sort().at(-1);
+        inputs.push(...events.filter(e=>e.filed===latest));
+        return result("Filed",latest);
+      }
+      if (id==="banking" && row.category!=="bank_or_broker") return gap("Outside the published bank or broker cohort.");
+      const period=row.period_end;
+      if (!publicFilingDay(period) || period>=before) return gap("No eligible annual period.");
+      const issues=[];
+      for (const key of keys) {
+        const value=row.metrics?.[key], proof=row.evidence?.[key];
+        const url=publishedIndex(row.cik,proof?.accession,proof?.filed,before);
+        if (!url || proof.filed<period || !tags[key].includes(proof.tag) ||
+            (proof.cik!=null && proof.cik!==row.cik) || (proof.unit!==undefined && proof.unit!=="USD") ||
+            (proof.currency!==undefined && proof.currency!=="USD") ||
+            (proof.taxonomy!==undefined && proof.taxonomy!=="us-gaap") ||
+            !Number.isFinite(value) || Math.abs(value)>Number.MAX_SAFE_INTEGER) {
+          issues.push(key.replaceAll("_"," "));
+          continue;
+        }
+        inputs.push({tag:proof.tag,value,unit:"USD",period,filed:proof.filed,accession:proof.accession,url});
+      }
+      if (issues.length) return gap("Missing or ineligible · "+issues.join(", "));
+      if (inputs.some(r=>r.accession!==inputs[0].accession || r.filed!==inputs[0].filed))
+        return withheld("Inputs come from different filings.");
+      if (inputs.some((r,i)=>r.value<0 && !signed.includes(keys[i])))
+        return withheld("Unexpected negative input. Check the signed amount.");
+      const [a,b]=inputs.map(r=>r.value);
+      if (id==="audit" && a-b!==row.metrics.free_cash_flow)
+        return withheld("Published FCF missing or inconsistent.");
+      const ratio=id==="quant" || id==="banking";
+      if (ratio && b<=0) return withheld("Positive denominator required.");
+      const value=ratio?a/b*100:id==="macro"?(a+b)/100:id==="supply"?b-a*shock/100:a-b;
+      if (!Number.isFinite(value) || Math.abs(value)>Number.MAX_SAFE_INTEGER)
+        return withheld("Amount exceeds the calculation range.");
+      return result(id==="macro" || id==="supply"?"Scenario":id==="audit"?"Reconciled":"Calculated",value,ratio?"%":"USD");
+    } catch {
+      // Never expose error objects or partial evidence from a failed check.
+      inputs.length=0;
+      return result("Failed",null,"","Check failed independently. Inspect the snapshot.");
+    }
+  }
+  return {version:"issuer-checks/1",snapshot:snapshot.snapshot_id,asOf:snapshot.as_of,before,
+    ticker:row.ticker,cik:row.cik,costShockPercent:shock,checks:roles.map(check)};
+}
+
+function mountIssuerChecks(anchor) {
+  const panel=tn("details",undefined,"health-section"), form=tn("form",undefined,"monitor-controls");
+  panel.id="issuer-checks";
+  const query=tn("input"), before=tn("input"), role=tn("select"), shock=tn("select");
+  query.type="search";
+  query.placeholder="Ticker or CIK";
+  query.maxLength=20;
+  query.autocomplete="off";
+  before.type="date";
+  before.max=before.value=report.as_of;
+  role.add(new Option("All checks","all"));
+  for (const [id,title] of Object.entries(issuerCheckNames)) role.add(new Option(title,id));
+  for (const n of [1,5,10]) shock.add(new Option("+"+n+"%",String(n)));
+  for (const [title,field] of [["Published issuer",query],["Filings before",before],["Specialist",role],["Cost shock",shock]]) {
+    const label=tn("label",title);
+    field.setAttribute("aria-label",title);
+    label.append(field);
+    form.append(label);
+  }
+  const submit=tn("button","Run issuer checks","btn secondary"), status=tn("p","","val-note"), output=tn("div");
+  submit.type="submit";
+  form.append(submit);
+  status.setAttribute("role","status");
+  const format=v=>typeof v!=="number"?v??"—":v!==0 && Math.abs(v)<0.0001?
+    v.toExponential(3):v.toLocaleString("en-US",{maximumFractionDigits:4});
+  form.oninput=()=>{
+    output.replaceChildren();
+    status.textContent="Run checks for the selected inputs.";
+    shock.disabled=!["all","supply"].includes(role.value);
+  };
+  form.onsubmit=event=>{
+    event.preventDefault();
+    output.replaceChildren();
+    let run;
+    try {
+      run=runIssuerChecks(report,query.value,before.value,
+        role.value==="all"?Object.keys(issuerCheckNames):[role.value],Number(shock.value));
+    } catch (e) { status.textContent=e.message;return; }
+    const saved={...run,runAtUTC:new Date().toISOString()};
+    const gaps=run.checks.filter(c=>c.value===null).length;
+    status.textContent=run.ticker+" · CIK "+run.cik+" · "+run.checks.length+" checks · "+gaps+
+      " without results · filings before "+run.before+" · run "+saved.runAtUTC;
+    const info=tn("div");
+    function inspect(c) {
+      info.replaceChildren(tn("h3",c.name),tn("p",c.method,"val-note"));
+      if (c.reason) info.append(tn("p",c.reason,"val-note"));
+      if (!c.inputs.length) return;
+      info.append(terminalTable(["SEC tag / form","Period","Input","Unit","Filed","SEC index"],
+        c.inputs.map(r=>{
+          const link=tn("a",r.accession+" ↗");
+          link.href=r.url;
+          link.target="_blank";
+          link.rel="noopener noreferrer";
+          return [r.tag,r.period,format(r.value),r.unit,r.filed,link];
+        })));
+    }
+    output.append(terminalTable(["Review rule and sources","State","Result","Unit","Evidence","Exception"],
+      run.checks.map(c=>[tb(c.name,()=>inspect(c)),c.state,format(c.value),c.unit,c.inputs.length,c.reason])),
+      info,tn("p",run.version+" · SEC snapshot "+run.asOf+" · "+run.snapshot,"val-note"),
+      tb("Export checks and SEC inputs",()=>saveDownload(JSON.stringify(saved,null,2),
+        "issuer-checks-"+run.cik+".json","application/json")));
+    inspect(run.checks[0]);
+  };
+  panel.append(tn("summary","Issuer research checks · SEC evidence and scenarios"),
+    tn("p","Manual rules over retained public SEC records. Open a row for the method and input filings. "+
+      "Annual calculations require a single filing. Earlier cutoffs cannot recover prior versions. "+
+      "No live news, supplier locations or commodity exposure. Scenarios are hypothetical.","val-note"),
+    form,status,output);
   anchor.before(panel);
 }
