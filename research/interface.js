@@ -115,7 +115,7 @@ function navigateWorkspace(view, changeHistory = true) {
   if (view === "desk") renderDesk();
   if (view === "news") renderNews();
   if (view === "calendar") renderFinancialCalendar();
-  if (view === "identity") { renderIdentityReview(); initBulkMatch(); }
+  if (view === "identity") { renderIdentityReview(); initBulkMatch(); initDerivativeContracts(); }
   if (section === "universe") {
     page = 0;
     render();
@@ -1225,4 +1225,210 @@ async function bulkWorkbook(file) {
     rows[row-1]=raw;
   }
   return rows.join("\n");
+}
+
+// Private contract directory. Keep identities immutable and observations separately dated.
+function derivativeDirectory(data, cutoff, filters={}) {
+  function check(ok, message) {
+    if (!ok) throw Error(message || "Check the contract directory fields and limits.");
+  }
+  const text=v=>typeof v==="string" && v.length>0 && v.length<=96 && v.trim()===v && !/[\x00-\x1f]/.test(v);
+  const utc=v=>typeof v==="string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v) &&
+    Number.isFinite(Date.parse(v)) && new Date(v).toISOString()===v.slice(0,-1)+".000Z";
+  const day=v=>typeof v==="string" && v.length===10 && utc(v+"T00:00:00Z");
+  const price=v=>Number.isFinite(v) && v>=0 && v<=1e12;
+  const kinds=["Call","Put","Future"];
+  const {query="",kind="",start="",end="",low=null,high=null}=filters;
+  check(utc(cutoff) && typeof query==="string" && (!kind || kinds.includes(kind)) &&
+    (!start || day(start)) && (!end || day(end)) && (!start || !end || start<=end) &&
+    (low===null || price(low)) && (high===null || price(high)) && (low===null || high===null || low<=high),
+    "Check the UTC cutoff, expiry range and strike bounds.");
+  const contracts=new Map(), seen=new Set(), rows=[];
+  check(data && Array.isArray(data.contracts) && data.contracts.length<=2000);
+  for (const c of data.contracts) {
+    check(c && [c.id,c.underlying,c.venue,c.currency,c.source,c.series].every(text) &&
+      /^[A-Z0-9]{4}$/.test(c.venue) && /^[A-Z]{3}$/.test(c.currency) && kinds.includes(c.kind) &&
+      day(c.listed) && day(c.expiry) && c.listed<=c.expiry && utc(c.known) && price(c.multiplier) && c.multiplier>0,
+      "Each contract needs an ID, series, underlying, MIC, currency, valid dates, multiplier and source.");
+    check(!contracts.has(c.id),"Duplicate contract ID. Use distinct identifiers across venues and terms.");
+    if (c.kind==="Future") {
+      check(c.strike==null && c.exercise==null && typeof c.month==="string" &&
+        /^\d{4}-(0[1-9]|1[0-2])$/.test(c.month),"Supply a delivery month for futures and omit option terms.");
+    } else {
+      check(price(c.strike) && ["American","European","Other"].includes(c.exercise) &&
+        c.month==null,"Supply option strike and exercise style without a delivery month.");
+    }
+    contracts.set(c.id,{...c,stats:new Map()});
+  }
+  const observations=data.observations===undefined?[]:data.observations;
+  check(Array.isArray(observations) && observations.length<=6000,"Use at most 6,000 observations.");
+  for (const o of observations) {
+    const c=contracts.get(o?.id);
+    check(c && c.kind!=="Future" && ["Quote","Volume","Interest"].includes(o.metric) && text(o.source) &&
+      utc(o.at) && utc(o.known) && o.at<=o.known && o.at.slice(0,10)>=c.listed && o.at.slice(0,10)<=c.expiry,
+      "Match each observation to an option ID, metric, source and valid observation and knowledge times.");
+    if (o.metric==="Quote") {
+      check(["Indicative","OPRA","Other"].includes(o.feed) && o.currency===c.currency &&
+        price(o.bid) && price(o.ask) && o.bid<=o.ask,"Check quote feed, currency and bid/ask spread.");
+    } else {
+      check(Number.isSafeInteger(o.count) && o.count>=0,"Use nonnegative contract counts. Omit unavailable observations.");
+    }
+    if (o.known>cutoff) continue;
+    const key=JSON.stringify([o.id,o.metric,o.at,o.known]);
+    check(!seen.has(key),"Resolve duplicate observations for the same metric and time.");
+    seen.add(key);
+    const prior=c.stats.get(o.metric);
+    if (!prior || prior.at<o.at || (prior.at===o.at && prior.known<o.known)) c.stats.set(o.metric,o);
+  }
+  const needle=query.trim().toUpperCase(), date=cutoff.slice(0,10);
+  for (const c of contracts.values()) {
+    if (c.known>cutoff || c.listed>date || (kind && kind!==c.kind) ||
+      (start && c.expiry<start) || (end && c.expiry>end) ||
+      (low!==null && (c.strike==null || c.strike<low)) ||
+      (high!==null && (c.strike==null || c.strike>high)) ||
+      ![c.id,c.venue,c.series,c.underlying].some(t=>t.toUpperCase().includes(needle))) continue;
+    rows.push(c);
+  }
+  rows.sort((a,b)=>a.expiry.localeCompare(b.expiry) || (a.strike??-1)-(b.strike??-1) ||
+    a.id.localeCompare(b.id));
+  // Compare like-for-like groups only. An absent side is never an implied zero.
+  const groups=new Map();
+  for (const c of rows) if(c.kind!=="Future") {
+    const terms=[c.underlying,c.venue,c.series,c.expiry,c.multiplier,c.currency,c.exercise];
+    const key=JSON.stringify(terms);
+    if (!groups.has(key)) groups.set(key,{terms,options:[]});
+    groups.get(key).options.push(c);
+  }
+  const ratios=[];
+  for (const {terms,options} of groups.values()) {
+    for(const metric of ["Volume","Interest"]) {
+      let calls=0, puts=0, count=0, mixed=false, at, source;
+      for (const c of options) {
+        const o=c.stats.get(metric);
+        if(!o) continue;
+        count++;
+        if (at && (at!==o.at || source!==o.source)) mixed=true;
+        at=o.at;
+        source=o.source;
+        if(c.kind==="Call") calls+=o.count;
+        else puts+=o.count;
+      }
+      if(!count) continue;
+      const reason=mixed?"Mixed times or sources":count!==options.length?"Incomplete input":
+        !options.some(c=>c.kind==="Put") || !options.some(c=>c.kind==="Call")?"One side only":
+        !Number.isSafeInteger(puts) || !Number.isSafeInteger(calls)?"Count overflow":calls===0?"Zero calls":"";
+      ratios.push({terms,metric,count,total:options.length,reason,at:mixed?null:at,source:mixed?null:source,
+        calls:reason?null:calls,puts:reason?null:puts,ratio:reason?null:puts/calls});
+    }
+  }
+  return {rows,ratios};
+}
+
+function initDerivativeContracts() {
+  if($("derivative-contracts")) return;
+  const panel=tn("details",undefined,"health-section"), bar=tn("div",undefined,"monitor-controls");
+  panel.id="derivative-contracts";
+  const filters=tn("div",undefined,"monitor-controls"), status=tn("p"), output=tn("div");
+  status.setAttribute("role","status");
+  function field(host,name,type) {
+    const label=tn("label",name+" "), el=tn(type==="select"?"select":"input");
+    if(type!=="select") el.type=type;
+    el.setAttribute("aria-label",name);
+    label.style.marginInlineEnd="0.65em";
+    label.append(el);
+    host.append(label);
+    return el;
+  }
+  const file=field(bar,"Contract JSON","file"), when=field(bar,"Known by UTC","datetime-local");
+  file.accept=".json";
+  when.step="1";
+  when.max=when.value=report.as_of+"T23:59:59";
+  const search=field(filters,"ID, series, venue or underlying","search"), kind=field(filters,"Type","select");
+  search.maxLength=96;
+  for (const name of ["","Call","Put","Future"]) kind.add(new Option(name||"All",name));
+  const start=field(filters,"Expiry from","date"), end=field(filters,"Through","date");
+  const low=field(filters,"Min strike","number"), high=field(filters,"Max strike","number");
+  for (const input of [low,high]) {input.step="any";input.min="0";input.style.width="8em";}
+  const fields=[search,kind,start,end,low,high];
+  let packet=null, version=0, offset=0, ratioOffset=0;
+  const size=20;
+  function pager(index,total,change) {
+    const nav=tn("div",undefined,"monitor-controls");
+    const prev=tb("Previous",()=>change(index-size)), next=tb("Next",()=>change(index+size));
+    prev.disabled=index===0;
+    next.disabled=index+size>=total;
+    nav.append(prev,tn("span",(index+1)+"–"+Math.min(total,index+size)+" of "+total),next);
+    return nav;
+  }
+  function show() {
+    output.replaceChildren();
+    status.textContent="";
+    if(!packet) return;
+    try {
+      if(!when.value || [when,...fields].some(el=>!el.validity.valid)) throw Error("Check your filters and cutoff through "+report.as_of+".");
+      const cutoff=when.value+(when.value.length===16?":00Z":"Z");
+      const {rows,ratios}=derivativeDirectory(packet,cutoff,{
+        query:search.value,kind:kind.value,start:start.value,end:end.value,
+        low:low.value?low.valueAsNumber:null,high:high.value?high.valueAsNumber:null});
+      status.textContent=rows.length+" matching contracts · "+cutoff+" · local extract only";
+      if(!rows.length) return;
+      const stamp=t=>t?t.slice(0,10).replaceAll("-","‑")+" "+t.slice(11,19):null;
+      const page=rows.slice(offset,offset+size), observations=[];
+      for(const c of page) for(const o of c.stats.values()) observations.push([
+        c.id,o.metric==="Interest"?"Open interest":o.metric,
+        o.metric==="Quote"?o.bid+" / "+o.ask+" "+c.currency:o.count.toLocaleString("en-US")+" contracts",
+        o.metric==="Quote"?o.feed:"—",stamp(o.at),stamp(o.known),o.source]);
+      if(rows.length>size) output.append(pager(offset,rows.length,i=>{offset=i;show();}));
+      output.append(terminalTable(["Contract","Underlying","MIC","Type","Strike / month","Expiry","Status by date","Exercise","Multiplier","Currency","Series","Listed","Known UTC","Source"],
+        page.map(c=>[c.id,c.underlying,c.venue,c.kind,c.strike??c.month,c.expiry,
+          c.expiry<cutoff.slice(0,10)?"Past expiry":"Check venue",c.exercise,c.multiplier,c.currency,c.series,c.listed,stamp(c.known),c.source])));
+      if(observations.length) output.append(tn("h3","On this page · latest eligible observations"),
+        terminalTable(["Contract","Metric","Bid / ask or count","Feed label","Observed UTC","Known UTC","Source"],observations));
+      else output.append(tn("p","No eligible option observations on this page.","val-note"));
+      if(ratios.length) {
+        output.append(tn("h3","Put / call ratios · filtered selection across all pages"));
+        if(ratios.length>size) output.append(pager(ratioOffset,ratios.length,i=>{ratioOffset=i;show();}));
+        output.append(terminalTable(["Underlying","MIC","Series","Expiry","Multiplier","Currency","Exercise","Measure","Coverage","Puts","Calls","Put / call","Observed UTC","Source"],
+          ratios.slice(ratioOffset,ratioOffset+size).map(r=>[...r.terms,r.metric==="Interest"?"Open interest":r.metric,
+            r.count+"/"+r.total,r.puts,r.calls,r.reason||r.ratio.toFixed(4),stamp(r.at),r.source])));
+      }
+    } catch(e) {output.replaceChildren();status.textContent=e.message;}
+  }
+  function resetPages() {offset=ratioOffset=0;show();}
+  for(const input of [...fields,when]) input.oninput=resetPages;
+  function resetFilters() {for(const el of fields) el.value="";resetPages();}
+  function clear() {
+    version++;
+    packet=null;
+    file.value="";
+    resetFilters();
+  }
+  file.onchange=async()=>{
+    const f=file.files[0];
+    clear();
+    const id=version;
+    if(!f) return;
+    try {
+      if(f.size>2097152) throw Error();
+      const data=JSON.parse(await f.text());
+      if(id!==version) return;
+      if(!data || typeof data!=="object") throw Error();
+      packet=data;
+      resetPages();
+    } catch {if(id===version) status.textContent="Use a contract JSON object up to 2 MiB.";}
+  };
+  window.addEventListener("pagehide",clear);
+  new MutationObserver(()=>{if($("view-identity").hidden) clear();})
+    .observe($("view-identity"),{attributes:true,attributeFilter:["hidden"]});
+  bar.append(tb("Clear directory",clear));
+  filters.append(tb("Reset filters",resetFilters));
+  const help=tn("details");
+  help.append(tn("summary","File fields and coverage"),
+    tn("p","Use contracts (up to 2,000) with id, underlying, series, venue (MIC), currency, kind, multiplier, listed, expiry, source and known. Dates use YYYY-MM-DD. Supply strike and exercise for Call or Put, delivery month YYYY-MM for Future.","val-note"),
+    tn("p","Optional observations need id, source, metric, at and known (UTC seconds ending Z). Quote needs feed (Indicative, OPRA or Other), currency, bid and ask. Supply contract count for Volume or Interest. An omitted measure is unavailable.","val-note"),
+    tn("p","Only same-source and same-time measures enter each ratio. Coverage refers to supplied, filtered contracts. Feed labels come from the file. Confirm terms and rights separately. No sentiment or trade indication.","val-note"));
+  panel.append(tn("summary","Derivatives · options and futures directory"),
+    tn("p","Use an authorized file. This directory stays in the tab and clears when you leave Identity.","val-note"),
+    bar,help,filters,status,output);
+  $("bulk-match").after(panel);
 }
