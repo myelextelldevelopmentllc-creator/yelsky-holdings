@@ -34,7 +34,7 @@ class Reconciliation(unittest.TestCase):
                          {"Pending":444, "Partial":78, "Fixture verified":5, "Offline ledger tests pass":1})
         pending = [r for r in self.rows if r["Checkpoint"] == "Pending"]
         self.assertEqual(Counter(r["Implementation"] for r in pending),
-                         {"Implemented":21, "Partial":93, "Offline":24, "Open PR":120, "Missing":186})
+                         {"Implemented":21, "Partial":121, "Offline":24, "Open PR":120, "Missing":158})
         self.assertEqual(Counter(r["Priority"] for r in pending), {"P0":16, "P1":161, "P2":260, "P3":7})
 
     def test_routes_and_evidence(self):
@@ -67,7 +67,7 @@ class Reconciliation(unittest.TestCase):
             ("Standard", "Open PR"): 45, ("Standard", "Partial"): 4,
             ("Service access", "Partial"): 6, ("Provider review", "Partial"): 5})
         self.assertEqual(Counter(r["Gate"] for r in self.rows if r["Implementation"] == "Missing"),
-                         {"Provider review": 163, "Security review": 17,
+                         {"Provider review": 135, "Security review": 17,
                           "Visual review": 4, "Deferred access": 2})
         for row in batch:
             self.assertEqual(len(row["OpenPRs"].split()), 1)
@@ -92,6 +92,14 @@ class Reconciliation(unittest.TestCase):
             "fund_disclosures": ("#243", "YEL-TERMINAL-054"),
             "global_releases": ("#247", "YEL-MACRO-063 YEL-MACRO-064 YEL-MACRO-069 YEL-ATLAS-060 YEL-ATLAS-071"),
             "contract_comparison": ("#256", "YEL-EXPOSURE-016 YEL-EXPOSURE-025"),
+            "deal_directory": ("#254", "YEL-DEALS-007 YEL-DEALS-009 YEL-DEALS-010 YEL-DEALS-011 YEL-DEALS-015 YEL-DEALS-016"),
+            "debt_directory": ("#242", "YEL-DEALS-018 YEL-DEALS-028 YEL-DEALS-037"),
+            "intraday_sample": ("#241", "YEL-TERMINAL-056 YEL-TERMINAL-057"),
+            "option_risk": ("#250", "YEL-RISK-023 YEL-RISK-024 YEL-TERMINAL-061"),
+            "position_reports": ("#245", "YEL-EQUITY-009 YEL-EQUITY-010 YEL-EQUITY-011"),
+            "grid_intervals": ("#247", "YEL-ATLAS-072 YEL-ATLAS-073 YEL-ATLAS-074"),
+            "fund_operations": ("#243", "YEL-TERMINAL-060 YEL-TERMINAL-064 YEL-TERMINAL-065"),
+            "portfolio_reports": ("#258", "YEL-EQUITY-001 YEL-EQUITY-002 YEL-EQUITY-004 YEL-EQUITY-005 YEL-EQUITY-035"),
         }
         by_id = {r["ID"]: r for r in self.rows}
         counts = Counter()
@@ -103,6 +111,6 @@ class Reconciliation(unittest.TestCase):
                 self.assertIn(f"tests/test_{suite}.cjs", row["Tests"].split())
                 self.assertIn(f"tests/browser_{suite}.py", row["Tests"].split())
                 counts[row["Priority"], row["Gate"]] += 1
-        self.assertEqual(counts, {("P1", "Provider review"): 18, ("P2", "Standard"): 4})
+        self.assertEqual(counts, {("P1", "Provider review"): 18, ("P2", "Standard"): 4, ("P2", "Provider review"): 28})
         self.assertFalse(any(r["Priority"] == "P1" and r["Gate"] == "Provider review"
                              and r["Implementation"] == "Missing" for r in self.rows))
