@@ -93,6 +93,15 @@ def write_report_chunks(data: dict, output: Path, target_bytes: int = 1024 * 102
     return dict(data, rows=[], row_chunks=chunks, row_count=len(data["rows"]), data_build_id=build_id)
 
 
+def _nass_corn_archive(as_of: str) -> dict:
+    """Include only USDA editions public by the report date, even in page source."""
+    archive = json.loads(Path(__file__).with_name("nass_corn.json").read_text(encoding="utf-8"))
+    cutoff = date.fromisoformat(as_of)
+    archive["releases"] = [edition for edition in archive["releases"]
+                           if date.fromisoformat(edition["known"]) <= cutoff]
+    return archive
+
+
 def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                  sic_prefix: str | None = None, *, external_data: bool = False) -> dict:
     as_of = date.fromisoformat(as_of).isoformat()
@@ -280,6 +289,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     # round trips on a cold edge while retaining the per-chunk identity checks.
     if issuer_mode and external_data:
         template = template.replace('<html lang="en">', '<html lang="en" data-theme="dark" data-preparing="true">', 1)
+    data["nass_corn"] = _nass_corn_archive(as_of)
     page_data = write_report_chunks(data, output, target_bytes=(4 if issuer_mode else 1) * 1024 * 1024) if external_data else data
     payload = json.dumps(page_data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
     template = template.replace("/*DESIGN_CSS*/", (Path(__file__).parent / "design.css").read_text(encoding="utf-8"))
@@ -297,7 +307,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     template = template.replace("/*TERMINAL_CODE*/", (Path(__file__).parent / "terminal.js").read_text(encoding="utf-8"))
     template = template.replace("/*TERMINAL_SHELL_CODE*/", (Path(__file__).parent / "terminal_shell.js").read_text(encoding="utf-8"))
     graphite = "\n".join((Path(__file__).parent / script).read_text(encoding="utf-8")
-                         for script in ("graphite_plots.js", "graphite.js", "connected.js", "vault.js", "uk_screen.js", "indicators.js", "economic_accounts.js", "release_analysis.js"))
+                         for script in ("graphite_plots.js", "graphite.js", "connected.js", "vault.js", "uk_screen.js", "indicators.js", "economic_accounts.js", "release_analysis.js", "nass_yields.js"))
     atlas = (Path(__file__).parent / "atlas_data.json").read_text(encoding="utf-8")
     template = template.replace("/*GRAPHITE_CODE*/", graphite.replace("/*ATLAS_DATA*/null", atlas))
     template = template.replace("/*INTERFACE_CODE*/", (Path(__file__).parent / "interface.js").read_text(encoding="utf-8"))
