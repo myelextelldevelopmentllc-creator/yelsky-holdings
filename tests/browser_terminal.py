@@ -31,7 +31,9 @@ with tempfile.TemporaryDirectory() as folder:
    browser=p.chromium.launch(headless=True,executable_path=shutil.which('chromium'),args=['--no-sandbox']);page=browser.new_page(viewport={'width':1440,'height':1000});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
    page.goto('http://127.0.0.1:'+str(server.server_port)+'/index.html#terminal');page.wait_for_function('window.yelskyReportReady===true')
    page.locator('#terminal-search').fill('AAPL');page.locator('#terminal-search-results').evaluate('(e)=>e.parentElement.open=true');page.locator('#terminal-search-results button').first.click();assert 'AAPL' in page.locator('#terminal-selected').inner_text();assert 'Financial period' in page.locator('#terminal-snapshot').inner_text()
-   page.locator('[data-terminal-tab="filing"]').click();assert '42' in page.locator('#terminal-filing').inner_text();assert 'diluted weighted average shares' in page.locator('#terminal-filing').inner_text().lower();assert page.locator('#terminal-filing button').filter(has_text='Read complete 10-Q').count()==1
+   page.locator('[data-terminal-tab="filing"]').click();assert '42' in page.locator('#terminal-filing').inner_text();assert 'diluted weighted average shares' in page.locator('#terminal-filing').inner_text().lower();assert page.locator('#terminal-filing button').count()==0
+   source = page.get_by_role('link', name='Open complete original 10-Q on SEC')
+   assert source.get_attribute('href').startswith('https://www.sec.gov/Archives/edgar/data/320193/')
    page.locator('[data-terminal-tab="snapshot"]').click()
    page.get_by_role('button',name='Add to peer comparison',exact=True).click();assert 'AAPL' in page.locator('#terminal-compare-table').inner_text()
    if not page.locator('.terminal-toolbox').evaluate('(e)=>e.open'):page.locator('.terminal-toolbox summary').click()

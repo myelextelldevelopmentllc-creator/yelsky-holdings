@@ -160,25 +160,6 @@ function terminalTab(name) {
   if (name === "alerts") renderTerminalAlerts();
   terminalShell?.changed();
 }
-async function showFilingDocument(reader, status, path, title) {
-  status.textContent = "Loading original filing…";
-  try {
-    const response = await fetch(path);
-    if (!response.ok) {
-      const result = await response.json().catch(() => ({}));
-      throw Error(result.error || "The original filing could not be loaded inside YELSKY.");
-    }
-    response.body?.cancel();
-    reader.querySelector("iframe")?.remove();
-    const frame = tn("iframe");
-    frame.title = title;
-    frame.src = path;
-    frame.setAttribute("sandbox", "");
-    frame.style.cssText = "width:100%;height:75vh;border:1px solid #607589;background:white";
-    reader.append(frame);
-    status.textContent = "Original SEC filing displayed below. Use your browser's Find command to search within the document.";
-  } catch (error) { status.textContent = error.message; }
-}
 function renderTerminalFiling() {
   const host = $("terminal-filing");
   host.replaceChildren();
@@ -210,12 +191,6 @@ function renderTerminalFiling() {
         share.append(source);
       }
     }
-    if (/^\d{10}$/.test(row.cik) && /^\d{10}-\d{2}-\d{6}$/.test(cap.accession || "")) {
-      const shareStatus = tn("p", "Read the exact source filing below; its share observation may differ from the latest 10-Q.", "val-note");
-      share.append(shareStatus, tb("Read share-count source filing in YELSKY", () => showFilingDocument(
-        share, shareStatus, "/filings/" + row.cik + "/" + cap.accession,
-        row.ticker + " SEC share-count source filing")));
-    }
   } else share.append(tn("p", "No SEC-based share estimate was used for this company's published market cap."));
   share.append(tn("p", "Outstanding shares are a point-in-time count. Diluted weighted-average shares are a different measure for EPS and are not a verified current diluted valuation denominator.", "val-note"));
   host.append(share);
@@ -223,15 +198,6 @@ function renderTerminalFiling() {
   host.append(line("Form / accession", filing.form + " · " + filing.accession),
     line("Filed / period ended", filing.filed + " / " + (filing.period_end || "Unavailable")),
     tn("p", "Source: SEC companyfacts and submissions archives. Facts were eligible after the filing date. This view contains selected standardized XBRL facts, not the entire filing text, notes, MD&A or risk disclosures.", "val-note"));
-  if (/^\d{10}$/.test(row.cik) && /^\d{10}-\d{2}-\d{6}$/.test(filing.accession || "") && filing.primary_document) {
-    const reader = tn("section", undefined, "health-section");
-    reader.append(tn("h3", "Complete original 10-Q within YELSKY"));
-    const status = tn("p", "Open the original filing here to read its notes, management discussion and other disclosures.", "val-note");
-    reader.append(status, tb("Read complete 10-Q in YELSKY", () => showFilingDocument(
-      reader, status, "/filings/" + row.cik + "/" + filing.accession,
-      row.ticker + " complete SEC 10-Q")));
-    host.append(reader);
-  }
   const sections = [
     ["Three-month income and EPS share basis", "three_months"],
     ["Year-to-date income and cash flow", "year_to_date"],
