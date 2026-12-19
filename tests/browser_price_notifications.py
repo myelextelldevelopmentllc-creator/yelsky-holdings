@@ -35,7 +35,7 @@ def sample(route):
 
 def open_rules(page):
     page.goto(url + "#terminal")
-    page.wait_for_function("window.yelskyReportReady===true")
+    page.locator("#terminal-alert-security option").first.wait_for(state="attached", timeout=20000)
     return show_rules(page)
 
 
