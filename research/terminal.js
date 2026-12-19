@@ -184,18 +184,32 @@ function renderTerminalFiling() {
   host.replaceChildren();
   const row = terminalState.selected;
   if (!row) { host.append(tn("p", "Select a company above to inspect its filing facts.")); return; }
-  const filing = row.quarterly_filing || {};
+  const cutoff = report.as_of;
+  const filing = row.quarterly_filing?.filed > cutoff ? {} : row.quarterly_filing || {};
   host.append(tn("h2", row.ticker + " · latest eligible 10-Q facts"));
   const cap = row.market_cap_provenance || {};
   const share = tn("section", undefined, "health-section");
   share.append(tn("h3", "Share-count evidence used for estimated market cap"));
-  if (cap.estimated && Number.isFinite(cap.shares)) {
+  if (cap.shares_filed > cutoff) {
+    share.append(tn("p", "No share-count evidence is available at this cutoff."));
+  } else if (cap.estimated && Number.isFinite(cap.shares)) {
     share.append(line("Reported outstanding common shares", fmt(cap.shares)),
       line("Observed / filed", (cap.shares_date || "Unavailable") + " / " + (cap.shares_filed || "Unavailable")),
       line("Filing accession", cap.accession || "Unavailable"),
       line("Split factor to price date", String(cap.split_adjustment ?? "Unavailable") + "×"),
       line("Dated unadjusted close", row.market_price?.close == null ? "Unavailable" : "$" + row.market_price.close),
       line("Estimated market cap", money(row.market_cap_usd)));
+    if (/^\d{1,10}$/.test(row.cik) && Number(row.cik) > 0 && /^\d{10}-\d{2}-\d{6}$/.test(cap.accession || "")) {
+      const directory = cap.accession.replaceAll("-", "");
+      const index = `https://www.sec.gov/Archives/edgar/data/${Number(row.cik)}/${directory}/${cap.accession}-index.htm`;
+      if (cap.filing_url === index || cap.filing_url === index + "l") {
+        const source = tn("a", "Open share-count filing index on SEC ↗");
+        source.href = cap.filing_url;
+        source.target = "_blank";
+        source.rel = "noopener noreferrer";
+        share.append(source);
+      }
+    }
     if (/^\d{10}$/.test(row.cik) && /^\d{10}-\d{2}-\d{6}$/.test(cap.accession || "")) {
       const shareStatus = tn("p", "Read the exact source filing below; its share observation may differ from the latest 10-Q.", "val-note");
       share.append(shareStatus, tb("Read share-count source filing in YELSKY", () => showFilingDocument(
