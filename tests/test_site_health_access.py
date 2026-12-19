@@ -105,3 +105,12 @@ class SiteHealthAccessTests(unittest.TestCase):
             self.assertEqual(stdout.getvalue(), "")
             self.assertIn("not verified", stderr.getvalue())
             self.assertNotIn("PRIVATE", stderr.getvalue())
+
+    def test_stale_status_exposes_only_normalized_time(self):
+        expired = {"generated_at_utc": "2000-01-01T01:00:00+01:00", "snapshot_id": "PRIVATE"}
+        with patch.dict(os.environ, {"RESEARCH_SITE_URL": self.site}), \
+                patch.object(health, "fetch_manifest", return_value=expired), \
+                contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(health.main(), 1)
+        self.assertIn("2000-01-01T00:00:00+00:00 is stale", stderr.getvalue())
+        self.assertNotIn("PRIVATE", stderr.getvalue())

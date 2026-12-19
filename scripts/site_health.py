@@ -15,6 +15,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 MAX_MANIFEST = 1024 * 1024
 
 
+class StaleSnapshot(ValueError):
+    """The manifest has a valid timestamp older than the configured limit."""
+
+
 def validate_manifest(data, now=None, max_hours=3):
     now = now or datetime.now(timezone.utc)
     if (not isinstance(now, datetime) or now.utcoffset() is None
@@ -94,6 +98,8 @@ def main():
         result = validate_manifest(fetch_manifest(os.environ["RESEARCH_SITE_URL"]))
         print(json.dumps(result))
         return 0
+    except StaleSnapshot as error:
+        reason = f"{error} (not verified)"
     except HTTPError as error:
         reason = f"HTTP {error.code} requesting refresh.json (not verified)"
     except (URLError, OSError):
