@@ -1,0 +1,54 @@
+name: Verify private Finnhub connectivity
+on: workflow_dispatch
+permissions: {}
+concurrency: personal-market-check
+jobs:
+  connectivity:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Check MSFT data presence and live socket without publishing values
+        env:
+          TOKEN: ${{ secrets.FINNHUB_API_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          const token=process.env.TOKEN;
+          if (!token) throw Error("Credential unavailable");
+          for(const [path,field] of [["quote","c"],["stock/profile2","marketCapitalization"]]) {
+            try {
+              const r=await fetch("https://finnhub.io/api/v1/"+path+"?symbol=MSFT",{
+                redirect:"error",signal:AbortSignal.timeout(15000),
+                headers:{"X-Finnhub-Token":token,"Origin":"https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev"}
+              });
+              const data=r.ok ? await r.json() : {};
+              console.log(path,r.status,"positive numeric field",Number.isFinite(data[field])&&data[field]>0,
+                "CORS",r.headers.has("Access-Control-Allow-Origin"));
+            } catch {console.log(path,"unreachable");}
+          }
+          // Exercise the protocol only. Outside market hours no equity tick is expected.
+          let open=false,received=false;
+          const socket=new WebSocket("wss://ws.finnhub.io?token="+encodeURIComponent(token));
+          const timer=setTimeout(()=>socket.close(),35000);
+          socket.onopen=()=>{
+            open=true;
+            socket.send(JSON.stringify({type:"subscribe",symbol:"MSFT"}));
+          };
+          socket.onmessage=event=>{
+            try {
+              const data=JSON.parse(event.data);
+              if(data.type==="ping" || data.type==="trade") received=true;
+              console.log("Provider message",["ping","error","trade"].includes(data.type)?data.type:"other");
+              socket.close();
+            } catch {socket.close();}
+          };
+          socket.onerror=()=>{console.log("Stream unavailable");process.exitCode=1;};
+          socket.onclose=()=>{
+            clearTimeout(timer);
+            console.log("MSFT socket opened",open,"acknowledged by ping or trade",received);
+            if (!received) process.exitCode=1;
+          };
+          JS
