@@ -1,4 +1,5 @@
 """Public endpoint checks. Never print positions, headlines, prices or vault data."""
+import gzip
 import json
 import secrets
 import time
@@ -21,7 +22,7 @@ def api(path, method="GET", auth="", rev=0, expected=200):
         res = urlopen(Request(HOST+path, method=method, data=body, headers=headers), timeout=25)
     except HTTPError as exc:
         res = exc
-    print(path, method, res.status, flush=True)
+    print(path, method, res.status, res.headers.get("X-Feed-Status",""), flush=True)
     assert res.status == expected
     if expected == 200:
         assert res.headers["Access-Control-Allow-Origin"] == ORIGIN
@@ -46,12 +47,19 @@ def diagnose(kind):
     urls = {"flights":"https://api.adsb.lol/v2/lat/60/lon/25/dist/100",
             "vessels":"https://meri.digitraffic.fi/api/ais/v1/locations?from="+str(int(time.time()*1000)-300000),
             "trains":"https://rata.digitraffic.fi/api/v1/train-locations/latest/"}
-    with urlopen(Request(urls[kind],headers={"Digitraffic-User":"YelskyGraphite/1.0","User-Agent":"YELSKY-Site-Health/1.0","Accept":"application/json"}), timeout=20) as res:
-        data = json.load(res)
+    with urlopen(Request(urls[kind],headers={"Accept-Encoding":"gzip","Digitraffic-User":"Yelsky/Graphite 1.0","User-Agent":"YELSKY-Site-Health/1.0","Accept":"application/json"}), timeout=20) as res:
+        data = json.loads(gzip.decompress(res.read())) if res.headers.get("Content-Encoding")=="gzip" else json.load(res)
+        print(kind,"server date",res.headers.get("Date"))
+        if kind=="flights":
+            print(kind,"timestamp",data.get("now"),"clock",time.time(),"attributes",list(data)[:12])
+        if kind=="vessels" and data.get("features"):
+            print(kind,"timestamp",data["features"][0].get("properties",{}).get("timestampExternal"))
+        if kind=="trains" and data:
+            print(kind,"timestamp",data[0].get("timestamp"))
     rows = data if isinstance(data,list) else data.get("features",data.get("ac",[]))
     if rows:
         print(kind,"time fields (digits)",[(k,len(str(v))) for k,v in rows[0].get("properties",{}).items() if "time" in k])
-    print(kind,"count",len(rows),"fields",list(rows[0]) if rows else [],
+    print(kind,"count",len(rows),"fields",list(rows[0])[:12] if rows else [],
           list(rows[0].get("properties",{})) if rows else [],flush=True)
 
 
