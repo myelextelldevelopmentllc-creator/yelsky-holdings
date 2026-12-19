@@ -1,4 +1,7 @@
 """Run with python -m unittest scripts.audits.test_source_refresh."""
+from contextlib import redirect_stdout
+from datetime import date
+import io
 import json
 import os
 from unittest import TestCase, mock
@@ -94,3 +97,55 @@ class Sources(TestCase):
         for bad in ("2025-02-29","2099-01-01"):
             with mock.patch.object(r,"fetch",return_value={"observations":[{"date":bad,"value":"1"}]}):
                 self.assertEqual(r.run("FRED"),("schema",{}))
+
+    @mock.patch.dict(os.environ, {"EIA_API_KEY": "fixture-power"}, clear=True)
+    @mock.patch.object(r, "TODAY", date(2026, 12, 19))
+    def test_national_power_is_dated_residential_and_in_cents(self):
+        row = {"stateid": "US", "sectorid": "RES", "period": "2026-09",
+               "price": "18.17", "price-units": "cents per kilowatthour"}
+        data = [dict(row, stateid="CA"), dict(row, sectorid="IND"), row,
+                dict(row, period="2026-10", price=""), dict(row, period="2026-11", price=None),
+                dict(row, period="2026-08", price=18.16)]
+        with mock.patch.object(r, "fetch", return_value={"response": {"data": data}}) as fetch:
+            self.assertEqual(r.run("EIA"), ("series", {"power": [("2026-08", 18.16), ("2026-09", 18.17)]}))
+            url, params = fetch.call_args.args
+            self.assertEqual(url, "https://api.eia.gov/v2/electricity/retail-sales/data/")
+            self.assertEqual(params["api_key"], "fixture-power")
+            self.assertEqual(params["facets[sectorid][]"], "RES")
+            self.assertEqual(params["facets[stateid][]"], "US")
+
+    @mock.patch.dict(os.environ, {"EIA_API_KEY": "fixture-power"}, clear=True)
+    @mock.patch.object(r, "TODAY", date(2026, 12, 19))
+    def test_invalid_national_power_cannot_be_published(self):
+        row = {"stateid": "US", "sectorid": "RES", "period": "2026-09",
+               "price": "18.17", "price-units": "cents per kilowatthour"}
+        data = []
+        with mock.patch.object(r, "fetch", return_value={"response": {"data": data}}):
+            for changed in ({"price": -1}, {"price": "0"}, {"price": "1,8"}, {"price": "1e2"},
+                            {"price": False}, {"price": 1000}, {"price-units": "USD per MWh"}, {"price-units": None},
+                            {"period": "2027-01"}, {"period": "2025-12"}, {"period": "2026-13"}):
+                with self.subTest(change=changed):
+                    data[:] = [row | changed]
+                    self.assertEqual(r.run("EIA"), ("schema", {}))
+            data[:] = [row, row]
+            self.assertEqual(r.run("EIA"), ("schema", {}))
+
+    @mock.patch.dict(os.environ, {"WTO_API_KEY": "fixture-trade"}, clear=True)
+    def test_wto_descriptor_does_not_publish_data_or_credentials(self):
+        with mock.patch.object(r, "fetch", return_value=[{"code": "ITS_MTV_AX"}]) as fetch:
+            self.assertEqual(r.run("WTO"), ("metadata", {}))
+            fetch.assert_called_once_with("https://api.wto.org/timeseries/v1/indicators",
+                {"i": "ITS_MTV_AX", "lang": "en"}, {"Ocp-Apim-Subscription-Key": "fixture-trade"})
+            fetch.return_value = [{"code": "other"}]
+            self.assertEqual(r.run("WTO"), ("check", {}))
+
+    @mock.patch.dict(os.environ, {"EIA_API_KEY": "fixture-power", "WTO_API_KEY": "fixture-trade"}, clear=True)
+    def test_agency_outages_leave_no_series_or_sensitive_error_text(self):
+        for name, code, body, kind in (("EIA", 403, b"<html>gateway</html>", "gateway page"),
+                                       ("WTO", 500, b"service unavailable", "unspecified"),
+                                       ("WTO", 401, b"invalid subscription key", "key rejected")):
+            error = r.HTTPError("https://example.org/?key=fixture-power", code, "fixture-trade",
+                                {}, io.BytesIO(body + b" fixture-trade"))
+            with mock.patch.object(r, "fetch", side_effect=error), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(r.run(name), (str(code), {}))
+                self.assertEqual(output.getvalue().strip(), f"HTTP diagnostic {name} {code} {kind}")

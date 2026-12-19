@@ -93,6 +93,24 @@ def sample(points, pattern=MONTH):
     return sorted(series.items())[-6:]
 
 
+def residential_power(rows):
+    """Use the same US residential price and freshness bounds as the agency Worker."""
+    points = []
+    for row in rows:
+        if row["stateid"] != "US" or row["sectorid"] != "RES" or row["price"] in (None, ""):
+            continue
+        price = str(row["price"])
+        if (row.get("price-units") != "cents per kilowatthour"
+                or not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]+)?", price) or float(price) <= 0):
+            raise ValueError("Unexpected EIA residential price")
+        points.append((row["period"], price))
+    result = sample(points)
+    latest = datetime.strptime(result[-1][0], "%Y-%m").date()
+    if TODAY - latest > timedelta(days=370):
+        raise ValueError("Stale EIA residential series")
+    return result
+
+
 def public(name, key):
     year = TODAY.year
     if name == "BLS":
@@ -163,8 +181,7 @@ def public(name, key):
             "api_key": key, "frequency": "monthly", "data[0]": "price", "facets[sectorid][]": "RES",
             "facets[stateid][]": "US", "sort[0][column]": "period", "sort[0][direction]": "desc",
             "length": 8})["response"]["data"]
-        return {"power": sample((r["period"], r["price"]) for r in rows if r["stateid"] == "US"
-                                and r["sectorid"] == "RES" and r["price"] is not None)}
+        return {"power": residential_power(rows)}
     if name == "Census":
         columns, row = fetch("https://api.census.gov/data/2024/acs/acs5",
                              {"key": key, "get": ",".join(HOUSEHOLDS), "for": "us:1"})
