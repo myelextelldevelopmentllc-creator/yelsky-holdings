@@ -1,0 +1,17 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const src=fs.readFileSync("research/scan.js","utf8");
+const run=vm.runInNewContext(src.slice(src.indexOf("function issuerDirectory("))+";"+ "issuerDirectory");
+const p={permitted:true,publicOrganizations:true,through:"2025-03-01"};
+const a={id:"A",filed:"2025-02-02",known:"2025-02-03",source:"Fixture",issuer:"Company",date:"2024-12-31"};
+const calc=(view,rows,props={})=>run({...p,view,rows,...props},"2025-05-01").rows;
+const x={...a,party:"Institution",basis:"Disclosed owner",instrument:"X",lot:"1",shares:10};
+const y={...x,id:"B",issuer:"Other",instrument:"Y",shares:20};
+const pairs=(...rows)=>calc("Common owners",rows);
+assert.equal(pairs(x,{...x,id:"C",lot:"2"},y)[0][5],20);
+assert.equal(pairs(x,{...y,basis:"Manager discretion"}).length,0);
+assert.equal(pairs(x,{...y,date:"2024-09-30"}).length,0);
+assert.equal(pairs(x,{...y,known:"2025-04-01"}).length,0);
+assert.throws(()=>pairs(x,{...x,id:"C"},y),/Duplicate lot/);
+assert.throws(()=>calc("Common owners",[x],{publicOrganizations:false}),/permitted/);
+assert.equal(pairs(x,y,{...y,shares:50,known:"2025-02-10"})[0][8],50);
+console.log("Common owners, separate discretion, report alignment, duplicate lot rejection and revised holdings passed.");
