@@ -40,6 +40,7 @@ with sync_playwright() as pw:
             upload.set_input_files({"name":"sample.json","mimeType":"application/json","buffer":json.dumps(data).encode()})
         load(packet)
         expect(panel).to_contain_text("2 of 5 comparable")
+        assert panel.locator(".monitor-controls").bounding_box()["height"] < 105
         panel.get_by_label("Max delay").fill("5")
         expect(panel).to_contain_text("1 of 5 comparable")
         for state in ("Withdrawn","Late","Missing","Mismatch · currency","+100"):
@@ -47,6 +48,7 @@ with sync_playwright() as pw:
         panel.locator("tbody summary").first.click()
         expect(panel).to_contain_text("Published 2026-11-06")
         if width==1440 and len(sys.argv)>2:
+            panel.evaluate("el=>el.scrollIntoView({block:'center'})")
             panel.screenshot(path=sys.argv[2])
         panel.get_by_label("Gaps only").check()
         expect(panel.locator("tbody tr")).to_have_count(4)

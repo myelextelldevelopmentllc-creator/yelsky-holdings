@@ -803,6 +803,7 @@ function sourceSpread(p,cutoff,delay) {
 
 function mountSourceSpread() {
   const panel=tn("details"), controls=tn("div",undefined,"monitor-controls"), file=tn("input");
+  Object.assign(controls.style,{display:"flex",alignItems:"center",gap:"6px",flexWrap:"wrap"});
   panel.id="source-spread";
   panel.style.flexBasis="100%";
   panel.style.minWidth="0";
@@ -814,6 +815,8 @@ function mountSourceSpread() {
   gaps.type="checkbox";
   for (const [label,el] of [["Permitted prices",file],["Known by UTC",cutoff],["Max delay (min)",delay],["Gaps only",gaps]]) {
     const wrapper=tn("label",label+" ");
+    Object.assign(wrapper.style,{display:"flex",alignItems:"center",whiteSpace:"nowrap",gap:"4px"});
+    Object.assign(el.style,{height:"auto",width:el===delay?"5rem":"auto",padding:"3px",borderRadius:"2px"});
     el.setAttribute("aria-label",label);
     wrapper.append(el); controls.append(wrapper);
   }
