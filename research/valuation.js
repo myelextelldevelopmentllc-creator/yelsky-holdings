@@ -186,7 +186,10 @@ function renderValuationStudio(){
   fill();search.oninput=fill;select.onchange=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};const open=valElement('button','Open model','val-button');open.type='button';open.onclick=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};controls.append(open);
   bondWorkbench(root);
   if(!valuationCompany){root.append(valElement('div','Search for a company and choose Open model. Historical figures remain available even when valuation inputs are incomplete.','val-body'));return;}
-  if(report.sec_issuers) mountAnnualReceipts(root,valuationCompany,report.as_of);
+  if(report.sec_issuers) {
+    mountAnnualReceipts(root,valuationCompany,report.as_of);
+    mountPeriodBridge(root,valuationCompany,report.as_of);
+  }
   const linkedDraft={};
   const row=valuationCompany,body=valElement('div',undefined,'val-body');root.append(body);
   const sectionsHost=document.createElement('div'),tabs=valElement('div',undefined,'val-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Financial model sections');body.append(tabs);
@@ -700,4 +703,173 @@ function mountAnnualReceipts(root,row,cutoff) {
       })));
   }
   panel.ontoggle=period.onchange=section.onchange=update;
+}
+
+// Same tag choices as the published SEC annual and interim producers.
+function periodBridge(row,cutoff) {
+  const tags={"revenue":["RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"],
+    "operating_income":["OperatingIncomeLoss"],
+    "net_income":["NetIncomeLoss"],
+    "operating_cash":["NetCashProvidedByUsedInOperatingActivities"],
+    "capex":["PaymentsToAcquirePropertyPlantAndEquipment"],
+    "depreciation_amortization":["DepreciationDepletionAndAmortization","DepreciationDepletionAndAmortizationPropertyPlantAndEquipment"],
+    "assets":["Assets"],
+    "liabilities":["Liabilities"],
+    "gross_profit":["GrossProfit"],
+    "cost_of_revenue":["CostOfRevenue","CostOfGoodsAndServicesSold"],
+    "research_development":["ResearchAndDevelopmentExpense"],
+    "selling_general_administrative":["SellingGeneralAndAdministrativeExpense"],
+    "interest_expense":["InterestExpenseNonOperating","InterestExpense"],
+    "current_assets":["AssetsCurrent"],
+    "current_liabilities":["LiabilitiesCurrent"],
+    "property_plant_equipment":["PropertyPlantAndEquipmentNet"],
+    "retained_earnings":["RetainedEarningsAccumulatedDeficit"],
+    "investing_cash":["NetCashProvidedByUsedInInvestingActivities"],
+    "financing_cash":["NetCashProvidedByUsedInFinancingActivities"],
+    "pretax_income":["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest","IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
+    "tax_expense":["IncomeTaxExpenseBenefit"],
+    "equity":["StockholdersEquity"],
+    "cash":["CashAndCashEquivalentsAtCarryingValue"],
+    "debt_current":["LongTermDebtCurrent"],
+    "debt_noncurrent":["LongTermDebtNoncurrent"]};
+  const date=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().startsWith(s);
+  const days=(a,b)=>(Date.parse(a)-Date.parse(b))/86400000;
+  const validAcc=a=>typeof a==="string" && /^\d{10}-\d\d-\d{6}$/.test(a) && +a.slice(0,10)>0 && +a.slice(-6)>0;
+  const q=row.quarterly_filing, year=annualReceipts(row,cutoff)[0];
+  if (!year || q?.status!=="available" || !["10-Q","10-Q/A"].includes(q.form) ||
+      !date(q.period_end) || !date(q.filed) || q.filed<q.period_end || q.filed>=cutoff ||
+      !validAcc(q.accession) || !Array.isArray(q.facts))
+    throw Error("Matching annual and interim filing records unavailable before this cutoff.");
+  const end=q.period_end, gap=days(year.period,end);
+  const quarterURL=a=>"https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+a.replaceAll("-","")+"/"+a+"-index.htm";
+  const facts=(key,basis)=>{
+    const matches=q.facts.filter(x=>x?.key===key && x.basis===basis);
+    if (matches.length!==1) return null;
+    const x=matches[0];
+    if (x.accession!==q.accession || x.filed!==q.filed || x.end!==end || x.unit!=="USD" ||
+        !tags[key]?.includes(x.tag) || !Number.isFinite(x.value)) return null;
+    if (basis==="point_in_time") return x.start==null?x:null;
+    if (!date(x.start)) return null;
+    const length=days(end,x.start)+1;
+    return (basis==="three_months"?length>=75 && length<=105:length>=165 && length<=285)?x:null;
+  };
+  const lines=year.lines.map(line=>{
+    const balance=line.section==="Balance", key=line.key;
+    const interim=facts(key,balance?"point_in_time":"three_months");
+    const ytd=balance?null:facts(key,"year_to_date");
+    const annual=tags[key]?.includes(line.tag)?line:null;
+    // Fiscal boundaries come from consecutive annual period ends. A residual
+    // quarter is never a balance-sheet change or a separately filed amount.
+    const coherent=annual && ytd && year.prior && gap>=75 && gap<=105 &&
+      days(ytd.start,year.prior)===1 && days(end,ytd.start)+1>=255 &&
+      annual.tag===ytd.tag && annual.filed>=q.filed && annual.accession!==q.accession;
+    const residual=coherent?annual.value-ytd.value:null;
+    return {key,section:line.section,annual,interim,ytd,
+      derived:Number.isFinite(residual) && !(key==="capex" && residual<0)?residual:null};
+  });
+  const t=row.trailing;
+  function trailing() {
+    if (t?.status!=="available" || t.period_end!==end || t.annual_end!==year.period ||
+        !date(t.comparable_end) || days(end,t.comparable_end)<350 || days(end,t.comparable_end)>380 ||
+        t.comparable_end>=year.period || gap>=0 || ![t.operating_cash,t.capex,t.free_cash_flow,
+        t.current_ytd_fcf,t.prior_ytd_fcf].every(Number.isFinite) || t.capex<0) return null;
+    const pair=["operating_cash","capex"].map(key=>lines.find(x=>x.key===key));
+    const current=pair.map(x=>gap>=-105?x.interim:x.ytd);
+    if (!pair.every(x=>x.annual) || !current.every(x=>x && days(x.start,year.period)===1) ||
+        current[1].value<0 || pair[1].annual.value<0) return null;
+    const links=[];
+    for (const role of ["current","prior"]) {
+      const sources=t.evidence?.[role];
+      if (!Array.isArray(sources) || sources.length!==2) return null;
+      for (const [i,s] of sources.entries()) {
+        if (s?.tag!==current[i].tag || !validAcc(s.accession) || !date(s.filed) || s.filed>=cutoff ||
+            (role==="current"?(s.filed!==q.filed || s.accession!==q.accession):s.filed<t.comparable_end)) return null;
+        links.push({role,key:pair[i].key,filed:s.filed,accession:s.accession,url:quarterURL(s.accession)});
+      }
+    }
+    const annual=pair[0].annual.value-pair[1].annual.value;
+    if (current[0].value-current[1].value!==t.current_ytd_fcf ||
+        annual+t.current_ytd_fcf-t.prior_ytd_fcf!==t.free_cash_flow ||
+        t.operating_cash-t.capex!==t.free_cash_flow) return null;
+    return {annual,current:t.current_ytd_fcf,prior:t.prior_ytd_fcf,comparable:t.comparable_end,
+      cash:t.operating_cash,capex:t.capex,fcf:t.free_cash_flow,links};
+  }
+  return {year:year.period,end,filed:q.filed,url:quarterURL(q.accession),accession:q.accession,lines,ttm:trailing()};
+}
+
+function mountPeriodBridge(root,row,cutoff) {
+  const panel=valElement("details",undefined,"val-body"), host=valElement("div");
+  panel.id="period-bridge";
+  panel.append(valElement("summary","Quarter, fiscal year and trailing cash flow"),host);
+  root.append(panel);
+  panel.ontoggle=()=>{
+    host.replaceChildren();
+    if (!panel.open) return;
+    let b;
+    try { b=periodBridge(row,cutoff); } catch(e) { host.append(valElement("p",e.message)); return; }
+    function link(source) {
+      if (!source) return null;
+      const a=valElement("a",source.accession);
+      a.href=source.url;a.rel="noopener noreferrer";a.target="_blank";
+      return a;
+    }
+    const fmt=x=>Number.isFinite(x)?x.toLocaleString("en-US",{maximumFractionDigits:2}):"—";
+    function amounts(headers,values,start,end) {
+      const wrap=terminalTable(headers,values);
+      for (const tr of wrap.querySelectorAll("tr")) {
+        for (let i=start;i<=end;i++) {
+          const style=tr.cells[i].style;
+          style.textAlign="right";
+          style.fontVariantNumeric="tabular-nums";
+          style.whiteSpace="nowrap";
+        }
+      }
+      for (const a of wrap.querySelectorAll("a")) a.style.whiteSpace="nowrap";
+      return wrap;
+    }
+    const intro=valElement("p",row.ticker+" · USD · FY "+b.year+" · Interim "+b.end+" · Filed "+b.filed+" · ","val-note");
+    intro.append(link(b)," · SEC filings before "+cutoff);
+    const view=valElement("select"), body=valElement("div");
+    view.setAttribute("aria-label","Period comparison");
+    for (const [id,title] of [["Income","Income"],["Balance","Balance sheet"],["Cash","Cash flow"],["TTM","Trailing cash flow"]])
+      view.add(new Option(title,id));
+    host.append(intro,view,body);
+    function draw() {
+      body.replaceChildren();
+      if (view.value==="TTM") {
+        const t=b.ttm;
+        if (!t) {body.append(valElement("p","No reconciled trailing cash flow for this interim period."));return;}
+        body.append(amounts(["FY FCF","Current YTD FCF","Prior YTD FCF","TTM operating cash","TTM capex","TTM FCF"],
+          [[t.annual,t.current,t.prior,t.cash,t.capex,t.fcf].map(fmt)],0,5),
+          valElement("p","FY + current YTD − comparable YTD through "+t.comparable+
+            ". This must also equal trailing operating cash less capex. See Cash flow for FY sources.","val-note"),
+          terminalTable(["Input","Line","Filed","SEC index"],t.links.map(s=>[s.role,s.key,s.filed,link(s)])));
+        return;
+      }
+      const balance=view.value==="Balance";
+      function evidence(x) {
+        if (!x.interim && !x.ytd && !x.annual) return null;
+        const info=valElement("details");
+        info.append(valElement("summary","Sources"));
+        for (const [name,item] of [["FY",x.annual],["Interim",x.interim],["YTD",x.ytd]]) {
+          if (!item) continue;
+          const text=valElement("div",name+" · "+item.tag+(item.start?" · "+item.start+" to "+item.end:""));
+          text.style.overflowWrap="anywhere";
+          info.append(text);
+        }
+        return info;
+      }
+      const rows=b.lines.filter(x=>x.section===view.value).map(x=>[
+        x.key.replaceAll("_"," "),fmt(x.annual?.value),fmt(x.interim?.value),
+        ...balance?[]:[fmt(x.ytd?.value),fmt(x.derived)],
+        x.annual?.filed,link(x.annual),evidence(x)]);
+      body.append(amounts(["Line","FY",balance?"Interim balance":"3 months",
+        ...balance?[]:["Filed YTD","Derived Q4"],"FY filed","FY index","US-GAAP"],rows,1,balance?2:4),
+        valElement("p",balance?"Balances are observations at the two dates. No subtraction.":
+          "Derived Q4 = annual less matching nine-month YTD. This residual can include annual revisions. A dash indicates missing or incompatible evidence.","val-note"));
+    }
+    view.onchange=draw;
+    draw();
+  };
 }
