@@ -198,6 +198,29 @@ function countryEdges(batch,cutoff,countries) {
   edges.sort((a,b)=>b.value-a.value || a.partner.localeCompare(b.partner));
   return {edges,sum,total,hhi:total && sum===total?edges.reduce((s,e)=>s+e.weight**2,0):null};
 }
+// Trade in goods only. Never infer the destination, origin or bilateral balance.
+function merchandiseComparison(index,code,year,through) {
+  const get=(id,y)=>{
+    const r=index.get(JSON.stringify([code,id,y]));
+    if (!r || r.code!==code || r.id!==id || r.period!==y ||
+        !/^20\d\d-\d\d-\d\d$/.test(r.updated) || !Number.isFinite(Date.parse(r.updated)) ||
+        !new Date(r.updated).toISOString().startsWith(r.updated) ||
+        r.updated>through || r.updated.slice(0,4)<=y ||
+        !Number.isFinite(r.value) || r.value<0) return null;
+    return r;
+  };
+  const at=y=>{
+    const x=get("TX.VAL.MRCH.CD.WT",y),m=get("TM.VAL.MRCH.CD.WT",y);
+    const paired=x && m && x.updated===m.updated;
+    return {exports:x?.value??null,imports:m?.value??null,balance:paired?x.value-m.value:null,
+      update:paired?x.updated:null,dates:[x?.updated,m?.updated]};
+  };
+  const now=at(year), prior=at(String(Number(year)-1));
+  const difference=now.balance!==null && prior.balance!==null && now.update===prior.update?
+    now.balance-prior.balance:null;
+  return {...now,change:Number.isFinite(difference)?difference:null};
+}
+
 ;(() => {
   "use strict";
   const byId = id => document.getElementById(id);
@@ -266,7 +289,11 @@ function countryEdges(batch,cutoff,countries) {
   profileSummary.className = "val-note"; profileSummary.setAttribute("role","status");
   const profileTable = node("div"); profileTable.id = "economy-profile-table"; profileTable.style.overflowX = "auto";
   const trendHost = node("div"); trendHost.id = "economy-trend";
-  profile.append(profileSummary,profileTable,trendHost);
+  const trade=node("section");
+  trade.id="merchandise-balances";
+  trade.setAttribute("aria-label","Published merchandise balances");
+  trade.tabIndex=-1;
+  profile.append(profileSummary,trade,profileTable,trendHost);
   results.after(profile);
   const cohort=node("section"), form=node("div"), date=node("input"), members=node("input"), ranking=node("div");
   cohort.id="country-fundamentals";
@@ -319,7 +346,18 @@ function countryEdges(batch,cutoff,countries) {
   const screenStatus = node("p"); screenStatus.id = "economy-screen-status"; screenStatus.setAttribute("role","status");
   const screenResults = node("div"); screenResults.id = "economy-screen-results"; screenResults.style.overflowX = "auto";
   screen.append(screenStatus,screenResults); profile.after(screen);
-  initCountryEdges(screen,economies);
+  initCountryEdges(screen,economies,()=>{
+    if (published) {
+      trade.focus();
+      profile.scrollIntoView({block:"start"});
+    } else if (records.length || rights.checked) {
+      status.textContent="Private selection preserved. Use Load world indicators to replace it with published totals.";
+      official.focus();
+    } else {
+      if (!loading) official.click();
+      profile.scrollIntoView({block:"start"});
+    }
+  });
   initCustomsDistricts(economies);
   initEnergyAssets();
   initGlobalReleases(economies);
@@ -376,7 +414,7 @@ function countryEdges(batch,cutoff,countries) {
     return el;
   }
   function renderCountryProfile() {
-    profileTable.replaceChildren(); trendHost.replaceChildren();
+    profileTable.replaceChildren(); trendHost.replaceChildren(); trade.replaceChildren();
     if (!records.length || !countryA.value) { profileSummary.textContent=guidance; return; }
     const codes=[countryA.value,...(countryB.value && countryB.value!==countryA.value?[countryB.value]:[])];
     const names=new Map(importedCountries().map(r=>[r.code,r.name]));
@@ -387,7 +425,32 @@ function countryEdges(batch,cutoff,countries) {
       return [indicatorLabel(id),...values.map(valueText),update];
     });
     const available=codes.map(code=>ids.filter(id=>lookup(index,code,id,profileYear.value)?.value!=null).length);
-    profileSummary.textContent=profileYear.value+" · "+codes.map((c,i)=>c+": "+available[i]+"/"+ids.length+" reported indicators").join(" · ")+" · Imported coverage only.";
+    profileSummary.textContent=profileYear.value+" · "+codes.map((c,i)=>c+": "+available[i]+"/"+ids.length+" reported indicators").join(" · ")+(published?" · Published WDI snapshot.":" · Imported coverage only.");
+    if (published) {
+      const end=profileYear.value;
+      const balances=codes.map(code=>merchandiseComparison(index,code,end,report.as_of));
+      const number=value=>value===null?"—":formatter.format(value);
+      const signed=value=>value>0?"+"+number(value):number(value);
+      const title="Merchandise trade · "+end+" · current USD";
+      trade.append(node("h4",title));
+      const box=node("div");
+      box.style.overflowX="auto";
+      appendTable(box,title,["ISO3","Exports","Imports","Balance","Δ vs "+(Number(end)-1)],
+        balances.map((r,i)=>[codes[i],number(r.exports),number(r.imports),signed(r.balance),signed(r.change)]));
+      for (const cell of box.querySelectorAll("tr > :not(:first-child)")) cell.style.textAlign="right";
+      const update=balances.map((r,i)=>codes[i]+" "+(r.update||
+        "exports "+(r.dates[0]||"—")+" / imports "+(r.dates[1]||"—"))).join(" · ");
+      const note=node("p","WTO via World Bank WDI · "+update+
+        ". Balance = exports − imports to/from the world. Changes use adjacent years. — indicates missing or differently dated inputs.");
+      note.className="val-note";
+      for(const [id,label] of [["TX.VAL.MRCH.CD.WT","Exports"],["TM.VAL.MRCH.CD.WT","Imports"]]) {
+        const a=node("a",label+" ↗");
+        a.href="https://data.worldbank.org/indicator/"+id;
+        a.target="_blank";a.rel="noopener noreferrer";
+        note.append(" ",a);
+      }
+      trade.append(box,note);
+    }
     appendTable(profileTable,"Same-year economy profiles",["Indicator",...codes.map(c=>names.get(c)),"Source update"],rows);
     const id=trendIndicator.value;
     if (!id) return;
@@ -659,7 +722,7 @@ function countryEdges(batch,cutoff,countries) {
   });
 })();
 
-function initCountryEdges(anchor,countries) {
+function initCountryEdges(anchor,countries,viewTotals) {
   const panel=tn("section",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="country-edges";
   const file=tn("input"), day=tn("input"), status=tn("p"), host=tn("div");
@@ -758,9 +821,13 @@ function initCountryEdges(anchor,countries) {
     tn("p","Local JSON fields are reporter (ISO3), flow (import or export), start and end (YYYY-MM-DD), product, edition, unit (USD) and edges (up to 250). Each edge needs partner (ISO3), value (whole USD), known (date), basis, confidence and evidence. Optional mirror requires value, known, basis and evidence for the opposite report of the same flow. Optional total requires value, known and evidence for the same universe."),
     tn("p","Weights divide by the documented total. HHI sums squared percentage shares only when observed values reconcile to a positive total. Confidence comes from the file. Timing, CIF/FOB, reexports and classification can explain discrepancies. No inference about evasion, firms or domestic consumption."));
   panel.append(disclosure("Trade dependencies · Partner weights and mirror reports",body),body);
-  body.append(
+  const local=tn("div"), toggle=disclosure("Optional private partner evidence",local);
+  local.append(
     tn("p","Open permitted local figures for one country, product, classification and period. Keep imports and exports separate.","val-note"),
     controls,disclosure("Trade file fields and calculation basis",help),help,status,host);
+  file.addEventListener("change",()=>{if(local.hidden) toggle.click();});
+  body.append(tb("View published trade totals",viewTotals),
+    tn("p","Compare annual country totals without a file. Partner shares and mirror reports require bilateral evidence.","val-note"),toggle,local);
   anchor.after(panel);
 }
 
