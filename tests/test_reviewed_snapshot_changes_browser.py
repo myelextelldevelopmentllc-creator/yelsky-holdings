@@ -118,7 +118,7 @@ class SnapshotDifferenceBrowser(unittest.TestCase):
             expect(entries).to_have_count(1)
             panel.get_by_label("Path status").select_option("entered")
             query = panel.get_by_label("Find party or citation")
-            query.fill("late")
+            query.fill("Test issuer 5")
             expect(entries).to_have_count(1)
             page.get_by_label("Review cutoff", exact=True).select_option("now")
             expect(entries).to_have_count(0)
