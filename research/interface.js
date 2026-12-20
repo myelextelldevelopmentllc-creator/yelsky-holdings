@@ -1508,7 +1508,7 @@ function initDerivativeContracts() {
         try {
           const study=futuresCurve(packet,cutoff);
           detail.append(tn("h3","Futures · unfiltered schedule"),tn("p",study.note,"val-note"));
-          function display(title,headers,data) {
+          function display(title,headers,data,host=detail) {
             if(!data.length) return;
             const box=tn("div");
             const fmt=v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:7}):v;
@@ -1517,7 +1517,7 @@ function initDerivativeContracts() {
                 data.slice(i,i+size).map(row=>row.map(fmt))));
               if(data.length>size) box.append(pager(i,data.length,draw));
             }
-            draw(0);detail.append(box);
+            draw(0);host.append(box);
           }
           display("Last supplied session",["Contract","Month","Expiry","Multiplier","Settlement","Value / lot","Future − cash","Far − near","Slope % pa","Known UTC","Source"],study.curve);
           display("Settlement return chain",["Session","Earned on","Holding after close","Settle","Roll gap","Cash","Return %","Index","Coverage"],study.chain);
@@ -1535,7 +1535,28 @@ function initDerivativeContracts() {
           } else if (study.chain.length) {
             detail.append(tn("p","Back adjustments require a roll, a declared complete calendar and positive settlements throughout.","val-note"));
           }
-          display("Price evidence",["Session","Instrument","Price","Known UTC","Source"],study.evidence);
+          if(study.evidence.length) {
+            const controls=tn("div",undefined,"monitor-controls"), ledger=tn("div");
+            detail.append(controls,ledger);
+            const view=field(controls,"Settlement detail","select");
+            view.add(new Option("Selected prices","prices"));
+            if(study.revisions.length) view.add(new Option("Settlement revisions","revisions"));
+            if(study.matched.length) view.add(new Option("Same-contract changes","changes"));
+            function drawLedger() {
+              ledger.replaceChildren();
+              if(view.value==="revisions") {
+                ledger.append(tn("p","Only observations with multiple versions by the cutoff. Each correction is relative to the prior version for that session, in price units.","val-note"));
+                display("Settlement revisions",["Session","Type","Instrument","Known UTC","Price","Prior UTC",
+                  "Prior price","Correction","Version","Source"],study.revisions,ledger);
+              } else if(view.value==="changes") {
+                ledger.append(tn("p","Adjacent supplied sessions, same contract and delivery month. Changes exclude switches and use unadjusted settlement prices. See selected prices for sources.","val-note"));
+                display("Same-contract changes",["From","To","Contract","Month","Earlier","Later",
+                  "Price change","Change / lot","Earlier known UTC","Later known UTC"],study.matched,ledger);
+              } else display("Price evidence",["Session","Instrument","Price","Known UTC","Source"],study.evidence,ledger);
+            }
+            view.onchange=drawLedger;
+            drawLedger();
+          }
         } catch(e) {detail.replaceChildren(tn("p",e.message,"val-note"));}
       }
       if(ratios.length) {
@@ -1770,7 +1791,7 @@ function futuresCurve(packet,cutoff) {
   const utc=x=>text(x) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(x) &&
     Number.isFinite(Date.parse(x)) && new Date(x).toISOString()===x.slice(0,-1)+".000Z";
   const day=x=>text(x) && utc(x+"T00:00:00Z");
-  const empty=note=>({note,curve:[],chain:[],adjusted:[],basisMoves:[],evidence:[]});
+  const empty=note=>({note,curve:[],chain:[],adjusted:[],basisMoves:[],evidence:[],revisions:[],matched:[]});
   function check(ok,msg) {if(!ok) throw Error(msg);}
   if(f?.authorized!==true || !text(f.rights)) return empty("Settlement analysis unavailable · verify private price rights.");
   check(utc(cutoff) && utc(f.known),"Check UTC dates for the schedule and cutoff.");
@@ -1792,7 +1813,7 @@ function futuresCurve(packet,cutoff) {
       plan.push(item);
     }
   }
-  const chain=[],evidence=[],basisMoves=[],rolls=new Map();
+  const chain=[],evidence=[],basisMoves=[],revisions=[],matched=[],rolls=new Map();
   let previous=null,last=null,basis=null,count=0,level=f.complete?100:null;
   const days=new Set();
   for(const s of f.sessions) {
@@ -1817,7 +1838,7 @@ function futuresCurve(packet,cutoff) {
     }
     const held=contract(s.hold);
     check(Array.isArray(s.prices) && s.prices.length<=250,"Supply up to 250 settlement records per session.");
-    const prices=new Map(),seen=new Set();
+    const prices=new Map(),versions=new Map(),seen=new Set();
     function observation(o,cash) {
       check(++count<=10000 && utc(o?.known),"Use at most 10,000 timestamped prices.");
       if(o.known>cutoff) return;
@@ -1831,11 +1852,34 @@ function futuresCurve(packet,cutoff) {
         (o.currency===undefined || o.currency===held.currency) && (o.unit===undefined || o.unit===f.unit),
         "Check duplicate timestamps, source, price, currency and unit.");
       seen.add(key);
-      if(!prices.has(id) || prices.get(id).known<o.known) prices.set(id,o);
+      if(!versions.has(id)) versions.set(id,[]);
+      versions.get(id).push(o);
     }
     for(const o of s.prices) observation(o,false);
-    if(s.cash!==null) observation(s.cash,true);
-    const cash=prices.get(null)?.value??null;
+    if(Array.isArray(s.cash)) {
+      check(s.cash.length>0 && s.cash.length<=250,"Use null or 1–250 cash observations per session.");
+      for(const o of s.cash) observation(o,true);
+    } else if(s.cash!==null) observation(s.cash,true);
+    // Select and audit the very same eligible versions. Keep cash and futures
+    // in distinct groups even if an instrument ID matches its underlying.
+    for(const [id,rows] of versions) {
+      rows.sort((a,b)=>a.known<b.known?-1:1);
+      const selected=rows.at(-1);
+      prices.set(id,selected);
+      if(rows.length>1) rows.forEach((o,i)=>{
+        const prior=rows[i-1];
+        revisions.push([s.date,id===null?"Cash":"Future",o.id,o.known,o.value,
+          prior?.known??null,prior?.value??null,prior?o.value-prior.value:null,
+          o===selected?"Selected":"Superseded",o.source]);
+      });
+      const earlier=id===null?null:last?.prices.get(id);
+      if(f.complete && earlier) {
+        const c=contracts.get(id), change=selected.value-earlier.value;
+        matched.push([last.date,s.date,id,c.month,earlier.value,selected.value,change,
+          change*c.multiplier,earlier.known,selected.known]);
+      }
+    }
+    const spot=prices.get(null),cash=spot?.value??null;
     prices.delete(null);
     const closing=prices.get(held.id)?.value??null;
     const earned=previous?.held??held;
@@ -1876,7 +1920,7 @@ function futuresCurve(packet,cutoff) {
     chain.push([s.date,previous?earned.id:null,held.id,closing,gap,cash,move===null?null:move*100,level,
       reason || (roll?"Roll at close":previous?"Matched":"Base")]);
     for(const o of prices.values()) evidence.push([s.date,o.id,o.value,o.known,o.source]);
-    if(cash!==null) evidence.push([s.date,"Cash · "+s.cash.id,cash,s.cash.known,s.cash.source]);
+    if(spot) evidence.push([s.date,"Cash · "+spot.id,cash,spot.known,spot.source]);
     last={prices,cash,held,date:s.date};
     previous={held,date:s.date,closing,cash};
   }
@@ -1913,6 +1957,7 @@ function futuresCurve(packet,cutoff) {
     }
   }
   return {curve,chain:chain.reverse(),adjusted,basisMoves:basisMoves.reverse(),evidence:evidence.reverse(),
+    revisions:revisions.reverse(),matched:matched.reverse(),
     note:[last.held.underlying,last.held.venue,last.held.currency+" / "+f.unit,last.date,f.calendar,
       "Schedule "+f.version,f.rule,f.known,f.rights,
       f.schedule?"Matched supplied plan":"User-declared sessions · no separate plan","Simple annualized adjacent slope. Index starts at 100. No fees or collateral interest."].join(" · ")};

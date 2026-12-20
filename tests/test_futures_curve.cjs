@@ -109,3 +109,60 @@ assert.equal(signed.basisMoves[1][7],-101);
 assert.equal(signed.basisMoves[1][8],121);
 assert.equal(signed.basisMoves[1][9],20);
 console.log("Raw basis attribution, cash coverage, signed moves and revision cutoffs passed.");
+
+const before= "2025-01-09T01:59:59Z";
+const correctedCash={...sessions[1].cash,value:95,known:fixed.known,source:"Cash amendment"};
+const interim={...fixed,value:109,known:"2025-01-08T01:30:00Z",source:"First correction"};
+const amended=alter({prices:[fixed,...sessions[1].prices,interim],cash:[correctedCash,sessions[1].cash]});
+const snapshot=(data,cutoff)=>view(data,[one,two],cutoff);
+const audit=snapshot(amended,fixed.known);
+const versions=(s,kind)=>Array.from(s.revisions.filter(r=>r[1]===kind),r=>Array.from(r));
+assert.deepEqual(versions(audit,"Future"),[
+  ["2025-01-07","Future","F1",fixed.known,105,interim.known,109,-4,"Selected","Fixture"],
+  ["2025-01-07","Future","F1",interim.known,109,sessions[1].prices[0].known,110,-1,"Superseded","First correction"],
+  ["2025-01-07","Future","F1",sessions[1].prices[0].known,110,null,null,null,"Superseded","Fixture"]]);
+assert.deepEqual(versions(audit,"Cash")[0],["2025-01-07","Cash","X",fixed.known,95,sessions[1].cash.known,90,5,"Selected","Cash amendment"]);
+assert.equal(audit.evidence.length,9);
+assert.deepEqual(Array.from(audit.evidence.find(r=>r[4]==="Cash amendment")),
+  ["2025-01-07","Cash · X",95,fixed.known,"Cash amendment"]);
+assert.deepEqual(Array.from(audit.basisMoves[1].slice(4,10)),[25,5,5,0,15,15]);
+assert.equal(audit.adjusted[2][4],115);
+assert.equal(snapshot(amended,before).chain[1][5],90);
+assert.equal(snapshot(amended,before).chain[1][4],11);
+assert.equal(snapshot(amended,before).revisions.length,2);
+assert.equal(snapshot(amended,"2025-01-07T23:59:59Z").revisions.length,0);
+assert.ok(!JSON.stringify(snapshot(amended,before)).includes("Cash amendment"));
+assert.equal(study.revisions.length,0);
+assert.equal(study.matched.length,4);
+const same=(s,date,id)=>s.matched.find(r=>r[1]===date && r[2]===id);
+assert.deepEqual(Array.from(same(audit,sessions[1].date,"F1")),
+  [sessions[0].date,sessions[1].date,"F1",one.month,100,105,5,250,sessions[0].prices[0].known,fixed.known]);
+assert.equal(same(audit,sessions[2].date,"F1")[6],14);
+assert.equal(same(audit,sessions[1].date,"F2")[6],5);
+assert.equal(same(snapshot(amended,before),sessions[1].date,"F1")[6],9);
+assert.equal(view({...f,complete:false}).matched.length,0);
+assert.equal(view(alter({prices:sessions[1].prices.slice(1)})).matched.length,2);
+assert.equal(view(alter({prices:[]})).matched.length,0);
+for(const data of [{...amended,rights:""},{...amended,authorized:false}]) {
+  assert.equal(snapshot(data,fixed.known).revisions.length,0);
+  assert.equal(snapshot(data,fixed.known).matched.length,0);
+}
+const reorder=alter({prices:amended.sessions[1].prices.slice().reverse(),cash:amended.sessions[1].cash.slice().reverse()});
+for(const kind of ["Cash","Future"])
+  assert.deepEqual(versions(snapshot(reorder,fixed.known),kind),versions(audit,kind));
+const negative=alter({cash:[{...correctedCash,value:-2},{...sessions[1].cash,value:0}],
+  prices:[{...fixed,value:-2},{...sessions[1].prices[0],value:0},sessions[1].prices[1]]});
+const below=snapshot(negative,fixed.known);
+assert.equal(below.chain[0][7],null);
+assert.equal(same(below,sessions[1].date,"F1")[7],-5100);
+for(const kind of ["Cash","Future"]) assert.deepEqual(versions(below,kind)[0].slice(6,8),[0,-2]);
+const lateCash=alter({cash:[sessions[1].cash,{...correctedCash,value:"95"}]});
+assert.equal(snapshot(lateCash,before).chain[1][5],90);
+assert.throws(()=>snapshot(lateCash,fixed.known),/price/);
+for(const cash of [[],Array(251).fill(correctedCash),[correctedCash,correctedCash],
+  [correctedCash,{...sessions[1].cash,id:"Y"}],[{...correctedCash,session:sessions[0].date}],
+  [{...correctedCash,known:"2025-01-09T25:00:00Z"}],[{...correctedCash,currency:"EUR"}],
+  [{...correctedCash,unit:"tonne"}],[{...correctedCash,source:""}]])
+  assert.throws(()=>snapshot(alter({cash}),fixed.known));
+assert.equal(snapshot(alter({cash:[correctedCash]}),before).chain[1][5],null);
+console.log("Session-bound settlement and cash corrections, same-month moves, rights and cutoff isolation passed.");
