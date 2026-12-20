@@ -35,6 +35,22 @@ const GraphitePlots = (() => {
     if (curve && points.some(p => p.date !== points[0].date)) throw Error("Import one curve date at a time.");
     return points.sort((a,b) => curve ? a.months-b.months : a.date.localeCompare(b.date));
   }
+  function enterBars(text,through) {
+    if (typeof text!=="string" || text.length>2000000 || !text.trim()) throw Error("Supply at most 2 million characters of daily bars.");
+    const lines=text.replace(/\r\n?/g,"\n").replace(/\n+$/,"").split("\n");
+    const header=lines[0].split(/[,\t]/).map(v=>v.trim().toLowerCase()).join(",");
+    if (header===fields.join(",")) lines.shift();
+    if (!lines.length) throw Error("Supply at least one bar.");
+    const delimiter=lines[0].includes("\t")?"\t":",";
+    const body=lines.map(line=>{
+      const cells=line.split(delimiter);
+      if (cells.length!==6 || cells.some(c=>!c.trim() || (delimiter==="\t" && c.includes(","))))
+        throw Error("Use six nonempty columns and plain decimals.");
+      return cells.map(c=>c.trim()).join(",");
+    });
+    body.unshift(fields.join(","));
+    return parse(body.join("\n"),false,through);
+  }
   function resample(points, interval) {
     if (interval === "day") return points;
     const result = [];
@@ -101,7 +117,7 @@ const GraphitePlots = (() => {
     return {end, start, high, low, observations:window.length, short:bars[0].date>start,
       atr:bars.length>=14?atr:null, beta, n, season};
   }
-  return {parse, resample, relative, dailyStudies};
+  return {parse, resample, relative, dailyStudies, enterBars};
 })();
 
 // The public snapshot contains revised observations, not historical vintages.
@@ -197,18 +213,69 @@ function initGraphitePlots() {
   forward.onclick=()=>pan(-1);
   for (const view of ["Financials","Candles","OHLC","Line","Area","Volume","Relative","Sovereign curve",
     "Sector","Correlation","Drawdown","Allocation","Economics","Factors"]) mode.add(new Option(view, view));
+  const revisions={price:0,benchmark:0,curve:0};
+  const local=$("gp-load"), entry=tn("textarea"), kindSelect=tn("select");
+  const entryBar=tn("div",undefined,"gp-tools"), instructions=tn("p",undefined,"val-note");
+  let entryKey;
+  entry.id="gp-entry";
+  entry.rows=3;
+  entry.autocomplete="off";
+  entry.spellcheck=false;
+  entry.style.width="100%";
+  entry.setAttribute("aria-label","Daily price observations");
+  kindSelect.setAttribute("aria-label","Daily price target");
+  kindSelect.append(new Option("Selected ticker","price"),new Option("Reference series","benchmark"));
+  instructions.textContent="Paste USD bars with tabs or commas in date, open, high, low, close, volume order. "+
+    "Optional header. Use matching price bases. No splitting, dividend adjustment or missing-day fill is applied.";
+  function beginEntry(){
+    revisions[kindSelect.value]++;
+    local.textContent=entry.value?"Draft only. Apply bars to replace the active series.":"";
+  }
+  entry.oninput=beginEntry;
+  kindSelect.onchange=()=>{entry.value="";beginEntry();};
+  const apply=tb("Apply bars",()=>{
+    const kind=kindSelect.value, row=terminalState.selected;
+    const key=kind==="price"?entryKey:"benchmark";
+    if (!row || entryKey!==securityKey(row)) {
+      local.textContent="Select a ticker before entering data.";
+      return;
+    }
+    revisions[kind]++;
+    try {
+      const points=GraphitePlots.enterBars(entry.value,report.as_of);
+      inputs.set(key,{name:kind==="price"?"Entered USD bars":"Entered reference",points,entered:true});
+      entry.value="";
+      local.textContent=points.length+" entered rows for "+key+".";
+      offset=0;
+      if (kind==="price") mode.value="Candles";
+      refreshGraphitePlots();
+    } catch (error) {
+      local.textContent="Entry rejected. "+error.message+" Existing series unchanged.";
+    }
+  });
+  const remove=tb("Clear bars",()=>{
+    const kind=kindSelect.value;
+    revisions[kind]++;
+    const key=kind==="price"?entryKey:"benchmark";
+    inputs.delete(key);
+    entry.value="";
+    local.textContent=kind==="price"?"Selected ticker bars cleared.":"Reference bars cleared.";
+    refreshGraphitePlots();
+  });
+  entryBar.append(kindSelect,apply,remove);
+  local.before(instructions,entry,entryBar);
   for (const kind of ["price","benchmark","curve"]) {
     const input = $("gp-" + kind);
-    let version = 0;
     input.onchange = async () => {
       const file = input.files[0], row = terminalState.selected;
       if (!file) return;
-      const id = ++version, key = kind === "price" ? securityKey(row || {}) : kind;
+      const id = ++revisions[kind], key = kind === "price" ? securityKey(row || {}) : kind;
       try {
         if (kind === "price" && !row) throw Error("Select a ticker before importing prices.");
         if (file.size > 2000000) throw Error("Maximum file size is 2 MB.");
         const points = GraphitePlots.parse(await file.text(),kind === "curve",report.as_of);
-        if (version !== id) return;
+        if (revisions[kind] !== id) return;
+        if (kind!=="curve" && kind===kindSelect.value) entry.value="";
         offset=0;
         inputs.set(key,{name:file.name,points});
         $("gp-load").textContent = file.name + " · " + points.length + " rows for " + key;
@@ -220,8 +287,8 @@ function initGraphitePlots() {
         if (kind === "price" && row === terminalState.selected) mode.value = "Candles";
         refreshGraphitePlots();
       } catch (error) {
-        if (id === version) $("gp-load").textContent = "Import rejected. " + error.message + " Existing series unchanged.";
-      } finally { if (id === version) input.value = ""; }
+        if (id === revisions[kind]) $("gp-load").textContent = "Import rejected. " + error.message + " Existing series unchanged.";
+      } finally { if (id === revisions[kind]) input.value = ""; }
     };
   }
   let showSeason = false;
@@ -232,11 +299,28 @@ function initGraphitePlots() {
     const block = tn("section");
     block.id = "gp-daily";
     const num = v => Number.isFinite(v) ? v.toLocaleString("en-US",{maximumFractionDigits:6}) : "—";
+    const closes=source.points.filter(p=>p.date<=d.end).map(p=>({date:p.date,value:p.close}));
+    const refCloses=(ref?.points||[]).filter(p=>p.date<=d.end).map(p=>({date:p.date,value:p.close}));
+    const daily=TerminalMath.dailyWindow(closes), paired=daily && TerminalMath.dailyWindow(refCloses);
+    const study=(name,n)=>TerminalMath.technical(closes,name,n).at(-1)?.value;
+    const pair=paired?TerminalMath.returnCorrelation(closes,refCloses):null;
+    const rangeStart=closes.findIndex(p=>p.date>d.start);
+    const rangeDense=TerminalMath.dailyWindow(closes,rangeStart);
     const extreme = (p,key) => num(p[key])+" · "+p.date;
     block.append(tn("h3","Daily studies   /   USD · through "+d.end+" · "+source.name),
       terminalTable(["Wilder ATR (14)", "52w high · date","52w low · date","Range coverage","Beta · daily","Paired intervals"],
-        [[num(d.atr),extreme(d.high,"high"),extreme(d.low,"low"),
-          d.observations+" bars"+(d.short?" · short history":""),num(d.beta),ref?d.n+" · "+ref.name:"Import reference"]]));
+        [[num(daily?d.atr:null),extreme(d.high,"high"),extreme(d.low,"low"),
+          d.observations+" bars"+(d.short?" · short history":"")+(!rangeDense?" · sparse":""),num(paired?d.beta:null),ref?d.n+" · "+ref.name:"Add reference"]]));
+    const latest=terminalTable(["SMA (20)","EMA (20)","RSI (14)","Band low (20)","Band high (20)"],
+      [[study("sma",20),study("ema",20),study("rsi",14),study("bb-lower",20),study("bb-upper",20)].map(num)]);
+    latest.id="gp-momentum";
+    const signal=terminalTable(["MACD (12,26)","Signal (9)","Histogram","Volatility (20) · %/yr","Log correlation"],
+      [[study("macd"),study("macd-signal"),study("macd-histogram"),study("volatility",20),pair?.value].map(num)]);
+    signal.id="gp-signals";
+    block.append(latest,signal);
+    if (!daily || (ref && !paired)) block.append(tn("p","Sparse history. Daily ATR, beta and correlation require sufficiently frequent inputs. Volatility checks its own 20-return window.","val-note"));
+    if (Date.parse(report.as_of)-Date.parse(d.end)>7*86400000)
+      block.append(tn("p","Historical observations end more than seven days before the report cutoff.","val-note"));
     const detail = tn("details");
     detail.open = showSeason;
     detail.ontoggle = () => { if (detail.isConnected) showSeason = detail.open; };
@@ -248,10 +332,11 @@ function initGraphitePlots() {
       rows.push(["Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[month],values.length,
         num(mean),values.filter(v=>v>0).length,num(Math.min(...values)),num(Math.max(...values))]);
     }
-    detail.append(tn("p","Raw imported bars through the chart end, including earlier history. No split or dividend correction. "+
+    detail.append(tn("p","Raw local bars through the chart end, including earlier history. No split or dividend correction. "+
       "Range uses observed highs and lows after "+d.start+". Gaps may bias results. ATR needs 14 bars. "+
       "Beta uses at least 30 matching daily return intervals and a varying reference. "+
       "Seasonality uses successive last observed closes with a following month present. Verify calendar coverage.","val-note"));
+    detail.append(tn("p","Periods count observations. Bands use two population standard deviations. Signal uses a 9-observation EMA of MACD. Histogram equals MACD less signal. Sample volatility uses log returns and 252 sessions. Log correlation and simple-return beta use identical date pairs. A dash means insufficient or undefined inputs. No exchange calendar validation.","val-note"));
     if (rows.length) detail.append(terminalTable(["Month","Samples","Mean %","Positive months","Min %","Max %"],rows));
     else detail.append(tn("p","Need three consecutive calendar months."));
     block.append(detail);
@@ -322,7 +407,7 @@ function initGraphitePlots() {
     back.disabled=offset===maxOffset;
     forward.disabled=!offset;
     const bars = input => GraphitePlots.resample(input.points.slice(-windowSize-offset,offset?-offset:undefined),interval.value);
-    const series = bars(source), unit = "Local CSV · " + source.name + " · " + interval.value;
+    const series = bars(source), unit = (source.entered?"Local entry · ":"Local CSV · ") + source.name + " · " + interval.value;
     if (["Correlation","Relative"].includes(view)) {
       const reference = inputs.get("benchmark");
       if (!reference) return [unit,[], "Import a reference series on the same adjustment basis."];
@@ -332,6 +417,8 @@ function initGraphitePlots() {
         return [names+" · return spread in percentage points",matched.length >= 2 ? matched : [], "Need two matched closing dates."];
       }
       const close = p => ({date:p.date,value:p.close});
+      if (interval.value==="day" && (!TerminalMath.dailyWindow(series) || !TerminalMath.dailyWindow(other)))
+        return [names,[], "Daily correlation withheld for sparse inputs. Check dates or choose a coarser interval."];
       const pair = TerminalMath.returnCorrelation(series.map(close),other.map(close));
       return [names+" · Pearson coefficient on matched log returns",
         pair ? [{date:pair.observations+" paired intervals",value:pair.value}] : [],
@@ -350,6 +437,14 @@ function initGraphitePlots() {
     repaint=null;
     host.replaceChildren();
     const view = mode.value, row = terminalState.selected;
+    const nextKey=row?securityKey(row):null;
+    if (entryKey!==nextKey) {
+      entryKey=nextKey;
+      entry.value=local.textContent="";
+      revisions.price++;
+      revisions.benchmark++;
+      $("gp-price").value=$("gp-benchmark").value="";
+    }
     tools.hidden=view!=="Sovereign curve";
     const published=!tools.hidden && origin.value==="public";
     dateLabel.hidden=reload.hidden=!published;

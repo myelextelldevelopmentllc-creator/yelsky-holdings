@@ -74,6 +74,18 @@ const TerminalMath = (() => {
     });
     return out;
   }
+  // Exclude clearly sparse series from 252-session estimates. This cannot
+  // certify exchange holidays or detect all missing individual sessions.
+  function dailyWindow(data, first = 0, last = data.length - 1) {
+    if (first < 0 || last <= first || last >= data.length) return false;
+    const day = 86400000;
+    if (Date.parse(data[last].date)-Date.parse(data[first].date) > 2*(last-first)*day) return false;
+    for (let i=first+1; i<=last; i++) {
+      const gap = Date.parse(data[i].date)-Date.parse(data[i-1].date);
+      if (!(gap > 0 && gap <= 7*day)) return false;
+    }
+    return true;
+  }
   function technical(points, name, n = 14) {
     if (!Number.isInteger(n) || n < 2 || n > 250)
       throw Error("Period must be 2–250 observations.");
@@ -113,7 +125,7 @@ const TerminalMath = (() => {
       );
       values = r.map((x, i) => {
         const w = r.slice(i - n + 1, i + 1);
-        if (i < n || w.length < n || w.some((y) => !finite(y))) return null;
+        if (i < n || w.length < n || w.some((y) => !finite(y)) || !dailyWindow(data,i-n,i)) return null;
         const m = w.reduce((a, b) => a + b, 0) / n;
         return (
           Math.sqrt(w.reduce((s, y) => s + (y - m) ** 2, 0) / (n - 1)) *
@@ -134,12 +146,17 @@ const TerminalMath = (() => {
                   .reduce((s, y) => s + (y - avg[i]) ** 2, 0) / n,
               ),
       );
-    } else if (name === "macd") {
+    } else if (["macd", "macd-signal", "macd-histogram"].includes(name)) {
       const fast = ema(v, 12),
         slow = ema(v, 26);
       values = v.map((x, i) =>
         finite(fast[i]) && finite(slow[i]) ? fast[i] - slow[i] : null,
       );
+      if (name !== "macd") {
+        const signal = ema(values, 9);
+        values = name === "macd-signal" ? signal :
+          values.map((v,i) => finite(signal[i]) ? v-signal[i] : null);
+      }
     } else throw Error("Unknown indicator.");
     return data.map((p, i) => ({ ...p, value: values[i] }));
   }
@@ -419,5 +436,5 @@ const TerminalMath = (() => {
     return {basis,comparisons:[...comparisons.values()],scenarios,
       sources:[...right.selected,...[...extra].filter(x=>x.cik!==cik && x.cik!==peer)]};
   }
-  return { contractComparison, contractScope, series, transform, technical, csv, ledger, statistics, returnCorrelation };
+  return { contractComparison, contractScope, series, transform, technical, dailyWindow, csv, ledger, statistics, returnCorrelation };
 })();
