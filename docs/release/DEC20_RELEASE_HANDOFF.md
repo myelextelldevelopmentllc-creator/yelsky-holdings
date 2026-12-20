@@ -1,39 +1,38 @@
 # Management release record · 20 December 2026 UTC
 
-**NOT RELEASE READY. 0/528 independently accepted on [`091f69d9d1ac458785635b4a7fa83e08da1cbda5`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/091f69d9d1ac458785635b4a7fa83e08da1cbda5).** The [pending register](DEC20_FEATURE_EVIDENCE.csv) lists every outstanding ID once in canonical order. No integration on main, staged artifact or production deployment of this candidate.
+**NOT RELEASE READY. 0/528 independently accepted on [`b1ee31978f5c9ee88a68a100e1c74dd05b5f2d07`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/b1ee31978f5c9ee88a68a100e1c74dd05b5f2d07).** The [pending register](DEC20_FEATURE_EVIDENCE.csv) lists every outstanding ID once in canonical order. No integration on main, staged artifact or production deployment of this candidate.
 
-## Combined source at 09:56 UTC
+## Combined source at 10:35 UTC
 
-Branch `astra/filed-patent-facts` contains 1215 paths at tree `2bab1de408e13de1b9ee14b0456f145fc27250b9`. [Review the source archive](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/archive/091f69d9d1ac458785635b4a7fa83e08da1cbda5.zip). A deployable Worker artifact and its digest still require a verified build.
+Branch `astra/planting-vintage-replay` contains 1231 paths at tree `e65da85211d3bcc01ed3ffb0187c107364c4d8ac`. [Review the source archive](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/archive/b1ee31978f5c9ee88a68a100e1c74dd05b5f2d07.zip). A deployable Worker artifact and its digest still require a verified build.
 
-Relative to [`638382565447b1980b11618d4d7bd330f9945161`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/638382565447b1980b11618d4d7bd330f9945161), [32 paths changed](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/compare/638382565447b1980b11618d4d7bd330f9945161...091f69d9d1ac458785635b4a7fa83e08da1cbda5) in 7 serial commits touching 21 feature IDs. The tree differs from [#322](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/pull/322) at 158 paths, and from current main [`1404e8518814e44c7eace4f42d16ac24e991f2b6`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/1404e8518814e44c7eace4f42d16ac24e991f2b6) at 208. Each branch starts from the preceding exact source. File comparisons include modes and object types. No workflow or release configuration changed.
+Relative to [`091f69d9d1ac458785635b4a7fa83e08da1cbda5`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/091f69d9d1ac458785635b4a7fa83e08da1cbda5), [26 paths changed](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/compare/091f69d9d1ac458785635b4a7fa83e08da1cbda5...b1ee31978f5c9ee88a68a100e1c74dd05b5f2d07) in 5 serial commits touching 12 feature IDs. The tree differs from [#322](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/pull/322) at 175 paths, and from current main [`1404e8518814e44c7eace4f42d16ac24e991f2b6`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/1404e8518814e44c7eace4f42d16ac24e991f2b6) at 225. Each branch starts from the preceding exact source. File comparisons include modes and object types. No workflow or release configuration changed.
 
-The CSV distinguishes historical branch evidence from the latest combined work. `Candidate SHA` and `CI checkout SHA` refer to the earlier #322 investigation. `Successor SHA` identifies this review candidate. 111 rows include changes or additional tests after #322. 520 rows cite at least one V8 test file. File coverage does not certify the full feature. [Earlier checks and source PRs](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/blob/2d5df25ba31837dc447c1ce39d75169a7f47a2f9/docs/release/DEC20_RELEASE_HANDOFF.md) remain pinned to their original revisions.
+The CSV distinguishes historical branch evidence from the latest combined work. `Candidate SHA` and `CI checkout SHA` refer to the earlier #322 investigation. `Successor SHA` identifies this review candidate. 113 rows include changes or additional tests after #322. 520 rows cite at least one V8 test file. File coverage does not certify the full feature. [Earlier checks and source PRs](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/blob/f0569a60e5d563afebe38c60df5c8511dbc5ecff/docs/release/DEC20_RELEASE_HANDOFF.md) remain pinned to their original revisions.
 
 ## Changes awaiting native verification
 
 | IDs | Exact commit and branch | Implemented scope | Test files and V8 assertions |
 | --- | --- | --- | --- |
-| `YEL-TERMINAL-004`<br>`YEL-INTEL-010`<br>`YEL-INTEL-012`<br>`YEL-BRAIN-014` | [`202718296ccb34c42b3e37c76e0f5fb0252f7e80`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/202718296ccb34c42b3e37c76e0f5fb0252f7e80)<br>`astra/source-consistency` | Check effective dates, corrected records and reciprocal period references before displaying event comparisons. | `tests/test_issuer_relationships.cjs` (104)<br>`tests/test_filing_event_history.cjs` (68) |
-| `YEL-BRAIN-002`<br>`YEL-BRAIN-003` | [`97e478aa35c874860cadd6b502b657291ee03e5d`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/97e478aa35c874860cadd6b502b657291ee03e5d)<br>`astra/brain-source-coherence` | Validate non-private source paths, document versions and chunk identity on restore, and support exact word searches as well as dated concept retrieval. | `tests/test_brain_concept_search.cjs` (60)<br>`tests/test_brain_source_identity.cjs` (53)<br>`tests/test_brain_concept_browser.py` (pending) |
-| `YEL-EXPOSURE-001`<br>`YEL-EXPOSURE-005`<br>`YEL-EXPOSURE-023`<br>`YEL-EXPOSURE-024`<br>`YEL-UI-010` | [`00d0c895dd451a254993018c4b1f2c85f9108964`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/00d0c895dd451a254993018c4b1f2c85f9108964)<br>`astra/review-queue-integrity` | Clear superseded evidence, limit and validate candidate packets, tie reviewed decisions to evidence, and verify graph paths, filters and export exclusions. | `tests/test_relationship_navigation.cjs` (67)<br>`tests/test_relationship_navigation_browser.py` (pending) |
-| `YEL-MACRO-051` | [`123ed76d60cfb53ed8dca3d5741864506d5ce75c`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/123ed76d60cfb53ed8dca3d5741864506d5ce75c)<br>`astra/residential-electricity` | Separate the published household electricity burden from customer bills, ACS median income and September retail rates across 50 states and DC. Preserve publication dates and modeled vintages. | `tests/test_residential_electricity.cjs` (240)<br>`tests/test_residential_electricity_report.py` (pending)<br>`tests/test_residential_electricity_browser.py` (pending) |
-| `YEL-TERMINAL-003`<br>`YEL-TERMINAL-009`<br>`YEL-TERMINAL-012`<br>`YEL-EQUITY-015`<br>`YEL-EQUITY-016` | [`c1b36b07261eb7648f8048bf13e85db68a8a4696`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/c1b36b07261eb7648f8048bf13e85db68a8a4696)<br>`astra/board-election-receipts` | Pair 2024–26 Apple proxy rosters and compensation tables with independent availability of each later 8-K vote result. | `tests/test_board_elections.cjs` (194)<br>`tests/test_board_elections_report.py` (pending)<br>`tests/test_board_elections_browser.py` (pending) |
-| `YEL-TERMINAL-027`<br>`YEL-TERMINAL-028` | [`18211eb0a123ddab2c1ee964b89315dde2624a42`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/18211eb0a123ddab2c1ee964b89315dde2624a42)<br>`astra/weighted-share-periods` | Reconcile same-filing comparative EPS and award effects in six Apple and Microsoft 10-Qs, including Apple award balances and year-to-date expense and tax benefits. | `tests/test_eps_disclosures.cjs` (152)<br>`tests/test_eps_disclosures_report.py` (pending)<br>`tests/test_eps_disclosures_browser.py` (pending) |
-| `YEL-TERMINAL-011`<br>`YEL-INTEL-019` | [`091f69d9d1ac458785635b4a7fa83e08da1cbda5`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/091f69d9d1ac458785635b4a7fa83e08da1cbda5)<br>`astra/filed-patent-facts` | Separate 41 company product references from 38 distinct US and European patent numbers, preserve expiration precision and include two later corporate license disclosures. | `tests/test_disclosed_patents.cjs` (161)<br>`tests/test_disclosed_patents_report.py` (pending)<br>`tests/test_disclosed_patents_browser.py` (pending) |
+| `YEL-TERMINAL-027`<br>`YEL-UI-005`<br>`YEL-INTEL-015` | [`daadc75c8935b662683718e56a5e2d39dc1f21d6`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/daadc75c8935b662683718e56a5e2d39dc1f21d6)<br>`astra/quarter-primary-identity` | Check the issuer CIK on earnings comparisons. Bind a declared SEC primary document to its filename and retain the accession index. | `tests/test_eps_share_bridge.cjs` (38)<br>`tests/test_terminal_filing_links.cjs` (151)<br>`tests/test_chart_issuer_context.cjs` (43) |
+| `YEL-TERMINAL-005`<br>`YEL-TERMINAL-006`<br>`YEL-INTEL-015` | [`42e7316e5519fbd77633506d90b4aacab54f43d1`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/42e7316e5519fbd77633506d90b4aacab54f43d1)<br>`astra/reported-segment-recasts` | Show dated Apple and Microsoft reported segment revenue, geography, operating income, reconciliations and comparative recasts by filing. | `tests/test_segment_recasts.cjs` (193)<br>`tests/test_segment_recasts_report.py` (pending)<br>`tests/test_segment_recasts_browser.py` (pending) |
+| `YEL-TERMINAL-029`<br>`YEL-INTEL-015`<br>`YEL-INTEL-009` | [`6b327999c546bca84f1adc4b6abcaab893111a9c`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/6b327999c546bca84f1adc4b6abcaab893111a9c)<br>`astra/restatement-evidence` | Trace four statement histories across 11 SEC documents. Compare the original, non-reliance warning, amendment and signed changes on 61 rows. | `tests/test_restatement_receipts.cjs` (188)<br>`tests/test_restatement_receipts_report.py` (pending)<br>`tests/test_restatement_receipts_browser.py` (pending)<br>`tests/test_desk_navigation.cjs` (172) |
+| `YEL-INTEL-007`<br>`YEL-INTEL-011`<br>`YEL-INTEL-013` | [`28af9adfc79172108f50de5f21b54c0e59685382`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/28af9adfc79172108f50de5f21b54c0e59685382)<br>`astra/reported-event-versions` | Separate GoPro notifications, separations, estimated charges and timing. Trace Flagstar bank and parent orders, and compare Symbotic control conclusions with quoted clauses. | `tests/test_disclosure_cases.cjs` (150)<br>`tests/test_disclosure_cases_report.py` (pending)<br>`tests/test_disclosure_cases_browser.py` (pending)<br>`tests/test_desk_navigation.cjs` (172) |
+| `YEL-INTEL-027`<br>`YEL-INTEL-035` | [`b1ee31978f5c9ee88a68a100e1c74dd05b5f2d07`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/b1ee31978f5c9ee88a68a100e1c74dd05b5f2d07)<br>`astra/planting-vintage-replay` | Add a dated 17-season USDA replay for corn and soybean progress, annual US production and yield. Score eight model variants against their corresponding three-season averages. | `tests/test_nass_planting.cjs` (601)<br>`tests/test_nass_planting_report.py` (pending)<br>`tests/test_nass_planting_browser.py` (pending)<br>`tests/test_desk_navigation.cjs` (172) |
 
 ## Verification at the combined commit
 
-Checked 297 inputs against the Git tree. Reused only identical blob IDs with matching byte lengths. Read each changed file back from GitHub. All 21 dashboard code slots resolved and the combined script from 29 JavaScript sources compiled in V8. This checks syntax. Python report generation, native Node, the Worker and Playwright remain unverified.
+Checked 313 inputs against the Git tree. Reused only identical blob IDs with matching byte lengths. Read each changed file back from GitHub. All 21 dashboard code slots resolved and the combined script from 29 JavaScript sources compiled in V8. This checks syntax. Python report generation, native Node, the Worker and Playwright remain unverified.
 
-The developer replay completed 184 CommonJS test files, 18,106 assertions and 81 registered node:test cases. This includes all 12 SEC filing-link tests. The compatibility harness supplies a subset of Node APIs, URL handling, asynchronous test execution, a JSON response and standard digest test helpers. An assertion count cannot establish an end-to-end pass.
+The developer replay completed 188 CommonJS test files, 19,283 assertions and 83 registered node:test cases. This includes all 14 SEC filing-link tests. The compatibility harness supplies a subset of Node APIs, URL handling, asynchronous test execution, a JSON response and standard digest test helpers. An assertion count cannot establish an end-to-end pass.
 
-Independent source and logic checks remain limited to the revisions described here.
+Independent source and calculation checks remain scoped. At `42e7316` a reviewer matched the two annual Apple tables and Microsoft annual and September recast statements. At `6b32799` another reviewer confirmed four restatement histories with 61 signed account changes and the Radio One July 28, 2010 filing cutoff. At `28af9ad` the 11 disclosure records represent 10 accessions, including a separately cited Flagstar exhibit. GoPro’s 25 US notices overlap its expected Phase 2 reductions, while its projected total includes voluntary attrition. The browser checks have been written and await execution.
 
-- At `123ed76d60cfb53ed8dca3d5741864506d5ce75c`, separate reviewers matched Hawaii’s three household groups to the DBEDT study, the 2024 Census estimate and EIA bills, and the September rate comparison. The public graph checks excluded rejected decisions and duplicate candidates. Correction checks withheld unresolved relationships. The private evidence reader rejects orphan passages at display time but may accept an incomplete index at import. Keep private review with its security owner.
-- At `c1b36b07261eb7648f8048bf13e85db68a8a4696`, separate checks confirmed all 16 executive totals and the 24 nominee vote reconciliations. Totals per nominee were 12,408,543,808 in 2024, 12,179,669,812 in 2025 and 12,025,668,472 in 2026. The support percentage uses only for and against votes. The displayed items are proposals 1–3. Austin is shown as a new nominee in the 2024 proxy.
-- At `18211eb0a123ddab2c1ee964b89315dde2624a42`, a separate review tied all six editions to the EPS notes and compensation tables. Microsoft’s 7,426 million weighted-average basic shares plus 20 million incremental awards reconcile to 7,446 million diluted shares. The cover count is 7,426,194,552 at October 22, filed October 28 for the September 30, 2026 quarter. Apple’s $3,594m, $3,528m and $3,401m quarterly compensation totals reconcile to $10,523m year to date.
-- At `091f69d9d1ac458785635b4a7fa83e08da1cbda5`, independent source inspection checked patent route selection, journal isolation, optional files and cutoff handling. The new browser tests remain unexecuted. Only the two filed annual product lists and linked later context are covered. A second check matched all six Madrigal terms and reviewed selected Ionis numbers and license language. Separate V8 probes confirmed Microsoft’s 20 million incremental shares and strict report cutoff. They also identified an unbound quarterly bridge when filing identity is absent. The current report builder supplies a CIK. Add an explicit rejection for missing CIK when comparing a filing with a selected issuer, and enforce the declared primary filename for direct document links.
+At this combined commit the 34 [USDA Crop Progress](https://esmis.nal.usda.gov/publication/crop-progress) PDFs matched the corresponding plain-text publications in 540 fields across 135 stage totals, including four absent prior weeks. One additional table was absent from the May 29, 2012 release. Corn and soybeans cover the same respective state lists through the sample. The May 26, 2020 headers differ between stages in their prior-year acreage shares, so the report retains both labels. The archive uses 16 [annual summaries](https://esmis.nal.usda.gov/publication/crop-production-annual-summary) with the later PDF availability dates for the three named reissues. Yields end in 2025. The 2026 outcome remains unknown.
+
+An independent V8 calculation at this commit reproduced all 72 fitted seasonal estimates in eight comparisons. Each scores the same eight completed harvests. Mean absolute error was higher for all fitted models. For example, the final May corn planting model scored 14.0740 bu/acre against 4.3833 for the three-year average. The interface identifies the weaker model and extrapolated estimates. A separate UI review checked the source and planned interactions only. No browser or live result is implied.
+
+Microsoft’s [filing index](https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/0001193125-26-436133-index.htm) covers the September 30, 2026 period, filed October 28, with 7,426,194,552 shares dated October 22. The 14 link checks include switching issuers and missing quarterly observations. Production comparison, primary-source reachability in the release environment and browser evidence remain pending.
 
 IDs without a mapped JavaScript file on this candidate are `YEL-CORE-006`, `YEL-CORE-011`, `YEL-CORE-012`, `YEL-CORE-016`, `YEL-CORE-017`, `YEL-CORE-019`, `YEL-INTEL-043`, `YEL-ATLAS-075`. Their Python, browser, visual, service or external checks remain separate. The registry review routes are 218 standard, 243 provider, 30 security, 20 service, 15 visual and 2 deferred.
 
@@ -41,7 +40,7 @@ IDs without a mapped JavaScript file on this candidate are `YEL-CORE-006`, `YEL-
 
 All 25 open pull request heads were checked. 23 show successful runs. #323 contains release evidence only and has no run. [#322 run 50579379089](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50579379089) failed while uploading synthetic interface previews on the earlier checkout. There are no formal GitHub reviews on the 25 open heads. Separate scoped reviews do not confer release approval.
 
-At 09:54 UTC the artifact API showed 367 unexpired artifacts. 336 synthetic preview archives occupy 2,253,577,383 bytes, with the earliest listed preview expiry on December 26 at 02:41:13 UTC. The API cannot confirm the account's free capacity. Preserve source and release evidence. Recheck included compute and storage before upload-producing CI. The selected cloud instance still rejects shell access after a capability handshake failure. Restore executor access, run the native suites and test desktop widths 1280, 1440, 1920, 2560 and 3440 plus mobile. Verify all 528 behaviors independently on the same revision.
+At 10:32 UTC the artifact API showed 367 unexpired artifacts. 336 synthetic preview archives occupy 2,253,577,383 bytes, with the earliest listed preview expiry on December 26 at 02:41:13 UTC. The API cannot confirm the account's free capacity. Preserve source and release evidence. Recheck included compute and storage before upload-producing CI. The selected cloud instance still rejects shell access after a capability handshake failure. Restore executor access, run the native suites and test desktop widths 1280, 1440, 1920, 2560 and 3440 plus mobile. Verify all 528 behaviors independently on the same revision.
 
 The last confirmed Graphite production promotion was [50521417680](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50521417680) from [stage 50520974719](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50520974719) for [`f7f214ae54b293cbedc5ee070a38e3bd161b339c`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/f7f214ae54b293cbedc5ee070a38e3bd161b339c). Direct verification of the currently serving Worker is pending. The rollback target must be the exact prior Worker version captured immediately before the authorized release.
 
@@ -55,7 +54,7 @@ The last confirmed Graphite production promotion was [50521417680](https://githu
 6. Smoke-test the original Worker manifest, public financials, SEC source links and eligibility dates, issuer changes, WDI totals and missing values, browser routes, daily input isolation, transport freshness, denial of anonymous private reads and authorized encrypted sync. If promotion fails, the [rollback guard](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/blob/e9a55587c68808200bd648db6b0b81179ba0e759/scripts/graphite_cutover.py) restores the captured prior Worker version only when the deployed annotation belongs to this promotion. Stop on a concurrent revision. Confirm the restored manifest, bindings and critical flows. A Git commit alone cannot identify the rollback Worker version.
 
 <details>
-<summary>Developer replay by file at 091f69d9d1ac458785635b4a7fa83e08da1cbda5</summary>
+<summary>Developer replay by file at b1ee31978f5c9ee88a68a100e1c74dd05b5f2d07</summary>
 
 | Test file | Assertions | Registered node:test cases |
 | --- | ---: | ---: |
@@ -80,7 +79,7 @@ The last confirmed Graphite production promotion was [50521417680](https://githu
 | `tests/test_brain_source_identity.cjs` | 53 | 0 |
 | `tests/test_bulk_match.cjs` | 13 | 0 |
 | `tests/test_calendar_feed_boundaries.cjs` | 174 | 0 |
-| `tests/test_chart_issuer_context.cjs` | 42 | 4 |
+| `tests/test_chart_issuer_context.cjs` | 43 | 4 |
 | `tests/test_climate_ensembles.cjs` | 6 | 0 |
 | `tests/test_command_directory.cjs` | 50 | 0 |
 | `tests/test_commodity_codes.cjs` | 14 | 0 |
@@ -103,12 +102,13 @@ The last confirmed Graphite production promotion was [50521417680](https://githu
 | `tests/test_debt_directory.cjs` | 14 | 0 |
 | `tests/test_decision_report.cjs` | 15 | 0 |
 | `tests/test_derivative_contracts.cjs` | 49 | 0 |
-| `tests/test_desk_navigation.cjs` | 160 | 0 |
+| `tests/test_desk_navigation.cjs` | 172 | 0 |
 | `tests/test_desktop_weight_coverage.cjs` | 60 | 0 |
 | `tests/test_digital_liquidity.cjs` | 8 | 0 |
 | `tests/test_digital_market_review.cjs` | 48 | 0 |
 | `tests/test_digital_supply.cjs` | 8 | 0 |
 | `tests/test_disclosed_patents.cjs` | 161 | 0 |
+| `tests/test_disclosure_cases.cjs` | 150 | 0 |
 | `tests/test_disclosure_events.cjs` | 377 | 0 |
 | `tests/test_disclosure_pairs.cjs` | 10 | 0 |
 | `tests/test_earth_catalog.cjs` | 9 | 0 |
@@ -116,7 +116,7 @@ The last confirmed Graphite production promotion was [50521417680](https://githu
 | `tests/test_energy_assets.cjs` | 12 | 0 |
 | `tests/test_entity_crosswalk.cjs` | 34 | 0 |
 | `tests/test_eps_disclosures.cjs` | 152 | 0 |
-| `tests/test_eps_share_bridge.cjs` | 23 | 0 |
+| `tests/test_eps_share_bridge.cjs` | 38 | 0 |
 | `tests/test_equity_value_bridge.cjs` | 213 | 0 |
 | `tests/test_evidence_lab.cjs` | 14 | 0 |
 | `tests/test_evidence_tables.cjs` | 59 | 4 |
@@ -164,6 +164,7 @@ The last confirmed Graphite production promotion was [50521417680](https://githu
 | `tests/test_market_activity.cjs` | 22 | 0 |
 | `tests/test_market_views.cjs` | 13 | 0 |
 | `tests/test_model_suite_js.cjs` | 45 | 0 |
+| `tests/test_nass_planting.cjs` | 601 | 0 |
 | `tests/test_nass_yields.cjs` | 2039 | 0 |
 | `tests/test_news_source_time.cjs` | 100 | 0 |
 | `tests/test_ntrs_citations.cjs` | 59 | 0 |
@@ -206,6 +207,7 @@ The last confirmed Graphite production promotion was [50521417680](https://githu
 | `tests/test_research_note_integrity.cjs` | 48 | 0 |
 | `tests/test_research_screen.cjs` | 36 | 0 |
 | `tests/test_residential_electricity.cjs` | 240 | 0 |
+| `tests/test_restatement_receipts.cjs` | 188 | 0 |
 | `tests/test_return_opening_receipts.cjs` | 23 | 0 |
 | `tests/test_review_graph.cjs` | 56 | 5 |
 | `tests/test_rolling_risk.cjs` | 16 | 0 |
@@ -213,6 +215,7 @@ The last confirmed Graphite production promotion was [50521417680](https://githu
 | `tests/test_scan_js.cjs` | 23 | 0 |
 | `tests/test_sec_compare.cjs` | 24 | 0 |
 | `tests/test_sec_contract.cjs` | 16 | 0 |
+| `tests/test_segment_recasts.cjs` | 193 | 0 |
 | `tests/test_sensor_notice.cjs` | 66 | 0 |
 | `tests/test_service_extracts.cjs` | 11 | 0 |
 | `tests/test_site_directory.cjs` | 9 | 0 |
@@ -220,7 +223,7 @@ The last confirmed Graphite production promotion was [50521417680](https://githu
 | `tests/test_source_spread.cjs` | 26 | 0 |
 | `tests/test_statement_outflows.cjs` | 59 | 6 |
 | `tests/test_surface_observations.cjs` | 20 | 0 |
-| `tests/test_terminal_filing_links.cjs` | 134 | 12 |
+| `tests/test_terminal_filing_links.cjs` | 151 | 14 |
 | `tests/test_terminal_math.cjs` | 33 | 0 |
 | `tests/test_trade_balance.cjs` | 18 | 0 |
 | `tests/test_trade_baseline.cjs` | 26 | 0 |
