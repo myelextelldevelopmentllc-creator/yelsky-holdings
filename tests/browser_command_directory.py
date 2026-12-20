@@ -68,6 +68,20 @@ with sync_playwright() as pw:
         expect(page.locator("#terminal-filing")).to_be_visible()
         open_query("?")
         first=query.get_attribute("aria-activedescendant")
+        selected = results.locator("[aria-selected=true]")
+        expect(selected).to_have_count(1)
+        expect(selected).to_have_attribute("id", first)
+        query.press("ArrowUp")
+        last = query.get_attribute("aria-activedescendant")
+        assert last and last != first
+        expect(selected).to_have_attribute("id", last)
+        query.press("ArrowDown")
+        expect(query).to_have_attribute("aria-activedescendant", first)
+        query.press("Control+End")
+        expect(query).to_have_attribute("aria-activedescendant", last)
+        query.press("Control+Home")
+        expect(query).to_have_attribute("aria-activedescendant", first)
+        expect(query).to_be_focused()
         query.press("PageDown")
         assert query.get_attribute("aria-activedescendant")!=first
         query.press("PageUp")
@@ -78,6 +92,9 @@ with sync_playwright() as pw:
             dialog.screenshot(path=sys.argv[2])
         query.press("Escape")
         expect(dialog).to_be_hidden()
+        expect(query).to_have_attribute("aria-expanded", "false")
+        expect(page.locator("#terminal-command-open")).to_be_focused()
+        print(width, "Directory arrows, active option and Escape focus restored", flush=True)
 
         shelf=page.locator("#shell-navigation")
         def expand():
