@@ -788,3 +788,111 @@ function initGrowthForecast() {
 }
 
 if (typeof document !== "undefined") queueMicrotask(initGrowthForecast);
+
+// Federal Reserve Table 6. Keep each severely adverse exercise and its
+// published aggregate intact. The 2025 table includes September revisions.
+function fedBankStress(editions,cutoff,through,exercise,hurdle) {
+  const {day,check,text}=aggregateTools;
+  check(day(cutoff)&&day(through)&&through<=cutoff,"Choose a valid date through the report cutoff.");
+  check(Number.isFinite(hurdle)&&hurdle>=0&&hurdle<=100&&Math.round(hurdle*100)/100===hurdle,
+    "Use a CET1 threshold from 0 to 100 percent with at most two decimal places.");
+  check(Array.isArray(editions)&&editions.length<=2,"Check the Federal Reserve archive.");
+  const years=new Set(), available=[];
+  for(const item of editions) {
+    check(item && [2025,2026].includes(item.year) && !years.has(item.year),"Invalid or duplicate stress exercise.");
+    const {year,issued,known,source,scenario,start,from,end,columns,banks,aggregate}=item;
+    years.add(year);
+    const revised=year===2025, count=revised?22:32;
+    const url="https://www.federalreserve.gov/publications/files/"+year+"-dfast-results-";
+    check(issued===(revised?"2025-06-27":"2026-06-24") && known===(revised?"2025-09-30":"2026-06-24") &&
+      source===url+(revised?"20250627.pdf#page=24":"20260624.pdf#page=20") &&
+      start===(year-1)+"-Q4" && from===year+"-Q1" && end===(year+2)+"-Q1" && scenario==="Severely adverse",
+      "Check the exercise, publication, horizon and scenario.");
+    if(known>through) continue;
+    check(JSON.stringify(columns)===JSON.stringify(["Bank","Actual CET1 %","Projected ending CET1 %","Projected minimum CET1 %"]) &&
+      Array.isArray(banks)&&banks.length===count && aggregate?.[0]===count+" banks",
+      "Check the bank count and CET1 columns.");
+    const names=new Set();
+    for(const row of [aggregate,...banks]) {
+      check(Array.isArray(row) && row.length===4 && text(row[0]) && !names.has(row[0]) &&
+        row.slice(1).every(n=>Number.isFinite(n)&&Math.abs(n)<=100&&Math.round(n*10)/10===n) &&
+        row[3]<=row[2],"Check duplicate institutions and published capital ratios.");
+      names.add(row[0]);
+    }
+    available.push(item);
+  }
+  available.sort((a,b)=>b.year-a.year);
+  check(available.length,"No packaged exercise had been released in this edition by that date.");
+  const edition=exercise===null?available[0]:available.find(e=>e.year===exercise);
+  check(edition,"The selected exercise is outside this cutoff.");
+  const measure=([name,start,ending,minimum])=>({
+    name,start,ending,minimum,
+    decline:Math.round(100*start)-Math.round(100*minimum),
+    base:Math.round(100*minimum)-450,
+    margin:Math.round(100*minimum)-Math.round(100*hurdle)
+  });
+  const banks=edition.banks.map(measure).sort((a,b)=>a.minimum-b.minimum||a.name.localeCompare(b.name));
+  return {years:available.map(e=>e.year),edition,banks,aggregate:measure(edition.aggregate),hurdle,through};
+}
+
+function fedBankCSV(study,selection) {
+  const {edition:e,hurdle,through,banks,aggregate}=study;
+  const subset=banks.filter(r=>!selection||r.name===selection);
+  if(!subset.length) throw Error("Select a bank from the displayed exercise.");
+  return [["exercise","issued","edition_known","released_through","scenario","actual_period","projected_from","projected_through",
+    "scope","bank","actual_cet1_pct","projected_ending_pct","projected_minimum_pct","actual_less_minimum_bp","margin_vs_4.5_pct_bp",
+    "selected_threshold_pct","margin_vs_selection_bp","source_table_6"],
+    ...[aggregate,...subset].map(r=>[e.year,e.issued,e.known,through,e.scenario,e.start,e.from,e.end,
+      r===aggregate?"Published aggregate":"Institution",r.name,r.start,r.ending,r.minimum,r.decline,r.base,hurdle,r.margin,e.source])];
+}
+
+function initBankStress() {
+  const host=$("release-analysis");
+  if(!host || !report.bank_stress?.length) return;
+  const box=tn("details",undefined,"health-section"), tools=tn("div",undefined,"monitor-controls");
+  box.id="bank-stress-history";box.style.gridColumn="1 / -1";box.style.minWidth="0";
+  const field=(name,type)=>{
+    const label=tn("label",name+" "),el=tn(type?"input":"select");
+    if(type) el.type=type;
+    el.setAttribute("aria-label",name);label.append(el);tools.append(label);return el;
+  };
+  const day=field("Fed editions through","date"),year=field("Stress exercise"),bank=field("Stress institution");
+  const target=field("CET1 threshold (%)","number"), status=tn("p","","val-note"), output=tn("div");
+  day.value=day.max=report.as_of;
+  target.min="0";target.max="100";target.step="0.01";target.value="4.5";
+  status.setAttribute("role","status");
+  const fmt=v=>v.toFixed(1)+"%",bp=v=>(v>0?"+":"")+v;
+  function update(reset) {
+    output.replaceChildren();status.textContent="";
+    if(reset==="date") year.replaceChildren();
+    if(reset) bank.replaceChildren();
+    try {
+      const study=fedBankStress(report.bank_stress,report.as_of,day.value,year.value?Number(year.value):null,target.valueAsNumber);
+      const {edition:e,banks,aggregate,hurdle}=study;
+      if(!year.options.length) for(const y of study.years) year.add(new Option(String(y),String(y)));
+      if(!bank.options.length) {
+        bank.add(new Option("All institutions",""));
+        for(const name of banks.map(r=>r.name).sort()) bank.add(new Option(name,name));
+      }
+      const csv=fedBankCSV(study,bank.value);
+      const subset=banks.filter(r=>!bank.value||r.name===bank.value);
+      const source=tn("a","Federal Reserve · Table 6 ↗");
+      source.href=e.source;source.target="_blank";source.rel="noopener noreferrer";
+      status.textContent=e.scenario+" · Actual "+e.start+" · Projected "+e.from+" through "+e.end+
+        " · Published "+e.issued+(e.known!==e.issued?" · Revised "+e.known:"")+
+        " · "+subset.filter(r=>r.margin<0).length+" of "+subset.length+" shown institutions below "+hurdle.toFixed(2)+"%";
+      output.append(source,tb("Export stress comparison",()=>terminalCSV(csv,"fed-cet1-"+e.year+"-"+study.through+".csv")),
+        terminalTable(["Bank","Actual CET1","Projected ending","Projected minimum","Start − min (bp)","Min − 4.5% (bp)","Min − "+hurdle.toFixed(2)+"% (bp)"],
+          [aggregate,...subset].map(r=>[r.name,fmt(r.start),fmt(r.ending),fmt(r.minimum),bp(r.decline),bp(r.base),bp(r.margin)])));
+    } catch(error){status.textContent=error.message;}
+  }
+  day.oninput=()=>update("date");
+  year.onchange=()=>update("year");
+  bank.onchange=target.oninput=()=>update();
+  tools.append(tb("Reset threshold",()=>{target.value="4.5";update();}));
+  box.append(tn("summary","Federal Reserve · supervisory bank stress tests"),tools,status,
+    tn("p","Common equity tier 1 as a share of risk-weighted assets. Hypothetical nine-quarter path using supervisory capital actions. Minimum excludes the starting quarter and may exceed the starting ratio. The first row is the Fed aggregate. Differences use rounded Table 6 ratios.","val-note"),
+    tn("p","The 4.5% reference excludes buffers and surcharges. Changing the threshold compares margins in basis points. It leaves the published projections unchanged. Institution-specific regulatory compliance cannot be inferred.","val-note"),output);
+  host.before(box);update("date");
+}
+if(typeof document!=="undefined" && typeof report!=="undefined") queueMicrotask(initBankStress);

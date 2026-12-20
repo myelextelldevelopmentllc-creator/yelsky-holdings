@@ -178,6 +178,22 @@ def _fx_reference_archive(as_of: str) -> list[dict]:
     return eligible
 
 
+def _agency_editions(resource: str, as_of: str, expected: tuple[str, ...]) -> list[dict]:
+    """Package only dated publications that were available by the report cutoff."""
+    editions = json.loads(Path(__file__).with_name(resource).read_text(encoding="utf-8"))
+    cutoff = date.fromisoformat(as_of)
+    if not isinstance(editions, list) or tuple(row["known"] for row in editions) != expected:
+        raise ValueError(f"Unexpected editions in {resource}")
+    eligible = []
+    for edition in editions:
+        known = date.fromisoformat(edition["known"])
+        if date.fromisoformat(edition["issued"]) > known:
+            raise ValueError(f"Publication after availability in {resource}")
+        if known <= cutoff:
+            eligible.append(edition)
+    return eligible
+
+
 def _nass_planting_archive(as_of: str) -> dict:
     """Only expose editions already available, including named reissue dates."""
     archive = json.loads(Path(__file__).with_name("nass_planting.json").read_text(encoding="utf-8"))
@@ -425,6 +441,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     if issuer_mode and external_data:
         template = template.replace('<html lang="en">', '<html lang="en" data-theme="dark" data-preparing="true">', 1)
     data["nass_corn"] = _nass_corn_archive(as_of)
+    data["bank_stress"] = _agency_editions("bank_stress.json", as_of, ("2025-09-30", "2026-06-24"))
     data["nass_planting"] = _nass_planting_archive(as_of)
     page_data = write_report_chunks(data, output, target_bytes=(4 if issuer_mode else 1) * 1024 * 1024) if external_data else data
     payload = json.dumps(page_data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
