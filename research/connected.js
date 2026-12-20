@@ -218,11 +218,91 @@ function initTraffic() {
     selected="";
     for (const b of Object.values(buttons)) b.setAttribute("aria-pressed","false");
   }
+  function transportRows(kind, rows, received) {
+    const pattern=kind==="vessels"?/^MMSI [2-7]\d{8}$/:
+      kind==="flights"?/^[A-Z]{3}\d[A-Z0-9]{0,4}$/:
+      kind==="trains"?/^Train \d{1,6}$/:null;
+    if (!pattern || !Array.isArray(rows) || !validTrafficTime(received)) return [];
+    const positions=new Map(), conflicts=new Set();
+    for (const row of rows.slice(0,1000)) {
+      if (typeof row?.id!=="string" || !pattern.test(row.id) ||
+          !validTrafficTime(row.time) || row.time>received+5000 || received-row.time>=300000 ||
+          !Number.isFinite(row.lat) || Math.abs(row.lat)>90 ||
+          !Number.isFinite(row.lon) || Math.abs(row.lon)>180) continue;
+      const {id,lat,lon,time}=row, prior=positions.get(id);
+      if (prior && prior.time>=time) {
+        if (prior.time===time && (prior.lat!==lat || prior.lon!==lon)) conflicts.add(id);
+        continue;
+      }
+      conflicts.delete(id);
+      const clean={id,lat,lon,time};
+      if (kind==="vessels") {
+        if (Number.isFinite(row.knots) && row.knots>=0 && row.knots<102.3) clean.knots=row.knots;
+        if (Number.isFinite(row.course) && row.course>=0 && row.course<360) clean.course=row.course;
+        const ship=vesselParticulars(row.ship,received);
+        if (ship) clean.ship=ship;
+      }
+      positions.set(id,clean);
+    }
+    return [...positions.values()].filter(r=>!conflicts.has(r.id));
+  }
+  function vesselParticulars(ship, now) {
+    if (!ship || typeof ship!=="object" || Array.isArray(ship) ||
+        !validTrafficTime(ship.updated) || ship.updated>now+5000 || now-ship.updated>86400000) return null;
+    const clean={};
+    for (const [key,max] of [["name",20],["call",7],["destination",20]]) {
+      const value=ship[key];
+      if (typeof value==="string" && value.length<=max && /^[ -~]+$/.test(value)) {
+        const label=value.replace(/[@ ]+$/,"").trim();
+        if (label) clean[key]=label;
+      }
+    }
+    if (typeof ship.imo==="string" && /^[1-9]\d{6}$/.test(ship.imo)) clean.imo=ship.imo;
+    if (Number.isInteger(ship.type) && ship.type>0 && ship.type<100) clean.type=ship.type;
+    if (Number.isFinite(ship.draught) && ship.draught>0 && ship.draught<=25.5 &&
+        Number.isInteger(ship.draught*10)) clean.draught=ship.draught;
+    const eta=typeof ship.eta==="string" && /^(\d\d)-(\d\d) (\d\d):(\d\d)$/.exec(ship.eta);
+    // AIS has no year. February 29 is a valid report without inferring an arrival date.
+    if (eta && +eta[1]>=1 && +eta[1]<=12 && +eta[2]>=1 &&
+        +eta[2]<=new Date(Date.UTC(2000,+eta[1],0)).getUTCDate() &&
+        +eta[3]<24 && +eta[4]<60) clean.eta=ship.eta;
+    return Object.keys(clean).length?{...clean,updated:ship.updated}:null;
+  }
+  function validTrafficTime(value) {
+    return Number.isSafeInteger(value) && value>=1e12 && value<=8640000000000000;
+  }
+  function safeUtc(value) {
+    return validTrafficTime(value)?new Date(value).toISOString().slice(0,16).replace("T"," ")+" UTC":null;
+  }
+  function normalizeTransportReceipt(kind,result,received) {
+    if (!["vessels","flights","trains"].includes(kind) || result?.kind!==kind ||
+        !validTrafficTime(received) || !Array.isArray(result.rows) || result.rows.length>1000) return null;
+    const floor=kind==="flights"?200:60;
+    const interval=Number.isSafeInteger(result.interval) && result.interval>=floor && result.interval<=3600
+      ? result.interval : floor;
+    const retrieved=validTrafficTime(result.retrieved) && result.retrieved<=received+5000 ?
+      result.retrieved:null;
+    return {kind,rows:transportRows(kind,result.rows,received),interval,retrieved};
+  }
+  function updateVesselTrails(history, rows, now) {
+    // A feed gap is not evidence that the vessel disappeared. Keep only recent,
+    // observed points for this session. Only fresh positions are selectable.
+    for (const [id,points] of history) {
+      const recent=points.filter(p=>now-p.time<1800000 && p.time<=now+5000);
+      if (recent.length) history.set(id,recent);
+      else history.delete(id);
+    }
+    for (const {id,time,lon,lat} of rows) {
+      const points=history.get(id)||[];
+      if (!points.length || points.at(-1).time<time) points.push({time,lon,lat});
+      history.set(id,points.slice(-31));
+    }
+  }
   function paint() {
     clearTimeout(expiry);
     if (!data) return;
     const now=Date.now();
-    const fresh=data.rows.filter(r=>Number.isFinite(r.time) && r.time<=now+5000 && now-r.time<300000);
+    const fresh=transportRows(selected,data.rows,now);
     const marineWindow=selected==="vessels"?windows[waters.selectedIndex]:null;
     const [label,west,east,south,north]=marineWindow||[];
     const visible=marineWindow?fresh.filter(r=>r.lon>=west&&r.lon<=east&&r.lat>=south&&r.lat<=north):fresh;
@@ -230,7 +310,7 @@ function initTraffic() {
     const rows=visible.filter(r=>[r.id,r.ship?.name,r.ship?.call,r.ship?.destination,r.ship?.imo].join(" ").toLowerCase().includes(query));
     display.replaceChildren();
     status.textContent=rows.length+" of "+fresh.length+" recent positions · "+feeds[selected]+
-      " · retrieved "+new Date(data.retrieved).toISOString().slice(0,19).replace("T"," ")+" UTC · refresh every "+data.interval+"s";
+      " · retrieved "+(safeUtc(data.retrieved)||"unknown time")+" · refresh every "+data.interval+"s";
     if(marineWindow) {
       status.textContent+=" · "+label+" · "+south+"–"+north+"° N, "+west+"–"+east+"° E · "+visible.length+" in window";
       if(rows.length) {
@@ -238,7 +318,11 @@ function initTraffic() {
         status.textContent+=" · latest shown "+new Date(latest).toISOString().slice(0,19).replace("T"," ")+" UTC";
       }
     }
-    if (fresh.length) expiry=setTimeout(paint,Math.max(100,Math.min(...fresh.map(r=>r.time))+300010-Date.now()));
+    if (fresh.length) {
+      const next=Math.min(...fresh.map(r=>Math.min(r.time+300000,
+        r.ship?r.ship.updated+86400001:Infinity)));
+      expiry=setTimeout(paint,Math.max(100,next-Date.now()));
+    }
     if (!rows.length) {
       display.append(tn("p",fresh.length?"No matching positions.":"No recent positions. Waiting for the next refresh."));
       return;
@@ -290,8 +374,8 @@ function initTraffic() {
         const label=[v?.name,v?.call,v?.imo&&"IMO "+v.imo,
           r.knots!=null&&r.knots+" kn",r.course!=null&&"Course "+r.course+"°",
           v?.type&&"AIS type "+v.type,v?.destination&&"Reported destination "+v.destination,
-          v?.eta&&"ETA "+v.eta+" UTC (month-day, no year)",v?.draught&&"Draught "+(v.draught===25.5?"≥":"")+v.draught+" m",
-          v?"Particulars reported "+new Date(v.updated).toISOString().slice(0,16).replace("T"," ")+" UTC":"No recent vessel particulars"];
+          v?.eta&&"Reported ETA "+v.eta+" UTC (month-day, no year)",v?.draught!=null&&"Draught "+(v.draught===25.5?"≥":"")+v.draught+" m",
+          v&&safeUtc(v.updated)?"Particulars reported "+safeUtc(v.updated):"No recent vessel particulars"];
         detail.append(tn("br"),label.filter(Boolean).join(" · "),tn("br"),
           tn("span",history.length+" observed point"+(history.length===1?"":"s")+" in this tab · up to 30 minutes across all windows. "),
           tb("Locate on world map",()=>locate(r.id.slice(5))));
@@ -349,27 +433,16 @@ function initTraffic() {
         return showFlightLimit();
       }
       if(!res.ok) throw Error();
-      const result=await res.json();
+      const packet=await res.json();
       if (task!==controller || controller.signal.aborted) return;
-      if (result.kind!==selected) throw Error();
-      if(selected==="vessels") {
-        // Reject future signals at receipt, before indexing the trail. They
-        // must not appear later just because the wall clock caught up.
-        const received=Date.now();
-        result.rows=result.rows.filter(r=>Number.isFinite(r.time) && r.time<=received+5000 && received-r.time<300000);
-        const live=new Set(result.rows.map(r=>r.id));
-        for(const key of trails.keys()) if(!live.has(key)) trails.delete(key);
-        for(const row of result.rows) {
-          const history=(trails.get(row.id)||[]).filter(p=>Date.now()-p.time<1800000);
-          if(!history.length||row.time>history.at(-1).time) history.push({time:row.time,lon:row.lon,lat:row.lat});
-          trails.set(row.id,history.slice(-31));
-        }
-      }
+      const received=Date.now(), result=normalizeTransportReceipt(selected,packet,received);
+      if (!result) throw Error();
+      if (selected==="vessels") updateVesselTrails(trails,result.rows,received);
       data=result;
       paint();
       if(typeof publicFeedReceipt==="function") {
         const now=Date.now();
-        const count=result.rows.filter(r=>Number.isFinite(r.time) && r.time<=now+5000 && now-r.time<300000).length;
+        const count=transportRows(selected,result.rows,now).length;
         publicFeedReceipt(selected,http,count?"received":"empty",count,result.retrieved);
       }
     } catch {
@@ -377,9 +450,9 @@ function initTraffic() {
       if(typeof publicFeedReceipt==="function") publicFeedReceipt(selected,http,http===429?"quota":"failed");
       data=null;
       display.replaceChildren();
-      status.textContent="No current response. Retrying in one minute.";
+      status.textContent="No current response. Retrying in "+(selected==="flights"?200:60)+" seconds.";
     }
-    timer=setTimeout(refresh,(data?.interval||60)*1000);
+    timer=setTimeout(refresh,(data?.interval||(selected==="flights"?200:60))*1000);
   }
   function startFeed(key,center=null) {
       const label=feeds[key];

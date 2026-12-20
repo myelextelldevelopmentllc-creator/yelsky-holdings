@@ -46,7 +46,7 @@ def fixture(route):
             "ship":{"name":"SYNTHETIC","destination":"TEST PORT","draught":6.8,"eta":"12-31 08:15","updated":now}}],
             "retrieved":now,"interval":60}
     else:
-        item = {"kind":path,"rows":[{"id":"ABC123","lon":25,"lat":60,"time":int(time.time()*1000)}],
+        item = {"kind":path,"rows":[{"id":"Train 123" if path=="trains" else "ABC123","lon":25,"lat":60,"time":int(time.time()*1000)}],
                 "retrieved":int(time.time()*1000),"interval":60}
     route.fulfill(status=status,body=json.dumps(item) if status!=204 else "",content_type="application/json",headers=headers)
 
@@ -393,9 +393,10 @@ def check_ais_windows(browser):
                   {"id":"MMSI 230000004","time":now-300000,"lon":25,"lat":60},
                   {"id":"MMSI 230000005","time":now+5001,"lon":25,"lat":60}]
             route.fulfill(json={"kind":"vessels","rows":rows,"retrieved":now,
-                                "interval":1 if len(calls)==1 else 60},
+                                "interval":60},
                           headers={"Access-Control-Allow-Origin":"*"})
         page.route(HOST+"vessels",positions)
+        page.clock.install()
         page.goto(URL+"#atlas")
         page.evaluate("instant => { Date.now = () => instant; }",now)
         panel=page.locator("#live-traffic")
@@ -405,6 +406,9 @@ def check_ais_windows(browser):
         panel.locator("#track-vessels").click()
         expect(panel.locator("svg circle")).to_have_count(3)
         expect(panel.locator("[role=status]")).to_contain_text("refresh every 60s",timeout=10000)
+        assert len(calls)==1
+        with page.expect_response(HOST+"vessels"):
+            page.clock.fast_forward(60000)
         panel.get_by_role("button",name="MMSI 230123456",exact=True).click()
         expect(panel).to_contain_text("2 observed points")
         panel.get_by_text("Observed positions · UTC",exact=True).click()

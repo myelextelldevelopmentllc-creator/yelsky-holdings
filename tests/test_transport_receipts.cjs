@@ -1,0 +1,96 @@
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const source=fs.readFileSync("research/connected.js","utf8");
+const start=source.indexOf("function transportRows");
+const end=source.indexOf("function paint",start);
+assert(start>=0 && end>start);
+const {transportRows:rows,safeUtc,normalizeTransportReceipt:receipt,updateVesselTrails:update}=
+  Function(source.slice(start,end)+";return {transportRows,safeUtc,normalizeTransportReceipt,updateVesselTrails};")();
+
+// Run the Worker extractors, without network calls, to check the exact wire format.
+const worker=fs.readFileSync("cloudflare/connected.mjs","utf8");
+const a=worker.indexOf("const region = {west:"), b=worker.indexOf("// Provider waits",a);
+assert(a>=0 && b>a);
+const {positions,vesselIndex,sources}=Function(worker.slice(a,b).replaceAll("export function","function")+
+  ";return {positions,vesselIndex,sources};")();
+const now=Date.parse("2026-12-20T04:52:40Z");
+const geometry={coordinates:[25,60]};
+const props={mmsi:230123456,timestampExternal:now,sog:0,cog:359.9};
+const records={
+  vessels:positions("vessels",{features:[{geometry,properties:props}]},now),
+  flights:positions("flights",{now:now/1000,ac:[
+    {flight:"ABC123 ",lat:60,lon:25,seen_pos:2.4},
+    {flight:"ABC456",lat:60,lon:25,seen_pos:1,dbFlags:1}]},now),
+  trains:positions("trains",[{trainNumber:123,location:geometry,timestamp:new Date(now).toISOString()}],now),
+};
+const particulars=vesselIndex([{mmsi:230123456,name:"EXAMPLE@@@@",destination:"TEST PORT",
+  eta:(12<<16)+(31<<11)+(8<<6)+15,shipType:70,draught:255,callSign:"TEST",imo:1234567,timestamp:now}],now);
+records.vessels[0].ship=particulars.get("230123456");
+const packet=kind=>({kind,rows:records[kind],retrieved:now,interval:sources[kind].ttl});
+for(const [kind,id] of [["vessels","MMSI 230123456"],["flights","ABC123"],["trains","Train 123"]]) {
+  const original=packet(kind);
+  const copy=JSON.stringify(original),clean=receipt(kind,original,now);
+  assert.equal(clean.rows.length,1);
+  assert.equal(clean.rows[0].id,id);
+  assert.equal(clean.rows[0].time,kind==="flights"?now-2400:now);
+  assert.equal(clean.interval,kind==="flights"?200:60);
+  assert.equal(clean.retrieved,now);
+  assert.equal(JSON.stringify(original),copy);
+  for(const interval of [undefined,null,0,1,59,59.5,"60",NaN,Infinity,9999999])
+    assert.equal(receipt(kind,{...original,interval},now).interval,sources[kind].ttl);
+  for(const retrieved of [null,NaN,Infinity,-1,now/1000,1e20,now+5001,"bad",String(now)])
+    assert.equal(receipt(kind,{...original,retrieved},now).retrieved,null);
+}
+assert.equal(safeUtc(now),"2026-12-20 04:52 UTC");
+for(const v of [1e20,Infinity,now/1000,now+.5,"2026-12-20",null]) assert.equal(safeUtc(v),null);
+for(const bad of [undefined,{},null,{...packet("vessels"),rows:{}},packet("trains"),
+  {...packet("vessels"),rows:new Array(1001)}]) assert.equal(receipt("vessels",bad,now),null);
+assert.equal(receipt("flights",{...packet("flights"),interval:60},now).interval,200);
+assert.equal(receipt("trains",{...packet("trains"),interval:260},now).interval,260);
+const base=Object.freeze(records.vessels[0]), ship=Object.freeze(base.ship);
+const select=changes=>rows("vessels",[{...base,...changes}],now)[0];
+assert.equal(select().knots,0);
+assert.equal(select().course,359.9);
+assert.equal(select().ship.eta,"12-31 08:15");
+assert.equal(select().ship.draught,25.5);
+assert.equal(select().ship.imo,"1234567");
+assert.equal(select().ship.call,"TEST");
+assert.equal(select().ship.name,"EXAMPLE");
+assert.equal(select().ship.type,70);
+assert.equal(select().ship.destination,"TEST PORT");
+for(const bad of [{time:Math.floor(now/1000)},{lat:91},{lon:-181},{lat:"0"},{lon:NaN},{lat:Infinity},
+   {time:now+5001},{time:now-300000},{time:now+.5},{id:""},{id:"ABC123"},{id:"MMSI 030123456"},
+   {id:"MMSI 2301234567"},{id:["MMSI 230123456"]}]) assert.equal(select(bad),undefined);
+for(const good of [{lat:-90,lon:180},{lat:90,lon:-180},{time:now+5000},{time:now-299999}]) assert.ok(select(good));
+for(const bad of [null,"bad",[],{},[ship],...[now-86400001,now+5001,"bad",null,1e21,now/1000].map(updated=>({...ship,updated}))]) {
+  const position=select({ship:bad});
+  assert.equal(position.id,base.id);
+  assert.equal(position.ship,undefined);
+}
+for(const eta of ["00-02 12:00","02-30 01:17","13-01 13:43","06-31 04:00","02-29 24:59",
+                  "12-01 00:60","12-3 08:15",true])
+  assert.equal(select({ship:{...ship,eta}}).ship.eta,undefined);
+assert.equal(select({ship:{...ship,eta:"02-29 12:00"}}).ship.eta,"02-29 12:00");
+const thin=select({ship:{...ship,imo:"0000000",draught:25.6,type:100,call:"12345678",
+  name:"EXAMPLE\n",eta:"12-35 22:00"},knots:102.3,course:360});
+assert.deepEqual(thin.ship,{destination:"TEST PORT",updated:now});
+assert.equal(thin.course,undefined);
+assert.equal(thin.knots,undefined);
+assert.equal(rows("trains",[base],now).length,0);
+assert.equal(rows("flights",[{...base,id:"ABC123"}],now)[0].ship,undefined);
+assert.equal(rows("vessels",[base,base],now).length,1);
+assert.equal(rows("vessels",[base,{...base,lon:26}],now).length,0);
+assert.equal(rows("vessels",[base,{...base,lon:26,time:now+1}],now)[0].lon,26);
+const trail=new Map();
+update(trail,[base],now);
+update(trail,[base],now);
+update(trail,[],now+301000);
+update(trail,[{...base,time:now+360000,lat:61}],now+360000);
+assert.equal(trail.get(base.id).length,2);
+assert.equal(trail.get(base.id)[1].time-trail.get(base.id)[0].time,360000);
+assert.equal(trail.get(base.id)[0].ship,undefined);
+update(trail,[],now+1800000);
+assert.equal(trail.get(base.id).length,1);
+update(trail,[],now+2160000);
+assert.equal(trail.size,0);
+console.log("Transport Worker wire format, freshness, speed, vessel particulars and observed history passed.");
