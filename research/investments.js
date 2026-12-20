@@ -534,6 +534,129 @@ function proxyFields(table,topic,filing) {
   return out;
 }
 
+// A definitive proxy describes nominees as of filing. Only Item 5.07 supplies an outcome.
+function boardMeetings(raw,cik,before,through) {
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().startsWith(s);
+  const label=s=>typeof s==="string" && s.length<=180 && s.trim() && s===s.trim();
+  const integer=n=>Number.isSafeInteger(n) && n>=0;
+  const unique=(rows,n)=>Array.isArray(rows) && rows.length===n && rows.every(r=>label(r?.name)) &&
+    new Set(rows.map(r=>r.name)).size===n;
+  const sum=row=>row.reduce((a,b)=>a+b,0);
+  const meetings=new Map();
+  if(typeof cik!=="string" || !/^\d{10}$/.test(cik) || !Number(cik)) throw Error("Select a company.");
+  for(const r of filedRecords(raw,before,through)) {
+    if(r.cik!==cik) continue;
+    if(!day(r.period) || r.cik!=="0000320193" || r.accession.slice(11,13)!==r.filed.slice(2,4))
+      throw Error("Check the issuer and meeting date.");
+    const year=Number(r.period.slice(0,4)),item=meetings.get(r.period);
+    if(r.form==="DEF 14A") {
+      if(item || r.filed>=r.period || r.fy!==year-1 || !unique(r.nominees,8) ||
+          !unique(r.compensation,r.fy===2025?6:5) || ![2023,2024,2025].includes(r.fy))
+        throw Error("Incomplete proxy roster or mismatched fiscal year.");
+      const roles=["audit","people","nominating"];
+      if(r.nominees.filter(n=>n.chair).length!==1 || roles.some(k=>r.nominees.filter(n=>n[k]==="Chair").length!==1))
+        throw Error("Check the board and committee chairs.");
+      for(const n of r.nominees) {
+        if(!label(n.occupation) || !integer(n.age) || n.age<18 || n.age>110 ||
+            typeof n.independent!=="boolean" || typeof n.chair!=="boolean" ||
+            !roles.every(k=>["","Member","Chair"].includes(n[k])) ||
+            (n.since===null ? (n.chair || roles.some(k=>n[k])) :
+              (!integer(n.since) || n.since>year || n.since<year-n.age+17)))
+          throw Error("Invalid tenure, independence or committee disclosure.");
+      }
+      for(const e of r.compensation) {
+        const amounts=[e.salary,e.stock,e.incentive,e.other];
+        if(!label(e.role) || !amounts.every(integer) || !integer(e.total) || sum(amounts)!==e.total)
+          throw Error("Check Summary Compensation Table units and total.");
+      }
+      meetings.set(r.period,{proxy:r,result:null});
+    } else {
+      if(r.form!=="8-K" || !item || item.result || item.proxy.accession!==r.proxy ||
+          r.filed<r.period || !unique(r.elected,item.proxy.nominees.length) ||
+          !r.elected.every(e=>item.proxy.nominees.some(n=>n.name===e.name)))
+        throw Error("Cannot pair this Item 5.07 result with its definitive proxy.");
+      const valid=(v,n)=>Array.isArray(v) && v.length===n && v.every(integer) && v[0]+v[1]>0 && integer(sum(v));
+      if(!valid(r.auditor,3) || !valid(r.advisory,4) || sum(r.auditor)!==sum(r.advisory) ||
+          r.elected.some(e=>!valid(e.votes,4) || sum(e.votes)!==sum(r.advisory)))
+        throw Error("Check Item 5.07 vote counts and meeting totals.");
+      item.result=r;
+    }
+  }
+  return [...meetings.values()].reverse();
+}
+
+function boardSupport(votes) {
+  return 100*votes[0]/(votes[0]+votes[1]);
+}
+
+function showBoardMeetings(root,meetings) {
+  const year=tn("select"),topic=tn("select"),search=tn("input"),out=tn("div");
+  const bar=tn("div",undefined,"scan-grid"),status=tn("p","","val-note");
+  status.setAttribute("role","status");
+  year.setAttribute("aria-label","Annual meeting");
+  year.add(new Option("All meetings",""));
+  for(const m of meetings) year.add(new Option(m.proxy.period,m.proxy.period));
+  year.selectedIndex=1;
+  topic.setAttribute("aria-label","Board disclosures");
+  for(const t of ["Directors and committees","Executive compensation","Election and advisory votes"])
+    topic.add(new Option(t,t));
+  search.type="search";
+  search.placeholder="Name, role, committee or year";
+  search.setAttribute("aria-label","Filter board records");
+  const fmt=x=>x.toLocaleString("en-US");
+  function receipt(r) {
+    const p=tn("p",r.form+" · filed "+r.filed+" · ","val-note");
+    p.append(documentLink(r.section,r.source)," · ",documentLink(r.accession,r.index));
+    return p;
+  }
+  function selected() { return meetings.filter(m=>!year.value || m.proxy.period===year.value); }
+  function render() {
+    const query=search.value.trim().toLowerCase();
+    out.replaceChildren();
+    let count=0;
+    for(const {proxy:p,result:v} of selected()) {
+      const box=tn("section");
+      box.append(tn("h3","Annual meeting · "+p.period),receipt(p));
+      if(v) box.append(receipt(v));
+      else box.append(tn("p","Nominations only. No matching Item 5.07 outcome at this cutoff.","val-note"));
+      let heads,rows;
+      if(topic.selectedIndex===0) {
+        heads=["Nominee","Role at filing","Age","Director since","Independent","Audit","People and Compensation","Nominating","Occupation","Result"];
+        rows=p.nominees.map(n=>[n.name,n.chair?"Board chair":n.since?"Director":"New nominee",n.age,
+          n.since??"Nominated",n.independent?"Yes":"No",n.audit||"—",n.people||"—",n.nominating||"—",
+          n.occupation,v?"Elected":"Unconfirmed"]);
+        box.append(tn("p","Committee roles and independence as disclosed in the proxy. A dash means no role listed.","val-note"));
+      } else if(topic.selectedIndex===1) {
+        heads=["Executive","Position as filed","Fiscal year","Salary","Stock awards","Non-equity incentive","Other","Total"];
+        rows=p.compensation.map(e=>[e.name,e.role,p.fy,...[e.salary,e.stock,e.incentive,e.other,e.total].map(fmt)]);
+        box.append(tn("p","USD · Stock awards use grant-date fair value. Cash incentives are reported separately. See the proxy footnotes for award and transition terms.","val-note"));
+      } else {
+        if(!v) { out.append(box); continue; }
+        heads=["Item 5.07","Outcome","For","Against","Abstained","Broker non-vote","Support"];
+        const vote=(title,decision,a)=>[title,decision,...a.slice(0,3).map(fmt),a.length===4?fmt(a[3]):"—",
+          boardSupport(a).toFixed(2)+"%"];
+        rows=v.elected.map(e=>vote(e.name,"Elected",e.votes));
+        rows.push(vote("Ernst & Young LLP · ratification","Approved",v.auditor),
+          vote("Executive compensation · advisory","Approved",v.advisory));
+        box.append(tn("p","Proposals 1–3 · Support = For ÷ (For + Against). A dash means no broker non-vote column. Decisions come directly from the 8-K.","val-note"));
+      }
+      rows=rows.filter(row=>!query || row.map((x,i)=>x==="—"?"":heads[i]+" "+x).join(" ").toLowerCase().includes(query));
+      count+=rows.length;
+      if(rows.length) { box.append(terminalTable(heads,rows)); out.append(box); }
+    }
+    status.textContent=count?count+" records · Apple Inc. · Selected SEC filings. Check EDGAR for amendments.":
+      "No matching board records for this view and cutoff.";
+  }
+  const save=tb("Export meeting data",()=>saveDownload(JSON.stringify(selected(),null,2),
+    "yelsky-board-"+(year.value||"meetings")+".json","application/json"));
+  save.title="All proxy and eligible election fields for the selected meetings";
+  year.onchange=topic.onchange=search.oninput=render;
+  bar.append(year,topic,search,save);
+  root.append(bar,status,out);
+  render();
+}
+
 function initProxyReview() {
   const panel = tn("details"), issuer = $("investment-security"), caption = tn("p","","val-note");
   panel.id = "proxy-review";
@@ -542,24 +665,53 @@ function initProxyReview() {
   const max = new Date(Date.parse(report.as_of) - (report.sec_issuers ? 86400000 : 0)).toISOString().slice(0,10);
   files.type="file"; files.accept=".txt"; files.multiple=true;
   through.type="date"; through.max=through.value=max;
-  for (const [title,control] of [["EDGAR proxy files",files],["Filed through",through]]) {
+  const mode=tn("select"),local=tn("div"),run=tb("Read definitive proxies",read);
+  mode.add(new Option("Filed board records","archive"));
+  mode.add(new Option("Local definitive proxies","local"));
+  for (const [title,control] of [["Board source",mode],["Filed through",through],["EDGAR proxy files",files]]) {
     const label = tn("label",title);
     control.setAttribute("aria-label",title);
-    label.append(control); inputs.append(label);
+    label.append(control);
+    (control===files?local:inputs).append(label);
   }
+  local.append(run,tb("Clear proxy files",reset));
   message.setAttribute("role","status");
   let key = null, generation = 0;
   function clear() { generation++; output.replaceChildren(); message.textContent=""; }
   function reset() { clear(); files.value=""; }
+  function display() {
+    clear();
+    local.hidden=mode.value!=="local";
+    if(!local.hidden) return;
+    const company=report.rows.find(r=>securityKey(r)===issuer.value);
+    if(!company) return;
+    try {
+      if(!through.value || through.value>max) throw Error("Choose a date through "+max+".");
+      const matches=boardMeetings(report.board_elections??[],company.cik,report.as_of,through.value);
+      if(!matches.length) {
+        message.textContent="No matching SEC board record through "+through.value+
+          ". The archive covers Apple annual meetings in 2024–26. Local proxies are optional.";
+        return;
+      }
+      showBoardMeetings(output,matches);
+    } catch(e) {
+      output.replaceChildren();
+      message.textContent=e.message;
+    }
+  }
   panel.syncIssuer = () => {
     if (key === issuer.value) return;
     reset();
     key = issuer.value;
     const company = report.rows.find(r => securityKey(r) === key);
     caption.textContent = company ? company.ticker + " · CIK " + company.cik +
-      " · Local proxy evidence only. Change Company in the journal to switch issuers." : "Choose a journal company.";
+      " · Change Company in the journal to switch issuers." : "Choose a journal company.";
+    mode.value="archive";
+    display();
   };
-  files.onchange = through.oninput = clear;
+  mode.onchange=()=>{ reset(); display(); };
+  files.onchange=()=>{ mode.value="local"; display(); };
+  through.oninput=display;
   issuer.addEventListener("change",panel.syncIssuer);
   async function read() {
     panel.syncIssuer();
@@ -662,7 +814,7 @@ function initProxyReview() {
     }
   }
   panel.append(tn("summary","Proxy review · board, executive compensation and governance"),caption,inputs,
-    tb("Read definitive proxies",read),tb("Clear proxy files",reset),message,output);
+    local,message,output);
   $("investment-from-brain").before(panel);
   panel.syncIssuer();
 }

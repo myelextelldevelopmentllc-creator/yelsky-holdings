@@ -1,0 +1,737 @@
+[
+  {
+    "cik": "0000320193",
+    "accession": "0001308179-24-000010",
+    "filed": "2024-01-11",
+    "period": "2024-02-28",
+    "document": "laapl2024_def14a.htm",
+    "form": "DEF 14A",
+    "section": "Nominees to Apple’s Board of Directors · Summary Compensation Table",
+    "nominees": [
+      {
+        "name": "Art Levinson",
+        "occupation": "Founder and CEO, Calico",
+        "age": 73,
+        "since": 2000,
+        "independent": true,
+        "chair": true,
+        "audit": "",
+        "people": "Member",
+        "nominating": ""
+      },
+      {
+        "name": "Tim Cook",
+        "occupation": "CEO, Apple",
+        "age": 63,
+        "since": 2011,
+        "independent": false,
+        "chair": false,
+        "audit": "",
+        "people": "",
+        "nominating": ""
+      },
+      {
+        "name": "Wanda Austin",
+        "occupation": "Former President and CEO, The Aerospace Corporation",
+        "age": 69,
+        "since": null,
+        "independent": true,
+        "chair": false,
+        "audit": "",
+        "people": "",
+        "nominating": ""
+      },
+      {
+        "name": "Alex Gorsky",
+        "occupation": "Former Chair and CEO, Johnson & Johnson",
+        "age": 63,
+        "since": 2021,
+        "independent": true,
+        "chair": false,
+        "audit": "",
+        "people": "Member",
+        "nominating": "Member"
+      },
+      {
+        "name": "Andrea Jung",
+        "occupation": "President and CEO, Grameen America",
+        "age": 65,
+        "since": 2008,
+        "independent": true,
+        "chair": false,
+        "audit": "",
+        "people": "Chair",
+        "nominating": "Member"
+      },
+      {
+        "name": "Monica Lozano",
+        "occupation": "Former President and CEO, College Futures Foundation",
+        "age": 67,
+        "since": 2021,
+        "independent": true,
+        "chair": false,
+        "audit": "Member",
+        "people": "",
+        "nominating": ""
+      },
+      {
+        "name": "Ron Sugar",
+        "occupation": "Former Chair and CEO, Northrop Grumman Corporation",
+        "age": 75,
+        "since": 2010,
+        "independent": true,
+        "chair": false,
+        "audit": "Chair",
+        "people": "",
+        "nominating": ""
+      },
+      {
+        "name": "Sue Wagner",
+        "occupation": "Co-founder and Director, BlackRock",
+        "age": 62,
+        "since": 2014,
+        "independent": true,
+        "chair": false,
+        "audit": "Member",
+        "people": "",
+        "nominating": "Chair"
+      }
+    ],
+    "fy": 2023,
+    "compensation": [
+      {
+        "name": "Tim Cook",
+        "role": "Chief Executive Officer",
+        "salary": 3000000,
+        "stock": 46970283,
+        "incentive": 10713450,
+        "other": 2526112,
+        "total": 63209845
+      },
+      {
+        "name": "Luca Maestri",
+        "role": "Senior Vice President, Chief Financial Officer",
+        "salary": 1000000,
+        "stock": 22323641,
+        "incentive": 3571150,
+        "other": 41092,
+        "total": 26935883
+      },
+      {
+        "name": "Kate Adams",
+        "role": "Senior Vice President, General Counsel and Secretary",
+        "salary": 1000000,
+        "stock": 22323641,
+        "incentive": 3571150,
+        "other": 46914,
+        "total": 26941705
+      },
+      {
+        "name": "Deirdre O’Brien",
+        "role": "Senior Vice President, Retail",
+        "salary": 1000000,
+        "stock": 22323641,
+        "incentive": 3571150,
+        "other": 42219,
+        "total": 26937010
+      },
+      {
+        "name": "Jeff Williams",
+        "role": "Chief Operating Officer",
+        "salary": 1000000,
+        "stock": 22323641,
+        "incentive": 3571150,
+        "other": 66435,
+        "total": 26961226
+      }
+    ]
+  },
+  {
+    "cik": "0000320193",
+    "accession": "0001308179-25-000008",
+    "filed": "2025-01-10",
+    "period": "2025-02-25",
+    "document": "aapl4359751-def14a.htm",
+    "form": "DEF 14A",
+    "section": "Nominees to Apple’s Board of Directors · Summary Compensation Table",
+    "nominees": [
+      {
+        "name": "Art Levinson",
+        "occupation": "Founder and CEO, Calico",
+        "age": 74,
+        "since": 2000,
+        "independent": true,
+        "chair": true,
+        "audit": "",
+        "people": "Member",
+        "nominating": ""
+      },
+      {
+        "name": "Tim Cook",
+        "occupation": "CEO, Apple",
+        "age": 64,
+        "since": 2011,
+        "independent": false,
+        "chair": false,
+        "audit": "",
+        "people": "",
+        "nominating": ""
+      },
+      {
+        "name": "Wanda Austin",
+        "occupation": "Former President and CEO, The Aerospace Corporation",
+        "age": 70,
+        "since": 2024,
+        "independent": true,
+        "chair": false,
+        "audit": "Member",
+        "people": "",
+        "nominating": ""
+      },
+      {
+        "name": "Alex Gorsky",
+        "occupation": "Former Chair and CEO, Johnson & Johnson",
+        "age": 64,
+        "since": 2021,
+        "independent": true,
+        "chair": false,
+        "audit": "",
+        "people": "Member",
+        "nominating": "Member"
+      },
+      {
+        "name": "Andrea Jung",
+        "occupation": "President and CEO, Grameen America",
+        "age": 66,
+        "since": 2008,
+        "independent": true,
+        "chair": false,
+        "audit": "",
+        "people": "Chair",
+        "nominating": "Member"
+      },
+      {
+        "name": "Monica Lozano",
+        "occupation": "Former President and CEO, College Futures Foundation",
+        "age": 68,
+        "since": 2021,
+        "independent": true,
+        "chair": false,
+        "audit": "Member",
+        "people": "",
+        "nominating": ""
+      },
+      {
+        "name": "Ron Sugar",
+        "occupation": "Former Chair and CEO, Northrop Grumman Corporation",
+        "age": 76,
+        "since": 2010,
+        "independent": true,
+        "chair": false,
+        "audit": "Chair",
+        "people": "",
+        "nominating": ""
+      },
+      {
+        "name": "Sue Wagner",
+        "occupation": "Co-founder and Director, BlackRock",
+        "age": 63,
+        "since": 2014,
+        "independent": true,
+        "chair": false,
+        "audit": "Member",
+        "people": "",
+        "nominating": "Chair"
+      }
+    ],
+    "fy": 2024,
+    "compensation": [
+      {
+        "name": "Tim Cook",
+        "role": "Chief Executive Officer",
+        "salary": 3000000,
+        "stock": 58088946,
+        "incentive": 12000000,
+        "other": 1520856,
+        "total": 74609802
+      },
+      {
+        "name": "Luca Maestri",
+        "role": "Former Senior Vice President, Chief Financial Officer",
+        "salary": 1000000,
+        "stock": 22157075,
+        "incentive": 4000000,
+        "other": 22182,
+        "total": 27179257
+      },
+      {
+        "name": "Kate Adams",
+        "role": "Senior Vice President, General Counsel and Secretary",
+        "salary": 1000000,
+        "stock": 22157075,
+        "incentive": 4000000,
+        "other": 22182,
+        "total": 27179257
+      },
+      {
+        "name": "Deirdre O’Brien",
+        "role": "Senior Vice President, Retail + People",
+        "salary": 1000000,
+        "stock": 22157075,
+        "incentive": 4000000,
+        "other": 22182,
+        "total": 27179257
+      },
+      {
+        "name": "Jeff Williams",
+        "role": "Chief Operating Officer",
+        "salary": 1000000,
+        "stock": 22157075,
+        "incentive": 4000000,
+        "other": 20737,
+        "total": 27177812
+      }
+    ]
+  },
+  {
+    "cik": "0000320193",
+    "accession": "0001308179-26-000008",
+    "filed": "2026-01-08",
+    "period": "2026-02-24",
+    "document": "aapl014016-def14a.htm",
+    "form": "DEF 14A",
+    "section": "Nominees to Apple’s Board of Directors · Summary Compensation Table",
+    "nominees": [
+      {
+        "name": "Art Levinson",
+        "occupation": "Founder and CEO, Calico",
+        "age": 75,
+        "since": 2000,
+        "independent": true,
+        "chair": true,
+        "audit": "",
+        "people": "Member",
+        "nominating": ""
+      },
+      {
+        "name": "Tim Cook",
+        "occupation": "CEO, Apple",
+        "age": 65,
+        "since": 2011,
+        "independent": false,
+        "chair": false,
+        "audit": "",
+        "people": "",
+        "nominating": ""
+      },
+      {
+        "name": "Wanda Austin",
+        "occupation": "Former President and CEO, The Aerospace Corporation",
+        "age": 71,
+        "since": 2024,
+        "independent": true,
+        "chair": false,
+        "audit": "Member",
+        "people": "",
+        "nominating": ""
+      },
+      {
+        "name": "Alex Gorsky",
+        "occupation": "Former Chair and CEO, Johnson & Johnson",
+        "age": 65,
+        "since": 2021,
+        "independent": true,
+        "chair": false,
+        "audit": "",
+        "people": "Member",
+        "nominating": "Member"
+      },
+      {
+        "name": "Andrea Jung",
+        "occupation": "President and CEO, Grameen America",
+        "age": 67,
+        "since": 2008,
+        "independent": true,
+        "chair": false,
+        "audit": "",
+        "people": "Chair",
+        "nominating": "Member"
+      },
+      {
+        "name": "Monica Lozano",
+        "occupation": "Former President and CEO, College Futures Foundation",
+        "age": 69,
+        "since": 2021,
+        "independent": true,
+        "chair": false,
+        "audit": "Member",
+        "people": "",
+        "nominating": ""
+      },
+      {
+        "name": "Ron Sugar",
+        "occupation": "Former Chair and CEO, Northrop Grumman Corporation",
+        "age": 77,
+        "since": 2010,
+        "independent": true,
+        "chair": false,
+        "audit": "Chair",
+        "people": "",
+        "nominating": ""
+      },
+      {
+        "name": "Sue Wagner",
+        "occupation": "Co-founder and Director, BlackRock",
+        "age": 64,
+        "since": 2014,
+        "independent": true,
+        "chair": false,
+        "audit": "Member",
+        "people": "",
+        "nominating": "Chair"
+      }
+    ],
+    "fy": 2025,
+    "compensation": [
+      {
+        "name": "Tim Cook",
+        "role": "Chief Executive Officer",
+        "salary": 3000000,
+        "stock": 57535293,
+        "incentive": 12000000,
+        "other": 1759518,
+        "total": 74294811
+      },
+      {
+        "name": "Kevan Parekh",
+        "role": "Senior Vice President, Chief Financial Officer",
+        "salary": 891519,
+        "stock": 18433135,
+        "incentive": 3120317,
+        "other": 22338,
+        "total": 22467309
+      },
+      {
+        "name": "Kate Adams",
+        "role": "Senior Vice President, General Counsel and Secretary",
+        "salary": 1000000,
+        "stock": 22009766,
+        "incentive": 4000000,
+        "other": 22482,
+        "total": 27032248
+      },
+      {
+        "name": "Sabih Khan",
+        "role": "Senior Vice President, Chief Operating Officer",
+        "salary": 1000000,
+        "stock": 22009766,
+        "incentive": 4000000,
+        "other": 21905,
+        "total": 27031671
+      },
+      {
+        "name": "Luca Maestri",
+        "role": "Former Senior Vice President, Chief Financial Officer",
+        "salary": 819231,
+        "stock": 13003031,
+        "incentive": 1638462,
+        "other": 22204,
+        "total": 15482928
+      },
+      {
+        "name": "Deirdre O’Brien",
+        "role": "Senior Vice President, Retail + People",
+        "salary": 1000000,
+        "stock": 22009766,
+        "incentive": 4000000,
+        "other": 37867,
+        "total": 27047633
+      }
+    ]
+  },
+  {
+    "cik": "0000320193",
+    "accession": "0001140361-24-010155",
+    "filed": "2024-02-28",
+    "period": "2024-02-28",
+    "document": "ny20022580x1_8k.htm",
+    "form": "8-K",
+    "section": "Item 5.07 · proposals 1, 2 and 3",
+    "proxy": "0001308179-24-000010",
+    "elected": [
+      {
+        "name": "Wanda Austin",
+        "votes": [
+          9071238739,
+          41808115,
+          20441053,
+          3275055901
+        ]
+      },
+      {
+        "name": "Tim Cook",
+        "votes": [
+          8981334503,
+          138150021,
+          14003383,
+          3275055901
+        ]
+      },
+      {
+        "name": "Alex Gorsky",
+        "votes": [
+          8952997553,
+          160822837,
+          19667517,
+          3275055901
+        ]
+      },
+      {
+        "name": "Andrea Jung",
+        "votes": [
+          8629655897,
+          484800970,
+          19031040,
+          3275055901
+        ]
+      },
+      {
+        "name": "Art Levinson",
+        "votes": [
+          8552669663,
+          561437085,
+          19381159,
+          3275055901
+        ]
+      },
+      {
+        "name": "Monica Lozano",
+        "votes": [
+          9039170194,
+          74381943,
+          19935770,
+          3275055901
+        ]
+      },
+      {
+        "name": "Ron Sugar",
+        "votes": [
+          8787482632,
+          325339831,
+          20665444,
+          3275055901
+        ]
+      },
+      {
+        "name": "Sue Wagner",
+        "votes": [
+          8957887476,
+          155887705,
+          19712726,
+          3275055901
+        ]
+      }
+    ],
+    "auditor": [
+      12211115276,
+      164034315,
+      33394217
+    ],
+    "advisory": [
+      8385653963,
+      702309882,
+      45524062,
+      3275055901
+    ]
+  },
+  {
+    "cik": "0000320193",
+    "accession": "0001140361-25-005876",
+    "filed": "2025-02-25",
+    "period": "2025-02-25",
+    "document": "ef20044022_8k.htm",
+    "form": "8-K",
+    "section": "Item 5.07 · proposals 1, 2 and 3",
+    "proxy": "0001308179-25-000008",
+    "elected": [
+      {
+        "name": "Wanda Austin",
+        "votes": [
+          9072076816,
+          40131307,
+          29197385,
+          3038264304
+        ]
+      },
+      {
+        "name": "Tim Cook",
+        "votes": [
+          8970310928,
+          153141693,
+          17952887,
+          3038264304
+        ]
+      },
+      {
+        "name": "Alex Gorsky",
+        "votes": [
+          8946626018,
+          165324875,
+          29454615,
+          3038264304
+        ]
+      },
+      {
+        "name": "Andrea Jung",
+        "votes": [
+          8546796776,
+          565487160,
+          29121572,
+          3038264304
+        ]
+      },
+      {
+        "name": "Art Levinson",
+        "votes": [
+          8479896928,
+          633590301,
+          27918279,
+          3038264304
+        ]
+      },
+      {
+        "name": "Monica Lozano",
+        "votes": [
+          9024832308,
+          87408524,
+          29164676,
+          3038264304
+        ]
+      },
+      {
+        "name": "Ron Sugar",
+        "votes": [
+          8632486843,
+          478710182,
+          30208483,
+          3038264304
+        ]
+      },
+      {
+        "name": "Sue Wagner",
+        "votes": [
+          8744107302,
+          368677410,
+          28620796,
+          3038264304
+        ]
+      }
+    ],
+    "auditor": [
+      11910666249,
+      221074424,
+      47929139
+    ],
+    "advisory": [
+      8397138183,
+      691312529,
+      52954796,
+      3038264304
+    ]
+  },
+  {
+    "cik": "0000320193",
+    "accession": "0001140361-26-006577",
+    "filed": "2026-02-24",
+    "period": "2026-02-24",
+    "document": "ef20060722_8k.htm",
+    "form": "8-K",
+    "section": "Item 5.07 · proposals 1, 2 and 3",
+    "proxy": "0001308179-26-000008",
+    "elected": [
+      {
+        "name": "Wanda Austin",
+        "votes": [
+          9077916399,
+          40654561,
+          17836844,
+          2889260668
+        ]
+      },
+      {
+        "name": "Tim Cook",
+        "votes": [
+          9022191821,
+          101386531,
+          12829452,
+          2889260668
+        ]
+      },
+      {
+        "name": "Alex Gorsky",
+        "votes": [
+          9001470972,
+          117520533,
+          17416299,
+          2889260668
+        ]
+      },
+      {
+        "name": "Andrea Jung",
+        "votes": [
+          8607730931,
+          512347459,
+          16329414,
+          2889260668
+        ]
+      },
+      {
+        "name": "Art Levinson",
+        "votes": [
+          8297337255,
+          822322806,
+          16747743,
+          2889260668
+        ]
+      },
+      {
+        "name": "Monica Lozano",
+        "votes": [
+          9077081775,
+          41951291,
+          17374738,
+          2889260668
+        ]
+      },
+      {
+        "name": "Ron Sugar",
+        "votes": [
+          8717147160,
+          401351569,
+          17909075,
+          2889260668
+        ]
+      },
+      {
+        "name": "Sue Wagner",
+        "votes": [
+          8596360759,
+          522576019,
+          17471026,
+          2889260668
+        ]
+      }
+    ],
+    "auditor": [
+      11794611709,
+      202435745,
+      28621018
+    ],
+    "advisory": [
+      8304055118,
+      781645634,
+      50707052,
+      2889260668
+    ]
+  }
+]

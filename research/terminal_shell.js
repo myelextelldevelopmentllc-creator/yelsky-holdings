@@ -38,7 +38,7 @@ function researchDestinations() {
     ["terminal", "source-spread", "Compare price sources", "prices differences gaps"],
     ["terminal", "intraday-sample", "Intraday research", "spreads depth VWAP"],
     ["terminal", "constituent-review", "Market breadth", "constituents ranks"],
-    ["investments", "proxy-review", "Proxy review", "executive compensation board directors"],
+    ["investments", "proxy-review", "Proxy review", "executive compensation board directors committees elections voting governance"],
     ["investments", "grant-review", "Patent evidence", "patents assignee grants"],
     ["investments", "issuer-disclosures", "Issuer disclosures", "ownership roles public filings"],
     ["investments", "interest-history", "Corporate interests over time", "ownership history"],
