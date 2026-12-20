@@ -71,7 +71,30 @@ function financialWorkbook(sections,company,asOf,filings=false){
   return storedZip(files);
 }
 function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
-  const history=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence}]).slice(0,5).reverse();
+  let history=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence}]).slice(0,5).reverse();
+  if (typeof report!=="undefined" && report.sec_issuers) {
+    // Apply the same public receipt checks to displayed history and the
+    // workbook. A later scenario date cannot unlock a newer filing.
+    const cutoff=asOf && asOf<report.as_of?asOf:report.as_of;
+    const eligible=new Map(), tags=statementTags();
+    try {
+      for (const year of annualReceipts(row,cutoff)) eligible.set(year.period,year);
+    } catch {
+      // Keep unrelated scenario controls usable without exporting rejected facts.
+      eligible.clear();
+    }
+    history=history.filter(h=>h && typeof h.period_end==="string").map(h=>{
+      const year=eligible.get(h.period_end), values={}, evidence={};
+      for(const line of year?.lines||[]) {
+        if(!line.url || !tags[line.key]?.includes(line.tag)) continue;
+        values[line.key]=line.value;
+        evidence[line.key]=h.evidence[line.key];
+      }
+      const fcf=year?.calculations.find(c=>c.name==="Free cash flow")?.value;
+      if (Number.isFinite(fcf) && fcf===h.values?.free_cash_flow) values.free_cash_flow=fcf;
+      return {period_end:h.period_end,values,evidence};
+    });
+  }
   const groups=[['Income statement',[['Revenue','revenue'],['Cost of revenue','cost_of_revenue'],['Gross profit','gross_profit'],['Research and development','research_development'],['Selling, general and administrative','selling_general_administrative'],['Operating income','operating_income'],['Interest expense','interest_expense'],['Income before tax','pretax_income'],['Income tax expense','tax_expense'],['Net income','net_income']]],['Balance sheet',[['Cash and equivalents','cash'],['Current assets','current_assets'],['Property, plant and equipment, net','property_plant_equipment'],['Total assets','assets'],['Current liabilities','current_liabilities'],['Current portion of long-term debt','debt_current'],['Noncurrent long-term debt','debt_noncurrent'],['Total liabilities','liabilities'],["Stockholders’ equity",'equity'],['Retained earnings','retained_earnings']]],['Cash flow statement',[['Operating cash flow','operating_cash'],['Depreciation and amortization','depreciation_amortization'],['Capital expenditure (cash outlay)','capex'],['Investing cash flow','investing_cash'],['Financing cash flow','financing_cash'],['Free cash flow (CFO − capex)','free_cash_flow']]]];
   const sections=groups.map(([title,keys])=>({title,headers:['USD in millions',...history.map(h=>h.period_end||'Unavailable')],rows:keys.map(([name,key])=>({cells:[name,...history.map(h=>valueCell(key==="free_cash_flow"?publishedStatementFCF(h.values):h.values[key]))],total:['net_income','assets','liabilities','equity','free_cash_flow'].includes(key)}))}));
   const balances=history.map(h=>{const v=h.values;return ['assets','liabilities','equity'].every(k=>Number.isFinite(v[k]))?v.assets-v.liabilities-v.equity:null;});
@@ -99,6 +122,7 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
   if(row.market_cap_provenance){const p=row.market_cap_provenance;sources.push(['Market-cap source',p.source,p.estimated?'Estimated · not verified current diluted shares':'Provider/supplied input']);if(p.estimated)sources.push(['Share-count evidence',p.shares_date,'dei:EntityCommonStockSharesOutstanding',p.shares_filed,p.accession,p.filing_url],['Estimate adjustment','Price '+p.price_date+' · split multiplier '+p.split_adjustment+' · '+p.split_source],['Estimate limitation','Issuance, buybacks and conversions since the share date are not modeled.']);}
   sources.push(['Methodology','Historical values are selected SEC facts, not complete audited statements. Missing figures remain blank.']);
   sources.push(['Historical FCF','Operating cash less a nonnegative PP&E payment. Signed payments stay as filed. Missing or unreconciled free cash flow is blank.']);
+  if(typeof report!=="undefined" && report.sec_issuers) sources.push(['SEC coverage','Blank historical values include rejected filing receipts. Cash flow requires matching filings and consistent fiscal starts.']);
   sources.push(['Projection convention','Smooth annual growth, no seasonality; months use months/12 and the week uses 7/365.25 years. Not price forecasts or company guidance.']);
   sources.push(['Cash-flow method',mode==='bridge'?'NOPAT + D&A - capex - change in working capital; analyst assumptions':'FCFF proxy; CFO minus capex is not unlevered FCFF.']);
   if(!debtKnown)sources.push(['Missing input','Net debt is unknown; equity value is unavailable.']);
