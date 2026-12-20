@@ -779,7 +779,11 @@ function disclosureCue(line,topic) {
     const third=/\b(?:suppliers?|customers?|clients?|competitors?|contractors?|subsidiar(?:y|ies)|vendors?)\b/i.test(line);
     const self=/\b(we|our|the company|the registrant)\b/i.test(line);
     const who=third?"Other party mentioned":self?"Issuer wording":"Party unresolved";
-    const status=denied || possible?"Check qualification":/\b(?:to be implemented|scheduled for implementation|will be implemented)\b/i.test(line)?
+    // An expected completion is not evidence the reduction happened. Keep
+    // explicit implementation followed by projected savings distinguishable.
+    const forecast=/\b(?:will|shall|would|should|can|could|may|might|to)\s+(?:have\s+)?(?:be|been)\s+(?:fully\s+)?(?:completed|eliminated|laid off)\b/i.test(line) ||
+      /\b(?:expects?|anticipates?|estimates?|believes?)\s+that\b[^.!?]*\b(?:completed|implemented|eliminated|laid off)\b/i.test(line);
+    const status=denied || possible || forecast?"Check qualification":/\b(?:to be implemented|scheduled for implementation|will be implemented)\b/i.test(line)?
       "Plan wording":/\b(implemented|completed|laid off|eliminated)\b/i.test(line)?
       "Implementation wording":/\bapproved\b/i.test(line)?"Approval wording":
       /\bnotified\b/i.test(line)?"Notification wording":
@@ -787,7 +791,7 @@ function disclosureCue(line,topic) {
     const pct=line.match(/\b(?:100(?:\.0+)?|\d{1,2}(?:\.\d+)?)\s*%/g) || [];
     const percentage=pct.length===1?"Percentage mentioned "+pct[0]:pct.length?"Multiple percentages":"";
     const timing=/\beffective immediately\b/i.test(line)?"Relative date only":"";
-    const milestone=third || denied || possible?"":workforceMilestone(line);
+    const milestone=third || denied || possible || forecast?"":workforceMilestone(line);
     return [who,status,percentage,timing,milestone].filter(Boolean).join(" · ");
   }
   if(topic==="Tone" && /\bmaterial weakness(?:es)?\b/i.test(line)) {

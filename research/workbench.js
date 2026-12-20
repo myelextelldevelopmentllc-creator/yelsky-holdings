@@ -54,12 +54,22 @@ function sectorScenario(type,facts,a){
   throw Error('This valuation model is not available.');
 }
 function weightedScenario(screen,weights,minimum){
-  // Keep the saved run's eligibility and peer population fixed.
-  if(screen.score===null)return null;
-  const total=Object.values(weights).reduce((a,b)=>a+b,0);let covered=0,score=0;
-  if(total<=0)return null;
-  for(const [factor,w] of Object.entries(weights)){const c=screen.components?.[factor];if(c){covered+=w;score+=w*c.percentile;}}
-  return covered>0&&covered/total+1e-8>=minimum?Math.round(score/covered*100)/100:null;
+  // Reweight saved percentiles only. An absent observation contributes to
+  // the configured denominator, but never to covered weight or score.
+  if(!Number.isFinite(screen?.score) || !Number.isFinite(minimum) || minimum<0 || minimum>1)
+    return null;
+  let total=0,covered=0,score=0;
+  for(const [factor,weight] of Object.entries(weights??{})){
+    if(!Number.isFinite(weight) || weight<0) return null;
+    total+=weight;
+    const percentile=screen.components?.[factor]?.percentile;
+    if(!Number.isFinite(percentile) || percentile<0 || percentile>100) continue;
+    covered+=weight;
+    score+=weight*percentile;
+  }
+  if(!Number.isFinite(total) || !Number.isFinite(score) || covered<=0 ||
+     covered/total+1e-8<minimum) return null;
+  return Math.round(score/covered*100)/100;
 }
 function saveDownload(text,name,type){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function action(text,fn){const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=text;b.onclick=fn;return b;}
