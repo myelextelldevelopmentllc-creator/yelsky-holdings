@@ -1,5 +1,212 @@
 # Management release record · 20 December 2026 UTC
 
+**NOT RELEASE READY. Independent feature acceptance on the successor is 0/528.** The [register of 528 pending IDs](DEC20_FEATURE_EVIDENCE.csv) preserves every original entry, earlier branch or PR, test reference and gap. The columns beginning with “Successor” refer to [9310fbc88d7d8d0864183e2f304dbe442211d5bd](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/9310fbc88d7d8d0864183e2f304dbe442211d5bd) on `astra/dated-macro-comparisons`. The earlier candidate columns refer to #322. Neither candidate has been staged or published.
+
+## Source candidate and ownership
+
+The successor is a single chain from #322 `e9a55587c68808200bd648db6b0b81179ba0e759`. Six commits touch 18 distinct IDs, all still pending. All 1,120 paths were enumerated. The [22 changed paths since #322](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/compare/e9a55587c68808200bd648db6b0b81179ba0e759...9310fbc88d7d8d0864183e2f304dbe442211d5bd) are the union of the reservations in [#132](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/issues/132#issuecomment-7880795115), [duration proof](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/issues/132#issuecomment-7880853997), [public status](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/issues/132#issuecomment-7881004595) and [dated Macro comparisons](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/issues/132#issuecomment-7881066189). There are 95 differences from main `1404e8518814e44c7eace4f42d16ac24e991f2b6`. The registry has identical bytes on main, #322 and its successor. All IDs and names matched the successor registry once, in order. No changes to permissions, workflows, costs, secrets, Core calculations, Quant or deployment settings.
+
+| Commit and branch | IDs | Implemented scope |
+| --- | --- | --- |
+| [e97953966fd80d9e8f729cd43a2f4a5448afd3c7](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/e97953966fd80d9e8f729cd43a2f4a5448afd3c7) · `astra/statement-issuer-boundary` | YEL-TERMINAL-014, YEL-TERMINAL-015, YEL-TERMINAL-016, YEL-TERMINAL-029, YEL-INTEL-015, YEL-UI-025 | Bind annual statements, peer reads, models and filing comparisons to issuer, path and snapshot. |
+| [2bf03da1ce809f1da10cc28c1e24d45a6a057280](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/2bf03da1ce809f1da10cc28c1e24d45a6a057280) · `astra/annual-duration-evidence` | YEL-TERMINAL-018, YEL-TERMINAL-019, YEL-TERMINAL-029, YEL-INTEL-015 | Require unique retained starts before computing annual revisions or margin changes. Preserve raw receipts. |
+| [38bac6f8d248df748fde6e9955369ceb176a8889](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/38bac6f8d248df748fde6e9955369ceb176a8889) · `astra/annual-duration-evidence` | YEL-TERMINAL-018, YEL-TERMINAL-019, YEL-TERMINAL-029, YEL-INTEL-015 | Preserve all retained annual starts and identify periods outside the 350–380 day comparison range. |
+| [9cc9d70398885962a116b7391279ec0159268398](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/9cc9d70398885962a116b7391279ec0159268398) · `astra/public-annual-notes` | YEL-TERMINAL-005, YEL-TERMINAL-006, YEL-TERMINAL-013, YEL-TERMINAL-026, YEL-TERMINAL-028 | Add cited FY2026 Microsoft and Apple note tables plus issuer-specific principal and compensation receipts when retained. |
+| [3e1dbfb8745982a55366091a2904dbb76778ead4](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/3e1dbfb8745982a55366091a2904dbb76778ead4) · `astra/public-health-summary` | YEL-UI-027 | Show saved provider state and in-tab outcomes for existing public Macro and Atlas reads. Show observed delays without private requests. |
+| [9310fbc88d7d8d0864183e2f304dbe442211d5bd](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/9310fbc88d7d8d0864183e2f304dbe442211d5bd) · `astra/dated-macro-comparisons` | YEL-MACRO-004, YEL-MACRO-005, YEL-MACRO-006, YEL-MACRO-066 | Compare selected US quarterly GDP and monthly price, payroll and labor periods with explicit gaps and units. |
+
+The branches are stacked. The second and third commits share one branch. Review only the delta from each immediate predecessor. Keep open code PRs unchanged until free Actions artifact headroom is verified. The interface workflow runs when a code PR is opened or updated. No new source PR was opened and no CI was dispatched. #323 tracks Management evidence only. Never merge this ledger as a substitute for code review.
+
+## Successor verification
+
+Fetched the exact successor files back from GitHub. The dashboard's 21 script slots assembled from 29 JavaScript modules, the HTML template and Atlas data parsed together in V8, with no embedded closing script tag. This is a syntax check only. Report generation, artifact validation, staging and Cloudflare checks remain outstanding.
+
+A connector-side V8 harness ran **140 of 150 CommonJS test files with 10,721 passing assertions**. It supplied in-memory file and VM adapters, test and assertion helpers and no optional workbook export. The ten focused files below account for 576 of those assertions. The 9 SEC link cases are included. File coverage is associated with an ID only through an existing named check or a scoped change. A file can cover many IDs. Do not sum repeated references in the CSV. No count of passing individual features follows from these file results. Rerun under native Node with real modules before relying on any result for acceptance.
+
+| File | Assertions |
+| --- | ---: |
+| `tests/test_financial_packet_identity.cjs` | 31 |
+| `tests/test_issuer_accounts.cjs` | 121 |
+| `tests/test_terminal_filing_links.cjs` | 31 |
+| `tests/test_public_filing_desk.cjs` | 104 |
+| `tests/test_sec_compare.cjs` | 24 |
+| `tests/test_filing_clock.cjs` | 20 |
+| `tests/test_filing_notes.cjs` | 113 |
+| `tests/test_flight_budget.cjs` | 16 |
+| `tests/test_provider_status_summary.cjs` | 40 |
+| `tests/test_dated_macro_comparisons.cjs` | 76 |
+
+<details>
+<summary>Other 130 files run on the same revision</summary>
+
+| File | Assertions |
+| --- | ---: |
+| `tests/test_action_review.cjs` | 53 |
+| `tests/test_activity_validation.cjs` | 8 |
+| `tests/test_agriculture.cjs` | 34 |
+| `tests/test_air_activity.cjs` | 8 |
+| `tests/test_annual_cash_checks.cjs` | 41 |
+| `tests/test_annual_cash_guard.cjs` | 41 |
+| `tests/test_annual_diagnostics.cjs` | 11 |
+| `tests/test_annual_factors_view.cjs` | 12 |
+| `tests/test_annual_receipts.cjs` | 12 |
+| `tests/test_area_anomalies.cjs` | 7 |
+| `tests/test_asset_register.cjs` | 12 |
+| `tests/test_atlas_observations.cjs` | 3988 |
+| `tests/test_auditor_history.cjs` | 26 |
+| `tests/test_bond_math.cjs` | 21 |
+| `tests/test_brain_decision.cjs` | 24 |
+| `tests/test_bulk_match.cjs` | 13 |
+| `tests/test_climate_ensembles.cjs` | 6 |
+| `tests/test_command_directory.cjs` | 50 |
+| `tests/test_commodity_codes.cjs` | 14 |
+| `tests/test_constituent_review.cjs` | 16 |
+| `tests/test_corridor_activity.cjs` | 7 |
+| `tests/test_country_cycle.cjs` | 17 |
+| `tests/test_country_fundamentals.cjs` | 12 |
+| `tests/test_country_receipts.cjs` | 20 |
+| `tests/test_coverage_desk.cjs` | 65 |
+| `tests/test_credit_review.cjs` | 12 |
+| `tests/test_crop_trade.cjs` | 126 |
+| `tests/test_curve_moves.cjs` | 61 |
+| `tests/test_customs_districts.cjs` | 19 |
+| `tests/test_daily_desk.cjs` | 166 |
+| `tests/test_deal_directory.cjs` | 22 |
+| `tests/test_deal_models.cjs` | 32 |
+| `tests/test_debt_directory.cjs` | 14 |
+| `tests/test_decision_report.cjs` | 15 |
+| `tests/test_derivative_contracts.cjs` | 49 |
+| `tests/test_desk_navigation.cjs` | 155 |
+| `tests/test_desktop_weight_coverage.cjs` | 60 |
+| `tests/test_digital_liquidity.cjs` | 8 |
+| `tests/test_digital_supply.cjs` | 8 |
+| `tests/test_disclosure_events.cjs` | 328 |
+| `tests/test_disclosure_pairs.cjs` | 10 |
+| `tests/test_earth_catalog.cjs` | 9 |
+| `tests/test_economic_accounts.cjs` | 16 |
+| `tests/test_energy_assets.cjs` | 12 |
+| `tests/test_entity_crosswalk.cjs` | 34 |
+| `tests/test_eps_share_bridge.cjs` | 23 |
+| `tests/test_evidence_lab.cjs` | 14 |
+| `tests/test_evidence_tables.cjs` | 59 |
+| `tests/test_filed_comparison.cjs` | 187 |
+| `tests/test_filing_digest.cjs` | 72 |
+| `tests/test_filing_monitor.cjs` | 7 |
+| `tests/test_fisheries.cjs` | 9 |
+| `tests/test_flight_reports.cjs` | 7 |
+| `tests/test_forecast_review.cjs` | 17 |
+| `tests/test_forecast_score.cjs` | 56 |
+| `tests/test_fund_disclosures.cjs` | 18 |
+| `tests/test_fund_operations.cjs` | 14 |
+| `tests/test_futures_curve.cjs` | 76 |
+| `tests/test_generation_mix.cjs` | 7 |
+| `tests/test_global_releases.cjs` | 45 |
+| `tests/test_gp_public_curve.cjs` | 17 |
+| `tests/test_graphite_plots.cjs` | 14 |
+| `tests/test_grid_intervals.cjs` | 13 |
+| `tests/test_hedge_candidates.cjs` | 14 |
+| `tests/test_innovation_records.cjs` | 6 |
+| `tests/test_interest_timeline.cjs` | 12 |
+| `tests/test_intraday_sample.cjs` | 18 |
+| `tests/test_issuer_directory.cjs` | 16 |
+| `tests/test_issuer_disclosures.cjs` | 28 |
+| `tests/test_issuer_journal.cjs` | 50 |
+| `tests/test_issuer_roles.cjs` | 15 |
+| `tests/test_labor_vintages.cjs` | 12 |
+| `tests/test_listing_reader.cjs` | 9 |
+| `tests/test_macro_evidence.cjs` | 33 |
+| `tests/test_market_activity.cjs` | 22 |
+| `tests/test_model_suite_js.cjs` | 45 |
+| `tests/test_nass_yields.cjs` | 1962 |
+| `tests/test_ntrs_citations.cjs` | 59 |
+| `tests/test_operating_screens.cjs` | 22 |
+| `tests/test_option_risk.cjs` | 25 |
+| `tests/test_owner_pairs.cjs` | 7 |
+| `tests/test_ownership_events.cjs` | 13 |
+| `tests/test_panel_dock.cjs` | 28 |
+| `tests/test_passage_review.cjs` | 28 |
+| `tests/test_period_bridge.cjs` | 20 |
+| `tests/test_policy_decisions.cjs` | 297 |
+| `tests/test_policy_series.cjs` | 8 |
+| `tests/test_port_activity.cjs` | 8 |
+| `tests/test_port_distance.cjs` | 46 |
+| `tests/test_portfolio_reports.cjs` | 15 |
+| `tests/test_portfolio_risk.cjs` | 152 |
+| `tests/test_position_reports.cjs` | 14 |
+| `tests/test_power_continuity.cjs` | 35 |
+| `tests/test_price_notifications.cjs` | 25 |
+| `tests/test_price_window.cjs` | 15 |
+| `tests/test_project_records.cjs` | 6 |
+| `tests/test_proxy_review.cjs` | 28 |
+| `tests/test_public_awards.cjs` | 10 |
+| `tests/test_public_health.cjs` | 9 |
+| `tests/test_publication_trends.cjs` | 14 |
+| `tests/test_published_cohort.cjs` | 10 |
+| `tests/test_published_markets.cjs` | 29 |
+| `tests/test_regulator_notices.cjs` | 23 |
+| `tests/test_release_analysis.cjs` | 27 |
+| `tests/test_research_screen.cjs` | 36 |
+| `tests/test_rolling_risk.cjs` | 16 |
+| `tests/test_saved_universe.cjs` | 14 |
+| `tests/test_scan_js.cjs` | 23 |
+| `tests/test_sec_contract.cjs` | 16 |
+| `tests/test_service_extracts.cjs` | 11 |
+| `tests/test_site_directory.cjs` | 9 |
+| `tests/test_snapshot_watch.cjs` | 14 |
+| `tests/test_source_spread.cjs` | 26 |
+| `tests/test_statement_outflows.cjs` | 59 |
+| `tests/test_surface_observations.cjs` | 20 |
+| `tests/test_terminal_math.cjs` | 33 |
+| `tests/test_trade_balance.cjs` | 18 |
+| `tests/test_trade_baseline.cjs` | 26 |
+| `tests/test_trade_edges.cjs` | 11 |
+| `tests/test_trade_exposure.cjs` | 19 |
+| `tests/test_transport_costs.cjs` | 6 |
+| `tests/test_transport_intensity.cjs` | 6 |
+| `tests/test_treasury_spread.cjs` | 15 |
+| `tests/test_uk_screen.cjs` | 32 |
+| `tests/test_valuation_js.cjs` | 48 |
+| `tests/test_vault_merge.cjs` | 4 |
+| `tests/test_venue_sessions.cjs` | 32 |
+| `tests/test_workbench_js.cjs` | 18 |
+| `tests/test_world_compare.cjs` | 74 |
+| `tests/test_world_updates.cjs` | 15 |
+
+</details>
+
+The following CommonJS suites require additional runtime facilities such as URL, Web Crypto, local modules or request APIs and were excluded from this run.
+
+- `tests/test_contract_comparison.cjs`
+- `tests/test_contract_scope.cjs`
+- `tests/test_exposure_preview.cjs`
+- `tests/test_grant_review.cjs`
+- `tests/test_identifier_desk.cjs`
+- `tests/test_market_views.cjs`
+- `tests/test_private_sync.cjs`
+- `tests/test_research_checks.cjs`
+- `tests/test_review_graph.cjs`
+- `tests/test_sensor_notice.cjs`
+
+The Python, Worker, Chromium, full build and regression gates remain unrun on this SHA. Run the existing checks unchanged, including `tests/test_research.py`, `tests/test_filing_notes.py`, `tests/test_filing_vintages_browser.py`, `tests/test_public_notes_browser.py`, `tests/test_provider_status_summary_browser.py` and `tests/test_dated_macro_comparisons_browser.py`. Verify all five desktop widths 1280, 1440, 1920, 2560 and 3440. A skipped test does not count. Preserve the independent review boundary and obtain feature-specific evidence on the exact revision.
+
+## Independent review and outstanding evidence
+
+- Independent review of the issuer and revision boundary found a mismatch between retained durations and comparable dates. Commit `38bac6f` retains all unambiguous starts accepted by annual metrics and identifies periods outside 350–380 inclusive days. Re-review confirmed that both dates must match for margins. An independent V8 reviewer also tested exact successor comparisons with synthetic receipts, including missing starts, malformed tags and identity errors. The SQL path and legacy reports still require execution.
+- Independent source checks matched [Microsoft's 10-Q index](https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/0001193125-26-436133-index.htm) and [cover](https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/msft-20260930.htm). The October 22, 2026 share count of 7,426,194,552 belongs to accession 0001193125-26-436133 for September 30, filed October 28. The exclusive filing filter admits it on October 29. Test the browser with and without quarterly details, missing links and an issuer switch.
+- Two independent readers matched all values, units, dates, axes and totals in the [packaged annual tables](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/blob/9310fbc88d7d8d0864183e2f304dbe442211d5bd/research/annual_disclosures.json) to the [two 10-Ks](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/blob/9310fbc88d7d8d0864183e2f304dbe442211d5bd/docs/release/ANNUAL_NOTES.md) at `9cc9d70`. The same blob is in this successor. Arrays use FY2026, FY2025, FY2024 in that order. Debt uses FY2027 to FY2031 then thereafter. Coverage outside the sample, amendments, unavailable source contexts and retained raw-file collisions remain separate.
+- Independent inspection of public receipts found no private diagnostics or new fetches in `3e1dbfb`. The data panel keeps the last public request in this tab for each feed. A quota result shows the existing wait, including the conservative fallback when the header is missing. Test this on the actual page. Nothing here validates credentials or newly authorizes data display.
+- Independent checks of historical [BEA real GDP](https://www.bea.gov/news/2025/gross-domestic-product-2nd-quarter-2025-second-estimate-and-corporate-profits-preliminary) and [BLS CPI-U](https://www.bls.gov/news.release/archives/cpi_01132026.htm) support +3.8 percentage points and −0.068 index points respectively. The dated US releases are regression inputs. A separate reviewer executed 19 additional V8 checks with zero failures on this successor for malformed periods, gaps, units and period arithmetic. They are outside the file total. Source refresh time cannot determine an historical release vintage.
+
+## Recovery and release gates
+
+GitHub run [50579379089](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50579379089) for #322 failed at preview upload. That run created zero artifacts. The account quota is unavailable through this connector. The repository inventory showed 367 retained artifacts, none marked expired. Of these, 336 synthetic preview archives total 2,253,577,383 bytes. Their earliest listed expiry is December 26 at 02:41:13 UTC. Inventory size is not a billing balance. Preserve QA evidence, rollback inputs and the SEC archive. GitHub's 6–12 hour recalculation window does not guarantee restored capacity. Check available included storage with Operations before more upload jobs. Do not rerun the unchanged failed upload or the scheduled SEC refresh.
+
+The selected cloud instance reported running but the executor failed its capability lookup and rejected shell commands. A working connection to the existing checkout is needed for a native build, the independent browser matrix, full regression and artifact checks. Keep authentication and provider grants unchanged. Create focused reviews on these branch deltas when capacity is confirmed. A combined checkout SHA different from the source candidate requires separate evidence. Freeze the final verified artifact digest and actual rollback revision before requesting an owner decision. No merge or deployment is authorized. Verify the current Worker revision again before using the historical target. The earlier release plan and all unresolved license, source, security and visual decisions below still apply.
+
+---
+
+## Historical evidence for #322 and predecessors
+
 **NOT RELEASE READY.** Independent acceptance of complete features on this candidate stands at **0/528**. [The 528 pending feature IDs](DEC20_FEATURE_EVIDENCE.csv) include existing working features that still need independent verification. The partial scopes below have separate review evidence. No approval, stage, promotion or change to the permanent registry follows from this record.
 
 ## Revisions
