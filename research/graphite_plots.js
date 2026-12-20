@@ -437,10 +437,11 @@ function initGraphitePlots() {
       const close = p => ({date:p.date,value:p.close});
       if (interval.value==="day" && (!TerminalMath.dailyWindow(series) || !TerminalMath.dailyWindow(other)))
         return [names,[], "Daily correlation withheld for sparse inputs. Check dates or choose a coarser interval."];
-      const pair = TerminalMath.returnCorrelation(series.map(close),other.map(close));
-      return [names+" · Pearson coefficient on matched log returns",
+      const pair = matchedEndCorrelation(series.map(close),other.map(close));
+      const dates=" · Asset through "+(series.at(-1)?.date||"—")+" · Reference through "+(other.at(-1)?.date||"—");
+      return [names+dates+" · Pearson coefficient on matched log returns",
         pair ? [{date:pair.observations+" paired intervals",value:pair.value}] : [],
-        "Need 30 identical return intervals with nonzero variance."];
+        "Need 30 identical return intervals with nonzero variance, including the final interval."];
     }
     if (series.length) displayStudies(source,series.at(-1).date);
     let peak = 0;

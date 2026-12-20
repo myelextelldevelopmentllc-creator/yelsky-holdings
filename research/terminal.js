@@ -1327,6 +1327,30 @@ function renderTerminalCompare() {
     ),
   );
 }
+// A matched historical sample may predate the chart. Never attach the old
+// coefficient to a newer endpoint without a common final return interval.
+function matchedEndCorrelation(a,b) {
+  if(a.length<2 || b.length<2 || a.at(-1).date!==b.at(-1).date ||
+      a.at(-2).date!==b.at(-2).date) return null;
+  const result=TerminalMath.returnCorrelation(a,b);
+  return result?{...result,end:a.at(-1).date}:null;
+}
+function portfolioReturnHistory(saved,cutoff) {
+  if(!terminalFilingDay(cutoff) || !["split","total_return"].includes(saved?.adjustment) ||
+     typeof saved.source!=="string" || !saved.source.trim() ||
+     !Array.isArray(saved.points) || saved.points.length>10000 ||
+     saved.points.some(p=>!terminalFilingDay(p?.date) || !(p.value>0) || !Number.isFinite(p.value))) return null;
+  try {
+    const points=TerminalMath.series(saved.points).filter(p=>p.date<cutoff);
+    if(points.length<31) return null;
+    return {source:saved.source.trim(),adjustment:saved.adjustment,points};
+  } catch { return null; }
+}
+function portfolioPair(a,b) {
+  if(!a || !b || a.adjustment!==b.adjustment) return null;
+  return matchedEndCorrelation(a.points,b.points);
+}
+
 function renderTerminalPortfolio() {
   const host = $("terminal-portfolio-table");
   host.replaceChildren();
@@ -1396,21 +1420,20 @@ function renderTerminalPortfolio() {
       const histories = priced.slice().sort((a, b) => b.value - a.value).slice(0, 10).map(position => {
         try {
           const history = JSON.parse(localStorage.getItem("yelsky.price-history.v1." + position.key) || "null");
-          return [position.key, history && ["split", "total_return"].includes(history.adjustment) &&
-            Array.isArray(history.points) ? history : null];
+          return [position.key,portfolioReturnHistory(history,report.as_of)];
         } catch { return [position.key, null]; }
       }).filter(([, history]) => history);
       const pairs = [];
       for (let first = 0; first < histories.length; first++)
         for (let second = first + 1; second < histories.length; second++) {
-          if (histories[first][1].adjustment !== histories[second][1].adjustment) continue;
-          const result = TerminalMath.returnCorrelation(histories[first][1].points, histories[second][1].points);
+          const a=histories[first][1], b=histories[second][1], result=portfolioPair(a,b);
           if (result) pairs.push([histories[first][0], histories[second][0],
-            result.value.toFixed(2), result.observations]);
+            result.value.toFixed(2), result.observations,result.end,
+            a.adjustment==="split"?"Split adjusted":"Total return",a.source,b.source]);
         }
       if (pairs.length) section.append(tn("h4", "Matched log-return correlations"),
-        terminalTable(["Position A", "Position B", "Correlation", "Paired intervals"], pairs));
-      section.append(tn("p", "Each pair needs 30 returns with the same start and end dates and the same user-declared adjustment method. Only the ten largest marked positions are considered. Missing sessions can make intervals longer than one day.", "val-note"));
+        terminalTable(["Position A", "Position B", "Correlation", "Paired intervals","Through","Basis","Source A","Source B"], pairs));
+      section.append(tn("p", "Saved USD histories before "+report.as_of+". Each pair needs 30 returns with matching dates, including the last interval, and the same declared adjustment method. Only the ten largest marked positions are considered. Check the historical end date. Missing sessions can make intervals longer than one day.", "val-note"));
       const liquidity = priced.map(position => {
         const quote = quotes.get(position.key);
         const dailyDollars = Number.isFinite(quote?.volume_shares) && quote.volume_shares > 0 &&
