@@ -152,6 +152,7 @@ function loadBrainDocuments(index) {
   brainSource = "";
   brainFilePage = 0;
   brainFileSheet = "";
+  usePrivateBrainSource();
   renderBrainSources();
   renderBrainFileReader();
 }
@@ -168,6 +169,7 @@ function renderBrainSources() {
       brainSource = brainSource === doc.document_id ? "" : doc.document_id;
       brainFilePage = 0;
       brainFileSheet = "";
+      usePrivateBrainSource();
       renderBrainSources();
       renderBrainFileReader();
       renderBrainSearch();
@@ -240,13 +242,219 @@ function renderBrainFileReader() {
     host.append(card);
   }
 }
+// Match complete words and phrases. Keep measures distinct (revenue vs profit,
+// yield vs return on equity, and cash balances vs operating cash flow).
+const brainConcepts=[
+  ["revenue","revenues","sales","top line","topline"],
+  ["net income","net profit","net earnings","bottom line"],
+  ["operating income","operating profit"],
+  ["operating cash","cash from operations","operating cash flow","net cash provided by operating activities"],
+  ["cash and cash equivalents","cash and equivalents","cash balance"],
+  ["capex","capital expenditures","capital expenditure","purchases of property plant and equipment"],
+  ["equity","shareholders equity","stockholders equity"],
+  ["debt","borrowings"],["research and development","r and d","r d"],
+  ["auditor","auditors","accounting firm","audited"],
+  ["engagement","engaged","hired","hire"],["dismissal","dismissed","dismiss"],
+  ["competitor","competition","competitors","rival","rivals","competes","compete","competing"],
+  ["subsidiary","subsidiaries"],["joint venture","joint ventures","ventures","venture"],
+  ["bitcoin","btc"],["forecast","outlook","guidance"]
+];
+function brainConceptWords(value) {
+  return value.toLowerCase().normalize("NFKC").replace(/['’]s\b/g,"")
+    .match(/[\p{L}\p{N}]+/gu)||[];
+}
+function brainQuestionTerms(question) {
+  if(typeof question!=="string" || question.length>320) return [];
+  const words=brainConceptWords(question);
+  const skip=new Set("a an and are at by can did do does during find for from has have how i in is me much of on or report reported show tell that the their to was were what when where which who with year".split(" "));
+  const terms=new Map();
+  for(let i=0;i<words.length;) {
+    let hit=null,width=0;
+    for(const group of brainConcepts) for(const phrase of group) {
+      const size=phrase.split(" ").length;
+      if(size>width && words.slice(i,i+size).join(" ")===phrase) {hit=group;width=size;}
+    }
+    if(hit) {
+      terms.set(hit[0],{typed:words.slice(i,i+width).join(" "),phrases:hit});
+      i+=width;
+    } else {
+      const word=words[i++];
+      if(!skip.has(word)) terms.set(word,{typed:word,phrases:[word]});
+    }
+  }
+  return terms.size<=18?[...terms.values()]:[];
+}
+function brainConceptRetrieve(question,passages,before,documentId="") {
+  const terms=brainQuestionTerms(question),results=[];
+  if(!terms.length || !Array.isArray(passages) || !validBrainReviewDate(before)) return [];
+  const ambiguous=new Set(),seen=new Set();
+  for(const p of passages) {
+    if(seen.has(p?.chunk_id)) ambiguous.add(p?.chunk_id);
+    seen.add(p?.chunk_id);
+  }
+  for(const p of passages) {
+    if(![p?.document_id,p?.source_path,p?.chunk_id,p?.title,p?.text].every(v=>typeof v==="string" && v.trim()) ||
+       ambiguous.has(p.chunk_id) || (documentId && p.document_id!==documentId) ||
+       (p.version_sha256!==undefined && !/^[a-f0-9]{64}$/.test(p.version_sha256))) continue;
+    const date=p.publication_date===undefined && Number.isInteger(p.publication_year)
+      ? p.publication_year+"-12-31" : p.publication_date;
+    if(!validBrainReviewDate(date) || date>=before ||
+        (p.publication_year!=null && p.publication_year!==Number(date.slice(0,4)))) continue;
+    const body=" "+brainConceptWords(p.text).join(" ")+" ";
+    const title=" "+brainConceptWords(p.title).join(" ")+" ";
+    const matches=[];
+    let score=0,inText=false;
+    for(const {typed,phrases} of terms) {
+      const variants=[typed,...phrases.filter(t=>t!==typed)];
+      const found=variants.find(t=>body.includes(" "+t+" "));
+      const word=found || variants.find(t=>title.includes(" "+t+" "));
+      if(!word) break;
+      score+=(word===typed?3:1)+(found?2:0);
+      if(found) inText=true;
+      matches.push(word===typed?word:typed+" → "+word);
+    }
+    if(inText && matches.length===terms.length) results.push({passage:p,date,score,matches});
+  }
+  return results.sort((a,b)=>b.score-a.score || b.date.localeCompare(a.date) ||
+    a.passage.chunk_id.localeCompare(b.passage.chunk_id)).slice(0,20);
+}
+
+// Public source links are reconstructed from validated filing receipts only.
+// Do not put these extracts into a private index, notes, or saved library.
+function brainFiledEvidence(snapshot,selected,question,before) {
+  if(!validBrainReviewDate(snapshot?.as_of) || !validBrainReviewDate(before) ||
+      before>snapshot.as_of) throw Error("Check the filing cutoff.");
+  const docs=[];
+  function add(r,title,section,text) {
+    docs.push({title,text,publication_date:r.filed,section,document_id:r.accession,
+      chunk_id:[r.cik,r.accession,section].join(":"),source_path:r.source,index:r.index});
+  }
+  if(snapshot.issuer_relationships) {
+    for(const r of issuerRelationships(snapshot.issuer_relationships,snapshot.as_of,before)) {
+      if(r.filed>=before) continue;
+      if(r.kind==="competition") add(r,r.issuer,r.section,r.issuer+" · "+r.period+
+        " · Competitor "+relationshipIssuers[r.competitor]+" · "+r.scope);
+      if(r.kind==="auditor") for(const [date,action,firm] of r.events)
+        add(r,r.issuer,r.section+" · "+action,r.issuer+" · Auditor · "+action+" · "+firm+" · "+date);
+      if(r.kind==="subsidiaries") {
+        add(r,r.issuer,r.section,r.issuer+" · "+r.period+" · Direct subsidiary "+r.direct+
+          " · Partnership subsidiaries "+r.domestic+" domestic and "+r.foreign+" foreign.");
+        for(const [name,place,group,count] of r.entities)
+          add(r,r.issuer,r.section+" · "+name+(group?" · "+group:""),r.issuer+" · "+r.period+
+            " · Additional subsidiary of "+r.direct+" · "+name+" · "+place+
+            (group?" · "+group+" subsidiaries "+count:""));
+      }
+      if(r.kind==="ventures") for(const v of r.interests)
+        add(r,r.issuer,r.section+" · "+v.name,r.issuer+" · "+r.period+" · Unconsolidated venture · "+
+          v.name+" · Ownership "+v.b.toFixed(1)+"% · Investment and advances "+r.unit+" "+v.amount);
+    }
+  }
+  if(snapshot.digital_asset_filings)
+    for(const r of digitalMarketReview(snapshot.digital_asset_filings,snapshot.as_of,before)) {
+      if(r.filed<before) add(r,r.issuer,"Digital assets",r.issuer+" · Bitcoin holdings · "+r.period+
+        " · "+r.units.toLocaleString("en-US")+" BTC · Fair value USD "+r.fair.toLocaleString("en-US"));
+    }
+  if(!snapshot.sec_issuers || !Array.isArray(snapshot.rows)) return docs;
+  const terms=new Set(brainConceptWords(question));
+  const issuers=new Map();
+  for(const row of snapshot.rows) {
+    if(!row || typeof row.ticker!=="string" || typeof row.name!=="string" ||
+        typeof row.cik!=="string" || !/^\d{10}$/.test(row.cik)) continue;
+    const symbol=row.ticker.toLowerCase();
+    if(row===selected || (/^[a-z0-9]{3,10}$/.test(symbol) && terms.has(symbol)))
+      issuers.set(row.cik,row);
+  }
+  if(issuers.size>10) throw Error("Narrow the issuer list.");
+  for(const row of issuers.values()) {
+    if(!row.period_end || !row.metrics || !row.evidence) continue;
+    const facts=publishedAnnualFacts([{cik:row.cik,period_end:row.period_end,
+      values:row.metrics,evidence:row.evidence,period_starts:row.period_starts}],row.cik,before);
+    for(const r of facts.values()) {
+      if(Math.abs(r.value)>Number.MAX_SAFE_INTEGER) continue;
+      const measure=r.key==="cash"?"cash and equivalents":r.key.replaceAll("_"," ");
+      add({...r,source:r.url,index:r.url},row.ticker+" · "+row.name,r.tag,
+        row.ticker+" · "+row.name+" · "+(r.instant?"Balance at ":"Annual period ended ")+
+        r.end+" · "+measure+" · USD "+r.value.toLocaleString("en-US",{maximumFractionDigits:6}));
+    }
+  }
+  return docs;
+}
+
+function initBrainSearchScope() {
+  const label=tn("label","Search in "), scope=tn("select"), day=tn("input");
+  scope.id="brain-search-scope";
+  scope.add(new Option("Public SEC evidence","filings"));
+  scope.add(new Option("Private library · keywords","keywords"));
+  scope.add(new Option("Private library · dated concepts","concepts"));
+  label.append(scope);
+  const cutoff=tn("label","Published before ");
+  day.type="date";
+  day.id="brain-search-before";
+  day.max=day.value=report.as_of;
+  cutoff.append(day);
+  const hint=tn("p","","val-note");
+  function describe() {
+    cutoff.hidden=scope.value==="keywords";
+    hint.textContent=scope.value==="filings"?
+      "Selected issuer or ticker · Annual USD facts and selected disclosures. Try “Who competes with PepsiCo?”":
+      scope.value==="keywords"?"Search all imported passages, including undated records.":
+      "Only cited passages published before the cutoff. Year-only records enter after year end.";
+  }
+  scope.onchange=()=>{describe();renderBrainSearch();};
+  day.oninput=renderBrainSearch;
+  $("brain-query").closest("label").before(label,cutoff,hint);
+  $("brain-status").textContent="Search public SEC receipts now. A private research library is optional.";
+  describe();
+}
+function usePrivateBrainSource() {
+  const scope=$("brain-search-scope");
+  if(scope?.value==="filings") {
+    scope.value="keywords";
+    scope.dispatchEvent(new Event("change"));
+  }
+}
 function renderBrainSearch() {
   enforceBrainEligibility();
   const host = $("brain-results");
   host.replaceChildren();
   const query = $("brain-query").value.trim();
-  if (!brainPassages.length || !query) return;
-  const matches = brainSearch(query, brainPassages);
+  if (!query) return;
+  const mode=$("brain-search-scope")?.value || "keywords";
+  const before=$("brain-search-before")?.value;
+  let matches, evidence;
+  if(mode==="keywords") {
+    if(!brainPassages.length) {host.append(tn("p","Choose Public SEC evidence or open a private index."));return;}
+    matches=brainSearch(query,brainPassages);
+  } else {
+    if(!validBrainReviewDate(before) || before>report.as_of) {
+      host.append(tn("p","Choose a publication cutoff through "+report.as_of+"."));
+      return;
+    }
+    const filings=mode==="filings";
+    try {
+      const passages=filings?brainFiledEvidence(report,terminalState.selected,query,before):brainPassages;
+      evidence=brainConceptRetrieve(query,passages,before,filings?"":brainSource);
+    } catch {
+      host.append(tn("p","Source verification failed. Check the selected records and cutoff."));
+      return;
+    }
+    if(!evidence.length) {
+      host.append(tn("p","Insufficient dated evidence for these terms in the selected sources."));
+      return;
+    }
+    if(filings) {
+      host.append(tn("h3",evidence.length+" SEC matches · structured filing extracts"));
+      for(const {passage:p,matches:terms,date} of evidence) {
+        const card=tn("article",undefined,"brain-result");
+        card.append(tn("h4",p.title),tn("small","Filed "+date+" · "+terms.join(", "),"val-note"),
+          tn("p",p.text,"brain-passage"),documentLink(p.section,p.source_path),
+          tn("span"," · "),p.index===p.source_path ? tn("span",p.document_id) : documentLink(p.document_id,p.index));
+        host.append(card);
+      }
+      return;
+    }
+    matches=evidence.map(r=>r.passage);
+  }
   if (!matches.length) {
     host.append(tn("p", "No matching passage. Try different terms or open another source."));
     return;
@@ -267,8 +475,11 @@ function renderBrainSearch() {
     };
     const label = tn("label", " Cite this passage");
     label.prepend(pin);
+    const match=evidence?.find(e=>e.passage===passage);
+    const publication=passage.publication_date || passage.publication_year;
     card.append(tn("h4", passage.title),
-      tn("small", passage.publication_year ? "Historical research · published " + passage.publication_year : "Research publication date unavailable", "val-note"),
+      tn("small", (publication ? "Historical research · published " + publication : "Research publication date unavailable")+
+        (match?" · "+match.matches.join(", "):""), "val-note"),
       tn("p", passage.text, "brain-passage"),
       tn("small", brainCitation(passage), "val-note"), label);
     host.append(card);
@@ -381,6 +592,7 @@ function renderBrainCompany() {
         " · base $" + brainModelSource.base.toFixed(2) + " · bull $" + brainModelSource.bull.toFixed(2) +
         ". Verify all assumptions before evaluating.", "val-note"));
   }
+  if ($("brain-search-scope")?.value==="filings") renderBrainSearch();
   renderBrainFilingDigest(row);
   renderBrainNews();
   updateBrainNotes(row);
@@ -468,6 +680,7 @@ function renderBrainNotes() {
     host.append(details);
   }
 }
+initBrainSearchScope();
 $("brain-import").onchange = async event => {
   const file = event.target.files[0];
   if (!file) return;
@@ -523,6 +736,8 @@ const forgetBrainLibrary = tb("Remove saved library", async () => {
   brainCitations.clear();
   brainSource = "";
   clearBrainEvidenceViews();
+  $("brain-search-scope").value="filings";
+  $("brain-search-scope").dispatchEvent(new Event("change"));
   renderBrainSources();
   renderBrainFileReader();
   try {
