@@ -1903,6 +1903,175 @@ function disclosureRows(records,through) {
   return result.sort((a,b)=>a.r.known.localeCompare(b.r.known)||a.r.published.localeCompare(b.r.published));
 }
 
+// Selected public disclosures are separate from local extracts. Never let a
+// document filename or a user-supplied value set the origin of an SEC link.
+function filedRecords(records,before,through=before) {
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  if(!day(before) || !day(through) || through>before) throw Error("Check the publication cutoff.");
+  if(!Array.isArray(records) || records.length>500) throw Error("Invalid SEC collection.");
+  const visible=[],seen=new Set();
+  for(const item of records) {
+    if(!day(item?.filed)) throw Error("Check the SEC filing date.");
+    if(item.filed>=before || item.filed>through) continue;
+    const {cik,accession,document,section,form}=item;
+    const key=accession+"/"+document;
+    if(typeof cik!=="string" || !/^\d{10}$/.test(cik) || !Number(cik) ||
+        typeof accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(accession) ||
+        !Number(accession.slice(0,10)) || !Number(accession.slice(-6)) ||
+        typeof document!=="string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,119}\.(htm|txt)$/.test(document) ||
+        ![section,form].every(s=>typeof s==="string" && s.trim() && s.length<=160) || seen.has(key))
+      throw Error("Invalid or duplicate SEC receipt.");
+    seen.add(key);
+    const root="https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/";
+    visible.push({...item,source:root+document,index:root+accession+"-index.htm"});
+  }
+  return visible.sort((a,b)=>a.filed.localeCompare(b.filed) || a.accession.localeCompare(b.accession));
+}
+
+function documentLink(label,url) {
+  const a=tn("a",label+" ↗");
+  a.href=url;
+  a.rel="noopener noreferrer";
+  a.target="_blank";
+  return a;
+}
+
+const publicOfferSubjects={
+  sigilon:{kind:"Tender",title:"Sigilon Therapeutics · Eli Lilly",ids:["0000059478","0001821323"]},
+  sequans:{kind:"Tender",title:"Sequans Communications · Renesas",ids:["0001774474","0001383395"]},
+  tenaya:{kind:"Public placement",title:"Tenaya Therapeutics",ids:["0001858848"]},
+  gvi:{kind:"Private placement",title:"GVI Security Solutions",ids:["0001021444"]}
+};
+
+function publicOfferReview(records,before,through,deal) {
+  const check=ok=>{if(!ok) throw Error("Check the offer, proceeds and source receipts.");};
+  check(typeof deal==="string" && Object.hasOwn(publicOfferSubjects,deal));
+  const subject=publicOfferSubjects[deal];
+  const rows=filedRecords(records,before,through).filter(item=>{
+    check(Object.hasOwn(publicOfferSubjects,item.deal));
+    return item.deal===deal;
+  });
+  const text=s=>typeof s==="string" && s.trim() && s.length<=800;
+  const money=v=>Number.isSafeInteger(v) && v>=0;
+  let estimated=null,net=null,gross=null,uses=[],accounted=null,remainder=null;
+  for(const r of rows) {
+    check(subject.ids.includes(r.cik) && text(r.step) && text(r.description));
+    if(subject.kind==="Tender") {
+      check(["SC TO-T","SC TO-T/A","8-K"].includes(r.form));
+      check([r.reported_net,r.reported_gross,r.estimated_net,r.uses].every(v=>v==null));
+      if(r.tendered!=null || r.tender_pct!=null)
+        check(Number.isSafeInteger(r.tendered) && r.tendered>0 && Number.isFinite(r.tender_pct) &&
+          r.tender_pct>=0 && r.tender_pct<=100);
+      continue;
+    }
+    // Two documents can confirm a single receipt. Conflicting amounts cannot
+    // be resolved by summing them or silently choosing the latest report.
+    for(const [next,prior] of [[r.estimated_net,estimated],[r.reported_net,net],[r.reported_gross,gross]])
+      if(next!=null) check(money(next) && (prior===null || next===prior));
+    estimated=r.estimated_net??estimated;
+    net=r.reported_net??net;
+    gross=r.reported_gross??gross;
+    check(net===null || gross===null || net<=gross);
+    if(r.uses!==undefined) {
+      check(Array.isArray(r.uses) && r.uses.length>0 && r.uses.length<=40);
+      const names=new Set();
+      uses=r.uses.map(item=>{
+        check(Array.isArray(item) && item.length===3);
+        const [name,planned,actual]=item;
+        check(text(name) && !names.has(name) && (planned===null || money(planned)) &&
+          (actual===null || money(actual)) && (planned!==null || actual!==null));
+        names.add(name);
+        return {name,planned,actual,delta:planned!==null && actual!==null?planned-actual:null};
+      });
+      const known=uses.filter(u=>u.actual!==null);
+      accounted=known.length?known.reduce((n,u)=>n+u.actual,0):null;
+      check(accounted===null || money(accounted) && (net===null || accounted<=net));
+      remainder=net!==null && known.length===uses.length?net-accounted:null;
+    }
+  }
+  return {subject,rows,estimated,net,gross,variance:estimated!==null && net!==null?estimated-net:null,
+    uses,accounted,remainder};
+}
+
+function mountPublicOffers(panel) {
+  const group=tn("details",undefined,"health-section");
+  group.id="public-offer-receipts";
+  group.append(tn("summary","SEC tender offers and capital proceeds"));
+  panel.append(group);
+  group.ontoggle=()=>{
+    if(!group.open || group.childElementCount>1) return;
+    const controls=tn("div",undefined,"monitor-controls"),output=tn("div"),status=tn("p","","val-note");
+    status.setAttribute("role","status");
+    const pick=tn("select"), start=tn("input"),day=tn("input"),kind=tn("select");
+    start.type=day.type="date";
+    start.max=day.max=day.value=report.as_of;
+    for(const [label,field] of [["Transaction",pick],["Filed from",start],["Filed through",day],["Event type",kind]]) {
+      const wrapper=tn("label",label+" ");
+      field.setAttribute("aria-label",label);
+      wrapper.append(field);
+      controls.append(wrapper);
+    }
+    const records=report.offer_receipts;
+    for(const [key,subject] of Object.entries(publicOfferSubjects)) {
+      if(Array.isArray(records) && records.some(r=>r?.deal===key && r.filed<report.as_of))
+        pick.add(new Option(subject.kind+" · "+subject.title,key));
+    }
+    const dollars=n=>n===null?"—":"$"+n.toLocaleString("en-US");
+    function render() {
+      output.replaceChildren();
+      status.textContent="";
+      const previous=kind.value;
+      kind.replaceChildren(new Option("All events",""));
+      if(!pick.value) {status.textContent="No selected SEC transactions before "+report.as_of+".";return;}
+      if(!day.value || !day.validity.valid || !start.validity.valid || start.value>day.value) {
+        status.textContent="Choose a valid filing range through "+report.as_of+".";
+        return;
+      }
+      let result;
+      try {result=publicOfferReview(records,report.as_of,day.value,pick.value);}
+      catch {status.textContent="Offer records failed validation. Check the source package.";return;}
+      const {subject,rows}=result;
+      for(const step of new Set(rows.map(r=>r.step))) kind.add(new Option(step,step));
+      if(rows.some(r=>r.step===previous)) kind.value=previous;
+      const subset=rows.filter(r=>(!start.value || r.filed>=start.value) && (!kind.value || r.step===kind.value));
+      status.textContent=subset.length+" of "+rows.length+" selected SEC records · filings before "+report.as_of+
+        ". Dates use the filing date. Selected records may omit amendments.";
+      if(!subset.length) return;
+      const detail=tn("div");
+      const show=r=>{
+        detail.replaceChildren(tn("h4",r.step+" · filed "+r.filed),tn("p",r.description),
+          documentLink(r.section,r.source),tn("span"," · CIK "+r.cik+" · "),
+          documentLink(r.accession,r.index));
+        if(r.tendered!=null) detail.append(tn("p",r.tendered.toLocaleString("en-US")+
+          " shares tendered and not withdrawn · "+r.tender_pct.toFixed(2)+"% of outstanding shares."));
+      };
+      output.append(terminalTable(["Filed","Form","Event","Evidence","Filing index"],subset.map(r=>[
+        r.filed,r.form,tb(r.step,()=>show(r)),documentLink(r.section,r.source),documentLink(r.accession,r.index)])),detail);
+      show(subset.at(-1));
+      if(subject.kind==="Tender") {
+        output.append(tn("p","Filer CIK "+subject.ids[0]+" · target CIK "+subject.ids[1]+
+          ". A holder’s withdrawal right is distinct from termination by a bidder.","val-note"));
+        return;
+      }
+      output.append(tn("h4","Proceeds through "+day.value+" · USD"),
+        tn("p","All eligible records through this date contribute to the reconciliation, regardless of the event filter. "+
+          "A dash means no comparable figure. Amounts reflect issuer rounding.","val-note"),
+        terminalTable(["Gross reported","Net estimate","Net reported","Estimate − reported"],
+          [[result.gross,result.estimated,result.net,result.variance].map(dollars)]));
+      if(result.uses.length) output.append(terminalTable(["Use","Intended","Reported use","Intended − reported"],
+        result.uses.map(u=>[u.name,dollars(u.planned),dollars(u.actual),dollars(u.delta)])));
+      output.append(tn("p","Itemized uses reported "+dollars(result.accounted)+
+        " · Net less itemized uses "+dollars(result.remainder)+
+        ". A remainder does not establish spending, unused cash or a current balance.","val-note"));
+    }
+    pick.onchange=()=>{kind.value="";render();};
+    start.oninput=day.oninput=kind.onchange=render;
+    group.append(controls,status,output);
+    render();
+  };
+}
+
 function initDisclosurePairs() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="disclosure-pairs";
@@ -1966,6 +2135,7 @@ function initDisclosurePairs() {
     clear();
     const id=version;
     if (!input) return;
+    local.open=true;
     try {
       if (input.size>1048576) throw Error();
       const parsed=JSON.parse(await input.text());
@@ -1981,9 +2151,13 @@ function initDisclosurePairs() {
     tn("p","Use one JSON object per anchored passage in an array. Required text fields are issuer, source, document, anchor, original, published and known. Use YYYY-MM-DD dates. Optional english requires englishAnchor, englishKnown and translation (submitted, human or AI). Derived text never changes the original."),
     tn("p","Optional tender object fields are offer, event (offer, amendment, withdrawal or result), bidder, target, terms, start and end. Optional proceeds fields are placement (public or private), use, asOf, unit, planned and actual. Use whole amounts as digit strings in identical units or null for unknown actuals. A difference does not establish available cash."));
   controls.append(tb("Clear disclosures",clear));
-  panel.append(tn("summary","Bilingual disclosures · Tender offers and proceeds"),
+  panel.append(tn("summary","Bilingual disclosures · Tender offers and proceeds"));
+  mountPublicOffers(panel);
+  const local=tn("details");
+  local.append(tn("summary","Optional local disclosures"),
     tn("p","Open permitted local extracts. Review original and English evidence side by side. Document labels come from your file. Records stay in this tab.","val-note"),
     controls,help,status,result);
+  panel.append(local);
   $("view-identity").append(panel);
 }
 

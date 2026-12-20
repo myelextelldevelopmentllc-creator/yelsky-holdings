@@ -1,0 +1,188 @@
+[
+  {
+    "deal": "gvi",
+    "cik": "0001021444",
+    "accession": "0001144204-04-022861",
+    "document": "v10460_8k.txt",
+    "form": "8-K",
+    "filed": "2004-12-28",
+    "step": "Private closing",
+    "section": "Item 3.02 · Private placement",
+    "description": "GVI closed the placement on December 27, 2004. Approximate proceeds are in USD. It reported repaying the bridge notes, planned a revolving debt repayment and was obligated to repurchase shares. The stated balance was intended primarily for working capital, general purposes and acquisitions.",
+    "reported_gross": 33900000,
+    "reported_net": 31500000,
+    "uses": [
+      [
+        "Bridge notes",
+        null,
+        1150000
+      ],
+      [
+        "Revolving debt",
+        4700000,
+        null
+      ],
+      [
+        "Share repurchase",
+        10000000,
+        null
+      ]
+    ]
+  },
+  {
+    "deal": "gvi",
+    "cik": "0001021444",
+    "accession": "0001144204-07-015238",
+    "document": "v069785_10-k.htm",
+    "form": "10-K",
+    "filed": "2007-03-29",
+    "step": "Uses confirmed",
+    "section": "December 2004 Private Placement",
+    "description": "The annual filing confirms the bridge repayment, repayment under the receivables facility and share repurchase. Intended amounts come from the closing filing. The $1.15 million bridge repayment was already reported at closing. The itemized uses count it only once. Reported amounts are approximate.",
+    "reported_gross": 33900000,
+    "reported_net": 31500000,
+    "uses": [
+      [
+        "Bridge notes",
+        null,
+        1150000
+      ],
+      [
+        "Revolving debt",
+        4700000,
+        4700000
+      ],
+      [
+        "Share repurchase",
+        10000000,
+        10000000
+      ]
+    ]
+  },
+  {
+    "deal": "sigilon",
+    "cik": "0000059478",
+    "accession": "0001193125-23-186293",
+    "document": "d497638dex99a1a.htm",
+    "form": "SC TO-T",
+    "filed": "2023-07-13",
+    "step": "Offer",
+    "section": "Exhibit (a)(1)(A) · Summary term sheet",
+    "description": "Shenandoah Acquisition Corporation, a subsidiary of Eli Lilly and Company, commenced the offer on July 13. Cash of $14.92 per Sigilon share plus one non-tradable contingent value right. Additional payments of up to $111.64 per right depend on milestones. Scheduled expiry one minute after 11:59 p.m. ET on August 9, 2023."
+  },
+  {
+    "deal": "sigilon",
+    "cik": "0000059478",
+    "accession": "0001193125-23-188884",
+    "document": "d396049dsctota.htm",
+    "form": "SC TO-T/A",
+    "filed": "2023-07-18",
+    "step": "Amendment 1",
+    "section": "Cover correction",
+    "description": "Corrected the cover-page security identifier following a one-for-thirteen reverse stock split. The amendment left other terms unchanged."
+  },
+  {
+    "deal": "sigilon",
+    "cik": "0000059478",
+    "accession": "0001193125-23-200603",
+    "document": "d510191dsctota.htm",
+    "form": "SC TO-T/A",
+    "filed": "2023-08-01",
+    "step": "Amendment 2",
+    "section": "Section 16 · Legal matters",
+    "description": "Added disclosure about shareholder complaints. The filing restated the scheduled expiry and extension procedure."
+  },
+  {
+    "deal": "sigilon",
+    "cik": "0000059478",
+    "accession": "0001193125-23-208193",
+    "document": "d540522dsctota.htm",
+    "form": "SC TO-T/A",
+    "filed": "2023-08-10",
+    "step": "Final result",
+    "section": "Amendment 3 · Items 1–9 and 11",
+    "description": "Expired as scheduled without extension. The minimum condition was met and the purchaser accepted valid tenders for payment. Including 211,110 shares already owned by Lilly, the reported share was 76.61%. The filing only expected the merger at this point.",
+    "tendered": 1718493,
+    "tender_pct": 68.23
+  },
+  {
+    "deal": "sigilon",
+    "cik": "0001821323",
+    "accession": "0001193125-23-210739",
+    "document": "d510415d8k.htm",
+    "form": "8-K",
+    "filed": "2023-08-11",
+    "step": "Completion",
+    "section": "Item 2.01 and introductory note",
+    "description": "Sigilon reported completion on August 11, 2023. Shenandoah merged into Sigilon, which became a wholly owned subsidiary of Lilly. Contingent payments remain separate from the cash offer."
+  },
+  {
+    "deal": "sequans",
+    "cik": "0001774474",
+    "accession": "0001193125-23-231944",
+    "document": "d543505dex99a1a.htm",
+    "form": "SC TO-T",
+    "filed": "2023-09-11",
+    "step": "Offer",
+    "section": "Exhibit (a)(1)(A) · Terms of the offer",
+    "description": "Renesas Electronics Europe GmbH offered $0.7575 per Sequans ordinary share or $3.03 per ADS from September 11, 2023. The initial expiry was one minute after 11:59 p.m. New York time on October 6, subject to changes."
+  },
+  {
+    "deal": "sequans",
+    "cik": "0001774474",
+    "accession": "0001193125-23-250727",
+    "document": "d750293dsctota.htm",
+    "form": "SC TO-T/A",
+    "filed": "2023-10-04",
+    "step": "Amendment 1",
+    "section": "Minimum condition and withdrawal rights",
+    "description": "Revised the minimum-condition disclosure and described withdrawal rights for holders, including withdrawal before expiration. This did not terminate the bid."
+  },
+  {
+    "deal": "tenaya",
+    "cik": "0001858848",
+    "accession": "0001193125-24-028514",
+    "document": "d165213d424b5.htm",
+    "form": "424B5",
+    "filed": "2024-02-08",
+    "step": "Estimated proceeds",
+    "section": "Cover and Use of Proceeds",
+    "description": "Registered offering of 8,888,890 shares at $4.50 and 2,222,271 pre-funded warrants at $4.499. Intended for development, working capital and general corporate purposes. Amount and timing by purpose were discretionary.",
+    "estimated_net": 46500000
+  },
+  {
+    "deal": "sequans",
+    "cik": "0001774474",
+    "accession": "0001193125-24-043457",
+    "document": "d748491dsctota.htm",
+    "form": "SC TO-T/A",
+    "filed": "2024-02-23",
+    "step": "Termination",
+    "section": "Amendment 14 · Termination",
+    "description": "Renesas terminated the memorandum of understanding on February 22, 2024, terminating the tender offer. Amendments 2–13 are omitted from this selection. See the final filing for the intervening amendment dates."
+  },
+  {
+    "deal": "tenaya",
+    "cik": "0001858848",
+    "accession": "0000950170-24-032826",
+    "document": "tnya-ex99_1.htm",
+    "form": "8-K",
+    "filed": "2024-03-18",
+    "step": "Completed offering",
+    "section": "Exhibit 99.1 · Financing",
+    "description": "Issuer reported completion in February. The $46.5 million net figure is the same financing described in the annual filing.",
+    "reported_net": 46500000
+  },
+  {
+    "deal": "tenaya",
+    "cik": "0001858848",
+    "accession": "0000950170-24-032828",
+    "document": "R10.htm",
+    "form": "10-K",
+    "filed": "2024-03-18",
+    "step": "Receipt confirmed",
+    "section": "Financial statements · Liquidity",
+    "description": "The annual filing confirms a February 12, 2024 closing and net proceeds of $46.5 million. The two March reports are corroborating records of one receipt. No itemized actual deployment is established here.",
+    "reported_net": 46500000
+  }
+]

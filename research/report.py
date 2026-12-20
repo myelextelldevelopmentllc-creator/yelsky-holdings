@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import uuid
 from datetime import date
 from pathlib import Path
@@ -92,6 +93,31 @@ def write_report_chunks(data: dict, output: Path, target_bytes: int = 1024 * 102
         size += row_size
     flush()
     return dict(data, rows=[], row_chunks=chunks, row_count=len(data["rows"]), data_build_id=build_id)
+
+
+def _filed_records(filename: str, as_of: str) -> list[dict]:
+    """Public SEC research sets use the same exclusive date as the issuer report."""
+    before = date.fromisoformat(as_of)
+    records = json.loads(Path(__file__).with_name(filename).read_text(encoding="utf-8"))
+    if not isinstance(records, list) or not records:
+        raise ValueError("Expected a nonempty SEC disclosure list")
+    eligible = []
+    seen = set()
+    for record in records:
+        if not isinstance(record, dict):
+            raise ValueError("Expected an SEC document")
+        for field, pattern in (("cik", r"[0-9]{10}"), ("accession", r"[0-9]{10}-[0-9]{2}-[0-9]{6}"),
+                               ("filed", r"[0-9]{4}-[0-9]{2}-[0-9]{2}"),
+                               ("document", r"[A-Za-z0-9][A-Za-z0-9_-]{0,119}\.(?:htm|txt)")):
+            if not isinstance(record.get(field), str) or not re.fullmatch(pattern, record[field]):
+                raise ValueError(f"Invalid SEC {field}")
+        key = (record["accession"], record["document"])
+        if not int(record["cik"]) or not int(key[0][:10]) or not int(key[0][-6:]) or key in seen:
+            raise ValueError("Invalid or duplicate SEC receipt")
+        seen.add(key)
+        if date.fromisoformat(record["filed"]) < before:
+            eligible.append(record)
+    return sorted(eligible, key=lambda r: (r["filed"], r["accession"], r["document"]))
 
 
 def _issuer_capitalization(as_of: str) -> list[dict]:
@@ -323,6 +349,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             "unavailable_strategies": unavailable_strategies, "rows": results}
     # Generated files identify their issuer even when several reports share a snapshot.
     data["financial_history_root"] = financial_dir.name
+    data["offer_receipts"] = _filed_records("offer_receipts.json", as_of)
     if issuer_mode:
         data["sec_issuers"] = len(cache)
         data["fx_reference"] = _fx_reference_archive(as_of)
