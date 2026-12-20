@@ -1805,3 +1805,134 @@ function mountPublicFilings(host,row,cutoff) {
   host.append(box);
   draw();
 }
+
+
+// Distinguish a later report about an amended plan from an amendment of an
+// SEC report. The event, the report date and the effective date can differ.
+function filingEventHistory(records,before,through) {
+  const documents=filedRecords(records,before,through);
+  const receipts=new Map(),rows=[],names=new Map();
+  const valid=ok=>{if(!ok) throw Error("Check the event and its source lineage.");};
+  const short=s=>typeof s==="string" && s===s.trim() && s.length>0 && s.length<=480;
+  for(const r of documents) {
+    const amended=["correction","supplement"].includes(r.link);
+    valid(!receipts.has(r.accession) && ["original","follow-up","supplement","correction"].includes(r.link) &&
+      r.form===(amended?"8-K/A":"8-K") && publicFilingDay(r.period) && r.period<=r.filed &&
+      short(r.issuer) && (!names.has(r.cik) || names.get(r.cik)===r.issuer) &&
+      Array.isArray(r.events) && r.events.length && r.events.length<=20);
+    names.set(r.cik,r.issuer);
+    const original=receipts.get(r.ref);
+    if(r.link==="original") valid(r.ref===null);
+    else valid(original && original.cik===r.cik && original.filed<r.filed &&
+      (amended?r.period===original.period:r.period>=original.period));
+    const entries=[];
+    for(const event of r.events) {
+      const {type,item,day,title,affected,detail,anchor,effective,condition}=event;
+      valid([title,affected,detail,anchor].every(short) && r.section.includes(item) &&
+        ((type==="Management" && item==="5.02") ||
+          (type==="Chapter 11" && ["7.01","1.03"].includes(item)) ||
+          (type==="Receivership" && item==="1.03")));
+      valid((day===null || (publicFilingDay(day) && day<=r.filed)) &&
+        (effective===null || (publicFilingDay(effective) && condition===null)) &&
+        (condition===null || short(condition)));
+      valid(!entries.some(e=>e.item===item && e.affected===affected));
+      const match=original?.entries.find(e=>e.type===type && e.affected===affected);
+      if(amended) valid(match && match.item===item && !match.corrected);
+      const row={...event,cik:r.cik,issuer:r.issuer,period:r.period,filed:r.filed,
+        link:r.link,form:r.form,accession:r.accession,index:r.index,
+        passage:r.source+"#:~:text="+encodeURIComponent(anchor),
+        prior:original?{accession:original.accession,filed:original.filed,index:original.index,
+          summary:match?match.title+" · "+match.detail:null}:null};
+      if(r.link==="correction") match.corrected={accession:r.accession,filed:r.filed,index:r.index};
+      rows.push(row);
+      entries.push(row);
+    }
+    receipts.set(r.accession,{...r,entries});
+  }
+  return rows;
+}
+
+function mountFilingEventHistory(host) {
+  const panel=tn("details",undefined,"health-section");
+  panel.id="filed-event-timeline";
+  panel.append(tn("summary","SEC events · Management changes, Chapter 11 and receivership"));
+  host.after(panel);
+  panel.ontoggle=()=>{
+    if(!panel.open || panel.childElementCount>1) return;
+    const bar=tn("div",undefined,"monitor-controls"),start=tn("input"),end=tn("input"),
+      type=tn("select"),company=tn("select"),status=tn("p","","val-note"),
+      output=tn("div"),inspect=tn("div");
+    status.setAttribute("role","status");
+    inspect.setAttribute("aria-live","polite");
+    start.type=end.type="date";
+    start.max=end.max=end.value=report.as_of;
+    for(const [title,field] of [["Filed from",start],["Filed through",end],
+        ["Reporting company",company],["Event type",type]]) {
+      const label=tn("label",title+" ");
+      field.setAttribute("aria-label",title);
+      label.append(field);
+      bar.append(label);
+    }
+    const labels={original:"Original",correction:"Correction",supplement:"Supplement","follow-up":"Later report"};
+    function read(r) {
+      inspect.replaceChildren();
+      inspect.append(tn("h4",r.title+" · "+r.issuer+" · CIK "+r.cik),
+        tn("p",r.affected+" · "+r.detail),tn("p","Report date "+r.period+
+          " · Event "+(r.day||"date unspecified")+" · Effective "+(r.effective||r.condition||"date unspecified")),
+        documentLink(r.form+" · Item "+r.item,r.passage),tn("span"," · "),
+        documentLink(r.accession+" · filed "+r.filed,r.index));
+      if(r.prior) {
+        const prior=tn("p",labels[r.link]+" · Earlier filing ");
+        prior.append(documentLink(r.prior.filed,r.prior.index));
+        if(r.prior.summary) prior.append(tn("span"," · Earlier wording · "+r.prior.summary));
+        inspect.append(prior);
+      }
+      if(r.corrected) {
+        const warning=tn("p","Superseded · See the correction filed ");
+        warning.append(documentLink(r.corrected.filed,r.corrected.index));
+        inspect.prepend(warning);
+      }
+    }
+    function draw() {
+      const priorCompany=company.value,priorType=type.value;
+      output.replaceChildren();
+      inspect.replaceChildren();
+      company.replaceChildren();
+      type.replaceChildren();
+      company.disabled=type.disabled=true;
+      if(!end.validity.valid || !publicFilingDay(end.value) || end.value>report.as_of ||
+        !start.validity.valid || (start.value && (!publicFilingDay(start.value) || start.value>end.value))) {
+        status.textContent="Use an ordered filing range through "+report.as_of+".";
+        return;
+      }
+      let events;
+      try {events=filingEventHistory(report.filing_events,report.as_of,end.value);}
+      catch {status.textContent="Event history could not be verified.";return;}
+      const names=new Map(events.map(e=>[e.cik,e.issuer]));
+      company.add(new Option("All companies",""));
+      for(const [cik,name] of names) company.add(new Option(name,cik));
+      if(names.has(priorCompany)) company.value=priorCompany;
+      const scoped=events.filter(e=>!company.value || company.value===e.cik);
+      const types=new Set(scoped.map(r=>r.type));
+      type.add(new Option("All events",""));
+      for(const label of types) type.add(new Option(label,label));
+      if(types.has(priorType)) type.value=priorType;
+      company.disabled=!names.size;
+      type.disabled=!types.size;
+      const rows=scoped.filter(r=>r.filed>=start.value && (!type.value || r.type===type.value));
+      status.textContent=rows.length+" event rows · Selected historical reports filed before "+report.as_of+
+        ". Earlier references may predate your range. Conditional actions stay conditional until directly confirmed.";
+      if(!rows.length) return;
+      const table=terminalTable(["Filed","Reporter","Event","Filing link","Effective or condition"],
+        rows.map(r=>[r.filed,r.issuer,tb(r.title,()=>read(r)),
+          documentLink((r.corrected?"Superseded":labels[r.link])+" · "+r.form,r.index),
+          r.effective||r.condition||"—"]));
+      table.querySelector("table").setAttribute("aria-label","Events by filing date");
+      output.append(table);
+      read(rows.at(-1));
+    }
+    start.oninput=end.oninput=company.onchange=type.onchange=draw;
+    panel.append(bar,status,output,inspect);
+    draw();
+  };
+}

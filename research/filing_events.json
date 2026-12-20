@@ -1,0 +1,249 @@
+[
+  {
+    "cik": "0001840439",
+    "filed": "2021-07-09",
+    "accession": "0001193125-21-211906",
+    "document": "d189045d8k.htm",
+    "period": "2021-07-07",
+    "issuer": "Biomea Fusion, Inc.",
+    "form": "8-K",
+    "section": "Item 5.02",
+    "link": "original",
+    "ref": null,
+    "events": [
+      {
+        "type": "Management",
+        "item": "5.02",
+        "day": "2021-06-28",
+        "title": "Reported role",
+        "affected": "Franco Valle",
+        "detail": "The July 9 filing called the incoming officer Chief Executive Officer (CEO), Principal Financial Officer and Principal Accounting Officer. This is the filing’s wording.",
+        "anchor": "Franco Valle",
+        "effective": "2021-07-26",
+        "condition": null
+      }
+    ]
+  },
+  {
+    "cik": "0001840439",
+    "filed": "2021-07-12",
+    "accession": "0001193125-21-213137",
+    "document": "d134421d8ka.htm",
+    "period": "2021-07-07",
+    "issuer": "Biomea Fusion, Inc.",
+    "form": "8-K/A",
+    "section": "Item 5.02",
+    "link": "correction",
+    "ref": "0001193125-21-211906",
+    "events": [
+      {
+        "type": "Management",
+        "item": "5.02",
+        "day": "2021-06-28",
+        "title": "Title correction",
+        "affected": "Franco Valle",
+        "detail": "The issuer corrected CEO to Chief Financial Officer (CFO). Principal Financial Officer and Principal Accounting Officer were also specified. The planned start date stayed the same.",
+        "anchor": "incorrectly stated",
+        "effective": "2021-07-26",
+        "condition": null
+      }
+    ]
+  },
+  {
+    "cik": "0001652724",
+    "filed": "2023-09-25",
+    "accession": "0001193125-23-241312",
+    "document": "d538189d8k.htm",
+    "period": "2023-09-19",
+    "issuer": "Lucira Health, Inc.",
+    "form": "8-K",
+    "section": "Items 1.03 and 5.02",
+    "link": "original",
+    "ref": null,
+    "events": [
+      {
+        "type": "Chapter 11",
+        "item": "1.03",
+        "day": "2023-09-19",
+        "title": "Plan confirmation",
+        "affected": "Lucira Health, Inc.",
+        "detail": "U.S. Bankruptcy Court for the District of Delaware confirmed the amended plan in case 23-10242. The issuer filed its petition on February 22, 2023.",
+        "anchor": "September 19, 2023",
+        "effective": null,
+        "condition": null
+      },
+      {
+        "type": "Management",
+        "item": "5.02",
+        "day": "2023-09-19",
+        "title": "Conditional resignations and trustee appointment",
+        "affected": "Lucira Health, Inc.",
+        "detail": "CEO and director Erik T. Engelson, director Michael Wyse and CFO Richard Narido are to resign on effectiveness. Brian Ryniker is the designated liquidating trustee.",
+        "anchor": "Brian Ryniker",
+        "effective": null,
+        "condition": "Subject to plan effectiveness"
+      }
+    ]
+  },
+  {
+    "cik": "0000870826",
+    "filed": "2023-10-16",
+    "accession": "0001104659-23-109387",
+    "document": "tm2328506d1_8k.htm",
+    "period": "2023-10-10",
+    "issuer": "Legacy IMBDS, Inc.",
+    "form": "8-K",
+    "section": "Item 7.01",
+    "link": "original",
+    "ref": null,
+    "events": [
+      {
+        "type": "Chapter 11",
+        "item": "7.01",
+        "day": "2023-10-10",
+        "title": "Proposed liquidation plan",
+        "affected": "Legacy IMBDS and certain debtor subsidiaries",
+        "detail": "Debtors submitted a combined plan and disclosure statement to the U.S. Bankruptcy Court for the District of Delaware. They reported filing voluntary petitions on June 28, 2023.",
+        "anchor": "October 10, 2023",
+        "effective": null,
+        "condition": null
+      }
+    ]
+  },
+  {
+    "cik": "0001802749",
+    "issuer": "Lightning eMotors, Inc.",
+    "filed": "2023-12-14",
+    "period": "2023-12-13",
+    "accession": "0001802749-23-000141",
+    "document": "zev-20231213.htm",
+    "form": "8-K",
+    "section": "Item 1.03",
+    "link": "original",
+    "ref": null,
+    "events": [
+      {
+        "type": "Receivership",
+        "item": "1.03",
+        "day": "2023-12-13",
+        "title": "Receiver requested",
+        "affected": "Lightning eMotors and Lightning Systems",
+        "detail": "Cupola Infrastructure Income Fund asked the Larimer County District Court in Colorado to appoint Cordes & Company. The issuer and subsidiary agreed to the motion. Appointment is unconfirmed in this filing.",
+        "anchor": "Cordes",
+        "effective": null,
+        "condition": "Court action required"
+      }
+    ]
+  },
+  {
+    "cik": "0000870826",
+    "filed": "2023-12-21",
+    "accession": "0001104659-23-127973",
+    "document": "tm2332733d1_8k.htm",
+    "period": "2023-12-20",
+    "issuer": "Legacy IMBDS, Inc.",
+    "form": "8-K",
+    "section": "Item 7.01",
+    "link": "follow-up",
+    "ref": "0001104659-23-109387",
+    "events": [
+      {
+        "type": "Chapter 11",
+        "item": "7.01",
+        "day": "2023-12-20",
+        "title": "Revised plan",
+        "affected": "Legacy IMBDS and certain debtor subsidiaries",
+        "detail": "Third amended proposal narrows debtor releases. Earlier revisions were filed on October 27 and November 1. U.S. Bankruptcy Court for the District of Delaware.",
+        "anchor": "Third Amended Proposed Plan",
+        "effective": null,
+        "condition": null
+      }
+    ]
+  },
+  {
+    "cik": "0000870826",
+    "filed": "2024-02-27",
+    "accession": "0001104659-24-028211",
+    "document": "tm247274d1_8k.htm",
+    "period": "2024-02-21",
+    "issuer": "Legacy IMBDS, Inc.",
+    "form": "8-K",
+    "section": "Items 1.03 and 5.02",
+    "link": "follow-up",
+    "ref": "0001104659-23-127973",
+    "events": [
+      {
+        "type": "Chapter 11",
+        "item": "1.03",
+        "day": "2024-02-21",
+        "title": "Plan confirmation",
+        "affected": "Legacy IMBDS and certain debtor subsidiaries",
+        "detail": "U.S. Bankruptcy Court for the District of Delaware entered the confirmation order. U.S. Bank Trust Company, National Association is designated to administer the liquidating trust.",
+        "anchor": "Confirmation Order",
+        "effective": null,
+        "condition": null
+      },
+      {
+        "type": "Management",
+        "item": "5.02",
+        "day": "2024-02-21",
+        "title": "Conditional board dissolution and dismissals",
+        "affected": "Legacy IMBDS, Inc.",
+        "detail": "The confirmed plan calls for the board and remaining officer James Alt to cease serving when the plan takes effect.",
+        "anchor": "James Alt",
+        "effective": null,
+        "condition": "Plan effective date undetermined"
+      }
+    ]
+  },
+  {
+    "cik": "0000711377",
+    "filed": "2024-10-01",
+    "accession": "0000950170-24-110564",
+    "document": "neog-20240925.htm",
+    "period": "2024-09-25",
+    "issuer": "Neogen Corporation",
+    "form": "8-K",
+    "section": "Item 5.02",
+    "link": "original",
+    "ref": null,
+    "events": [
+      {
+        "type": "Management",
+        "item": "5.02",
+        "day": "2024-10-01",
+        "title": "Director appointment",
+        "affected": "Thierry Bernard",
+        "detail": "Neogen announced an independent board appointment with a later start date.",
+        "anchor": "Thierry Bernard",
+        "effective": "2024-11-01",
+        "condition": null
+      }
+    ]
+  },
+  {
+    "cik": "0000711377",
+    "filed": "2024-12-17",
+    "accession": "0000950170-24-137170",
+    "document": "neog-20240925.htm",
+    "period": "2024-09-25",
+    "issuer": "Neogen Corporation",
+    "form": "8-K/A",
+    "section": "Item 5.02",
+    "link": "supplement",
+    "ref": "0000950170-24-110564",
+    "events": [
+      {
+        "type": "Management",
+        "item": "5.02",
+        "day": null,
+        "title": "Committee assignments added",
+        "affected": "Thierry Bernard",
+        "detail": "The Governance and Sustainability and Compensation and Talent Management committees were added. The director start date of November 1, 2024 is unchanged.",
+        "anchor": "Governance and Sustainability",
+        "effective": null,
+        "condition": null
+      }
+    ]
+  }
+]

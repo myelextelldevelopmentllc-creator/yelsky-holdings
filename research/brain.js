@@ -257,7 +257,8 @@ const brainConcepts=[
   ["engagement","engaged","hired","hire"],["dismissal","dismissed","dismiss"],
   ["competitor","competition","competitors","rival","rivals","competes","compete","competing"],
   ["subsidiary","subsidiaries"],["joint venture","joint ventures","ventures","venture"],
-  ["bitcoin","btc"],["forecast","outlook","guidance"]
+  ["chapter 11","bankruptcy"],["ceo","chief executive officer"],
+  ["cfo","chief financial officer"],["bitcoin","btc"],["forecast","outlook","guidance"]
 ];
 function brainConceptWords(value) {
   return value.toLowerCase().normalize("NFKC").replace(/['’]s\b/g,"")
@@ -347,6 +348,15 @@ function brainFiledEvidence(snapshot,selected,question,before) {
       if(r.kind==="ventures") for(const v of r.interests)
         add(r,r.issuer,r.section+" · "+v.name,r.issuer+" · "+r.period+" · Unconsolidated venture · "+
           v.name+" · Ownership "+v.b.toFixed(1)+"% · Investment and advances "+r.unit+" "+v.amount);
+    }
+  }
+  if(snapshot.filing_events) {
+    for(const e of filingEventHistory(snapshot.filing_events,before,before)) {
+      if(e.corrected) continue;
+      add({...e,source:e.passage},e.issuer,e.form+" · Item "+e.item+" · "+e.title,
+        e.issuer+" · "+e.type+" · "+e.title+" · "+e.affected+" · "+e.detail+
+        (e.effective?" · Reported effective date "+e.effective:"")+
+        (e.condition?" · "+e.condition:""));
     }
   }
   if(snapshot.digital_asset_filings)
@@ -681,6 +691,7 @@ function renderBrainNotes() {
   }
 }
 initBrainSearchScope();
+if(report.filing_events) mountFilingEventHistory($("brain-results"));
 $("brain-import").onchange = async event => {
   const file = event.target.files[0];
   if (!file) return;
