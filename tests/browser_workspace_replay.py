@@ -73,8 +73,8 @@ def check(browser, url, width):
     expect(page.locator("#shell-company")).to_contain_text("AAPL")
     expect(page.locator("#shell-recent")).to_contain_text("MSFT")
     for group in ("pins", "templates"):
-        for _ in range(page.locator(f"#shell-{group} li button[aria-label]").count()):
-            page.locator(f"#shell-{group} li button[aria-label]").first.click()
+        for _ in range(page.locator(f"#shell-{group} li button[aria-label^='Remove ']").count()):
+            page.locator(f"#shell-{group} li button[aria-label^='Remove ']").first.click()
         expect(page.locator(f"#shell-{group}")).to_contain_text("None saved")
     page.reload()
     shelf()
