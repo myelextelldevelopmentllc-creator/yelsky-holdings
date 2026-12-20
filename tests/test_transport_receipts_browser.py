@@ -61,6 +61,14 @@ class TransportReceiptBrowser(unittest.TestCase):
             if url != endpoint:
                 return route.abort()
             calls.append(url)
+            if len(calls) > 1:
+                code = ("no-recent-data", "invalid-json", "timeout", "http-429")[len(calls)-2]
+                headers = {"Access-Control-Allow-Origin": "*",
+                           "Access-Control-Expose-Headers": "X-Feed-Status, Retry-After",
+                           "X-Feed-Status": code}
+                if code == "http-429":
+                    headers["Retry-After"] = "660"
+                return route.fulfill(status=503, headers=headers)
             position = {"id": "MMSI 230123456", "time": now, "lon": 25, "lat": 60,
                         "knots": 0, "course": 0}
             stale = dict(position, id="MMSI 230000001", ship={
@@ -101,6 +109,15 @@ class TransportReceiptBrowser(unittest.TestCase):
             expect(panel).to_contain_text("No recent positions")
             expect(panel.locator("svg circle")).to_have_count(0)
             self.assertEqual(calls, [endpoint])
+            for reason in ("No recent positions reported", "provider response was malformed",
+                           "provider request timed out", "Provider request limit reached"):
+                panel.locator("#track-vessels").click()
+                expect(panel.locator("[role=status]")).to_contain_text(reason)
+                expect(panel.locator("svg circle")).to_have_count(0)
+            panel.get_by_text("Stop", exact=True).click()
+            panel.locator("#track-vessels").click()
+            expect(panel.locator("[role=status]")).to_contain_text("Retrying in 660 seconds")
+            self.assertEqual(calls, [endpoint] * 5)
             self.assertFalse(errors, errors)
         finally:
             page.close()

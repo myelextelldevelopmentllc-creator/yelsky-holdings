@@ -162,7 +162,7 @@ const sources = {
 export function positions(kind,data,now,area=null) {
   const rows = new Map();
   const add = (id,time,lon,lat,extra={}) => {
-    if (!Number.isFinite(time) || time>now+5000 || now-time>300000 ||
+    if (!Number.isFinite(time) || time>now+5000 || now-time>=300000 ||
         !Number.isFinite(lon) || !Number.isFinite(lat) ||
         Math.abs(lon)>180 || Math.abs(lat)>90 ||
         (!area && (lon<region.west || lon>region.east || lat<region.south || lat>region.north)) ||

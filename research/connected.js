@@ -298,6 +298,20 @@ function initTraffic() {
       history.set(id,points.slice(-31));
     }
   }
+  function trafficFailure(kind,http,code,retryAfter,now) {
+    const quota=http===429 || code==="http-429" || code==="flight-quota";
+    const empty=!quota && code==="no-recent-data";
+    const state=quota?"quota":empty?"empty":"failed";
+    const message=quota?"Provider request limit reached.":empty?"No recent positions reported.":
+      code==="timeout"?"The provider request timed out.":
+      code==="invalid-json"?"The provider response was malformed.":
+      code==="invalid-receipt"?"The position report could not be validated.":
+      "No current response.";
+    const minimum=now+(kind==="flights"?200000:60000);
+    const explicit=quota || !!retryAfter?.trim();
+    const until=explicit?Math.max(minimum,flightRetryDeadline(retryAfter,now)):minimum;
+    return {state,message,until,explicit};
+  }
   function paint() {
     clearTimeout(expiry);
     if (!data) return;
@@ -409,6 +423,20 @@ function initTraffic() {
     display.append(svg,detail,table);
   }
   let flightHold=0;
+  const responseHolds=new Map();
+  function showTrafficFailure(failure) {
+    clearTimeout(expiry);
+    data=null;
+    display.replaceChildren();
+    const wait=Math.ceil(failure.until-Date.now());
+    // A long Retry-After must never wrap into a zero-delay timer.
+    if (!Number.isFinite(wait) || wait>2147483647) {
+      status.textContent=failure.message+" "+flightRetryNotice(failure.until);
+      return;
+    }
+    status.textContent=failure.message+" Retrying in "+Math.max(1,Math.ceil(wait/1000))+" seconds.";
+    timer=setTimeout(refresh,Math.max(1000,wait));
+  }
   function showFlightLimit() {
     const center=area||{lat:60,lon:25};
     stop();
@@ -420,10 +448,14 @@ function initTraffic() {
   async function refresh() {
     if (document.hidden || $("view-atlas").hidden || !panel.open) return stop();
     if (selected==="flights" && Date.now()<flightHold) return showFlightLimit();
+    const key=selected+(area?"?"+new URLSearchParams(area):"");
+    const held=responseHolds.get(key);
+    if (held && Date.now()<held.until) return showTrafficFailure(held);
+    responseHolds.delete(key);
     const controller=task=new AbortController();
-    let http;
+    let http,code,retryAfter;
     try {
-      const res=await fetch(connectedHost+selected+(area?"?"+new URLSearchParams(area):""),{credentials:"omit",redirect:"error",signal:controller.signal});
+      const res=await fetch(connectedHost+key,{credentials:"omit",redirect:"error",signal:controller.signal});
       if (task!==controller || controller.signal.aborted) return;
       http=res.status;
       if (selected==="flights" && (res.status===429 ||
@@ -432,8 +464,14 @@ function initTraffic() {
         if(typeof publicFeedReceipt==="function") publicFeedReceipt("flights",http,"quota",null,null,flightHold);
         return showFlightLimit();
       }
-      if(!res.ok) throw Error();
+      if(!res.ok) {
+        code=res.headers.get("X-Feed-Status");
+        retryAfter=res.headers.get("Retry-After");
+        throw Error();
+      }
+      code="invalid-json";
       const packet=await res.json();
+      code="invalid-receipt";
       if (task!==controller || controller.signal.aborted) return;
       const received=Date.now(), result=normalizeTransportReceipt(selected,packet,received);
       if (!result) throw Error();
@@ -447,12 +485,13 @@ function initTraffic() {
       }
     } catch {
       if (task!==controller || controller.signal.aborted) return;
-      if(typeof publicFeedReceipt==="function") publicFeedReceipt(selected,http,http===429?"quota":"failed");
-      data=null;
-      display.replaceChildren();
-      status.textContent="No current response. Retrying in "+(selected==="flights"?200:60)+" seconds.";
+      const failure=trafficFailure(selected,http,code,retryAfter,Date.now());
+      if(failure.explicit) responseHolds.set(key,failure);
+      if(typeof publicFeedReceipt==="function")
+        publicFeedReceipt(selected,http,failure.state,failure.state==="empty"?0:null,null,failure.until);
+      return showTrafficFailure(failure);
     }
-    timer=setTimeout(refresh,(data?.interval||(selected==="flights"?200:60))*1000);
+    timer=setTimeout(refresh,data.interval*1000);
   }
   function startFeed(key,center=null) {
       const label=feeds[key];

@@ -4,8 +4,10 @@ const source=fs.readFileSync("research/connected.js","utf8");
 const start=source.indexOf("function transportRows");
 const end=source.indexOf("function paint",start);
 assert(start>=0 && end>start);
-const {transportRows:rows,safeUtc,normalizeTransportReceipt:receipt,updateVesselTrails:update}=
-  Function(source.slice(start,end)+";return {transportRows,safeUtc,normalizeTransportReceipt,updateVesselTrails};")();
+const retry=source.slice(source.indexOf("function flightRetryDeadline("),source.indexOf("function initTraffic("));
+const {transportRows:rows,safeUtc,normalizeTransportReceipt:receipt,updateVesselTrails:update,trafficFailure:failure}=
+  Function(retry+source.slice(start,end)+
+    ";return {transportRows,safeUtc,normalizeTransportReceipt,updateVesselTrails,trafficFailure};")();
 
 // Run the Worker extractors, without network calls, to check the exact wire format.
 const worker=fs.readFileSync("cloudflare/connected.mjs","utf8");
@@ -16,6 +18,28 @@ const {positions,vesselIndex,sources}=Function(worker.slice(a,b).replaceAll("exp
 const now=Date.parse("2026-12-20T04:52:40Z");
 const geometry={coordinates:[25,60]};
 const props={mmsi:230123456,timestampExternal:now,sog:0,cog:359.9};
+for(const [age,count] of [[299999,1],[300000,0],[300001,0]]) {
+  const data={features:[{geometry,properties:{...props,timestampExternal:now-age}}]};
+  const points=positions("vessels",data,now);
+  assert.equal(points.length,count);
+  assert.equal(rows("vessels",points,now).length,count);
+}
+for(const [code,state,pattern] of [["timeout","failed",/timed out/],["invalid-json","failed",/malformed/],
+  ["no-recent-data","empty",/No recent/],["http-429","quota",/limit/],["invalid-receipt","failed",/validated/],
+  ["raw token not for display","failed",/No current/]]) {
+  const response=failure("trains",503,code,"180",now);
+  assert.match(response.message,pattern);
+  assert.equal(response.state,state);
+  assert.equal(response.until,now+180000);
+  assert.equal(response.explicit,true);
+  assert.doesNotMatch(JSON.stringify(response),/raw token/);
+}
+assert.equal(failure("flights",503,"timeout","5",now).until,now+200000);
+assert.equal(failure("vessels",429,"",null,now).until,now+900000);
+assert.equal(failure("vessels",429,"","9".repeat(55),now).until,Infinity);
+assert.equal(failure("vessels",503,"no-recent-data",null,now).until,now+60000);
+assert.equal(failure("vessels",503,"invalid-json",null,now).explicit,false);
+assert.equal(failure("vessels",503,"timeout",new Date(now+3600000).toUTCString(),now).until,now+3600000);
 const records={
   vessels:positions("vessels",{features:[{geometry,properties:props}]},now),
   flights:positions("flights",{now:now/1000,ac:[

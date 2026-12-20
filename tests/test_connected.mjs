@@ -4,6 +4,10 @@ const now=Date.now();
 const ship={geometry:{coordinates:[25,60]},properties:{mmsi:230123456,timestampExternal:now}};
 const vessels=(...features)=>positions("vessels",{features},now);
 assert.equal(vessels(ship,ship).length,1);
+for (const [age,expected] of [[299999,1],[300000,0],[300001,0]]) {
+  const record={...ship,properties:{...ship.properties,timestampExternal:now-age}};
+  assert.equal(vessels(record).length,expected);
+}
 assert.deepEqual(vessels({...ship,geometry:{coordinates:[500,60]}},
   {...ship,properties:{...ship.properties,timestampExternal:now-301000}},
   {...ship,properties:{...ship.properties,timestampExternal:now+10000}}),[]);
