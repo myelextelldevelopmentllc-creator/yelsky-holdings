@@ -75,6 +75,23 @@ Positive percentages represent losses. At 21 sessions, both tail weights are bel
 
 Excluded Robinhood 0001783879-22-000162 because the text rendering stopped at line 116. Noranda and ContextLogic primary filings informed test cases, but full submissions were unavailable. No automated legal findings, complete employer resolution or corpus-wide precision claim. The required import for private submissions remains local.
 
+## Additional source comparisons on the same SHA
+
+These are calculation checks using real observations. They do not establish production feed availability, entitlements, or complete feature acceptance.
+
+**Terminal annuals · YEL-TERMINAL-018 through 021.** Compared the candidate's `annualCashChecks` with two FY2024 SEC presentations beyond Microsoft. An independent reviewer checked the reported line items and derived figures. In memory, supplied amounts in whole USD, annual evidence with the reported filing date and accession, and a positive PP&E outlay. This verifies the arithmetic under normalized inputs. Receipt tags were provided for the test, so raw XBRL selection and archive ingestion remain open.
+
+| SEC source | Revenue / prior year | Operating profit | Operating cash | Capex | Growth | Operating margin | Free cash flow |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Apple](https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/0000320193-24-000123-index.html) | 391,035 / 383,285 | 123,216 | 118,254 | 9,447 | 2.02% | 31.51% | 108,807 |
+| [Alphabet](https://www.sec.gov/Archives/edgar/data/1652044/000165204425000014/goog-20241231.htm) | 350,018 / 307,394 | 112,390 | 125,309 | 52,535 | 13.87% | 32.11% | 72,774 |
+
+Amounts in USD millions. Apple filed on 2024-11-01 and Alphabet on 2025-02-05. The replay applied the 2025-02-06 cutoff and rejected a filing-day cutoff, mismatched issuer and negative outlay on both examples.
+
+**Level studies · YEL-TERMINAL-037, 038, 039, 040 and 043.** Tested `TerminalMath.technical` on the 40 H.10 observations above, in USD per EUR. These are New York noon buying rates. They cannot establish exchange-close, adjusted-equity, volume or intraday behavior. On February 28, 2025, the 14-observation SMA and EMA were 1.0433928571 and 1.0435689246, RSI 49.6890496721, and the lower and upper bands at two population standard deviations were 1.0319517123 and 1.0548340020. The sample standard deviation of 14 log returns annualized with 252 sessions was 7.3197036008%. The first signal appeared on February 20, giving only seven defined signals. A first comparison disagreed on signal and histogram. Recalculation with explicit geometric weights, SMA initialization and all 15 MACD levels gave MACD 0.0027045370, signal 0.0029368133 and histogram −0.0002322763, matching the candidate. A second reviewer independently confirmed the signal and the complete seven-value signal sequence.
+
+**US curve · YEL-MACRO-009.** This is an additional read-only check on the existing curve implementation. The [Federal Reserve H.15](https://www.federalreserve.gov/releases/h15/) page was dated December 18, 2026 at retrieval. Its content changes with each release. Replayed December 11, 14, 15, 16 and 17 nominal constant maturities and the effective funds rate through `treasuryWindow`, `treasuryMoves` and `curveMoveExport`. Across ten chronological pairs, the five rate changes and six slope changes matched 110 independent integer-basis-point comparisons, including export dates and changes. The independently reviewed endpoint changes for 3M, 2Y, 10Y, 30Y and effective funds were +3, +7, +11, +12 and 0 bp. The 10Y less 2Y slope widened from 14 to 18 bp. Dropping the first 2Y observation withheld its change and the three dependent slope changes while preserving the other three. December 12 was correctly ineligible. No FRED request was made in this test.
+
 ## Primary-source checks on this revision
 
 Earlier measurements below retain their original source scope. Compared all file identities with the earlier draft and retested changed behavior as described above. These findings do not establish new live provider availability.
