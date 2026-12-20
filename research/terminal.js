@@ -2072,6 +2072,92 @@ function mountPublicOffers(panel) {
   };
 }
 
+function pairedFilingSections(records,before,through) {
+  const text=(s,n)=>typeof s==="string" && s.trim() && s.length<=n && !/[\u0000-\u001f]/.test(s);
+  const check=ok=>{if(!ok) throw Error("Check paired SEC exhibit, language and section anchors.");};
+  return filedRecords(records,before,through).map(item=>{
+    check(item.pair==="issuer-filed" && text(item.issuer,120) && text(item.agreement,140) &&
+      Array.isArray(item.anchors) && item.anchors.length>0 && item.anchors.length<=40);
+    const seen=new Set();
+    const target=passage=>item.source+"#:~:text="+encodeURIComponent(passage).replaceAll("-","%2D");
+    const sections=item.anchors.map(row=>{
+      check(Array.isArray(row) && row.length===4);
+      const [label,zh,en,note]=row;
+      check(text(label,80) && !seen.has(label) && text(zh,100) && text(en,100) && text(note,240));
+      check(/[\u3400-\u9fff]/.test(zh) && /[a-z]/i.test(en));
+      seen.add(label);
+      return {label,zh,en,note,original:target(zh),english:target(en)};
+    });
+    return {...item,sections};
+  });
+}
+
+function mountFilingLanguages(panel) {
+  const box=tn("details",undefined,"health-section");
+  box.id="filed-language-review";
+  box.append(tn("summary","SEC bilingual exhibits · Chinese and English"));
+  panel.append(box);
+  box.ontoggle=()=>{
+    if(!box.open || box.childElementCount>1) return;
+    const controls=tn("div",undefined,"monitor-controls"),output=tn("div"),status=tn("p","","val-note");
+    status.setAttribute("role","status");
+    const date=tn("input"),pick=tn("select"),section=tn("select");
+    date.type="date";
+    date.max=date.value=report.as_of;
+    for(const [title,input] of [["Exhibits filed through",date],["Issuer and exhibit",pick],["Clause",section]]) {
+      const label=tn("label",title+" ");
+      label.append(input);
+      input.setAttribute("aria-label",title);
+      controls.append(label);
+    }
+    function render() {
+      const saved=pick.value,filter=section.value;
+      output.replaceChildren();
+      pick.replaceChildren();
+      section.replaceChildren();
+      pick.disabled=section.disabled=true;
+      let records;
+      try {records=pairedFilingSections(report.filing_languages,report.as_of,date.value);}
+      catch {
+        status.textContent=date.value && date.validity.valid?"Could not verify the paired exhibits.":
+          "Choose an exhibit cutoff through "+report.as_of+".";
+        return;
+      }
+      if(!records.length) {status.textContent="No paired exhibits at this cutoff.";return;}
+      for(const r of records) pick.add(new Option(r.issuer+" · "+r.section,r.accession));
+      if(records.some(r=>r.accession===saved)) pick.value=saved;
+      const r=records[pick.selectedIndex];
+      pick.disabled=section.disabled=false;
+      section.add(new Option("All clauses",""));
+      for(const a of r.sections) section.add(new Option(a.label,a.label));
+      if(r.accession===saved && r.sections.some(a=>a.label===filter)) section.value=filter;
+      status.textContent=r.form+" · filed "+r.filed+" · CIK "+r.cik+
+        " · Issuer-filed language versions. No machine translation. Filings before "+report.as_of+".";
+      const passage=(value,url,lang)=>{
+        const link=documentLink(value,url);
+        link.lang=lang;
+        link.hreflang=lang;
+        return link;
+      };
+      const table=terminalTable(["Anchor","中文 · Original","English · Filed","Review note"],
+        r.sections.filter(a=>!section.value || section.value===a.label).map(a=>[a.label,
+          passage(a.zh,a.original,"zh-Hans"),passage(a.en,a.english,"en"),a.note]));
+      for(const cell of table.querySelectorAll("th,td")) {
+        cell.style.whiteSpace="normal";
+        cell.style.overflowWrap="anywhere";
+        cell.style.textAlign="left";
+      }
+      output.append(documentLink(r.agreement+" · "+r.section,r.source),tn("span"," · "),
+        documentLink(r.accession,r.index),table,
+        tn("p","Select either phrase to open the same filed exhibit. If the browser cannot highlight it, use the section reference. "+
+          "Review notes are separate from the source text. These selected clauses cannot establish later changes or current enforceability.","val-note"));
+    }
+    date.oninput=pick.onchange=section.onchange=render;
+    box.append(controls,status,output);
+    render();
+  };
+}
+
 function initDisclosurePairs() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="disclosure-pairs";
@@ -2152,6 +2238,7 @@ function initDisclosurePairs() {
     tn("p","Optional tender object fields are offer, event (offer, amendment, withdrawal or result), bidder, target, terms, start and end. Optional proceeds fields are placement (public or private), use, asOf, unit, planned and actual. Use whole amounts as digit strings in identical units or null for unknown actuals. A difference does not establish available cash."));
   controls.append(tb("Clear disclosures",clear));
   panel.append(tn("summary","Bilingual disclosures · Tender offers and proceeds"));
+  mountFilingLanguages(panel);
   mountPublicOffers(panel);
   const local=tn("details");
   local.append(tn("summary","Optional local disclosures"),

@@ -1,0 +1,88 @@
+[
+  {
+    "cik": "0001499781",
+    "filed": "2017-04-28",
+    "accession": "0001144204-17-023266",
+    "document": "v462190_ex4-46.htm",
+    "form": "20-F",
+    "section": "Exhibit 4.46",
+    "issuer": "Bitauto Holdings Limited",
+    "agreement": "Exclusive Business Cooperation Agreement",
+    "pair": "issuer-filed",
+    "anchors": [
+      [
+        "Opening date",
+        "2006年 月 日",
+        "March 9, 2006",
+        "Review required. The Chinese date line leaves month and day blank. Do not fill it from the English line."
+      ],
+      [
+        "§5.1 · Initial term",
+        "本协议有效期为10年",
+        "the term of this Agreement shall be 10 years",
+        "Subject to early termination and the three-month review provision."
+      ],
+      [
+        "§6.2 · Party A notice",
+        "提前30天",
+        "30 days’ prior written notice",
+        "Check both parties’ rights and exceptions in the full clause."
+      ],
+      [
+        "§12 · Changes",
+        "协议的修改、补充",
+        "Amendments and Supplements",
+        "Written changes are contemplated. This clause alone is not evidence of an amendment."
+      ],
+      [
+        "§13 · Conflict",
+        "应以中文版为准",
+        "the Chinese version shall prevail",
+        "The agreement specifies that Chinese controls in a conflict."
+      ]
+    ]
+  },
+  {
+    "cik": "0001711012",
+    "filed": "2017-10-30",
+    "accession": "0001571049-17-008361",
+    "document": "t1702779_ex10-1.htm",
+    "form": "S-1",
+    "section": "Exhibit 10.1",
+    "issuer": "Senmiao Technology Limited",
+    "agreement": "Exclusive Business Cooperation Agreement",
+    "pair": "issuer-filed",
+    "anchors": [
+      [
+        "Opening date",
+        "2017年9月18日",
+        "September 18, 2017",
+        "Both versions identify the same date."
+      ],
+      [
+        "§5.1 · Initial term",
+        "本协议有效期为10年",
+        "the term of this Agreement shall be 10 years",
+        "Subject to early termination."
+      ],
+      [
+        "§6.2 · Party A notice",
+        "提前30天",
+        "30 days' prior written notice",
+        "Check both parties’ rights and exceptions in the full clause."
+      ],
+      [
+        "§12 · Changes",
+        "协议的修改、补充",
+        "Amendments and Supplements",
+        "Written changes are contemplated. This clause alone is not evidence of an amendment."
+      ],
+      [
+        "§13 · Conflict",
+        "应以中文版为准",
+        "the Chinese version shall govern",
+        "The agreement specifies that Chinese controls in a conflict."
+      ]
+    ]
+  }
+]
