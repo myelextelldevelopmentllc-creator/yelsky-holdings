@@ -53,3 +53,30 @@ class NassAssetTests(unittest.TestCase):
                     else:
                         self.assertGreater(a, 0)
                         self.assertEqual(a * y, b)
+
+    def test_corn_stage_editions(self):
+        self.assertEqual(_nass_corn_archive("2024-05-19")["progress"], [])
+        before = _nass_corn_archive("2025-09-14")
+        self.assertEqual(len(before["progress"]), 5)
+        self.assertNotIn("prog3725", json.dumps(before))
+        data = _nass_corn_archive("2025-09-15")
+        states = data["progressStates"]
+        self.assertEqual(len(set(states)), 18)
+        self.assertTrue(set(states).issubset(data["states"]))
+        self.assertEqual([r["known"] for r in data["progress"]], [
+            "2024-05-20", "2024-07-29", "2024-09-16",
+            "2025-05-19", "2025-07-28", "2025-09-15",
+        ])
+        totals = []
+        for week in data["progress"]:
+            self.assertLess(week["week"], week["known"])
+            self.assertEqual(urlparse(week["url"]).hostname, "esmis.nal.usda.gov")
+            for stage in week["stages"]:
+                self.assertIn(stage["page"], (1, 2))
+                for name in ("reported", "previous", "priorYear", "average"):
+                    self.assertEqual(len(stage[name]), 18)
+                    self.assertTrue(all(type(n) is int and 0 <= n <= 100 for n in stage[name]))
+                totals.append(sum(stage["reported"]))
+        # Transcription checks, not national estimates.
+        self.assertEqual(totals, [1209, 730, 1345, 572, 1512, 863, 287,
+                                  1324, 852, 1305, 525, 1484, 800, 253])

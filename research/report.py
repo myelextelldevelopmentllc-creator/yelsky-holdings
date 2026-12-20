@@ -99,6 +99,8 @@ def _nass_corn_archive(as_of: str) -> dict:
     cutoff = date.fromisoformat(as_of)
     archive["releases"] = [edition for edition in archive["releases"]
                            if date.fromisoformat(edition["known"]) <= cutoff]
+    archive["progress"] = [week for week in archive["progress"]
+                           if date.fromisoformat(week["known"]) <= cutoff]
     return archive
 
 
