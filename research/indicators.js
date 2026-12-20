@@ -123,6 +123,90 @@ function residentialDisplay(rows,checked,today,table) {
   return {reference:false,rows:eligible?rows:[]};
 }
 
+// Dates name the observations in one published snapshot. A later retrieval
+// does not establish a release vintage for historical simulations.
+const publicMacroUnits=Object.freeze({
+  gdp:"percentage points",unemployment:"percentage points",CPI:"index points",PPI:"index points",
+  payroll:"thousand jobs",earnings:"USD per hour",openings:"thousand openings",hires:"thousand hires",
+  quits:"thousand quits",layoffs:"thousand layoffs and discharges"
+});
+
+function publicMacroWindow(id,rows,checked) {
+  if(!Object.hasOwn(publicMacroUnits,id) || !Array.isArray(rows) || !rows.length || rows.length>6) return null;
+  if(typeof checked!=="string" ||
+     !/^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|\+00:00)$/.test(checked)) return null;
+  const time=Date.parse(checked);
+  if(!Number.isFinite(time) || time>Date.now()+60000 ||
+      !new Date(time).toISOString().startsWith(checked.slice(0,10))) return null;
+  const point=new Date(time),frequency=id==="gdp"?4:12;
+  const current=point.getUTCFullYear()*frequency+Math.floor(point.getUTCMonth()*frequency/12);
+  const order=[];
+  for(const row of rows) {
+    if(!Array.isArray(row) || row.length!==2) return null;
+    const [period,value]=row;
+    if(typeof period!=="string" || !Number.isFinite(value) || Math.abs(value)>1e12 ||
+       (id!=="gdp" && value<0) || (id==="unemployment" && value>100) ||
+       ((id==="CPI" || id==="PPI") && value===0)) return null;
+    if(!(frequency===4?/^20\d\dQ[1-4]$/:/^20\d\d-(0[1-9]|1[0-2])$/).test(period)) return null;
+    const index=Number(period.slice(0,4))*frequency+Number(period.slice(5))-1;
+    if(index>=current || (order.length && index<=order.at(-1))) return null;
+    order.push(index);
+  }
+  return {id,rows,order,frequency,unit:publicMacroUnits[id]};
+}
+
+function compareMacroPeriods(series,from,to) {
+  if(!series || !Number.isInteger(from) || !Number.isInteger(to) ||
+     from<0 || from>=to || to>=series.rows.length) return null;
+  const {id,rows,order,frequency,unit}=series;
+  const [start,a]=rows[from],[end,b]=rows[to];
+  const missing=[];
+  for(let i=from+1;i<=to;i++) {
+    for(let k=order[i-1]+1;k<order[i];k++) {
+      const year=Math.floor(k/frequency),n=k%frequency+1;
+      missing.push(frequency===4?year+"Q"+n:year+"-"+String(n).padStart(2,"0"));
+    }
+  }
+  return {start,end,unit,missing,change:+(b-a).toFixed(6),
+    percent:(id==="CPI" || id==="PPI") && a>0 ? (b/a-1)*100 : null};
+}
+
+function addMacroComparison(host,series,title,number) {
+  const last=series.rows.length-1;
+  const start=tn("select"),end=tn("select"),result=tn("p");
+  const controls=tn("div",undefined,"monitor-controls");
+  start.setAttribute("aria-label",title+" from");
+  end.setAttribute("aria-label",title+" through");
+  result.setAttribute("role","status");
+  for(let i=0;i<=last;i++) {
+    const label=series.rows[i][0];
+    if(i<last) start.add(new Option(label,String(i)));
+    if(i>0) end.add(new Option(label,String(i)));
+  }
+  start.value=String(last-1);
+  end.value=String(last);
+  function draw() {
+    const a=Number(start.value),b=Number(end.value);
+    const comparison=compareMacroPeriods(series,a,b);
+    if(!comparison) {
+      result.textContent="Choose an earlier start period.";
+      return;
+    }
+    const {change,percent,unit,missing}=comparison;
+    const label=series.frequency===4?"quarter":"month";
+    const gap=missing.length?" · missing "+(missing.length>4?
+      missing.length+" "+label+"s including "+missing.slice(0,3).join(", "):missing.join(", ")):"";
+    const prefix=missing.length || b-a>1?"Change across selected periods":label==="quarter"?"Quarterly change":"Monthly change";
+    const labelUnit=Math.abs(change)===1?unit.replace(/points$/,"point"):unit;
+    result.textContent=prefix+" · "+number.format(change)+" "+labelUnit+
+      (Number.isFinite(percent)?" · "+number.format(percent)+"% unadjusted":"")+gap;
+  }
+  start.onchange=end.onchange=draw;
+  controls.append(start,tn("span","to"),end);
+  host.append(controls,result);
+  draw();
+}
+
 function initSourceDesk() {
   initUkRegister();
   const metrics={
@@ -245,8 +329,10 @@ function initSourceDesk() {
     return new Date(time).toISOString().slice(0,16).replace("T"," ")+" UTC"+
       (Date.now()-time>36*3600000?" · refresh overdue":"");
   }
-  function addMetric(id,rows,reference,today) {
+  function addMetric(id,rows,reference,today,checked) {
     const [title,unit,label,href]=metrics[id];
+    const dated=publicMacroWindow(id,rows,checked);
+    if(Object.hasOwn(publicMacroUnits,id) && !dated) rows=null;
     const card=tn("article",undefined,"health-card");
     const link=reference?connectedLink("EIA · Table 5.3 ↗",monthlyPower.source):connectedLink(label+" ↗",href);
     card.dataset.metric=id;
@@ -264,7 +350,8 @@ function initSourceDesk() {
         const history=tn("details");
         history.append(tn("summary","Compare "+rows.length+" periods"));
         const prior=rows.at(-2);
-        history.append(tn("p","Change from "+prior[0]+" · "+number.format(value-prior[1])+
+        if(dated) addMacroComparison(history,dated,title,number);
+        else history.append(tn("p","Change from "+prior[0]+" · "+number.format(value-prior[1])+
           (unit.startsWith("%")?" percentage points":" "+unit)));
         for(const [date,n] of rows.slice().reverse()) {
           const row=tn("div",undefined,"source-line");
@@ -304,7 +391,7 @@ function initSourceDesk() {
       const usePublishedTable=choice.reference;
       let count=0;
       for(const id of Object.keys(metrics)) {
-        if(addMetric(id,id==="power"?choice.rows:series[id],id==="power"&&usePublishedTable,today)) count++;
+        if(addMetric(id,id==="power"?choice.rows:series[id],id==="power"&&usePublishedTable,today,checked)) count++;
       }
       renderCurve(series);
       showDailySpreads(rates,series,true,stamp);
@@ -396,7 +483,8 @@ function initSourceDesk() {
           }
         }
         for(const [id,[title,,source,url]] of Object.entries(visible)) {
-          const last=series[id]?.at(-1);
+          if(Object.hasOwn(publicMacroUnits,id) && !publicMacroWindow(id,series[id],checked)) continue;
+          const last=Array.isArray(series[id])?series[id].at(-1):null;
           if(!Array.isArray(last)||!Number.isFinite(last[1])) continue;
           const row=tn("div",undefined,"source-line");
           row.append(connectedLink(title+" ↗",url),tn("span",source+" · "+last[0]+" · "+number.format(last[1])+" "+(visible[id][1]||"")));
