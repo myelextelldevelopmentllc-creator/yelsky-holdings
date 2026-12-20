@@ -3009,6 +3009,50 @@ function issuerTagHistory(years,key) {
     facts.some(r=>!r.url)?"Coverage gap":facts.length===1?"Single receipt":"Same tag"};
 }
 
+// Annual cash bridge. Each measure has an independent evidence set so a
+// missing revenue fact cannot erase an otherwise supported cash-flow value.
+function issuerCashConversion(years) {
+  const ratio=(x,y)=>y>0?x/y:null;
+  const outlay=(x,y)=>y>=0?statementFCF(x,y):null;
+  const measures=[
+    ["Operating cash","USD","operating_cash",x=>x],
+    ["PP&E payments","USD","capex",x=>x>=0?x:null],
+    ["Free cash flow","USD","operating_cash capex",outlay],
+    ["Capex / revenue","%","capex revenue",(x,y)=>x>=0?ratio(100*x,y):null],
+    ["FCF margin","%","operating_cash capex revenue",(x,y,z)=>y>=0?ratio(100*(x-y),z):null],
+    ["Cash conversion","×","operating_cash net_income",ratio],
+    ["Net income less operating cash","USD","net_income operating_cash",(x,y)=>x-y],
+    ["Current ratio","×","current_assets current_liabilities",(x,y)=>x>=0?ratio(x,y):null],
+    ["Cash ratio","×","cash current_liabilities",(x,y)=>x>=0?ratio(x,y):null],
+    ["Working capital","USD","current_assets current_liabilities",(x,y)=>x>=0 && y>=0?x-y:null]
+  ];
+  function cell(y,fields,calculate) {
+    if(!y) return {reason:"No adjacent fiscal year"};
+    const inputs=fields.split(" ").map(key=>y.lines.find(line=>line.key===key));
+    if(inputs.some(r=>!r?.url || !Number.isFinite(r.value) || r.comparable===false))
+      return {reason:"Missing SEC input"};
+    if(!sameAnnualFiling(...inputs)) return {reason:"Different filings or duration starts"};
+    const value=calculate(...inputs.map(r=>r.value));
+    if(!Number.isFinite(value)) return {reason:"Check sign, denominator or range"};
+    return {value,inputs:inputs.map(r=>({...r,period:y.period}))};
+  }
+  return years.map((y,i)=>{
+    const prior=years[i+1]?.period===y.prior?years[i+1]:null;
+    const rows=measures.map(([label,unit,fields,calculate])=>{
+      const now=cell(y,fields,calculate), previous=cell(prior,fields,calculate);
+      let reason=now.reason || previous.reason;
+      if(!reason && now.inputs.some((r,j)=>r.tag!==previous.inputs[j].tag)) reason="Tag changed";
+      if(!reason && now.inputs.some(r=>r.start && Date.parse(r.start)-Date.parse(prior.period)!==86400000))
+        reason="Fiscal start differs";
+      const delta=reason?null:now.value-previous.value;
+      if(!reason && !Number.isFinite(delta)) reason="Outside numeric range";
+      return {label,unit,now:now.value??null,previous:previous.value??null,change:reason?null:delta,
+        reason:reason||"",inputs:[...(now.inputs||[]),...(previous.inputs||[])]};
+    });
+    return {period:y.period,prior:prior?.period,rows};
+  });
+}
+
 function issuerAccountPeer(query,selected) {
   const text=query.trim().toUpperCase();
   const cik=/^\d{1,10}$/.test(text)?text.padStart(10,"0"):null;
@@ -3076,7 +3120,7 @@ function issuerAccountsPanel(row) {
     label.append(input);
     form.append(label);
   }
-  for (const name of ["Income","Balance","Cash","Ratios","ROE drivers","Long-term debt","TTM and EPS"]) view.append(tn("option",name));
+  for (const name of ["Income","Balance","Cash","Ratios","ROE drivers","Long-term debt","TTM and EPS","Cash conversion"]) view.append(tn("option",name));
   control("Statement",view);
   control("Filings before",before);
   control("Compare issuer",search);
@@ -3208,6 +3252,43 @@ function issuerAccountsPanel(row) {
       output.append(table);
     }
   }
+  function conversion(accounts) {
+    output.append(tn("p","Free cash flow is operating cash less nonnegative PP&E payments. "+
+      "Cash conversion uses positive net income. Current and cash ratios divide current assets and cash equivalents, "+
+      "respectively, by current liabilities. Working capital subtracts current liabilities from current assets. "+
+      "Changes are absolute, in percentage points for margins and capex intensity.","val-note"));
+    for(const a of accounts) {
+      output.append(tn("h3",heading(a)));
+      const years=issuerCashConversion(a.years);
+      if(!years.length) output.append(tn("p","No eligible annual filings."));
+      for(const [i,y] of years.entries()) {
+        const period=tn("details");
+        period.open=i===0;
+        period.append(tn("summary",y.period+(y.prior?" versus "+y.prior:" · no adjacent fiscal year")));
+        const rows=y.rows.map(r=>{
+          const receipt=tn("div");
+          if(r.reason) receipt.append(tn("span",r.reason));
+          if(r.inputs.length) {
+            const links=tn("details");
+            links.append(tn("summary",r.inputs.length+" SEC inputs"));
+            for(const line of r.inputs) {
+              const item=tn("p",line.period+" · "+line.tag+" · "+number(line.value)+" USD · ");
+              item.style.overflowWrap="anywhere";
+              item.append(filedLink(line,line.filed+" · "+line.accession+" ↗"));
+              links.append(item);
+            }
+            receipt.append(links);
+          }
+          return [r.label+" · "+r.unit,number(r.now),number(r.previous),number(r.change),receipt];
+        });
+        const table=terminalTable(["Measure",y.period,y.prior||"Prior","Change","Evidence"],rows);
+        for(const tr of table.querySelectorAll("tbody tr"))
+          for(let j=1;j<=3;j++) tr.cells[j].style.textAlign="right";
+        period.append(table);
+        output.append(period);
+      }
+    }
+  }
   function interim(accounts) {
     for (const a of accounts) {
       const b=a.ttm, q=a.row.quarterly_filing, e=a.eps;
@@ -3245,6 +3326,7 @@ function issuerAccountsPanel(row) {
       if (view.value==="ROE drivers") drivers(accounts);
       else if (view.value==="Long-term debt") leverage(accounts);
       else if (view.value==="TTM and EPS") interim(accounts);
+      else if (view.value==="Cash conversion") conversion(accounts);
       else annual(accounts);
       output.append(tn("p","SEC Companyfacts · US GAAP · 10-K, 10-Q and amendments · Snapshot cutoff "+report.as_of+
         ". Latest eligible year per issuer. Dates may differ. A dash means unavailable. The cutoff filters retained receipts only. Taxonomy versions, dimensions, acceptance times and prior revisions are unavailable. No IFRS equivalence or reviewed normalization is implied.","val-note"));
