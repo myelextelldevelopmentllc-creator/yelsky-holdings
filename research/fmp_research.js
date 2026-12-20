@@ -1477,7 +1477,9 @@ function publishedRatios(facts) {
     if(!r.start || r.shortOrLong) continue;
     if(prior?.start && !prior.shortOrLong && prior.tag===r.tag) {
       const gap=(Date.parse(r.end)-Date.parse(prior.end))/86400000;
-      if(gap>=350 && gap<=380) add("Revenue growth",r,prior,true);
+      // Two annual-sized windows can still overlap or leave days uncovered.
+      if(gap>=350 && gap<=380 && Date.parse(r.start)-Date.parse(prior.end)===86400000)
+        add("Revenue growth",r,prior,true);
     }
     if(r.value<=0) continue;
     for(const [key,label] of [["gross_profit","Gross margin"],["operating_income","Operating margin"],["net_income","Net margin"]]) {
