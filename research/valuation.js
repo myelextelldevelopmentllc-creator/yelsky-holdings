@@ -1736,6 +1736,7 @@ function periodBridge(row,cutoff) {
     // quarter is never a balance-sheet change or a separately filed amount.
     const coherent=annual && ytd && year.prior && gap>=75 && gap<=105 &&
       days(ytd.start,year.prior)===1 && days(end,ytd.start)+1>=255 &&
+      (annual.start==null || annual.start===ytd.start) &&
       annual.tag===ytd.tag && annual.filed>=q.filed && annual.accession!==q.accession;
     const residual=coherent?annual.value-ytd.value:null;
     return {key,section:line.section,annual,interim,ytd,
@@ -1749,14 +1750,30 @@ function periodBridge(row,cutoff) {
         t.current_ytd_fcf,t.prior_ytd_fcf].every(Number.isFinite) || t.capex<0) return null;
     const pair=["operating_cash","capex"].map(key=>lines.find(x=>x.key===key));
     const current=pair.map(x=>gap>=-105?x.interim:x.ytd);
-    if (!pair.every(x=>x.annual) || !current.every(x=>x && days(x.start,year.period)===1) ||
+    if ((t.cik!=null && !issuer(t.cik)) || !sameAnnualFiling(...pair.map(x=>x.annual)) ||
+        pair.some(x=>x.annual.filed>q.filed || x.annual.accession===q.accession ||
+          year.prior && !adjacentFiscalStart(x.annual,year.prior)) ||
+        !current.every(x=>x && days(x.start,year.period)===1) ||
         current[1].value<0 || pair[1].annual.value<0 || pair[1].annual.value+current[1].value<t.capex) return null;
     const links=[];
     for (const role of ["current","prior"]) {
       const sources=t.evidence?.[role];
       if (!Array.isArray(sources) || sources.length!==2) return null;
+      if (new Set(sources.map(s=>s?.start).filter(d=>d!=null)).size>1) return null;
+      const expectedEnd=role==="current"?end:t.comparable_end;
+      const priorStart=pair.find(x=>x.annual.start)?.annual.start;
       for (const [i,s] of sources.entries()) {
+        const expectedStart=role==="current"?current[i].start:priorStart;
         if (s?.tag!==current[i].tag || !validAcc(s.accession) || !date(s.filed) || s.filed>=cutoff ||
+            s.filed!==sources[0].filed || s.accession!==sources[0].accession ||
+            s.accession===pair[0].annual.accession || s.filed>q.filed || (s.accession===q.accession && s.filed!==q.filed) ||
+            (s.cik!=null && !issuer(s.cik)) || (s.unit!=null && s.unit!=="USD") ||
+            (s.currency!=null && s.currency!=="USD") || (s.taxonomy!=null && s.taxonomy!=="us-gaap") ||
+            (s.form!=null && (s.accession===q.accession?s.form!==q.form:!["10-Q","10-Q/A"].includes(s.form))) ||
+            (s.end!=null && s.end!==expectedEnd) ||
+            (s.start!=null && (!date(s.start) || (expectedStart!=null && s.start!==expectedStart) ||
+              role==="prior" && year.prior && days(s.start,year.prior)!==1 ||
+              Math.abs(days(expectedEnd,s.start)-days(end,current[i].start))>14)) ||
             (role==="current"?(s.filed!==q.filed || s.accession!==q.accession):s.filed<t.comparable_end)) return null;
         links.push({role,key:pair[i].key,filed:s.filed,accession:s.accession,url:quarterURL(s.accession)});
       }
