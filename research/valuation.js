@@ -152,10 +152,44 @@ function modelTemplates(row){
 let valuationCompany=null,valuationState=null;
 function valElement(tag,text,className){const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(className)el.className=className;return el;}
 function renderFinancialTable(section){const wrap=valElement('div',undefined,'val-table-wrap'),table=valElement('table',undefined,'val-table'),head=document.createElement('thead'),tr=document.createElement('tr');table.append(valElement('caption',section.title));for(const cell of section.headers)tr.append(valElement('th',showValue(cell)));head.append(tr);table.append(head);const body=document.createElement('tbody');for(const record of section.rows){const row=valElement('tr',undefined,record.total?'val-total':'');for(const cell of record.cells||record){const td=valElement('td',showValue(cell));if(typeof cell==='string'&&cell.startsWith('https://www.sec.gov/')){td.replaceChildren();const a=valElement('a','Open filing ↗');a.href=cell;a.target='_blank';a.rel='noopener noreferrer';td.className='val-source';td.append(a);}row.append(td);}body.append(row);}table.append(body);wrap.append(table);return wrap;}
+// A comparative column can change classification in a later filing. Never
+// treat a missing payment in that filing as either zero or the earlier line.
+function matchedCashReceipts(row,cutoff) {
+  const t=row.trailing;
+  if (!t?.evidence && !cutoff) return true; // arithmetic-only, unpublished model
+  const day=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  if (!day(t?.period_end) || !day(t.comparable_end) || !day(t.annual_end) ||
+      !(t.comparable_end<t.annual_end && t.annual_end<t.period_end)) return false;
+  const gap=(Date.parse(t.period_end)-Date.parse(t.comparable_end))/86400000;
+  if (gap<350 || gap>380 || (cutoff!=null && !day(cutoff))) return false;
+  const tags=["NetCashProvidedByUsedInOperatingActivities","PaymentsToAcquirePropertyPlantAndEquipment"];
+  for (const role of ["current","prior"]) {
+    const sources=t.evidence?.[role], end=role==="current"?t.period_end:t.comparable_end;
+    if (!Array.isArray(sources) || sources.length!==2) return false;
+    for (const [i,x] of sources.entries()) {
+      if (x?.tag!==tags[i] || typeof x.accession!=="string" ||
+          !/^\d{10}-\d\d-\d{6}$/.test(x.accession) || !Number(x.accession.slice(0,10)) ||
+          !Number(x.accession.slice(-6)) || !day(x.filed) || x.filed<end ||
+          (cutoff && x.filed>=cutoff) || x.filed!==sources[0].filed ||
+          x.accession!==sources[0].accession || x.filed>t.evidence.current[0].filed ||
+          (x.accession===t.evidence.current[0].accession && x.filed!==t.evidence.current[0].filed) ||
+          (x.start!=null && (!day(x.start) || x.start>end)) ||
+          (x.end!=null && x.end!==end) || (x.form!=null && !["10-Q","10-Q/A"].includes(x.form)) ||
+          (x.taxonomy!=null && x.taxonomy!=="us-gaap") || (x.currency!=null && x.currency!=="USD") ||
+          (x.unit!=null && x.unit!=="USD") ||
+          (x.cik!=null && (!/^\d{1,10}$/.test(x.cik) || Number(x.cik)!==Number(row.cik)))) return false;
+    }
+    if (sources[0].start!=null && sources[1].start!=null && sources[0].start!==sources[1].start) return false;
+  }
+  return true;
+}
 function interimModelEvidence(row) {
   const filing = row.quarterly_filing;
   const t=row.trailing, annual=publishedStatementFCF(row.metrics);
+  const cutoff=typeof report==="undefined"?undefined:report.as_of;
   const trailing=t?.status==="available" && annual!==null && t.annual_end===row.period_end &&
+    matchedCashReceipts(row,cutoff) &&
     publishedStatementFCF(t)!==null && Number.isFinite(t.current_ytd_fcf) && Number.isFinite(t.prior_ytd_fcf) &&
     annual+t.current_ytd_fcf-t.prior_ytd_fcf===t.free_cash_flow ? t : null;
   const annualPeriod = row.period_end || "Annual period unavailable";
