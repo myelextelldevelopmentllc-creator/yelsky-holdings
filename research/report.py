@@ -94,6 +94,20 @@ def write_report_chunks(data: dict, output: Path, target_bytes: int = 1024 * 102
     return dict(data, rows=[], row_chunks=chunks, row_count=len(data["rows"]), data_build_id=build_id)
 
 
+def _fx_reference_archive(as_of: str) -> list[dict]:
+    """Keep weekly H.10 observations together until the weekly release date."""
+    editions = json.loads(Path(__file__).with_name("fx_reference_editions.json").read_text(encoding="utf-8"))
+    cutoff = date.fromisoformat(as_of)
+    eligible = []
+    for edition in editions:
+        published = date.fromisoformat(edition["release"])
+        if any(date.fromisoformat(day) > published for day in edition["dates"]):
+            raise ValueError("FX observation after its publication")
+        if published <= cutoff:
+            eligible.append(edition)
+    return eligible
+
+
 def _nass_corn_archive(as_of: str) -> dict:
     """Include only USDA editions public by the report date, even in page source."""
     archive = json.loads(Path(__file__).with_name("nass_corn.json").read_text(encoding="utf-8"))
@@ -292,6 +306,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     data["financial_history_root"] = financial_dir.name
     if issuer_mode:
         data["sec_issuers"] = len(cache)
+        data["fx_reference"] = _fx_reference_archive(as_of)
         # Oct 2025 is a comparison printed in the Dec 2026 issue, not an earlier vintage.
         if as_of >= "2026-12-08":
             edition = json.loads(Path(__file__).with_name("census_goods_202610.json").read_text(encoding="utf-8"))

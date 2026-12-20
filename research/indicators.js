@@ -109,6 +109,183 @@ function showDailySpreads(panel,series,rates,stamp) {
       ["Observation","WTI","Brent","Henry Hub","Brent − WTI"],rows));
 }
 
+// H.10 is released weekly. Its daily columns must stay behind the weekly
+// publication date. Preserve published precision, including trailing zeros.
+function officialFxBook(editions,through) {
+  const date=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  const invalid=()=>{throw Error("The FX archive failed validation. Check dates, units and original values.");};
+  if (!date(through) || !Array.isArray(editions) || editions.length>64) invalid();
+  const seen=new Set(), book=[];
+  for (const entry of editions) {
+    if (!entry || !date(entry.release)) invalid();
+    if (entry.release>through) continue;
+    const {source,release,anchor,inverted,link,dates,rates}=entry;
+    const fed=source==="H10", stamp=release.replaceAll("-","");
+    const codes=(fed?"AUD BRL CAD CNY DKK EUR HKD INR JPY MYR MXN NZD NOK SGD ZAR KRW LKR SEK CHF TWD THB GBP VES":
+      "USD JPY CZK DKK GBP HUF PLN RON SEK CHF ISK NOK TRY AUD BRL CAD CNY HKD IDR ILS INR KRW MXN MYR NZD PHP SGD THB ZAR").split(" ");
+    const path=fed?"https://www.federalreserve.gov/releases/h10/"+stamp+"/":
+      "https://www.ecb.europa.eu/stats/exchange/eurofxref/shared/pdf/"+release.slice(0,4)+"/"+release.slice(5,7)+"/"+stamp+".pdf";
+    if ((!fed && source!=="ECB") || typeof link!=="string" || link!==path || anchor!==(fed?"USD":"EUR") ||
+        !Array.isArray(inverted) || JSON.stringify(inverted)!==JSON.stringify(fed?["AUD","EUR","NZD","GBP"]:[]) ||
+        !Array.isArray(dates) || dates.length!==(fed?5:1) || !Array.isArray(rates) || rates.length!==codes.length)
+      invalid();
+    if (fed) {
+      const lag=(Date.parse(release)-Date.parse(dates[0]))/86400000;
+      // The week starting October 5 was released on Tuesday after the US holiday.
+      if (lag!==(dates[0]==="2026-10-05"?8:7)) invalid();
+    }
+    for (const [i,row] of rates.entries()) {
+      if (!Array.isArray(row) || row[0]!==codes[i] || row.length!==dates.length+1) invalid();
+      for (const amount of row.slice(1)) {
+        if (amount===null && fed) continue;
+        if (typeof amount!=="string" || !(fed?/^(0|[1-9]\d{0,6})\.\d{4}$/:/^(0|[1-9]\d{0,6})\.\d{1,6}$/).test(amount) ||
+            !(Number(amount)>0)) invalid();
+      }
+    }
+    dates.forEach((observation,i)=>{
+      const id=source+"-"+observation;
+      if (!date(observation) || observation>release || seen.has(id) ||
+          (fed?(new Date(observation).getUTCDay()!==i+1 ||
+            Date.parse(observation)-Date.parse(dates[0])!==i*86400000):observation!==release)) invalid();
+      seen.add(id);
+      const rows=rates.map(row=>{
+        const code=row[0], value=row[i+1], reverse=inverted.includes(code);
+        return {code,value,numerator:reverse?anchor:code,denominator:reverse?code:anchor};
+      });
+      book.push({id,name:fed?"Federal Reserve H.10":"European Central Bank",source,anchor,observation,release,link,rows});
+    });
+  }
+  return book.sort((a,b)=>b.observation.localeCompare(a.observation)||a.source.localeCompare(b.source));
+}
+
+// One published table, one observation. Normalize both legs to units per
+// anchor currency and divide quote by base. A missing observation stays missing.
+function officialFxCross(snapshot,base,quote) {
+  if (!snapshot || !Array.isArray(snapshot.rows) || base===quote) return null;
+  const anchor=snapshot.anchor;
+  const leg=currency=>{
+    if (currency===anchor) return {rate:1,expression:"1"};
+    const row=snapshot.rows.find(r=>r.code===currency);
+    if (!row || row.value===null || !Number.isFinite(Number(row.value)) || !(Number(row.value)>0)) return null;
+    const inverse=row.numerator===anchor;
+    return {rate:inverse?1/Number(row.value):Number(row.value),expression:inverse?"(1 ÷ "+row.value+")":row.value};
+  };
+  const numerator=leg(quote),denominator=leg(base);
+  if (!numerator || !denominator) return null;
+  const direct=snapshot.rows.find(r=>r.numerator===quote && r.denominator===base);
+  const value=direct?Number(direct.value):numerator.rate/denominator.rate;
+  if (!Number.isFinite(value) || value<=0) return null;
+  return {value,original:direct?.value??null,expression:numerator.expression+" ÷ "+denominator.expression,
+    kind:direct?"Published":base===anchor || quote===anchor?"Reciprocal":"Derived cross"};
+}
+
+function showOfficialFx(panel,editions,through) {
+  if (editions==null || (Array.isArray(editions) && !editions.length)) return;
+  const wrap=tn("details"), controls=tn("div",undefined,"monitor-controls");
+  wrap.id="official-fx-reference";
+  const field=(title,id,type)=>{
+    const label=tn("label",title+" "), el=tn(type);
+    el.id="official-fx-"+id;
+    el.setAttribute("aria-label",title);
+    label.append(el);
+    controls.append(label);
+    return el;
+  };
+  const day=field("FX release cutoff","cutoff","input"),source=field("Official FX observation","source","select");
+  const base=field("FX base currency","base","select"),quote=field("FX quote currency","quote","select");
+  day.type="date";
+  day.max=day.value=through;
+  const output=tn("div"), status=tn("p","","val-note");
+  output.id="official-fx-result";
+  status.setAttribute("role","status");
+  let book=[];
+  function render() {
+    output.replaceChildren();
+    status.textContent="";
+    const entry=book.find(s=>s.id===source.value);
+    if (!entry) return;
+    const a=base.value,b=quote.value;
+    const rate=officialFxCross(entry,a,b);
+    const value=r=>r.original??String(Number(r.value.toPrecision(10)));
+    if (a===b) status.textContent="Choose two different currencies.";
+    else if (!rate) status.textContent="No published rate for this pair and observation. No value carried forward.";
+    else {
+      status.textContent=rate.kind+" · "+value(rate)+" "+b+" per "+a;
+      if (rate.original===null) output.append(tn("p","Calculation · "+rate.expression+" = "+value(rate)+" "+b+" per "+a,"val-note"));
+      const reverse=officialFxCross(entry,b,a);
+      output.append(tn("p","Reverse pair · "+value(reverse)+" "+a+" per "+b+" · "+reverse.kind,"val-note"));
+    }
+    output.append(tn("p",entry.name+" · observation "+entry.observation+" · release "+entry.release,"val-note"),
+      connectedLink("Open dated release ↗",entry.link),
+      tn("p","Published directions are preserved. Derived pairs use both legs from this observation only. ND means no data.","val-note"));
+    const details=tn("details");
+    details.append(tn("summary","Published rates · "+entry.rows.length+" currencies"),
+      terminalTable(["Currency","Published value","Units"],
+        entry.rows.map(r=>[r.code,r.value??"ND",r.numerator+" per "+r.denominator])));
+    output.append(details);
+    const history=book.filter(x=>x.source===entry.source && x.observation<=entry.observation);
+    if (history.length>1 && a!==b) {
+      const rows=history.map(x=>{
+        const r=officialFxCross(x,a,b);
+        return [x.observation,r?value(r):"ND",r?.kind??"No observation",connectedLink(x.release+" ↗",x.link)];
+      });
+      const trail=tn("details");
+      trail.append(tn("summary",b+" per "+a+" · "+entry.name+" · "+rows.length+" dates"),
+        terminalTable(["Observation",b+" per "+a,"Calculation","Published"],rows));
+      output.append(trail);
+    }
+  }
+  function selectObservation() {
+    const entry=book.find(s=>s.id===source.value);
+    const wantedBase=base.value,wantedQuote=quote.value;
+    base.replaceChildren();
+    quote.replaceChildren();
+    if (!entry) {render();return;}
+    const codes=[entry.anchor,...entry.rows.map(r=>r.code)];
+    for (const code of codes) {
+      base.add(new Option(code,code));
+      quote.add(new Option(code,code));
+    }
+    base.value=codes.includes(wantedBase)?wantedBase:"EUR";
+    quote.value=codes.includes(wantedQuote)?wantedQuote:"USD";
+    render();
+  }
+  const invert=tb("Reverse pair",()=>{
+    const a=base.value;
+    base.value=quote.value;
+    quote.value=a;
+    render();
+  });
+  controls.append(invert);
+  function refresh() {
+    const previous=source.value;
+    source.replaceChildren();
+    output.replaceChildren();
+    status.textContent="";
+    book=[];
+    if (!day.value || !day.validity.valid || day.value>through) status.textContent="Choose a release cutoff through "+through+".";
+    else {
+      try {book=officialFxBook(editions,day.value);}
+      catch (error) {status.textContent=error.message;}
+      if (!book.length && !status.textContent) status.textContent="No reference edition published by this date.";
+    }
+    for (const el of [source,base,quote,invert]) el.disabled=!book.length;
+    if (!book.length) {base.replaceChildren();quote.replaceChildren();return;}
+    for (const item of book) source.add(new Option(item.observation+" · "+item.name,item.id));
+    if (book.some(item=>item.id===previous)) source.value=previous;
+    selectObservation();
+  }
+  day.oninput=refresh;
+  source.onchange=selectObservation;
+  base.onchange=quote.onchange=render;
+  wrap.append(tn("summary","FX reference history · Federal Reserve H.10 and ECB"),
+    tn("p","Board of Governors of the Federal Reserve System and European Central Bank. Historical reference values for information only. Do not use for trading.","val-note"),
+    controls,status,output);
+  panel.append(wrap);
+  wrap.ontoggle=()=>{if (wrap.open && !source.options.length) refresh();};
+}
+
 // A release table is separately dated. Do not splice it into a refresh or
 // substitute the BLS city-average series for national residential prices.
 function residentialDisplay(rows,checked,today,table) {
@@ -522,6 +699,7 @@ function initSourceDesk() {
   });
   $("global-economy").before(wrap);
   wrap.append(policyDesk(report.as_of),liquidityDesk(report.as_of));
+  showOfficialFx(wrap,report.fx_reference,report.as_of);
   mountForecastReview(wrap);
   const panel=tn("details",undefined,"connected-panel");
   panel.id="provider-status";
