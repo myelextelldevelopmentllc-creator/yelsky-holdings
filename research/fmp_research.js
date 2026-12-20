@@ -778,7 +778,7 @@ function disclosureCue(line,topic) {
       "Plan wording":/\b(implemented|completed|laid off|eliminated)\b/i.test(line)?
       "Implementation wording":/\bapproved\b/i.test(line)?"Approval wording":
       /\bnotified\b/i.test(line)?"Notification wording":
-      /\b(?:planned|plan to|plans? for|will (?:reduce|eliminate|lay off)|scheduled for implementation|to be implemented)\b/i.test(line)?"Plan wording":"Status unresolved";
+      /\b(?:planned|plan to|plans? for|will (?:reduce|eliminate|lay off|cut|terminate|implement)|scheduled for implementation|to be implemented)\b/i.test(line)?"Plan wording":"Status unresolved";
     const pct=line.match(/\b(?:100(?:\.0+)?|\d{1,2}(?:\.\d+)?)\s*%/g) || [];
     const percentage=pct.length===1?"Percentage mentioned "+pct[0]:pct.length?"Multiple percentages":"";
     const timing=/\beffective immediately\b/i.test(line)?"Relative date only":"";
@@ -949,7 +949,9 @@ function filingPassages(lines,documentName,contract=false) {
       line.replace(/\bMay\s+\d{1,2},\s+\d{4}\b/gi," "));
     const negated=/\b(?:not|no|never|denied|without|neither|withdrawn|rescinded)\b/i.test(line);
     const actor=line.match(/\b(?:SEC|DOJ|FTC|FDA|EPA|CFPB|OCC|Office of the Comptroller of the Currency|Federal Reserve|Department of Justice|Securities and Exchange Commission)\b/i)?.[0];
-    const effective=passageDate(line);
+    // A date in a proposed or withdrawn action cannot establish effectiveness.
+    const suspended=/\b(?:postponed|rescheduled|delayed|cancell?ed|abandoned|proposed|pending|subject to|expects? to|intends? to|plans? to)\b/i.test(line);
+    const effective=uncertain || negated || suspended ? null : passageDate(line);
     const context=[];
     for(let i=index+1;i<=index+2 && i<lines.length;i++) {
       if (/^(?:section|item|article)\s+[A-Z0-9]/i.test(lines[i])) break;
@@ -967,7 +969,7 @@ function filingPassages(lines,documentName,contract=false) {
     }
     const caveat=negated?"Negation or withdrawal":uncertain?"Conditional":"Review";
     if (!contract) {
-      if (/\b(?:layoffs?|laid off|reduc(?:e|es|ed|ing) (?:its|our|the(?: company['’]s)?) (?:global )?work[ -]?force(?! (?:costs?|expenses?|spending|turnover)\b)|work[ -]?force reductions?|reductions? in (?:work[ -]?)?force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i.test(line))
+      if (/\b(?:layoffs?|laid off|(?:will|plans? to) (?:cut|eliminate|terminate) (?:approximately )?[\d,]+ (?:jobs|positions|employees)|reduc(?:e|es|ed|ing) (?:its|our|the(?: company['’]s)?) (?:global )?work[ -]?force(?! (?:costs?|expenses?|spending|turnover)\b)|work[ -]?force reductions?|reductions? in (?:work[ -]?)?force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i.test(line))
       {
         const counts=line.match(/(?<![\d.,-])(?:~\s*|\b(?:about|approximately|roughly|nearly|over|under) )?\b(?:\d{1,3}(?:,\d{3})+|\d+) (?:positions|employees and contract workers|employees|jobs|workers|FTEs|staff members|staff|members of (?:its|our) workforce)\b/gi)||[];
         const detail=counts.length===1?counts[0]:counts.length?"Multiple counts · review":"Count not extracted";

@@ -167,3 +167,16 @@ for(const edge of [
 for(const staff of ["~190 employees","190 FTEs","190 staff","190 staff members","190 positions"])
   assert.equal(line("The workforce reduction affects "+staff+".").detail,staff);
 console.log("Planned implementation and effective disclosures remain separate");
+
+for(const phrase of [
+  "The reduction in force may become effective December 31, 2025.",
+  "We did not implement the workforce reduction effective September 1, 2025.",
+  "A proposed reduction in force effective 2025-12-01 was postponed.",
+  "The OCC consent order effective 2025-03-19 was withdrawn.",
+  "Our layoffs effective 2025-02-28 were canceled.",
+  "The workforce reduction is subject to approval, effective May 1, 2025."
+]) assert.equal(line(phrase).effective,null);
+for(const phrase of ["cut 500 jobs","terminate 500 employees","implement a workforce reduction","eliminate 200 positions"])
+  assert.match(line("We will "+phrase+".").cue,/Plan wording/);
+assert.equal(line("We eliminated 200 positions effective May 1, 2025.").effective,"2025-05-01");
+console.log("Unconfirmed effective dates suppressed and projected employment cuts flagged");
