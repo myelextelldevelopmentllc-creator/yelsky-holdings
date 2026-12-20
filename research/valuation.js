@@ -191,12 +191,234 @@ async function openValuation(row){
   }
   if(valuationCompany===row)renderValuationStudio();
 }
+// Filed supplemental tables only. No series is backfilled with a later release,
+// a third-party adjusted close, diluted EPS shares or a different issuer's debt.
+function datedValueBridge(archive,cik,cutoff) {
+  const iso=v=>typeof v==="string" && /^\d{4}-\d\d-\d\d$/.test(v) &&
+    Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0,10)===v;
+  const error=()=>{throw Error("Capitalization evidence failed validation. No values are shown.");};
+  const amount=v=>Number.isFinite(v) && v>=0 && v<1e12;
+  const count=v=>Number.isSafeInteger(v) && v>=0 && v<=1e10;
+  const matches=(a,b,tolerance=1e-6)=>Math.abs(a-b)<=tolerance;
+  if(!Array.isArray(archive) || typeof cik!=="string" || !/^\d{10}$/.test(cik) || !iso(cutoff)) error();
+  const candidates=archive.filter(f=>f?.cik===cik);
+  if(!candidates.length) return [];
+  const realty=cik==="0000726728", company=candidates[0];
+  if(candidates.length!==1 || !["0000726728","0000765880"].includes(cik) ||
+      company.currency!=="USD" || company.ticker!==(realty?"O":"DOC") ||
+      !Array.isArray(company.rows) || company.rows.length>120 || !Array.isArray(company.debtLabels) ||
+      company.debtLabels.length!==(realty?4:2)) error();
+  const periods=new Set(),accessions=new Set(),points=[];
+  for(const r of company.rows) {
+    if(!iso(r?.filed)) error();
+    if(r.filed>=cutoff) continue;
+    const {period,filed,accession,shares,price,otherShares}=r;
+    if(!iso(period) || period>filed || periods.has(period) || accessions.has(accession) ||
+        typeof accession!=="string" || !/^\d{10}-\d{2}-\d{6}$/.test(accession) ||
+        accession.slice(11,13)!==filed.slice(2,4) || r.form!=="8-K" || r.attachment!=="99.2") error();
+    periods.add(period);
+    accessions.add(accession);
+    const folder="https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/";
+    const quarter=["03-31","06-30","09-30","12-31"].indexOf(period.slice(5))+1;
+    const document=realty?"realtyincomeq"+quarter+period.slice(0,4)+"supple.htm":
+      "ex992"+period.slice(5,7)+period.slice(8,10)+period.slice(0,4)+".pdf#page="+r.page;
+    if (!quarter || r.index!==folder+accession+"-index.htm" || r.exhibit!==folder+document ||
+        !Number.isInteger(r.page) || r.page<1 || r.page>100 || r.shareUnit!=="thousands" ||
+        !count(shares) || shares===0 || !count(otherShares) || !amount(price) || !price || price>1e6 ||
+        !matches(price*100,Math.round(price*100)) || !Array.isArray(r.debtParts) ||
+        r.debtParts.length!==company.debtLabels.length || !r.debtParts.every(amount) ||
+        !amount(r.equity) || !amount(r.enterprise)) error();
+    const thousands=!realty || period<"2025-09-30";
+    const scale=thousands?1000:1;
+    if (r.amountUnit!==(thousands?"USD thousands":"USD millions") ||
+        r.summaryUnit!==(realty?"USD millions":"USD thousands")) error();
+    const calculated=shares*price/1000,units=otherShares*price/1000;
+    const equity=r.equity/scale,parts=r.debtParts.map(v=>v/scale);
+    const debt=parts.reduce((a,b)=>a+b,0);
+    const enterprise=r.enterprise/(realty?1:1000);
+    let common=calculated,other=units,cash=null,method;
+    if(realty) {
+      const digits=thousands || period==="2026-03-31"?0:1;
+      const tolerance=0.5/scale/10**digits+1e-7;
+      const basis=period<"2025-12-31"?"Cash and cash equivalents":"Pro-rata cash and cash equivalents";
+      if(![r.cash,r.common,r.other,r.debt,r.totalMarket].every(amount) ||
+          r.amountDigits!==digits || r.cashBasis!==basis || !matches(debt,r.debt/scale) ||
+          !matches(calculated,r.common/scale,tolerance) || !matches(units,r.other/scale,tolerance) ||
+          !matches(equity,(r.common+r.other)/scale) || Math.round(equity)!==r.summaryEquity ||
+          Math.round(r.debt/scale)!==r.summaryDebt || Math.round(r.cash/scale)!==r.summaryCash ||
+          r.summaryEquity+r.summaryDebt!==r.totalMarket || r.totalMarket-r.summaryCash!==r.enterprise) error();
+      common=r.common/scale;
+      other=r.other/scale;
+      cash=r.cash/scale;
+      method="Equity + pro-rata debt − "+basis.toLowerCase();
+    } else {
+      if (r.debtNetLabel!==(period==="2026-03-31") || !matches(calculated+units,equity,0.000501) ||
+          r.cash!==undefined || r.common!==undefined || r.other!==undefined) error();
+      method="Equity + consolidated debt + joint venture debt"+(r.debtNetLabel?" (both labeled net)":"");
+    }
+    const reconstruction=realty?equity+debt-cash:equity+debt;
+    if(!matches(reconstruction,enterprise,realty?0.500001:1e-6)) error();
+    points.push({period,filed,accession,shares,otherShares,price,common,other,calculated,units,
+      equity,parts,debt,cash,enterprise,reconstruction,residual:enterprise-reconstruction,
+      method,debtNetLabel:r.debtNetLabel,commonReported:realty,cashBasis:r.cashBasis,exhibit:r.exhibit,index:r.index,page:r.page,
+      originalUnit:r.amountUnit,summaryUnit:r.summaryUnit,summaryEquity:r.summaryEquity,
+      summaryDebt:r.summaryDebt,summaryCash:r.summaryCash,totalMarket:r.totalMarket});
+  }
+  points.sort((a,b)=>a.period.localeCompare(b.period));
+  for(const [i,current] of points.entries()) {
+    if(!i) continue;
+    const previous=points[i-1];
+    const priceEffect=previous.shares*(current.price-previous.price)/1000;
+    const sharesEffect=(current.shares-previous.shares)*current.price/1000;
+    current.change={from:previous.period,priceEffect,sharesEffect,
+      common:current.common-previous.common,
+      rounding:current.common-previous.common-priceEffect-sharesEffect,
+      enterprise:current.method===previous.method?current.enterprise-previous.enterprise:null};
+  }
+  return points;
+}
+
+function mountDatedValueBridge(root,archive,model,through) {
+  if (!Array.isArray(archive) || !archive.length) return;
+  const panel=valElement("details"),controls=valElement("div",undefined,"monitor-controls");
+  panel.id="dated-value-bridge";
+  const body=valElement("div"),status=valElement("p","","val-note"),detail=valElement("div");
+  status.setAttribute("role","status");
+  const field=(label,kind="select")=>{
+    const el=valElement(kind),group=valElement("label",label+" ");
+    el.setAttribute("aria-label",label);
+    group.append(el);
+    controls.append(group);
+    return el;
+  };
+  const company=field("Capitalization issuer"), cutoff=field("Filed before","input"), measure=field("History measure");
+  cutoff.type="date";
+  cutoff.max=cutoff.value=through;
+  for(const [k,v] of [["common","Common market cap"],["enterprise","Enterprise value"],["equity","Equity including units"]])
+    measure.add(new Option(v,k));
+  const fixed=(v,n=3)=>v==null?"—":(Math.abs(v)<0.5/10**n?0:v).toLocaleString("en-US",
+    {minimumFractionDigits:n,maximumFractionDigits:n});
+  const link=(title,href)=>{
+    const a=valElement("a",title+" ↗");
+    a.href=href;
+    a.target="_blank";
+    a.rel="noopener noreferrer";
+    return a;
+  };
+  const note=text=>valElement("p",text,"val-note");
+  const empty=()=>{body.replaceChildren();detail.replaceChildren();status.textContent="";};
+  function inspect(firm,p) {
+    detail.replaceChildren();
+    const title=valElement("h4",firm.ticker+" · "+p.period+" · filed "+p.filed);
+    const sources=note("8-K · ");
+    sources.append(link(p.accession,p.index)," · ",link("Exhibit 99.2 · p. "+p.page,p.exhibit));
+    detail.append(title,sources,note("Original table in "+p.originalUnit+", shares and units in thousands. "+
+      "Period-end price in USD per share. All values below are USD millions."),
+      terminalTable(["Component","Calculation or basis","Value"],[
+        ["Common stock",fixed(p.shares,0)+" × $"+fixed(p.price,2)+" ÷ 1,000",fixed(p.calculated,5)],
+        [firm.otherClass,fixed(p.otherShares,0)+" × $"+fixed(p.price,2)+" ÷ 1,000",fixed(p.units,5)],
+        ["Reported equity","Common stock and units",fixed(p.equity)],
+        ...p.parts.map((amount,i)=>[firm.debtLabels[i]+(p.debtNetLabel?", net":""),
+          firm.debtBasis,fixed(amount)]),
+        ...(p.cash===null?[]:[[p.cashBasis,"Deduct once",fixed(-p.cash)]]),
+        ["Calculated EV",p.method,fixed(p.reconstruction)],
+        ["Reported EV","As presented by the issuer",fixed(p.enterprise)],
+        ["Difference","Reported EV − calculated EV",fixed(p.residual)]
+      ]));
+    if(p.commonReported) detail.append(note("Published common stock "+fixed(p.common)+" · partnership units "+fixed(p.other)+
+      ". The issuer rounds each component in its summary. "+fixed(p.summaryEquity,0)+" + "+fixed(p.summaryDebt,0)+
+      " = "+fixed(p.totalMarket,0)+" in market value. Subtract "+fixed(p.summaryCash,0)+" for EV of "+fixed(p.enterprise,0)+"."));
+    else detail.append(note("Common stock and partnership values are derived separately. Healthpeak reports their combined equity value. "+
+      "Its enterprise value adds both published debt lines. No separate cash deduction applies."));
+    if(p.change) {
+      const c=p.change;
+      detail.append(valElement("h4","Change since "+c.from+" · USD millions"),
+        terminalTable(["Common stock bridge","Basis","Change"],[
+          ["Price","Earlier share count × price change",fixed(c.priceEffect,5)],
+          ["Share count","Change in shares × current price",fixed(c.sharesEffect,5)],
+          ["Rounding","Difference from reported values",fixed(c.rounding,5)],
+          ["Common market cap","Price + shares + rounding",fixed(c.common,5)],
+          ["Reported EV",c.enterprise===null?"Presentation changed":"Same reported basis",fixed(c.enterprise)]
+        ]),note("Share changes are arithmetic effects. The table does not assign a cause to changes in share count."));
+    }
+  }
+  function draw() {
+    empty();
+    const firm=archive.find(item=>item.cik===company.value);
+    if(!firm) {
+      status.textContent=model && !Array.from(company.options).some(el=>el.value===model.cik)?
+        model.ticker+" · CIK "+model.cik+" · no matching issuer supplement. Choose a separate archive issuer to inspect.":
+        "Select an issuer supplement.";
+      return;
+    }
+    let points;
+    try {points=datedValueBridge(archive,company.value,cutoff.value);}
+    catch(e) {status.textContent=e.message;return;}
+    if(!points.length) {status.textContent="No eligible filing before this cutoff.";return;}
+    const key=measure.value;
+    status.textContent=(model && model.cik!==firm.cik?"Separate archive · ":"")+firm.name+" · CIK "+firm.cik+
+      " · "+points.length+" filings · USD millions · latest period "+points.at(-1).period;
+    const headers=["Period","Filed","Stock price ($)","Common shares (000s)","Common market cap",
+      "Equity incl. units","Debt","Cash deduction","Reported EV","Source"];
+    const visible=key==="enterprise"?[0,1,5,6,7,8,9]:key==="equity"?[0,1,4,5,9]:[0,1,2,3,4,9];
+    const rows=points.slice().reverse().map(p=>{
+      const row=[p.period,p.filed,fixed(p.price,2),fixed(p.shares,0),fixed(p.common),fixed(p.equity),
+        fixed(p.debt),p.cash===null?"Outside formula":fixed(p.cash),fixed(p.enterprise),link("8-K",p.index)];
+      return visible.map(i=>row[i]);
+    });
+    const selected=valElement("select"), label=valElement("label","Inspect period ");
+    selected.setAttribute("aria-label","Inspect capitalization period");
+    for(const p of points.slice().reverse()) selected.add(new Option(p.period,p.period));
+    selected.onchange=()=>inspect(firm,points.find(p=>p.period===selected.value));
+    label.append(selected);
+    body.append(terminalTable(visible.map(i=>headers[i]),rows),
+      note((points[0].commonReported?"Published":"Calculated")+" common market cap excludes partnership units. "+
+        "Reported EV follows each issuer’s own formula. Historical stock prices come from the same supplemental tables."),label);
+    selected.onchange();
+  }
+  function update(preferred) {
+    empty();
+    company.replaceChildren();
+    company.add(new Option("Select issuer",""));
+    if(!cutoff.value || !cutoff.validity.valid || cutoff.value>through) {
+      status.textContent="Choose a filing cutoff through "+through+".";
+      company.disabled=measure.disabled=true;
+      return;
+    }
+    try {
+      for(const firm of archive) {
+        if(datedValueBridge(archive,firm.cik,cutoff.value).length)
+          company.add(new Option(firm.ticker+" · "+firm.name,firm.cik));
+      }
+    } catch(e) {
+      company.replaceChildren();
+      status.textContent=e.message;
+      company.disabled=measure.disabled=true;
+      return;
+    }
+    company.disabled=measure.disabled=company.options.length<2;
+    if(company.disabled) {status.textContent="No eligible filing before this cutoff.";return;}
+    company.value=preferred??model?.cik??"";
+    if(!company.value) company.value="";
+    draw();
+  }
+  company.onchange=draw;
+  measure.onchange=draw;
+  cutoff.oninput=()=>update(company.value);
+  panel.append(valElement("summary","Historical market capitalization and enterprise value"),
+    note("SEC supplemental filings · archived issuer tables only. This selection leaves the financial model unchanged."),
+    controls,status,body,detail);
+  root.append(panel);
+  panel.ontoggle=()=>{if(panel.open && !company.options.length) update(model?.cik);};
+}
+
 function renderValuationStudio(){
   const root=$('valuation-studio');root.replaceChildren();const top=valElement('div',undefined,'val-top');root.append(top);top.append(valElement('span','YELSKY HOLDINGS / FINANCIAL MODEL WORKSPACE','eyebrow'),valElement('h2',valuationCompany?valuationCompany.ticker+' · '+valuationCompany.name:'From filings to a financial model.'),valElement('p','Review historical statements, edit assumptions, and inspect the forecast and valuation in one place. USD in millions unless stated. Decision cutoff: '+report.as_of+'.'));
   const controls=valElement('div',undefined,'val-controls'),searchLabel=valElement('label','Find a company'),search=document.createElement('input'),selectLabel=valElement('label','Company'),select=document.createElement('select');search.type='search';search.placeholder='Ticker or company name';search.setAttribute('aria-label','Find company for financial model');select.setAttribute('aria-label','Select company for financial model');searchLabel.append(search);selectLabel.append(select);controls.append(searchLabel,selectLabel);top.append(controls);
   function fill(){const q=search.value.trim().toLowerCase();select.replaceChildren();const rows=report.rows.filter(r=>(r.ticker+' '+r.name).toLowerCase().includes(q));const visible=rows.slice(0,150);if(!q&&valuationCompany&&!visible.includes(valuationCompany))visible.unshift(valuationCompany);for(const r of visible){const opt=document.createElement('option');opt.value=String(report.rows.indexOf(r));opt.textContent=r.ticker+' · '+r.name+' / '+r.exchange;opt.selected=r===valuationCompany;select.append(opt);}if(!rows.length){const opt=valElement('option','No matching companies');opt.value='';select.append(opt);}}
   fill();search.oninput=fill;select.onchange=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};const open=valElement('button','Open model','val-button');open.type='button';open.onclick=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};controls.append(open);
   bondWorkbench(root);
+  if(report.sec_issuers) mountDatedValueBridge(root,report.issuer_capitalization,valuationCompany,report.as_of);
   if(!valuationCompany){root.append(valElement('div','Search for a company and choose Open model. Historical figures remain available even when valuation inputs are incomplete.','val-body'));return;}
   if(report.sec_issuers) {
     mountAnnualReceipts(root,valuationCompany,report.as_of);

@@ -94,6 +94,25 @@ def write_report_chunks(data: dict, output: Path, target_bytes: int = 1024 * 102
     return dict(data, rows=[], row_chunks=chunks, row_count=len(data["rows"]), data_build_id=build_id)
 
 
+def _issuer_capitalization(as_of: str) -> list[dict]:
+    """Issuer supplements are an archive, independent of today's eligible stock list."""
+    cutoff = date.fromisoformat(as_of)
+    archive = json.loads(Path(__file__).with_name("issuer_capitalization.json").read_text(encoding="utf-8"))
+    result = []
+    for company in archive:
+        rows = []
+        for receipt in company["rows"]:
+            filed = date.fromisoformat(receipt["filed"])
+            if date.fromisoformat(receipt["period"]) > filed:
+                raise ValueError("Capitalization period follows its filing")
+            # Match the SEC report's exclusive filing cutoff, including same-day 8-Ks.
+            if filed < cutoff:
+                rows.append(receipt)
+        if rows:
+            result.append({**company, "rows": rows})
+    return result
+
+
 def _fx_reference_archive(as_of: str) -> list[dict]:
     """Keep weekly H.10 observations together until the weekly release date."""
     editions = json.loads(Path(__file__).with_name("fx_reference_editions.json").read_text(encoding="utf-8"))
@@ -307,6 +326,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     if issuer_mode:
         data["sec_issuers"] = len(cache)
         data["fx_reference"] = _fx_reference_archive(as_of)
+        data["issuer_capitalization"] = _issuer_capitalization(as_of)
         # Oct 2025 is a comparison printed in the Dec 2026 issue, not an earlier vintage.
         if as_of >= "2026-12-08":
             edition = json.loads(Path(__file__).with_name("census_goods_202610.json").read_text(encoding="utf-8"))
