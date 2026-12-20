@@ -123,6 +123,505 @@ function scoreCountryCohort(records,codes,year,known,cutoff,allowed) {
   return {rows,complete:complete.length,updates:[...updates].sort()};
 }
 
+// Public Census Schedule D code-sorted tables, observed 2026-12-20.
+// Preserve labels and leading zeroes. Navigation links are not data rows.
+const scheduleDObserved="2026-12-20";
+const scheduleDSource="https://www.census.gov/foreign-trade/schedules/d/distcode.html";
+const scheduleDText=`01|PORTLAND, ME
+0101|PORTLAND, ME
+0102|BANGOR, ME
+0103|EASTPORT, ME
+0104|JACKMAN, ME
+0105|VANCEBORO, ME
+0106|HOULTON, ME
+0107|FORT FAIRFIELD, ME
+0108|VAN BUREN, ME
+0109|MADAWASKA, ME
+0110|FORT KENT, ME
+0111|BATH, ME
+0112|BAR HARBOR, ME
+0115|CALAIS, ME
+0118|LIMESTONE, ME
+0121|ROCKLAND, ME
+0122|JONESPORT, ME
+0127|BRIDGEWATER, ME
+0131|PORTSMOUTH, NH
+0152|SEARSPORT, ME
+0182|MANCHESTER USER FEE AIRPORT, NH
+02|ST. ALBANS, VT
+0201|ST. ALBANS, VT
+0203|RICHFORD, VT
+0206|BEECHER FALLS, VT
+0207|BURLINGTON, VT
+0209|DERBY LINE, VT
+0211|NORTON, VT
+0212|HIGHGATE SPRINGS/ALBURG, VT
+04|BOSTON, MA
+0401|BOSTON, MA
+0402|SPRINGFIELD, MA
+0403|WORCESTER, MA
+0404|GLOUCESTER, MA
+0405|NEW BEDFORD, MA
+0406|PLYMOUTH, MA
+0407|FALL RIVER, MA
+0408|SALEM, MA
+0410|BRIDGEPORT,CT
+0411|HARTFORD. CT
+0412|NEW HAVEN,CT
+0413|NEW LONDON, CT
+0416|LAWRENCE, MA
+0417|LOGAN AIRPORT, MA
+0481|L.G. HANSCOM FIELD, MA
+05|PROVIDENCE, RI
+0501|NEWPORT, RI
+0502|PROVIDENCE, RI
+0503|MELLVILLE, RI
+07|OGDENSBURG, NY
+0701|OGDENSBURG, NY
+0704|MASSENA, NY
+0706|CAPE VINCENT, NY
+0708|ALEXANDRIA BAY, NY
+0712|CHAMPLAIN-ROUSES POINT, NY
+0714|CLAYTON, NY
+0715|TROUT RIVER, NY
+09|BUFFALO, NY
+0901|BUFFALO-NIAGARA FALLS, NY
+0903|ROCHESTER, NY
+0904|OSWEGO, NY
+0905|SODUS POINT, NY
+0906|SYRACUSE, NY
+0981|BINGHAMTON REGIONAL AIRPORT, NY
+0983|ITHICA TOMPKINS INTL AIR, ITHACA, NY
+10|NEW YORK CITY, NY
+1001|NEW YORK, NY
+1002|ALBANY, NY
+1003|NEWARK, NJ
+1004|PERTH AMBOY, NJ
+1012|JOHN F KENNEDY INTL AIRPORT, NY
+1068|NEWARK FEDEX ECCF, NJ
+1069|UPS, NEWARK, NJ
+1071|NYACC, JAMAICA, NY
+1072|DHL, JAMAICA, NY
+1073|EMERY WORLDWIDE, JAMAICA, NY
+1074|AIR FRANCE (MACH PLUS), JAMAICA, NY
+1078|TNT SKYPAK, JAMAICA, NY
+1081|MORRISTOWN AIRPORT, NJ
+11|PHILADELPHIA, PA
+1101|PHILADELPHIA, PA
+1102|CHESTER, PA
+1103|WILMINGTON, DE
+1104|PITTSBURGH, PA
+1106|WILKES-BARRE/SCRANTON, PA
+1108|PHILA. INTL. AIRPORT, PA
+1109|HARRISBURG, PA
+1113|GLOUCESTER CITY, NJ
+1119|ALLENTOWN, PA (LEHIGH VALLEY INTL AIRPT)
+1182|ATLANTIC CITY REGIONAL AIRPORT, NJ
+1183|TRENTON/MERCER COUNTY AIRPORT, NJ
+1195|UPS, PHILADELPHIA, PA
+13|BALTIMORE, MD
+1301|ANNAPOLIS, MD
+1302|CAMBRIDGE, MD
+1303|BALTIMORE, MD
+1304|CRISFIELD, MD
+1305|BALTIMORE-WASHINGTON INTL AIRPORT, MD
+14|NORFOLK, VA
+1401|NORFOLK-NEWPORT NEWS, VA
+1404|RICHMOND-PETERSBURG, VA
+1409|CHARLESTON, WV
+1410|FRONT ROYAL, VA
+1412|NEW RIVER VALLEY AIRPORT, VA
+15|WILMINGTON, NC
+1501|WILMINGTON, NC
+1502|WINSTON-SALEM, NC
+1503|DURHAM, NC
+1511|BEAUFORT-MOREHEAD CITY,NC
+1512|CHARLOTTE, NC
+16|CHARLESTON, SC
+1601|CHARLESTON, SC
+1602|GEORGETOWN, SC
+1603|GREENVILLE-SPARTANBRG, SC
+1604|COLUMBIA, SC
+1681|MYRTLE BEACH INTL AIRPORT, SC
+17|SAVANNAH, GA
+1701|BRUNSWICK, GA
+1703|SAVANNAH, GA
+1704|ATLANTA, GA
+18|TAMPA, FL
+1801|TAMPA, FL
+1803|JACKSONVILLE, FL
+1805|FERNANDINA BEACH, FL
+1807|BOCA GRANDE, FL
+1808|ORLANDO, FL
+1809|ORLANDO-SANFORD AIRPORT, FL
+1814|ST. PETERSBURG, FL
+1816|PORT CANAVERAL, FL
+1818|PANAMA CITY, FL
+1819|PENSACOLA, FL
+1821|PORT MANATEE, FL
+1822|FORT MYERS AIRPORT, FL
+1880|NAPLES MUNICIPAL USER FEE AIRP, FL
+1883|SARASOTA BRADENTON ARPT, FL
+1884|DAYTONA BEACH INT'L ARPT, FL
+1885|MELBOURNE REGIONAL AIRPORT, FL
+1887|LEESBURG REGIONAL AIRP, LEESBURG, FL
+1888|ORLANDO EXECUTIVE AIRPORT, FL
+1889|ST. AUGUSTINE AIRPORT, FL
+19|MOBILE, AL
+1901|MOBILE, AL
+1902|GULFPORT, MS
+1903|PASCAGOULA, MS
+1904|BIRMINGHAM, AL
+1910|HUNTSVILLE, AL
+20|NEW ORLEANS, LA
+2001|MORGAN CITY, LA
+2002|NEW ORLEANS, LA
+2003|LITTLE ROCK, AR
+2004|BATON ROUGE, LA
+2006|MEMPHIS, TN
+2007|NASHVILLE, TN
+2008|CHATTANOOGA, TN
+2010|GRAMERCY, LA
+2011|GREENVILLE, MS
+2015|VICKSBURG, MS
+2016|KNOXVILLE, TN
+2017|LAKE CHARLES, LA
+2018|SHREVEPORT/BOSSIER CITY, LA
+2027|TRI-CITIES AIRPORT, TN
+2095|FEDEX, MEMPHIS, TN
+21|PORT ARTHUR, TX
+2101|PORT ARTHUR, TX
+2102|SABINE, TX
+2103|ORANGE, TX
+2104|BEAUMONT, TX
+23|LAREDO, TX
+2301|BROWNSVILLE, TX
+2302|DEL RIO, TX
+2303|EAGLE PASS, TX
+2304|LAREDO, TX
+2305|HIDALGO, PHARR, TX
+2307|RIO GRANDE CITY, TX
+2309|PROGRESO, TX
+2310|ROMA, TX
+2383|VALLEY INTL AIRPORT, HARLINGEN, TX
+24|EL PASO, TX
+2401|YSLETA, TX
+2402|EL PASO, TX
+2403|PRESIDIO, TX
+2404|FABENS, TX
+2406|COLUMBUS, NM
+2407|ALBUQUERQUE, NM
+2408|SANTA TERESA, NM
+2481|SANTA TERESA AIRPORT, NM
+25|SAN DIEGO, CA
+2501|SAN DIEGO, CA
+2502|ANDRADE, CA
+2503|CALEXICO, CA
+2504|SAN YSIDRO
+2505|TECATE, CA
+2506|OTAY MESA
+2507|CALEXICO-EAST
+26|NOGALES, AZ
+2601|DOUGLAS, AZ
+2602|LUKEVILLE, AZ
+2603|NACO, AZ
+2604|NOGALES, AZ
+2605|PHOENIX, AZ
+2606|SASABE, AZ
+2608|SAN LUIS, AZ
+2609|TUCSON, AZ
+27|LOS ANGELES, CA
+2704|LOS ANGELES, CA
+2709|LONG BEACH, CA
+2712|VENTURA, CA
+2713|PORT HUENEME, CA
+2715|CAPITAN, CA
+2719|MORRO BAY, CA
+2720|LOS ANGELES INTL AIRPORT, CA
+2721|ONTARIO INTL AIRPORT, CA
+2722|LAS VEGAS, NV
+2775|TNT EXPRESS, LAX, CA
+2776|IBC PACIFIC
+2786|MEADOWS FIELD AIRPORT, CA
+2791|DHL-HUB, LOS ANGELES, CA
+2795|UPS-ONTARIO, CA
+28|SAN FRANCISCO, CA
+2801|SAN FRANCISCO INTL ARPT, CA
+2802|EUREKA, CA
+2803|FRESNO, CA
+2805|MONTEREY, CA
+2809|SAN FRANCISCO, CA
+2810|STOCKTON, CA
+2811|OAKLAND, CA
+2812|RICHMOND,CA
+2815|CROCKETT,CA
+2820|MARTINEZ,CA
+2821|REDWOOD CITY,CA
+2827|SELBY,CA
+2828|SAN JUAQUIN RIVER,CA
+2829|SAN PABLO BAY,CA
+2830|CARQUINEZ STRAIT,CA
+2833|RENO, NV
+2834|SAN JOSE INTL AIRPORT, CA
+2835|SACRAMENTO INT'L AIRPORT, CA
+2895|FEDEX, OAKLAND, CA
+29|COLUMBIA-SNAKE, OR
+2901|ASTORIA, OR
+2902|NEWPORT, OR
+2903|COOS BAY, OR
+2904|PORTLAND, OR
+2905|LONGVIEW, WA
+2907|BOISE, ID
+2908|VANCOUVER, WA
+2909|KALAMA, WA
+2910|PORTLAND INTL AIRPORT, OR
+30|SEATTLE, WA
+3001|SEATTLE, WA
+3002|TACOMA, WA
+3003|ABERDEEN-HOQUIAM, WA
+3004|BLAINE, WA
+3005|BELLINGHAM, WA
+3006|EVERETT, WA
+3007|PORT ANGELES, WA
+3008|PORT TOWNSEND, WA
+3009|SUMAS, WA
+3010|ANACORTES, WA
+3011|NIGHTHAWK, WA
+3012|DANVILLE, WA
+3013|FERRY, WA
+3014|FRIDAY HARBOR, WA
+3015|BOUNDARY, WA
+3016|LAURIER, WA
+3017|POINT ROBERTS, WA
+3018|KENMORE AIR HARBOR, WA
+3019|OROVILLE, WA
+3020|FRONTIER, WA
+3022|SPOKANE, WA
+3023|LYNDEN, WA
+3025|METALINE FALLS
+3026|OLYMPIA, WA
+3029|SEATTLE-TACOMA INTL ARPT
+3071|UPS, SEATTLE, WA
+3072|AVION BROKERS, SEATTLE, WA
+3073|DHL, SEATTLE, WA
+3074|AIRBORNE EXPRESS, SEATTLE, WA
+3082|GRANT COUNTY AIRPORT
+3095|UPS, SEATTLE, WA
+31|ANCHORAGE, AK
+3101|JUNEAU, AK
+3102|KETCHIKAN, AK
+3103|SKAGWAY, AK
+3104|ALCAN, AK
+3105|WRANGELL, AK
+3106|DALTON CACHE, AK
+3111|FAIRBANKS, AK
+3115|SITKA, AK
+3126|ANCHORAGE, AK
+3195|FEDEX, ANCHORAGE, AK
+3196|UPS, ANCHORAGE, AK
+32|HONOLULU, HI
+3201|HONOLULU, HI
+3202|HILO, HI
+3203|KAHULUI, HI
+3204|NAWILIWILI-PORT ALLEN,HI
+3205|HONOLULU INTL AIRPRT, HI
+3206|KONA, HI
+33|GREAT FALLS, MT
+3301|RAYMOND, MT
+3302|EASTPORT, ID
+3303|SALT LAKE CITY, UT
+3304|GREAT FALLS, MT
+3305|BUTTE, MT
+3306|TURNER, MT
+3307|DENVER, CO
+3308|PORTHILL, ID
+3309|SCOBY, MT
+3310|SWEETGRASS, MT
+3316|PIEGAN, MT
+3317|OPHEIM, MT
+3318|ROOSVILLE, MT
+3319|MORGAN, MT
+3321|WHITLASH, MT
+3322|DEL BONITA, MT
+3323|WILDHORSE, MT
+3324|KALISPELL AIRPORT
+3325|HAVRE, MT
+3384|CENTENNIAL AIRPORT, CO
+3385|EAGLE COUNTY REGIONAL AIRPORT
+3386|BOZEMAN YELLOWSTONE USER FEE AIRPORT, BELGRADE, MT
+34|PEMBINA, ND
+3401|PEMBINA, ND
+3403|PORTAL, ND
+3404|NECHE, ND
+3405|ST JOHN, ND
+3406|NORTHGATE, ND
+3407|WALHALLA, ND
+3408|HANNAH, ND
+3409|SARLES, ND
+3410|AMBROSE, ND
+3411|FARGO,ND
+3413|ANTLER, ND
+3414|SHERWOOD, ND
+3415|HANSBORO, ND
+3416|MAIDA, ND
+3417|FORTUNA, ND
+3419|WESTHOPE, ND
+3420|NOONAN, ND
+3421|CARBURY, ND
+3422|DUNSEITH, ND
+3423|WARROAD, MN
+3424|BAUDETTE, MN
+3425|PINECREEK, MN
+3426|ROSEAU, MN
+3427|GRAND FORKS, ND
+3430|LANCASTER, MN
+3433|WILLISTON AIRPORT, ND
+3434|MINOT AIRPORT, ND
+35|MINNEAPOLIS, MN
+3501|MINNEAPOLIS-ST. PAUL, MN
+3502|SIOUX FALLS, S.D.
+3510|DULUTH, MN-SUPERIOR, WI
+3511|ASHLAND, WI
+3512|OMAHA, NE
+3513|DES MOINES, IA
+3581|ROCHESTER USER FEE AIRP, ROCHESTER, MN
+36|DULUTH, MN
+3604|INTERNATIONAL FALLS-RANIER, MN
+3613|GRAND PORTAGE, MN
+37|MILWAUKEE, WI
+3701|MILWAUKEE, WI
+3702|MARINETTE, WI
+3703|GREEN BAY, WI
+3706|MANITOWOC, WI
+3708|RACINE, WI
+38|DETROIT, MI
+3801|DETROIT, MI
+3802|PORT HURON, MI
+3803|SAULT STE. MARIE, MI
+3804|SAGINAW/BAY CITY, MI
+3805|BATTLE CREEK, MI
+3806|GRAND RAPIDS, MI
+3807|DETROIT METRO AIRPORT, DETROIT, MI
+3808|ESCANABA, MI
+3809|MARQUETTE, MI
+3814|ALGONAC, MI
+3815|MUSKEGON, MI
+3816|GRAND HAVEN, MI
+3818|ROGERS CITY, MI
+3819|DETOUR, MI
+3842|PRESQUE ISLE, MI
+3843|ALPENA, MI
+3881|OAKLAND/PONTIAC AIRPORT
+3882|WILLOW RUN AIRPORT, YPSILANTI, MI
+3883|CAPITAL REGION INTL AIRPORT, LANSING, MI
+39|CHICAGO, IL
+3901|CHICAGO, IL
+3902|PEORIA, IL
+3905|GARY, IN
+3908|DAVENPORT, IA-ROCK ISLAND, IL
+3909|ROCKFORD AIRPORT, IL
+3910|CHICAGO MIDWAY INT'L AIRPORT, IL
+3971|TNT EXPRESS CONSIGNMENT, CHICAGO, IL
+3983|CHICAGO EXECUTIVE AIRPORT, IL
+3987|UFA UI WILLARD AIRPORT, SAVOY, IL
+41|CLEVELAND, OH
+4101|CLEVELAND, OH
+4102|CINCINNATI, OH
+4103|COLUMBUS, OH
+4104|DAYTON, OH
+4105|TOLEDO-SNADUSKY, OH
+4106|ERIE, PA
+4110|INDIANAPOLIS, IN
+4115|LOUISVILLE, KY
+4116|OWENSBORO-EVANSVILLE, KY
+4121|LORAIN, OH
+4122|ASHTABULA/CONNEAUT, OH
+4183|FORT WAYNE AIRPORT
+4184|BLUE GRASS AIRPORT
+4196|UPS COURIER
+4197|DHL CINCINNATI, OH
+4198|FEDEX, INDIANAPOLIS, IN
+45|ST LOUIS, MO
+4501|KANSAS CITY, MO
+4502|ST JOSEPH, MO
+4503|ST LOUIS, MO
+4504|WICHITA, KS
+4505|SPRINGFIELD, MO
+4581|MIDAMERICAN AIRPORT, IL
+49|SAN JUAN, PR
+4901|AGUADILLA, PR
+4904|FAJARDO, PR
+4907|MAYAGUEZ, PR
+4908|PONCE, PR
+4909|SAN JUAN, PR
+4913|SAN JUAN INTL AIRPORT, PR
+51|VIRGIN ISLANDS OF THE UNITED STATES
+5101|CHARLOTTE AMALIE, VI
+5102|CRUZ BAY, VI
+5104|CHRISTIANSTED, VI
+5105|FREDERIKSTED, VI
+52|MIAMI, FL
+5201|MIAMI, FL
+5202|KEY WEST, FL
+5203|PORT EVERGLADES, FL
+5204|WEST PALM BEACH, FL
+5205|FORT PIERCE, FL
+5206|MIAMI INTL AIRPORT, FL
+5210|FT. LAUDERDALE INTL AIRP, FL
+5295|UPS, MIAMI, FL
+5296|DHL, MIAMI, FL
+5297|FEDEX, MIAMI, FL
+5298|IBC COURIER HUB, FL
+53|HOUSTON-GALVESTON, TX
+5301|HOUSTON, TX
+5306|TEXAS CITY, TX
+5309|HOUSTON INTERCONTL AIRP, TX
+5310|GALVESTON, TX
+5311|FREEPORT, TX
+5312|CORPUS CHRISTI, TX
+5313|PORT LAVACA, TX
+5381|SUGAR LAND REG AIRP, SUGAR LAND, TX
+54|WASHINGTON, DC
+5401|WASHINGTON, DC
+5402|ALEXANDRIA, VA
+55|DALLAS/FT. WORTH, TX
+5501|DALLAS/FT. WORTH, TX
+5502|AMARILLO, TX
+5503|LUBBOCK, TX
+5504|OKLAHOMA CITY, OK
+5505|TULSA, OK
+5506|AUSTIN, TX
+5507|SAN ANTONIO, TX
+5582|MIDLAND INTL AIRPORT, MIDLAND, TX
+5583|FORTH WORTH ALLIANCE AIRP, TX
+5584|ADDISON AIRPORT, ADDISON, TX
+59|NORFOLK/MOBILE/CHARLESTON
+5901|NORFOLK/MOBILE/CHARLESTON
+60|VESSELS UNDER THEIR OWN POWER (IMPORTS AND EXPORTS)
+70|LOW-VALUED IMPORTS AND EXPORTS
+7000|LOW VALUE
+7010|CANADIAN LATE RECEIPTS ESTIMATE
+80|MAIL SHIPMENTS (EXPORT ONLY)`;
+
+function scheduleDirectory(through,term="",kind="",district="") {
+  if(typeof through!=="string" || !/^\d{4}-\d\d-\d\d$/.test(through) ||
+      !Number.isFinite(Date.parse(through)) || new Date(through).toISOString().slice(0,10)!==through)
+    throw Error("Check the Atlas date.");
+  if(typeof term!=="string" || term.length>100 || !["","District","Port"].includes(kind) ||
+      typeof district!=="string" || (district && !/^\d{2}$/.test(district)))
+    throw Error("Choose a district and a valid type or code.");
+  if(through<scheduleDObserved) return [];
+  let header="";
+  const query=term.trim().toUpperCase(), rows=[];
+  for(const entry of scheduleDText.split("\n")) {
+    const [code,name]=entry.split("|"), type=code.length===2?"District":"Port";
+    if(type==="District") header=code;
+    if((!kind||type===kind) && (!district||header===district) && (code.startsWith(query)||name.includes(query)))
+      rows.push({code,name,type,district:header});
+  }
+  return rows;
+}
+
 function customsDistricts(packet, through, countries) {
   const valid = s => typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
     Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
@@ -147,13 +646,42 @@ function customsDistricts(packet, through, countries) {
     const release=key+"/"+row.known;
     if (seen.has(release)) throw Error("Duplicate observation at one publication date.");
     seen.add(release);
-    if (!latest.has(key) || latest.get(key).known<row.known) latest.set(key,row);
+    // Derive both vintages from eligible rows, independent of input order.
+    const {month,district,product,partner,known,value,citation}=row;
+    const current=latest.get(key);
+    const receipt={known,value,citation};
+    if(!current || current.known<known) {
+      const prior=current ? {known:current.known,value:current.value,citation:current.citation} : null;
+      latest.set(key,{month,district,product,partner,...receipt,prior});
+    } else if(!current.prior || current.prior.known<known) current.prior=receipt;
   }
   return [...latest.values()];
 }
 
+function customsRevision(row) {
+  return row?.prior?.value==null || row.value==null ? null : row.value-row.prior.value;
+}
+
+function customsCSV(packet,through,first,last,list) {
+  const fields=["Month","USD","Publication","Citation","Prior USD","Prior publication","Prior citation","Revision USD"];
+  const amount=r=>!r?"Absent":r.value===null?"Withheld":r.value;
+  const detail=(month,r)=>[month,amount(r),r?.known,r?.citation,amount(r?.prior),r?.prior?.known,
+    r?.prior?.citation,customsRevision(r)];
+  // Remove control characters and protect untrusted text even after leading whitespace.
+  const safe=cell=>{
+    if(typeof cell!=="string") return cell;
+    const text=cell.replace(/[\u0000-\u001f\u007f]/g," ");
+    return /^\s*[=+@-]/.test(text)?"'"+text:text;
+  };
+  return [["Source","Flow","Basis","Edition","Known through","District","HS6","Partner",
+    ...fields.map(k=>"Earlier "+k),...fields.map(k=>"Later "+k),"Change USD","Change %"],
+    ...list.map(p=>[packet.source,packet.flow,packet.basis,packet.edition,through,p.district,p.product,p.partner,
+      ...detail(first,p.earlier),...detail(last,p.later),p.change,p.percent].map(safe))];
+}
+
 function customsComparison(rows, first, last, filters) {
-  if (!first || !last || first>=last) throw Error("Choose an earlier and later month.");
+  const month=s=>typeof s==="string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+  if (!month(first) || !month(last) || first>=last) throw Error("Choose an earlier and later month.");
   const pairs = new Map();
   for (const row of rows) {
     if (![first,last].includes(row.month) ||
@@ -1707,6 +2235,60 @@ function initCountryEdges(anchor,countries,viewTotals) {
   anchor.after(panel);
 }
 
+function initScheduleDirectory(anchor,cutoff) {
+  const box=tn("details"), controls=tn("div",undefined,"monitor-controls"), query=tn("input");
+  const kind=tn("select"), district=tn("select"), status=tn("p","","val-note"), output=tn("div");
+  box.id="customs-codebook";
+  status.setAttribute("role","status");
+  function field(label,control) {
+    const wrap=tn("label",label);
+    control.setAttribute("aria-label",label);
+    wrap.append(control);
+    controls.append(wrap);
+  }
+  query.type="search";
+  query.maxLength=100;
+  field("Code or place",query);
+  field("Entry type",kind);
+  field("District table",district);
+  kind.add(new Option("All types",""));
+  for(const type of ["District","Port"]) kind.add(new Option(type,type));
+  let offset=0;
+  function draw() {
+    output.replaceChildren();
+    const date=cutoff.value;
+    try {
+      if(!date || date>report.as_of) throw Error("Check the Atlas Through date.");
+      const rows=scheduleDirectory(date,query.value,kind.value,district.value);
+      if(date<scheduleDObserved) {
+        status.textContent="No directory observed by this date.";
+        return;
+      }
+      status.textContent=rows.length+" matching entries · Census Schedule D observed "+scheduleDObserved+
+        ". Code-sorted tables only. Historical assignments and shipment volumes are outside this directory.";
+      output.append(connectedLink("Census code tables ↗",scheduleDSource));
+      if(!rows.length) return;
+      output.append(terminalTable(["Code","Type","Census description","District table"],
+        rows.slice(offset,offset+20).map(r=>[r.code,r.type,r.name,r.district])));
+      if(offset) output.append(tb("Previous codes",()=>{offset-=20;draw();}));
+      if(offset+20<rows.length) output.append(tb("Next codes",()=>{offset+=20;draw();}));
+    } catch(e) {status.textContent=e.message;}
+  }
+  function reset() {
+    district.replaceChildren(new Option("All tables",""));
+    if(cutoff.value && cutoff.value<=report.as_of && cutoff.value>=scheduleDObserved)
+      for(const row of scheduleDirectory(cutoff.value,"","District")) district.add(new Option(row.code,row.code));
+    offset=0;
+    draw();
+  }
+  query.oninput=kind.onchange=district.onchange=()=>{offset=0;draw();};
+  cutoff.addEventListener("input",reset);
+  $("atlas-clear").addEventListener("click",()=>{query.value=kind.value="";reset();});
+  box.append(tn("summary","US districts and ports · Schedule D lookup"),controls,status,output);
+  anchor.before(box);
+  reset();
+}
+
 function initCustomsDistricts(countries) {
   const panel=tn("details"), controls=tn("div",undefined,"scan-grid"), file=tn("input");
   const cutoff=$("atlas-through"), body=tn("div"), message=tn("p","","val-note");
@@ -1727,7 +2309,12 @@ function initCustomsDistricts(countries) {
   let packet=null, rows=[], offset=0, generation=0;
   const amount=n=>n==null?"Unavailable":n.toLocaleString("en-US");
   const value=r=>!r?"Absent":r.value===null?"Withheld":amount(r.value);
-  const cite=r=>r?r.known+" · "+r.citation:"—";
+  const cite=r=>{
+    if(!r) return "—";
+    const prior=r.prior;
+    return r.known+" · "+r.citation+(prior?" · prior "+prior.known+" · "+prior.citation+
+      " · USD "+value(prior)+" · revision USD "+amount(customsRevision(r)):"");
+  };
   function show() {
     body.replaceChildren();
     if (!packet || !rows.length) return;
@@ -1737,6 +2324,13 @@ function initCustomsDistricts(countries) {
       message.textContent=[packet.source,packet.flow,packet.basis,packet.edition,"Known through "+cutoff.value,
         complete+" / "+list.length+" matched pairs","Matched USD "+amount(before)+" → "+amount(after)].join(" · ");
       if (!list.length) return;
+      const asOf=cutoff.value, version=generation;
+      const save=tb("Export selected district pairs",()=>{
+        if(version!==generation || !body.contains(save) || cutoff.value!==asOf ||
+            Object.keys(fields).some(k=>fields[k].value!==f[k])) return;
+        terminalCSV(customsCSV(packet,asOf,f.first,f.last,list),"district-pairs-"+asOf+".csv");
+      });
+      body.append(save);
       const cells=list.slice(offset,offset+20).map(p=>[p.district,p.product,p.partner,value(p.earlier),value(p.later),
         amount(p.change),p.percent==null?"—":p.percent.toFixed(2)+"%",cite(p.earlier),cite(p.later)]);
       body.append(terminalTable(["District","HS6","Partner",f.first+" USD",f.last+" USD","Change USD","Change %","Earlier source","Later source"],cells));
@@ -1788,6 +2382,7 @@ function initCustomsDistricts(countries) {
   help.append(tn("summary","District data fields"),tn("p","File fields are source (USITC DataWeb), flow (general imports, imports for consumption, domestic exports or total exports), edition, basis, unit (USD), and rows. Each row needs month (YYYY-MM), district (two digits), product (HS6), partner (ISO3), value (whole dollars or null), known (YYYY-MM-DD), and citation. Up to 20,000 rows. Use one basis and product edition.","val-note"));
   panel.append(help);
   $("atlas-detail").before(panel);
+  initScheduleDirectory(panel,cutoff);
   rebuild();
 }
 
