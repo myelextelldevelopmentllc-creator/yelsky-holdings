@@ -97,4 +97,12 @@ with tempfile.TemporaryDirectory() as temporary:
         assert decision["attested"] is True
         assert page.locator("#of-candidates script").count() == 0
         assert page.evaluate("window.injected === true") is False
+        page.close()
+        from browser_financials import fixture
+        from browser_filed_comparison import check_filed_comparison
+        report = temp / "annual-statements"
+        report.mkdir()
+        fixture(report)
+        with local_server(report) as url:
+            check_filed_comparison(browser, url + "/")
         browser.close()
