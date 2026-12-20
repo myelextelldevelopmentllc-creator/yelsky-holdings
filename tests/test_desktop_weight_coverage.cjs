@@ -1,6 +1,6 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
-const {score,scan}=vm.runInNewContext(["workbench","scan"]
-  .map(name=>fs.readFileSync("research/"+name+".js","utf8")).join("\n")+";({score:weightedScenario,scan:localScan})");
+const {score,scan,check}=vm.runInNewContext(["workbench","scan","terminal"]
+  .map(name=>fs.readFileSync("research/"+name+".js","utf8")).join("\n")+";({score:weightedScenario,scan:localScan,check:terminalCheckRows})");
 const weights={margin:1,cash:1},spec={weights,min_weight_coverage:0.75};
 const config={strategy:"quality",limit:10,minScore:0,minMargin:null,weights};
 const make=(ticker,cash,prior=50)=>({ticker,exchange:"NYSE",screens:{quality:{
@@ -36,3 +36,9 @@ assert.equal(loose.matches.map(r=>r.score).join(),"90,90,45");
 assert.equal(scan(rows,{...config,weights:null},spec).matches[0].score,50);
 assert.equal(JSON.stringify(rows),before);
 console.log("Desktop custom weights, missing percentiles, zeroes, ties and saved score isolation passed");
+
+const missingVerdict=check(missing,config,spec),zeroVerdict=check(present,config,spec);
+assert.equal(missingVerdict.pass,false);
+assert.equal(missingVerdict.tests[1][2],"Missing");
+assert.equal(zeroVerdict.pass,true);
+assert.equal(zeroVerdict.tests[1][1],45);

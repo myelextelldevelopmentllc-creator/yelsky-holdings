@@ -48,42 +48,52 @@ class DesktopWeightCoverage(unittest.TestCase):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
         page.set_default_timeout(20000)
+        def scores(route):
+            response = route.fetch()
+            data = response.json()
+            for row in data["rows"]:
+                row["screens"].setdefault("quality", {}).update(score=50, components={
+                    "roic_estimate": {"percentile": 90},
+                    "fcf_consistency": {"percentile": None},
+                    "operating_margin_stability": {"percentile": 0},
+                    "liabilities_to_assets": {"percentile": "0"},
+                })
+            route.fulfill(response=response, json=data)
+
+        page.route("**/index-data/chunk-*.json*", scores)
         page.goto(url + "#universe")
         form = page.locator("#scan-form")
         form.wait_for(state="visible")
+        form.locator("#scan-strategy").select_option("quality")
         form.get_by_text("Customize factor weights", exact=True).click()
         custom = form.locator("#scan-custom")
         custom.check()
-        inputs = form.locator("#scan-weights input")
-        self.assertGreaterEqual(inputs.count(), 2)
-        for index in range(inputs.count()):
-            inputs.nth(index).fill("50" if index < 2 else "0")
-        # Keep the generated form and its selection. Exercise saved-score and
-        # missing-input states on an isolated row without editing the dataset.
-        result = page.evaluate("""() => {
-          const config=scanConfig(), keys=Object.keys(config.weights).filter(k=>config.weights[k]>0);
-          if(keys.length!==2) throw Error("Expected two positive weights");
-          const spec={...report.screen_configs[config.strategy],min_weight_coverage:.75};
-          const sample=structuredClone(report.rows[0]);
-          const base={strategy:config.strategy,weights:config.weights,minScore:0,minMargin:null,limit:1};
-          const check=(p,threshold)=>{
-            sample.screens={[base.strategy]:{score:50,components:{
-              [keys[0]]:{percentile:90},[keys[1]]:{percentile:p}
-            }}};
-            const settings={...spec,min_weight_coverage:threshold};
-            const verdict=terminalCheckRows(sample,base,settings);
-            const scan=localScan([sample],base,settings);
-            return [verdict.tests[1][1],verdict.tests[1][2],scan.matches[0]?.score??null];
-          };
-          return [check(null,.75),check(null,.5),check(0,.75),check("0",.75)];
-        }""")
-        self.assertEqual(result, [
-            ["Unavailable", "Missing", None], [90, "Pass", 90],
-            [45, "Pass", 45], ["Unavailable", "Missing", None],
-        ])
+        form.locator("#scan-query").fill("AAPL")
+        run = form.get_by_role("button", name="Run scan", exact=True)
+        status = page.locator("#scan-status")
+
+        def scan(second, share, minimum, expected):
+            inputs = form.locator("#scan-weights input")
+            for i in range(inputs.count()):
+                field = inputs.nth(i)
+                name = field.get_attribute("data-factor")
+                amount = share if name == "roic_estimate" else 100 - share if name == second else 0
+                field.fill(str(amount))
+            form.locator("#scan-score").fill(str(minimum))
+            run.click()
+            self.assertIn(f"Scan complete. {expected} eligible matches", status.inner_text())
+
+        # The generated quality strategy requires 70% coverage. Only a
+        # legitimate numeric zero can bring a half-covered score down to 45.
+        scan("fcf_consistency", 50, 0, 0)
+        scan("fcf_consistency", 75, 90, 1)
+        scan("operating_margin_stability", 50, 45, 1)
+        scan("operating_margin_stability", 50, 46, 0)
+        scan("liabilities_to_assets", 50, 0, 0)
         custom.uncheck()
-        self.assertFalse(custom.is_checked())
+        run.click()
+        self.assertIn("Scan complete. 1 eligible matches", status.inner_text())
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.assertFalse(errors)
-        print(width, "Desktop weight coverage and terminal verdicts passed", flush=True)
+        print(width, "Desktop weight coverage and saved score reset passed", flush=True)
         page.close()
