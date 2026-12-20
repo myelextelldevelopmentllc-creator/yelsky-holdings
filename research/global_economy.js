@@ -2227,6 +2227,261 @@ function centralParkClimate(metric) {
     start:rows[0].date,end:rows.at(-1).date,rows};
 }
 
+// The four sources have different publication dates and populations.
+// Keep the September 2025 price inside the later comparative edition.
+const residentialStates=[
+  ["01","AL","Alabama"],
+  ["02","AK","Alaska"],
+  ["04","AZ","Arizona"],
+  ["05","AR","Arkansas"],
+  ["06","CA","California"],
+  ["08","CO","Colorado"],
+  ["09","CT","Connecticut"],
+  ["10","DE","Delaware"],
+  ["11","DC","District of Columbia"],
+  ["12","FL","Florida"],
+  ["13","GA","Georgia"],
+  ["15","HI","Hawaii"],
+  ["16","ID","Idaho"],
+  ["17","IL","Illinois"],
+  ["18","IN","Indiana"],
+  ["19","IA","Iowa"],
+  ["20","KS","Kansas"],
+  ["21","KY","Kentucky"],
+  ["22","LA","Louisiana"],
+  ["23","ME","Maine"],
+  ["24","MD","Maryland"],
+  ["25","MA","Massachusetts"],
+  ["26","MI","Michigan"],
+  ["27","MN","Minnesota"],
+  ["28","MS","Mississippi"],
+  ["29","MO","Missouri"],
+  ["30","MT","Montana"],
+  ["31","NE","Nebraska"],
+  ["32","NV","Nevada"],
+  ["33","NH","New Hampshire"],
+  ["34","NJ","New Jersey"],
+  ["35","NM","New Mexico"],
+  ["36","NY","New York"],
+  ["37","NC","North Carolina"],
+  ["38","ND","North Dakota"],
+  ["39","OH","Ohio"],
+  ["40","OK","Oklahoma"],
+  ["41","OR","Oregon"],
+  ["42","PA","Pennsylvania"],
+  ["44","RI","Rhode Island"],
+  ["45","SC","South Carolina"],
+  ["46","SD","South Dakota"],
+  ["47","TN","Tennessee"],
+  ["48","TX","Texas"],
+  ["49","UT","Utah"],
+  ["50","VT","Vermont"],
+  ["51","VA","Virginia"],
+  ["53","WA","Washington"],
+  ["54","WV","West Virginia"],
+  ["55","WI","Wisconsin"],
+  ["56","WY","Wyoming"]
+];
+const residentialEditions={
+  lead:{period:"2018–2022",published:"2025-01",available:"2025-02-01",
+    fields:["fips","all_usd_tenths","owner_usd_tenths","renter_usd_tenths","all_pct_tenths","owner_pct_tenths","renter_pct_tenths"],
+    sources:[
+      ["DOE LEAD 2022 · OEDI 10.25984/2504170","https://data.openei.org/submissions/6219"],
+      ["Hawaiʻi DBEDT · January 2025, tables 3–4","https://files.hawaii.gov/dbedt/economic/data_reports/reports-studies/Electricity_Burdens_on_Hawai%E2%80%99i_Households_Jan_2025.pdf#page=12"],
+      ["CC BY 4.0","https://creativecommons.org/licenses/by/4.0/"]
+    ]},
+  acs:{period:"2024",published:"2025-09-11",available:"2025-09-11",
+    fields:["fips","median_usd","margin_usd"],
+    sources:[
+      ["Census ACS 1-year · B19013","https://www2.census.gov/programs-surveys/acs/summary_file/2024/table-based-SF/data/1YRData/acsdt1y2024-b19013.dat"],
+      ["Variable definitions","https://api.census.gov/data/2024/acs/acs1/groups/B19013.html"],
+      ["ACS release","https://www.census.gov/programs-surveys/acs/news/data-releases/2024/release-schedule.html"]
+    ]},
+  bill:{period:"2024",published:"2025-10-07",available:"2025-10-07",
+    fields:["fips","customers","monthly_kwh","cents_kwh_hundredths","monthly_bill_cents"],
+    sources:[
+      ["EIA 861 · residential table 5A","https://www.eia.gov/electricity/sales_revenue_price/pdf/table_5A.pdf"],
+      ["EIA annual release","https://www.eia.gov/electricity/sales_revenue_price/"]
+    ]},
+  price:{period:"2026-09",published:"2026-11-24",available:"2026-11-24",
+    fields:["fips","sep2025_cents_kwh_hundredths","sep2026_cents_kwh_hundredths"],
+    sources:[
+      ["EIA 861M · current table 5.6.A","https://www.eia.gov/electricity/monthly/epm_table_grapher.php?quot=&t=table_5_06_a"],
+      ["EIA previous issues","https://www.eia.gov/electricity/monthly/backissues.php"]
+    ]}
+};
+
+function electricityStudy(editions,asOf,through,mode) {
+  const day=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  if(!day(asOf) || !day(through) || through>asOf) throw Error("Choose a valid Through date within this report.");
+  const household=["All households","Owners","Renters"].indexOf(mode);
+  const keys=household>=0?["lead"]:mode==="Bills and income"?["bill","acs"]:mode==="Price change"?["price"]:[];
+  if(!keys.length || !Array.isArray(editions)) throw Error("Check the electricity data and measure.");
+  const eligible=new Map(),sources=[],missing=[];
+  for(const key of keys) {
+    const schema=residentialEditions[key];
+    if(through<schema.available) {
+      missing.push(key+" · before release");
+      continue;
+    }
+    const bundle=editions.filter(d=>d?.key===key);
+    if(!bundle.length) {
+      missing.push(key+" · edition missing");
+      continue;
+    }
+    const [item]=bundle;
+    if(bundle.length!==1 || item.period!==schema.period || item.published!==schema.published ||
+       item.available!==schema.available || !Array.isArray(item.rows) || item.rows.length!==residentialStates.length ||
+       JSON.stringify(item.fields)!==JSON.stringify(schema.fields)) throw Error("Check the electricity edition, units and coverage.");
+    const data=new Map();
+    let customers=0;
+    for(const row of item.rows) {
+      if(!Array.isArray(row) || row.length!==schema.fields.length || data.has(row[0]) ||
+          !row.slice(1).every(n=>Number.isSafeInteger(n) && n>0 && n<=1e9))
+        throw Error("Check state counts, units and missing fields.");
+      const [fips,...values]=row;
+      if(key==="bill") {
+        const [accounts,kwh,cents100,billCents]=values;
+        // Input consumption and price are rounded independently. Accept the
+        // published bill only inside the resulting half-unit rounding bounds.
+        if(Math.abs(kwh*cents100-billCents*100)>(kwh+cents100)/2+50.25)
+          throw Error("The monthly bill and price basis disagree.");
+        customers+=accounts;
+      }
+      data.set(fips,values);
+    }
+    if(!residentialStates.every(([fips])=>data.has(fips)) || (key==="bill" && customers!==143144185))
+      throw Error("Check state geography and customer totals.");
+    eligible.set(key,data);
+    sources.push({key,period:schema.period,published:schema.published,available:schema.available,links:schema.sources});
+  }
+  const columns=household>=0?["Monthly electricity USD","Income share %"]:
+    mode==="Bills and income"?["Customers","kWh / month","¢ / kWh","Monthly bill USD","Median income USD","Income MOE ± USD"]:
+    ["Sep 2025 final ¢ / kWh","Sep 2026 preliminary ¢ / kWh","Change ¢ / kWh","Change %"];
+  const precision=household>=0?[1,1]:mode==="Bills and income"?[0,0,2,2,0,0]:[2,2,2,2];
+  const rows=[];
+  if(eligible.size) for(const [fips,code,name] of residentialStates) {
+    let values;
+    if(household>=0) {
+      const lead=eligible.get("lead").get(fips);
+      values=[lead[household]/10,lead[household+3]/10];
+    } else if(mode==="Bills and income") {
+      const bill=eligible.get("bill")?.get(fips), acs=eligible.get("acs")?.get(fips);
+      values=[...(bill?[bill[0],bill[1],bill[2]/100,bill[3]/100]:[null,null,null,null]),...(acs||[null,null])];
+    } else {
+      const [prior,current]=eligible.get("price").get(fips);
+      values=[prior/100,current/100,(current-prior)/100,100*(current-prior)/prior];
+    }
+    rows.push({fips,code,name,values});
+  }
+  const note=household>=0?
+    "2018–2022 ACS · DOE LEAD modeled household electricity only. Average annual electricity cost divided by average annual household income. Monthly costs in 2022 dollars. January 2025 tabulation eligible from February 1. Grouped by state and tenure, converted to display units. Do not compare as a yearly series.":
+    mode==="Bills and income"?
+    "2024 · Average residential customer bill and household median income describe different populations. Income and its margin of error use 2024 dollars. They cannot establish household energy burden. EIA table 5A is discontinued.":
+    "Residential · September 2026 preliminary and September 2025 final. Changes use the two published prices in this monthly release. No current tariff or intraday quote.";
+  return {asOf,through,mode,note,columns,precision,rows,sources,missing,
+    geography:"https://www2.census.gov/geo/docs/reference/state.txt"};
+}
+
+function residentialSelection(study,term,sort) {
+  const q=term.toLowerCase().trim();
+  const exact=study.rows.find(r=>r.code.toLowerCase()===q || r.fips===q);
+  const rows=exact?[exact]:study.rows.filter(r=>r.name.toLowerCase().includes(q));
+  const column=study.columns.indexOf(sort);
+  return rows.sort((a,b)=>{
+    if(column>=0) {
+      const x=a.values[column],y=b.values[column];
+      if(x==null || y==null) {
+        if(x!==y) return x==null?1:-1;
+      } else if(x!==y) return y-x;
+    }
+    return a.name.localeCompare(b.name,"en-US");
+  });
+}
+
+function initResidentialElectricity(parent,through) {
+  const box=tn("details",undefined,"health-section");
+  box.id="residential-electricity";
+  const bar=tn("div",undefined,"monitor-controls"),status=tn("p","","val-note"),out=tn("div");
+  status.setAttribute("role","status");
+  const measure=tn("select"),order=tn("select"),search=tn("input");
+  search.type="search";
+  search.placeholder="State, code or FIPS";
+  search.maxLength=40;
+  for(const mode of ["All households","Owners","Renters","Bills and income","Price change"])
+    measure.add(new Option(mode,mode));
+  for(const [caption,control] of [["Electricity view",measure],["Find state",search],["Order by",order]]) {
+    const label=tn("label",caption+" ");
+    control.setAttribute("aria-label",caption);
+    label.append(control);
+    bar.append(label);
+  }
+  let offset=0,previousMode="";
+  const pageSize=12;
+  const draw=()=>{
+    out.replaceChildren();
+    status.textContent="";
+    if(!box.open) return;
+    let study;
+    try {
+      study=electricityStudy(report.residential_electricity,report.as_of,through.value,measure.value);
+    } catch(error) {
+      status.textContent=error.message;
+      order.disabled=true;
+      return;
+    }
+    const previousOrder=order.value;
+    order.replaceChildren(new Option("State","State"));
+    for(const label of study.columns) order.add(new Option(label+" ↓",label));
+    if(previousMode===measure.value && study.columns.includes(previousOrder)) order.value=previousOrder;
+    previousMode=measure.value;
+    order.disabled=!study.rows.length;
+    if(!study.rows.length) {
+      status.textContent=study.missing.every(x=>x.endsWith("before release"))?
+        "No edition published through "+through.value+".":"No matching electricity edition in this report.";
+      return;
+    }
+    const rows=residentialSelection(study,search.value,order.value);
+    if(offset>=rows.length) offset=0;
+    const range=rows.length?(offset+1)+"–"+Math.min(rows.length,offset+pageSize)+" of "+rows.length:"No matching states";
+    status.textContent=range+" · Through "+through.value+" · "+study.sources.map(r=>
+      r.key.toUpperCase()+" published "+r.published).join(" · ")+(study.missing.length?" · "+study.missing.join(" · "):"");
+    const note=tn("p",study.note,"val-note");
+    const links=tn("p","Sources · ","val-note");
+    for(const item of study.sources) for(const [name,url] of item.links)
+      links.append(connectedLink(name+" ↗",url)," · ");
+    links.append(connectedLink("Census FIPS ↗",study.geography));
+    out.append(note);
+    if(rows.length) {
+      const fmt=(v,j)=>v===null?"—":v.toLocaleString("en-US",{
+        minimumFractionDigits:study.precision[j],maximumFractionDigits:study.precision[j]});
+      const signed=(v,j)=>study.mode==="Price change" && j>=2 && v>0?"+"+fmt(v,j):fmt(v,j);
+      out.append(terminalTable(["State","FIPS",...study.columns],rows.slice(offset,offset+pageSize).map(r=>
+        [r.name+" · "+r.code,r.fips,...r.values.map(signed)])));
+      const actions=tn("div",undefined,"monitor-controls");
+      if(offset>0) actions.append(tb("Previous states",()=>{offset-=pageSize;draw();}));
+      if(offset+pageSize<rows.length) actions.append(tb("More states",()=>{offset+=pageSize;draw();}));
+      const filter=search.value,sort=order.value;
+      actions.append(tb("Export filtered states",()=>{
+        if(through.value!==study.through || report.as_of!==study.asOf || measure.value!==study.mode ||
+           filter!==search.value || sort!==order.value) {draw();return;}
+        saveDownload(JSON.stringify({...study,filter,sort,rows},null,2),
+          "residential-electricity-"+study.through+".json","application/json");
+      }));
+      out.append(actions);
+    }
+    out.append(links);
+  };
+  const refresh=()=>{offset=0;draw();};
+  measure.onchange=order.onchange=search.oninput=refresh;
+  through.addEventListener("input",refresh);
+  through.addEventListener("change",refresh);
+  box.ontoggle=refresh;
+  box.append(tn("summary","Household electricity burden · bills and residential prices"),bar,status,out);
+  parent.append(box);
+}
+
 function initGlobalReleases(countries) {
   const cutoff=$("atlas-through");
   if(!cutoff || !$("atlas-detail")) return;
@@ -2316,6 +2571,8 @@ function initGlobalReleases(countries) {
   ]) help.append(tn("p",line,"val-note"));
   panel.append(tn("summary","Regional releases · trade, climate, electricity and transport"),
     tn("p","Atlas Through controls release eligibility. Filtering narrows the table and keeps the full calculation sample.","val-note"),
-    bar,station,local,status,output);
+    bar,station,status,output);
+  initResidentialElectricity(panel,cutoff);
+  panel.append(local);
   $("atlas-detail").before(panel);
 }

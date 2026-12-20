@@ -139,6 +139,31 @@ def _issuer_capitalization(as_of: str) -> list[dict]:
     return result
 
 
+def _residential_electricity(as_of: str) -> list[dict]:
+    """Apply the source edition cutoff before serializing a report."""
+    cutoff = date.fromisoformat(as_of)
+    filename = Path(__file__).with_name("residential_electricity.json")
+    editions = json.loads(filename.read_text(encoding="utf-8"))
+    # The LEAD tabulation identifies the publication month only. The two
+    # September prices were printed together in the November 2026 release.
+    dates = {
+        "lead": ("2025-01", "2025-02-01"),
+        "acs": ("2025-09-11", "2025-09-11"),
+        "bill": ("2025-10-07", "2025-10-07"),
+        "price": ("2026-11-24", "2026-11-24"),
+    }
+    result = []
+    for edition in editions:
+        stamps = dates.pop(edition.get("key"), None)
+        if stamps != (edition.get("published"), edition.get("available")):
+            raise ValueError("Unexpected residential electricity release")
+        if date.fromisoformat(edition["available"]) <= cutoff:
+            result.append(edition)
+    if dates:
+        raise ValueError("Missing residential electricity edition")
+    return result
+
+
 def _fx_reference_archive(as_of: str) -> list[dict]:
     """Keep weekly H.10 observations together until the weekly release date."""
     editions = json.loads(Path(__file__).with_name("fx_reference_editions.json").read_text(encoding="utf-8"))
@@ -356,6 +381,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     data["filing_events"] = _filed_records("filing_events.json", as_of)
     data["issuer_debt_series"] = _filed_records("issuer_debt_series.json", as_of)
     data["venue_volume_reports"] = _filed_records("venue_volume_reports.json", as_of)
+    data["residential_electricity"] = _residential_electricity(as_of)
     if issuer_mode:
         data["sec_issuers"] = len(cache)
         data["fx_reference"] = _fx_reference_archive(as_of)

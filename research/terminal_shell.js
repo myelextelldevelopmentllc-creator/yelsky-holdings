@@ -45,7 +45,7 @@ function researchDestinations() {
     ["atlas", "live-traffic", "Live transport", "track aircraft flights vessels ships trains rail"],
     ["atlas", "customs-districts", "US customs districts", "merchandise trade ports"],
     ["atlas", "energy-assets", "Energy facilities", "power infrastructure issuer assets"],
-    ["atlas", "global-releases", "Regional releases", "climate trade electricity"],
+    ["atlas", "global-releases", "Regional releases", "climate trade electricity prices residential bills income energy affordability household burden EIA Census DOE LEAD"],
     ["risk", "option-risk", "Options and implied volatility", "greeks derivatives"],
     ["identity", "disclosure-pairs", "Bilingual disclosures", "tender offers procurement competitors auditors history subsidiaries ventures relationships capitalization debt maturities notes"],
     ["identity", "commodity-codes", "Commodity classification", "codes converter"],
