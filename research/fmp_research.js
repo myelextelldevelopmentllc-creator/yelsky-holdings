@@ -732,6 +732,12 @@ function passageDate(line) {
 // A leading date can describe a decision or notice before any workers leave.
 // Keep it out of the effective-date field and never infer it from the filing date.
 function workforceMilestone(line) {
+  const scheduled=[...line.matchAll(/\b(?:to be implemented|scheduled for implementation) on (\d{4}-\d\d-\d\d|[a-z]+\s+\d{1,2},\s+\d{4})\b/gi)];
+  if(scheduled.length) {
+    const day=scheduled.length===1 && passageDate("effective "+scheduled[0][1]);
+    return day && !/\b(?:postponed|delayed|cancell?ed|previously|rescheduled|abandoned|withdrawn|was|were)\b/i.test(line)
+      ?"Planned implementation date cue "+day:"";
+  }
   const lead=line.match(/^On\s+(\d{4}-\d\d-\d\d|[a-z]+\s+\d{1,2},\s+\d{4}),?\s+(.+)$/i);
   if (!lead) return "";
   const day=passageDate("effective "+lead[1]);
@@ -768,10 +774,11 @@ function disclosureCue(line,topic) {
     const third=/\b(?:suppliers?|customers?|clients?|competitors?|contractors?|subsidiar(?:y|ies)|vendors?)\b/i.test(line);
     const self=/\b(we|our|the company|the registrant)\b/i.test(line);
     const who=third?"Other party mentioned":self?"Issuer wording":"Party unresolved";
-    const status=denied || possible?"Check qualification":/\b(implemented|completed|laid off|eliminated)\b/i.test(line)?
+    const status=denied || possible?"Check qualification":/\b(?:to be implemented|scheduled for implementation|will be implemented)\b/i.test(line)?
+      "Plan wording":/\b(implemented|completed|laid off|eliminated)\b/i.test(line)?
       "Implementation wording":/\bapproved\b/i.test(line)?"Approval wording":
       /\bnotified\b/i.test(line)?"Notification wording":
-      /\b(?:planned|plan to|plans? for)\b/i.test(line)?"Plan wording":"Status unresolved";
+      /\b(?:planned|plan to|plans? for|will (?:reduce|eliminate|lay off)|scheduled for implementation|to be implemented)\b/i.test(line)?"Plan wording":"Status unresolved";
     const pct=line.match(/\b(?:100(?:\.0+)?|\d{1,2}(?:\.\d+)?)\s*%/g) || [];
     const percentage=pct.length===1?"Percentage mentioned "+pct[0]:pct.length?"Multiple percentages":"";
     const timing=/\beffective immediately\b/i.test(line)?"Relative date only":"";
@@ -962,7 +969,7 @@ function filingPassages(lines,documentName,contract=false) {
     if (!contract) {
       if (/\b(?:layoffs?|laid off|reduc(?:e|es|ed|ing) (?:its|our|the(?: company['’]s)?) (?:global )?work[ -]?force(?! (?:costs?|expenses?|spending|turnover)\b)|work[ -]?force reductions?|reductions? in (?:work[ -]?)?force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i.test(line))
       {
-        const counts=line.match(/(?<![\d.,-])\b(?:(?:about|approximately|roughly|nearly|over|under) )?(?:\d{1,3}(?:,\d{3})+|\d+) (?:positions|employees and contract workers|employees|jobs|workers|members of (?:its|our) workforce)\b/gi)||[];
+        const counts=line.match(/(?<![\d.,-])(?:~\s*|\b(?:about|approximately|roughly|nearly|over|under) )?\b(?:\d{1,3}(?:,\d{3})+|\d+) (?:positions|employees and contract workers|employees|jobs|workers|FTEs|staff members|staff|members of (?:its|our) workforce)\b/gi)||[];
         const detail=counts.length===1?counts[0]:counts.length?"Multiple counts · review":"Count not extracted";
         add("Workforce",caveat,detail);
       }

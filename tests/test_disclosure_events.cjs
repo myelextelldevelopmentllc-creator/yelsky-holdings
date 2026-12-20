@@ -151,3 +151,19 @@ assert.equal(line("The OCC may enter into an amendment to the consent order.").c
 assert.equal(line("The OCC terminated the amended consent order.").cue,"Disposition uncertain");
 assert.equal(line("A change to staffing was approved."),undefined);
 console.log("Disclosure dates, notice, workforce plan and order amendment checks passed");
+
+const upcoming=line("The company announced it will reduce its workforce by 10% effective December 31, 2025.");
+assert.match(upcoming.cue,/Plan wording/);
+assert.equal(upcoming.effective,"2025-12-31");
+const scheduled=line("The company announced a reduction in force to be implemented on 2025-12-31.");
+assert.match(scheduled.cue,/Plan wording · Planned implementation date cue 2025-12-31/);
+assert.equal(scheduled.effective,null);
+for(const edge of [
+  "Layoffs previously scheduled for implementation on June 1, 2025 were cancelled.",
+  "We did not announce a reduction in force to be implemented on 2025-09-01.",
+  "The layoffs are scheduled for implementation on 2025-02-30.",
+  "Our competitor announced layoffs to be implemented on December 3, 2025."
+]) assert.ok(!line(edge).cue.includes("date cue"));
+for(const staff of ["~190 employees","190 FTEs","190 staff","190 staff members","190 positions"])
+  assert.equal(line("The workforce reduction affects "+staff+".").detail,staff);
+console.log("Planned implementation and effective disclosures remain separate");

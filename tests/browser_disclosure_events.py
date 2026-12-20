@@ -114,6 +114,7 @@ CENTRAL INDEX KEY: 0000320193
         # Keep a notice or approval distinct from the actual effective date.
         dated=sample("8-K","28","000003","""On May 12, 2026, we notified staff of a reduction in force.</p>
 <p>On 2026-09-24 we approved a plan to reduce our workforce by approximately 55 employees.</p>
+<p>We announced a workforce reduction to be implemented on 2026-12-31.</p>
 <p>We entered into an amendment to the OCC consent order.</p>
 <p>On May 13, 2026, conditions improved.""")
         panel.get_by_label("EDGAR submissions").set_input_files([dated])
@@ -123,6 +124,8 @@ CENTRAL INDEX KEY: 0000320193
         expect(panel).to_contain_text("approximately 55 employees")
         expect(panel).not_to_contain_text("Effective 2026-05-12")
         expect(panel).not_to_contain_text("Effective 2026-09-24")
+        expect(panel).to_contain_text("Planned implementation date cue 2026-12-31")
+        expect(panel).not_to_contain_text("Effective 2026-12-31")
         kind=panel.get_by_label("Passage type")
         kind.select_option("Regulatory")
         expect(panel).to_contain_text("Amendment language")
