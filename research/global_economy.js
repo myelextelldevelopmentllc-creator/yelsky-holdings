@@ -1145,6 +1145,158 @@ function tradeBaseline(index,code,year,through) {
   });
 })();
 
+// Census FT900, Oct 2026. The prior-year comparison was printed in this
+// edition too. A null represents the publisher's (-) mark, never an exact 0.
+function censusGoodsRows(edition, through, year, period) {
+  const invalid = () => {throw Error("Check Census goods edition, period and source values.");};
+  const url="https://www.census.gov/foreign-trade/Press-Release/ft900/ft900_2610.pdf";
+  const layout=["partner","pdf_page","oct_exports_fas","oct_imports_customs","oct_balance","oct_imports_cif",
+    "ytd_exports_fas","ytd_imports_customs","ytd_balance","ytd_imports_cif"];
+  if (!edition || edition.source!==url || edition.release!=="2026-12-08" || edition.time!=="13:30 UTC" ||
+      edition.scope!=="U.S. Census basis goods, not seasonally adjusted" ||
+      edition.exhibits?.["2026"]!=="4" || edition.exhibits?.["2025"]!=="4a" ||
+      JSON.stringify(edition.periods)!==JSON.stringify(["October","January–October"]) ||
+      JSON.stringify(edition.columns)!==JSON.stringify(layout) ||
+      edition.edition!=="CB 26-196 / BEA 26-53" || edition.units!=="USD millions" ||
+      !["2025","2026"].includes(year) || !["oct","ytd"].includes(period) ||
+      typeof through!=="string" || !/^\d{4}-\d\d-\d\d$/.test(through) ||
+      !Number.isFinite(Date.parse(through)) || new Date(through).toISOString().slice(0,10)!==through)
+    invalid();
+  if (through<edition.release) return null;
+  const read=stamp=>{
+    const table=edition.tables?.[stamp], partners=new Map();
+    const offset=period==="oct" ? 2 : 6, firstPage=stamp==="2026"?55:60;
+    if (!Array.isArray(table) || table.length!==234 || table[0]?.[0]!=="TOTAL") invalid();
+    for (const entry of table) {
+      if (!Array.isArray(entry) || entry.length!==10) invalid();
+      const [name,page]=entry;
+      if (typeof name!=="string" || !name.trim() || name!==name.trim() || name.length>100 || partners.has(name) ||
+          !Number.isInteger(page) || page<firstPage || page>firstPage+3) invalid();
+      for (const index of [2,6]) {
+        const [x,m,b,c]=entry.slice(index,index+4);
+        if ([x,m,b,c].some(v=>v!==null && (!Number.isFinite(v) || !Number.isSafeInteger(v*10))) ||
+            [x,m,c].some(v=>v!==null && v<0) || (x!==null && m!==null && b!==null &&
+              Math.abs(Math.round(x*10)-Math.round(m*10)-Math.round(b*10))>1)) invalid();
+      }
+      const [exports,imports,balance,cif]=entry.slice(offset,offset+4);
+      partners.set(name,{name,page,exports,imports,balance,cif});
+    }
+    const world=partners.get("TOTAL");
+    if ([...partners.values()].some(row=>row.exports>world.exports || row.imports>world.imports ||
+        row.cif>world.cif || (row.cif!==null && row.imports!==null && row.cif<row.imports))) invalid();
+    if (!(world?.exports>0 && world.imports>0 && world.cif>0 && Number.isFinite(world.balance))) invalid();
+    partners.delete("TOTAL");
+    return {partners,world};
+  };
+  const {partners,world}=read(year);
+  const prior=year==="2026"?read("2025"):null;
+  const share=(amount,total)=>amount===null?null:100*amount/total;
+  const change=(a,b)=>Number.isFinite(a) && Number.isFinite(b)?(Math.round(a*10)-Math.round(b*10))/10:null;
+  const compare=row=>{
+    const old=row.name==="TOTAL"?prior?.world:prior?.partners.get(row.name);
+    return {...row,exportShare:share(row.exports,world.exports),importShare:share(row.imports,world.imports),
+      deltaExports:change(row.exports,old?.exports),deltaImports:change(row.imports,old?.imports),
+      deltaBalance:change(row.balance,old?.balance),priorPage:old?.page??null};
+  };
+  return {world:compare(world),rows:Array.from(partners.values(),compare),source:url,release:edition.release,
+    year,period,exhibit:year==="2026"?"4":"4a"};
+}
+
+function appendCensusGoodsRelease(host,edition,through) {
+  if (!edition) return;
+  const body=tn("details"), controls=tn("div",undefined,"monitor-controls");
+  body.id="us-census-goods";
+  const summary=tn("summary","US goods by partner · Census");
+  const output=tn("div"), status=tn("p","","val-note");
+  status.setAttribute("role","status");
+  const choose=(title,entries)=>{
+    const select=tn("select"),label=tn("label",title+" ");
+    for (const [value,text] of entries) select.add(new Option(text,value));
+    select.setAttribute("aria-label",title);
+    label.append(select);controls.append(label);
+    return select;
+  };
+  const year=choose("Trade year",[["2026","2026"],["2025","2025"]]);
+  const period=choose("Trade period",[["oct","October"],["ytd","January–October"]]);
+  const sort=choose("Order partners by",[["imports","Largest imports"],["exports","Largest exports"],
+    ["deficit","Largest deficit"],["surplus","Largest surplus"],["name","Partner A–Z"]]);
+  const field=(title,type)=>{
+    const el=tn("input"),label=tn("label",title+" ");
+    el.type=type; el.setAttribute("aria-label",title);
+    label.append(el); controls.append(label);
+    return el;
+  };
+  const find=field("Find partner","search"), day=field("Census publication cutoff","date");
+  day.value=day.max=through;
+  const pageSize=12;
+  let start=0;
+  const prev=tb("Previous partners",()=>{start=Math.max(0,start-pageSize);draw();});
+  const next=tb("Next partners",()=>{start+=pageSize;draw();});
+  controls.append(prev,next);
+  const number=value=>value===null?"(–)":value.toLocaleString("en-US",{minimumFractionDigits:1,maximumFractionDigits:1});
+  const delta=value=>value===null?"—":(value>0?"+":"")+number(value);
+  const pct=value=>value===null?"—":value>0 && value<0.005?"<0.01%":value.toFixed(2)+"%";
+  function draw() {
+    output.replaceChildren();
+    status.textContent="";
+    prev.disabled=next.disabled=true;
+    if (!day.value || !day.validity.valid || day.value>through) {
+      status.textContent="Choose a Census cutoff through "+through+".";
+      return;
+    }
+    let data;
+    try {data=censusGoodsRows(edition,day.value,year.value,period.value);}
+    catch {status.textContent="Census edition failed validation. No amounts shown.";return;}
+    if (!data) {
+      status.textContent="No eligible Census edition at this cutoff.";
+      return;
+    }
+    const other=year.value==="2026", needle=find.value.trim().toLowerCase();
+    const key=sort.value==="deficit" || sort.value==="surplus"?"balance":sort.value;
+    const rows=data.rows.filter(r=>r.name.toLowerCase().includes(needle)).sort((a,b)=>{
+      if (key!=="name") {
+        if ((a[key]===null)!==(b[key]===null)) return a[key]===null?1:-1;
+        if (a[key]!==b[key]) return (sort.value==="deficit"?1:-1)*(a[key]-b[key]);
+      }
+      return a.name.localeCompare(b.name,"en");
+    });
+    if(start>=rows.length) start=0;
+    prev.disabled=start===0;
+    next.disabled=start+pageSize>=rows.length;
+    status.textContent=(period.value==="oct"?"October ":"January–October ")+year.value+
+      " · USD millions · Census basis · not seasonally adjusted · "+
+      (rows.length?(start+1)+"–"+Math.min(start+pageSize,rows.length)+" of "+rows.length+" partners":
+        "No partner matches")+" · published "+data.release+" at 13:30 UTC";
+    const link=(label,page)=>{
+      const el=tn("a",label+" ↗");
+      el.href=data.source+"#page="+page;el.target="_blank";el.rel="noopener noreferrer";return el;
+    };
+    const record=r=>[r.name==="TOTAL"?"World":r.name,number(r.exports),pct(r.exportShare),number(r.imports),
+      pct(r.importShare),number(r.balance),number(r.cif),
+      ...(other?[delta(r.deltaExports),delta(r.deltaImports),delta(r.deltaBalance)]:[]),
+      link("Ex. "+data.exhibit+" · p. "+r.page,r.page)];
+    output.append(terminalTable(["US partner","Exports F.A.S.","% of exports","Imports, customs","% of imports",
+      "Reported balance","Imports C.I.F.",...(other?["Δ exports","Δ imports","Δ balance"]:[]),"Source"],
+      [record(data.world),...rows.slice(start,start+pageSize).map(record)]),
+      tn("p","US Census Bureau and BEA · CB 26-196 / BEA 26-53 · exports from the US include re-exports. "+
+        "The published balance uses customs imports. Directional shares use the corresponding world total. "+
+        "Reported figures can differ due to rounding and timing adjustments. (–) means zero or less than half the displayed unit. "+
+        "No mirror reports or country concentration are inferred.","val-note"));
+    if (other) {
+      const note=tn("p","Changes compare the same period in 2025 in this edition, matching exact partner labels only. "+
+        "A dash means the comparison is unavailable. ","val-note");
+      note.append(link("2025 comparison · Exhibit 4a",60));
+      output.append(note);
+    }
+  }
+  const reset=()=>{start=0;draw();};
+  for (const select of [year,period,sort]) select.onchange=reset;
+  day.oninput=find.oninput=reset;
+  body.ontoggle=()=>{if (body.open) draw();};
+  body.append(summary,controls,status,output);
+  host.append(body);
+}
+
 function initCountryEdges(anchor,countries,viewTotals) {
   const panel=tn("section",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="country-edges";
@@ -1257,7 +1409,9 @@ function initCountryEdges(anchor,countries,viewTotals) {
     controls,disclosure("Trade file fields and calculation basis",help),help,status,host);
   file.addEventListener("change",()=>{if(local.hidden) toggle.click();});
   body.append(tb("View published trade totals",viewTotals),
-    tn("p","Compare annual country totals without a file. Partner shares and mirror reports require bilateral evidence.","val-note"),toggle,local);
+    tn("p","Compare World Bank country totals or inspect the dated US partner tables. Mirror reports require separate evidence.","val-note"));
+  appendCensusGoodsRelease(body,report.census_goods,report.as_of);
+  body.append(toggle,local);
   anchor.after(panel);
 }
 

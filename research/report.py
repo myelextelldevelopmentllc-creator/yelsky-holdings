@@ -292,6 +292,12 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     data["financial_history_root"] = financial_dir.name
     if issuer_mode:
         data["sec_issuers"] = len(cache)
+        # Oct 2025 is a comparison printed in the Dec 2026 issue, not an earlier vintage.
+        if as_of >= "2026-12-08":
+            edition = json.loads(Path(__file__).with_name("census_goods_202610.json").read_text(encoding="utf-8"))
+            if edition.get("release") != "2026-12-08":
+                raise ValueError("Check the dated Census goods edition")
+            data["census_goods"] = edition
         data["annual_disclosures"] = [d for d in published_tables(as_of) if d["cik"] in cache]
         data["latest_fact_date"] = db.execute(
             "SELECT MAX(filed_date) FROM financial_facts WHERE filed_date<? AND cik IN "
