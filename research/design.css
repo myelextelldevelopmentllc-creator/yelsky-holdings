@@ -3508,6 +3508,7 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 #gp-source,#gp-plot {overflow-wrap:anywhere;font-size:13px;font-variant-numeric:tabular-nums}
 #view-atlas .monitor-controls {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-block:8px}
 #view-atlas :is(input,label,button) {min-width:0;max-width:100%}
+#view-atlas > details > p {overflow-wrap:anywhere}
 #atlas-ledger {max-width:100%;overflow:auto}
 #atlas-coverage {font-size:12px}
 #atlas-map {overflow:hidden}
