@@ -60,6 +60,8 @@ class SpecifiedInterestsBrowser(unittest.TestCase):
             box.locator("summary").click()
             expect(box.locator("tbody tr")).to_have_count(37)
             search = box.get_by_label("Find investment")
+            search.fill("Bridgestone")
+            expect(box.locator("tbody tr")).to_contain_text("No specified shares")
             search.fill("Mazda")
             expect(box.locator("tbody tr")).to_have_count(1)
             expect(box).to_contain_text("31,928,500")

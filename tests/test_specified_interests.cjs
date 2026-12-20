@@ -28,14 +28,14 @@ for(const r of mazda){
 assert.equal(mazda[0][8],"https://www.sec.gov/Archives/edgar/data/1094517/000119312526273320/d175179dex991.htm");
 assert.equal(mazda[0][9],"https://www.sec.gov/Archives/edgar/data/1094517/000119312526273320/0001193125-26-273320-index.htm");
 const interest=(name,day)=>table(get(day,"latest","all",name))[1];
-assert.equal(interest("Panasonic")[2],"None held");
+assert.equal(interest("Panasonic")[2],"No specified shares");
 assert.equal(interest("Panasonic")[3],8227800);
 assert.equal(interest("Panasonic","2024-06-25")[6],"Yes");
 assert.equal(interest("Panasonic","2025-06-18")[6],"No");
 assert.equal(get(undefined,"latest","held","Panasonic")[0].rows.length,0);
 assert.equal(interest("Pony AI","2025-06-18")[3],"Omitted");
 assert.equal(interest("Pony AI","2025-06-18")[5],"Omitted");
-assert.equal(interest("Electreon","2025-06-18")[3],"None held");
+assert.equal(interest("Electreon","2025-06-18")[3],"No specified shares");
 assert.equal(interest("Pony AI","2024-06-25"),undefined);
 assert.equal(interest("KDDI")[2],363365900);
 assert.equal(interest("KDDI")[3],203294600);
@@ -62,3 +62,8 @@ const broken=edit=>{const data=JSON.parse(JSON.stringify(reports));edit(data);re
 for(const edit of [a=>a.push(a[0]),a=>a[0].accession=a[1].accession,a=>a[0].document="../other",
   a=>a[0].rows.pop(),a=>a[0].rows[0]=a[0].rows[1],a=>a[0].rows[0][1]=0,a=>a[0].rows[0][3]=null,
   a=>a[0].rows[0][5]="Unknown",a=>a[1].rows[0][6]="none"])assert.throws(broken(edit));
+// The March 2026 6-K separately lists prior deemed holdings for Bridgestone.
+assert.equal(interest("Bridgestone")[2],7977348);
+assert.equal(interest("Bridgestone")[3],"No specified shares");
+assert.equal(interest("Bridgestone")[5],"No specified shares");
+assert.doesNotMatch(JSON.stringify(table(all)),/None held/);

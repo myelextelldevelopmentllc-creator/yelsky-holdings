@@ -1645,10 +1645,10 @@ function specifiedInterests(before,through,mode="latest",side="all",query="",arc
   }));
 }
 function specifiedTable(history){
-  const headers=["March end","Company","Shares held","Prior shares","JPY m","Prior JPY m",
-    "Holds Toyota shares","Filed","Exhibit 99.1","SEC index"];
-  const previous=(r,n)=>r.comparison==="omitted"?"Omitted":r.comparison==="none"?"None held":n;
-  const rows=history.flatMap(d=>d.rows.map(r=>[d.period,r.name,r.shares??"None held",previous(r,r.prior),
+  const headers=["March end","Company","Specified shares","Prior specified shares","JPY m","Prior JPY m",
+    "Holds Toyota shares (flag)","Filed","Exhibit 99.1","SEC index"];
+  const previous=(r,n)=>r.comparison==="omitted"?"Omitted":r.comparison==="none"?"No specified shares":n;
+  const rows=history.flatMap(d=>d.rows.map(r=>[d.period,r.name,r.shares??"No specified shares",previous(r,r.prior),
     r.value??"—",previous(r,r.priorValue),r.holder,d.filed,d.link,d.index]));
   return [headers,...rows];
 }
@@ -1664,7 +1664,7 @@ function specifiedPanel(before){
   through.type="date";through.max=through.value=new Date(Date.parse(before)-86400000).toISOString().slice(0,10);
   const mode=choice("Governance history",[["latest","Latest eligible filing"],["history","All eligible filings"]]);
   const side=choice("Holding scope",[["all","All reported rows"],["held","Shares held"],
-    ["mutual","Shares held and holder flag Yes"],["absent","Reported none held"]]);
+    ["mutual","Shares held and holder flag Yes"],["absent","No specified shares"]]);
   const query=choice("Find investment");query.type="search";
   const status=tn("p","","val-note"),body=tn("div");
   status.setAttribute("role","status");
@@ -1696,7 +1696,7 @@ function specifiedPanel(before){
   box.append(tn("summary","Cross-shareholdings · Toyota governance archive"),
     tn("p","Toyota Motor Corporation · CIK 0001094517 · Form 6-K, Exhibit 99.1 · Specified investment shares. This fixed archive is independent of the company worksheet.","val-note"),
     controls,status,
-    tn("p","The holder flag records Toyota’s disclosure of the reverse interest. It gives no reverse size, voting rights or control. Prior figures are the same filing’s comparatives. Omitted figures and absent rows cannot establish a zero position. Splits can change counts. Deemed holdings are excluded.","val-note"),body);
+    tn("p","The holder flag records Toyota’s disclosure of the reverse interest. It gives no reverse size, voting rights or control. Prior figures are the same filing’s comparatives. Omitted figures and absent rows cannot establish a zero position. Splits can change counts. No specified shares means none in this table. Deemed holdings are separate.","val-note"),body);
   return box;
 }
 
