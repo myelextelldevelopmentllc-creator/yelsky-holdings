@@ -17,6 +17,30 @@ def check_disclosure_events(browser, url, capture=None):
         page.goto(url+"#models")
         page.get_by_role("button", name="Open model", exact=True).first.click()
         page.get_by_role("tab", name="Extended research").click()
+        public=page.locator("#public-filing-desk")
+        shelf=public.locator("#workforce-filings")
+        shelf.locator("summary").click()
+        expect(shelf).to_contain_text("0 selected 8-K")
+        scope=shelf.get_by_label("Workforce filing coverage")
+        scope.select_option("all")
+        expect(shelf).to_contain_text("7 selected 8-K")
+        expect(shelf).not_to_contain_text("Enphase Energy")
+        expect(shelf.get_by_text("Blaize Holdings",exact=True)).to_be_visible()
+        receipt=shelf.get_by_role("link",name="0001467623-26-000052")
+        expect(receipt).to_have_attribute("href",
+            "https://www.sec.gov/Archives/edgar/data/1467623/000146762326000052/0001467623-26-000052-index.htm")
+        expect(shelf.locator("tr").filter(has_text="Dropbox").get_by_text("8-K ↗")).to_have_attribute(
+            "href","https://www.sec.gov/Archives/edgar/data/1467623/000146762326000052/dbx-20261028.htm")
+        before=public.get_by_label("Filed before")
+        before.fill("2026-10-28")
+        expect(receipt).to_have_count(0)
+        before.fill("2026-10-29")
+        expect(receipt).to_have_count(1)
+        scope.select_option("issuer")
+        expect(shelf.locator("a")).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        print(width,"SEC workforce observations, sources and historical cutoff passed",flush=True)
+
         panel = page.locator("#sec-compare")
         panel.locator("summary").click()
 
@@ -140,6 +164,23 @@ CENTRAL INDEX KEY: 0000320193
         print(width, "Workforce dates, order amendments and tone isolation passed", flush=True)
         expect(panel.locator("table")).to_have_count(0)
         expect(panel.locator("a")).to_have_count(0)
+        # The section and passage readers use a filed-through date.
+        evidence=sample("8-K/A","22","000005","""</p><div>Item 2.05</div>
+<div>Costs Associated with Exit or Disposal Activities</div>
+<p>Our board approved the closure of a facility and associated exit costs.</p>
+<div>Item 9.01. Financial Statements and Exhibits</div>
+<p>Separate exhibit material""")
+        panel.get_by_label("EDGAR submissions").set_input_files([evidence])
+        panel.get_by_text("Read filing sections").click()
+        panel.get_by_label("Disclosure topic").select_option(label="Exit or disposal activities")
+        expect(panel).to_contain_text("Our board approved the closure")
+        expect(panel).to_contain_text("Item 2.05 · normalized line")
+        expect(panel).not_to_contain_text("Separate exhibit material")
+        panel.get_by_label("Filed through").fill("2026-10-21")
+        expect(panel).not_to_contain_text("Our board approved the closure")
+        panel.get_by_text("Read filing sections").click()
+        expect(panel).to_contain_text("Outside the filing cutoff")
+        print(width,"Item 2.05 disclosure boundaries and amendment cutoff passed",flush=True)
         assert not errors,errors
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         print(width, "Amendment lineage and party review passed", flush=True)

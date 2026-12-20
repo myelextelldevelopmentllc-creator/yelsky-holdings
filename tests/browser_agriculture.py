@@ -58,6 +58,30 @@ def check_agriculture(browser, url, screenshot=None):
         corn.get_by_label("State", exact=True).select_option("Iowa")
         expect(years.last.locator("td").nth(6)).to_have_text("-42.5")
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+        measure.select_option("stages")
+        expect(years).to_have_count(14)
+        cutoff.fill("2025-09-14")
+        expect(years).to_have_count(11)
+        expect(corn.locator('a[href*="prog3725"]')).to_have_count(0)
+        cutoff.fill("2025-09-15")
+        expect(years).to_have_count(14)
+        expect(corn.get_by_role("status")).to_contain_text("USDA NASS through 2025-09-15")
+        expect(years.first.locator("td")).to_have_text([
+            "2025-09-14", "Dented", "90", "80", "+10", "83",
+            "2020–2024", "89", "+1", "2025-09-15 ↗"])
+        expect(years.nth(2).locator("a")).to_have_attribute("href",
+            "https://esmis.nal.usda.gov/sites/default/release-files/8336h188j/w37658447/9g550h40j/prog3725.pdf#page=2")
+        corn.get_by_label("State", exact=True).select_option("Delaware")
+        expect(corn.get_by_role("status")).to_contain_text("outside the 18 reporting states")
+        expect(corn.locator("table, a")).to_have_count(0)
+        corn.get_by_label("State", exact=True).select_option("Iowa")
+        cutoff.fill("2024-05-19")
+        expect(corn.locator("table, a")).to_have_count(0)
+        cutoff.fill("2024-05-20")
+        expect(years).to_have_count(2)
+        expect(years.first.locator("td").nth(8)).to_have_text("-8")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+        print(width, "USDA corn growth stages, publication cutoffs and source links passed", flush=True)
         corn.locator("summary").click()
         print(width, "USDA corn history, revision, reporting gaps and cutoff passed")
         panel=page.locator("#release-analysis")
