@@ -28,7 +28,7 @@ def receipts(route):
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
-    for width in (1280, 1440, 1920, 2560, 3440):
+    for width in (1280, 1440, 1920, 2560, 3440, 390):
         page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -51,6 +51,11 @@ with sync_playwright() as pw:
         accession = "0001193125-26-436133" if archive else "0000320193-26-000001"
         expected = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/{accession}-index.htm"
         expect(link).to_have_attribute("href", expected)
+        # Measure while a populated article with its full snapshot identity is visible.
+        note = article.locator(".val-note").filter(has_text="Snapshot").first
+        expect(note).to_be_visible()
+        assert note.evaluate("n => n.scrollWidth <= n.clientWidth + 1")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.locator("#brain-thesis").fill("DO NOT EXPORT")
         with page.expect_download() as download:
             panel.get_by_text("Report CSV", exact=True).click()

@@ -3175,6 +3175,8 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 .brain-result { border-top: 1px solid var(--border); padding: 1rem 0; overflow-wrap: anywhere; }
 .brain-result h3 { margin: 0 0 0.5rem; }
 .brain-passage { white-space: pre-wrap; line-height: 1.6; }
+/* Keep the complete snapshot identifier readable alongside the filing cutoff. */
+#decision-report article .val-note { overflow-wrap: anywhere; }
 .brain-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; flex-wrap: wrap; }
 .brain-heading h2 { margin: 0.35rem 0; }
 .brain-import-label input { display: block; max-width: 12rem; font-size: 0.7rem; }
