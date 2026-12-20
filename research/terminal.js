@@ -271,6 +271,21 @@ function quarterSource(row,q) {
   return q.source_url;
 }
 
+// Older DEI receipts may carry the filing's CIK only in its archive URL.
+// The accession prefix can belong to a filing agent, never use it as the CIK.
+function shareReceiptMatches(row,cap) {
+  if (!filingIdentity(row,cap) || !filingRowCik(row)) return false;
+  if (cap.accession != null && (typeof cap.accession !== "string" ||
+      !/^\d{10}-\d{2}-\d{6}$/.test(cap.accession))) return false;
+  if (cap.filing_url == null || cap.filing_url === "") return true;
+  if (typeof cap.filing_url !== "string") return false;
+  const archive = /^https?:\/\/(?:www\.)?sec\.gov\/Archives\/edgar\/data\/(\d+)\/([^/]+)\/([^?#]*)/i.exec(cap.filing_url.trim());
+  if (!archive) return true; // Non-archive URLs cannot create links below.
+  return Number(archive[1]) === Number(row.cik) && typeof cap.accession === "string" &&
+    archive[2] === cap.accession.replaceAll("-", "") &&
+    [cap.accession+"-index.htm", cap.accession+"-index.html"].includes(archive[3]);
+}
+
 // Mirror the SEC cap builder's price and share windows. A failed price check
 // withholds the estimate only. Share provenance has its own publication date.
 function terminalClose(row) {
@@ -284,7 +299,7 @@ function terminalClose(row) {
 }
 function datedTerminalCap(row) {
   const cap=row.market_cap_provenance,price=terminalClose(row);
-  if(cap?.estimated!==true || !filingIdentity(row,cap) || !eligibleShares(cap) ||
+  if(cap?.estimated!==true || !shareReceiptMatches(row,cap) || !eligibleShares(cap) ||
     typeof cap.accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(cap.accession) ||
     !price || !terminalFilingDay(cap.price_date) || cap.price_date!==price.as_of || cap.price_date!==row.market_cap_date ||
     (cap.as_of!==undefined && cap.as_of!==price.as_of) ||
@@ -471,12 +486,12 @@ function renderTerminalFiling() {
   const filing = eligibleQuarter(row) || {};
   host.append(tn("h2", row.ticker + " · latest eligible 10-Q facts"));
   const basis=row.market_cap_provenance;
-  const reported = (basis?.estimated!==true || !filingIdentity(row,basis) || !eligibleShares(basis))
+  const reported = (basis?.estimated!==true || !shareReceiptMatches(row,basis) || !eligibleShares(basis))
     && row.reported_shares;
   const cap = reported || basis || {};
   const share = tn("section", undefined, "health-section");
   share.append(tn("h3", reported ? "SEC reported shares · issuer level" : "Share-count evidence used for estimated market cap"));
-  if (!filingIdentity(row,cap) || !eligibleShares(cap)) {
+  if (!shareReceiptMatches(row,cap) || !eligibleShares(cap)) {
     share.append(tn("p", "No share-count evidence is available at this cutoff."));
   } else if (reported || cap.estimated===true) {
     share.append(line("Reported outstanding common shares", fmt(cap.shares)),

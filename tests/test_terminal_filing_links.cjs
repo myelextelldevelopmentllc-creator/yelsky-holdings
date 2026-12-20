@@ -222,3 +222,29 @@ test("a legacy quarterly receipt without CIK must identify the selected issuer i
   assert.deepEqual(links(render(other)),[]);
   assert.deepEqual(links(render(msft)),[index]);
 });
+
+test("legacy share receipts with contradicting archive identity withhold counts and estimates", () => {
+  const render = panel("2026-10-30", 1);
+  const copy = host => descendants(host).map(n=>n.text).join(" ");
+  const apple = {ticker:"AAPL", cik:"0000320193"};
+  assert.match(copy(render(msft)), /7,426,194,552/);
+  for (const row of [
+    {...apple, reported_shares:cap},
+    {...apple, market_cap_provenance:cap, reported_shares:cap},
+    {...msft, reported_shares:cap, market_cap_provenance:null, cik:"320193"},
+    ...[{filing_url:index.replace("/789019/", "/320193/")},
+      {filing_url:index.replace("000119312526436133","000119312526123456")},
+      {filing_url:index.replace(accession, quarter.accession)},
+      {accession:[accession]}, {accession:"malformed"}].map(change =>
+        ({...msft, market_cap_provenance:{...cap,...change}}))
+  ]) {
+    const host = render(row);
+    assert.deepEqual(links(host), []);
+    assert.doesNotMatch(copy(host), /7,426,194,552|2026-10-22|2026-10-28|0001193125-26-436133|Estimated market cap/);
+  }
+  const restored = render({...msft,market_cap_provenance:{...cap,filing_url:index.replace("/789019/", "/320193/")},
+    reported_shares:{...cap,estimated:false,filing_url:null}});
+  assert.match(copy(restored), /7,426,194,552/);
+  assert.deepEqual(links(restored), []);
+  assert.deepEqual(links(render(msft)), [index]);
+});
