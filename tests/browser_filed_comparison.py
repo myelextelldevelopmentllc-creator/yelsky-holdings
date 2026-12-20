@@ -18,6 +18,7 @@ def check_filed_comparison(browser, url, real=False):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
         if not real:
+            cross_issuer=True
             def fixture(route):
                 response=route.fetch()
                 data=response.json()
@@ -29,10 +30,12 @@ def check_filed_comparison(browser, url, real=False):
                         year["evidence"][key]=dict(year["evidence"]["revenue"],tag=tag)
                     for receipt in year["evidence"].values():
                         receipt["accession"]="0000320193-26-000001"
-                    # Deliberate issuer conflict must not leak a figure or SEC link.
+                    # A foreign CIK invalidates the packet. In a matching packet,
+                    # a wrong unit must still be excluded from every output.
                     year["values"]["interest_expense"]=987654321
                     year["evidence"]["interest_expense"]=dict(year["evidence"]["revenue"],
-                        cik="789019", tag="InterestExpense",accession="0001193125-26-000099")
+                        cik="789019" if cross_issuer else "0000320193",
+                        unit="USD" if cross_issuer else "EUR", tag="InterestExpense",accession="0001193125-26-000099")
                 route.fulfill(response=response,json=data)
             page.route("**/index-financials/*.json",fixture)
         page.goto(url+"#models")
@@ -42,6 +45,17 @@ def check_filed_comparison(browser, url, real=False):
         search.fill(ticker)
         page.get_by_role("button",name="Open model",exact=True).click()
         annual=page.locator("#annual-receipts")
+        if not real:
+            studio=page.locator("#valuation-studio")
+            expect(studio).to_contain_text("Historical detail could not be loaded")
+            expect(studio).not_to_contain_text("987,654,321")
+            expect(studio.locator('a[href*="0001193125-26-000099"]')).to_have_count(0)
+            expect(annual.locator("tbody")).to_have_count(0)
+            expect(annual.get_by_text("Comparison CSV")).to_have_count(0)
+            cross_issuer=False
+            page.reload()
+            search.fill(ticker)
+            page.get_by_role("button",name="Open model",exact=True).click()
         annual.locator("summary").first.click(timeout=20000)
         annual.get_by_label("Compare prior year").check()
         line=annual.locator("tbody tr").first
@@ -108,7 +122,7 @@ def check_filed_comparison(browser, url, real=False):
         if not real:
             invalid=[r for r in mix[1:] if r[3]=="interest_expense"]
             assert len(invalid)==6 and all(r[8]=="Incompatible receipt" and r[9:13]==[""]*4 for r in invalid)
-            print(width, "Conflicting issuer excluded from comparison, CSV, workbook and common-size export",flush=True)
+            print(width, "Foreign packet rejected and incompatible unit excluded from comparison, CSV, workbook and common-size export",flush=True)
         annual.get_by_label("Fiscal year end").select_option(index=5)
         expect(annual.locator("table").first.locator("tbody tr")).to_have_count(1)
         annual.get_by_label("Statement view").select_option("Income")
@@ -119,19 +133,21 @@ def check_filed_comparison(browser, url, real=False):
         expect(debt.locator("input[type=file]")).to_be_hidden()
         lookup=debt.get_by_label("SEC debt ticker or CIK")
         expect(lookup).to_have_value(ticker)
+        balances=debt.locator("#filed-debt + p + div")
+        expect(balances).to_have_count(1)
         if real:
-            expect(debt).to_contain_text("40,294,000,000")
-            expect(debt.locator("tbody a")).to_have_count(3)
+            expect(balances).to_contain_text("40,294,000,000")
+            expect(balances.locator("tbody a")).to_have_count(3)
             lookup.fill("789019")
-            expect(debt.locator("tbody")).to_have_count(0)
+            expect(balances.locator("tbody")).to_have_count(0)
             lookup.press("Enter")
-            expect(debt).to_contain_text("40,294,000,000")
+            expect(balances).to_contain_text("40,294,000,000")
         else:
-            expect(debt.locator("tbody a")).to_have_count(0)
+            expect(balances.locator("tbody a")).to_have_count(0)
         lookup.fill("ZZZZNOTLISTED")
         lookup.press("Enter")
         expect(debt).to_contain_text("No issuer found")
-        expect(debt.locator("a")).to_have_count(0)
+        expect(balances.locator("a")).to_have_count(0)
         debt.get_by_text("Optional private instruments and auction results").click()
         expect(debt.locator("input[type=file]")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")

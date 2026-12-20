@@ -48,7 +48,7 @@ for i in range(36):
  r=copy.deepcopy(base);ticker,name=names[i%len(names)];r['ticker']=ticker+(str(i//8) if i>=8 else '');r['name']=name+' Common Stock';r['cik']=str(9000000000+i);r['sic']=['7372','3571','2834','2000'][i%4];r['exchange']='NASDAQ' if i%2==0 else 'NYSE';factor=3700000*(i+1)
  r['metrics']={k:v*factor for k,v in r['metrics'].items()};r['market_price']={'close':round(37.21+i*3.72,2),'as_of':'2026-11-13','source':'Synthetic UI fixture','currency':'USD','adjustment_policy':'unadjusted'} if i%5 else None
  r['selection']={'fresh':True,'values':{'roic':.15,'revenue_cagr_3y':.08,'revenue_cagr_5y':.06,'fcf':r['metrics'].get('free_cash_flow'),'operating_margin':.2,'pe':15+i,'ev_ebitda':9+i/10,'ev_sales':2+i/10},'notes':{}}
- r['fmp_research']={endpoint:{'status':'available','retrieved_at_utc':'2026-11-16T15:00:00Z','rows':[{'symbol':r['ticker'],'date':r['period_end'],'currency':'USD','values':values}]} for endpoint,values in {'income-statement':{'revenue':r['metrics']['revenue'],'weightedAverageShsOutDil':10000000},'balance-sheet-statement':{'totalAssets':100000000},'cash-flow-statement':{'freeCashFlow':10000000},'shares-float':{'outstandingShares':11000000},'analyst-estimates':{'epsAvg':2,'revenueAvg':110000000}}.items()}
+ r['fmp_research']={endpoint:{'status':'available','retrieved_at_utc':'2026-11-15T15:00:00Z','rows':[{'symbol':r['ticker'],'date':r['period_end'],'currency':'USD','values':values}]} for endpoint,values in {'income-statement':{'revenue':r['metrics']['revenue'],'weightedAverageShsOutDil':10000000},'balance-sheet-statement':{'totalAssets':100000000},'cash-flow-statement':{'freeCashFlow':10000000},'shares-float':{'outstandingShares':11000000},'analyst-estimates':{'epsAvg':2,'revenueAvg':110000000}}.items()}
  r['fmp_research']['earning-call-transcript-dates']={'status':'available','rows':[{'symbol':r['ticker'],'date':'2025-11-01','values':{'year':2025,'quarter':4}}]}
  r['market_cap_usd']=r['market_price']['close']*10000000 if r['market_price'] else None
  r['market_cap_date']='2026-11-13' if r['market_price'] else None
@@ -59,7 +59,7 @@ for i in range(36):
  for j,name in enumerate(config['strategies']):r['screens'][name]={'score':round(94.5-i*1.8-j*.4,1) if i%7!=0 else None,'reason':'screened' if i%7!=0 else 'insufficient_factor_coverage','signals':{},'rank':i+1,'peer_cohort':'SIC 73','components':{},'run_id':'demonstration-only'}
  history=copy.deepcopy(base_history)
  for h in history:h['values']={k:v*factor for k,v in h['values'].items()}
- r['history_path']=f'index-financials/{r["cik"]}.json';(root/r['history_path']).write_text(json.dumps({'as_of':data['as_of'],'snapshot_id':data['snapshot_id'],'history':history}));rows.append(r)
+ r['history_path']=f'index-financials/{r["cik"]}.json';(root/r['history_path']).write_text(json.dumps({'as_of':data['as_of'],'snapshot_id':data['snapshot_id'],'cik':r['cik'],'history':history}));rows.append(r)
 data['extended_research']={'status':'available','symbols':['BRAVO'],'calendar':{'status':'available','rows':[{'symbol':'BRAVO','date':'2026-11-14','values':{'epsEstimated':2,'epsActual':None,'revenueEstimated':100000000,'revenueActual':None}}]}}
 data['price_refresh']={'status':'cached','provider_status':'access_denied','price_date':'2026-11-13','message':'Provider refresh denied; prior data retained.'}
 data['benchmark_prices']={'SPY':{'close':501.23,'as_of':'2026-11-13','source':'Synthetic fixture'}}
@@ -207,7 +207,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#exposure-import').set_input_files(str(relationship_file))
  # set_input_files dispatches change but does not await the async import handler.
  # Keep the original safety assertion, and verify that no edge can be exported.
- expect(page.locator('#exposure-status')).to_have_text('Loaded 1 cited relationship candidates. None were added to the graph until confirmed.',timeout=10000)
+ expect(page.locator('#exposure-status')).to_have_text('Loaded 1 cited relationship candidates. 0 confirmed for local graph review. Date and relationship filters apply.',timeout=10000)
  expect(page.locator('#exposure-edges .exposure-edge')).to_have_count(0)
  expect(page.locator('#exposure-export')).to_be_disabled()
  expect(page.locator('#exposure-confirm')).to_be_disabled()
@@ -254,7 +254,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.locator('#exposure-import').set_input_files(str(old_ledger))
  # Wait for this import itself to complete; the previous selection was already rejected.
  expect(page.locator('#exposure-import')).to_have_value('',timeout=10000)
- expect(page.locator('#exposure-status')).to_have_text('Loaded 1 cited relationship candidates. None were added to the graph until confirmed.')
+ expect(page.locator('#exposure-status')).to_have_text('Loaded 1 cited relationship candidates. 0 confirmed for local graph review. Date and relationship filters apply.')
  page.wait_for_function("document.querySelector('#exposure-candidate option:checked')?.textContent.includes('rejected')")
  assert page.locator('#exposure-edges .exposure-edge').count()==0
  assert page.locator('#exposure-export').is_disabled()
@@ -373,20 +373,28 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.keyboard.press('Escape');assert page.locator('#overlay').get_attribute('aria-hidden')=='true'
  page.locator('#rows button:not(.row-star)').first.click();assert page.get_by_role('textbox',name='Research notes for',exact=False).input_value()=='Verify cash flow in original filing.'
  page.keyboard.press('Escape')
- click_route(page,'news');assert 'repository secret' in page.locator('#news-status').inner_text()
+ click_route(page,'news');expect(page.locator('#news-status')).to_contain_text('No licensed headline feed is attached to this snapshot.')
  page.locator('.event-drawer').filter(has=page.get_by_text('Earnings calendar',exact=False)).first.locator('summary').click()
  assert 'BRAVO' in page.locator('#earnings-calendar').inner_text()
  screenshot(page,'Dashboard-News-Empty.png')
  # Render a separate, explicitly fictional publisher fixture and test link/filter behavior.
- news_data=copy.deepcopy(data);news_data['news']={'status':'available','retrieved_at_utc':'2026-11-16T15:00:00Z','items':[{'title':'Fictional issuer reports results','publisher':'Synthetic publisher','provider':'Finnhub market news','url':'https://example.org/fixture-article','published_at_utc':'2026-11-16T14:00:00Z','tickers':['BRAVO']},{'title':'Unsafe fixture link','publisher':'Synthetic publisher','url':'javascript:alert(1)','published_at_utc':'2026-11-16T14:00:00Z','tickers':[]}]}
+ news_data=copy.deepcopy(data);news_data['news']={'status':'available','retrieved_at_utc':'2026-11-15T15:00:00Z','items':[{'title':'Fictional issuer reports results','publisher':'Synthetic publisher','provider':'Finnhub market news','url':'https://example.org/fixture-article','published_at_utc':'2026-11-15T14:00:00Z','tickers':['BRAVO']},{'title':'Unsafe fixture link','publisher':'Synthetic publisher','url':'javascript:alert(1)','published_at_utc':'2026-11-15T14:00:00Z','tickers':[]}]}
  (root/'news.html').write_text(html.replace('const report='+json.dumps(data).replace('<','\\u003c'),'const report='+json.dumps(news_data).replace('<','\\u003c')))
+ page.clock.set_fixed_time(datetime(2026,11,15,15,30,tzinfo=timezone.utc))
  page.goto(base_url+'/news.html#news');page.wait_for_function('window.yelskyReportReady===true')
  assert page.locator('#news-items a').count()==1
+ assert 'Unsafe fixture link' not in page.locator('#news-items').inner_text()
  assert 'Finnhub market news' in page.locator('#news-items').inner_text()
  assert page.locator('#news-items a').get_attribute('rel')=='noopener noreferrer'
  page.locator('#news-query').fill('NO-MATCH');assert page.locator('#news-items a').count()==0
  page.locator('#news-query').fill('BRAVO');assert page.locator('#news-items a').count()==1
 
+ # After the three-hour window, refreshing the filters must discard that same article.
+ page.clock.set_fixed_time(datetime(2026,11,15,18,1,tzinfo=timezone.utc))
+ page.locator('#news-query').fill('')
+ expect(page.locator('#news-status')).to_contain_text('Stale news snapshot withheld.')
+ expect(page.locator('#news-items a')).to_have_count(0)
+ page.clock.set_fixed_time(datetime(2026,11,15,15,30,tzinfo=timezone.utc))
  click_route(page,'models')
  page.get_by_role('searchbox',name='Find company for financial model').fill('BRAVO');page.get_by_role('button',name='Open model',exact=True).click()
  page.locator('.financial-trend svg').wait_for(state='visible')
@@ -397,13 +405,13 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert page.get_by_text('Diluted weighted-average shares (EPS basis)',exact=True).is_visible()
  page.get_by_role('tab',name='10-Q & assumptions',exact=True).press('ArrowLeft')
  assert page.get_by_role('tab',name='Historical statements').get_attribute('aria-selected')=='true'
- assert page.locator('#valuation-studio table').count()==3
+ assert page.locator('#financial-model-panel table').count()==3
  screenshot(page,'Dashboard-Redesign-Models.png')
  page.get_by_role('tab',name='Three-statement model',exact=True).click()
  opening={'revenue':1000,'cash':100,'working assets':200,'ppe':300,'other assets':100,'payables':100,'debt':200,'other liabilities':50,'equity':350}
  for label,value in opening.items():page.get_by_label('Opening '+label+' ($m)',exact=True).fill(str(value))
  page.get_by_role('button',name='Calculate linked statements',exact=True).click()
- assert page.locator('#valuation-studio table').count()==3
+ assert page.locator('#financial-model-panel table').count()==3
  assert 'Maximum balance-sheet check: 0.0000 USD' in page.locator('#valuation-studio').inner_text()
  screenshot(page,'Linked-Three-Statement-Forecast.png')
  with page.expect_download() as book:page.get_by_role('button',name='Download formatted Excel (.xlsx)',exact=True).click()
@@ -412,7 +420,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_role('tab',name='Overview',exact=True).click()
  page.get_by_role('tab',name='Three-statement model',exact=True).click()
  assert page.get_by_label('Opening revenue ($m)',exact=True).input_value()=='1000'
- assert page.locator('#valuation-studio table').count()==3
+ assert page.locator('#financial-model-panel table').count()==3
  page.get_by_role('button',name='Save model draft',exact=True).click()
  page.get_by_label('Opening revenue ($m)',exact=True).fill('999')
  page.get_by_role('button',name='Load saved model draft',exact=True).click()
@@ -420,7 +428,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  page.get_by_label('Opening cash ($m)',exact=True).fill('99')
  assert page.get_by_role('button',name='Download formatted Excel (.xlsx)',exact=True).is_disabled()
  page.get_by_role('button',name='Calculate linked statements',exact=True).click();assert 'does not balance' in page.locator('#valuation-studio').inner_text()
- page.get_by_role('tab',name='Scenario analysis',exact=True).click();assert page.locator('#valuation-studio table').count()==2
+ page.get_by_role('tab',name='Scenario analysis',exact=True).click();assert page.locator('#financial-model-panel table').count()==2
  screenshot(page,'DCF-Scenario-Analysis.png')
  page.get_by_role('tab',name='Assumptions & forecast',exact=True).click()
  page.get_by_label('Net debt / (cash), USD millions',exact=True).fill('30')
@@ -430,9 +438,9 @@ with local_server(root) as base_url, sync_playwright() as p:
  assert 'Model scenarios loaded' in page.locator('#brain-company').inner_text()
  assert float(page.locator('#brain-base-value').input_value())>0
  click_route(page,'models')
- page.get_by_role('tab',name='Comparable companies',exact=True).click();assert page.locator('#valuation-studio table').count()==2
+ page.get_by_role('tab',name='Comparable companies',exact=True).click();assert page.locator('#financial-model-panel table').count()==2
  page.get_by_role('tab',name='Extended research',exact=True).click()
- assert page.locator('#valuation-studio table').count()==6
+ assert page.locator('#financial-model-panel table').count()==6
  private_text='Private transcript fixture.\nGrowth commentary and risks.\n<script>not executable</script>'
  page.route('**/api/fmp/transcript?*',lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'symbol':'BRAVO','year':2025,'quarter':4,'date':'2025-11-01','content':private_text})))
  page.get_by_role('button',name='Open private transcript',exact=False).first.click()
@@ -445,7 +453,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  research_workbook=load_workbook(io.BytesIO(research_book.value.path().read_bytes()))
  assert len(research_workbook.sheetnames)==7
  assert all('Private transcript fixture.' not in str(cell.value) for sheet in research_workbook for row in sheet for cell in row)
- page.get_by_role('tab',name='Factor analysis',exact=True).click();assert page.locator('#valuation-studio table').count()==1
+ page.get_by_role('tab',name='Factor analysis',exact=True).click();assert page.locator('#financial-model-panel table').count()==1
  page.get_by_role('tab',name='Model templates',exact=True).click();assert page.locator('#valuation-studio .val-template').count()==13
  click_route(page,'data');assert page.locator('#data-health .health-card').count()==3;assert 'Price refresh: cached' in page.locator('#data-health').inner_text();assert 'prior cache; provider refresh failed' in page.locator('#price-connection').inner_text()
  page.route('**/api/**',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'))
