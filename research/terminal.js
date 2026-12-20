@@ -1694,26 +1694,40 @@ function terminalPriceNotices(host, matches, rules) {
         state.textContent = "Saved rules changed. Reopen Price rules to check them.";
         return;
       }
+      // Quotes or the report day can change while hashing or waiting behind
+      // another tab. Never consume a receipt for an out-of-date match.
+      const current=rules.map(rule=>terminalPriceRule(rule,report.rows,report.as_of).match).filter(Boolean);
+      if (current.length!==matches.length || current.some((match,i)=>match!==matches[i])) {
+        state.textContent = "Snapshot changed. Reopen Price rules to check current closes.";
+        return;
+      }
       const previous = localStorage.getItem(key);
       const seen = previous === null ? [] : JSON.parse(previous);
-      if (!Array.isArray(seen) || !seen.every(s => typeof s==="string" && /^[a-f0-9]{64}$/.test(s)))
+      if (!Array.isArray(seen) || seen.length>500 || !seen.every(s => typeof s==="string" && /^[a-f0-9]{64}$/.test(s)))
         throw Error("Invalid receipts");
       const fresh = digests.filter(s => !seen.includes(s));
       if (!fresh.length) {
         state.textContent = "Notices on · already checked these matching closes.";
         return;
       }
-      localStorage.setItem(key, JSON.stringify([...seen,...fresh].slice(-500)));
+      // Refresh the recency of the whole active set so adding one match
+      // cannot evict another active match and trigger a duplicate next time.
+      const activeIds=new Set(digests);
+      const next=JSON.stringify([...seen.filter(id=>!activeIds.has(id)),...activeIds].slice(-500));
+      localStorage.setItem(key,next);
       try {
         new Notification("YELSKY", {body:"A snapshot rule matched. Open Price rules to review."});
         state.textContent = "Desktop notice requested · no background monitoring.";
       } catch (error) {
-        localStorage.setItem(key, JSON.stringify(seen));
+        if(localStorage.getItem(key)===next){
+          if(previous===null) localStorage.removeItem(key);
+          else localStorage.setItem(key,previous);
+        }
         throw error;
       }
     });
   }
-  deliver().catch(() => {
+  return deliver().catch(() => {
     state.textContent = "Desktop notice unavailable. Check permission and browser storage. Rules remain visible here.";
   });
 }
