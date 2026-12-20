@@ -19,7 +19,10 @@ with sync_playwright() as pw:
         import json
         page.goto(url+"#desk")
         page.get_by_role("button",name="MACRO · Economy",exact=True).click()
-        panel=page.locator("#economic-accounts")
+        panel=page.locator("#economic-accounts > details").filter(has=page.get_by_label("Aggregate JSON"))
+        official=page.locator("#state-quarterly tbody tr")
+        observations=official.count()
+        assert observations > 0
         panel.locator("summary").first.click()
         def load(mode,rows):
             packet=dict(analysis=mode,definition="Synthetic · Annual employment",rows=rows)
@@ -41,11 +44,13 @@ with sync_playwright() as pw:
         expect(panel.locator("tbody tr")).to_have_count(1)
         panel.get_by_label("Known through").fill("2024-12-31")
         expect(panel.locator("table")).to_have_count(0)
+        expect(official).to_have_count(observations)
         panel.get_by_label("Known through").fill("2025-02-01")
         load("Federal fiscal accounts",[dict(a,authority=9,obligations=8,outlays=6,agencyOutlays=10)])
         expect(panel).to_contain_text("Check coverage")
         panel.get_by_label("Analysis",exact=True).select_option("Household saving")
         expect(panel.locator("table")).to_have_count(0)
+        expect(official).to_have_count(observations)
         assert not errors,errors
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         print(width,"passed")
