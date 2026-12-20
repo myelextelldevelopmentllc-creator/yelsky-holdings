@@ -1130,46 +1130,108 @@ function filedSheets(years,index,data,cik,cutoff) {
     headers:["CIK","Filed before","Line","Period","Input","USD","US-GAAP tag","Filed","Accession","SEC index"],rows:receipts}];
 }
 
+// Selection is evaluated once for the table, workbook, text and print views.
+function selectedFiledLines(data,term,scope) {
+  if(!["all","changes","review"].includes(scope)) throw Error("Invalid comparison scope.");
+  const query=term.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return data.filter(item=>{
+    if(scope==="changes" && (!Number.isFinite(item.delta) || item.delta===0)) return false;
+    if(scope==="review" && !item.reason) return false;
+    const text=[item.name,...item.pairs.flat().map(r=>r?.url?r.tag:"")].join(" ").toLowerCase();
+    return query.every(word=>text.includes(word));
+  });
+}
+function printFiledSelection(files,cik,cutoff) {
+  // Build only from the selected public rows. Never clone the model workspace.
+  const reportBody=tn("article");
+  reportBody.append(tn("h3","YELSKY · Annual SEC comparison · CIK "+cik),
+    tn("p","Filed before "+cutoff+" · Change is selected year less prior year. "+
+      "Percentage growth requires a positive USD base. A dash denotes missing or inapplicable data."));
+  for(const sheet of files) {
+    reportBody.append(tn("h4",sheet.title));
+    if(!sheet.rows.length) {
+      reportBody.append(tn("p","No eligible filing receipts in this selection."));
+      continue;
+    }
+    const table=terminalTable(sheet.headers,sheet.rows.map(row=>row.map(value=>value===""?"—":value)));
+    for(const [i,tr] of table.querySelectorAll("tbody tr").entries()) {
+      for(const [j,value] of sheet.rows[i].entries()) {
+        const cell=tr.cells[j];
+        if(typeof value==="number") cell.style.textAlign="right";
+        if(sheet.headers[j]==="SEC index") cell.style.overflowWrap="anywhere";
+      }
+    }
+    reportBody.append(table);
+  }
+  return printDecisionReport(reportBody);
+}
+
 function comparisonTable(years,index,view,format,cik,cutoff) {
-  const data=filedComparison(years,index,view);
-  if(!data) return tn("p","No adjacent annual period 350–380 days earlier in this snapshot.","val-note");
+  const all=filedComparison(years,index,view);
+  if(!all) return tn("p","No adjacent annual period 350–380 days earlier in this snapshot.","val-note");
   const signed=n=>n===null?"—":(n>0?"+":"")+format(n);
   const box=tn("div");
-  const files=filedSheets(years,index,data,cik,cutoff);
-  const base=cik+"-"+years[index].period+"-"+view;
-  const exports=tn("div",undefined,"monitor-controls");
-  exports.append(tb("Comparison CSV",()=>{
-    const [figures,sources]=files;
-    terminalCSV([figures.headers,...figures.rows,[],sources.headers,...sources.rows],base+".csv");
-  }),tb("Comparison XLSX",()=>saveDownload(financialWorkbook(files,"SEC "+cik,cutoff,true),
-    base+".xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")));
-  box.append(exports);
-  box.append(tn("p","Change is selected year minus prior year. Percentage changes require a positive prior USD value. Ratios require matching receipts within each year. Rates change in percentage points. Expand sources for dates, tags and filings.","val-note"));
-  const table=terminalTable(["Line",years[index].period,years[index+1].period,"Change","Change %","Evidence"],
-    data.map(item=>{
-      const audit=tn("details");
-      audit.append(tn("summary",item.reason||"Sources"));
-      const seen=new Set();
-      for(const pair of item.pairs) pair.forEach(r=>{
-        if(!r?.url) return;
-        const end=years.find(y=>y.lines.includes(r)).period;
-        const key=end+r.key;
-        if(seen.has(key)) return;
-        seen.add(key);
-        const p=tn("p",end+" · "+r.tag+" · ");
-        p.style.overflowWrap="anywhere";
-        p.append(filedLink(r,"Filed "+r.filed+" ↗"));
-        audit.append(p);
-      });
-      const change=item.unit==="%"?" pp":item.unit==="×"?"×":"";
-      return [item.name+" ("+item.unit+")",format(item.a),format(item.b),
-        item.delta===null?"—":signed(item.delta)+change,signed(item.growth),audit];
-    }));
-  for(const cell of table.querySelectorAll("tr > :nth-child(n+2):nth-child(-n+5)")){
-    cell.style.textAlign="right";
-    cell.style.whiteSpace="nowrap";
+  const controls=tn("div",undefined,"monitor-controls"), search=tn("input"), scope=tn("select");
+  const status=tn("p","","val-note"), result=tn("div");
+  search.type="search";search.maxLength=90;search.autocomplete="off";
+  search.placeholder="Line or SEC tag";
+  search.setAttribute("aria-label","Filter comparison lines");
+  scope.setAttribute("aria-label","Comparison scope");
+  scope.add(new Option("All lines","all"));
+  scope.add(new Option("Changed values","changes"));
+  scope.add(new Option("Review required","review"));
+  status.setAttribute("role","status");
+  controls.append(search,scope,tb("Reset comparison",()=>{
+    search.value="";scope.value="all";draw();search.focus();
+  }));
+  box.append(controls,status,result);
+  function draw(){
+    result.replaceChildren();
+    const data=selectedFiledLines(all,search.value,scope.value);
+    status.textContent=data.length+" of "+all.length+" lines · Exports include only the displayed lines and their SEC receipts.";
+    if(!data.length) return;
+    const files=filedSheets(years,index,data,cik,cutoff);
+    const base=cik+"-"+years[index].period+"-"+view;
+    const exports=tn("div",undefined,"monitor-controls");
+    exports.append(tb("Comparison CSV",()=>{
+      const [figures,sources]=files;
+      terminalCSV([figures.headers,...figures.rows,[],sources.headers,...sources.rows],base+".csv");
+    }),tb("Comparison XLSX",()=>saveDownload(financialWorkbook(files,"SEC "+cik,cutoff,true),
+      base+".xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")),
+      tb("Print comparison / PDF",()=>{
+        const ok=printFiledSelection(files,cik,cutoff);
+        status.textContent=ok?"Print dialog requested for "+data.length+" lines.":"Print window blocked. Allow pop-ups to print this selection.";
+      }));
+    result.append(exports);
+    result.append(tn("p","Change is selected year minus prior year. Percentage changes require a positive prior USD value. Ratios require matching receipts within each year. Rates change in percentage points. Expand sources for dates, tags and filings.","val-note"));
+    const table=terminalTable(["Line",years[index].period,years[index+1].period,"Change","Change %","Evidence"],
+      data.map(item=>{
+        const audit=tn("details");
+        audit.append(tn("summary",item.reason||"Sources"));
+        const seen=new Set();
+        for(const pair of item.pairs) pair.forEach(r=>{
+          if(!r?.url) return;
+          const end=years.find(y=>y.lines.includes(r)).period;
+          const key=end+r.key;
+          if(seen.has(key)) return;
+          seen.add(key);
+          const p=tn("p",end+" · "+r.tag+" · ");
+          p.style.overflowWrap="anywhere";
+          p.append(filedLink(r,"Filed "+r.filed+" ↗"));
+          audit.append(p);
+        });
+        const change=item.unit==="%"?" pp":item.unit==="×"?"×":"";
+        return [item.name+" ("+item.unit+")",format(item.a),format(item.b),
+          item.delta===null?"—":signed(item.delta)+change,signed(item.growth),audit];
+      }));
+    for(const cell of table.querySelectorAll("tr > :nth-child(n+2):nth-child(-n+5)")){
+      cell.style.textAlign="right";
+      cell.style.whiteSpace="nowrap";
+    }
+    result.append(table);
   }
-  box.append(table);
+  search.oninput=scope.onchange=draw;
+  draw();
   return box;
 }
 
