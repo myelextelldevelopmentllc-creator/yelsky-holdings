@@ -20,8 +20,13 @@ packet.jobs=[
 packet.job_count=5;
 packet.candidate_count=3;
 {
-  const {review,ads}=vm.runInNewContext(code.slice(code.indexOf("function secIdentifierReview("),
+  const {review,ads:readAds}=vm.runInNewContext(code.slice(code.indexOf("function secIdentifierReview("),
     code.indexOf("function addexDisclosure("))+";({review:secIdentifierReview,ads:adxnEvidence})");
+  const ads=through=>readAds(through,"2026-12-20");
+  assert.equal(readAds("2023-10-23","2023-10-23").length,0);
+  assert.equal(readAds("2026-05-15","2026-05-15").length,1);
+  assert.equal(readAds("2026-05-15","2026-05-16").length,2);
+  assert.equal(readAds("2026-05-15","2026-02-29").length,0);
   const listings=[
     {cik:"0000000123",ticker:"ABC",exchange:"A",name:"First"},
     {cik:"0000000123",ticker:"ABC.B",exchange:"A",name:"First Class B"},

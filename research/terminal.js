@@ -2347,6 +2347,8 @@ function issuerReturnDrivers(years) {
         return missing("Different filings · "+y.period);
       const starts=new Set(receipts.map(r=>r.start).filter(date=>date!=null));
       if(starts.size>1) return missing("Different duration starts · "+y.period);
+      if(y===year && starts.size && Date.parse([...starts][0])-Date.parse(prior.period)!==86400000)
+        return missing("Duration does not follow the opening balance · "+prior.period);
       for(const r of receipts) inputs.push({...r,period:y.period});
     }
     const [profit,sales,assets,equity,openingAssets,openingEquity]=inputs.map(r=>r.value);

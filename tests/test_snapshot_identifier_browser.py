@@ -74,6 +74,7 @@ class SnapshotIdentifierBrowser(unittest.TestCase):
             expect(desk).to_contain_text("No match")
             desk.get_by_role("button", name="ADXN · Depositary shares and ordinary shares").click()
             group = desk.locator("#ads-filing-review")
+            expect(group).to_contain_text("SEC filings before 2026-12-20")
             expect(group).to_contain_text("SIX Swiss Exchange")
             expect(group).to_contain_text("6 → 120")
             expect(group.locator("a")).to_have_count(4)

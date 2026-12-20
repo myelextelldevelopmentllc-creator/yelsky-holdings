@@ -1006,12 +1006,24 @@ function annualReceipts(row,cutoff) {
     const coherent=(...keys)=>sameAnnualFiling(...keys.map(key=>lines.find(r=>r.key===key)));
     const coherentOpening=(...keys)=>p && sameAnnualFiling(...keys.map(key=>p.lines.find(r=>r.key===key)));
     const invested=["debt_current","debt_noncurrent","equity","cash"];
+    // An adjacent fiscal year can still be the wrong opening balance when
+    // the income statement starts after a change in the reporting calendar.
+    const aligned=(...keys)=>p && keys.every(key=>{
+      const first=lines.find(r=>r.key===key)?.start;
+      return first==null || Date.parse(first)-Date.parse(p.period)===86400000;
+    });
+    // Permit a standalone ratio when the other balance is absent. When both
+    // are supplied, an inconsistent opening pair needs separate review.
+    const openingPair=p && (!Number.isFinite(p.values.assets) || !Number.isFinite(p.values.equity) ||
+      coherentOpening("assets","equity"));
+    const ready=key=>openingPair && coherentOpening(key) && coherent("net_income",key) && aligned("net_income");
     const calculations=[
       ["Free cash flow","USD",coherent("operating_cash","capex")?statementFCF(v.operating_cash,v.capex):null,"Operating cash − nonnegative PP&E payments"],
-      ["ROA","%",coherent("net_income","assets")?multiply(divide(v.net_income,average(x=>x.assets)),100):null,"Net income / mean assets"],
-      ["ROE","%",coherent("net_income","equity")?multiply(divide(v.net_income,average(x=>x.equity)),100):null,"Net income / mean equity"],
+      ["ROA","%",ready("assets")?multiply(divide(v.net_income,average(x=>x.assets)),100):null,"Net income / mean assets"],
+      ["ROE","%",ready("equity")?multiply(divide(v.net_income,average(x=>x.equity)),100):null,"Net income / mean equity"],
       ["Estimated ROIC","%",coherent("operating_income","pretax_income","tax_expense",...invested) &&
-        coherentOpening(...invested)?multiply(divide(nopat,average(capital)),100):null,"Operating income × (1 − effective tax) / mean invested capital"],
+        coherentOpening(...invested) && aligned("operating_income","pretax_income","tax_expense")?
+        multiply(divide(nopat,average(capital)),100):null,"Operating income × (1 − effective tax) / mean invested capital"],
       ["Long-term debt / equity","×",coherent("debt_current","debt_noncurrent","equity")?divide(debt(v),v.equity):null,"Current + noncurrent long-term debt, divided by equity"],
       ["Liabilities / assets","%",coherent("liabilities","assets")?multiply(divide(v.liabilities,v.assets),100):null,"Total liabilities / total assets"],
       ["Interest coverage","×",coherent("operating_income","interest_expense")?divide(v.operating_income,v.interest_expense):null,"Operating income / interest expense"]

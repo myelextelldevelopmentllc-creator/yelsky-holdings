@@ -2124,13 +2124,15 @@ function secIdentifierReview(rows,raw) {
 
 // Filing-specific historical evidence. The issuers, forms and venues here come
 // from the cover pages and ADS ratio sections, never from a ticker coincidence.
-function adxnEvidence(cutoff) {
+function adxnEvidence(cutoff,reportBefore) {
+  if(typeof reportBefore!=="string" || !/^\d{4}-\d\d-\d\d$/.test(reportBefore) ||
+     !Number.isFinite(Date.parse(reportBefore)) || new Date(reportBefore).toISOString().slice(0,10)!==reportBefore) return [];
   if(typeof cutoff!=="string" || !/^\d{4}-\d\d-\d\d$/.test(cutoff) ||
     !Number.isFinite(Date.parse(cutoff)) || new Date(cutoff).toISOString().slice(0,10)!==cutoff) return [];
   return [
     ["2023-10-23","424B3","0001104659-23-110607","tm2328899-1_424b3.htm","ADS Ratio Change"],
     ["2026-05-15","20-F","0001104659-26-062447","adxn-20251231x20f.htm","ADS trading history"]
-  ].filter(([filed])=>filed<=cutoff).map(([filed,form,accession,doc,section])=>{
+  ].filter(([filed])=>filed<=cutoff && filed<reportBefore).map(([filed,form,accession,doc,section])=>{
     const root="https://www.sec.gov/Archives/edgar/data/1574232/"+accession.replaceAll("-","")+"/";
     return {filed,form,accession,section,document:root+doc,index:root+accession+"-index.htm",
       effective:"2023-10-23",previous:6,ordinary:120,oldADS:20};
@@ -2138,7 +2140,7 @@ function adxnEvidence(cutoff) {
 }
 
 function addexDisclosure(panel) {
-  const filings=adxnEvidence(report.as_of);
+  const filings=adxnEvidence(report.as_of,report.as_of);
   if(!filings.length) return ()=>{};
   const group=tn("section",undefined,"health-section"),output=tn("div"),cutoff=tn("input");
   group.id="ads-filing-review";
@@ -2154,7 +2156,7 @@ function addexDisclosure(panel) {
   }
   function render() {
     output.replaceChildren();
-    const receipts=cutoff.value<=report.as_of?adxnEvidence(cutoff.value):[];
+    const receipts=cutoff.value<=report.as_of?adxnEvidence(cutoff.value,report.as_of):[];
     if(!receipts.length) {
       output.append(tn("p","No eligible ratio filing for this date. Report cutoff "+report.as_of+"."));
       return;
@@ -2189,7 +2191,7 @@ function addexDisclosure(panel) {
   const label=tn("label","Known through ");
   label.append(cutoff);
   cutoff.oninput=render;
-  group.append(label,output);
+  group.append(label,tn("span"," · SEC filings before "+report.as_of),output);
   panel.append(toggle,group);
   reset();
   return reset;
