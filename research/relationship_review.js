@@ -269,6 +269,38 @@
       reviewed_through:new Date(opts.reviewedThrough).toISOString(),
       synthetic:links.some(e=>new URL(e.evidence_url).hostname.endsWith(".invalid")),links};
   }
+  // Compare visibility within today's approved set. A review that has since
+  // been revoked is excluded on both sides, even in retrospective mode.
+  function compareReviewedPaths(rows,opts,earlier,mode,subset="changes",query="") {
+    const previous=Date.parse(day(earlier))+86400000-1;
+    if(typeof opts.focal!=="string" || !/^\d{10}$/.test(opts.focal) || !Number(opts.focal) ||
+        previous>=opts.cutoff || !["then","now"].includes(mode) ||
+        opts.reviewedThrough<opts.cutoff || (mode==="then" && opts.reviewedThrough!==opts.cutoff) ||
+        !["changes","all","entered","left","rerouted","same"].includes(subset) ||
+        typeof query!=="string")
+      throw Error("Choose a comparison day before the graph date and check the review mode.");
+    if(!Array.isArray(rows) || rows.length>MAX_ROWS ||
+       new Set(rows.map(r=>r.candidate_id)).size!==rows.length)
+      throw Error("Use one current review per cited relationship.");
+    const baseline={...opts,cutoff:previous,reviewedThrough:mode==="then"?previous:opts.reviewedThrough};
+    const left=snapshot(rows,baseline),right=snapshot(rows,opts);
+    const items=[],counts={entered:0,left:0,rerouted:0,same:0};
+    const term=query.trim().toLowerCase();
+    const party=n=>n.kind==="issuer"?[n.cik,n.name]:[n.legal_name,n.jurisdiction];
+    for(const id of new Set([...left.keys(),...right.keys()])){
+      const before=left.get(id)||[],after=right.get(id)||[];
+      const edge=(after.length?after:before).at(-1);
+      const change=!before.length?"entered":!after.length?"left":
+        before.length!==after.length || before.some((e,i)=>e.candidate_id!==after[i].candidate_id)?"rerouted":"same";
+      counts[change]++;
+      if(subset!=="all" && (subset==="changes"?change==="same":subset!==change)) continue;
+      if(term && ![...party(edge.source),...party(edge.target),edge.kind,edge.evidence_label]
+        .some(s=>s && s.toLowerCase().includes(term))) continue;
+      items.push({edge,before,after,change});
+    }
+    return {items,counts,baseline,beforeSize:left.size,afterSize:right.size};
+  }
+
   function relationshipQueue(data) {
     if (!data || data.format!=="yelsky-disclosed-relationships-v1" ||
         Object.hasOwn(data,"candidates")===Object.hasOwn(data,"decisions"))
@@ -331,7 +363,7 @@
         r.filed,r.section,r.accession,r.url,r.index])];
   }
   if (typeof document === "undefined") {
-    module.exports = {reportedDependencies, dependencyCSV, relationshipQueue, graphHistory, graphSelection, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
+    module.exports = {reportedDependencies, dependencyCSV, relationshipQueue, graphHistory, graphSelection, compareReviewedPaths, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
     return;
   }
   function decisionFor(edge) {
@@ -376,6 +408,9 @@
     else if (issuers.size === 1) select.value = issuers.keys().next().value;
     imported.focal = select.value;
     navigation.clear();
+    findEdge.value="";
+    earlierDay.value="";
+    subset.value="changes";
     resetSelection();
     clearShares();
     recordNavigation();
@@ -594,6 +629,73 @@
   navigationBar.setAttribute("aria-label","Relationship navigation history");
   filters.append(grid,navigationBar,summary,element("p",
     "Graph only · UTC day end or now, whichever is earlier. Rejected and revoked records remain excluded. Unknown effective dates do not establish continuing activity. Paths do not imply control or financial exposure.","val-note"));
+  const diffPanel=element("details"),diffControls=element("div",null,"monitor-controls");
+  diffPanel.id="reviewed-snapshot-diff";
+  const earlierDay=field(diffControls,"Earlier snapshot UTC","date");
+  const changeNames={entered:"Entered view",left:"Left view",rerouted:"Route changed",same:"Same route"};
+  const subset=field(diffControls,"Path status",[
+    ["changes","All changes"],["all","All cited relationships"],...Object.entries(changeNames)
+  ]);
+  const findEdge=field(diffControls,"Find party or citation","search");
+  const diffStatus=element("p",null,"val-note"),diffOutput=element("div");
+  diffStatus.setAttribute("role","status");
+  diffPanel.append(element("summary","Compare reviewed paths"),diffControls,
+    element("p","Both dates use the current decision set. Changes reflect visibility or the selected shortest path. Ties follow queue order. No inference of contract starts, terminations or control.","val-note"),
+    diffStatus,diffOutput);
+  filters.append(diffPanel);
+  function drawComparison(page=0){
+    diffOutput.replaceChildren();diffStatus.textContent="";
+    if(!diffPanel.open) return;
+    if(!visibleSettings || !earlierDay.value){
+      diffStatus.textContent="Choose a focal issuer and an earlier day to compare.";
+      return;
+    }
+    try{
+      const comparison=compareReviewedPaths(imported.edges.map(decisionFor).filter(Boolean),
+        visibleSettings,earlierDay.value,mode.value,subset.value,findEdge.value);
+      const {counts,items,beforeSize,afterSize}=comparison;
+      diffStatus.textContent=earlierDay.value+" ("+beforeSize+") → "+asOf.value+" ("+afterSize+") · "+
+        (mode.value==="now"?"Current reviews":"Reviewed by each cutoff")+" · "+
+        Object.entries(counts).map(([key,count])=>changeNames[key]+" "+count).join(" · ")+
+        " · "+items.length+" matched";
+      if(!items.length) return;
+      const table=element("table",null,"terminal-table"),head=table.createTHead().insertRow();
+      for(const title of ["Path status","Cited relationship","Earlier path","Later path","Explore"])
+        head.append(element("th",title));
+      const body=table.createTBody();
+      for(const {edge,before,after,change} of items.slice(page*20,page*20+20)){
+        const row=body.insertRow();
+        row.insertCell().textContent=changeNames[change];
+        const description=row.insertCell();
+        description.append(element("p",label(edge.source)+" → "+label(edge.target)+" · "+edge.kind.replaceAll("_"," ")));
+        citation(description,edge.evidence_label,edge.evidence_url);
+        for(const route of [before,after]){
+          const cell=row.insertCell();
+          if(!route.length){cell.textContent="Outside view";continue;}
+          const steps=element("details"),list=element("ol");
+          steps.append(element("summary",route.length+" "+(route.length===1?"hop":"hops")),list);
+          for(const step of route){
+            const li=element("li",label(step.source)+" → "+label(step.target)+" · "+
+              step.kind.replaceAll("_"," ")+" · Observed "+step.observed_at+" · Reviewed "+step.reviewed_at+" · ");
+            citation(li,step.evidence_label,step.evidence_url);
+            list.append(li);
+          }
+          cell.append(steps);
+        }
+        const explore=row.insertCell();
+        for(const party of [edge.source,edge.target]){
+          if(party.kind==="issuer" && party.cik!==visibleSettings.focal)
+            action(explore,"Trace "+party.name,()=>focusIssuer(party.cik));
+        }
+      }
+      const wrap=element("div",null,"tablewrap");
+      wrap.style.overflow="auto";wrap.style.maxHeight="28rem";wrap.append(table);diffOutput.append(wrap);
+      if(page>0) action(diffOutput,"Previous paths",()=>drawComparison(page-1));
+      if((page+1)*20<items.length) action(diffOutput,"More paths",()=>drawComparison(page+1));
+    }catch(error){diffOutput.replaceChildren();diffStatus.textContent=error.message;}
+  }
+  diffPanel.ontoggle=()=>drawComparison();
+  diffControls.addEventListener("input",()=>drawComparison());
   function refreshNavigation() {
     back.disabled=!navigation.back;
     forward.disabled=!navigation.forward;
@@ -987,6 +1089,7 @@
     worksheet.replaceChildren();
     section.hidden = true;
     visibleSettings=null;
+    diffStatus.textContent="";diffOutput.replaceChildren();
     saveView.disabled = true;
     if (!imported.focal) { summary.textContent = "Choose a focal issuer to trace reviewed evidence."; return; }
     let paths;
@@ -994,7 +1097,8 @@
       visibleSettings=settings();
       paths=snapshot(imported.edges.map(decisionFor).filter(Boolean),visibleSettings);
     }
-    catch (error) { summary.textContent = error.message; return; }
+    catch (error) { visibleSettings=null;summary.textContent = error.message; return; }
+    drawComparison();
     summary.textContent = paths.size + " cited relationships · " + asOf.value +
       (mode.value === "now" ? " · Retrospective using current reviews" : " · Reviewed by cutoff");
     section.hidden = !paths.size;
