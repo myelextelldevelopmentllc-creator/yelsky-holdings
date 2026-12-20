@@ -1244,6 +1244,93 @@ function sensorNoticePanel(through) {
   return panel;
 }
 
+// US Census PSEO Explorer in the July 2020 Texas State Data Center presentation.
+// Keep this historical cohort separate from private packets and current-dollar releases.
+function graduateHistory(cutoff,through,measure,term="",horizon="all") {
+  const date=v=>typeof v==="string" && /^\d{4}-\d\d-\d\d$/.test(v) &&
+    Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0,10)===v;
+  if(!date(cutoff) || !date(through) || through>cutoff) throw Error("Check the presentation cutoff.");
+  if(!["earnings","destination"].includes(measure) || typeof term!=="string" ||
+    !["1","5","10","all"].includes(horizon)) throw Error("Choose a published outcome and horizon.");
+  const known="2020-07-29";
+  if(through<known) return null;
+  const source="https://demographics.texas.gov/Resources/TDC/Conference/a530df7c-e6ea-48f0-ac0c-06e16892b607/20200729_EarningsAndEmploymentOutcomesData.pdf#page=";
+  const earnings=measure==="earnings", units=earnings?"2016 USD":"% of graduates in destination flow";
+  const context=["University of Texas at Austin","Baccalaureate","2004–2006"];
+  const fields=earnings?[
+    ["Business administration, management and operations",47846,60665,92632],
+    ["Psychology, general",34372,49711,62116]
+  ]:[
+    ["Texas",80,75,73],["Pacific",6,7,9],["Middle Atlantic",4,5,4],["South Atlantic",3,4,4],
+    ["East North Central",2,3,3],["Mountain",2,2,3],["West South Central balance",1,1,1],
+    ["West North Central",1,1,1],["East South Central",1,1,1],["New England",0,1,1]
+  ];
+  const subject=earnings?"Field of study":"Work destination";
+  const metric=earnings?"Median annual earnings":"Share of graduates";
+  const columns=[1,5,10].map((year,i)=>({year,i,link:source+(earnings?17:18+i)}))
+    .filter(c=>horizon==="all" || String(c.year)===horizon);
+  const rows=fields.filter(r=>r[0].toLowerCase().includes(term.trim().toLowerCase()))
+    .map(([label,...values])=>[label,...columns.map(c=>values[c.i])]);
+  return {known,context,subject,metric,earnings,units,columns,rows};
+}
+function graduateExport(view) {
+  return [["Institution","Degree","Graduation cohort",view.subject,"Years after graduation",
+    "Measure","Value","Unit","Presentation date","Census PSEO source"],
+    ...view.rows.flatMap(r=>view.columns.map((c,j)=>[...view.context,r[0],c.year,
+      view.metric,r[j+1],view.units,view.known,c.link]))];
+}
+function graduateHistoryPanel(cutoff) {
+  const panel=tn("details"),controls=tn("div",undefined,"monitor-controls");
+  panel.id="census-graduate-history";
+  function field(caption,tag){
+    const el=tn(tag),label=tn("label",caption+" ");
+    el.setAttribute("aria-label",caption);label.append(el);controls.append(label);
+    return el;
+  }
+  const measure=field("Graduate outcome","select");
+  measure.add(new Option("Median earnings","earnings"));
+  measure.add(new Option("Work destinations","destination"));
+  const horizon=field("Years after graduation","select");
+  for(const value of ["all","1","5","10"]) horizon.add(new Option(value==="all"?"All horizons":value,value));
+  const date=field("Presentation cutoff","input");
+  date.type="date";date.max=date.value=cutoff;
+  const term=field("Find field or destination","input");term.type="search";
+  const note=tn("p","","val-note"),body=tn("div");
+  note.setAttribute("role","status");
+  let current=null;
+  const save=tb("Export graduate outcomes",()=>{
+    if(current?.rows.length) terminalCSV(graduateExport(current),"pseo-austin-2004-2006-"+measure.value+".csv");
+  });
+  controls.append(save);
+  function draw(){
+    current=null;body.replaceChildren();save.disabled=true;
+    try{
+      const view=graduateHistory(cutoff,date.value,measure.value,term.value,horizon.value);
+      if(!view){note.textContent="No archived Census presentation by this cutoff.";return;}
+      note.textContent=view.context.join(" · ")+" · "+view.metric+" · "+view.units+
+        " · US Census PSEO presentation "+view.known;
+      body.append(tn("p",view.earnings?
+        "Experimental historical earnings by field for graduates in the earnings data. Each horizon has its own population.":
+        "All fields combined. Displayed whole percentages may not sum to 100. A rounded zero can include workers. These shares do not measure employment rates.","val-note"));
+      if(!view.rows.length){body.append(tn("p","No matching "+view.subject.toLowerCase()+"."));return;}
+      const table=terminalTable([view.subject,...view.columns.map(c=>"Year "+c.year)],
+        view.rows.map(([label,...values])=>[label,...values.map(v=>view.earnings?"$"+v.toLocaleString("en-US"):v+"%")]));
+      for(const r of table.querySelectorAll("tr"))
+        for(let i=1;i<r.cells.length;i++)r.cells[i].style.textAlign="right";
+      const links=tn("div",undefined,"monitor-controls");
+      if(view.earnings) links.append(connectedLink("Census earnings chart ↗",view.columns[0].link));
+      else for(const c of view.columns) links.append(connectedLink("Year "+c.year+" geography ↗",c.link));
+      body.append(table,links);
+      save.disabled=false;current=view;
+    }catch(e){note.textContent=e.message;}
+  }
+  measure.onchange=()=>{term.value="";draw();};
+  horizon.onchange=date.oninput=term.oninput=draw;
+  panel.append(tn("summary","Graduate outcomes · Historical Census PSEO"),controls,note,body);
+  draw();
+  return panel;
+}
+
 function initMacroEvidence() {
   const host=$("country-cycle");
   if (!host) return;
@@ -1251,7 +1338,7 @@ function initMacroEvidence() {
   root.id="macro-evidence";
   root.style.gridColumn="1 / -1";
   root.style.minWidth="0";
-  root.append(panel,sensorNoticePanel(report.as_of));
+  root.append(panel,graduateHistoryPanel(report.as_of),sensorNoticePanel(report.as_of));
   host.after(root);
   function field(name,type) {
     const label=tn("label",name), input=tn("input");
