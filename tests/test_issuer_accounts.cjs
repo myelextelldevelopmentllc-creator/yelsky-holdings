@@ -6,9 +6,9 @@ const other={ticker:"B",cik:"0000000002"};
 report.rows=[row,other,{...other,ticker:"B.A"},{...other,ticker:"A"}];
 const src=file=>fs.readFileSync("research/"+file+".js","utf8");
 const calls=[];
-const {issuerReturnDrivers:drivers,issuerAccounts:read,issuerTagHistory:tags,issuerAccountPeer:peer,issuerAccountHistory:load}=
+const {issuerDebtHistory:debt,issuerReturnDrivers:drivers,issuerAccounts:read,issuerTagHistory:tags,issuerAccountPeer:peer,issuerAccountHistory:load}=
   vm.runInNewContext(src("valuation")+"\n"+src("terminal")+
-    ";({issuerReturnDrivers,issuerAccounts,issuerTagHistory,issuerAccountPeer,issuerAccountHistory})",{
+    ";({issuerDebtHistory,issuerReturnDrivers,issuerAccounts,issuerTagHistory,issuerAccountPeer,issuerAccountHistory})",{
     report,TextEncoder,fetch:async (path,options)=>{
       calls.push([path,options]);
       return {ok:true,json:()=>({})};
@@ -127,4 +127,51 @@ test("DuPont inputs reconstruct returns without quotes, unmatched years or mixed
   assert.match(returns()[0].reason,/Different filings/);
   open.evidence.equity.unit="shares";
   assert.match(returns()[0].reason,/Incomplete/);
+});
+
+test("long-term debt requires both portions and preserves independent cash and equity checks",()=>{
+  const copy=structuredClone(packet);
+  const [prior,current]=copy.history;
+  for(const h of copy.history) {
+    Object.assign(h.values,{debt_current:2,debt_noncurrent:18,cash:12,equity:40});
+    for(const [key,tag] of Object.entries({debt_current:"LongTermDebtCurrent",debt_noncurrent:"LongTermDebtNoncurrent",
+        cash:"CashAndCashEquivalentsAtCarryingValue",equity:"StockholdersEquity"}))
+      h.evidence[key]={...h.evidence.assets,tag};
+  }
+  current.values.debt_current=6;
+  const first=(p=copy)=>debt(run(p).years)[0];
+  assert.equal(first().total,24);
+  assert.equal(first().change,4);
+  assert.equal(first().afterCash,12);
+  assert.equal(first().multiple,0.6);
+  assert.equal(first().inputs.length,4);
+  assert.equal(debt(run(copy,"2026-07-31").years)[0].change,null);
+  assert.equal(debt(run(copy,"2025-07-31").years).length,0);
+  for(const patch of [{unit:"EUR"},{form:"10-Q"},{start:"2025-07-01"},{end:"2025-06-30"},
+      {cik:"2"},{cik:["1"]},{tag:"Assets"},{filed:"2026-12-19"}]) {
+    const altered=structuredClone(copy);
+    Object.assign(altered.history[1].evidence.debt_current,patch);
+    assert.equal(first(altered).inputs.length,0);
+    assert.equal(first(altered).change,null);
+  }
+  current.values.cash=30;
+  assert.equal(first().afterCash,-6);
+  current.values.equity=0;
+  assert.equal(first().multiple,null);
+  current.evidence.cash.accession="0000000001-26-111111";
+  assert.equal(first().afterCash,null);
+  assert.equal(first().total,24);
+  assert.equal(first().inputs.length,2);
+  prior.values.debt_current=null;
+  assert.equal(first().change,null);
+  current.values.debt_current=0;
+  assert.equal(first().total,18);
+  current.values.debt_current=-1;
+  assert.match(first().reason,/amounts/);
+  current.values.debt_current=1;
+  current.evidence.debt_current.accession="0000000001-26-111111";
+  assert.match(first().reason,/different filings/);
+  current.evidence.net_income.start="2025-07-01";
+  current.evidence.revenue.start="2025-07-02";
+  assert.match(drivers(run(copy).years)[0].reason,/duration/);
 });
