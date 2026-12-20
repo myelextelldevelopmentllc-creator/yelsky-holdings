@@ -137,7 +137,7 @@ function initTerminalShell() {
     functions.push({code, label: tabs.get(tab), route: "terminal", tab});
 
   // The terminal and inspector can keep their own security or join either named group.
-  const blankLayout = () => ({research: "", inspector: "", entities: {}, dock: inspectorDock(), open: false, metric: "revenue"});
+  const blankLayout = () => ({research: "", inspector: "", entities: {}, dock: inspectorDock(), releases:null, open: false, metric: "revenue"});
   const destinations = report.sec_issuers ? researchDestinations() : [];
   const destinationFor = target => destinations.find(d => d.panel === target.panel &&
     d.route === target.route && d.tab === target.tab);
@@ -188,6 +188,7 @@ function initTerminalShell() {
     }
     next.open = saved.open === true;
     next.dock = inspectorDock(saved.dock);
+    next.releases = releaseLayout(saved.releases);
     if (Array.from($("shell-metric").options).some(option => option.value === saved.metric))
       next.metric = saved.metric;
     return next;
@@ -501,6 +502,16 @@ function initTerminalShell() {
     host.append(details);
   }
   if (report.sec_issuers) mountPublishedInspector($("shell-evidence"));
+  let drawReleases=null;
+  if(report.sec_issuers) queueMicrotask(()=>queueMicrotask(()=>{
+    const macro=$("global-economy")?.closest(".macro-workspace");
+    if(!macro) return;
+    drawReleases=mountReleaseLayout(macro,value=>{
+      layout.releases=value;
+      sync(false);
+    });
+    if(drawReleases) drawReleases(layout.releases,!!terminalShell);
+  }));
   const drawDock = report.sec_issuers && mountInspectorDock(dock => {
     layout.dock = dock;
     sync(false);
@@ -526,6 +537,7 @@ function initTerminalShell() {
     $("shell-inspect-selection").disabled = !selection();
     $("shell-pin-company").disabled = !selection();
     if (drawDock) drawDock(layout.dock);
+    if (drawReleases) drawReleases(layout.releases);
     if (windows) windows.send();
     if (layout.open) inspect();
     if ($("shell-navigation").open) renderShelf();
@@ -729,6 +741,7 @@ function initTerminalShell() {
       $("shell-layout").classList.remove("with-inspector");
       if (windows) windows.stop();
       if (drawDock) drawDock(layout.dock);
+      if (drawReleases) drawReleases(null,false);
       for (const attribute of ["role", "aria-autocomplete", "aria-controls", "aria-activedescendant", "aria-expanded"])
         query.removeAttribute(attribute);
       results.removeAttribute("role");
@@ -1230,6 +1243,110 @@ function mountPublishedInspector(anchor) {
   box.ontoggle=show;
   document.addEventListener("yelsky-series-evidence",replace);
   replace();
+}
+
+// Only these packaged releases populate their panels without opening a feed.
+function releasePanels() {
+  return [["bank-credit-history","FDIC credit"],["bank-stress-history","Fed stress tests"],
+    ["bea-payments","BEA payments"]];
+}
+function releaseLayout(value) {
+  const valid=id=>releasePanels().some(([key])=>key===id);
+  if(!value || !valid(value.first) || !valid(value.second) || value.first===value.second) return null;
+  const split=Number.isInteger(value.split) && value.split>=35 && value.split<=65?value.split:50;
+  return {first:value.first,second:value.second,split};
+}
+function releaseColumns(split,width) {
+  // Keep both content boxes usable when the inspector is beside the desk.
+  const pair=Number.isInteger(split) && split>=35 && split<=65 && Number.isFinite(width) &&
+    (width-6)*Math.min(split,100-split)/100>=400;
+  return pair?"minmax(0,"+split+"fr) minmax(0,"+(100-split)+"fr)":"minmax(0,1fr)";
+}
+function mountReleaseLayout(macro,commit) {
+  const options=releasePanels().filter(([id])=>$(id)?.parentElement===macro);
+  if(options.length<2) return null;
+  const tools=tn("div",undefined,"monitor-controls"), group=tn("div"), info=tn("output");
+  tools.id="release-layout";group.id="release-pair";
+  tools.style.gridColumn=group.style.gridColumn="1 / -1";
+  tools.style.minWidth=group.style.minWidth="0";
+  tools.style.flexWrap="wrap";group.style.gap="6px";group.style.alignItems="start";
+  function picker(label,index) {
+    const select=tn("select");
+    for(const [id,title] of options) select.add(new Option(title,id));
+    select.selectedIndex=index;
+    select.setAttribute("aria-label",label);
+    return select;
+  }
+  const left=picker("First release panel",0),right=picker("Second release panel",1);
+  const size=tn("input");
+  Object.assign(size,{type:"range",min:"35",max:"65",step:"1",value:"50"});
+  size.setAttribute("aria-label","First panel width");
+  size.style.width="7rem";size.style.accentColor="var(--accent)";
+  const saved=[];
+  let active=null;
+  function resize(){
+    if(!active) return;
+    const columns=releaseColumns(active.split,group.clientWidth);
+    group.style.gridTemplateColumns=columns;
+    size.setAttribute("aria-valuetext",active.split+" percent");
+    const message=columns==="minmax(0,1fr)"?"Stacked · split at wider widths":
+      active.split+"% / "+(100-active.split)+"%";
+    if(info.textContent!==message) info.textContent=message;
+  }
+  function restore() {
+    for(const old of saved) {
+      old.marker.replaceWith(old.panel);
+      old.panel.style.gridColumn=old.column;
+      old.panel.style.minWidth=old.minimum;
+      old.panel.style.overflowX=old.overflow;
+      old.panel.open=old.open;
+    }
+    saved.length=0;
+    group.remove();
+  }
+  function draw(value,enabled=true) {
+    tools.hidden=!enabled;
+    const next=enabled?releaseLayout(value):null;
+    if(next && ![next.first,next.second].every(id=>options.some(([key])=>id===key))) return draw(null);
+    const moved=next?.first!==active?.first || next?.second!==active?.second;
+    if(moved) restore();
+    const changed=moved || next?.split!==active?.split;
+    active=next;
+    size.hidden=swap.hidden=reset.hidden=!next;
+    if(!next) {
+      size.value="50";info.textContent="";
+      if(moved) {left.selectedIndex=0;right.selectedIndex=1;}
+      return;
+    }
+    if(moved) {
+      group.style.display="grid";
+      tools.after(group);
+      for(const id of [next.first,next.second]) {
+        const panel=$(id),marker=document.createComment(id);
+        saved.push({panel,marker,column:panel.style.gridColumn,minimum:panel.style.minWidth,
+          overflow:panel.style.overflowX,open:panel.open});
+        panel.before(marker);
+        group.append(panel);
+        panel.style.gridColumn="auto";panel.style.minWidth="0";panel.style.overflowX="auto";
+        panel.open=true;
+      }
+    }
+    if(changed) {left.value=next.first;right.value=next.second;size.value=String(next.split);}
+    resize();
+  }
+  const swap=tb("Swap",()=>commit({first:active.second,second:active.first,split:100-active.split}));
+  const reset=tb("Restore panels",()=>{commit(null);left.focus();});
+  const apply=tb("Compare releases",()=>{
+    const next=releaseLayout({first:left.value,second:right.value,split:Number(size.value)});
+    if(!next) {info.textContent="Choose two different panels.";right.focus();return;}
+    commit(next);
+  });
+  size.oninput=()=>{if(active) commit({...active,split:Number(size.value)});};
+  tools.append(left,right,apply,swap,size,reset,info);
+  macro.prepend(tools);
+  if(typeof ResizeObserver!=="undefined") new ResizeObserver(resize).observe(group);
+  else window.addEventListener("resize",resize);
+  return draw;
 }
 
 function inspectorDock(saved) {
