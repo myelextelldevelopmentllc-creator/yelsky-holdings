@@ -261,6 +261,168 @@ function economicAccounts(packet,cutoff) {
   if (text(packet.priceBase)) note+=" · Base "+packet.priceBase;
   return {note,headers:["Area","Category","Year",...columns,"Known","Source"],rows:output};
 }
-if (typeof document!=="undefined" && typeof report!=="undefined") queueMicrotask(()=>
+// BEA state release maps on pages 4 and 5. Preserve each quarter's original
+// announcement. The September annual revision also changed previous periods.
+const stateReleases=[
+  ["2025 Q4","2026-04-09","2026-04/gdp4q25-3rd"],
+  ["2026 Q1","2026-06-25","2026-06/gdp1q26-3rd"],
+  ["2026 Q2","2026-09-30","2026-09/gdp2q26-3rd"]
+];
+// Pairs in release order. Real output, then current-dollar personal income.
+// Values are quarter-to-quarter percent changes at seasonally adjusted annual rates.
+const stateRates=[
+  ["US","United States",0.5,3.4,2.1,3.4,2.2,4.7],
+  ["AL","Alabama",0.1,2.2,2.4,2.7,2.6,4.6],
+  ["AK","Alaska",-0.1,4.6,2.8,1.3,-1.3,2.7],
+  ["AZ","Arizona",1.5,4.3,1.4,4.8,2.5,3.2],
+  ["AR","Arkansas",0.4,0.7,2.1,3.7,1.1,2.2],
+  ["CA","California",0.9,2.9,3.7,2.6,2.5,4.9],
+  ["CO","Colorado",1.4,2.9,1.4,3.7,1,4.1],
+  ["CT","Connecticut",0.5,3.8,1.8,2.2,3,5.3],
+  ["DE","Delaware",-0.2,2,0,1.7,3.5,6.3],
+  ["DC","District of Columbia",-8.3,1,2.2,1,0.8,2.4],
+  ["FL","Florida",1.2,3.6,1.6,3.4,3,5.7],
+  ["GA","Georgia",0.2,1.9,2.5,3,3.1,4.4],
+  ["HI","Hawaii",-0.4,41.5,2.4,-23.9,0.7,4],
+  ["ID","Idaho",0.7,2.4,0.6,2.1,1.5,5.8],
+  ["IL","Illinois",1.1,3.9,0.5,4,2.2,4.5],
+  ["IN","Indiana",0,2.1,2.2,3.4,1.3,3.7],
+  ["IA","Iowa",1.8,-1.5,-0.1,7.7,1.7,2.9],
+  ["KS","Kansas",0.9,0.5,1,7.7,-0.6,2.6],
+  ["KY","Kentucky",-1,2.1,1.8,3.9,0.7,3.5],
+  ["LA","Louisiana",0.2,5.1,2.9,6.3,0.2,2.8],
+  ["ME","Maine",0,2.9,1.3,3.3,1.4,3.6],
+  ["MD","Maryland",-3.3,1.7,1.5,1.5,1.3,3.6],
+  ["MA","Massachusetts",1.2,3.5,2.4,2.1,2.7,4.4],
+  ["MI","Michigan",1.5,4,0.4,3.1,2.4,5],
+  ["MN","Minnesota",2.2,1.1,0.3,7,3.4,5.5],
+  ["MS","Mississippi",-1.7,0.6,2.5,3.2,2.1,3.3],
+  ["MO","Missouri",0.8,3.2,0.6,4.1,1.9,4.5],
+  ["MT","Montana",1.3,2.3,1.1,7.2,0.1,2.4],
+  ["NE","Nebraska",1,1.5,-0.9,8.8,-0.1,3.7],
+  ["NV","Nevada",0.2,2.1,2.9,3.6,1.3,5.1],
+  ["NH","New Hampshire",1.6,4.4,1.8,3.4,2,3.8],
+  ["NJ","New Jersey",0.9,3.9,0.8,2.3,1.7,5.8],
+  ["NM","New Mexico",-1,3.6,3.1,4.1,0.4,5.4],
+  ["NY","New York",0.8,4.8,0.9,3.2,4,6],
+  ["NC","North Carolina",1.1,5.5,3.2,3.8,2.9,5.1],
+  ["ND","North Dakota",3.8,-4,0.1,22.4,-0.9,-4.2],
+  ["OH","Ohio",0.3,2.9,1.8,3.2,2,5.6],
+  ["OK","Oklahoma",1.1,2.4,1.2,6.2,0.3,4.2],
+  ["OR","Oregon",0.7,3.5,1.1,3,0.8,2],
+  ["PA","Pennsylvania",0.7,3.8,1.7,3.4,2.5,4.9],
+  ["RI","Rhode Island",-0.4,3.7,1.5,2.5,0.9,2],
+  ["SC","South Carolina",0.1,3.4,3.2,4.2,3.5,5.2],
+  ["SD","South Dakota",3,-2,-1.6,11.8,2.7,1.3],
+  ["TN","Tennessee",0.5,4.1,1.2,2.2,1.7,3.6],
+  ["TX","Texas",1.4,3.8,0.9,4.5,2.2,5.7],
+  ["UT","Utah",1,3.6,2.6,3.2,3.4,5.3],
+  ["VT","Vermont",-0.4,2.5,0.6,2.8,2.7,4.8],
+  ["VA","Virginia",-1.8,2.3,0.5,2.6,1.2,3],
+  ["WA","Washington",-0.4,3.1,4.5,3.6,0.6,3.4],
+  ["WV","West Virginia",-1,3.5,1.4,5.1,-2.3,5.8],
+  ["WI","Wisconsin",0.1,2.1,0.9,3.8,2.4,6.4],
+  ["WY","Wyoming",-0.4,3.1,1.3,3.6,-1.6,3.4]
+];
+
+function stateQuarterly(cutoff,through,measure,scope="",order="high",archive=stateRates) {
+  const {day,check}=aggregateTools;
+  check(day(cutoff) && day(through) && through<=cutoff,"Check the regional release cutoff.");
+  check(["gdp","income"].includes(measure) && ["high","low","name"].includes(order) &&
+    typeof scope==="string","Choose a regional measure and ordering.");
+  const income=measure==="income", page=income?5:4;
+  const releases=stateReleases.filter(([,date])=>date<=through).map(([period,date,slug])=>({
+    period,date,link:"https://www.bea.gov/sites/default/files/"+slug+".pdf#page="+page
+  }));
+  const title=income?"Current-dollar personal income":"Real GDP";
+  const term=scope.trim().toLowerCase();
+  if(!releases.length) return {title,releases,rows:[],benchmark:[]};
+  const ids=new Set();
+  check(Array.isArray(archive) && archive.length===52,"Incomplete BEA geography set.");
+  const data=archive.map((row,i)=>{
+    check(Array.isArray(row) && row.length===2+stateReleases.length*2 &&
+      row[0]===stateRates[i][0] && row[1]===stateRates[i][1] && !ids.has(row[0]),"Check state coverage.");
+    const [code,name]=row;
+    ids.add(code);
+    const values=releases.map((_,j)=>row[2+2*j+Number(income)]);
+    check(values.every(n=>Number.isFinite(n) && n>=-100 && Number.isSafeInteger(n*10)),
+      "Missing or malformed BEA observation.");
+    return {code,name,values};
+  });
+  const benchmark=data[0].values;
+  const postal=ids.has(term.toUpperCase());
+  const rows=data.slice(1).filter(r=>postal?r.code.toLowerCase()===term:
+    r.name.toLowerCase().includes(term)).map(r=>({...r,
+      gap:(Math.round(10*r.values.at(-1))-Math.round(10*benchmark.at(-1)))/10}));
+  rows.sort((a,b)=>(order==="name"?0:(order==="high"?-1:1)*(a.gap-b.gap))||a.name.localeCompare(b.name));
+  return {title,releases,rows,benchmark};
+}
+function stateReleaseExport(view) {
+  return [["State","Name","Measure","Quarter","% change SAAR","US % change SAAR","Gap pp",
+    "Release","BEA source"],...view.rows.flatMap(r=>view.releases.map((edition,j)=>[
+      r.code,r.name,view.title,edition.period,r.values[j],view.benchmark[j],
+      (Math.round(10*r.values[j])-Math.round(10*view.benchmark[j]))/10,edition.date,edition.link
+    ]))];
+}
+function mountStateQuarterly(host,cutoff) {
+  const panel=tn("details"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="state-quarterly";
+  const label=(caption,field)=>{
+    field.setAttribute("aria-label",caption);
+    const item=tn("label",caption+" ");
+    item.append(field);controls.append(item);
+    return field;
+  };
+  const series=label("Regional measure",tn("select"));
+  series.add(new Option("Real GDP","gdp"));
+  series.add(new Option("Personal income","income"));
+  const until=label("Regional releases through",tn("input"));
+  until.type="date";until.max=until.value=cutoff;
+  const area=label("State or DC",tn("input"));
+  area.type="search";area.placeholder="Name or postal code";
+  const sort=label("State order",tn("select"));
+  for(const [v,t] of [["high","Highest latest rate"],["low","Lowest latest rate"],["name","Alphabetical"]])
+    sort.add(new Option(t,v));
+  const note=tn("p","","val-note"), citations=tn("div",undefined,"monitor-controls"), output=tn("div");
+  note.setAttribute("role","status");
+  let current=null;
+  const save=tb("Export state series",()=>{
+    if(current?.rows.length) terminalCSV(stateReleaseExport(current),"bea-state-"+series.value+"-"+until.value+".csv");
+  });
+  controls.append(save);
+  const signed=x=>(x>0?"+":"")+x.toFixed(1);
+  function render(){
+    current=null;save.disabled=true;
+    output.replaceChildren();citations.replaceChildren();
+    try{
+      const view=stateQuarterly(cutoff,until.value,series.value,area.value,sort.value);
+      const {releases,rows,benchmark}=view;
+      if(!releases.length){note.textContent="No archived BEA state release by this cutoff.";return;}
+      note.textContent=view.title+" · "+rows.length+" of 51 areas · "+releases.at(-1).period+
+        " US "+signed(benchmark.at(-1))+"% · Latest gap in percentage points from the published US rate.";
+      for(const r of releases) citations.append(connectedLink(r.period+" · "+r.date+" ↗",r.link));
+      if(series.value==="gdp" && releases.length===3) output.append(tn("p",
+        "The September revision put US real GDP growth for 2026 Q1 at +2.5%. The June column retains +2.1% as first released.","val-note"));
+      if(!rows.length){output.append(tn("p","No matching area."));return;}
+      const table=terminalTable(["Code","Area",...releases.map(r=>r.period+" %"),"Latest gap (pp)"],[
+        ["US","United States",...benchmark.map(signed),"—"],
+        ...rows.map(r=>[r.code,r.name,...r.values.map(signed),signed(r.gap)])
+      ]);
+      table.style.maxHeight="28rem";table.style.overflow="auto";
+      for(const row of table.querySelectorAll("tr"))
+        for(let i=2;i<row.cells.length;i++)row.cells[i].style.textAlign="right";
+      output.append(table);current=view;save.disabled=false;
+    }catch(e){note.textContent=e.message;}
+  }
+  area.oninput=until.oninput=series.onchange=sort.onchange=render;
+  panel.append(tn("summary","State GDP and personal income · BEA quarterly releases"),controls,note,
+    tn("p","Historical observations as first published in each state release. Quarter-over-quarter growth at seasonally adjusted annual rates. Revisions can affect comparisons across columns.","val-note"),
+    citations,output);
+  host.append(panel);render();
+}
+
+if (typeof document!=="undefined" && typeof report!=="undefined") queueMicrotask(()=>{
   aggregateTools.mount("economic-accounts","National, regional and federal accounts",accountsGuide,economicAccounts,
-    "Supply analysis (menu label), definition (table, accounting basis and coverage), rows and any required priceBase. Each row needs area, category and year."));
+    "Supply analysis (menu label), definition (table, accounting basis and coverage), rows and any required priceBase. Each row needs area, category and year.");
+  mountStateQuarterly($("economic-accounts"),report.as_of);
+});
