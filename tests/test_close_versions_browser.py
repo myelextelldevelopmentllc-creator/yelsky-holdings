@@ -57,7 +57,7 @@ class CloseVersionBrowser(unittest.TestCase):
         try:
             page.goto(origin+"#terminal")
             page.wait_for_function("window.yelskyReportReady === true")
-            page.locator('[data-terminal-tab="charts"]').click()
+            page.locator('[data-function="GP"]').click()
             panel = page.locator("#source-spread")
             panel.locator("summary").first.click()
             basis = dict(instrument="Test", venue="TEST", currency="USD", unit="share",

@@ -78,6 +78,7 @@ class EPSDisclosureBrowser(unittest.TestCase):
             cutoff.fill("2024-10-29")
             expect(block.locator("a")).to_have_count(0)
             expect(block.locator("select")).to_be_disabled()
+            page.locator(".security-picker > summary").click()
             page.locator("#terminal-search").fill("AAPL")
             matches = page.locator("#terminal-search-results")
             if not matches.is_visible():

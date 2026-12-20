@@ -71,6 +71,7 @@ class ChartIssuerContextBrowser(unittest.TestCase):
             page.goto(origin+"#terminal")
             page.wait_for_function("window.yelskyReportReady === true")
             def switch(ticker):
+                page.locator(".security-picker > summary").click()
                 page.locator("#terminal-search").fill(ticker)
                 page.locator("#terminal-search-results button").first.click()
                 expect(page.locator("#terminal-selected")).to_contain_text(ticker)

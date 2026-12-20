@@ -57,7 +57,7 @@ class IntradayCandleBrowser(unittest.TestCase):
         try:
             page.goto(origin+"#terminal")
             page.wait_for_function("window.yelskyReportReady === true")
-            page.locator('[data-terminal-tab="charts"]').click()
+            page.locator('[data-function="GP"]').click()
             panel = page.locator("#intraday-sample")
             panel.locator("summary").first.click()
             a = dict(id="first", instrument="Example", venue="TEST", type="trade", price=100, shares=5,
