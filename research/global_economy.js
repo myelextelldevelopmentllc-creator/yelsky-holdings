@@ -1202,6 +1202,45 @@ function censusGoodsRows(edition, through, year, period) {
     year,period,exhibit:year==="2026"?"4":"4a"};
 }
 
+// Taiwan MOF Statistics Department, October releases, page 3, tables 4 and 5.
+// US$ millions rounded by MOF. The Census comparison for both years is from
+// the later Dec 2026 release and is gated by censusGoodsRows before pairing.
+function taiwanGoodsMirror(year,period,outbound,usValue) {
+  const editions={
+    "2025":{id:"11410",known:"2025-11-07",oct:[21135,3799],ytd:[151621,39718]},
+    "2026":{id:"11510",known:"2026-11-09",oct:[32933,5358],ytd:[240708,49746]}
+  };
+  if(!Object.hasOwn(editions,year) || !["oct","ytd"].includes(period) || typeof outbound!=="boolean") return null;
+  const item=editions[year],value=item[period][outbound?1:0];
+  const source="https://service.mof.gov.tw/public/Data/statistic/trade/news/"+item.id+"/"+item.id+
+    "_%E8%8B%B1%E6%96%87%E6%96%B0%E8%81%9E%E7%A8%BF.pdf#page=3";
+  // Exporter minus importer in BOTH directions. Subtract in tenths to avoid
+  // showing a floating-point residual when the two published values agree.
+  const difference=Number.isFinite(usValue) && usValue>=0?
+    (outbound?1:-1)*(Math.round(usValue*10)-value*10)/10:null;
+  return {source,known:item.known,value,difference,table:outbound?5:4,
+    basis:outbound?"Taiwan imports C.I.F.":"Taiwan exports F.O.B."};
+}
+
+// Both directions come from the US report. The reverse edge is a different flow,
+// never the partner's mirror observation of the selected flow.
+function censusBilateralFlow(data,partner,first="exports") {
+  if(!data || !Array.isArray(data.rows) || typeof partner!=="string" || !partner.trim() ||
+      !["exports","imports"].includes(first)) throw Error("Choose a Census partner and direction.");
+  const row=data.rows.find(item=>item.name===partner);
+  if(!row) return null;
+  const edge=outbound=>{
+    const key=outbound?"exports":"imports";
+    return {key,from:outbound?"United States":partner,to:outbound?partner:"United States",
+      basis:outbound?"Exports F.A.S.":"Imports, customs",
+      value:row[key],total:data.world[key],percent:outbound?row.exportShare:row.importShare,
+      known:data.release,page:row.page,source:data.source+"#page="+row.page,
+      mirror:partner==="Taiwan"?taiwanGoodsMirror(data.year,data.period,outbound,row[key]):null};
+  };
+  return {focal:"United States",partner,release:data.release,year:data.year,period:data.period,
+    exhibit:data.exhibit,worldPage:data.world.page,flows:[edge(first==="exports"),edge(first!=="exports")]};
+}
+
 function appendCensusGoodsRelease(host,edition,through) {
   if (!edition) return;
   const body=tn("details"), controls=tn("div",undefined,"monitor-controls");
@@ -1230,6 +1269,111 @@ function appendCensusGoodsRelease(host,edition,through) {
   day.value=day.max=through;
   const pageSize=12;
   let start=0;
+  const bilateral=tn("section"), bilateralControls=tn("div",undefined,"monitor-controls");
+  bilateral.id="us-census-bilateral-graph";
+  bilateral.hidden=true;
+  const bilateralStatus=tn("p","","val-note"), bilateralOutput=tn("div");
+  bilateralStatus.setAttribute("role","status");
+  const partners=tn("select"), label=tn("label","Focal partner ");
+  partners.setAttribute("aria-label","Focal partner");
+  label.append(partners);
+  let first="exports", selected="";
+  const toggle=tb("Inspect bilateral flows",()=>{
+    bilateral.hidden=!bilateral.hidden;
+    toggle.setAttribute("aria-expanded",String(!bilateral.hidden));
+    draw();
+    if(!bilateral.hidden) partners.focus();
+  });
+  toggle.setAttribute("aria-controls",bilateral.id);
+  toggle.setAttribute("aria-expanded","false");
+  const reverse=tb("Reverse direction",()=>{
+    first=first==="exports"?"imports":"exports";
+    draw();
+  });
+  partners.onchange=()=>{selected=partners.value;draw();};
+  const back=tb("Return to United States",()=>{
+    selected="";
+    first="exports";
+    toggle.click();
+    toggle.focus();
+  });
+  controls.append(toggle,tb("Compare Taiwan reports",()=>{
+    find.value="";
+    start=0;
+    selected="Taiwan";
+    first="exports";
+    if(bilateral.hidden) toggle.click();
+    else draw();
+    if(!partners.disabled) partners.focus();
+  }));
+  bilateralControls.append(label,reverse,back);
+  bilateral.append(bilateralControls,bilateralStatus,bilateralOutput);
+
+  function renderBilateral(data,rows,link) {
+    if(bilateral.hidden) return;
+    if(!rows.length) {
+      bilateralStatus.textContent="No partner matches this filter.";
+      return;
+    }
+    if(!rows.some(r=>r.name===selected)) selected=rows[start].name;
+    for(const item of rows) partners.add(new Option(item.name,item.name));
+    partners.value=selected;
+    const flow=censusBilateralFlow(data,selected,first);
+    const [focus]=flow.flows;
+    reverse.disabled=partners.disabled=false;
+    bilateralStatus.textContent=focus.from+" → "+focus.to+" · "+
+      (flow.period==="oct"?"October ":"January–October ")+flow.year+
+      " · published "+flow.release+" · USD millions";
+    // Keep the labels and keyboard controls outside the SVG. Partner names
+    // may be long, and a missing observation must not draw a zero-width flow.
+    const graph=tn("div",undefined,"monitor-controls");
+    const paths=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    paths.setAttribute("viewBox","0 0 140 42");
+    paths.setAttribute("width","140");
+    paths.setAttribute("height","42");
+    paths.setAttribute("role","img");
+    paths.setAttribute("aria-label",flow.flows.map(e=>e.from+" → "+e.to+" "+
+      (e.value===null?"below reporting precision":number(e.value)+" USD million")).join(". "));
+    for(const edge of flow.flows) {
+      if(edge.value===null) continue;
+      const arrow=document.createElementNS(paths.namespaceURI,"path");
+      arrow.setAttribute("d",edge.key==="exports"?"M4 12 H135 M127 6 L135 12 L127 18":
+        "M136 30 H5 M13 24 L5 30 L13 36");
+      arrow.setAttribute("stroke","currentColor");
+      arrow.setAttribute("stroke-width",edge===focus?"2":"1");
+      if(edge!==focus) arrow.setAttribute("stroke-dasharray","4 3");
+      arrow.setAttribute("fill","none");
+      paths.append(arrow);
+    }
+    graph.append(tn("strong",flow.focal),paths,tn("strong",flow.partner));
+    bilateralOutput.append(graph,
+      tn("p","Solid arrow marks the selected direction. The reverse flow is a separate US measure. "+
+        "The US report alone cannot establish a mirror discrepancy.","val-note"),
+      terminalTable(["Origin → destination","US basis","Amount","World total","Share","Partner receipt"],
+        flow.flows.map(item=>[item.from+" → "+item.to,item.basis,number(item.value),
+          number(item.total),pct(item.percent),link("Ex. "+flow.exhibit+" · p. "+item.page,item.page)])),
+      link("World denominators · Exhibit "+flow.exhibit,flow.worldPage));
+    if(focus.mirror) {
+      const ref=(name,url)=>{
+        const a=tn("a",name+" ↗");
+        a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a;
+      };
+      const note=tn("p","Taiwan Ministry of Finance · Trade Figures for October "+flow.year+
+        " · published "+focus.mirror.known+" at 16:00 UTC+8 · ","val-note");
+      note.append(ref("OGDL-Taiwan-1.0","https://www.mof.gov.tw/Eng/singlehtml/1471?cntId=70037")," · ",
+        ref("Valuation basis","https://portal.sw.nat.gov.tw/APGA/GA32E"));
+      bilateralOutput.append(tn("h4","Same flow reported by both sides · USD millions"),
+        terminalTable(["Direction","US report","Taiwan basis","Taiwan report","Exporter − importer","Taiwan source"],
+          flow.flows.map(item=>[item.from+" → "+item.to,number(item.value),item.mirror.basis,
+            item.mirror.value.toLocaleString("en-US"),delta(item.mirror.difference),
+            ref("Table "+item.mirror.table+" · p. 3",item.mirror.source)])),note,
+        tn("p","Taiwan figures are rounded to whole millions. Differences use the published amounts and "+
+          "can reflect valuation, transit, timing, attribution and revisions. These gaps do not establish misreporting.","val-note"));
+    } else {
+      bilateralOutput.append(tn("p","No paired report for this partner. Taiwan has paired October and year-to-date reports.","val-note"));
+    }
+  }
+
   const prev=tb("Previous partners",()=>{start=Math.max(0,start-pageSize);draw();});
   const next=tb("Next partners",()=>{start+=pageSize;draw();});
   controls.append(prev,next);
@@ -1238,6 +1382,10 @@ function appendCensusGoodsRelease(host,edition,through) {
   const pct=value=>value===null?"—":value>0 && value<0.005?"<0.01%":value.toFixed(2)+"%";
   function draw() {
     output.replaceChildren();
+    bilateralOutput.replaceChildren();
+    bilateralStatus.textContent="";
+    partners.replaceChildren();
+    reverse.disabled=partners.disabled=true;
     status.textContent="";
     prev.disabled=next.disabled=true;
     if (!day.value || !day.validity.valid || day.value>through) {
@@ -1271,6 +1419,7 @@ function appendCensusGoodsRelease(host,edition,through) {
       const el=tn("a",label+" ↗");
       el.href=data.source+"#page="+page;el.target="_blank";el.rel="noopener noreferrer";return el;
     };
+    renderBilateral(data,rows,link);
     const record=r=>[r.name==="TOTAL"?"World":r.name,number(r.exports),pct(r.exportShare),number(r.imports),
       pct(r.importShare),number(r.balance),number(r.cif),
       ...(other?[delta(r.deltaExports),delta(r.deltaImports),delta(r.deltaBalance)]:[]),
@@ -1293,7 +1442,7 @@ function appendCensusGoodsRelease(host,edition,through) {
   for (const select of [year,period,sort]) select.onchange=reset;
   day.oninput=find.oninput=reset;
   body.ontoggle=()=>{if (body.open) draw();};
-  body.append(summary,controls,status,output);
+  body.append(summary,controls,status,bilateral,output);
   host.append(body);
 }
 
