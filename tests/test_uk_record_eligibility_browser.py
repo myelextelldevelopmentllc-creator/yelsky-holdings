@@ -19,6 +19,7 @@ class UKRecordEligibilityBrowser(unittest.TestCase):
     def test_bounded_register_review(self):
         from test_research import ResearchTests
         case=ResearchTests(); case.setUp(); self.addCleanup(case.tearDown)
+        case.db.execute("UPDATE listing_observations SET classification='sec_issuer'")
         folder=case.path/"site"; folder.mkdir()
         build_report(case.db,folder/"index.html","2026-11-17",external_data=True)
         with sync_playwright() as pw:

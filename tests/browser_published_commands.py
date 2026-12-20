@@ -12,9 +12,9 @@ if urlsplit(url).hostname!="127.0.0.1":
     raise SystemExit("Loopback reports only.")
 archive=len(sys.argv)>2
 receipt=json.loads(Path(sys.argv[2]).read_text()) if archive else {
-    "checked":"2026-01-01T00:00:00Z","series":{
-        "t2y":[["2025-12-30",3]],"openings":[["2025-10",10]],"wti":[["2025-12-30",50]],
-        "income":[["2024",120]],"CPI":[["2025-11",110]],"cme":[["2025-12-30",1]]}}
+    "checked":"2026-01-29T21:00:00Z","series":{
+        "t2y":[["2026-01-28",3]],"openings":[["2025-10",10]],"wti":[["2026-01-28",50]],
+        "income":[["2024",120]],"CPI":[["2025-11",110]],"cme":[["2026-01-28",1]]}}
 assert set(receipt)=={"series","checked"}
 world=[[dict(sourceid="2",page=1,pages=1,total=1,lastupdated="2026-01-01"),
         [dict(countryiso3code="CAN",country={"value":"Canada"},indicator={"id":"TX.VAL.MRCH.CD.WT"},
@@ -61,7 +61,13 @@ with sync_playwright() as pw:
                 expect(panel).to_have_attribute("open","")
                 expect(panel).to_be_visible()
         command("MACRO","MACRO")
-        expect(area.get_by_label("Indicator group",exact=True)).to_have_value("All indicators")
+        # Returning to Economy retains the current group; the all-indicators
+        # option is still available without a second provider request.
+        group=area.get_by_label("Indicator group",exact=True)
+        expect(group).to_have_value("Environment")
+        group.select_option("All indicators")
+        expect(area.locator("[data-series=t2y]")).to_be_visible()
+        expect(area.locator("[data-series=income]")).to_be_visible()
         assert len(us)==1,us
         command("? WDI","WDI")
         expect(page.locator("#global-economy")).to_be_focused()
@@ -77,5 +83,19 @@ with sync_playwright() as pw:
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         assert not errors,errors
         print(width,"archive" if archive else "fixture","keyboard navigation, focus, reuse and private mode passed",flush=True)
+        if not archive:
+            # The end of the survey window predates the public Census release.
+            # A receipt from the day before release must withhold the 2024 row.
+            receipt["checked"]="2026-01-28T21:00:00Z"
+            page.goto(url+"#models")
+            page.reload()
+            expect(page.get_by_role("searchbox",name="Find company for financial model")).to_be_visible()
+            command("? HOUSING","HOUSING")
+            income=area.locator('[data-metric="income"]')
+            expect(income).to_be_visible()
+            expect(income).to_contain_text("Unavailable in this refresh")
+            expect(income.locator("[data-series=income]")).to_have_count(0)
+            assert len(us)==2 and not errors, (us,errors)
+            receipt["checked"]="2026-01-29T21:00:00Z"
         page.close()
     browser.close()
