@@ -1,0 +1,24 @@
+"use strict";
+const assert=require("node:assert/strict");
+const {crewNotices,crewExport}=require("../research/relationship_review.js");
+const end="2026-12-20", view=(opts,date=end)=>crewNotices(date,end,opts);
+assert.equal(view({}).length,7);
+assert.equal(view({},"2014-09-15").length,0);
+assert.deepEqual(view({},"2014-09-16").map(r=>r.value),["4.2 billion","2.6 billion"]);
+const sole=view({sole:true});
+assert.deepEqual(sole.map(r=>[r.carrier,r.value,r.total]),[
+  ["SpaceX","946 million","5.92 billion"],["SpaceX","1,436,438,446","4,927,306,350"]]);
+assert.equal(view({carrier:"Boeing",sole:true}).length,0);
+assert.equal(view({authority:"NASA OIG"},"2026-06-29").length,0);
+assert.deepEqual(view({basis:"Orders"},"2026-06-30").map(r=>r.value),["3.7 billion","4.9 billion"]);
+assert.equal(view({carrier:"SpaceX"},"2026-09-17")[0].basis,"Orders");
+const [terms]=view({carrier:"Boeing",basis:"Terms"});
+assert.equal(terms.value,null);
+assert.match(terms.terms,/two options/);
+assert.match(terms.terms,/certification/);
+assert.equal(crewExport([terms])[1][3],"Not stated");
+assert.equal(crewExport(sole).length,3);
+assert.ok(view({}).every(r=>/^https:\/\/(www|oig)\.nasa\.gov\//.test(r.url)));
+assert.equal(new Set(view({}).map(r=>r.url)).size,5);
+for(const d of ["",null,"2026-02-29","2026-12-21"]) assert.throws(()=>view({},d));
+for(const opt of [{carrier:"X"},{sole:"false"},{basis:"Spent"},{authority:"OIG"}]) assert.throws(()=>view(opt));

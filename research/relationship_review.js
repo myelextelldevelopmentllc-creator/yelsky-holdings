@@ -302,6 +302,41 @@
     return {items,counts,baseline,beforeSize:left.size,afterSize:right.size};
   }
 
+  // Public CCtCap notices are historical statements. Keep them out of the private
+  // review queue and never add modifications, ceilings and post-action balances.
+  function crewNotices(through, ceiling, {carrier="", basis="", sole=false, authority=""}={}) {
+    if(day(through)>day(ceiling)) throw new Error("Choose a date within the report.");
+    if(!["","SpaceX","Boeing"].includes(carrier) ||
+       !["","Maximum","Modification","Orders","Terms"].includes(basis) ||
+       !["","NASA","NASA OIG"].includes(authority) || typeof sole!=="boolean")
+      throw new Error("Select a published contract scope.");
+    const award="https://www.nasa.gov/news-release/nasa-chooses-american-companies-to-transport-u-s-astronauts-to-international-space-station-2/";
+    const audit="https://oig.nasa.gov/wp-content/uploads/2026/06/final-report-ig-26-011-nasas-management-of-its-commercial-crew-program.pdf#page=10";
+    const rows=[];
+    for(const [name,maximum,ordered] of [["Boeing","4.2 billion","3.7 billion"],["SpaceX","2.6 billion","4.9 billion"]]) {
+      rows.push({date:"2014-09-16",carrier:name,authority:"NASA",basis:"Maximum",value:maximum,total:null,
+        terms:"FAR firm fixed price. Certification required before regular ISS crew service.",sole:false,url:award});
+      rows.push({date:"2026-06-30",carrier:name,authority:"NASA OIG",basis:"Orders",value:ordered,total:null,
+        terms:"IG-26-011, Fig. 1. Contract value based on issued task orders through April 2026, rounded.",sole:false,url:audit});
+    }
+    rows.push({date:"2022-08-31",carrier:"SpaceX",authority:"NASA",basis:"Modification",
+      value:"1,436,438,446",total:"4,927,306,350",sole:true,
+      terms:"Crew 10–14, five missions with cargo and recovery. Firm fixed price, IDIQ through 2030.",
+      url:"https://www.nasa.gov/humans-in-space/nasa-awards-spacex-more-crew-flights-to-space-station/"},
+      {date:"2025-11-24",carrier:"Boeing",authority:"NASA",basis:"Terms",value:null,total:null,sole:false,
+      terms:"Four missions ordered and two options. Up to three crew rotations subject to Starliner certification and a successful uncrewed cargo mission.",
+      url:"https://www.nasa.gov/blogs/commercialcrew/2025/11/24/nasa-boeing-modify-commercial-crew-contract/"},
+      {date:"2026-09-18",carrier:"SpaceX",authority:"NASA",basis:"Modification",value:"946 million",total:"5.92 billion",sole:true,
+      terms:"Crew 15–17, three missions with cargo and recovery. Firm fixed price, IDIQ through 2030. Rounded amounts.",
+      url:"https://www.nasa.gov/missions/station/commercial-crew/nasa-awards-spacex-three-crew-flights-to-space-station/"});
+    return rows.filter(r=>r.date<=through && (!carrier||r.carrier===carrier) && (!basis||r.basis===basis) &&
+      (!authority||r.authority===authority) && (!sole||r.sole)).sort((a,b)=>b.date.localeCompare(a.date));
+  }
+  function crewExport(rows) {
+    return [["Published","NASA CCtCap provider","Basis","Value (USD)","Post-change total (USD)","Sourcing","Terms at notice","Authority","Source"],
+      ...rows.map(r=>[r.date,r.carrier,r.basis,r.value??"Not stated",r.total??"Not stated",
+        r.sole?"Sole-source modification":"Unclassified",r.terms,r.authority,r.url])];
+  }
   function relationshipQueue(data) {
     if (!data || data.format!=="yelsky-disclosed-relationships-v1" ||
         Object.hasOwn(data,"candidates")===Object.hasOwn(data,"decisions"))
@@ -364,7 +399,7 @@
         r.filed,r.section,r.accession,r.url,r.index])];
   }
   if (typeof document === "undefined") {
-    module.exports = {reportedDependencies, dependencyCSV, relationshipQueue, graphHistory, graphSelection, compareReviewedPaths, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
+    module.exports = {crewNotices, crewExport, reportedDependencies, dependencyCSV, relationshipQueue, graphHistory, graphSelection, compareReviewedPaths, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
     return;
   }
   function decisionFor(edge) {
@@ -541,6 +576,48 @@
   }
   if(typeof report!=="undefined" && report.reported_dependencies?.length && $("contract-scope"))
     showDependencies($("contract-scope"));
+  function showCrewNotices(anchor) {
+    const box=element("details",null,"health-section"), controls=element("div",null,"monitor-controls");
+    box.id="crew-notices";
+    const through=field(controls,"Published through ","date");
+    through.value=through.max=report.as_of;
+    const choose=(title,all,values)=>field(controls,title,[["",all],...values.map(x=>[x,x])]);
+    const carrier=choose("Carrier ","All carriers",["Boeing","SpaceX"]);
+    const basis=choose("Value basis ","All bases",["Maximum","Modification","Orders","Terms"]);
+    const authority=choose("Source ","All sources",["NASA","NASA OIG"]);
+    const sourcing=field(controls,"Procurement ",[["","All notices"],["sole","Sole-source changes"]]);
+    const status=element("p",null,"val-note"), output=element("div");
+    status.setAttribute("role","status");
+    const current=()=>crewNotices(through.value,report.as_of,{carrier:carrier.value,basis:basis.value,
+      authority:authority.value,sole:sourcing.value==="sole"});
+    const save=action(controls,"Export NASA notices",()=>{
+      const table=draw();
+      if(table) terminalCSV(table,"crew-notices-"+through.value+".csv");
+    });
+    function draw() {
+      output.replaceChildren();
+      save.disabled=true;
+      try {
+        const rows=current();
+        status.textContent=rows.length+" contract records through "+through.value+
+          ". Historical selection. Each amount uses the precision in its notice. Totals overlap. Spending and program exclusivity cannot be inferred.";
+        if(!rows.length) return;
+        const table=crewExport(rows);
+        output.append(terminalTable([...table[0].slice(0,-2),"Evidence"],rows.map((r,i)=>{
+          const proof=element("span");
+          citation(proof,r.authority+" ↗",r.url);
+          return [...table[i+1].slice(0,-2),proof];
+        })));
+        save.disabled=false;
+        return table;
+      } catch(error) {status.textContent=error.message;}
+    }
+    through.oninput=carrier.onchange=basis.onchange=authority.onchange=sourcing.onchange=draw;
+    box.append(element("summary","NASA · Commercial Crew contracts and transport terms"),controls,status,output);
+    anchor.before(box);
+    draw();
+  }
+  if(typeof report!=="undefined" && report.as_of && $("contract-scope")) showCrewNotices($("contract-scope"));
   function loadQueue(rows) {
     const pending = new Map(imported.edges.map(e => [e.candidate_id,e]));
     for (const row of rows) {
