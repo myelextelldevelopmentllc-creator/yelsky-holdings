@@ -453,6 +453,7 @@ function initTraffic() {
     if (held && Date.now()<held.until) return showTrafficFailure(held);
     responseHolds.delete(key);
     const controller=task=new AbortController();
+    const started=Date.now();
     let http,code,retryAfter;
     try {
       const res=await fetch(connectedHost+key,{credentials:"omit",redirect:"error",signal:controller.signal});
@@ -461,7 +462,7 @@ function initTraffic() {
       if (selected==="flights" && (res.status===429 ||
           ["flight-quota","http-429"].includes(res.headers.get("X-Feed-Status")))) {
         flightHold=flightRetryDeadline(res.headers.get("Retry-After"),Date.now());
-        if(typeof publicFeedReceipt==="function") publicFeedReceipt("flights",http,"quota",null,null,flightHold);
+        if(typeof publicFeedReceipt==="function") publicFeedReceipt("flights",http,"quota",null,null,flightHold,Date.now()-started);
         return showFlightLimit();
       }
       if(!res.ok) {
@@ -481,14 +482,15 @@ function initTraffic() {
       if(typeof publicFeedReceipt==="function") {
         const now=Date.now();
         const count=transportRows(selected,result.rows,now).length;
-        publicFeedReceipt(selected,http,count?"received":"empty",count,result.retrieved);
+        publicFeedReceipt(selected,http,count?"received":"empty",count,result.retrieved,null,received-started);
       }
     } catch {
       if (task!==controller || controller.signal.aborted) return;
       const failure=trafficFailure(selected,http,code,retryAfter,Date.now());
       if(failure.explicit) responseHolds.set(key,failure);
       if(typeof publicFeedReceipt==="function")
-        publicFeedReceipt(selected,http,failure.state,failure.state==="empty"?0:null,null,failure.until);
+        publicFeedReceipt(selected,http,failure.state,failure.state==="empty"?0:null,null,
+          failure.explicit?failure.until:null,Date.now()-started);
       return showTrafficFailure(failure);
     }
     timer=setTimeout(refresh,data.interval*1000);

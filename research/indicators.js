@@ -491,6 +491,17 @@ function publishSeriesEvidence(entries) {
   document.dispatchEvent(new Event("yelsky-series-evidence"));
 }
 
+function publicSeriesRetryTime(value,now) {
+  if(typeof value!=="string" || !Number.isSafeInteger(now) || now<0) return null;
+  const text=value.trim();
+  if(/^\d+$/.test(text)) {
+    const until=now+Number(text)*1000;
+    return Number.isSafeInteger(until) && until>now && until<=8640000000000000?until:null;
+  }
+  const until=Date.parse(text);
+  return Number.isFinite(until) && until>now && new Date(until).toUTCString()===text?until:null;
+}
+
 function initSourceDesk() {
   initUkRegister();
   const metrics=publicSeriesCatalog;
@@ -637,16 +648,31 @@ function initSourceDesk() {
       panel.replaceChildren();
     }
   }
+  let seriesHold=null;
+  const holdMessage=()=>seriesHold && Date.now()<seriesHold?
+    "Indicator refresh waiting. Try after "+new Date(seriesHold).toISOString().slice(0,19).replace("T"," ")+" UTC.":"";
+  function recordSeriesFailure(http,retry,started) {
+    const now=Date.now();
+    if(retry && retry>now) seriesHold=Math.max(seriesHold||0,Math.ceil(retry/1000)*1000);
+    if(typeof publicFeedReceipt==="function")
+      publicFeedReceipt("series",http,http===429?"quota":"failed",null,null,seriesHold,now-started);
+  }
   const load=tb("Load indicators",async()=>{
+    const held=holdMessage();
+    if(held) {status.textContent=held;return;}
     load.disabled=true;
     status.textContent="Checking US economic and environmental releases…";
     clearMetrics();
-    let http;
+    const started=Date.now();
+    let http,retry;
     try {
       const res=await fetch(priceHost+"/series",{credentials:"omit",redirect:"error",cache:"no-store",
         referrerPolicy:"no-referrer",signal:AbortSignal.timeout(12000)});
       http=res.status;
-      if(!res.ok) throw Error();
+      if(!res.ok) {
+        retry=publicSeriesRetryTime(res.headers?.get?.("Retry-After"),Date.now());
+        throw Error();
+      }
       const {checked,series:raw}=await res.json(), stamp=when(checked);
       const today=new Date().toISOString().slice(0,10);
       const {series,power:choice}=publicSeriesSnapshot(raw,checked,today,monthlyPower,report.as_of??null);
@@ -668,12 +694,11 @@ function initSourceDesk() {
         (usePublishedTable?". Residential electricity uses a separately dated EIA table":"")+
         ". SA means seasonally adjusted. Periods may differ. Revised values are excluded from dated equity screens.";
       if(typeof publicFeedReceipt==="function")
-        publicFeedReceipt("series",http,count?"received":"empty",count,checked);
+        publicFeedReceipt("series",http,count?"received":"empty",count,checked,null,Date.now()-started);
     } catch {
-      if(typeof publicFeedReceipt==="function")
-        publicFeedReceipt("series",http,http===429?"quota":"failed");
+      recordSeriesFailure(http,retry,started);
       clearMetrics();
-      status.textContent="Indicator refresh unavailable. Try again later.";
+      status.textContent="Indicator refresh unavailable. "+(holdMessage()||"Try again later.");
       const today=new Date().toISOString().slice(0,10);
       if(today>=monthlyPower.release) {
         addMetric("power",monthlyPower.points,true,today);
@@ -725,6 +750,7 @@ function initSourceDesk() {
   const inspect=tb("Check connections",async()=>{
     clear();
     const request=current=new AbortController();
+    let publicStart,publicHttp,publicRetry;
     try {
       const token=marketDevice();
       const options={credentials:"omit",redirect:"error",cache:"no-store",
@@ -733,8 +759,16 @@ function initSourceDesk() {
       const res=token?await fetch(priceHost+"/availability",{...options,headers:{Authorization:"Bearer "+token}}):null;
       if(request.signal.aborted) return;
       if(!res?.ok) {
+        const held=holdMessage();
+        if(held) {info.textContent=held;return;}
+        publicStart=Date.now();
         const published=await fetch(priceHost+"/series",options);
-        if(!published.ok) throw Error();
+        if(request.signal.aborted) return;
+        publicHttp=published.status;
+        if(!published.ok) {
+          publicRetry=publicSeriesRetryTime(published.headers?.get?.("Retry-After"),Date.now());
+          throw Error();
+        }
         const {checked,series:raw}=await published.json();
         if(request.signal.aborted) return;
         const {series,power}=publicSeriesSnapshot(raw,checked,new Date().toISOString().slice(0,10),monthlyPower,report.as_of??null);
@@ -754,6 +788,10 @@ function initSourceDesk() {
           row.append(connectedLink(title+" ↗",url),tn("span",source+" · "+last[0]+" · "+number.format(last[1])+" "+(visible[id][1]||"")+
             (visible[id][1]?.includes("5-year")?" · released "+acsFiveYearRelease:"")));
           lines.append(row);
+        }
+        if(typeof publicFeedReceipt==="function") {
+          const count=lines.childElementCount;
+          publicFeedReceipt("series",publicHttp,count?"received":"empty",count,checked,null,Date.now()-publicStart);
         }
         info.textContent=lines.childElementCount+" published series · "+when(checked)+" · Public coverage only"+
           (power.reference?" · Macro shows the separate EIA table released "+monthlyPower.release+".":"");
@@ -779,7 +817,11 @@ function initSourceDesk() {
       info.textContent=passed+" of "+list.length+" passed their listed check · "+totals[0]+" publishers · "+
         totals[1]+" samples · "+totals[2]+" metadata checks · "+when(checked);
     } catch {
-      if(!request.signal.aborted) {lines.replaceChildren();info.textContent="Provider report unavailable.";}
+      if(!request.signal.aborted) {
+        if(publicStart!==undefined) recordSeriesFailure(publicHttp,publicRetry,publicStart);
+        lines.replaceChildren();
+        info.textContent=publicStart!==undefined && holdMessage()?holdMessage():"Provider report unavailable.";
+      }
     }
   });
   panel.append(tn("summary","Provider connections"),

@@ -55,7 +55,8 @@ function researchDestinations() {
     ["exposure", "contract-scope", "Contract screener", "concentration single source"],
     ["models", "bond-study", "Bond yield and duration", "bonds convexity fixed income"],
     ["models", "debt-directory", "Debt search", "municipal bonds disclosures"],
-    ["data", "provider-status", "Provider connections", "data availability API status"],
+    ["data", "provider-status-summary", "API Control Center", "provider connections data availability API status receipts retry latency coverage"],
+    ["data", "provider-status", "Private connection settings", "private diagnostic checks"],
     ["data", "device-vault", "Encrypted device sync", "vault pair devices private storage"],
   ].map(([route, panel, label, keywords]) => ({
     route, panel, label, keywords,
@@ -526,6 +527,7 @@ function initTerminalShell() {
       const panel=$(id);
       if (panel) return !panel.hidden;
       switch (id) {
+        case "provider-status-summary": return !!$("data-health");
         case "filing-monitor": return !!$("view-news");
         case "port-distance": return !!$("atlas-input");
         case "bulk-match":

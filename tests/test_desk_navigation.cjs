@@ -3,7 +3,9 @@ const {researchDestinations,matchResearchDestination}=vm.runInNewContext(
   fs.readFileSync("research/terminal_shell.js","utf8")+";({researchDestinations,matchResearchDestination})");
 const entries=researchDestinations();
 const ids=input=>Array.from(matchResearchDestination(entries,input), d=>d.panel);
-assert.equal(entries.length,44);
+assert.equal(entries.length,45);
+assert.deepEqual(ids("API Control Center"),["provider-status-summary"]);
+assert.deepEqual(ids("Private connection settings"),["provider-status"]);
 assert.equal(new Set(ids("")).size,entries.length);
 for (const entry of entries) {
   assert.match(entry.panel,/^[a-z][a-z-]+$/);
@@ -33,4 +35,4 @@ for (const [query,panel] of [
   assert.deepEqual(ids(query),[panel]);
   assert.equal(entries.find(x=>x.panel===panel).route,panel==="release-analysis"?"desk":"identity");
 }
-console.log("44 destinations, scoped routes, keywords, question matching and empty states passed");
+console.log("45 destinations, scoped routes, keywords, question matching and empty states passed");

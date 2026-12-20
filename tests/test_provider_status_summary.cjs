@@ -80,4 +80,36 @@ render(host,data);
 assert.equal(host.panel.id,"provider-status-summary");
 assert.doesNotMatch(JSON.stringify(host),/private-test|authorization|Bearer|12345/);
 assert.doesNotMatch(code,/fetch\(|localStorage|marketDevice|\/availability/);
+// Failed, stale, empty, and over-quota receipts must never revive a value or reveal text.
+const macro=()=>rows().find(r=>r[0]==="Macro · indicators");
+record("series",200,"received",4,"2026-02-30T00:00:00Z",null,12.6);
+const last=macro()[7];
+assert.match(last,/ UTC$/);
+assert.equal(macro()[4],"—");
+assert.equal(macro()[6],"13 ms");
+record("series",429,"received",9,"2025-09-05T01:02:03Z",later,37);
+assert.equal(macro()[2],"Quota reached · HTTP 429");
+assert.equal(macro()[3],"—");
+assert.equal(macro()[4],"—");
+assert.match(macro()[5],/^Try after /);
+assert.equal(macro()[6],"37 ms");
+assert.equal(macro()[7],last);
+assert.match(rows(later+1000).find(r=>r[0]==="Macro · indicators")[5],/^Wait ended /);
+for(const [http,amount] of [[401,3],[200,NaN],[200,3.5],[200,-1],[null,1],[200,0]]) {
+  record("series",http,"received",amount,Date.now(),Infinity,forbidden);
+  assert.equal(macro()[3],"—");
+  assert.equal(macro()[4],"—");
+  assert.equal(macro()[6],"—");
+  assert.equal(macro()[7],last);
+}
+record("series",200,"empty",0,Date.now(),null,0);
+assert.equal(macro()[7],last);
+assert.equal(macro()[6],"0 ms");
+assert.equal(macro()[3],"0 automated series");
+assert.ok(result.rows.every(r=>r.length===8));
+assert.equal(result.rows[0][5],"Grouped daily bars");
+assert.equal(result.rows[0][6],"Server key status private");
+assert.equal(result.rows[0][7],"Market display review required");
+assert.equal(result.rows[4][7],"Source terms unverified");
+assert.doesNotMatch(JSON.stringify(rows()),/private-test|authorization|Bearer|NaN|Infinity/);
 console.log("Passive public feed outcomes, coverage, cooldown, UTC and safe fields passed.");

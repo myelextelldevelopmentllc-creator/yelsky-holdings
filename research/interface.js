@@ -286,17 +286,31 @@ function renderIssuerCoverage(host) {
 // Session-only receipts. Accept fixed labels, counts and timestamps from
 // existing public reads. Never store requests, credentials, positions or bodies.
 const publicSessionChecks=new Map();
-function publicFeedReceipt(feed,http,state,count,checked,until) {
+function publicFeedReceipt(feed,http,state,count,checked,until,elapsed) {
   if(!["series","vessels","flights","trains"].includes(feed)) return;
-  const time=Date.now();
-  const sourceTime=typeof checked==="string"?Date.parse(checked):checked;
+  const time=Date.now(), previous=publicSessionChecks.get(feed);
+  const code=Number.isInteger(http)&&http>=100&&http<=599?http:null;
+  const validCount=Number.isSafeInteger(count)&&count>=0;
+  const amount=validCount?count:null;
+  // Store only fixed fields, in memory. A failed attempt never retains old values.
+  // The last nonempty response time is separate from the current attempt.
+  const received=state==="received" && code>=200 && code<300 && amount>0;
+  const kind=state==="quota" || code===429?"quota":received?"received":
+    state==="empty" && amount===0?"empty":"failed";
+  let sourceTime=null;
+  if(typeof checked==="number" && Number.isSafeInteger(checked)) sourceTime=checked;
+  if(typeof checked==="string" && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(checked)) {
+    const stamp=checked.slice(0,10);
+    if(Number.isFinite(Date.parse(stamp)) && new Date(stamp).toISOString().startsWith(stamp)) sourceTime=Date.parse(checked);
+  }
+  const success=kind==="received";
   publicSessionChecks.set(feed,{
-    time,http:Number.isInteger(http)&&http>=100&&http<=599?http:null,
-    state:["received","empty","quota","failed"].includes(state)?state:"failed",
-    count:Number.isSafeInteger(count)&&count>=0?count:null,
-    checked:Number.isFinite(sourceTime)&&sourceTime>0&&sourceTime<=time+60000?sourceTime:null,
-    until:state==="quota" && Number.isFinite(until) && until>time && until<=8640000000000000?
-      Math.ceil(until/1000)*1000:null
+    time,http:code,state:kind,count:success||kind==="empty"?amount:null,
+    checked:(success||kind==="empty") && Number.isFinite(sourceTime) && sourceTime>0 && sourceTime<=time+5000?sourceTime:null,
+    until:!success && Number.isSafeInteger(until) && until>time && until<=8640000000000000?
+      Math.ceil(until/1000)*1000:null,
+    elapsed:Number.isFinite(elapsed) && elapsed>=0 && elapsed<=3600000?Math.round(elapsed):null,
+    lastData:success?time:previous?.lastData??null
   });
   const output=document.getElementById("public-session-checks");
   if(output) renderPublicSession(output);
@@ -307,25 +321,28 @@ function publicStatusTime(time) {
     new Date(time).toISOString().slice(0,19).replace("T"," ")+" UTC":"—";
 }
 
-function publicSessionRows() {
+function publicSessionRows(now=Date.now()) {
   const sources={series:"Macro · indicators",vessels:"Atlas · AIS",flights:"Atlas · ADS-B",trains:"Atlas · rail"};
   return [...publicSessionChecks].sort((a,b)=>b[1].time-a[1].time).map(([id,r])=>{
     const result=r.state==="quota"?"Quota reached":r.state==="failed"?
-      (r.http===null?"Request failed":r.http<300?"Invalid response":"Request failed"):
+      (r.http===null?"Request failed":r.http>=200&&r.http<300?"Invalid response":"Request failed"):
       r.state==="empty"?"No eligible rows":"Received";
     const count=r.count!==null && ["received","empty"].includes(r.state)?
       r.count+(id==="series"?" automated series":" recent positions at receipt"):"—";
-    const hold=r.until?"Try after "+publicStatusTime(r.until):r.state==="quota"?"Retry time unknown":"—";
-    const age=r.checked && id==="series" && r.time-r.checked>36*3600000?" · refresh overdue":"";
+    const hold=r.until?(now<r.until?"Try after ":"Wait ended ")+publicStatusTime(r.until):
+      r.state==="quota"?"Retry time unknown":"—";
+    const age=r.checked?(id==="series"?(now-r.checked>36*3600000?" · refresh overdue":""):
+      (now-r.checked>=300000?" · past position window":"")):"";
     return [sources[id],publicStatusTime(r.time),result+(r.http?" · HTTP "+r.http:""),count,
-      publicStatusTime(r.checked)+age,hold];
+      publicStatusTime(r.checked)+age,hold,r.elapsed===null?"—":r.elapsed+" ms",publicStatusTime(r.lastData)];
   });
 }
 
 function renderPublicSession(output) {
   const rows=publicSessionRows();
   output.replaceChildren(rows.length?
-    terminalTable(["Public request","Last attempt","Outcome","Coverage","Source check","Retry guidance"],rows):
+    terminalTable(["Public request","Last attempt","Outcome","Coverage","Source check","Retry guidance",
+      "Elapsed","Last data response"],rows):
     interfaceNode("p","Load indicators in Macro or select a regional feed in Atlas to see public request results here.","val-note"));
 }
 
@@ -370,7 +387,7 @@ function providerSnapshotRows(data) {
     ["GLEIF",["CC0 1.0. Search results remain candidates; a human review is required before linking a LEI to an issuer.",
       "Global Legal Entity Identifier Foundation (GLEIF), Global LEI Index; CC0 1.0.","GLEIF Global LEI Index; CC0 1.0."]]
   ]);
-  const notes=[];
+  const notes=[],pilotAccess=[];
   if(Array.isArray(fmp.symbols) && fmp.symbols.length && Array.isArray(data.rows)) {
     const listed=new Set(data.rows.map(row=>row?.ticker));
     const selected=fmp.symbols.filter(symbol=>listed.has(symbol) &&
@@ -396,9 +413,18 @@ function providerSnapshotRows(data) {
           credited) detail.push("index "+p.latest_value.toFixed(3));
     }
     rows.push([p.source+" · "+p.indicator,state(p.status),attempt,stamp(p.retrieved_at),detail.join(" · ")||"—"]);
+    pilotAccess.push(["Provider pilot","No credential test",credited?"See recorded source terms":"Source terms unverified"]);
     if(credited) notes.push([p.source,p.rights,p.attribution].join(" · "));
     else if(p.rights || p.attribution) notes.push(p.source+" · Check attribution and terms before using the source.");
   }
+  // Grant state cannot be inferred from an HTTP outcome, a saved price or a cache hit.
+  const access = [
+    ["Grouped daily bars","Server key status private","Market display review required"],
+    ["Adjusted daily bars","Server key status private","Market display review required"],
+    ["Issuer research","Server key status private","Research display review required"],
+    ...pilotAccess
+  ];
+  rows.forEach((row,i)=>row.push(...access[i]));
   return {rows,notes};
 }
 
@@ -410,9 +436,11 @@ function renderProviderStatus(host,data) {
   output.setAttribute("role","status");
   const {rows,notes}=providerSnapshotRows(data);
   panel.append(interfaceNode("h2","API Control Center"),interfaceNode("h3","Public requests in this tab"),output,
+    interfaceNode("p","Elapsed time includes transfer and response checks. Last data response is the latest nonempty receipt in this tab. "+
+      "Receipt counts describe the attempt shown. Quota balances and private key status are not returned by public feeds.","val-note"),
     interfaceNode("h3","Report snapshot"),
-    terminalTable(["Dataset","Saved state","Refresh outcome","Recorded at","Coverage"],rows),
-    interfaceNode("p","A cached report may survive a failed refresh. A dash means the source supplied no detail. "+
+    terminalTable(["Dataset","Saved state","Refresh outcome","Recorded at","Coverage","Operation","Credentials","Reuse"],rows),
+    interfaceNode("p","A cached report may survive a failed refresh. A 403 alone cannot establish key validity. A dash means the source supplied no detail. "+
       "History and FMP samples cover selected symbols. Check adjustments and corporate actions independently.","val-note"));
   for(const note of notes) panel.append(interfaceNode("p",note,"val-note"));
   renderPublicSession(output);
