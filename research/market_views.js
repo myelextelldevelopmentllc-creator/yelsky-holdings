@@ -577,6 +577,7 @@ function newsSnapshot(feed, cutoff, now, validLink=publicNewsImage) {
       typeof t==="string" && /^[A-Z0-9][A-Z0-9.\-]{0,15}$/.test(t)).slice(0,20) : [];
     result.items.push({
       title:record.title.trim(),publisher:record.publisher.trim(),published_at_utc:record.published_at_utc,
+      provider:typeof record.provider==="string" && record.provider.length<=120 ? record.provider.trim() || null : null,
       url:record.url,tickers,summary:typeof record.summary==="string"?record.summary:null,
       image_url:typeof record.image_url==="string"?record.image_url:null,
       authorized_article:displayedArticle(record.authorized_article,now),

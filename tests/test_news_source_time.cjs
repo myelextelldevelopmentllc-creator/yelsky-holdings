@@ -18,6 +18,12 @@ assert.equal(result.status,"available");
 assert.equal(result.items[0].title,"Earnings posted");
 assert.equal(result.items[0].publisher,"Example");
 assert.equal(result.items[0].url,url);
+assert.equal(result.items[0].provider,null);
+for (const [provider,expected] of [["  Wire A  ","Wire A"],[" ",null],[42,null],[["Wire A"],null],["a".repeat(121),null]]) {
+  const story=read({...good,items:[{...item,provider}]}).items[0];
+  assert.equal(story.provider,expected);
+  assert.equal(story.publisher,"Example");
+}
 assert.deepEqual(result.items[0].tickers,item.tickers);
 assert.equal(summary(result.items[0]),"Summary");
 assert.equal(summary({...result.items[0],summary:"EARNINGS POSTED"}),null);
