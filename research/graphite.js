@@ -676,6 +676,62 @@ function riskCurrencyHistory(cutoff) {
   return {rows,opening:paired[0][0],csv:riskEntryCSV(levels,"values")};
 }
 
+// Feed the same dated H.10 publications as the reference-rate reader to
+// the existing return engine. Do not join an ECB close to a New York noon rate.
+function publishedRiskHistory(editions,cutoff,through,asset,benchmark) {
+  const valid=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  if(!valid(cutoff)||!valid(through)||through>cutoff)
+    throw Error("Choose a release date on or before the report cutoff.");
+  const series=officialFxBook(editions,through).filter(x=>x.source==="H10").reverse();
+  const codes=series[0]?.rows.map(row=>row.code)||[];
+  if(!series.length) throw Error("No H.10 editions were published by that date.");
+  if(!codes.includes(asset)||!codes.includes(benchmark)||asset===benchmark)
+    throw Error("Choose two different H.10 currencies.");
+  const rows=series.map((s,i)=>{
+    if(i && Date.parse(s.observation)-Date.parse(series[i-1].observation)>3*86400000)
+      throw Error("A weekly H.10 edition is missing. Choose an earlier cutoff.");
+    const pair=[asset,benchmark].map(code=>officialFxCross(s,code,"USD"));
+    if(pair.some(x=>!x) && s.rows.some(x=>x.value!==null))
+      throw Error("Incomplete H.10 pair on "+s.observation+". No values filled.");
+    const raw=[asset,benchmark].map(code=>{
+      const row=s.rows.find(r=>r.code===code);
+      return (row.value??"ND")+" "+row.numerator+"/"+row.denominator;
+    });
+    return [s.observation,pair[0]?.value??null,pair[1]?.value??null,s.release,s.link,...raw];
+  });
+  const paired=rows.filter(x=>x[1]!==null);
+  if(paired.length<31) throw Error("Fewer than 30 paired returns published by this cutoff.");
+  const decimal=x=>String(x).includes("e")?x.toFixed(24):String(x);
+  const levels=paired.map(([day,a,b])=>[day,decimal(a),0,decimal(b)].join(",")).join("\n");
+  return {rows,asset,benchmark,through,opening:paired[0][0],csv:riskEntryCSV(levels,"values")};
+}
+
+// Per-date contributions add to the difference in cumulative returns. Each
+// leg starts at one and compounds on its own previous observation.
+function riskPairReceipts(publication,result) {
+  const {asset,benchmark,through,rows}=publication;
+  const receipts=[["through","observed","release","source","asset","benchmark","asset_original","benchmark_original",
+    "usd_per_asset","usd_per_benchmark","asset_return_pct","benchmark_return_pct","cumulative_gap_contribution_pp","state"]];
+  let a=1,b=1,index=0;
+  for(const [date,x,y,known,link,rawA,rawB] of rows) {
+    const row=[through,date,known,link,asset,benchmark,rawA,rawB,x,y];
+    if(x===null || date===publication.opening) {
+      receipts.push([...row,null,null,null,x===null?"ND":"Opening"]);
+      continue;
+    }
+    const point=result.data[index++];
+    if(!point || point.day!==date || !Number.isFinite(point.r) || !Number.isFinite(point.b))
+      throw Error("Cannot align H.10 dates with return history.");
+    const gap=100*(a*point.r-b*point.b);
+    receipts.push([...row,100*point.r,100*point.b,gap,"Observed"]);
+    a*=1+point.r;
+    b*=1+point.b;
+  }
+  if(index!==result.data.length) throw Error("Unmatched H.10 session.");
+  return receipts;
+}
+
 function initReturnAnalysis() {
   const panel=tn("section",undefined,"health-section"), grid=tn("div",undefined,"risk-panels");
   panel.id="risk-history";
@@ -718,7 +774,7 @@ function initReturnAnalysis() {
         ["Return difference",((r.compound-r.benchmarkReturn)*100).toFixed(2)+" pp"]);
       if(r.benchmark) rows.push(["Beta",format(r.benchmark.beta)],["Correlation",format(r.benchmark.correlation)],
         ["Annual tracking error",pct(r.benchmark.tracking)]);
-      metrics.append(tn("h3",publication?"EUR statistics · USD basis":"Portfolio statistics"),terminalTable(["Measure","Value"],rows));
+      metrics.append(tn("h3",publication?(publication.asset||"EUR")+" statistics · USD basis":"Portfolio statistics"),terminalTable(["Measure","Value"],rows));
       if(r.episode) metrics.append(tn("p","Peak "+(r.episode.peak || "before first return")+" · Trough "+r.episode.trough+
         " · "+(r.episode.recovered?"Recovered "+r.episode.recovered:"Unrecovered at series end"),"val-note"));
       if(r.cadence.sparse) tails.append(tn("h3","Irregular dates"),
@@ -748,7 +804,23 @@ function initReturnAnalysis() {
       grid.append(metrics,tails,plot);
       tails.append(tn("p","Longest interval "+r.cadence.longest+" calendar days · Weekdays without observations "+
         r.cadence.unobserved+" (includes holidays). No exchange calendar assumed.","val-note"));
-      if(publication) {
+      if(publication?.asset) {
+        const evidence=tn("details"), {asset,benchmark,through}=publication;
+        const csv=riskPairReceipts(publication,r);
+        evidence.id="risk-fx-sources";
+        const fmt=n=>n===null?"ND":String(Number(n.toPrecision(9)));
+        evidence.append(tn("summary","H.10 releases · original rates and return attribution"),
+          tn("p","Historical noon buying rates. Each currency is valued in USD, taking the reciprocal where quoted per dollar. No interest, fees or leverage. ND days are skipped without filling. Each contribution is the change in the compounded return gap, in percentage points, from equal starting values.","val-note"),
+          tb("Export H.10 evidence",()=>terminalCSV(csv,"h10-"+asset+"-"+benchmark+"-"+through+".csv")),
+          terminalTable(["Observed",asset+" quote",benchmark+" quote","USD per "+asset,"USD per "+benchmark,
+            asset+" %",benchmark+" %","Gap contribution (pp)","Released"],csv.slice(1).map(row=>{
+            const a=tn("a",row[2]);
+            a.href=row[3];a.rel="noopener noreferrer";a.target="_blank";
+            return [row[1],row[6],row[7],fmt(row[8]),fmt(row[9]),
+              ...row.slice(10,13).map(v=>v===null?row[13]:v.toFixed(5)),a];
+          })));
+        rolling.append(evidence);
+      } else if(publication) {
         const evidence=tn("details");
         evidence.id="risk-fx-sources";
         evidence.append(tn("summary","Federal Reserve Board · H.10 observations and releases"),
@@ -837,13 +909,55 @@ function initReturnAnalysis() {
       draw();
     } catch(error){note.textContent=error.message;}
   });
+  const published=tn("div",undefined,"monitor-controls");
+  published.id="risk-published-pair";
+  function showPublished() {
+    let codes;
+    try {
+      const sourceRows=officialFxBook(report.fx_reference??[],report.as_of).find(s=>s.source==="H10")?.rows;
+      if(!sourceRows) return;
+      codes=sourceRows.map(row=>row.code).sort();
+    } catch(error) {
+      published.append(tn("p",error.message,"val-note"));
+      return;
+    }
+    const field=(name,value,type)=>{
+      const label=tn("label",name+" "),control=tn(type?"input":"select");
+      if(type) {control.type=type;control.max=report.as_of;}
+      else for(const code of codes) control.add(new Option(code,code));
+      control.value=value;
+      control.setAttribute("aria-label",name);
+      label.append(control);published.append(label);
+      return control;
+    };
+    const asset=field("H.10 currency","EUR"),benchmark=field("H.10 benchmark","GBP");
+    const through=field("H.10 released through",report.as_of,"date");
+    function apply() {
+      invalidate();
+      try {
+        publication=publishedRiskHistory(report.fx_reference,report.as_of,through.value,asset.value,benchmark.value);
+        source="Historical FX · "+asset.value+" vs "+benchmark.value+" in USD · Federal Reserve Board H.10 · released through "+publication.rows.at(-1)[3];
+        input=publication.csv;
+        opening=publication.opening;
+        draw();
+      } catch(error){note.textContent=error.message;}
+    }
+    for(const control of [asset,benchmark,through]) control.oninput=()=>{
+      if(publication?.asset) {
+        invalidate();
+        note.textContent="Apply the selected H.10 currencies and release cutoff.";
+      }
+    };
+    published.append(tb("Use published rates",apply));
+  }
+  showPublished();
   form.append(label,history,tb("Clear returns",clear));
   const method=tn("details");
   method.append(tn("summary","Input and calculation conventions"),
     tn("p","CSV header date,return_pct or date,return_pct,benchmark_pct. Supply 30–10,000 consecutive trading sessions in ascending YYYY-MM-DD order, with simple returns in percentage points adjusted for external cash flows. An interval over four days or average spacing over two days withholds session-based risk. Verify holidays and missing trading days. No gap filling. Dates cannot exceed the report cutoff."),
     tn("p","Volatility and tracking error use sample standard deviation × √252. Sharpe uses mean excess return over the daily equivalent of the annual hurdle. Sortino uses the root mean square of negative excess returns across all observations. Both ratios scale by √252. Drawdown includes the initial investment as a peak. VaR uses nearest rank on losses. Expected shortfall averages the worst tail with a fractional boundary when needed."));
   panel.append(tn("h2","Return history · local analysis"),
-    tn("p","Separate from the paper ledger. Choose the historical currency comparison or enter private observations. Inputs stay in this tab.","val-note"),paste,fileBox,form,method,note,grid,rolling);
+    tn("p","Separate from the paper ledger. Choose the historical currency comparison or enter private observations. Inputs stay in this tab.","val-note"),published,paste,fileBox,form,method,note,grid,rolling);
   $("view-risk").append(panel,optionRiskPanel());
   clear();
 }
