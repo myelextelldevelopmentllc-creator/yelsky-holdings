@@ -48,6 +48,7 @@ class IssuerCommandGuide(unittest.TestCase):
             def issue(text, message):
                 page.keyboard.press("Control+k")
                 cmd.fill(text)
+                expect(page.get_by_role("listbox", name="Matching commands and securities")).to_be_visible()
                 expect(hint).to_contain_text(message)
                 expect(hint).to_contain_text("SEC filings before")
                 expect(cmd).to_be_focused()
@@ -71,6 +72,7 @@ class IssuerCommandGuide(unittest.TestCase):
             issue("MON", "market monitor")
             search = page.locator("#global-search")
             search.fill("MSFT")
+            expect(page.get_by_role("listbox", name="Matching companies")).to_be_visible()
             search.press("Enter")
             overlay = page.locator("#overlay")
             expect(overlay).to_have_attribute("aria-hidden", "false")

@@ -40,7 +40,7 @@
   </div>
 </aside>
 <main class="main" id="main-content" tabindex="-1">
-<header class="topline"><div class="breadcrumb">Workspace <span>/</span> <strong id="view-name">Stock screener</strong></div><div class="global-search-wrap"><label class="global-search"><span aria-hidden="true">⌕</span><input type="search" id="global-search" aria-label="Search the research universe" aria-controls="global-suggestions" aria-expanded="false" autocomplete="off" placeholder="Company or ticker"><kbd>/</kbd></label><div id="global-suggestions" class="global-suggestions" role="listbox" hidden></div></div><button type="button" class="btn secondary" id="terminal-command-open" aria-label="Open command search">Search / Ctrl K</button><button class="icon-button" id="theme-toggle" aria-label="Switch to dark appearance" title="Switch appearance">◐</button></header>
+<header class="topline"><div class="breadcrumb">Workspace <span>/</span> <strong id="view-name">Stock screener</strong></div><div class="global-search-wrap"><label class="global-search"><span aria-hidden="true">⌕</span><input type="search" id="global-search" aria-label="Search the research universe" aria-controls="global-suggestions" aria-expanded="false" autocomplete="off" placeholder="Company or ticker"><kbd>/</kbd></label><div id="global-suggestions" class="global-suggestions" role="listbox" aria-label="Matching companies" hidden></div></div><button type="button" class="btn secondary" id="terminal-command-open" aria-label="Open command search">Search / Ctrl K</button><button class="icon-button" id="theme-toggle" aria-label="Switch to dark appearance" title="Switch appearance">◐</button></header>
 <div id="report-load-status" role="status" hidden></div>
 <section id="shell-tools" aria-label="Terminal 2.0 tools" hidden>
   <div class="shell-bar">
@@ -257,7 +257,7 @@
 <footer class="workspace-footer"><span>YELSKY HOLDINGS <span class="footer-divider">/</span> Research workspace</span><span>SEC fundamentals · Dated market data · Independent analysis · <a href="AI_USER_GUIDE.md">AI and user guide</a></span></footer>
 </main></div>
 <div id="overlay" class="overlay" role="dialog" aria-modal="true" aria-label="Company research details" aria-hidden="true"><section class="drawer"><div class="drawer-top"><span>COMPANY BRIEF</span><button type="button" id="close" aria-label="Close company details">Close ✕</button></div><div id="drawer-content"></div></section></div>
-<dialog id="terminal-command" aria-label="Command search"><form method="dialog"><button class="btn secondary">Close</button></form><h2>Go to a workspace or company</h2><label>Command or company<input id="terminal-command-query" type="search" placeholder="Type a page, ticker or company name"></label><div id="terminal-command-results" class="terminal-search-results"></div></dialog>
+<dialog id="terminal-command" aria-label="Command search"><form method="dialog"><button class="btn secondary">Close</button></form><h2>Go to a workspace or company</h2><label>Command or company<input id="terminal-command-query" type="search" placeholder="Type a page, ticker or company name"></label><div id="terminal-command-results" class="terminal-search-results" aria-label="Matching commands and securities"></div></dialog>
 <script>
 (async()=>{
 const report=/*REPORT_DATA*/null;
