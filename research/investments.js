@@ -874,6 +874,124 @@ function issuerGrants(packet, cik, through) {
   return {eligible,unresolved,rows};
 }
 
+// This is a product-to-document disclosure. It makes no assignee or legal status determination.
+function disclosedPatents(raw,before,through) {
+  const issuers=new Map(),days=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
+  const title=s=>typeof s==="string" && s.trim() && s===s.trim() && s.length<=400;
+  for(const r of filedRecords(raw,before,through)) {
+    if(!days(r.period) || r.period>r.filed || r.accession.slice(11,13)!==r.filed.slice(2,4))
+      throw Error("Invalid patent disclosure period.");
+    const original=issuers.get(r.cik);
+    if(r.form==="10-Q") {
+      if(!original || original.accession!==r.annual || r.period<=original.period ||
+          r.filed<=original.filed || !title(r.context) || r.products!==undefined)
+        throw Error("Quarterly reference does not match an earlier patent table.");
+      const product=original.products.find(p=>p.name===r.product);
+      if(!product || product.followup) throw Error("Check the quarterly product reference.");
+      product.followup=r;
+      continue;
+    }
+    const names={"0000874015":"Ionis Pharmaceuticals","0001157601":"Madrigal Pharmaceuticals"};
+    if(r.form!=="10-K" || original || !title(r.name) || names[r.cik]!==r.name || !Array.isArray(r.products) ||
+        !r.products.length || r.products.length>50)
+      throw Error("Invalid or duplicate annual patent disclosure.");
+    const products=[],keys=new Map();
+    for(const p of r.products) {
+      if(!title(p?.name) || products.some(x=>x.name===p.name) || !title(p.basis) ||
+          !Array.isArray(p.items) || !p.items.length || p.items.length>250)
+        throw Error("Check the product and issuer’s rights description.");
+      const entries=new Set(),items=[];
+      for(const a of p.items) {
+        const {number,expiry,region,scope}=a||{};
+        const us=region==="United States",key=region+"/"+number;
+        if(!(us || region==="Europe") || typeof number!=="string" ||
+            !(us?/^[1-9]\d{5,7}$/:/^[1-9]\d{6}$/).test(number) || !title(scope) ||
+            typeof expiry!=="string" || !(days(expiry) || /^20\d\d$/.test(expiry)) ||
+            (r.cik==="0001157601" ? (!days(expiry) || !us) : expiry.length!==4) ||
+            expiry.slice(0,4)<r.period.slice(0,4) ||
+            entries.has(key) || (keys.has(key) && keys.get(key)!==expiry))
+          throw Error("Invalid, duplicate or conflicting patent disclosure.");
+        keys.set(key,expiry);
+        entries.add(key);
+        items.push({number,expiry,region,scope});
+      }
+      products.push({name:p.name,basis:p.basis,items,followup:null});
+    }
+    issuers.set(r.cik,{...r,products});
+  }
+  return [...issuers.values()].sort((a,b)=>a.name.localeCompare(b.name));
+}
+
+function patentMatches(issuer,query,region) {
+  const norm=s=>s.toLowerCase().replaceAll(",","").replace(/\s+/g," ").trim();
+  const q=norm(query),rows=[],numbers=new Set();
+  for(const product of issuer.products) {
+    for(const item of product.items) {
+      if(region && item.region!==region) continue;
+      if(!norm([product.name,item.region,item.number,item.expiry,item.scope].join(" ")).includes(q)) continue;
+      numbers.add(item.region+"/"+item.number);
+      rows.push({product:product.name,...item});
+    }
+  }
+  return {rows,count:numbers.size};
+}
+
+function publicPatents(root,issuers,current) {
+  const bar=tn("div",undefined,"scan-grid"),issuer=tn("select"),region=tn("select"),search=tn("input");
+  const message=tn("p","","val-note"),box=tn("div");
+  message.setAttribute("role","status");
+  const choice=tn("label","Filing issuer"),where=tn("label","Jurisdiction");
+  issuer.add(new Option("Choose a filing issuer",""));
+  for(const r of issuers) issuer.add(new Option(r.name+" · "+r.cik,r.cik));
+  issuer.value=issuers.some(r=>r.cik===current)?current:"";
+  region.add(new Option("All jurisdictions",""));
+  for(const r of ["United States","Europe"]) region.add(new Option(r,r));
+  search.type="search";
+  search.placeholder="Product, patent number, topic or year";
+  search.setAttribute("aria-label","Filter filed patents");
+  choice.append(issuer); where.append(region); bar.append(choice,where,search);
+  root.append(bar,message,box);
+  let offset=0;
+  function citation(r) {
+    const p=tn("p",r.form+" · period "+r.period+" · filed "+r.filed+" · ","val-note");
+    p.append(documentLink(r.section,r.source)," · ",documentLink(r.accession,r.index));
+    return p;
+  }
+  function view() {
+    box.replaceChildren();
+    const r=issuers.find(x=>x.cik===issuer.value);
+    search.disabled=region.disabled=!r;
+    if(!r) {
+      message.textContent=issuers.length?"Choose a reporting company from the SEC archive. This selection leaves your journal unchanged.":
+        "No selected patent disclosures through this date.";
+      return;
+    }
+    const {rows,count}=patentMatches(r,search.value,region.value);
+    message.textContent=r.name+" · "+rows.length+" product references · "+count+" distinct patent numbers.";
+    box.append(citation(r));
+    if(!rows.length) { box.append(tn("p","No product matches these filters.")); return; }
+    const target=rows.slice(offset,offset+10);
+    box.append(tn("p","The issuer’s expiration dates exclude term extensions. Year-only entries retain the original precision. Verify current title and legal status separately.","val-note"),
+      terminalTable(["Product","Jurisdiction","Patent number","Disclosed expiration","Scope"],target.map(x=>
+        [x.product,x.region,x.region==="United States"?
+          documentLink(x.number,"https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/"+x.number):x.number,
+          x.expiry,x.scope])));
+    if(offset) box.append(tb("Previous references",()=>{offset-=10;view();}));
+    if(offset+10<rows.length) box.append(tb("Next references",()=>{offset+=10;view();}));
+    const shown=r.products.filter(p=>target.some(x=>x.product===p.name));
+    for(const basis of new Set(shown.map(p=>p.basis)))
+      box.append(tn("p",shown.filter(p=>p.basis===basis).map(p=>p.name).join(", ")+" · "+basis,"val-note"));
+    for(const p of shown) {
+      if(!p.followup) continue;
+      box.append(tn("p",p.name+" · "+p.followup.context),citation(p.followup));
+    }
+  }
+  issuer.onchange=()=>{search.value="";region.value="";offset=0;view();};
+  search.oninput=region.onchange=()=>{offset=0;view();};
+  view();
+}
+
 function initGrantReview() {
   const panel=tn("details"), issuer=$("investment-security"), grid=tn("div",undefined,"scan-grid");
   const caption=tn("p","","val-note"), file=tn("input"), cutoff=tn("input"), results=tn("div");
@@ -881,22 +999,43 @@ function initGrantReview() {
   file.type="file"; file.accept=".json";
   cutoff.type="date";
   cutoff.max=cutoff.value=new Date(Date.parse(report.as_of)-(report.sec_issuers?86400000:0)).toISOString().slice(0,10);
-  for (const [name,control] of [["Utility grants JSON",file],["Evidence through",cutoff]]) {
+  const mode=tn("select"),local=tn("div");
+  mode.add(new Option("SEC product tables","archive"));
+  mode.add(new Option("Local grant evidence","local"));
+  for (const [name,control] of [["Patent source",mode],["Evidence through",cutoff],["Utility grants JSON",file]]) {
     const label=tn("label",name);
     control.setAttribute("aria-label",name);
-    label.append(control); grid.append(label);
+    label.append(control); (control===file?local:grid).append(label);
   }
   let key=null, version=0;
   function clear() { version++; results.replaceChildren(); }
   function reset() { clear(); file.value=""; }
+  function display(keep=false) {
+    const selected=keep && results.querySelector("select")?.value;
+    clear();
+    const row=report.rows.find(r=>securityKey(r)===issuer.value);
+    local.hidden=mode.value!=="local";
+    if(!local.hidden) {
+      caption.textContent=row ? row.ticker+" · CIK "+row.cik+" · US utility grants by documented assignee at issue. Current ownership may differ." : "Select a company.";
+      return;
+    }
+    caption.textContent="Public SEC product disclosures · Issuer selection is independent of the journal.";
+    try {
+      if(!cutoff.value || cutoff.value>cutoff.max) throw Error("Choose a date through "+cutoff.max+".");
+      const archive=disclosedPatents(report.disclosed_patents??[],report.as_of,cutoff.value);
+      publicPatents(results,archive,selected||row?.cik);
+    } catch(e) { results.replaceChildren(tn("p",e.message,"val-alert")); }
+  }
   panel.syncIssuer=()=>{
     if (issuer.value===key) return;
     reset(); key=issuer.value;
-    const row=report.rows.find(r=>securityKey(r)===key);
-    caption.textContent=row ? row.ticker+" · CIK "+row.cik+" · US utility grants by documented assignee at issue. Current ownership may differ." : "Select a company.";
+    mode.value="archive";
+    display();
   };
   issuer.addEventListener("change",panel.syncIssuer);
-  file.onchange=cutoff.oninput=clear;
+  mode.onchange=()=>{reset();display();};
+  file.onchange=()=>{mode.value="local";display();};
+  cutoff.oninput=()=>display(true);
   async function read() {
     panel.syncIssuer();
     clear();
@@ -943,8 +1082,8 @@ function initGrantReview() {
   const fields=tn("details");
   fields.append(tn("summary","Required fields"),
     tn("p","Provide patents with patent_id, patent_date, known, patent_title and assignees (assignee_id, assignee_organization). Include links with assignee_id, cik, start, end (exclusive or null), known, decision (confirmed), reviewer and url. ISO dates and text IDs. Organization evidence only. Files stay local.","val-note"));
-  panel.append(tn("summary","Patents · issuer and assignee evidence"),caption,grid,fields,
-    tb("Review grants",read),tb("Clear grant file",reset),results);
+  local.append(fields,tb("Review grants",read),tb("Clear grant file",reset));
+  panel.append(tn("summary","Patents · issuer and assignee evidence"),caption,grid,local,results);
   $("investment-from-brain").before(panel);
   panel.syncIssuer();
 }

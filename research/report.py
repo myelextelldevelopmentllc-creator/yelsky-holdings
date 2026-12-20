@@ -383,6 +383,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     data["venue_volume_reports"] = _filed_records("venue_volume_reports.json", as_of)
     data["board_elections"] = _filed_records("board_elections.json", as_of)
     data["eps_disclosures"] = _filed_records("eps_disclosures.json", as_of)
+    data["disclosed_patents"] = _filed_records("disclosed_patents.json", as_of)
     data["residential_electricity"] = _residential_electricity(as_of)
     if issuer_mode:
         data["sec_issuers"] = len(cache)

@@ -1,0 +1,344 @@
+[
+  {
+    "cik": "0001157601",
+    "accession": "0001628280-26-009514",
+    "filed": "2026-02-19",
+    "period": "2025-12-31",
+    "document": "mdgl-20251231.htm",
+    "form": "10-K",
+    "section": "Item 1 · Intellectual Property · Orange Book list",
+    "name": "Madrigal Pharmaceuticals",
+    "products": [
+      {
+        "name": "Rezdiffra",
+        "basis": "The issuer lists six Orange Book patents. Certain rights are licensed from Roche. No grant-level owner is inferred.",
+        "items": [
+          {
+            "region": "United States",
+            "number": "7452882",
+            "expiry": "2026-09-12",
+            "scope": "Orange Book listing"
+          },
+          {
+            "region": "United States",
+            "number": "9266861",
+            "expiry": "2033-09-17",
+            "scope": "Orange Book listing"
+          },
+          {
+            "region": "United States",
+            "number": "10376517",
+            "expiry": "2033-09-17",
+            "scope": "Orange Book listing"
+          },
+          {
+            "region": "United States",
+            "number": "11564926",
+            "expiry": "2033-09-17",
+            "scope": "Orange Book listing"
+          },
+          {
+            "region": "United States",
+            "number": "11986481",
+            "expiry": "2033-09-17",
+            "scope": "Orange Book listing"
+          },
+          {
+            "region": "United States",
+            "number": "12377104",
+            "expiry": "2045-02-04",
+            "scope": "Orange Book listing"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "cik": "0000874015",
+    "accession": "0000874015-26-000115",
+    "filed": "2026-02-26",
+    "period": "2025-12-31",
+    "document": "form10k.htm",
+    "form": "10-K",
+    "section": "Item 1 · Intellectual Proprietary Rights · product tables",
+    "name": "Ionis Pharmaceuticals",
+    "products": [
+      {
+        "name": "TRYNGOLZA",
+        "basis": "Issuer-selected patents. The table does not establish current ownership.",
+        "items": [
+          {
+            "region": "United States",
+            "number": "9163239",
+            "expiry": "2034",
+            "scope": "Composition"
+          },
+          {
+            "region": "United States",
+            "number": "9593333",
+            "expiry": "2034",
+            "scope": "Lipoprotein lipase deficiency"
+          },
+          {
+            "region": "United States",
+            "number": "9157082",
+            "expiry": "2032",
+            "scope": "Pancreatitis and chylomicronemia"
+          },
+          {
+            "region": "United States",
+            "number": "12509684",
+            "expiry": "2034",
+            "scope": "FCS or hypertriglyceridemia"
+          },
+          {
+            "region": "Europe",
+            "number": "2991656",
+            "expiry": "2034",
+            "scope": "Composition"
+          },
+          {
+            "region": "Europe",
+            "number": "2956176",
+            "expiry": "2034",
+            "scope": "Lipoprotein lipase deficiency"
+          },
+          {
+            "region": "Europe",
+            "number": "3357497",
+            "expiry": "2032",
+            "scope": "Pancreatitis and chylomicronemia"
+          },
+          {
+            "region": "Europe",
+            "number": "4119569",
+            "expiry": "2036",
+            "scope": "Dosing"
+          }
+        ]
+      },
+      {
+        "name": "DAWNZERA",
+        "basis": "Issuer-selected patents. The table does not establish current ownership.",
+        "items": [
+          {
+            "region": "United States",
+            "number": "9315811",
+            "expiry": "2032",
+            "scope": "HAE treatment"
+          },
+          {
+            "region": "Europe",
+            "number": "2717923",
+            "expiry": "2032",
+            "scope": "Inflammatory conditions, including HAE"
+          },
+          {
+            "region": "United States",
+            "number": "10294477",
+            "expiry": "2035",
+            "scope": "Composition"
+          },
+          {
+            "region": "Europe",
+            "number": "3137091",
+            "expiry": "2035",
+            "scope": "Composition"
+          }
+        ]
+      },
+      {
+        "name": "WAINUA / WAINZUA",
+        "basis": "Issuer-selected patents. The table does not establish current ownership.",
+        "items": [
+          {
+            "region": "United States",
+            "number": "10683499",
+            "expiry": "2034",
+            "scope": "Composition"
+          },
+          {
+            "region": "Europe",
+            "number": "3524680",
+            "expiry": "2034",
+            "scope": "Composition"
+          }
+        ]
+      },
+      {
+        "name": "SPINRAZA",
+        "basis": "Ionis reports assigning its interest in these patents to Biogen.",
+        "items": [
+          {
+            "region": "Europe",
+            "number": "1910395",
+            "expiry": "2026",
+            "scope": "Composition"
+          },
+          {
+            "region": "Europe",
+            "number": "3308788",
+            "expiry": "2026",
+            "scope": "Formulation"
+          },
+          {
+            "region": "United States",
+            "number": "7838657",
+            "expiry": "2027",
+            "scope": "Composition"
+          },
+          {
+            "region": "United States",
+            "number": "8361977",
+            "expiry": "2030",
+            "scope": "Composition"
+          },
+          {
+            "region": "United States",
+            "number": "8980853",
+            "expiry": "2030",
+            "scope": "Administration"
+          },
+          {
+            "region": "United States",
+            "number": "9717750",
+            "expiry": "2030",
+            "scope": "Administration"
+          },
+          {
+            "region": "Europe",
+            "number": "3449926",
+            "expiry": "2030",
+            "scope": "SMA treatment"
+          },
+          {
+            "region": "Europe",
+            "number": "3305302",
+            "expiry": "2030",
+            "scope": "SMA treatment"
+          },
+          {
+            "region": "United States",
+            "number": "9926559",
+            "expiry": "2034",
+            "scope": "SMA dosing"
+          },
+          {
+            "region": "United States",
+            "number": "10436802",
+            "expiry": "2035",
+            "scope": "SMA dosing"
+          }
+        ]
+      },
+      {
+        "name": "QALSODY",
+        "basis": "Ionis reports assigning its interest in these patents to Biogen.",
+        "items": [
+          {
+            "region": "United States",
+            "number": "10385341",
+            "expiry": "2035",
+            "scope": "Composition"
+          },
+          {
+            "region": "United States",
+            "number": "10669546",
+            "expiry": "2035",
+            "scope": "Treatment method"
+          },
+          {
+            "region": "United States",
+            "number": "10968453",
+            "expiry": "2035",
+            "scope": "Treatment method"
+          },
+          {
+            "region": "Europe",
+            "number": "3126499",
+            "expiry": "2035",
+            "scope": "Composition"
+          }
+        ]
+      },
+      {
+        "name": "TEGSEDI",
+        "basis": "Issuer-selected patents. The table does not establish current ownership.",
+        "items": [
+          {
+            "region": "United States",
+            "number": "8697860",
+            "expiry": "2031",
+            "scope": "Composition"
+          },
+          {
+            "region": "United States",
+            "number": "9061044",
+            "expiry": "2031",
+            "scope": "Sodium salt"
+          },
+          {
+            "region": "United States",
+            "number": "9399774",
+            "expiry": "2031",
+            "scope": "Treatment method"
+          },
+          {
+            "region": "Europe",
+            "number": "2563920",
+            "expiry": "2031",
+            "scope": "Composition"
+          }
+        ]
+      },
+      {
+        "name": "WAYLIVRA",
+        "basis": "Issuer-selected patents. The table does not establish current ownership.",
+        "items": [
+          {
+            "region": "United States",
+            "number": "9157082",
+            "expiry": "2032",
+            "scope": "Pancreatitis and chylomicronemia"
+          },
+          {
+            "region": "United States",
+            "number": "9593333",
+            "expiry": "2034",
+            "scope": "Lipoprotein lipase deficiency"
+          },
+          {
+            "region": "Europe",
+            "number": "2956176",
+            "expiry": "2034",
+            "scope": "Lipoprotein lipase deficiency or FCS"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "document": "mdgl-20260930.htm",
+    "accession": "0001628280-26-069145",
+    "cik": "0001157601",
+    "form": "10-Q",
+    "period": "2026-09-30",
+    "filed": "2026-11-03",
+    "annual": "0001628280-26-009514",
+    "product": "Rezdiffra",
+    "section": "Note 11 · Roche Agreement",
+    "context": "The January 2026 Roche amendment gives Madrigal control of patent term adjustments and extensions. The note gives no revised date for an individual patent."
+  },
+  {
+    "document": "form10q.htm",
+    "accession": "0000874015-26-000271",
+    "cik": "0000874015",
+    "form": "10-Q",
+    "period": "2026-09-30",
+    "filed": "2026-11-09",
+    "annual": "0000874015-26-000115",
+    "product": "WAINUA / WAINZUA",
+    "section": "WAINUA collaboration with AstraZeneca",
+    "context": "Ionis describes shared development and an AstraZeneca commercialization role under their 2021 agreement."
+  }
+]
