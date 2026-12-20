@@ -175,3 +175,19 @@ test("long-term debt requires both portions and preserves independent cash and e
   current.evidence.revenue.start="2025-07-02";
   assert.match(drivers(run(copy).years)[0].reason,/duration/);
 });
+
+test("the Terminal retains the SEC producer's duration start when checking opening balances",()=>{
+  const history=[sample(2026),sample(2025)];
+  for(const period of history) {
+    period.evidence.equity={...period.evidence.assets,tag:"StockholdersEquity"};
+    Object.assign(period.values,{revenue:100,equity:60});
+  }
+  const current=history[0];
+  current.period_starts={net_income:"2025-07-01",revenue:"2025-07-01"};
+  const review=()=>drivers(run({...packet,history}).years)[0];
+  assert.equal(review().roe,20);
+  current.period_starts={net_income:"2025-07-03",revenue:"2025-07-03"};
+  assert.match(review().reason,/Duration does not follow/);
+  current.evidence.revenue.start="2025-07-01";
+  assert.match(review().reason,/Incomplete inputs/);
+});

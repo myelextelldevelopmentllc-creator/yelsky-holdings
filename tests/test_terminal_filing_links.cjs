@@ -248,3 +248,25 @@ test("legacy share receipts with contradicting archive identity withhold counts 
   assert.deepEqual(links(restored), []);
   assert.deepEqual(links(render(msft)), [index]);
 });
+
+test("all public snapshot consumers receive eligible shares and only a canonical index",()=>{
+  const rows = [
+    {...msft,reported_shares:cap},
+    {...msft,reported_shares:{...cap,filing_url:"https://example.invalid"}},
+    {...msft,reported_shares:{...cap,filing_url:null}},
+    {ticker:"AAPL",cik:"0000320193",reported_shares:cap},
+    {...msft,reported_shares:{...cap,cik:320193}},
+    {...msft,reported_shares:{...cap,shares_filed:"2026-10-29"}},
+    {...msft,reported_shares:{...cap,unit:"USD"}}
+  ];
+  const original=rows[1].reported_shares;
+  vm.runInNewContext(fs.readFileSync("research/terminal.js","utf8"),
+    {report:{as_of:"2026-10-29",sec_issuers:2,rows}});
+  assert.equal(rows[0].reported_shares.filing_url,index);
+  for (const row of rows.slice(1,3)) {
+    assert.equal(row.reported_shares.shares,7426194552);
+    assert.equal(row.reported_shares.filing_url,null);
+  }
+  assert.equal(original.filing_url,"https://example.invalid");
+  for (const row of rows.slice(3)) assert.equal(row.reported_shares,null);
+});

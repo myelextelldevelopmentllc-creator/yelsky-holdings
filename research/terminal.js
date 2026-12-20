@@ -52,7 +52,16 @@ function guardAnnualCash(row) {
 }
 // Run once after all chunks load, before Scan, Brain or Graphite renders.
 if (typeof report !== "undefined" && report?.sec_issuers && Array.isArray(report.rows))
-  report.rows.forEach(guardAnnualCash);
+  report.rows.forEach(row => {
+    guardAnnualCash(row);
+    // The monitor, its CSV, scan, chart and research brief share these rows.
+    // Drop contradictory evidence before it reaches any of those consumers.
+    const cap=row.reported_shares;
+    if (!cap) return;
+    if (!shareReceiptMatches(row,cap) || !eligibleShares(cap)) row.reported_shares=null;
+    else if (cap.filing_url && !shareFilingIndex(row,cap))
+      row.reported_shares={...cap,filing_url:null};
+  });
 
 const terminalState = {
   selected: null,
@@ -274,7 +283,8 @@ function quarterSource(row,q) {
 // Older DEI receipts may carry the filing's CIK only in its archive URL.
 // The accession prefix can belong to a filing agent, never use it as the CIK.
 function shareReceiptMatches(row,cap) {
-  if (!filingIdentity(row,cap) || !filingRowCik(row)) return false;
+  if (!filingIdentity(row,cap) || !filingRowCik(row) ||
+      (cap.unit!==undefined && cap.unit!=="shares")) return false;
   if (cap.accession != null && (typeof cap.accession !== "string" ||
       !/^\d{10}-\d{2}-\d{6}$/.test(cap.accession))) return false;
   if (cap.filing_url == null || cap.filing_url === "") return true;
@@ -284,6 +294,13 @@ function shareReceiptMatches(row,cap) {
   return Number(archive[1]) === Number(row.cik) && typeof cap.accession === "string" &&
     archive[2] === cap.accession.replaceAll("-", "") &&
     [cap.accession+"-index.htm", cap.accession+"-index.html"].includes(archive[3]);
+}
+
+function shareFilingIndex(row,cap) {
+  if (!shareReceiptMatches(row,cap) || !cap.accession) return null;
+  const index="https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+
+    cap.accession.replaceAll("-","")+"/"+cap.accession+"-index.htm";
+  return cap.filing_url===index || cap.filing_url===index+"l" ? cap.filing_url : null;
 }
 
 // Mirror the SEC cap builder's price and share windows. A failed price check
@@ -505,17 +522,13 @@ function renderTerminalFiling() {
         line("Estimated market cap",money(estimate)));
       else share.append(tn("p","Estimate withheld. Check the price, split basis, dates and issuer.","val-note"));
     }
-    if (/^\d{1,10}$/.test(row.cik) && Number(row.cik) > 0 && typeof cap.accession==="string" &&
-        /^\d{10}-\d{2}-\d{6}$/.test(cap.accession)) {
-      const directory = cap.accession.replaceAll("-", "");
-      const index = `https://www.sec.gov/Archives/edgar/data/${Number(row.cik)}/${directory}/${cap.accession}-index.htm`;
-      if (cap.filing_url === index || cap.filing_url === index + "l") {
-        const source = tn("a", "Open share-count filing index on SEC ↗");
-        source.href = cap.filing_url;
-        source.target = "_blank";
-        source.rel = "noopener noreferrer";
-        share.append(source);
-      }
+    const index=shareFilingIndex(row,cap);
+    if (index) {
+      const source = tn("a", "Open share-count filing index on SEC ↗");
+      source.href = index;
+      source.target = "_blank";
+      source.rel = "noopener noreferrer";
+      share.append(source);
     }
   } else share.append(tn("p", "No SEC-based share estimate was used for this company's published market cap."));
   share.append(tn("p", "Outstanding shares are a point-in-time count. Diluted weighted-average shares are a different measure for EPS and are not a verified current diluted valuation denominator.", "val-note"));
@@ -3043,9 +3056,7 @@ function issuerAccounts(row, packet, before) {
     .filter(y=>y.lines.some(r=>r.url)):[];
   // PP&E payments are subtracted as positive outlays. Keep the reported
   // sign and receipt in Cash, but never turn a negative payment into inflow.
-  const receipts=new Map(history.map(h=>[h.period_end,h.evidence]));
   for (const year of years) {
-    for(const line of year.lines) if(line.url) line.start=receipts.get(year.period)?.[line.key]?.start;
     const payment=year.lines.find(r=>r.key==="capex")?.value;
     if (!Number.isFinite(payment) || payment<0)
       year.calculations.find(c=>c.name==="Free cash flow").value=null;

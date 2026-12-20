@@ -75,7 +75,18 @@ def check(browser, url, width, height, out, before):
     expect(rows).to_have_count(1)
     expect(rows.first).to_contain_text("4/5")
     expect(rows.first).to_contain_text("Operating income")
+    # Missing identity and no SEC source cannot establish this quarterly filing.
+    expect(rows.first).not_to_contain_text("2026-11-12")
+    for listing in chunk["rows"]:
+        listing["quarterly_filing"]["cik"] = listing["cik"]
+    page.reload()
     expect(rows.first).to_contain_text("2026-11-12")
+    with page.expect_download() as monitor:
+        page.locator("#monitor-export").evaluate("button => button.click()")
+    with open(monitor.value.path(), encoding="utf-8-sig") as stream:
+        exported = list(csv.DictReader(stream))
+    assert len(exported) == 2
+    assert all(r["reported_shares"] and not r["share_filing"] for r in exported)
     expect(panel.locator("a")).to_have_count(0)
     scope.select_option(index=4)
     expect(rows).to_have_count(1)
@@ -98,7 +109,11 @@ def check(browser, url, width, height, out, before):
     panel.get_by_text("SECOND", exact=True).click()
     filing = page.locator("#terminal-filing")
     expect(filing).to_contain_text("SECOND")
-    expect(filing.locator("a")).to_have_count(0)
+    expect(filing.locator(":scope > section").first.locator("a")).to_have_count(0)
+    # The separate, earlier EPS note remains eligible for this CIK.
+    hrefs=filing.locator("a").evaluate_all("links=>links.map(a=>a.href)")
+    note="https://www.sec.gov/Archives/edgar/data/320193/000032019326000020/"
+    assert set(hrefs)=={note+"aapl-20260627.htm",note+"0000320193-26-000020-index.htm"}
     expect(filing).not_to_contain_text("2026-11-17")
     expect(page.locator("#monitor-body")).not_to_contain_text("2026-11-17")
     with page.expect_download() as download:
