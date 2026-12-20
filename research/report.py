@@ -298,7 +298,28 @@ def _sec_cash_view(metrics, trailing):
             return True
         if values.get("free_cash_flow") is None:
             return False
-        return (not paired([evidence.get("operating_cash"), evidence.get("capex")])
+        # Duration evidence can be stored next to the year, on the receipt,
+        # or both. Never prefer one conflicting date over another.
+        starts = period.get("period_starts")
+        observed = set()
+        for key in ("operating_cash", "capex"):
+            source = (evidence.get(key) or {}).get("start")
+            retained = (starts or {}).get(key)
+            if starts is not None and retained is None and source is None:
+                return True
+            for value in (source, retained):
+                if value is None:
+                    continue
+                try:
+                    start = date.fromisoformat(value)
+                    end = date.fromisoformat(period["period_end"])
+                except (ValueError, TypeError):
+                    return True
+                if value != start.isoformat() or not 350 <= (end - start).days + 1 <= 380:
+                    return True
+                observed.add(start)
+        return (len(observed) > 1
+                or not paired([evidence.get("operating_cash"), evidence.get("capex")])
                 or values.get("operating_cash") is None or values.get("capex") is None
                 or values["operating_cash"] - values["capex"] != values["free_cash_flow"])
 
@@ -307,7 +328,9 @@ def _sec_cash_view(metrics, trailing):
 
     history = metrics.get("history", [])
     affected = [unsupported(period) for period in history]
-    current = unsupported(metrics)
+    current = unsupported(metrics) or any(
+        bad and period["period_end"] == metrics["period_end"]
+        for period, bad in zip(history, affected))
     prior = negative_payment(metrics["prior"]) or any(
         bad and period["period_end"] == metrics.get("prior_end")
         for period, bad in zip(history, affected))

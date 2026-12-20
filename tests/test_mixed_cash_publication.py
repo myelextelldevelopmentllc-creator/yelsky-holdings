@@ -114,3 +114,28 @@ class CashPublication(unittest.TestCase):
         self.assertIn("revenue_growth", _sec_comparison_omissions(data))
         current["values"]["capex"] = -1
         self.assertIn("capex_intensity", _sec_comparison_omissions(data))
+
+    def test_cash_flow_requires_matching_retained_fiscal_dates(self):
+        cik = "0000789019"
+        # Microsoft FY26 face amounts. Other starts below are adverse controls.
+        self.issuer("MSFT", cik, [
+            (2026, "06-30", "2026-07-29", "0001193125-26-323660", 182935000000, 115948000000)])
+        for cash, payment, expected in [
+                ("2025-07-01", "2025-07-01", 66987000000),
+                ("2025-07-01", "2025-07-03", None),
+                ("2025-07-01", "2025-08-01", None),
+                ("2025-08-01", "2025-08-01", None)]:
+            with self.subTest(cash=cash, payment=payment), tempfile.TemporaryDirectory() as root:
+                self.db.execute("UPDATE financial_facts SET form='10-K', start_date=CASE WHEN tag=? THEN ? ELSE ? END",
+                                ("NetCashProvidedByUsedInOperatingActivities", cash, payment))
+                result = build_report(self.db, Path(root)/"index.html", "2026-10-29", external_data=True)
+                row = json.loads((Path(root)/"index-data/chunk-0000.json").read_text())["rows"][0]
+                period = json.loads((Path(root)/row["history_path"]).read_text())["history"][0]
+                self.assertEqual(period["period_starts"], {"operating_cash": cash, "capex": payment})
+                self.assertEqual(period["values"]["capex"], 115948000000)
+                self.assertEqual(period["values"]["free_cash_flow"], expected)
+                self.assertEqual(row["metrics"]["free_cash_flow"], expected)
+                self.assertEqual(row["selection"]["values"]["fcf"], expected)
+                with open(result["csv"], newline="", encoding="utf-8-sig") as f:
+                    value = next(csv.DictReader(f))["free_cash_flow_usd"]
+                self.assertEqual(float(value) if value else None, expected)
