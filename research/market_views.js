@@ -1417,7 +1417,8 @@ function mountIssuerCoverageHeatmap(monitor,openIssuer) {
   if(report.fx_reference?.length) mode.add(new Option("Historical currency change","fx"));
   day.type="date";
   day.max=day.value=report.as_of;
-  const sector=field("SIC prefix","search"), group=field("Currency group");
+  const sector=field("SIC prefix","input"), group=field("Currency group");
+  sector.type="search";
   const start=field("Start observation"),end=field("End observation");
   const sets={
     "Major currencies":["USD","EUR","JPY","GBP","CAD","AUD","CHF","NZD"],
