@@ -50,3 +50,13 @@ class NoteEvidence(unittest.TestCase):
         result = with_period_starts(self.db, CIK, self.history, AS_OF)
         self.assertNotIn("revenue", result[0]["period_starts"])
         self.assertIn("operating_income", result[0]["period_starts"])
+
+    def test_preserve_retained_period_even_when_comparison_is_unavailable(self):
+        from datetime import date, timedelta
+        for days in (330, 348, 349, 379, 380):
+            start = (date(2026, 9, 30) - timedelta(days=days)).isoformat()
+            self.db.execute("UPDATE financial_facts SET start_date=? "
+                            "WHERE tag='Revenues' AND accession='accession-2026'", (start,))
+            history = annual_metrics(self.db, CIK, AS_OF)["history"]
+            result = with_period_starts(self.db, CIK, history, AS_OF)
+            self.assertEqual(result[0]["period_starts"]["revenue"], start)

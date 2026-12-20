@@ -109,3 +109,14 @@ partial.set("2024-12-31/net_income",{...partial.get("2024-12-31/net_income"),sta
 assert.equal(ratios(first,partial).length,3);
 partial.set("2023-12-31/revenue",{...partial.get("2023-12-31/revenue"),start:undefined});
 assert.equal(ratios(first,partial).length,2);
+
+for(const length of [331,349,350,380,381]) {
+  const start=new Date(Date.parse("2025-09-30")-(length-1)*86400000).toISOString().slice(0,10);
+  const series=(value,receipt)=>parse({...year(value,receipt),period_starts:{interest_expense:start}});
+  const change=compare(series(2,previous),series(5,proof)).changes[0];
+  assert.equal(change.a.start,start);
+  assert.equal(change.delta,length>=350 && length<=380?3:undefined);
+  if(change.delta===undefined) assert.equal(change.reason,"Outside 350–380 days");
+}
+for(const start of ["2024-09-13","2024-11-05"])
+  assert.throws(()=>parse({...year(1),period_starts:{interest_expense:start}}),/receipt/);

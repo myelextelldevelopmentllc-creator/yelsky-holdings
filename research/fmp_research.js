@@ -1109,10 +1109,11 @@ function publishedAnnualFacts(history,cik,cutoff) {
          receipt.taxonomy!==undefined && receipt.taxonomy!=="us-gaap" ||
          receipt.currency!==undefined && receipt.currency!=="USD" ||
          receipt.unit!==undefined && receipt.unit!=="USD" ||
-         duration!==null && (instant || !publicFilingDay(start) || !(duration>=350 && duration<=380)))
+         duration!==null && (instant || !publicFilingDay(start) ||
+           (retained===undefined ? !(duration>=350 && duration<=380) : !(duration>=331 && duration<=381))))
         throw Error("Inconsistent annual receipt.");
       facts.set(end+"/"+key,{cik,end,key,value,url,filed:receipt.filed,tag:receipt.tag,
-        accession:receipt.accession,instant,start});
+        accession:receipt.accession,instant,start,shortOrLong:duration!==null && (duration<350 || duration>380)});
     }
   }
   return facts;
@@ -1132,6 +1133,7 @@ function publishedRevision(a,b) {
   }
   if(a.filed===b.filed) return {reason:a.value===b.value?"Source changed":"Multiple filings on one day",conflict:"Same day"};
   if(!a.instant && (!a.start || !b.start)) return {reason:"Period start unavailable"};
+  if(a.shortOrLong || b.shortOrLong) return {reason:"Outside 350–380 days"};
   const later=b.filed>a.filed?b:a,earlier=later===b?a:b;
   const delta=later.value-earlier.value;
   return {reason:a.value===b.value?"Source changed":"Value changed",later,
@@ -1150,8 +1152,8 @@ function publishedRatios(facts) {
       if(Number.isFinite(value)) ratios.set(r.end+"/"+label,{end:r.end,label,value,n,base});
     };
     const prior=sales[i+1];
-    if(!r.start) continue;
-    if(prior?.start && prior.tag===r.tag) {
+    if(!r.start || r.shortOrLong) continue;
+    if(prior?.start && !prior.shortOrLong && prior.tag===r.tag) {
       const gap=(Date.parse(r.end)-Date.parse(prior.end))/86400000;
       if(gap>=350 && gap<=380) add("Revenue growth",r,prior,true);
     }
@@ -1366,6 +1368,7 @@ function mountPublicFilings(host,row,cutoff) {
     const cell=f=>{
       const div=valElement("div",f.value.toLocaleString("en-US",{maximumFractionDigits:10}));
       div.append(valElement("br"),link(f.filed+" ↗",f.url),valElement("br"),valElement("small",f.tag));
+      if(f.start) div.append(valElement("br"),valElement("small","From "+f.start));
       div.style.overflowWrap="anywhere";
       return div;
     };

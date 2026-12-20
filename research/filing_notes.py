@@ -53,7 +53,9 @@ def with_period_starts(db, cik, history, as_of):
             if len(matches) != 1 or None in matches:
                 continue
             start, _, value = next(iter(matches))
-            if value == item["values"].get(metric) and 350 <= (_day(end) - start).days + 1 <= 380:
+            # Keep all dates admitted by annual_metrics. The UI separately
+            # decides whether a duration supports like-for-like comparisons.
+            if value == item["values"].get(metric):
                 starts[metric] = start.isoformat()
         output.append({**item, "period_starts": starts})
     return output
