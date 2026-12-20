@@ -180,6 +180,84 @@ function officialFxCross(snapshot,base,quote) {
     kind:direct?"Published":base===anchor || quote===anchor?"Reciprocal":"Derived cross"};
 }
 
+// H.10 observations carry a publication date separate from the trading day.
+// A scheduled ND row stays visible and never enters a rolling calculation.
+function fedFxStudy(editions,cutoff,through,end,base,quote,period) {
+  const day=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  if(!day(cutoff) || !day(through) || !day(end) || through>cutoff || end>through)
+    throw Error("Check release and observation dates.");
+  if(!Number.isInteger(period) || period<2 || period>60) throw Error("Choose 2–60 observations.");
+  const series=officialFxBook(editions,through)
+    .filter(s=>s.source==="H10" && s.observation<=end).reverse();
+  if(!series.length || series.at(-1).observation!==end) throw Error("No published H.10 column for this date.");
+  const codes=["USD",...series[0].rows.map(r=>r.code)];
+  if(!codes.includes(base) || !codes.includes(quote) || base===quote) throw Error("Select a valid H.10 pair.");
+  const points=[],rows=[];
+  for(const [i,entry] of series.entries()){
+    if(i && Date.parse(entry.observation)-Date.parse(series[i-1].observation)>3*86400000)
+      throw Error("Missing weekly release. Studies withheld.");
+    const rate=officialFxCross(entry,base,quote);
+    const allMissing=entry.rows.every(r=>r.value===null);
+    if(!rate && !allMissing) throw Error("Missing currency leg on "+entry.observation+". Check the release.");
+    const row={date:entry.observation,release:entry.release,link:entry.link,rate:rate?.value??null,
+      basis:rate?.kind||"ND",expression:rate?.original??rate?.expression??null};
+    rows.push(row);
+    if(rate) points.push({date:row.date,value:row.rate});
+  }
+  const studies=["sma","ema","rsi","bb-lower","bb-upper","macd","macd-signal","macd-histogram","volatility"];
+  for(const key of studies){
+    const values=new Map(TerminalMath.technical(points,key,period).map(p=>[p.date,p.value]));
+    for(const r of rows) r[key]=values.get(r.date)??null;
+  }
+  return {rows,base,quote,period,through,end,observations:points.length};
+}
+function fedFxStudyCSV(s) {
+  return [["Released through","Selected observation","Base","Quote","Window","Rate date","Release","Rate","Basis",
+    "Input or expression","SMA","EMA","RSI","Lower band","Upper band","MACD 12/26","Signal 9","Histogram",
+    "Log volatility % annualized (252)","H.10 release"],
+    ...s.rows.map(r=>[s.through,s.end,s.base,s.quote,s.period,r.date,r.release,r.rate,r.basis,r.expression,
+      r.sma,r.ema,r.rsi,r["bb-lower"],r["bb-upper"],r.macd,r["macd-signal"],r["macd-histogram"],r.volatility,r.link])];
+}
+function showFedFxStudy(host,editions,cutoff,through,end,base,quote) {
+  const panel=tn("details"),bar=tn("div",undefined,"monitor-controls"),label=tn("label","Window "),
+    span=tn("input"),note=tn("p","","val-note"),body=tn("div");
+  panel.id="fed-fx-studies";
+  span.type="number";span.min="2";span.max="60";span.step="1";span.value="14";
+  span.setAttribute("aria-label","FX study window");
+  label.append(span);
+  let current=null;
+  const save=tb("Export H.10 studies",()=>{
+    if(current) terminalCSV(fedFxStudyCSV(current),"h10-"+base+"-"+quote+"-"+end+".csv");
+  });
+  bar.append(label,save);
+  const value=n=>Number.isFinite(n)?String(Number(n.toPrecision(9))):"—";
+  function render(){
+    body.replaceChildren();current=null;save.disabled=true;
+    try {
+      const data=fedFxStudy(editions,cutoff,through,end,base,quote,span.valueAsNumber);
+      note.textContent=quote+" per "+base+" · Historical H.10 rates through "+end+
+        " · "+data.observations+" observed · "+(data.rows.length-data.observations)+" ND. "+
+        "Windows count observations. Dates marked ND stay empty. Dashes include warm-up periods. "+
+        "Bands use two population standard deviations. Log volatility uses 252 sessions. "+
+        "MACD uses 12 and 26 observations with a 9-observation signal.";
+      const table=terminalTable(["Observation","Rate","SMA","EMA","RSI","Band low","Band high","MACD","Signal",
+        "Histogram","Volatility %/yr","Published"],data.rows.slice().reverse().map(r=>[
+          r.date,r.rate===null?"ND":value(r.rate),...[r.sma,r.ema,r.rsi,r["bb-lower"],r["bb-upper"],
+            r.macd,r["macd-signal"],r["macd-histogram"],r.volatility].map(value),
+          connectedLink(r.release+" ↗",r.link)]));
+      for(const tr of table.querySelectorAll("tbody tr"))
+        for(let j=1;j<=10;j++) tr.cells[j].style.textAlign="right";
+      table.style.maxHeight="22rem";table.style.overflow="auto";
+      body.append(table);current=data;save.disabled=false;
+    } catch(e) {note.textContent=e.message;}
+  }
+  panel.append(tn("summary","Historical FX studies · Federal Reserve H.10"),bar,note,body);
+  span.oninput=render;
+  panel.ontoggle=()=>{if(panel.open && !current) render();};
+  host.append(panel);
+}
+
 function showOfficialFx(panel,editions,through) {
   if (editions==null || (Array.isArray(editions) && !editions.length)) return;
   const wrap=tn("details"), controls=tn("div",undefined,"monitor-controls");
@@ -224,6 +302,8 @@ function showOfficialFx(panel,editions,through) {
       terminalTable(["Currency","Published value","Units"],
         entry.rows.map(r=>[r.code,r.value??"ND",r.numerator+" per "+r.denominator])));
     output.append(details);
+    if(entry.source==="H10" && a!==b)
+      showFedFxStudy(output,editions,through,day.value,entry.observation,a,b);
     const history=book.filter(x=>x.source===entry.source && x.observation<=entry.observation);
     if (history.length>1 && a!==b) {
       const rows=history.map(x=>{
