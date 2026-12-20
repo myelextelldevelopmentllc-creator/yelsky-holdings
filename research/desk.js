@@ -643,6 +643,7 @@ function initIssuerMonitor() {
   initConnected();
   initMarketBoard();
   initMarketActivity();
+  mountDigitalMarketDashboard();
   initVenueSessions();
   const monitor = $("issuer-monitor");
   const search = $("monitor-search"), sort = $("monitor-sort");
@@ -1539,4 +1540,87 @@ function mountCoverageDesk(monitor,openIssuer) {
   filter.onchange=query.oninput=narrow;
   box.ontoggle=()=>{if (box.open) refresh();};
   return row=>byCIK.get(row.cik) || {reason:"Invalid issuer identity"};
+}
+
+// No TradingView observations are read back from the provider frame. SEC
+// measurements are historical accounting facts. They cannot set market prices.
+function digitalMarketReview(records,before,through,sort="newest") {
+  const seen=new Set(),quarters=[];
+  if(!["newest","oldest","units","cost","fair"].includes(sort)) throw Error("Check sort order.");
+  for(const r of filedRecords(records,before,through)) {
+    const valid=r.cik==="0001050446" && r.issuer==="Strategy Inc." && r.form==="10-Q" &&
+      r.asset==="BTC" && r.asset_name==="Bitcoin" && r.unit==="USD thousands" &&
+      typeof r.period==="string" && /^\d{4}-\d\d-\d\d$/.test(r.period) &&
+      Number.isFinite(Date.parse(r.period)) && new Date(r.period).toISOString().slice(0,10)===r.period &&
+      r.period<=r.filed && /^R\d+\.htm$/.test(r.document) && !seen.has(r.period) &&
+      Number.isSafeInteger(r.btc) && r.btc>0 && [r.cost,r.fair].every(n=>
+        Number.isSafeInteger(n) && n>=0 && Number.isSafeInteger(n*1000));
+    if(!valid) throw Error("Check the issuer, period, units and digital asset receipt.");
+    seen.add(r.period);
+    quarters.push({issuer:r.issuer,cik:r.cik,asset:r.asset,period:r.period,filed:r.filed,accession:r.accession,
+      units:r.btc,cost:r.cost*1000,fair:r.fair*1000,difference:(r.fair-r.cost)*1000,
+      source:r.source,index:r.index});
+  }
+  return quarters.sort((a,b)=>{
+    if(sort==="oldest") return a.period.localeCompare(b.period);
+    if(sort!=="newest" && a[sort]!==b[sort]) return b[sort]-a[sort];
+    return b.period.localeCompare(a.period);
+  });
+}
+
+function mountDigitalMarketDashboard() {
+  if($("digital-market-dashboard")) return;
+  const panel=tn("details",undefined,"health-section"),controls=tn("div",undefined,"monitor-controls");
+  panel.id="digital-market-dashboard";
+  const output=tn("div"),status=tn("p","","val-note"),order=tn("select"),day=tn("input");
+  status.setAttribute("role","status");
+  for(const [key,label] of [["newest","Newest first"],["oldest","Oldest first"],["units","Most BTC"],
+      ["cost","Highest cost basis"],["fair","Highest fair value"]]) order.add(new Option(label,key));
+  day.type="date";
+  day.value=day.max=report.as_of;
+  for(const [title,field] of [["BTC filings through",day],["Order issuer observations",order]]) {
+    const label=tn("label",title+" ");
+    field.setAttribute("aria-label",title);
+    label.append(field);
+    controls.append(label);
+  }
+  function draw() {
+    output.replaceChildren();
+    if(!day.value || !day.validity.valid) {status.textContent="Choose a date through "+report.as_of+".";return;}
+    let rows;
+    try {rows=digitalMarketReview(report.digital_asset_filings,report.as_of,day.value,order.value);}
+    catch {status.textContent="Issuer observations failed validation. No amounts shown.";return;}
+    if(!rows.length) {status.textContent="No eligible issuer observations through this date.";return;}
+    status.textContent=rows[0].issuer+" · CIK "+rows[0].cik+" · "+rows.length+
+      " SEC 10-Q observations · filings before "+report.as_of+" · historical, not live";
+    const number=n=>n.toLocaleString("en-US");
+    const inspect=tn("div");
+    function show(r) {
+      inspect.replaceChildren(tn("p","Bitcoin · BTC · "+r.period+" · filed "+r.filed+
+        " · issuer USD thousands × 1,000. Fair value less cost basis is the difference between two balance amounts. "+
+        "It does not measure trading returns or market capitalization.","val-note"),
+        documentLink("SEC digital asset table",r.source)," · ",documentLink(r.accession,r.index));
+    }
+    output.append(terminalTable(["Period end","Asset","Approx. BTC","Cost basis USD","Fair value USD",
+        "Fair less cost USD","Filed","SEC table"],
+      rows.map(r=>[tb(r.period,()=>show(r)),r.asset,number(r.units),number(r.cost),number(r.fair),
+        (r.difference>0?"+":"")+number(r.difference),r.filed,documentLink("10-Q",r.source)])),inspect);
+    show(rows[0]);
+  }
+  const markets=tb("Open TradingView crypto screener",()=>{
+    const board=$("market-board"),button=board.querySelector('[data-market="crypto"]');
+    board.open=true;
+    button.click();
+    button.focus({preventScroll:true});
+    board.scrollIntoView({block:"start"});
+  });
+  const external=documentLink("TradingView crypto markets","https://www.tradingview.com/crypto-coins-screener/");
+  panel.append(tn("summary","Digital assets · crypto markets and issuer holdings"),
+    markets," · ",external,
+    tn("p","TradingView supplies the separate market view. Check venue, symbol, units and delays there. "+
+      "The date control below filters issuer evidence only.","val-note"),
+    tn("h3","Bitcoin holdings in SEC filings"),controls,status,output);
+  order.onchange=day.oninput=draw;
+  panel.ontoggle=()=>{if(panel.open) draw();};
+  $("market-board").after(panel);
 }

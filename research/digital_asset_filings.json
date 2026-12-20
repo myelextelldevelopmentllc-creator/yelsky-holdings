@@ -1,0 +1,50 @@
+[
+  {
+    "cik": "0001050446",
+    "issuer": "Strategy Inc.",
+    "accession": "0001050446-26-000031",
+    "document": "R24.htm",
+    "section": "Digital assets · Bitcoin holdings",
+    "form": "10-Q",
+    "filed": "2026-05-06",
+    "period": "2026-03-31",
+    "asset": "BTC",
+    "asset_name": "Bitcoin",
+    "btc": 762099,
+    "unit": "USD thousands",
+    "cost": 57686457,
+    "fair": 51649675
+  },
+  {
+    "cik": "0001050446",
+    "issuer": "Strategy Inc.",
+    "accession": "0001050446-26-000044",
+    "document": "R26.htm",
+    "section": "Digital assets · Bitcoin holdings",
+    "form": "10-Q",
+    "filed": "2026-08-03",
+    "period": "2026-06-30",
+    "asset": "BTC",
+    "asset_name": "Bitcoin",
+    "btc": 846000,
+    "unit": "USD thousands",
+    "cost": 63939306,
+    "fair": 49672080
+  },
+  {
+    "cik": "0001050446",
+    "issuer": "Strategy Inc.",
+    "accession": "0001050446-26-000060",
+    "document": "R33.htm",
+    "section": "Digital assets · Bitcoin holdings",
+    "form": "10-Q",
+    "filed": "2026-11-02",
+    "period": "2026-09-30",
+    "asset": "BTC",
+    "asset_name": "Bitcoin",
+    "btc": 847666,
+    "unit": "USD thousands",
+    "cost": 63945036,
+    "fair": 70824007
+  }
+]

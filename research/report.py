@@ -351,6 +351,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     data["financial_history_root"] = financial_dir.name
     data["offer_receipts"] = _filed_records("offer_receipts.json", as_of)
     data["filing_languages"] = _filed_records("filing_language_sources.json", as_of)
+    data["digital_asset_filings"] = _filed_records("digital_asset_filings.json", as_of)
     if issuer_mode:
         data["sec_issuers"] = len(cache)
         data["fx_reference"] = _fx_reference_archive(as_of)
