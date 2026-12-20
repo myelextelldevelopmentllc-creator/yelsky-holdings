@@ -55,6 +55,21 @@ class IssuerCommandGuide(unittest.TestCase):
                 cmd.press("Enter")
                 expect(cmd).to_be_hidden()
 
+            page.keyboard.press("Control+k")
+            expect(cmd).to_be_focused()
+            # Reopen before the browser dispatches the queued close event.
+            cmd.evaluate("""query => new Promise(resolve => {
+                const dialog = query.closest("dialog");
+                dialog.addEventListener("close", () => resolve(true), {once:true});
+                query.dispatchEvent(new KeyboardEvent("keydown",
+                    {key:"Escape", bubbles:true, cancelable:true}));
+                document.getElementById("terminal-command-open").click();
+            })""")
+            expect(cmd).to_be_focused()
+            expect(cmd).to_have_attribute("aria-expanded", "true")
+            expect(page.get_by_role("listbox", name="Matching commands and securities")).to_be_visible()
+            cmd.press("Escape")
+            expect(cmd).to_have_attribute("aria-expanded", "false")
             issue("? GP", "eligible bars")
             issue("MSFT FA", "share source")
             expect(page.locator("#terminal-selected")).to_contain_text("MSFT")

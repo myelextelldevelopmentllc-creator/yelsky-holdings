@@ -899,7 +899,10 @@ function initTerminalShell() {
       markOption((from + (event.key === "ArrowDown" ? 1 : -1) + commandActions.length) % commandActions.length);
     }
   });
-  dialog.addEventListener("close", () => { if (terminalShell) query.setAttribute("aria-expanded", "false"); });
+  // A native close event may arrive after the next keyboard invocation.
+  dialog.addEventListener("close", () => {
+    if (terminalShell && !dialog.open) query.setAttribute("aria-expanded", "false");
+  });
   window.addEventListener("storage", event => {
     if (!terminalShell) return;
     for (const name of Object.keys(lists))
