@@ -956,6 +956,33 @@ function treasuryReprice(r,shift=0) {
     fraction,accrued,clean,ytm,shifted,change:shifted-clean};
 }
 
+// Sensitivities per unit change in nominal annual yield (decimal). Value
+// cash flows at the next coupon, then differentiate the simple first leg.
+function treasuryRisk(r,shift=0) {
+  const base=treasuryReprice(r,shift), half=r.high/200, rate=1+half;
+  const span=base.fraction/(2*(1+half*base.fraction));
+  let pv=0, slope=0, curvature=0;
+  for(let j=0;j<2*r.term;j++) {
+    const cash=r.coupon/2+(j===2*r.term-1?100:0);
+    const value=cash/rate**j;
+    pv+=value;
+    slope-=j*value/(2*rate);
+    curvature+=j*(j+1)*value/(4*rate**2);
+  }
+  const modified=span-slope/pv;
+  const convexity=curvature/pv+2*span*modified;
+  const dirty=base.clean+base.accrued, dy=shift/10000;
+  const estimate=dirty*(-modified*dy+convexity*dy*dy/2);
+  return {...base,dirty,modified,convexity,dv01:dirty*modified/10000,estimate,error:estimate-base.change};
+}
+
+function treasuryPrior(r) {
+  const earlier=treasuryResults(r.release,String(r.term)).find(p=>p.release<r.release);
+  if(!earlier) return null;
+  treasuryReprice(earlier);
+  return {earlier,bp:100*(r.high-earlier.high),coverChange:r.cover-earlier.cover};
+}
+
 function publishedTreasuryAuctions(panel) {
   const box=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   box.id="treasury-auction-results";
@@ -980,19 +1007,31 @@ function publishedTreasuryAuctions(panel) {
     detail.replaceChildren();
     try {
       if(!through.value || through.value>report.as_of) throw Error("Use a date within this report.");
-      const rows=treasuryResults(through.value,term.value,search.value).map(r=>[r,treasuryReprice(r,shift.valueAsNumber)]);
+      const rows=treasuryResults(through.value,term.value,search.value).map(r=>[r,treasuryRisk(r,shift.valueAsNumber)]);
       status.textContent=rows.length+" selected original issues · Historical TreasuryDirect results by publication date. USD per 100 face unless noted.";
       if(!rows.length) {selected="";return;}
       if(!rows.some(([r])=>r.pdf===selected)) selected=rows[0][0].pdf;
       const [r,m]=rows.find(([r])=>r.pdf===selected);
       listing.append(terminalTable(["Auction","Series","Term","Coupon","Maturity","Clean","High yield","Treasury cover","Competitive ×"],
         rows.map(([x,y])=>{
-          const button=tb(x.release,()=>{selected=x.pdf;draw();});
+          const button=tb(x.release,()=>{
+            selected=x.pdf;
+            draw();
+            listing.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+          });
           button.setAttribute("aria-pressed",String(x.pdf===selected));
           return [button,x.series,x.term+"Y",x.coupon.toFixed(3)+"%",x.maturity,x.clean.toFixed(6),x.high.toFixed(3)+"%",
             x.cover.toFixed(2),y.competitive.toFixed(3)];
         })));
       const usd=v=>v.toLocaleString("en-US");
+      const prev=treasuryPrior(r);
+      if(prev) {
+        const u=prev.earlier;
+        detail.append(tn("p","Previous "+r.term+"Y original in the archive, independent of series search. Each observation is a distinct issue.","val-note"),
+          terminalTable(["Earlier result","Earlier series","Earlier high","Selected high","Change bp","Headline cover Δ"],
+            [[connectedLink(u.release+" ↗","https://www.treasurydirect.gov/instit/annceresult/press/preanre/2026/"+u.pdf+".pdf"),
+              u.series,u.high.toFixed(3)+"%",r.high.toFixed(3)+"%",prev.bp.toFixed(1),prev.coverChange.toFixed(2)]]));
+      }
       detail.append(tn("h4",r.series+" · Dated "+r.dated+" · Issued "+r.issue+" · Next coupon "+r.next),
         terminalTable(["Bids","Tendered USD","Accepted USD","Of competitive awards"],
           [["Primary dealer",r.dealer],["Direct",r.direct],["Indirect",r.indirect],["Competitive",r.bid],
@@ -1001,6 +1040,9 @@ function publishedTreasuryAuctions(panel) {
         tn("p","Headline cover includes noncompetitive and FIMA tenders and excludes SOMA. The competitive ratio uses only the first three classes.","val-note"),
         terminalTable(["Implied YTM","Repriced clean","Accrued per 1,000","Yield shift","Scenario clean","Change per 100"],
           [[m.ytm.toFixed(6)+"%",m.clean.toFixed(6),r.accrued.toFixed(5),shift.value+" bp",m.shifted.toFixed(6),m.change.toFixed(6)]]),
+        terminalTable(["Base dirty","Modified duration (yr)","Convexity (yr²)","DV01 per 100","Approx. change","Approx. less exact"],
+          [[m.dirty,m.modified,m.convexity,m.dv01,m.estimate,m.error].map(v=>v.toFixed(6))]),
+        tn("p","Duration and convexity use the base dirty price and the auction high yield. DV01 estimates loss for +1 bp. The approximation includes curvature. Differences from exact repricing can grow for larger moves.","val-note"),
         tn("p","YTM uses the published clean price. The scenario shifts the quoted high yield and holds the settlement date fixed. Simple interest to the first coupon, then semiannual compounding.","val-note"),
         connectedLink("Treasury result ↗","https://www.treasurydirect.gov/instit/annceresult/press/preanre/2026/"+r.pdf+".pdf"),
         " · ",connectedLink("31 CFR 356, Appendix B ↗","https://www.treasurydirect.gov/files/laws-and-regulations/auction-regulations-uoc/31-cfr-part-356.pdf#page=31"));
