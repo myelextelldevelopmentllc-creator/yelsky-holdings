@@ -19,7 +19,7 @@ with sync_playwright() as pw:
         import json
         page.goto(url+"#desk")
         page.get_by_role("button",name="MACRO · Economy",exact=True).click()
-        panel=page.locator("#macro-evidence")
+        panel=page.locator("#macro-evidence > details").filter(has=page.get_by_label("Published extract JSON"))
         panel.locator("summary").first.click()
         def load(source,rows,**props):
             data=json.dumps(dict(source=source,rows=rows,**props)).encode()
