@@ -1253,6 +1253,12 @@ function statementDefaults(row) {
   return inputs;
 }
 
+// A valid duration can still overlap the previous fiscal end or leave a gap.
+// Annual amounts remain inspectable even if their change is not comparable.
+function adjacentFiscalStart(item,priorEnd) {
+  return item?.start==null || Date.parse(item.start)-Date.parse(priorEnd)===86400000;
+}
+
 function filedComparison(years,index,section) {
   const latest=years[index], prior=years[index+1];
   if(!latest?.prior || latest.prior!==prior?.period) return null;
@@ -1261,12 +1267,13 @@ function filedComparison(years,index,section) {
     const missing=!Number.isFinite(a)||!Number.isFinite(b)||
       pairs.some(([x,y])=>!x?.url || !y?.url);
     const different=!missing && pairs.some(([x,y])=>x.tag!==y.tag);
-    const delta=missing||different?null:a-b;
+    const misaligned=pairs.some(([x])=>!adjacentFiscalStart(x,prior.period));
+    const delta=missing||different||misaligned?null:a-b;
     const growth=unit==="USD" && b>0 && delta!==null?100*delta/b:null;
     return {name,unit,a,b,pairs,delta:Number.isFinite(delta)?delta:null,
       growth:Number.isFinite(growth)?growth:null,
       reason:pairs.flat().some(r=>r?.reason==="Incompatible receipt")?"Incompatible receipt":
-        missing?"Missing input":different?"Tag changed":!Number.isFinite(delta)?"Unavailable":""};
+        missing?"Missing input":different?"Tag changed":misaligned?"Fiscal start differs":!Number.isFinite(delta)?"Unavailable":""};
   }
   if(section!=="Ratios") return latest.lines.filter(r=>r.section===section).map(r=>{
     const before=line(prior,r.key);
@@ -1484,7 +1491,8 @@ function annualFactorView(years,through,before) {
           liabilities=line(y,"liabilities"), prior=y.prior===prev?.period?line(prev,"revenue"):null;
     const inputs=[rev,income,cash,capex,net,assets,liabilities,prior].filter(Boolean);
     const pct=(a,b)=>Number.isFinite(a) && b>0 && Number.isFinite(a/b*100)?a/b*100:null;
-    const growth=rev && prior && rev.tag===prior.tag ? pct(rev.value-prior.value,prior.value):null;
+    const growth=rev && prior && rev.tag===prior.tag && adjacentFiscalStart(rev,prev.period)?
+      pct(rev.value-prior.value,prior.value):null;
     const fcf=sameAnnualFiling(cash,capex,rev)?statementFCF(cash.value,capex.value):null;
     const rate=(a,b)=>sameAnnualFiling(a,b)?pct(a.value,b.value):null;
     return {period:y.period,inputs,growth,margin:rate(income,rev),fcf:pct(fcf,rev?.value),
@@ -1553,6 +1561,7 @@ function statementMix(years,index) {
     if(!prior || periods[0].prior!==prior.period) reason="No adjacent year";
     else if(now.reason || prior.reason) reason=now.reason || prior.reason;
     else if(now.amount.tag!==prior.amount.tag || now.divisor.tag!==prior.divisor.tag) reason="Tag changed";
+    else if(![now.amount,now.divisor].every(item=>adjacentFiscalStart(item,prior.period))) reason="Fiscal start differs";
     else if(!Number.isFinite(now.percent-prior.percent)) reason="Outside numeric range";
     else change=now.percent-prior.percent;
     return {section,key,base,cells,change,reason};
