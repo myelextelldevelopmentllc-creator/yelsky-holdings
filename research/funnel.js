@@ -287,28 +287,45 @@ function appendSelectionReview(host, row) {
 
 // Input basis: annual USD SEC facts, newest first. Suppress missing measures,
 // including incomplete scores. No cross-issuer fallback or implicit zeroes.
-function annualDiagnostics(history,cutoff,issued,market,manufacturing) {
-  const valid=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
-    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
   const finite=Number.isFinite;
-  if(!valid(cutoff) || !Array.isArray(history) || !history.length) throw Error("Annual facts unavailable.");
-  const periods=history.slice(0,3);
-  for (const [i,p] of periods.entries()) {
-    if (!valid(p.period_end) || p.period_end>=cutoff || (i && p.period_end>=periods[i-1].period_end))
-      throw Error("Check fiscal periods and cutoff.");
-    if (i) {
-      const gap=(Date.parse(periods[i-1].period_end)-Date.parse(p.period_end))/86400000;
-      if (gap<345 || gap>385) {periods.length=i;break;}
+  if(!terminalFilingDay(cutoff) || !Array.isArray(history) || !history.length || typeof cik!=="string" || cik.length!==10 || !filingRowCik({cik}))
+    throw Error("Annual facts unavailable.");
+  const tags=statementTags(), periods=[];
+  for (const p of history.slice(0,3)) {
+    const previous=periods.at(-1);
+    if (!terminalFilingDay(p?.period_end) || p.period_end>=cutoff ||
+        (p.cik!==undefined && (!filingRowCik(p) || Number(p.cik)!==Number(cik))) ||
+        (previous && p.period_end>=previous.period_end)) throw Error("Check issuer, fiscal periods and cutoff.");
+    if (previous) {
+      const gap=(Date.parse(previous.period_end)-Date.parse(p.period_end))/86400000;
+      if (gap<350 || gap>380) break;
     }
+    // Keep only the same standardized inputs as the Terminal accounts view.
+    // Older annual packets store the duration start separately from the receipt.
+    const evidence={};
+    for (const [key,proof] of Object.entries(p.evidence||{})) {
+      if (!Object.hasOwn(tags,key) || !tags[key].includes(proof?.tag) ||
+          (proof.unit!==undefined && proof.unit!=="USD") ||
+          (proof.currency!==undefined && proof.currency!=="USD") ||
+          (proof.taxonomy!==undefined && proof.taxonomy!=="us-gaap")) continue;
+      const start=p.period_starts?.[key];
+      if (start!=null && proof.start!=null && start!==proof.start) continue;
+      evidence[key]=start==null?proof:{...proof,start};
+    }
+    periods.push({...p,evidence});
   }
+  const receipts=annualReceipts({cik,history:periods},cutoff);
+  const [drivers]=issuerReturnDrivers(receipts);
   const evidence=[];
+  const lines=receipts.map(y=>new Map(y.lines.filter(r=>r.url).map(r=>[r.key,r])));
   function field(i,key) {
-    const p=periods[i], proof=p?.evidence?.[key], value=p?.values?.[key];
-    if (!finite(value) || !valid(proof?.filed) || proof.filed>=cutoff || proof.filed<p.period_end ||
-        !proof.tag || !proof.accession) return null;
-    evidence.push([p.period_end,key,value,proof.tag,proof.filed,proof.accession]);
-    return value;
+    const r=lines[i]?.get(key);
+    if (!r) return null;
+    evidence.push([receipts[i].period,key,r.value,r.tag,r.filed,r.accession]);
+    return r.value;
   }
+  const together=(i,...keys)=>sameAnnualFiling(...keys.map(key=>lines[i]?.get(key)));
   const ratio=(a,b)=>finite(a)&&finite(b)&&b>0&&finite(a/b)?a/b:null;
   const diff=(a,b)=>finite(a)&&finite(b)?a-b:null;
   const mean=(a,b)=>finite(a)&&finite(b)&&a>0&&b>0?(a+b)/2:null;
@@ -317,31 +334,45 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing) {
     "assets","equity","current_assets","current_liabilities","debt_noncurrent","liabilities",
     "interest_expense","operating_income","retained_earnings"].map(key=>[key,field(i,key)])));
   const [a,b,c]=years;
-  const assets=mean(a.assets,b.assets), equity=mean(a.equity,b.equity);
-  const margin=ratio(a.net_income,a.revenue), turnover=ratio(a.revenue,assets), leverage=ratio(assets,equity);
-  const roe=[margin,turnover,leverage].every(finite)?margin*turnover*leverage:null;
-  const current=r=>ratio(r.current_assets,r.current_liabilities);
-  const wc=diff(a.current_assets,a.current_liabilities), accruals=ratio(diff(a.net_income,a.operating_cash),assets);
+  const assets=mean(a.assets,b.assets);
+  // Terminal labels these two returns in percent. Diagnostics uses decimals.
+  const margin=drivers.reason?null:drivers.margin/100, roe=drivers.reason?null:drivers.roe/100;
+  const current=i=>together(i,"current_assets","current_liabilities")?
+    ratio(years[i].current_assets,years[i].current_liabilities):null;
+  const wc=together(0,"current_assets","current_liabilities")?diff(a.current_assets,a.current_liabilities):null;
+  const accruals=together(0,"net_income","operating_cash","assets")?
+    ratio(diff(a.net_income,a.operating_cash),assets):null;
   const roa=ratio(a.net_income,b.assets);
   const flags=[
     ["Positive ROA",compare(roa,0)],["Positive operating cash",compare(a.operating_cash,0)],
     ["ROA improved",compare(roa,ratio(b.net_income,c.assets))],
-    ["Cash exceeds income",compare(a.operating_cash,a.net_income)],
-    ["Lower noncurrent debt / average assets",compare(ratio(b.debt_noncurrent,mean(b.assets,c.assets)),ratio(a.debt_noncurrent,assets))],
-    ["Higher current ratio",compare(current(a),current(b))],
+    ["Cash exceeds income",together(0,"operating_cash","net_income")?compare(a.operating_cash,a.net_income):null],
+    ["Lower noncurrent debt / average assets",together(0,"assets","debt_noncurrent") && together(1,"assets","debt_noncurrent")?
+      compare(ratio(b.debt_noncurrent,mean(b.assets,c.assets)),ratio(a.debt_noncurrent,assets)):null],
+    ["Higher current ratio",compare(current(0),current(1))],
     ["No common equity issued",issued==="no"?true:issued==="yes"?false:null],
-    ["Gross margin improved",compare(ratio(a.gross_profit,a.revenue),ratio(b.gross_profit,b.revenue))],
+    ["Gross margin improved",together(0,"gross_profit","revenue") && together(1,"gross_profit","revenue")?
+      compare(ratio(a.gross_profit,a.revenue),ratio(b.gross_profit,b.revenue)):null],
     ["Asset turnover improved",compare(ratio(a.revenue,b.assets),ratio(b.revenue,c.assets))]
   ];
-  const score=flags.every(([,v])=>v!==null)?flags.filter(([,v])=>v).length:null;
+  const coherentScore=[0,1].every(i=>together(i,"net_income","assets","debt_noncurrent","current_assets",
+    "current_liabilities","gross_profit","revenue",...(i?[]:["operating_cash"])));
+  const score=coherentScore && flags.every(([,v])=>v!==null)?flags.filter(([,v])=>v).length:null;
   const zParts=[ratio(wc,a.assets),ratio(a.retained_earnings,a.assets),ratio(a.operating_income,a.assets),
     market>0?ratio(market,a.liabilities):null,ratio(a.revenue,a.assets)];
-  const z=manufacturing && zParts.every(finite)?zParts.reduce((s,v,i)=>s+v*[1.2,1.4,3.3,.6,1][i],0):null;
-  return {period:periods[0].period_end,flags,score,z,evidence,values:[
-    ["Current ratio",current(a)],["Working capital · USD",wc],
-    ["Operating income / interest",ratio(a.operating_income,a.interest_expense)],
-    ["Accruals / average assets",accruals],["Net margin",margin],["Asset turnover",turnover],
-    ["Equity multiplier",leverage],["DuPont ROE",roe]]};
+  const z=manufacturing && together(0,"current_assets","current_liabilities","assets","retained_earnings",
+    "operating_income","liabilities","revenue") && zParts.every(finite)?zParts.reduce((s,v,i)=>s+v*[1.2,1.4,3.3,.6,1][i],0):null;
+  // The adjacent cash table must not restore a fact rejected above.
+  const checked=periods.map((p,i)=>({...p,evidence:Object.fromEntries(
+    [...lines[i].keys()].map(key=>[key,p.evidence[key]]))}));
+  const cashChecks=annualCashChecks(checked,cutoff,cik);
+  return {period:periods[0].period_end,prior:periods[1]?.period_end,cashChecks,flags,score,z,evidence,
+    driverReason:drivers.reason,values:[
+    ["Current ratio",current(0)],["Working capital · USD",wc],
+    ["Operating income / interest",together(0,"operating_income","interest_expense")?
+      ratio(a.operating_income,a.interest_expense):null],
+    ["Accruals / average assets",accruals],["Net margin",margin],["Asset turnover",drivers.turnover??null],
+    ["Equity multiplier",drivers.multiplier??null],["DuPont ROE",roe]]};
 }
 
 // Compare adjacent annual USD observations, retaining each filing receipt.
@@ -375,7 +406,7 @@ function annualCashChecks(history,cutoff,cik) {
       throw Error("Invalid fiscal year order.");
     if(i){
       const span=(Date.parse(years[i-1].period_end)-Date.parse(y.period_end))/86400000;
-      if(span<345 || span>385){ years.length=i;break; }
+      if(span<350 || span>380){ years.length=i;break; }
     }
   }
   function read(i,name){
@@ -457,15 +488,16 @@ function initAnnualDiagnostics() {
     const {row}=current;
     const history=current.history.slice(Number(period.value));
     const mfg=/^[23]\d{3}$/.test(row.sic);
-    const result=annualDiagnostics(history,report.as_of,issue.value,cap.valueAsNumber,mfg);
+    const result=annualDiagnostics(history,report.as_of,issue.value,cap.valueAsNumber,mfg,row.cik);
     const fmt=n=>Number.isFinite(n)?n.toLocaleString("en-US",{maximumFractionDigits:5}):"—";
     const evidence=tn("details");
     evidence.append(tn("summary","Inspect dated inputs"),terminalTable(
       ["Fiscal end","Measure","USD","SEC tag","Filed","Accession"],result.evidence));
     output.append(tn("h3",row.ticker+" · Fiscal year ending "+result.period+" · SEC cutoff before "+report.as_of),
       terminalTable(result.values.map(v=>v[0]),[result.values.map(v=>fmt(v[1]))]),evidence);
-    const checks=annualCashChecks(history,report.as_of,row.cik);
-    const table=terminalTable(["Annual measure","Unit",result.period,history[1]?.period_end||"Prior",
+    if(result.driverReason) output.append(tn("p","DuPont ROE withheld · "+result.driverReason,"val-note"));
+    const checks=result.cashChecks;
+    const table=terminalTable(["Annual measure","Unit",result.period,result.prior||"Prior",
         "Change","Review"],checks.map(r=>[r.label,r.unit,fmt(r.now.value),fmt(r.prior.value),
         r.change===null?"—":fmt(r.change)+(r.unit==="USD"?"%":r.unit==="%"?" pp":"×"),r.reason]));
     table.id="annual-cash-checks";
@@ -500,12 +532,8 @@ function initAnnualDiagnostics() {
     if (!pick.value || !row) return;
     output.textContent="Loading annual evidence…";
     try {
-      if (!/^\d{10}$/.test(row.cik) || row.history_path!=="index-financials/"+row.cik+".json") throw Error();
-      const response=await fetch(row.history_path,{redirect:"error"});
-      if(!response.ok) throw Error();
-      const data=await response.json();
+      const data=await verifiedAnnualHistory(row);
       if (revision!==request) return;
-      if (data.snapshot_id!==report.snapshot_id || data.as_of!==report.as_of) throw Error();
       if(!Array.isArray(data.history) || !data.history.length || data.history.some((y,i)=>
         !y || typeof y.period_end!=="string" || !/^\d{4}-\d\d-\d\d$/.test(y.period_end) ||
         !Number.isFinite(Date.parse(y.period_end)) || new Date(y.period_end).toISOString().slice(0,10)!==y.period_end ||
