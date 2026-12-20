@@ -58,7 +58,7 @@ class ContractPrecisionBrowser(unittest.TestCase):
             page.goto(origin+"#exposure")
             page.wait_for_function("window.yelskyReportReady === true")
             panel = page.locator("#contract-scope")
-            panel.locator("summary").click()
+            panel.locator(":scope > summary").click()
             panel.locator("#contract-cik").fill("0000320193")
             attrs = dict(cik="0000320193", party="Fixture", direction="purchase", known="2025-01-03",
                          status="confirmed", reviewer="Test", reviewed="2025-01-04", currency="USD",

@@ -70,7 +70,12 @@ class IssuerCoverageBrowser(unittest.TestCase):
             panel = page.locator("#issuer-coverage-heatmap")
             expect(panel).to_have_count(1)
             panel.locator("summary").click()
-            panel.get_by_label("SIC prefix").fill("7372")
+            prefix = panel.get_by_role("searchbox", name="SIC prefix")
+            prefix.fill("9999")
+            expect(panel.get_by_role("button", name="Inspect SIC 7372", exact=False)).to_have_count(0)
+            prefix.clear()
+            expect(panel.get_by_role("button", name="Inspect SIC 7372", exact=False)).to_have_count(1)
+            prefix.fill("7372")
             panel.get_by_role("button", name="Inspect SIC 7372", exact=False).click()
             expect(panel).to_contain_text("2026-06-30")
             expect(panel.get_by_role("link", name="0001193125-26-323660")).to_have_attribute(
