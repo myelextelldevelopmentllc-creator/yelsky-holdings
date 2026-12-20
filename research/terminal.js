@@ -63,6 +63,7 @@ const terminalState = {
   chartKind: "fundamental",
   comparison: [],
   request: 0,
+  peerRequest: 0,
 };
 function terminalStore(key, fallback) {
   try {
@@ -108,8 +109,8 @@ function terminalCSV(rows, name) {
   );
 }
 function terminalMetric(row, key) {
-  if (key === "close") return row.market_price?.close;
-  if (key === "market_cap") return row.market_cap_usd;
+  if (key === "close") return terminalClose(row)?.close;
+  if (key === "market_cap") return row.market_cap_provenance?.estimated ? datedTerminalCap(row) : row.market_cap_usd;
   if (key === "margin")
     return row.metrics?.revenue > 0 &&
       Number.isFinite(row.metrics.operating_income)
@@ -185,13 +186,16 @@ function renderTerminalSearch() {
 }
 function terminalSelect(row) {
   if (terminalState.selected !== row && terminalState.chartKind === "fundamental") {
-    terminalState.chart = terminalState.history = terminalState.historyRow = null;
+    terminalState.chart = null;
+    terminalState.chartName = terminalState.chartUnit = "";
     $("terminal-chart").replaceChildren();
     $("terminal-chart-status").textContent = "Load history for the selected issuer.";
   }
   const changed = terminalState.selected !== row;
   terminalState.selected = row;
   if (changed) {
+    terminalState.history = terminalState.historyRow = null;
+    clearTerminalPeer();
     const ruleIssuer=$("terminal-alert-security");
     if (ruleIssuer) ruleIssuer.value=row?securityKey(row):"";
   }
@@ -235,28 +239,82 @@ function secPeriodEligible(period, filed) {
     && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
   return valid(period) && valid(filed) && period <= filed && filed < report.as_of;
 }
+function filingIdentity(row,record) {
+  return !!record && (record.cik===undefined ||
+    ((typeof record.cik==="string" || Number.isSafeInteger(record.cik)) &&
+     /^\d{1,10}$/.test(record.cik) && Number(record.cik)>0 && Number(record.cik)===Number(row.cik))) &&
+    (record.ticker===undefined || record.ticker===row.ticker) &&
+    (record.symbol===undefined || record.symbol===row.ticker) &&
+    (record.exchange===undefined || record.exchange===row.exchange);
+}
+
+function terminalFilingDay(date) {
+  return typeof date==="string" && /^\d{4}-\d\d-\d\d$/.test(date) &&
+    Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date;
+}
+
+function quarterSource(row,q) {
+  if(!/^\d{1,10}$/.test(row.cik) || !Number(row.cik) || typeof q.accession!=="string" ||
+      !/^\d{10}-\d\d-\d{6}$/.test(q.accession) || typeof q.source_url!=="string") return null;
+  const root="https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+q.accession.replaceAll("-","")+"/";
+  const name=q.source_url.slice(root.length);
+  if(!q.source_url.startsWith(root) || !/^[a-z0-9][a-z0-9_-]{0,179}\.(?:html?|txt)$/i.test(name)) return null;
+  if(/-index\.html?$/i.test(name) && ![q.accession+"-index.html",q.accession+"-index.htm"].includes(name)) return null;
+  return q.source_url;
+}
+
+// Mirror the SEC cap builder's price and share windows. A failed price check
+// withholds the estimate only. Share provenance has its own publication date.
+function terminalClose(row) {
+  const price=row.market_price;
+  if (!filingIdentity(row,price) || !terminalFilingDay(report.as_of) || !terminalFilingDay(price.as_of) ||
+    price.as_of>=report.as_of || Date.parse(report.as_of)-Date.parse(price.as_of)>7*86400000 ||
+    price.currency!=="USD" || price.adjustment_policy!=="unadjusted" ||
+    typeof price.source!=="string" || !price.source.trim() ||
+    !Number.isFinite(price.close) || price.close<=0) return null;
+  return price;
+}
+function datedTerminalCap(row) {
+  const cap=row.market_cap_provenance,price=terminalClose(row);
+  if(cap?.estimated!==true || !filingIdentity(row,cap) || !eligibleShares(cap) ||
+    typeof cap.accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(cap.accession) ||
+    !price || !terminalFilingDay(cap.price_date) || cap.price_date!==price.as_of || cap.price_date!==row.market_cap_date ||
+    (cap.as_of!==undefined && cap.as_of!==price.as_of) ||
+    cap.shares_filed>=price.as_of || Date.parse(price.as_of)-Date.parse(cap.shares_date)>90*86400000 ||
+    cap.price_source!==price.source || typeof cap.split_source!=="string" || !cap.split_source.trim() ||
+    ![price.close,cap.split_adjustment,row.market_cap_usd].every(n=>Number.isFinite(n) && n>0)) return null;
+  const expected=cap.shares*cap.split_adjustment*price.close;
+  return expected>0 && expected<1e16 &&
+    Math.abs(row.market_cap_usd-expected)<=Math.max(0.005,Number.EPSILON*expected*4)
+    ? row.market_cap_usd : null;
+}
+
 function eligibleQuarter(row) {
   const q = row.quarterly_filing;
-  if (!report.sec_issuers) return q?.filed > report.as_of ? null : q;
-  return q?.status === "available" && secPeriodEligible(q.period_end, q.filed)
-    && q.accession && ["10-Q","10-Q/A"].includes(q.form) ? q : null;
+  if (!filingIdentity(row,q) || q.status!=="available" || !["10-Q","10-Q/A"].includes(q.form) ||
+      typeof q.accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(q.accession) ||
+      !terminalFilingDay(q.period_end) || !terminalFilingDay(q.filed) ||
+      !terminalFilingDay(report.as_of) || q.period_end>q.filed) return null;
+  return (report.sec_issuers?q.filed<report.as_of:q.filed<=report.as_of) ? q : null;
 }
 function eligibleShares(cap) {
-  if (!report.sec_issuers) return cap?.shares_filed > report.as_of ? null : cap;
-  return Number.isSafeInteger(cap?.shares) && cap.shares > 0
-    && secPeriodEligible(cap.shares_date, cap.shares_filed) ? cap : null;
+  if (!Number.isSafeInteger(cap?.shares) || cap.shares<=0 || cap.shares>1e13 ||
+      !terminalFilingDay(cap.shares_date) || !terminalFilingDay(cap.shares_filed) ||
+      !terminalFilingDay(report.as_of) || cap.shares_date>cap.shares_filed) return null;
+  return (report.sec_issuers?cap.shares_filed<report.as_of:cap.shares_filed<=report.as_of) ? cap : null;
 }
 // EPS denominators must refer to the same quarter in one filing. Never
 // substitute the point-in-time DEI count or a year-to-date observation.
-function quarterlyShareBridge(filing) {
+function quarterlyShareBridge(filing,row) {
   if (!Array.isArray(filing?.facts) || filing.status!=="available" ||
+      (row && !filingIdentity(row,filing)) || typeof filing.accession!=="string" ||
       !["10-Q","10-Q/A"].includes(filing.form) || !/^\d{10}-\d{2}-\d{6}$/.test(filing.accession) ||
       !secPeriodEligible(filing.period_end,filing.filed)) return null;
   function single(key,tag) {
     const rows=filing.facts.filter(f=>f?.basis==="three_months" && f.key===key);
     if (rows.length!==1) return null;
     const [r]=rows;
-    return r.tag===tag && r.unit==="shares" && r.end===filing.period_end && r.filed===filing.filed &&
+    return (!row || filingIdentity(row,r)) && r.tag===tag && r.unit==="shares" && r.end===filing.period_end && r.filed===filing.filed &&
       r.accession===filing.accession && secPeriodEligible(r.start,r.filed) &&
       Number.isSafeInteger(r.value) && r.value>0 ? r : null;
   }
@@ -276,21 +334,28 @@ function renderTerminalFiling() {
   if (!row) { host.append(tn("p", "Select a company above to inspect its filing facts.")); return; }
   const filing = eligibleQuarter(row) || {};
   host.append(tn("h2", row.ticker + " · latest eligible 10-Q facts"));
-  const reported = !row.market_cap_provenance?.estimated && row.reported_shares;
-  const cap = reported || row.market_cap_provenance || {};
+  const basis=row.market_cap_provenance;
+  const reported = (basis?.estimated!==true || !filingIdentity(row,basis) || !eligibleShares(basis))
+    && row.reported_shares;
+  const cap = reported || basis || {};
   const share = tn("section", undefined, "health-section");
   share.append(tn("h3", reported ? "SEC reported shares · issuer level" : "Share-count evidence used for estimated market cap"));
-  if (!eligibleShares(cap) || (reported && (!cap.shares_filed || !cap.shares_date || cap.shares_date > cap.shares_filed))) {
+  if (!filingIdentity(row,cap) || !eligibleShares(cap)) {
     share.append(tn("p", "No share-count evidence is available at this cutoff."));
-  } else if ((reported || cap.estimated) && Number.isFinite(cap.shares)) {
+  } else if (reported || cap.estimated===true) {
     share.append(line("Reported outstanding common shares", fmt(cap.shares)),
       line("Observed / filed", (cap.shares_date || "Unavailable") + " / " + (cap.shares_filed || "Unavailable")),
       line("Filing accession", cap.accession || "Unavailable"));
-    if (!reported) share.append(
-      line("Split factor to price date", String(cap.split_adjustment ?? "Unavailable") + "×"),
-      line("Dated unadjusted close", row.market_price?.close == null ? "Unavailable" : "$" + row.market_price.close),
-      line("Estimated market cap", money(row.market_cap_usd)));
-    if (/^\d{1,10}$/.test(row.cik) && Number(row.cik) > 0 && /^\d{10}-\d{2}-\d{6}$/.test(cap.accession || "")) {
+    if (!reported) {
+      const estimate=datedTerminalCap(row);
+      if(estimate!==null) share.append(
+        line("Split factor to price date", String(cap.split_adjustment) + "×"),
+        line("Dated unadjusted close", "$" + row.market_price.close+" · "+cap.price_date),
+        line("Estimated market cap",money(estimate)));
+      else share.append(tn("p","Estimate withheld. Check the price, split basis, dates and issuer.","val-note"));
+    }
+    if (/^\d{1,10}$/.test(row.cik) && Number(row.cik) > 0 && typeof cap.accession==="string" &&
+        /^\d{10}-\d{2}-\d{6}$/.test(cap.accession)) {
       const directory = cap.accession.replaceAll("-", "");
       const index = `https://www.sec.gov/Archives/edgar/data/${Number(row.cik)}/${directory}/${cap.accession}-index.htm`;
       if (cap.filing_url === index || cap.filing_url === index + "l") {
@@ -309,7 +374,7 @@ function renderTerminalFiling() {
   host.append(line("Form / accession", filing.form + " · " + filing.accession),
     line("Filed / period ended", filing.filed + " / " + (filing.period_end || "Unavailable")),
     tn("p", "Source: SEC companyfacts and submissions archives. Facts were eligible after the filing date. This view contains selected standardized XBRL facts, not the entire filing text, notes, MD&A or risk disclosures.", "val-note"));
-  const bridge=quarterlyShareBridge(filing);
+  const bridge=quarterlyShareBridge(filing,row);
   if (bridge) {
     const block=tn("section",undefined,"health-section");
     block.id="eps-share-bridge";
@@ -327,7 +392,12 @@ function renderTerminalFiling() {
     ["Balance sheet and share count", "point_in_time"],
   ];
   for (const [title, basis] of sections) {
-    const facts = (filing.facts || []).filter(f => f.basis === basis);
+    const facts = (Array.isArray(filing.facts)?filing.facts:[]).filter(f =>
+      f?.basis===basis && typeof f.key==="string" && typeof f.tag==="string" &&
+      Number.isFinite(f.value) && ["USD","shares"].includes(f.unit) &&
+      f.accession===filing.accession && f.filed===filing.filed && filingIdentity(row,f) &&
+      terminalFilingDay(f.end) && f.end<=filing.filed &&
+      (basis==="point_in_time" || (f.end===filing.period_end && terminalFilingDay(f.start) && f.start<=f.end)));
     const section = tn("section", undefined, "health-section");
     section.append(tn("h3", title));
     section.append(facts.length ? terminalTable(["Reported item", "Value", "Period / observation", "SEC tag"], facts.map(f => [
@@ -338,7 +408,7 @@ function renderTerminalFiling() {
     ])) : tn("p", "No standardized facts for this section in the selected filing."));
     host.append(section);
   }
-  if (filing.source_url && /^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/\d+\//.test(filing.source_url)) {
+  if (quarterSource(row,filing)) {
     const source = tn("a", "Open complete original 10-Q on SEC ↗");
     source.href = filing.source_url;
     source.target = "_blank";
@@ -474,7 +544,7 @@ function renderTerminalSnapshot() {
       "Financial period " +
         (row.period_end || "unavailable") +
         " · price date " +
-        (row.market_price?.as_of || "unavailable") +
+        (terminalClose(row)?.as_of || "unavailable") +
         " · decision cutoff " +
         report.as_of,
       "val-note",
@@ -510,7 +580,7 @@ function renderTerminalSnapshot() {
       "p",
       "Market cap: " +
         (row.market_cap_provenance?.estimated
-          ? "SEC share-based estimate"
+          ? (datedTerminalCap(row)===null?"Estimate withheld":"SEC share-based estimate")
           : row.market_cap_usd
             ? "Published provider/input"
             : "Unavailable") +
@@ -985,9 +1055,9 @@ function terminalCheckRows(row, config, spec) {
   if (config.requirePrice)
     add(
       "Dated close available",
-      row.market_price?.close,
-      Number.isFinite(row.market_price?.close),
-      !Number.isFinite(row.market_price?.close),
+      terminalClose(row)?.close,
+      !!terminalClose(row),
+      !terminalClose(row),
     );
   if (config.query)
     add(
@@ -1070,7 +1140,7 @@ function renderTerminalCompare() {
   const heads = ["Metric", ...rows.map((r) => r.ticker + " / " + r.exchange)];
   const body = [
     ["Financial period", ...rows.map((r) => r.period_end)],
-    ["Price date", ...rows.map((r) => r.market_price?.as_of)],
+    ["Price date", ...rows.map((r) => terminalClose(r)?.as_of)],
     ["Market-cap date", ...rows.map((r) => r.market_cap_date)],
     ...terminalFields.map(([key, label]) => [
       label,
@@ -1087,7 +1157,7 @@ function renderTerminalCompare() {
       "Cap basis",
       ...rows.map((r) =>
         r.market_cap_provenance?.estimated
-          ? "Estimated"
+          ? (datedTerminalCap(r)===null?"Estimate withheld":"Estimated")
           : r.market_cap_usd
             ? "Provider/input"
             : "Unavailable",
@@ -1494,6 +1564,62 @@ function renderTerminalIdeas() {
     host.append(item);
   });
 }
+function clearTerminalPeer() {
+  terminalState.peerRequest++;
+  terminalState.peerHistory=null;
+  terminalState.peerName="";
+  const peer=$("terminal-chart-peer");
+  if (peer) peer.value="";
+}
+
+async function changeTerminalPeer(e) {
+  const select=e.target, key=select.value, issuer=terminalState.selected;
+  const token=++terminalState.peerRequest;
+  const current=()=>token===terminalState.peerRequest && issuer===terminalState.selected && key===select.value;
+  terminalState.peerHistory=null;
+  terminalState.peerName="";
+  // Remove the last curve immediately, including when the replacement fails.
+  if (terminalState.chartKind==="fundamental" && terminalState.chart) renderTerminalChart();
+  if (!key) return;
+  const row=report.rows.find(r=>securityKey(r)===key);
+  try {
+    if (!row) throw Error("Choose a peer from this report.");
+    const data=await verifiedAnnualHistory(row);
+    if (!current()) return;
+    terminalState.peerHistory=terminalAnnualHistory(data.history);
+    terminalState.peerName=row.ticker;
+    if (terminalState.chartKind==="fundamental" && terminalState.chart) renderTerminalChart();
+  } catch (err) {
+    if (!current()) return;
+    clearTerminalPeer();
+    $("terminal-chart-status").textContent=err.message;
+  }
+}
+
+async function importTerminalChart(e) {
+  const file=e.target.files[0];
+  if (!file) return;
+  const token=++terminalState.request;
+  const unit=$("terminal-import-unit").value, kind=$("terminal-import-kind").value;
+  try {
+    if (file.size>2*1024*1024) throw Error("CSV must be smaller than 2 MB.");
+    const input=await file.text();
+    if (token!==terminalState.request) return;
+    const points=TerminalMath.csv(input);
+    clearTerminalPeer();
+    terminalState.history=terminalState.historyRow=null;
+    terminalState.chart=points;
+    terminalState.chartName=file.name;
+    terminalState.chartUnit=unit;
+    terminalState.chartKind=kind;
+    $("terminal-transform").value="raw";
+    $("terminal-indicator").value="none";
+    renderTerminalChart();
+  } catch (err) {
+    if (token===terminalState.request) $("terminal-chart-status").textContent=err.message;
+  }
+}
+
 function initTerminal() {
   initDisclosurePairs();
   initInvestmentJournal();
@@ -1511,24 +1637,7 @@ function initTerminal() {
   terminalSecurityOptions($("terminal-trade-security"));
   terminalSecurityOptions($("terminal-alert-security"));
   terminalSecurityOptions($("terminal-idea-security"));
-  $("terminal-chart-peer").onchange = async (e) => {
-    const key = e.target.value;
-    terminalState.peerHistory = null;
-    if (!key) {
-      renderTerminalChart();
-      return;
-    }
-    const row = report.rows.find((r) => securityKey(r) === key);
-    try {
-      const data = await verifiedAnnualHistory(row);
-      if (e.target.value !== key) return;
-      terminalState.peerHistory = terminalAnnualHistory(data.history);
-      terminalState.peerName = row.ticker;
-      renderTerminalChart();
-    } catch (err) {
-      $("terminal-chart-status").textContent = err.message;
-    }
-  };
+  $("terminal-chart-peer").onchange = changeTerminalPeer;
   $("terminal-peer-add").onclick = () => {
     const key = $("terminal-peer").value;
     if (
@@ -1546,25 +1655,7 @@ function initTerminal() {
   ])
     $(id).onchange = renderTerminalChart;
   $("terminal-financial-metric").onchange = terminalFinancialChart;
-  $("terminal-import").onchange = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    try {
-      if (file.size > 2 * 1024 * 1024)
-        throw Error("CSV must be smaller than 2 MB.");
-      const points = TerminalMath.csv(await file.text());
-      terminalState.request++;
-      terminalState.chart = points;
-      terminalState.chartName = file.name;
-      terminalState.chartUnit = $("terminal-import-unit").value;
-      terminalState.chartKind = $("terminal-import-kind").value;
-      $("terminal-transform").value = "raw";
-      $("terminal-indicator").value = "none";
-      renderTerminalChart();
-    } catch (err) {
-      $("terminal-chart-status").textContent = err.message;
-    }
-  };
+  $("terminal-import").onchange = importTerminalChart;
   $("terminal-save-chart").onclick = () => {
     const name = $("terminal-template-name").value.trim().slice(0, 60);
     if (!name || ["__proto__", "constructor", "prototype"].includes(name))
@@ -2687,8 +2778,8 @@ function issuerAccounts(row, packet, before) {
   }
   let ttm=null, eps=null;
   const q=row.quarterly_filing;
-  if (q?.filed<before) eps=quarterlyShareBridge(q);
-  if (years.length && q?.filed<before && row.trailing?.status==="available") {
+  if (q?.filed<before) eps=quarterlyShareBridge(q,row);
+  if (years.length && q?.filed<before && filingIdentity(row,q) && row.trailing?.status==="available") {
     try {
       const b=periodBridge({...row,history},before);
       if (b.ttm && b.year===years[0].period) ttm=b;

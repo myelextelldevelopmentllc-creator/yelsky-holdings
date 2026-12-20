@@ -128,3 +128,69 @@ test("SEC-only snapshots exclude same-day filings through the next cutoff", () =
   assert.deepEqual(links(render({...row, quarterly_filing: {...row.quarterly_filing, form:"10-K"}})), [index]);
   assert.deepEqual(links(render({...row, reported_shares: {...cap, shares_filed:"2026-02-30"}})), [index]);
 });
+
+test("October 28 publication and September 30 period are distinct from the October 22 count", () => {
+  const row = {...msft, quarterly_filing: {...quarter, accession, period_end:"2026-09-30",
+    filed:cap.shares_filed, source_url:index.replace(accession+"-index.htm","msft-20260930.htm")}};
+  const host = panel("2026-10-29",1)(row);
+  const copy = descendants(host).map(n=>n.text).join(" ");
+  assert.match(copy,/7,426,194,552/);
+  assert.match(copy,/2026-10-22 \/ 2026-10-28/);
+  assert.match(copy,/2026-10-28 \/ 2026-09-30/);
+  assert.deepEqual(links(host),[index,row.quarterly_filing.source_url]);
+  for (const as_of of ["2026-10-22","2026-10-27","2026-02-29","not a date"]) {
+    const early=panel(as_of)(row);
+    assert.deepEqual(links(early),[]);
+    assert.doesNotMatch(descendants(early).map(n=>n.text).join(" "),/7,426,194,552|0001193125-26-436133/);
+  }
+});
+
+test("malformed or cross-issuer filings cannot populate either source panel", () => {
+  const render=panel("2026-10-29",1);
+  for (const change of [{cik:320193},{ticker:"AAPL"},{shares_filed:"2026-11-01"},
+    {shares_date:"2026-10-30"},{shares_date:"2026-02-29"},{shares:-1},{shares:1.5},
+    {shares:1e14},{shares:"42"},{shares:NaN}]) {
+    const host=render({...msft,market_cap_provenance:{...cap,...change},quarterly_filing:quarter});
+    assert.deepEqual(links(host),[quarter.source_url]);
+    assert.doesNotMatch(descendants(host).map(n=>n.text).join(" "),/Reported outstanding/);
+  }
+  for (const change of [{symbol:"AAPL"},{cik:"0000320193"},{form:"8-K"},{accession:[accession]},
+    {filed:"2026-04-31"},{period_end:"2026-06-30"},{source_url:"javascript:alert(1)"},
+    {source_url:index},{source_url:quarter.source_url+"?next=elsewhere"},
+    {source_url:quarter.source_url.replace("quarter.htm","../quarter.htm")},
+    {source_url:quarter.source_url.replace("quarter.htm",accession+"-index.htm")}]) {
+    assert.deepEqual(links(render({...msft,quarterly_filing:{...quarter,...change}})),[index]);
+  }
+  for(const facts of [42,{},[null,{basis:"point_in_time",value:42}],"bad"]) {
+    assert.deepEqual(links(render({...msft,quarterly_filing:{...quarter,facts}})),[index,quarter.source_url]);
+  }
+  assert.deepEqual(links(render({...msft,market_cap_provenance:{...cap,accession:[accession]}})),[]);
+  assert.deepEqual(links(render({...msft,market_cap_provenance:{...cap,cik:1},reported_shares:cap})),[index]);
+});
+
+test("a failed estimate never suppresses independently eligible shares or substitutes a quote", () => {
+  // Artificial close used only to exercise the calculation, no market price is asserted.
+  const quote={as_of:"2026-10-29",close:23,currency:"USD",adjustment_policy:"unadjusted",source:"fixture"};
+  const basis={...cap,split_adjustment:2,split_source:"fixture splits",price_date:quote.as_of,price_source:quote.source};
+  const row={...msft,market_cap_provenance:basis,market_cap_date:quote.as_of,
+    market_price:quote,market_cap_usd:cap.shares*46};
+  const render=panel("2026-10-30",1);
+  const copy=host=>descendants(host).map(n=>n.text).join(" ");
+  assert.match(copy(render(row)),/Estimated market cap 341604949392/);
+  for (const bad of [{market_price:null},{market_cap_usd:row.market_cap_usd-1},{market_cap_date:"2026-10-30"},
+    ...[{as_of:"2026-10-28"},{currency:"EUR"},{close:Infinity},{source:""},{source:"foreign"},
+      {ticker:"AAPL"},{cik:320193},{adjustment_policy:"adjusted"}].map(change=>({market_price:{...quote,...change}})),
+    ...[{price_date:"2026-10-30"},{split_adjustment:1},{split_source:""},{shares_date:"2026-01-01"},
+      {shares_filed:"2026-10-29"}].map(change=>({market_cap_provenance:{...basis,...change}}))]) {
+    const host=render({...row,...bad});
+    assert.deepEqual(links(host),[index]);
+    assert.match(copy(host),/7,426,194,552/);
+    assert.doesNotMatch(copy(host),/Dated unadjusted close|Estimated market cap/);
+  }
+  assert.match(copy(panel("2026-11-05",1)(row)),/Estimated market cap/);
+  for (const date of ["2026-10-29","2026-11-06"]) {
+    const host=panel(date,1)(row);
+    assert.deepEqual(links(host),[index]);
+    assert.match(copy(host),/Estimate withheld/);
+  }
+});
