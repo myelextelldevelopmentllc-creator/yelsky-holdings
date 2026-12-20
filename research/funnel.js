@@ -421,7 +421,14 @@ function annualCashChecks(history,cutoff,cik) {
         !Number(proof.accession.slice(-6)) || (proof.unit!=null && proof.unit!=="USD") ||
         (proof.end!=null && proof.end!==y.period_end) ||
         (proof.cik!=null && String(proof.cik).padStart(10,"0")!==cik)) return null;
-    return {value,tag:proof.tag,accession:proof.accession,filed:proof.filed,prior};
+    const published=y.period_starts?.[key], start=proof.start??published;
+    if(start!=null){
+      if((published!=null && published!==start) || !valid(start) ||
+          ["current_assets","current_liabilities","assets"].includes(key)) return null;
+      const days=1+(Date.parse(y.period_end)-Date.parse(start))/86400000;
+      if(days<350 || days>380) return null;
+    }
+    return {value,tag:proof.tag,accession:proof.accession,filed:proof.filed,prior,start};
   }
   return metrics.map(([label,unit,keys,calc])=>{
     const cell=i=>{
@@ -429,12 +436,16 @@ function annualCashChecks(history,cutoff,cik) {
       if(inputs.some(x=>!x)) return {value:null,reason:"Missing or invalid receipt"};
       if(inputs.some(x=>!x.prior && (x.accession!==inputs[0].accession || x.filed!==inputs[0].filed)))
         return {value:null,reason:"Different filings"};
+      if(new Set(inputs.map(x=>x.start).filter(d=>d!=null)).size>1)
+        return {value:null,reason:"Different fiscal starts"};
       const value=calc(...inputs.map(x=>x.value));
       return Number.isFinite(value)?{value,inputs}:{value:null,reason:"Check denominator, sign or range"};
     };
     const now=cell(0), prior=cell(1);
     let reason=now.reason || (!years[1]?"No adjacent year":prior.reason);
     if(!reason && now.inputs.some((x,i)=>x.tag!==prior.inputs[i].tag)) reason="Tag changed";
+    if(!reason && now.inputs.some(x=>x.start && Date.parse(x.start)-Date.parse(years[1].period_end)!==86400000))
+      reason="Fiscal start differs";
     if(!reason && unit==="USD" && prior.value<=0) reason="Nonpositive prior base";
     const change=reason?null:unit==="USD"?100*(now.value/prior.value-1):now.value-prior.value;
     if(!reason && !Number.isFinite(change)) reason="Outside numeric range";
