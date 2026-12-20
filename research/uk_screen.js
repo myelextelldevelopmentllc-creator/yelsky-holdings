@@ -199,7 +199,7 @@ const UKScreen = (() => {
     for (const key of ["accountsOverdue","confirmationOverdue","accountsConflict"]) profile[key]=flag(c[key]);
     // Lookup covers the entire register. Only verified private forms can enter the screener.
     const row=normalize(profile,asOf,"Companies House");
-    return {checked:data.checked,profile,row,asOf};
+    return {checked:data.checked,profile,row,asOf,evidence:evidenceState(data),officialUrl:officialLink(expected)};
   }
   function chargesPacket(data, expected) {
     const asOf=checkedStamp(data);
@@ -220,9 +220,53 @@ const UKScreen = (() => {
       for (const key of ["fixed","floating","allAssets","negativePledge"]) clean[key]=flag(charge[key]);
       return clean;
     });
-    return {id:expected,total:data.total,checked:data.checked,charges,asOf};
+    return {id:expected,total:data.total,checked:data.checked,charges,asOf,
+      evidence:evidenceState(data),officialUrl:officialLink(expected,"charges")};
   }
-  return {fields,normalize,parse,filter,incomplete,events,deadlines,registerDate,searchPacket,profilePacket,chargesPacket};
+  function officialLink(id,section="") {
+    if(!registration(id) || !["","charges","filing-history"].includes(section))
+      throw Error("Check Companies House number and register section.");
+    return "https://find-and-update.company-information.service.gov.uk/company/"+id+(section?"/"+section:"");
+  }
+  function evidenceState(data,now=Date.now()) {
+    if(!Number.isSafeInteger(data?.checked) || data.checked<=0 || data.checked>now+60000)
+      return {age:"missing",partial:true};
+    const partial=data.partial===true || data.complete===false ||
+      (Array.isArray(data.charges) && data.charges.length<data.total);
+    return {age:now-data.checked>=86400000?"at least 24 hours old":"within 24 hours",partial};
+  }
+
+  // Factual company-level observations only. Status is taken from the dated
+  // charges index, with filing history available for independent confirmation.
+  function publishedRegisters(through) {
+    const known="2026-12-20";
+    if(typeof through!=="string" || !/^\d{4}-\d\d-\d\d$/.test(through) ||
+       !Number.isFinite(Date.parse(through)) || new Date(through).toISOString().slice(0,10)!==through ||
+       through<known) return [];
+    const issuers=[
+      ["08375332","PINK SINK LTD","2013-01-25","68209","2026-03-31","2026-06-19",[
+        ["0837 5332 0006","2018-09-07","2018-09-14","2021-08-16","kb0OgyOJTgoDd38i2bFgA1zUqeI","Fixed · Negative pledge"],
+        ["0837 5332 0005","2014-12-18","2014-12-23","2021-08-16","roWCwFMYLM-7V13Il3vJfZ-WUHs","Fixed · Floating · All property · Negative pledge"],
+        ["0837 5332 0004","2014-12-18","2014-12-23","2021-08-16","_0G31uinE15OgymP97TdVX2hhss","Fixed · Floating · Negative pledge"],
+        ["0837 5332 0002","2014-04-15","2014-04-17","2021-08-16","gnE5u9XTvDFLRYGN3IL2LG2Z2MI","Floating · All property · Negative pledge"],
+        ["0837 5332 0003","2014-04-14","2014-04-17","2014-05-21","IJxPHyipGi6dkOEa1ZS7AgxWkMA","Floating · All property · Negative pledge"],
+        ["Legal charge","2013-03-04","2013-03-05","2021-08-16","DG0CvOD93EbeaUkwG2LYquzksuo","Legal charge"]
+      ]],
+      ["03070191","MOORLAND SITE SECURITY LIMITED","1995-06-20","82990","2026-01-31","2026-07-07",[
+        ["0307 0191 0002","2014-04-09","2014-04-29","2026-07-03","HFHVpoc-PG39ELpvzp1yBIZRY-Y","Fixed"],
+        ["Debenture","1997-04-14","1997-04-19","2026-07-03","nS09uNOAjatSEDi8fL_xL5yQf4U","Debenture"]
+      ]]
+    ];
+    return issuers.map(([id,name,formed,sic,accounts,filed,items])=>({
+      id,name,formed,sic,accounts,filed,known,status:"Active",type:"Private limited company",
+      company:officialLink(id),history:officialLink(id,"filing-history"),register:officialLink(id,"charges"),
+      charges:items.map(([title,created,delivered,satisfied,key,provisions])=>({
+        title,created,delivered,satisfied,provisions,source:officialLink(id,"charges")+"/"+key
+      }))
+    }));
+  }
+  return {officialLink,evidenceState,publishedRegisters,fields,normalize,parse,filter,incomplete,events,
+    deadlines,registerDate,searchPacket,profilePacket,chargesPacket};
 })();
 
 function createUKScreen(base) {

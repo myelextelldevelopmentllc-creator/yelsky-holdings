@@ -839,6 +839,57 @@ function initSourceDesk() {
 }
 
 // Explicit owner queries, independent of the private identity ledger.
+function showPublishedRegisters(host) {
+  const reports=UKScreen.publishedRegisters(report.as_of);
+  if(!reports.length) return;
+  const panel=tn("details",undefined,"health-section"),controls=tn("div",undefined,"monitor-controls");
+  const output=tn("div"),message=tn("p",undefined,"val-note"),pick=tn("select"),
+    year=tn("select"),kind=tn("select");
+  panel.id="uk-published-registers";
+  message.setAttribute("role","status");
+  for(const [label,input] of [["Company record",pick],["Delivered in",year],["Charge provision",kind]]) {
+    const line=tn("label",label+" ");
+    input.setAttribute("aria-label",label);
+    line.append(input);
+    controls.append(line);
+  }
+  for(const report of reports) pick.add(new Option(report.name+" · "+report.id,report.id));
+  function draw() {
+    output.replaceChildren();
+    const record=reports[pick.selectedIndex];
+    const matches=record.charges.filter(c=>(!year.value || c.delivered.startsWith(year.value)) &&
+      (!kind.value || c.provisions.split(" · ").includes(kind.value)));
+    message.textContent=matches.length+" of "+record.charges.length+" charges · Companies House reviewed "+
+      record.known+" · historical snapshot";
+    output.append(tn("h4",record.name+" · "+record.id),
+      terminalTable(["Company type","Status","Incorporated","SIC","Accounts to","Accounts filed"],
+        [[record.type,record.status,record.formed,record.sic,record.accounts,record.filed]]),
+      connectedLink("Company ↗",record.company)," · ",connectedLink("Account and charge filings ↗",record.history),
+      " · ",connectedLink("Charges index ↗",record.register));
+    if(matches.length) output.append(terminalTable(["Charge record","Created","Delivered","Status","Satisfied","Reported provisions"],
+      matches.map(r=>[connectedLink(r.title+" ↗",r.source),r.created,r.delivered,"Satisfied",r.satisfied,r.provisions])));
+    else output.append(tn("p","No charge matches both filters.","val-note"));
+    if(record.id==="03070191")
+      output.append(tn("p","The index and two MR04 filings on 2026-07-03 record satisfaction. "+
+        "An older version of the 2014 charge detail still showed it as outstanding.","val-note"));
+  }
+  function select() {
+    const charges=reports[pick.selectedIndex].charges;
+    year.replaceChildren(new Option("All years",""));
+    kind.replaceChildren(new Option("All provisions",""));
+    for(const y of [...new Set(charges.map(c=>c.delivered.slice(0,4)))].sort().reverse()) year.add(new Option(y,y));
+    for(const k of new Set(charges.flatMap(c=>c.provisions.split(" · ")))) kind.add(new Option(k,k));
+    draw();
+  }
+  pick.onchange=select;
+  kind.onchange=year.onchange=draw;
+  panel.append(tn("summary","Two private companies · public filings and charges"),controls,message,output,
+    tn("p","These are company-level register observations. Open a charge record for the parties and instrument. "+
+      "Verify filings at source. No private share price, debt balance or priority is inferred.","val-note"));
+  panel.ontoggle=()=>{if(panel.open && !output.childElementCount) select();};
+  host.append(panel);
+}
+
 function initUkRegister() {
   const host=tn("section",undefined,"health-section"),controls=tn("div",undefined,"filters"),
     entry=tn("input"),message=tn("p",undefined,"val-note"),matches=tn("div"),detail=tn("div");
@@ -902,7 +953,8 @@ function initUkRegister() {
       } else if(action==="profile") {
         const c=checkedData.profile;
         if(c.id!==value) throw Error();
-        message.textContent=c.id+stamp;
+        message.textContent=c.id+stamp+" · response "+checkedData.evidence.age+
+          (checkedData.evidence.partial?" · Partial profile":"");
         detail.append(tn("h3",c.name),row("Registration number",c.id),row("Company status",c.status),
           row("Legal form",c.type),row("Jurisdiction",c.jurisdiction),row("Incorporated",c.formed),
           row("SIC codes",c.sic.join(", ")),row("Last accounts made up to",c.lastAccounts));
@@ -926,13 +978,14 @@ function initUkRegister() {
           detail.append(tn("p","This legal form is outside the supported private company screen.","val-note"));
         }
         detail.append(tb("Registered charges",()=>request("charges",c.id))," · ",
-          connectedLink("Company record ↗",base+"company/"+c.id)," · ",
-          connectedLink("Filing history ↗",base+"company/"+c.id+"/filing-history"));
+          connectedLink("Company record ↗",checkedData.officialUrl)," · ",
+          connectedLink("Filing history ↗",UKScreen.officialLink(c.id,"filing-history")));
       } else {
         if(data.id!==value) throw Error();
-        message.textContent=value+" · "+checkedData.charges.length+" of "+data.total+" charges shown"+stamp;
+        message.textContent=value+" · "+checkedData.charges.length+" of "+data.total+" charges shown"+stamp+
+          " · response "+checkedData.evidence.age;
         detail.append(tb("Company profile",()=>request("profile",value))," · ",
-          connectedLink("All charges ↗",base+"company/"+value+"/charges"),
+          connectedLink("All charges ↗",checkedData.officialUrl),
           tn("p","A registered charge indicates security over assets. It does not give the amount currently owed.","val-note"));
         detail.append(chargeReview(checkedData,base));
       }
@@ -956,6 +1009,7 @@ function initUkRegister() {
     controls,message,matches,detail,tn("p","Contains public sector information licensed under the Open Government Licence v3.0.","val-note"),
     connectedLink("Official register ↗",base)," · ",connectedLink("Licence ↗","https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"));
   const parent=$("view-identity");
+  showPublishedRegisters(host);
   parent.querySelector(".page-heading").after(host,screener.panel);
   const leave=()=>{reset();screener.clear();};
   new MutationObserver(()=>{if(parent.hidden) leave();}).observe(parent,{attributes:true,attributeFilter:["hidden"]});
@@ -1081,7 +1135,7 @@ function chargeReview(data,base) {
   area.id="uk-charge-review";
   const status=tn("p",undefined,"val-note"), scope=tn("select"), kind=tn("select");
   status.setAttribute("role","status");
-  const list=data.charges;
+  const list=data.charges, year=tn("select");
   const kinds=[["fixed","Fixed"],["floating","Floating"],["allAssets","Floating covers all"],
     ["negativePledge","Negative pledge"]];
   function picker(field,title,choices) {
@@ -1094,11 +1148,13 @@ function chargeReview(data,base) {
   }
   picker(scope,"Charge status",Array.from(new Set(list.map(r=>r.status||"Unknown")),s=>[s,s]));
   picker(kind,"Reported provision",kinds);
+  picker(year,"Charge delivery year",Array.from(new Set(list.map(r=>r.filed?.slice(0,4)||"Unknown"))).sort().reverse().map(y=>[y,y]));
   const previous=tb("Previous",()=>{page--;draw();}), next=tb("Next",()=>{page++;draw();});
   const step=5;
   let page=0;
   function draw() {
     const visible=list.filter(r=>(!scope.value || (r.status||"Unknown")===scope.value) &&
+      (!year.value || (r.filed?.slice(0,4)||"Unknown")===year.value) &&
       (!kind.value || r[kind.value]===true));
     const count=visible.length;
     previous.disabled=page===0;
@@ -1106,7 +1162,7 @@ function chargeReview(data,base) {
     const offset=page*step;
     status.textContent=(count?"Showing "+(offset+1)+"–"+Math.min(offset+step,count)+" of "+count+" matching":
       "No matching charges in this response")+" · "+list.length+" returned of "+data.total+" registered"+
-      (list.length<data.total?" · Partial coverage. See the register for remaining entries.":"");
+      ((data.evidence?.partial || list.length<data.total)?" · Partial coverage. See the register for remaining entries.":"");
     output.replaceChildren();
     if (!count) return;
     const lines=visible.slice(offset,offset+step).map(r=>{
@@ -1115,11 +1171,11 @@ function chargeReview(data,base) {
       const review=(r.created && r.filed && r.created>r.filed) ||
         (r.created && r.satisfied && r.satisfied<r.created) || (r.status==="outstanding" && r.satisfied);
       return [label,r.created||null,r.filed||null,r.satisfied||null,
-        fields.join(" · ")||"None indicated",review?"Check dates / status":null];
+        fields.join(" · ")||(kinds.some(([key])=>r[key]==null)?"Unreported or incomplete":"None indicated"),review?"Check dates / status":null];
     });
     output.append(terminalTable(["Register status","Created","Delivered","Satisfied","Reported provisions","Review"],lines));
   }
-  scope.onchange=kind.onchange=()=>{page=0;draw();};
+  scope.onchange=kind.onchange=year.onchange=()=>{page=0;draw();};
   controls.append(previous,next);
   area.append(tn("h3","Registered charges · "+data.id),controls,status,output,
     tn("p","Delivery is the filing submission date. Unreported provisions remain unknown. Check the original instrument for entitled parties and collateral. No balance or priority is inferred.","val-note"),
