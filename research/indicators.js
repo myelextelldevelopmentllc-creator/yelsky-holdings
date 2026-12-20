@@ -216,7 +216,15 @@ function addMacroComparison(host,series,title,number) {
 
 // Share one public eligibility decision between the indicator grid and
 // connection inspector. Never promote the dated EIA archive to an API result.
-function publicSeriesSnapshot(raw,checked,today,table) {
+// Census public release date for the 2020–2024 ACS five-year estimates.
+// https://www.census.gov/programs-surveys/acs/news/data-releases/2024/release.html
+const acsFiveYearRelease="2026-01-29";
+function acsAvailableOn(day) {
+  return typeof day==="string" && /^20\d\d-\d\d-\d\d$/.test(day) &&
+    Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day) &&
+    day>=acsFiveYearRelease;
+}
+function publicSeriesSnapshot(raw,checked,today,table,asOf=today) {
   const stamp=publicSeriesClock(checked);
   if(!stamp || !raw || typeof raw!=="object" || Array.isArray(raw)) throw Error("Invalid public report.");
   const daily=checkedDailySeries(raw,checked);
@@ -229,11 +237,13 @@ function publicSeriesSnapshot(raw,checked,today,table) {
   const {byKey}=publicLaborSnapshot(raw,checked);
   for(const key of byKey.keys()) series[key]=raw[key];
 
-  // The attached ACS definitions are specifically for the 2024 five-year
-  // estimates. Multiple releases or a different base year need their own labels.
+  // The survey's end year is not its publication date. A later receipt cannot
+  // backfill a historical view and a pre-release receipt cannot become eligible.
+  const showACS=acsAvailableOn(stamp.toISOString().slice(0,10)) &&
+    acsAvailableOn(today) && acsAvailableOn(asOf);
   for(const key of ["population","income","home","rent","units"]) {
     const list=raw[key],item=list?.[0];
-    if(stamp.getUTCFullYear()>2024 && Array.isArray(list) && list.length===1 &&
+    if(showACS && Array.isArray(list) && list.length===1 &&
        Array.isArray(item) && item.length===2 && item[0]==="2024" &&
        Number.isSafeInteger(item[1]) && item[1]>0 && item[1]<=1e12) series[key]=list;
   }
@@ -294,7 +304,7 @@ function publicSeriesEntry(id,point,checked,table=null) {
   if (!publicSeriesClock(checked)) return null;
   const method=id==="gdp"?"Annualized growth from the preceding quarter.":
     id==="cme"?"Count for the seven days ending on the observation date.":
-    unit.includes("5-year")?"Five-year American Community Survey estimate.":
+    unit.includes("5-year")?"2020–2024 American Community Survey. Released "+acsFiveYearRelease+".":
     dailyRateKeys.includes(id)||dailyEnergyKeys.includes(id)?"Last daily observation in this release.":
     "Last reported monthly observation in this release.";
   return Object.freeze({id,title,unit,source,link,observation:point[0],value:point[1],checked,method});
@@ -411,6 +421,8 @@ function initSourceDesk() {
     if(Array.isArray(rows)&&rows.length&&rows.length<=6&&rows.every(row=>
       Array.isArray(row)&&row.length===2&&/^20\d\d(?:Q[1-4]|-\d\d(?:-\d\d)?)?$/.test(row[0])&&Number.isFinite(row[1]))) {
       const [period,value]=rows.at(-1);
+      if (unit.includes("5-year"))
+        card.append(tn("p","2020–2024 ACS · released "+acsFiveYearRelease,"val-note"));
       const proof=publicSeriesEntry(id,rows.at(-1),checked,reference?monthlyPower:null);
       if(proof) evidence.push(proof);
       if(reference) {
@@ -460,7 +472,7 @@ function initSourceDesk() {
       if(!res.ok) throw Error();
       const {checked,series:raw}=await res.json(), stamp=when(checked);
       const today=new Date().toISOString().slice(0,10);
-      const {series,power:choice}=publicSeriesSnapshot(raw,checked,today,monthlyPower);
+      const {series,power:choice}=publicSeriesSnapshot(raw,checked,today,monthlyPower,report.as_of??null);
       const usePublishedTable=choice.reference;
       let count=0;
       for(const id of Object.keys(metrics)) {
@@ -547,7 +559,7 @@ function initSourceDesk() {
         if(!published.ok) throw Error();
         const {checked,series:raw}=await published.json();
         if(request.signal.aborted) return;
-        const {series,power}=publicSeriesSnapshot(raw,checked,new Date().toISOString().slice(0,10),monthlyPower);
+        const {series,power}=publicSeriesSnapshot(raw,checked,new Date().toISOString().slice(0,10),monthlyPower,report.as_of??null);
         const visible={...metrics};
         const {byKey}=publicLaborSnapshot(series,checked);
         for (const [key,title,code] of publicLaborMeasures) {
@@ -561,7 +573,8 @@ function initSourceDesk() {
           const last=Array.isArray(series[id])?series[id].at(-1):null;
           if(!Array.isArray(last)||!Number.isFinite(last[1])) continue;
           const row=tn("div",undefined,"source-line");
-          row.append(connectedLink(title+" ↗",url),tn("span",source+" · "+last[0]+" · "+number.format(last[1])+" "+(visible[id][1]||"")));
+          row.append(connectedLink(title+" ↗",url),tn("span",source+" · "+last[0]+" · "+number.format(last[1])+" "+(visible[id][1]||"")+
+            (visible[id][1]?.includes("5-year")?" · released "+acsFiveYearRelease:"")));
           lines.append(row);
         }
         info.textContent=lines.childElementCount+" published series · "+when(checked)+" · Public coverage only"+

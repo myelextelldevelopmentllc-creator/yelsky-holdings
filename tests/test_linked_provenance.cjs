@@ -64,6 +64,7 @@ assert.equal(select.children.length,4);
 assert.equal(select.value,"gdp");
 assert.match(labels(proof),/1.2 % annualized/);
 assert.match(labels(proof),/BEA/);
+assert.match(labels(proof),/outside the SEC report cutoff/);
 assert.match(labels(proof),/2025-04-17 01:15:00 UTC/);
 select.value="power";select.onchange();
 assert.match(labels(proof),/Table 5.3/);

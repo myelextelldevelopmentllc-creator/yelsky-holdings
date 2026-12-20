@@ -977,6 +977,7 @@ function mountPublishedInspector(anchor) {
         [["Checked",checked?checked.toISOString().slice(0,19).replace("T"," ")+" UTC":"Unknown"],
          ["Refresh",!checked?"Invalid receipt":Date.now()-checked.getTime()>36*3600000?
             "Overdue · dated observation":"Snapshot, subject to revision"]]),
+      ["Date basis","Macro uses separately dated public observations outside the SEC report cutoff."],
       ["Historical use","Publication time and revision history are not established by this snapshot."],
       ["Use rights","Check the cited source before redistribution."],
     ];

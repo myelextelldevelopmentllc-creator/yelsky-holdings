@@ -87,6 +87,7 @@ class LinkedSeriesBrowser(unittest.TestCase):
             select.select_option("gdp")
             expect(box).to_contain_text("1.2 % annualized")
             expect(box).to_contain_text("Overdue")
+            expect(box).to_contain_text("outside the SEC report cutoff")
             expect(box).to_contain_text("2025-04-17 01:15:00 UTC")
             select.select_option("wti")
             expect(box).to_contain_text("75.25 USD per barrel")

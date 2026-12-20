@@ -6,9 +6,9 @@ const checked="2025-04-17T00:00:00Z",today="2025-04-17";
 const ref={release:"2025-04-10",points:[["2025-01",15],["2025-02",16]]};
 const read=(raw,stamp=checked,now=today)=>clean(raw,stamp,now,ref);
 const unsafe={t10y:[["2025-02-30",99]],gas:[["2025-04-18",2]],power:[["2099-99",999]],
-  home:[["2023",240000]],cme:[["2025-04-16",1.2]],privateDetails:[["2025-03",88]],
+  home:[["2023",240000]],population:[["2024",1200]],cme:[["2025-04-16",1.2]],privateDetails:[["2025-03",88]],
   unemployment:[["2025-04",4]],cityPower:[["2025-04",0.15]],m2:[["2025-01",1],["2025-01",1]]};
-const valid={t3m:[["2025-04-16",-1]],wti:[["2025-04-16",0]],population:[["2024",1200]],
+const valid={t3m:[["2025-04-16",-1]],wti:[["2025-04-16",0]],
   payroll:[["2025-03",0]],gdp:[["2025Q1",-0.5]],quitsRate:[["2025-03",1.2]]};
 const raw={...unsafe,...valid},before=JSON.stringify(raw);
 const result=read(raw);
@@ -24,8 +24,18 @@ for(const value of [null,[],"failed",false]) assert.throws(()=>read(value),/Inva
 for(const key of ["units","income","home","rent","population"]) {
   for(const rows of [[["2024",0]],[["2024",-1]],[["2024",1.5]],[["2024","22"]],[["2025",1]],
       [["2024",1],["2024",1]]])
-    assert.equal(read({[key]:rows}).series[key],undefined);
-  assert.equal(read({[key]:[["2024",12]]}).series[key][0][1],12);
+    assert.equal(read({[key]:rows},"2026-01-29T00:00:00Z","2026-01-29").series[key],undefined);
+  const dataset={[key]:[["2024",12]]};
+  const assess=(receipt,asOf,day="2026-12-20")=>
+    clean(dataset,receipt+"T12:00:00Z",day,ref,asOf).series[key];
+  for(const receipt of ["2024-12-31","2025-01-01","2025-04-17","2026-01-28"])
+    assert.equal(assess(receipt,"2026-12-20"),undefined);
+  for(const invalid of ["2025-01-01","2026-01-28","2026-02-30",null,{},1,"2026-1-30"])
+    assert.equal(assess("2026-02-01",invalid),undefined);
+  assert.equal(assess("2026-01-29","2026-01-29","2026-01-28"),undefined);
+  for(const day of ["2026-01-29","2026-01-30","2026-12-19"])
+    assert.equal(assess(day,day,day),dataset[key]);
+  assert.equal(assess("2026-01-30","2026-01-29"),dataset[key]);
 }
 for(const rows of [[["2025-04-17",1]],[["2025-04-31",1]],[["2025-02-29",0]],[["2025-03-02",-1]],
   [["2025-04-11",2],["2025-04-16",1]]]) assert.equal(read({cme:rows}).series.cme,undefined);

@@ -1,6 +1,7 @@
 """Check the public series inspector and Macro with the same local test response."""
 from datetime import datetime, timezone
 from functools import partial
+import json
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -30,6 +31,14 @@ class PublicSeriesIntegrity(unittest.TestCase):
         folder = case.path / "site"
         folder.mkdir()
         build_report(case.db, folder / "index.html", "2026-11-17", external_data=True)
+        # Hold the public fixture constant and vary just the effective report day.
+        # These views are for eligibility assertions, not financial comparisons.
+        html = (folder / "index.html").read_text(encoding="utf-8")
+        raw = html.split("const report=", 1)[1].split(";\nconst $", 1)[0]
+        for day in ("2026-01-28", "2026-01-29"):
+            payload = json.dumps(dict(json.loads(raw), as_of=day)).replace("<", "\\u003c")
+            (folder / f"{day}.html").write_text(
+                html.replace("const report=" + raw, "const report=" + payload, 1), encoding="utf-8")
         with sync_playwright() as pw:
             if not Path(pw.chromium.executable_path).exists():
                 self.skipTest("requires Playwright Chromium")
@@ -38,7 +47,7 @@ class PublicSeriesIntegrity(unittest.TestCase):
                 thread.start()
                 try:
                     browser = pw.chromium.launch()
-                    for width in (1280, 1440, 1920, 2560, 3440):
+                    for width in (390, 1280, 1440, 1920, 2560, 3440):
                         with self.subTest(width=width):
                             self.check(browser, f"http://127.0.0.1:{server.server_port}/", width)
                     browser.close()
@@ -73,17 +82,17 @@ class PublicSeriesIntegrity(unittest.TestCase):
         page.goto(origin + "#storage")
         panel = page.locator("#provider-status")
         panel.locator("summary").first.click()
-        expect(panel).to_contain_text("4 published series")
+        expect(panel).to_contain_text("3 published series")
         expect(panel).to_contain_text("refresh overdue")
         expect(panel).to_contain_text("M2 money supply")
         expect(panel).to_contain_text("Solar activity")
-        for invalid in ("2099-99", "2025-02-30", "2025-04-18", "Median owner-occupied home value"):
+        for invalid in ("Median monthly gross rent", "2099-99", "2025-02-30", "2025-04-18", "Median owner-occupied home value"):
             expect(panel).not_to_contain_text(invalid)
         page.evaluate("location.hash='desk'")
         page.get_by_role("button", name="MACRO · Economy", exact=True).click()
         area = page.locator("#official-series")
-        expect(area).to_contain_text("4 of 27 automated series")
-        expect(area.locator("[data-series]")).to_have_count(4)
+        expect(area).to_contain_text("3 of 27 automated series")
+        expect(area.locator("[data-series]")).to_have_count(3)
         m2 = area.locator('[data-series="m2"]')
         m2.locator("summary").click()
         expect(m2).to_contain_text("-2 billion USD · missing 2025-02")
@@ -95,5 +104,23 @@ class PublicSeriesIntegrity(unittest.TestCase):
         panel.locator("summary").first.click()
         expect(panel).to_contain_text("Provider report unavailable")
         expect(panel.locator(".source-line")).to_have_count(0)
+        response["series"] = {key: [["2024", 100 + i]] for i, key in enumerate(
+            ("home", "income", "population", "rent", "units"))}
+        for checked, day, count in (("2026-01-28", "2026-01-29", 0),
+                                    ("2026-01-29", "2026-01-28", 0),
+                                    ("2026-01-29", "2026-01-29", 5)):
+            response["checked"] = checked + "T20:00:00Z"
+            page.goto(origin + day + ".html#storage")
+            panel.locator("summary").first.click()
+            expect(panel).to_contain_text(f"{count} published series")
+            expect(panel.locator(".source-line")).to_have_count(count)
+            page.evaluate("location.hash='desk'")
+            page.get_by_role("button", name="MACRO · Economy", exact=True).click()
+            expect(area).to_contain_text(f"{count} of 27 automated series")
+            expect(area.locator("[data-series]")).to_have_count(count)
+            if count:
+                expect(area.locator('[data-series="income"]')).to_contain_text("released 2026-01-29")
+            else:
+                expect(area.locator('[data-series="population"]')).to_have_count(0)
         self.assertFalse(errors, errors)
         page.close()
