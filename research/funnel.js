@@ -337,9 +337,12 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
   const assets=mean(a.assets,b.assets);
   // Terminal labels these two returns in percent. Diagnostics uses decimals.
   const margin=drivers.reason?null:drivers.margin/100, roe=drivers.reason?null:drivers.roe/100;
-  const current=i=>together(i,"current_assets","current_liabilities")?
+  // Current balances cannot be negative. Their difference legitimately can.
+  const liquid=i=>together(i,"current_assets","current_liabilities") &&
+    years[i].current_assets>=0 && years[i].current_liabilities>=0;
+  const current=i=>liquid(i)?
     ratio(years[i].current_assets,years[i].current_liabilities):null;
-  const wc=together(0,"current_assets","current_liabilities")?diff(a.current_assets,a.current_liabilities):null;
+  const wc=liquid(0)?diff(a.current_assets,a.current_liabilities):null;
   const accruals=together(0,"net_income","operating_cash","assets")?
     ratio(diff(a.net_income,a.operating_cash),assets):null;
   const roa=ratio(a.net_income,b.assets);
@@ -396,8 +399,8 @@ function annualCashChecks(history,cutoff,cik) {
     ["Capital expenditure","USD",["capex"],x=>x>=0?x:null],
     ["Free cash flow","USD",["operating_cash","capex"],(x,y)=>y>=0?x-y:null],
     ["Cash conversion","×",["operating_cash","net_income"],(x,y)=>y>0?x/y:null],
-    ["Current ratio","×",["current_assets","current_liabilities"],(x,y)=>y>0?x/y:null],
-    ["Working capital","USD",["current_assets","current_liabilities"],(x,y)=>x-y],
+    ["Current ratio","×",["current_assets","current_liabilities"],(x,y)=>x>=0 && y>0?x/y:null],
+    ["Working capital","USD",["current_assets","current_liabilities"],(x,y)=>x>=0 && y>=0?x-y:null],
     ["Accruals / average assets","%",["net_income","operating_cash","assets","prior_assets"],
       (x,y,a,b)=>a>0 && b>0?100*((x-y)/(a/2+b/2)):null]];
   const years=history.slice(0,3);
