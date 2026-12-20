@@ -111,7 +111,33 @@ CENTRAL INDEX KEY: 0000320193
         previous.select_option("False positive")
         expect(panel.locator("tbody")).to_contain_text("earlier passage marked False positive")
         expect(panel.locator("tbody")).not_to_contain_text("Analyst chain to original")
+        # Keep a notice or approval distinct from the actual effective date.
+        dated=sample("8-K","28","000003","""On May 12, 2026, we notified staff of a reduction in force.</p>
+<p>On 2026-09-24 we approved a plan to reduce our workforce by approximately 55 employees.</p>
+<p>We announced a workforce reduction to be implemented on 2026-12-31.</p>
+<p>We may cut jobs in a reduction in force effective July 10, 2026.</p>
+<p>We entered into an amendment to the OCC consent order.</p>
+<p>On May 13, 2026, conditions improved.""")
+        panel.get_by_label("EDGAR submissions").set_input_files([dated])
+        panel.get_by_text("Review events and covenants").click()
+        expect(panel).to_contain_text("Notice date cue 2026-05-12")
+        expect(panel).to_contain_text("Approval date cue 2026-09-24")
+        expect(panel).to_contain_text("approximately 55 employees")
+        expect(panel).not_to_contain_text("Effective 2026-05-12")
+        expect(panel).not_to_contain_text("Effective 2026-09-24")
+        expect(panel).to_contain_text("Planned implementation date cue 2026-12-31")
+        expect(panel).not_to_contain_text("Effective 2026-12-31")
+        expect(panel).not_to_contain_text("Effective 2026-07-10")
+        kind=panel.get_by_label("Passage type")
+        kind.select_option("Regulatory")
+        expect(panel).to_contain_text("Amendment language")
+        expect(panel).not_to_contain_text("Initiation language")
+        kind.select_option("Tone")
+        expect(panel).to_contain_text("Positive wording")
+        expect(panel).not_to_contain_text("Approval date cue")
         panel.get_by_label("Filed through").fill("2026-10-26")
+        expect(panel).not_to_contain_text("Positive wording")
+        print(width, "Workforce dates, order amendments and tone isolation passed", flush=True)
         expect(panel.locator("table")).to_have_count(0)
         expect(panel.locator("a")).to_have_count(0)
         assert not errors,errors

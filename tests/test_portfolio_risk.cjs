@@ -71,3 +71,89 @@ for(const bad of [values.replace("01-01","02-31"),values.replace("01-01","01-02"
   values.replace("-20","−20"),values.slice(values.indexOf("\n")+1),values+"\t"])
   assert.throws(()=>convert(bad));
 console.log("Private entry, end-of-session flows, benchmark levels, validation and cutoffs passed.");
+
+const currency=vm.runInNewContext(fs.readFileSync("research/graphite.js","utf8")+";riskCurrencyHistory");
+// Independent H.10 price-ratio checkpoints, USD per EUR against USD per GBP.
+// Eligible reports must have been published before the supplied cutoff.
+for(const bad of [undefined,null,"","2025-02-29","2025-2-20","9999-99-99"]) {
+  assert.throws(()=>analyse(sample,bad));
+  assert.throws(()=>currency(bad));
+}
+assert.throws(()=>currency("2025-02-18"));
+const first=currency("2025-02-19");
+assert.equal(first.rows.at(-1)[0],"2025-02-14");
+assert.equal(analyse(first.csv,"2025-02-19",0,first.opening).data.length,30);
+assert.equal(currency("2025-03-03").rows.at(-1)[0],"2025-02-21");
+const fx=currency("2025-03-04");
+assert.equal(fx.rows.length,43);
+assert.equal(fx.rows.filter(row=>row[1]===null&&row[2]===null).length,3);
+assert.equal(fx.opening,"2025-01-02");
+const r=analyse(fx.csv,"2025-03-04",0,fx.opening);
+assert.equal(r.data.length,39);
+assert.equal(r.cadence.unobserved,2);
+assert.equal(r.cadence.longest,4);
+assert.equal(r.cadence.sparse,false);
+close(r.compound,1.0402/1.0261-1);
+close(r.benchmarkReturn,1.2591/1.2376-1);
+close(r.worst,-.0226343319);
+assert.equal(r.episode.peak,"2025-01-24");
+assert.equal(r.episode.trough,"2025-02-03");
+assert.equal(r.episode.recovered,null);
+close(r.vol,.0869198987);
+close(r.sharpe,1.0570296151);
+close(r.sortino,1.7094176565);
+close(r.benchmark.beta,.9344132537);
+close(r.benchmark.correlation,.8770910860);
+close(r.benchmark.tracking,.0420912484);
+close(r.tails[0].value,.0095111280);
+close(r.tails[1].value,.0118269231);
+close(r.tails[0].es,.0106987152);
+close(r.tails[1].es,.0118269231);
+// For 100 losses, ascending rank 95 is sixth from the top. ES takes the worst five.
+const ranked=analyse(input(Array.from({length:100},(_,i)=>-(i+1)/10)),"2026-05-01");
+close(ranked.tails[0].value,.095);
+close(ranked.tails[0].es,.098);
+close(ranked.tails[1].value,.099);
+close(ranked.tails[1].es,.1);
+assert.equal(result.episode.peak,null);
+assert.equal(result.episode.trough,"2026-01-02");
+assert.equal(result.episode.recovered,"2026-01-03");
+assert.equal(flat.episode,null);
+const sparse=analyse(sample,"2026-02-01",0,"2025-11-01");
+assert.equal(sparse.cadence.sparse,true);
+assert.equal(sparse.sharpe,null);
+assert.equal(sparse.sortino,null);
+assert.equal(sparse.vol,null);
+assert.equal(sparse.benchmark,undefined);
+assert.equal(sparse.tails.length,0);
+close(sparse.compound,result.compound);
+close(sparse.worst,result.worst);
+close(sparse.benchmarkReturn,result.benchmarkReturn);
+const dateGaps=sample.split("\n").map((line,i)=>i?new Date(Date.UTC(2025,0,i*3)).toISOString().slice(0,10)+line.slice(10):line);
+assert.equal(analyse(dateGaps.join("\n"),"2026-02-01").cadence.sparse,true);
+assert.throws(()=>analyse(sample,"2026-02-01",0,"2026-01-01"));
+console.log("H.10 matched observations, risk checkpoints, disclosure cutoffs, gap suppression and drawdown dates passed.");
+
+// Independent checkpoints use direct H.10 endpoint price changes.
+const horizonLoss=vm.runInNewContext(fs.readFileSync("research/graphite.js","utf8")+";historicalLoss");
+for(const [h,n,v95,e95,worst] of [
+  [5,35,.018082139078580473,.019459090050070703,.02049180327868838],
+  [10,30,.01715592832634394,.017511319903360557,.01768901569186887],
+  [21,19,.0016167379933428316,.0016167379933428316,.0016167379933428316]
+]) {
+  const a=horizonLoss(r.data,h);
+  assert.equal(a.n,n);
+  close(a.tails[0].mass,n*.05);
+  close(a.tails[1].mass,n*.01);
+  close(a.tails[0].value,v95);
+  close(a.tails[0].es,e95);
+  close(a.tails[1].value,worst);
+  close(a.tails[1].es,worst);
+}
+for(const invalid of [0,2,4,5.5,22,"5",null]) assert.throws(()=>horizonLoss(result.data,invalid));
+for(const value of [NaN,Infinity,-1,-1.1,"1"]) assert.throws(()=>horizonLoss([{r:value}],1));
+assert.throws(()=>horizonLoss(result.data.slice(0,4),5));
+const rising=horizonLoss(Array.from({length:30},()=>({r:.02})),5);
+close(rising.tails[0].value,1-1.02**5);
+close(rising.tails[1].es,1-1.02**5);
+console.log("Compound historical losses, tail weights and direct H.10 endpoint comparisons passed");

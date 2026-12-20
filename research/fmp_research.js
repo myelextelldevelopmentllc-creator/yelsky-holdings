@@ -729,9 +729,40 @@ function passageDate(line) {
   return Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value ? value : null;
 }
 
+// A leading date can describe a decision or notice before any workers leave.
+// Keep it out of the effective-date field and never infer it from the filing date.
+function workforceMilestone(line) {
+  const scheduled=[...line.matchAll(/\b(?:to be implemented|scheduled for implementation) on (\d{4}-\d\d-\d\d|[a-z]+\s+\d{1,2},\s+\d{4})\b/gi)];
+  if(scheduled.length) {
+    const day=scheduled.length===1 && passageDate("effective "+scheduled[0][1]);
+    return day && !/\b(?:postponed|delayed|cancell?ed|previously|rescheduled|abandoned|withdrawn|was|were)\b/i.test(line)
+      ?"Planned implementation date cue "+day:"";
+  }
+  // A filing paragraph may start with an unrelated introductory sentence.
+  // Do not choose between multiple dated sentences or combine different events.
+  const starts=line.split(/[.!?]\s+(?=On\s+)/i);
+  if(starts.length>2 || starts.length===2 && (/^On\s/i.test(starts[0]) ||
+     /\b(?:work[ -]?force|layoffs?|laid off|reduction in force|job cuts?)\b/i.test(starts[0]))) return "";
+  const lead=starts.at(-1).match(/^On\s+(\d{4}-\d\d-\d\d|[a-z]+\s+\d{1,2},\s+\d{4}),?\s+(.+)$/i);
+  if (!lead) return "";
+  const day=passageDate("effective "+lead[1]);
+  // Require a single event verb near the leading date in the first sentence.
+  const clause=lead[2].split(/[!?]|\.\s+(?=[A-Z])/)[0];
+  if(!/\b(?:work[ -]?force|layoffs?|laid off|reduction in force|job cuts?)\b/i.test(clause)) return "";
+  const actions=[...clause.matchAll(/\b(approved|announced|notified|implemented|completed|laid off)\b/gi)];
+  if(!day || actions.length!==1 || actions[0].index>120 ||
+     /\b(?:not|never|no|may|might|could|would|if|previously|until|after|before|prior|expects?|intends?)\b/i.test(clause) ||
+     /\b(?:\d{4}-\d\d-\d\d|[a-z]+\s+\d{1,2},\s+\d{4})\b/i.test(clause)) return "";
+  const names={approved:"Approval",announced:"Announcement",notified:"Notice",
+    implemented:"Implementation",completed:"Completion","laid off":"Layoff"};
+  return names[actions[0][1].toLowerCase()]+" date cue "+day;
+}
+
 // Language cues apply only to a quoted line. Never infer the employer or legal result.
 function disclosureCue(line,topic) {
-  const possible=/\b(may|might|could|would|if|potential|proposed|expects? to|plans? to|intends? to|seeks? to|pending)\b/i.test(line);
+  const wording=line.replace(/\bMay\s+\d{1,2},\s+\d{4}\b/gi," ")
+    .replace(/\b(?:approved|implemented) (?:a|the) plan to\b/gi," ");
+  const possible=/\b(may|might|could|would|if|potential|proposed|expects? to|plans? to|intends? to|seeks? to|pending)\b/i.test(wording);
   const denied=/\b(not|never|no|neither|without|denied)\b/i.test(line);
   if(topic==="Regulatory") {
     const ended=/\b(terminat(?:e|ed|ing|ion)|rescind(?:ed)?|lifted|withdrawn|dismissed|vacated)\b/i.test(line);
@@ -739,19 +770,25 @@ function disclosureCue(line,topic) {
     const action=line.replace(/\bissued (?:an? |the )?(?:news|press) release\b/gi," ");
     const opened=/\b(issued|issuance|entered into|initiated|commenced|imposed|opened)\b/i.test(action);
     const conditionalEnd=/\b(?:until|unless|subject to|request(?:ed|ing)?|seeking|seek)\b/i.test(line);
-    if(denied || possible || ended && (opened || conditionalEnd)) return "Disposition uncertain";
+    const amended=/\bamend(?:ed|ment|ments|ing)\b[^.!?]{0,100}\bconsent orders?\b|\bconsent orders?\b[^.!?]{0,45}\b(?:was|were|as) amended\b/i.test(line);
+    if(denied || possible || ended && (amended || opened || conditionalEnd)) return "Disposition uncertain";
+    if(amended) return "Amendment language";
     return ended?"Termination language":opened?"Initiation language":"Disposition unspecified";
   }
   if(topic==="Workforce") {
     const third=/\b(?:suppliers?|customers?|clients?|competitors?|contractors?|subsidiar(?:y|ies)|vendors?)\b/i.test(line);
     const self=/\b(we|our|the company|the registrant)\b/i.test(line);
     const who=third?"Other party mentioned":self?"Issuer wording":"Party unresolved";
-    const status=denied || possible?"Check qualification":/\b(implemented|completed|laid off|eliminated)\b/i.test(line)?
-      "Implementation wording":/\bapproved\b/i.test(line)?"Approval wording":"Status unresolved";
+    const status=denied || possible?"Check qualification":/\b(?:to be implemented|scheduled for implementation|will be implemented)\b/i.test(line)?
+      "Plan wording":/\b(implemented|completed|laid off|eliminated)\b/i.test(line)?
+      "Implementation wording":/\bapproved\b/i.test(line)?"Approval wording":
+      /\bnotified\b/i.test(line)?"Notification wording":
+      /\b(?:planned|plan to|plans? for|will (?:reduce|eliminate|lay off|cut|terminate|implement)|scheduled for implementation|to be implemented)\b/i.test(line)?"Plan wording":"Status unresolved";
     const pct=line.match(/\b(?:100(?:\.0+)?|\d{1,2}(?:\.\d+)?)\s*%/g) || [];
     const percentage=pct.length===1?"Percentage mentioned "+pct[0]:pct.length?"Multiple percentages":"";
     const timing=/\beffective immediately\b/i.test(line)?"Relative date only":"";
-    return [who,status,percentage,timing].filter(Boolean).join(" · ");
+    const milestone=third || denied || possible?"":workforceMilestone(line);
+    return [who,status,percentage,timing,milestone].filter(Boolean).join(" · ");
   }
   if(topic==="Tone" && /\bmaterial weakness(?:es)?\b/i.test(line)) {
     // Auditors describe testing for a risk even in a clean opinion.
@@ -913,10 +950,13 @@ function filingPassages(lines,documentName,contract=false) {
   for (const [index,line] of lines.entries()) {
     const heading=line.match(/^(?:item|section|article)\s+[\dA-Z.()\-]+\b/i);
     if (heading) section=heading[0];
-    const uncertain=/\b(?:may|might|could|would|if|possible|hypothetical|potential|risk of)\b/i.test(line);
+    const uncertain=/\b(?:may|might|could|would|if|possible|hypothetical|potential|risk of)\b/i.test(
+      line.replace(/\bMay\s+\d{1,2},\s+\d{4}\b/gi," "));
     const negated=/\b(?:not|no|never|denied|without|neither|withdrawn|rescinded)\b/i.test(line);
     const actor=line.match(/\b(?:SEC|DOJ|FTC|FDA|EPA|CFPB|OCC|Office of the Comptroller of the Currency|Federal Reserve|Department of Justice|Securities and Exchange Commission)\b/i)?.[0];
-    const effective=passageDate(line);
+    // A date in a proposed or withdrawn action cannot establish effectiveness.
+    const suspended=/\b(?:postponed|rescheduled|delayed|cancell?ed|abandoned|proposed|pending|subject to|expects? to|intends? to|plans? to)\b/i.test(line);
+    const effective=uncertain || negated || suspended ? null : passageDate(line);
     const context=[];
     for(let i=index+1;i<=index+2 && i<lines.length;i++) {
       if (/^(?:section|item|article)\s+[A-Z0-9]/i.test(lines[i])) break;
@@ -934,9 +974,9 @@ function filingPassages(lines,documentName,contract=false) {
     }
     const caveat=negated?"Negation or withdrawal":uncertain?"Conditional":"Review";
     if (!contract) {
-      if (/\b(?:layoffs?|laid off|work[ -]?force reductions?|reductions? in (?:work[ -]?)?force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i.test(line))
+      if (/\b(?:layoffs?|laid off|(?:will|plans? to) (?:cut|eliminate|terminate) (?:approximately )?[\d,]+ (?:jobs|positions|employees)|reduc(?:e|es|ed|ing) (?:its|our|the(?: company['’]s)?) (?:global )?work[ -]?force(?! (?:costs?|expenses?|spending|turnover)\b)|work[ -]?force reductions?|reductions? in (?:work[ -]?)?force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i.test(line))
       {
-        const counts=line.match(/(?<![\d.,-])\b(?:\d{1,3}(?:,\d{3})+|\d+) (?:positions|employees|jobs|workers|members of (?:its|our) workforce)\b/gi)||[];
+        const counts=line.match(/(?<![\d.,-])(?:~\s*|\b(?:about|approximately|roughly|nearly|over|under) )?\b(?:\d{1,3}(?:,\d{3})+|\d+) (?:positions|employees and contract workers|employees|jobs|workers|FTEs|staff members|staff|members of (?:its|our) workforce)\b/gi)||[];
         const detail=counts.length===1?counts[0]:counts.length?"Multiple counts · review":"Count not extracted";
         add("Workforce",caveat,detail);
       }
