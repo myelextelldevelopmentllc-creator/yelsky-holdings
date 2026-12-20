@@ -1,7 +1,7 @@
 const FMP_LABELS = {
   weightedAverageShsOut: "Basic weighted-average shares",
   weightedAverageShsOutDil: "Diluted weighted-average shares",
-  outstandingShares: "Current shares outstanding",
+  outstandingShares: "Shares outstanding",
   floatShares: "Float shares",
   freeFloat: "Free float (%)",
   revenueAvg: "Consensus annual revenue",
@@ -295,6 +295,74 @@ function renderAnalystRangeReview(host,row,entry,cutoff) {
   return {section,snapshot};
 }
 
+// Match the four observed datasets from fmp_research.py. Consensus targets
+// can be future-dated and use the separate analystRangeSnapshot contract.
+const FMP_OBSERVED_FIELDS = {
+  "income-statement": ["revenue","operatingIncome","netIncome","epsDiluted","weightedAverageShsOut","weightedAverageShsOutDil"],
+  "balance-sheet-statement": ["totalAssets","totalLiabilities","totalStockholdersEquity","cashAndCashEquivalents","shortTermDebt","longTermDebt","totalDebt"],
+  "cash-flow-statement": ["operatingCashFlow","capitalExpenditure","freeCashFlow"],
+  "shares-float": ["outstandingShares","floatShares","freeFloat"],
+};
+
+function statementProviderSnapshot(endpoint,entry,issuer,cutoff) {
+  const result={status:"unavailable",retrieved:null,rows:[],rejected:0};
+  if (!Object.hasOwn(FMP_OBSERVED_FIELDS,endpoint)) return result;
+  if (entry?.status!=="available") {
+    if (["empty","unconfigured","budget_exhausted","access_denied","rate_limited","invalid_request",
+      "not_found","server_error","provider_error","oversized","invalid_json","invalid_schema",
+      "network_error","failed","stale"].includes(entry?.status)) result.status=entry.status;
+    return result;
+  }
+  const ticker=issuer?.ticker;
+  const day=date=>calendarDay(date) && !date.startsWith("0000-");
+  const cik=id=>(typeof id==="string" || Number.isSafeInteger(id)) && /^\d{1,10}$/.test(id) && Number(id)>0;
+  const matches=r=>(r.cik===undefined || (cik(r.cik) && cik(issuer.cik) && Number(r.cik)===Number(issuer.cik))) &&
+    (r.ticker===undefined || r.ticker===ticker) && (r.exchange===undefined || r.exchange===issuer.exchange);
+  if (typeof ticker!=="string" || !/^[A-Z0-9][A-Z0-9.-]{0,18}$/.test(ticker) ||
+      !matches(entry) || (entry.symbol!==undefined && entry.symbol!==ticker))
+    return {...result,status:"issuer mismatch"};
+  const utc=entry.retrieved_at_utc;
+  if (!day(cutoff) || typeof utc!=="string" ||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(utc) ||
+      !day(utc.slice(0,10)) || !Number.isFinite(Date.parse(utc)) ||
+      new Date(utc).toISOString().slice(0,19)!==utc.slice(0,19) || utc.slice(0,10)>cutoff)
+    return {...result,status:"retrieval date unavailable"};
+  result.retrieved=utc;
+  if (!Array.isArray(entry.rows) || entry.rows.length>10) return {...result,status:"invalid rows"};
+  const fields=FMP_OBSERVED_FIELDS[endpoint], periods=new Map();
+  for (const row of entry.rows) {
+    const data=row?.values;
+    if (row?.symbol!==ticker || !matches(row) || !day(row.date) || row.date>utc.slice(0,10) ||
+        (row.currency!=null && (typeof row.currency!=="string" || !/^[A-Z]{3}$/.test(row.currency))) ||
+        !data || typeof data!=="object" || Array.isArray(data) ||
+        fields.some(k=>data[k]!=null && (!Number.isFinite(data[k]) || Math.abs(data[k])>=1e18 ||
+          (/shares|shsout/i.test(k) && data[k]<0))) ||
+        (endpoint==="shares-float" && ((data.freeFloat!=null && (data.freeFloat<0 || data.freeFloat>100)) ||
+          (data.floatShares!=null && data.outstandingShares!=null && data.floatShares>data.outstandingShares)))) {
+      result.rejected++;
+      continue;
+    }
+    // Counts and percentages need no currency. A missing currency cannot
+    // support monetary amounts, including per-share earnings.
+    const values={};
+    for (const key of fields) {
+      if (Object.hasOwn(data,key) && (row.currency || key==="freeFloat" || /shares|shsout/i.test(key)))
+        values[key]=data[key]??null;
+    }
+    if (!Object.values(values).some(Number.isFinite)) {result.rejected++; continue;}
+    const currency=row.currency??null, previous=periods.get(row.date);
+    if (previous===undefined) periods.set(row.date,{symbol:ticker,date:row.date,currency,values});
+    else if (!previous || previous.currency!==currency || fields.some(k=>previous.values[k]!==values[k])) {
+      // No version or amendment order is supplied for duplicate dates.
+      result.rejected+=previous?2:1;
+      periods.set(row.date,null);
+    }
+  }
+  result.rows=Array.from(periods.values()).filter(Boolean).sort((a,b)=>b.date.localeCompare(a.date));
+  result.status=result.rows.length?"available":result.rejected?"invalid rows":"empty";
+  return result;
+}
+
 function renderExtendedResearch(host, row, onSections) {
   if(report.sec_issuers) mountPublicFilings(host,row,report.as_of);
   renderSecComparison(host, row, report.as_of);
@@ -318,31 +386,31 @@ function renderExtendedResearch(host, row, onSections) {
     onSections([]);
     return;
   }
-  const sections = [];
-  for (const endpoint of [
-    "income-statement",
-    "balance-sheet-statement",
-    "cash-flow-statement",
-    "shares-float",
-  ]) {
-    const entry = research[endpoint] || { status: "unavailable", rows: [] };
+  const sections = [], observations = {};
+  for (const endpoint of Object.keys(FMP_OBSERVED_FIELDS)) {
+    const entry = statementProviderSnapshot(endpoint,research[endpoint],row,report.as_of);
+    observations[endpoint]=entry;
     host.append(
       line(
         endpoint.replaceAll("-", " "),
         entry.status +
-          (entry.retrieved_at_utc ? " · " + entry.retrieved_at_utc : ""),
+          (entry.retrieved ? " · " + entry.retrieved : "") +
+          (entry.rejected ? " · " + entry.rejected + " invalid or conflicting records withheld" : ""),
       ),
     );
-    if (!entry.rows?.length) continue;
+    if (!entry.rows.length) continue;
     const section = {
       title: endpoint.replaceAll("-", " "),
-      headers: ["Period / observation date", "Metric", "Value", "Currency"],
+      units: "Amounts and share counts in millions. EPS per share. Float percentage as reported.",
+      note: "Financial Modeling Prep · "+row.ticker+" · retrieved "+entry.retrieved,
+      headers: ["Period / observation date", "Metric", "Value", "Unit"],
       rows: entry.rows.flatMap((record) =>
         Object.entries(record.values).map(([key, value]) => [
           record.date,
           FMP_LABELS[key] || key.replace(/([A-Z])/g, " $1"),
           fmpValue(key, value),
-          record.currency || "Not supplied",
+          key==="freeFloat"?"%":/shares|shsout/i.test(key)?"million shares":
+            record.currency+(key==="epsDiluted"?"/share":" million"),
         ]),
       ),
     };
@@ -360,9 +428,10 @@ function renderExtendedResearch(host, row, onSections) {
   ];
   const comparison = {
     title: "Same-period USD comparison · differences require review",
+    note: "SEC and eligible Financial Modeling Prep observations. Difference equals FMP less SEC.",
     headers: ["Metric", "SEC ($m)", "FMP ($m)", "Difference ($m)"],
     rows: comparisons.map(([endpoint, field, metric]) => {
-      const record = research[endpoint]?.rows?.find(
+      const record = observations[endpoint].rows.find(
           (r) => r.date === row.period_end && r.currency === "USD",
         ),
         source = record?.values?.[field],
