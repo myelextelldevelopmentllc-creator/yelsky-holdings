@@ -375,6 +375,148 @@ function tradeBaseline(index,code,year,through) {
   return {rows,mae:mean(r=>Math.abs(r.error)),bias:mean(r=>r.error)};
 }
 
+// BEA International Transactions historical comparisons. Monetary values
+// are seasonally adjusted USD billions. Deficit magnitudes are stored negative.
+const beaBalanceFields="current gdpPct trade goods services primary secondary receipts exports goodsOut servicesOut primaryIn secondaryIn payments imports goodsIn servicesIn primaryOut secondaryOut capital financial assets liabilities derivatives discrepancy".split(" ");
+function beaBalanceHistory(editions,cutoff,through) {
+  const date=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  if(!date(cutoff)||typeof through!=="string"||!date(through.slice(0,10))||
+     !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d$/.test(through)||through>cutoff+"T23:59")
+    throw Error("Choose a valid Eastern time through the report date.");
+  const schedule=["2023-12-20","2024-03-21","2024-06-20","2024-09-19","2024-12-18","2025-03-20","2025-06-24","2025-09-23","2026-01-14","2026-03-25","2026-06-24","2026-09-24","2026-12-18"];
+  const seen=new Set(),history=new Map();
+  const quarter=n=>(2023+Math.floor(n/4))+"-Q"+(1+n%4);
+  const invalid=()=>{throw Error("Check the BEA publication, quarters and signed balances.");};
+  if(!Array.isArray(editions)||editions.length>schedule.length) invalid();
+  for(const edition of editions) {
+    const i=schedule.indexOf(edition?.known);
+    if(i<0||seen.has(i)) invalid();
+    seen.add(i);
+    const {known,issued,at,release,source,rows}=edition;
+    const period=quarter(i+2);
+    const url="https://www.bea.gov/sites/default/files/"+known.slice(0,7)+"/"+
+      (i>=9?"ita-iip":"trans")+period.at(-1)+period.slice(2,4);
+    const offset=["12","01"].includes(known.slice(5,7))?"05":"04";
+    if(issued!==known||at!==known+"T08:30:00-"+offset+":00"||release!==url+".pdf"||source!==url+"-hist.pdf") invalid();
+    if(at.slice(0,16)>through) continue;
+    if(!Array.isArray(rows)||rows.length!==2) invalid();
+    for(const [j,r] of rows.entries()) {
+      if(!r||r.period!==quarter(i+2-j)||beaBalanceFields.some(k=>!Number.isFinite(r[k])||
+        Math.abs(r[k])>1e6||Math.round(r[k]*1000)/1000!==r[k])||
+        beaBalanceFields.slice(7,19).some(k=>r[k]<0) || Math.abs(r.gdpPct)>100 ||
+        Math.sign(r.current)!==Math.sign(r.gdpPct)) invalid();
+      const errors=[
+        r.current-r.trade-r.primary-r.secondary,r.trade-r.goods-r.services,
+        r.trade-r.exports+r.imports,r.goods-r.goodsOut+r.goodsIn,r.services-r.servicesOut+r.servicesIn,
+        r.primary-r.primaryIn+r.primaryOut,r.secondary-r.secondaryIn+r.secondaryOut,
+        r.current-r.receipts+r.payments,r.financial-r.assets+r.liabilities-r.derivatives,
+        r.financial-r.current-r.capital-r.discrepancy,
+        r.receipts-r.exports-r.primaryIn-r.secondaryIn,r.payments-r.imports-r.primaryOut-r.secondaryOut,
+        r.exports-r.goodsOut-r.servicesOut,r.imports-r.goodsIn-r.servicesIn];
+      // The historical sheets publish to $1 million. Round only the residuals.
+      if(errors.some(n=>Math.abs(n)>0.0010001)) invalid();
+      const record={...r,at,known,release,source,kind:j?"Revised comparison":"First release",
+        residual:Math.round(errors[9]*1000),lending:Math.round(1000*(r.current+r.capital))/1000};
+      if(!history.has(r.period)) history.set(r.period,[]);
+      history.get(r.period).push(record);
+    }
+  }
+  if(!history.size) throw Error("No BEA edition available by that time.");
+  const results=[],lastPeriod=Array.from(history.keys()).sort().at(-1);
+  for(let i=1;i<=schedule.length+1;i++) {
+    const period=quarter(i), versions=history.get(period)||[];
+    versions.sort((a,b)=>b.at.localeCompare(a.at));
+    if(!versions.length && period>lastPeriod) break;
+    const [latest,prior]=versions;
+    results.push({period,versions,latest,prior,
+      revision:prior?Math.round(1000*(latest.current-prior.current))/1000:null});
+  }
+  return results.reverse();
+}
+
+function beaBalanceCSV(history,through) {
+  return [["through_et","period","release_time_et","edition","units","adjustment",...beaBalanceFields,
+    "current_plus_capital","rounding_residual_usd_m","current_revision_vs_prior","historical_comparisons","publication"],
+    ...history.flatMap(h=>h.versions.length?h.versions.map(v=>[through,h.period,v.at,v.kind,
+      "USD billions except gdpPct (%)","Seasonally adjusted",...beaBalanceFields.map(k=>v[k]),
+      v.lending,v.residual,v===h.latest?h.revision:null,v.source,v.release]):
+      [[through,h.period,null,"Missing edition",...Array(beaBalanceFields.length+7).fill(null)]])];
+}
+
+function initInternationalAccounts() {
+  const host=$("global-economy");
+  if(!host || !report.payments_releases?.length) return;
+  const box=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  box.id="bea-payments";box.style.gridColumn="1 / -1";box.style.minWidth="0";
+  const field=(title,type)=>{
+    const label=tn("label",title+" "),el=tn(type?"input":"select");
+    if(type) el.type=type;
+    el.setAttribute("aria-label",title);label.append(el);controls.append(label);return el;
+  };
+  const time=field("BEA known through ET","datetime-local"),period=field("Payments quarter");
+  const view=field("Payments detail"),direction=field("Trade direction"),status=tn("p","","val-note");
+  const output=tn("div");
+  time.max=time.value=report.as_of+"T23:59";
+  for(const title of ["Balances","Goods and services","Financial account"]) view.add(new Option(title,title));
+  for(const title of ["Exports first","Imports first"]) direction.add(new Option(title,title));
+  direction.parentElement.hidden=true;status.setAttribute("role","status");
+  const amount=n=>Number.isFinite(n)?n.toLocaleString("en-US",{maximumFractionDigits:3,minimumFractionDigits:3}):"—";
+  function tableLink(v,release=false) {
+    const a=tn("a",release?"Release ↗":v.known+" ↗");
+    a.href=release?v.release:v.source;a.target="_blank";a.rel="noopener noreferrer";return a;
+  }
+  function draw(reset) {
+    output.replaceChildren();status.textContent="";
+    if(reset) period.replaceChildren();
+    const trade=view.selectedIndex===1, reverse=direction.selectedIndex===1;
+    direction.parentElement.hidden=!trade;
+    try {
+      const through=time.value, history=beaBalanceHistory(report.payments_releases,report.as_of,through);
+      if(!period.options.length) for(const h of history) period.add(new Option(h.period,h.period));
+      const focus=history.find(h=>h.period===period.value);
+      if(!focus) throw Error("Select an available payments quarter.");
+      const stamp=history.find(h=>h.latest)?.latest;
+      status.textContent="BEA · United States · USD billions · seasonally adjusted · Latest eligible release "+stamp.known+
+        " at 08:30 ET · "+history.filter(h=>h.latest).length+" quarters";
+      const fields=trade?(reverse?["imports","exports","trade","goods","services"]:["exports","imports","trade","goods","services"]):
+        view.selectedIndex===2?["assets","liabilities","derivatives","financial","discrepancy"]:["current","capital","lending","financial","discrepancy"];
+      const labels={imports:"Imports",exports:"Exports",goods:"Goods net",services:"Services net",trade:"Exports − imports",
+        assets:"Assets",liabilities:"Liabilities",derivatives:"Derivatives",financial:"Financial net",current:"Current",
+        capital:"Capital",lending:"Current + capital",discrepancy:"Discrepancy"};
+      const first=focus.latest;
+      if(first) {
+        const detail=tn("div");
+        detail.append(tn("h3",focus.period+" · Release comparison"),
+          terminalTable(["BEA table","Edition",...fields.map(k=>labels[k]),"Current / GDP","Publication"],
+            focus.versions.map(v=>[tableLink(v),v.kind,...fields.map(k=>amount(v[k])),amount(v.gdpPct)+"%",tableLink(v,true)])));
+        const values=trade?
+          [["Goods","goodsOut","goodsIn","goods"],["Services","servicesOut","servicesIn","services"],["Total","exports","imports","trade"]]:
+          [["Goods and services","exports","imports","trade"],["Primary income","primaryIn","primaryOut","primary"],
+            ["Secondary income","secondaryIn","secondaryOut","secondary"],["Current account","receipts","payments","current"]];
+        detail.append(terminalTable([trade?"Trade component":"Current account",...(trade&&reverse?["Imports","Exports"]:["Receipts","Payments"]),"Signed net"],
+          values.map(([label,x,y,k])=>[label,amount(first[trade&&reverse?y:x]),amount(first[trade&&reverse?x:y]),amount(first[k])])),
+          tn("p","Financial net = assets − liabilities + derivatives. Financial net − (current + capital) − statistical discrepancy = "+
+            first.residual+" USD million from published rounding. Negative lending indicates net borrowing.","val-note"));
+        if(focus.prior) detail.append(tn("p","Revision in current balance "+amount(focus.revision)+" · Financial net "+
+          amount(first.financial-focus.prior.financial)+" · Trade "+amount(first.trade-focus.prior.trade)+" USD billion","val-note"));
+        else detail.append(tn("p","Only one eligible estimate in this archive for "+focus.period+".","val-note"));
+        output.append(detail);
+      } else output.append(tn("p","No source edition available for "+focus.period+".","val-note"));
+      output.append(tn("h3","Latest covered estimate per quarter"),
+        tb("Export BEA editions",()=>terminalCSV(beaBalanceCSV(history,through),"bea-payments-"+through.slice(0,10)+".csv")),
+        terminalTable(["Quarter",...fields.map(k=>labels[k]),"Current revision","Known"],
+          history.map(({period:p,latest:v,revision})=>[p,...fields.map(k=>amount(v?.[k])),amount(revision),v?tableLink(v):"Missing"])));
+    } catch(error){status.textContent=error.message;}
+  }
+  time.oninput=()=>draw(true);
+  period.onchange=view.onchange=direction.onchange=()=>draw(false);
+  controls.append(tb("Latest release",()=>{time.value=time.max;draw(true);}));
+  box.append(tn("summary","US balance of payments · BEA releases and revisions"),controls,status,
+    tn("p","US perspective. Receipts and payments are positive flows. Balances have their economic sign. Direction changes column order only. Each publication covers its headline quarter and the prior comparison. Later benchmark revisions outside those pairs are excluded. — means no covered estimate or revision.","val-note"),output);
+  host.before(box);draw(true);
+}
+
 ;(() => {
   "use strict";
   const byId = id => document.getElementById(id);
@@ -584,6 +726,7 @@ function tradeBaseline(index,code,year,through) {
   initCustomsDistricts(economies);
   initEnergyAssets();
   initGlobalReleases(economies);
+  queueMicrotask(initInternationalAccounts);
   const formatter = new Intl.NumberFormat("en-US",{maximumFractionDigits:4});
   const valueText = row => row == null ? "Not imported" : row.value === null ? "Not reported" : formatter.format(row.value);
   const indicatorLabel = id => indicators[id][0] + " (" + indicators[id][1] + ")";

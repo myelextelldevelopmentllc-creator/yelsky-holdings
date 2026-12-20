@@ -1,0 +1,145 @@
+[
+{
+  "known": "2023-12-20",
+  "issued": "2023-12-20",
+  "at": "2023-12-20T08:30:00-05:00",
+  "release": "https://www.bea.gov/sites/default/files/2023-12/trans323.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2023-12/trans323-hist.pdf",
+  "rows": [
+    {"period":"2023-Q3","current":-200.304,"gdpPct":-2.898,"trade":-184.737,"goods":-260.953,"services":76.216,"primary":30.007,"secondary":-45.574,"receipts":1175.811,"exports":768.601,"goodsOut":516.414,"servicesOut":252.187,"primaryIn":362.114,"secondaryIn":45.097,"payments":1376.116,"imports":953.338,"goodsIn":777.367,"servicesIn":175.971,"primaryOut":332.107,"secondaryOut":90.671,"capital":-2.106,"financial":-138.592,"assets":323.357,"liabilities":463.018,"derivatives":1.068,"discrepancy":63.818},
+    {"period":"2023-Q2","current":-216.805,"gdpPct":-3.204,"trade":-203.799,"goods":-275.5,"services":71.701,"primary":32.245,"secondary":-45.251,"receipts":1142.858,"exports":746.795,"goodsOut":497.27,"servicesOut":249.525,"primaryIn":350.315,"secondaryIn":45.749,"payments":1359.664,"imports":950.594,"goodsIn":772.77,"servicesIn":177.824,"primaryOut":318.07,"secondaryOut":91,"capital":-2.737,"financial":-140.388,"assets":201.852,"liabilities":337.499,"derivatives":-4.741,"discrepancy":79.154}
+  ]
+},
+{
+  "known": "2024-03-21",
+  "issued": "2024-03-21",
+  "at": "2024-03-21T08:30:00-04:00",
+  "release": "https://www.bea.gov/sites/default/files/2024-03/trans423.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2024-03/trans423-hist.pdf",
+  "rows": [
+    {"period":"2023-Q4","current":-194.81,"gdpPct":-2.789,"trade":-192.04,"goods":-264.948,"services":72.908,"primary":36.129,"secondary":-38.899,"receipts":1180.017,"exports":768.801,"goodsOut":514.425,"servicesOut":254.377,"primaryIn":361.625,"secondaryIn":49.591,"payments":1374.827,"imports":960.841,"goodsIn":779.372,"servicesIn":181.469,"primaryOut":325.496,"secondaryOut":88.49,"capital":-2.447,"financial":-221.117,"assets":258.959,"liabilities":469.833,"derivatives":-10.242,"discrepancy":-23.859},
+    {"period":"2023-Q3","current":-196.378,"gdpPct":-2.845,"trade":-185.857,"goods":-259.185,"services":73.327,"primary":36.933,"secondary":-47.454,"receipts":1178.113,"exports":768.156,"goodsOut":515.819,"servicesOut":252.337,"primaryIn":365.34,"secondaryIn":44.617,"payments":1374.491,"imports":954.014,"goodsIn":775.004,"servicesIn":179.01,"primaryOut":328.406,"secondaryOut":92.07,"capital":-2.105,"financial":-207.013,"assets":285.043,"liabilities":493.124,"derivatives":1.068,"discrepancy":-8.53}
+  ]
+},
+{
+  "known": "2024-06-20",
+  "issued": "2024-06-20",
+  "at": "2024-06-20T08:30:00-04:00",
+  "release": "https://www.bea.gov/sites/default/files/2024-06/trans124.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2024-06/trans124-hist.pdf",
+  "rows": [
+    {"period":"2024-Q1","current":-237.645,"gdpPct":-3.364,"trade":-204.516,"goods":-277.727,"services":73.21,"primary":12.327,"secondary":-45.456,"receipts":1201.456,"exports":787.178,"goodsOut":516.144,"servicesOut":271.034,"primaryIn":364.615,"secondaryIn":49.663,"payments":1439.101,"imports":991.695,"goodsIn":793.871,"servicesIn":197.824,"primaryOut":352.287,"secondaryOut":95.119,"capital":-1.837,"financial":-197.278,"assets":321.182,"liabilities":515.595,"derivatives":-2.865,"discrepancy":42.204},
+    {"period":"2023-Q4","current":-221.784,"gdpPct":-3.173,"trade":-194.001,"goods":-264.616,"services":70.616,"primary":15.481,"secondary":-43.264,"receipts":1184.412,"exports":777.201,"goodsOut":513.869,"servicesOut":263.332,"primaryIn":354.894,"secondaryIn":52.317,"payments":1406.196,"imports":971.202,"goodsIn":778.485,"servicesIn":192.717,"primaryOut":339.413,"secondaryOut":95.581,"capital":-1.745,"financial":-235.937,"assets":299.822,"liabilities":525.518,"derivatives":-10.242,"discrepancy":-12.408}
+  ]
+},
+{
+  "known": "2024-09-19",
+  "issued": "2024-09-19",
+  "at": "2024-09-19T08:30:00-04:00",
+  "release": "https://www.bea.gov/sites/default/files/2024-09/trans224.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2024-09/trans224-hist.pdf",
+  "rows": [
+    {"period":"2024-Q2","current":-266.787,"gdpPct":-3.724,"trade":-223.225,"goods":-297.146,"services":73.921,"primary":1.122,"secondary":-44.684,"receipts":1200.011,"exports":788.37,"goodsOut":516.708,"servicesOut":271.662,"primaryIn":362.377,"secondaryIn":49.264,"payments":1466.798,"imports":1011.595,"goodsIn":813.854,"servicesIn":197.741,"primaryOut":361.254,"secondaryOut":93.948,"capital":-1.47,"financial":-304.337,"assets":153.14,"liabilities":387.006,"derivatives":-70.471,"discrepancy":-36.081},
+    {"period":"2024-Q1","current":-240.984,"gdpPct":-3.41,"trade":-203.241,"goods":-276.947,"services":73.706,"primary":6.676,"secondary":-44.419,"receipts":1195.157,"exports":785.35,"goodsOut":516.76,"servicesOut":268.59,"primaryIn":359.632,"secondaryIn":50.176,"payments":1436.142,"imports":988.59,"goodsIn":793.707,"servicesIn":194.884,"primaryOut":352.956,"secondaryOut":94.595,"capital":-1.813,"financial":-185.817,"assets":361.707,"liabilities":544.659,"derivatives":-2.865,"discrepancy":56.98}
+  ]
+},
+{
+  "known": "2024-12-18",
+  "issued": "2024-12-18",
+  "at": "2024-12-18T08:30:00-05:00",
+  "release": "https://www.bea.gov/sites/default/files/2024-12/trans324.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2024-12/trans324-hist.pdf",
+  "rows": [
+    {"period":"2024-Q3","current":-310.948,"gdpPct":-4.237,"trade":-233.581,"goods":-307.283,"services":73.702,"primary":-15.496,"secondary":-61.871,"receipts":1205.702,"exports":809.825,"goodsOut":529.96,"servicesOut":279.865,"primaryIn":345.712,"secondaryIn":50.166,"payments":1516.651,"imports":1043.406,"goodsIn":837.243,"servicesIn":206.163,"primaryOut":361.208,"secondaryOut":112.037,"capital":-1.656,"financial":-493.626,"assets":201.853,"liabilities":716.674,"derivatives":21.195,"discrepancy":-181.021},
+    {"period":"2024-Q2","current":-275.031,"gdpPct":-3.791,"trade":-225.225,"goods":-297.172,"services":71.947,"primary":-3.828,"secondary":-45.978,"receipts":1199.661,"exports":788.54,"goodsOut":516.379,"servicesOut":272.16,"primaryIn":361.184,"secondaryIn":49.938,"payments":1474.693,"imports":1013.764,"goodsIn":813.551,"servicesIn":200.213,"primaryOut":365.012,"secondaryOut":95.916,"capital":-1.472,"financial":-218.303,"assets":183.138,"liabilities":330.969,"derivatives":-70.471,"discrepancy":58.2}
+  ]
+},
+{
+  "known": "2025-03-20",
+  "issued": "2025-03-20",
+  "at": "2025-03-20T08:30:00-04:00",
+  "release": "https://www.bea.gov/sites/default/files/2025-03/trans424.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2025-03/trans424-hist.pdf",
+  "rows": [
+    {"period":"2024-Q4","current":-303.942,"gdpPct":-4.091,"trade":-250.027,"goods":-326.078,"services":76.051,"primary":2.331,"secondary":-56.246,"receipts":1223.712,"exports":806.247,"goodsOut":519.195,"servicesOut":287.053,"primaryIn":366.279,"secondaryIn":51.186,"payments":1527.654,"imports":1056.275,"goodsIn":845.273,"servicesIn":211.002,"primaryOut":363.947,"secondaryOut":107.432,"capital":10.206,"financial":-385.291,"assets":41.353,"liabilities":406.622,"derivatives":-20.022,"discrepancy":-91.554},
+    {"period":"2024-Q3","current":-310.279,"gdpPct":-4.225,"trade":-236.344,"goods":-309.565,"services":73.22,"primary":-13.808,"secondary":-60.127,"receipts":1207.634,"exports":809.398,"goodsOut":530.019,"servicesOut":279.379,"primaryIn":347.72,"secondaryIn":50.515,"payments":1517.913,"imports":1045.743,"goodsIn":839.583,"servicesIn":206.159,"primaryOut":361.528,"secondaryOut":110.642,"capital":-1.654,"financial":-486.104,"assets":262.59,"liabilities":771.175,"derivatives":22.481,"discrepancy":-174.172}
+  ]
+},
+{
+  "known": "2025-06-24",
+  "issued": "2025-06-24",
+  "at": "2025-06-24T08:30:00-04:00",
+  "release": "https://www.bea.gov/sites/default/files/2025-06/trans125.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2025-06/trans125-hist.pdf",
+  "rows": [
+    {"period":"2025-Q1","current":-450.17,"gdpPct":-6.007,"trade":-390.601,"goods":-465.962,"services":75.362,"primary":-7.618,"secondary":-51.951,"receipts":1236.874,"exports":832.196,"goodsOut":539.034,"servicesOut":293.162,"primaryIn":355.095,"secondaryIn":49.583,"payments":1687.043,"imports":1222.797,"goodsIn":1004.997,"servicesIn":217.8,"primaryOut":362.713,"secondaryOut":101.533,"capital":6.942,"financial":-299.464,"assets":524.92,"liabilities":843.728,"derivatives":19.343,"discrepancy":143.764},
+    {"period":"2024-Q4","current":-311.967,"gdpPct":-4.198,"trade":-250.95,"goods":-328.912,"services":77.962,"primary":1.615,"secondary":-62.633,"receipts":1240.81,"exports":815.521,"goodsOut":517.926,"servicesOut":297.595,"primaryIn":378,"secondaryIn":47.288,"payments":1552.777,"imports":1066.471,"goodsIn":846.838,"servicesIn":219.633,"primaryOut":376.385,"secondaryOut":109.921,"capital":9.858,"financial":-350.788,"assets":17.497,"liabilities":348.264,"derivatives":-20.022,"discrepancy":-48.679}
+  ]
+},
+{
+  "known": "2025-09-23",
+  "issued": "2025-09-23",
+  "at": "2025-09-23T08:30:00-04:00",
+  "release": "https://www.bea.gov/sites/default/files/2025-09/trans225.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2025-09/trans225-hist.pdf",
+  "rows": [
+    {"period":"2025-Q2","current":-251.312,"gdpPct":-3.312,"trade":-190.393,"goods":-269.98,"services":79.588,"primary":-7.685,"secondary":-53.234,"receipts":1273.848,"exports":851.826,"goodsOut":550.203,"servicesOut":301.623,"primaryIn":376.087,"secondaryIn":45.935,"payments":1525.16,"imports":1042.219,"goodsIn":820.183,"servicesIn":222.035,"primaryOut":383.772,"secondaryOut":99.17,"capital":-1.906,"financial":-406.917,"assets":220.644,"liabilities":653.406,"derivatives":25.846,"discrepancy":-153.698},
+    {"period":"2025-Q1","current":-439.822,"gdpPct":-5.872,"trade":-385.499,"goods":-465.784,"services":80.285,"primary":-2.596,"secondary":-51.728,"receipts":1245.262,"exports":838.447,"goodsOut":538.929,"servicesOut":299.518,"primaryIn":358.329,"secondaryIn":48.487,"payments":1685.085,"imports":1223.945,"goodsIn":1004.713,"servicesIn":219.232,"primaryOut":360.925,"secondaryOut":100.215,"capital":6.934,"financial":-303.498,"assets":574.923,"liabilities":897.764,"derivatives":19.343,"discrepancy":129.391}
+  ]
+},
+{
+  "known": "2026-01-14",
+  "issued": "2026-01-14",
+  "at": "2026-01-14T08:30:00-05:00",
+  "release": "https://www.bea.gov/sites/default/files/2026-01/trans325.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2026-01/trans325-hist.pdf",
+  "rows": [
+    {"period":"2025-Q3","current":-226.402,"gdpPct":-2.912,"trade":-178.165,"goods":-267.357,"services":89.192,"primary":5.229,"secondary":-53.465,"receipts":1301.848,"exports":862.208,"goodsOut":547.996,"servicesOut":314.212,"primaryIn":395.215,"secondaryIn":44.426,"payments":1528.25,"imports":1040.374,"goodsIn":815.353,"servicesIn":225.02,"primaryOut":389.986,"secondaryOut":97.891,"capital":-1.101,"financial":-409.892,"assets":403.354,"liabilities":797.193,"derivatives":-16.053,"discrepancy":-182.39},
+    {"period":"2025-Q2","current":-249.217,"gdpPct":-3.27,"trade":-189.811,"goods":-270.414,"services":80.603,"primary":-5.772,"secondary":-53.634,"receipts":1277.725,"exports":852.433,"goodsOut":549.941,"servicesOut":302.491,"primaryIn":378.909,"secondaryIn":46.384,"payments":1526.942,"imports":1042.244,"goodsIn":820.356,"servicesIn":221.888,"primaryOut":384.681,"secondaryOut":100.017,"capital":-1.924,"financial":-396.736,"assets":217.724,"liabilities":640.546,"derivatives":26.086,"discrepancy":-145.595}
+  ]
+},
+{
+  "known": "2026-03-25",
+  "issued": "2026-03-25",
+  "at": "2026-03-25T08:30:00-04:00",
+  "release": "https://www.bea.gov/sites/default/files/2026-03/ita-iip425.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2026-03/ita-iip425-hist.pdf",
+  "rows": [
+    {"period":"2025-Q4","current":-190.745,"gdpPct":-2.427,"trade":-160.027,"goods":-241.458,"services":81.43,"primary":23.924,"secondary":-54.641,"receipts":1329.51,"exports":878.384,"goodsOut":563.565,"servicesOut":314.82,"primaryIn":405.711,"secondaryIn":45.415,"payments":1520.255,"imports":1038.412,"goodsIn":805.022,"servicesIn":233.389,"primaryOut":381.787,"secondaryOut":100.056,"capital":-2.933,"financial":-135.871,"assets":404.973,"liabilities":531.966,"derivatives":-8.877,"discrepancy":57.807},
+    {"period":"2025-Q3","current":-239.142,"gdpPct":-3.076,"trade":-179.411,"goods":-265.901,"services":86.49,"primary":-2.539,"secondary":-57.192,"receipts":1297.09,"exports":862.471,"goodsOut":547.025,"servicesOut":315.445,"primaryIn":389.937,"secondaryIn":44.682,"payments":1536.232,"imports":1041.882,"goodsIn":812.927,"servicesIn":228.955,"primaryOut":392.476,"secondaryOut":101.874,"capital":-1.101,"financial":-376.409,"assets":504.039,"liabilities":824.474,"derivatives":-55.974,"discrepancy":-136.166}
+  ]
+},
+{
+  "known": "2026-06-24",
+  "issued": "2026-06-24",
+  "at": "2026-06-24T08:30:00-04:00",
+  "release": "https://www.bea.gov/sites/default/files/2026-06/ita-iip126.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2026-06/ita-iip126-hist.pdf",
+  "rows": [
+    {"period":"2026-Q1","current":-226.828,"gdpPct":-2.851,"trade":-165.75,"goods":-250.859,"services":85.11,"primary":-13.295,"secondary":-47.783,"receipts":1384.557,"exports":930.385,"goodsOut":613.288,"servicesOut":317.097,"primaryIn":396.056,"secondaryIn":58.116,"payments":1611.384,"imports":1096.134,"goodsIn":864.148,"servicesIn":231.987,"primaryOut":409.351,"secondaryOut":105.899,"capital":1.365,"financial":-209.039,"assets":527.315,"liabilities":803.731,"derivatives":67.376,"discrepancy":16.423},
+    {"period":"2025-Q4","current":-221.065,"gdpPct":-2.814,"trade":-177.322,"goods":-259.389,"services":82.067,"primary":3.431,"secondary":-47.173,"receipts":1334.557,"exports":875.944,"goodsOut":561.64,"servicesOut":314.304,"primaryIn":402.187,"secondaryIn":56.426,"payments":1555.622,"imports":1053.266,"goodsIn":821.029,"servicesIn":232.237,"primaryOut":398.756,"secondaryOut":103.599,"capital":-2.808,"financial":-248.747,"assets":355.936,"liabilities":595.806,"derivatives":-8.877,"discrepancy":-24.874}
+  ]
+},
+{
+  "known": "2026-09-24",
+  "issued": "2026-09-24",
+  "at": "2026-09-24T08:30:00-04:00",
+  "release": "https://www.bea.gov/sites/default/files/2026-09/ita-iip226.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2026-09/ita-iip226-hist.pdf",
+  "rows": [
+    {"period":"2026-Q2","current":-246.023,"gdpPct":-3.029,"trade":-199.817,"goods":-291.302,"services":91.485,"primary":-11.405,"secondary":-34.802,"receipts":1444.447,"exports":967.207,"goodsOut":640.313,"servicesOut":326.893,"primaryIn":416.194,"secondaryIn":61.047,"payments":1690.471,"imports":1167.023,"goodsIn":931.615,"servicesIn":235.408,"primaryOut":427.598,"secondaryOut":95.849,"capital":1.249,"financial":-369.699,"assets":663.301,"liabilities":978.86,"derivatives":-54.139,"discrepancy":-124.925},
+    {"period":"2026-Q1","current":-212.597,"gdpPct":-2.669,"trade":-158.826,"goods":-250.93,"services":92.104,"primary":-15.775,"secondary":-37.996,"receipts":1385.661,"exports":936.061,"goodsOut":613.26,"servicesOut":322.802,"primaryIn":391.484,"secondaryIn":58.116,"payments":1598.258,"imports":1094.887,"goodsIn":864.19,"servicesIn":230.698,"primaryOut":407.259,"secondaryOut":96.112,"capital":1.503,"financial":-295.24,"assets":477.373,"liabilities":826.918,"derivatives":54.305,"discrepancy":-84.146}
+  ]
+},
+{
+  "known": "2026-12-18",
+  "issued": "2026-12-18",
+  "at": "2026-12-18T08:30:00-05:00",
+  "release": "https://www.bea.gov/sites/default/files/2026-12/ita-iip326.pdf",
+  "source": "https://www.bea.gov/sites/default/files/2026-12/ita-iip326-hist.pdf",
+  "rows": [
+    {"period":"2026-Q3","current":-361.41,"gdpPct":-4.373,"trade":-298.703,"goods":-392.244,"services":93.54,"primary":-26.405,"secondary":-36.301,"receipts":1435.785,"exports":950.64,"goodsOut":618.004,"servicesOut":332.635,"primaryIn":423.601,"secondaryIn":61.544,"payments":1797.194,"imports":1249.343,"goodsIn":1010.248,"servicesIn":239.095,"primaryOut":450.006,"secondaryOut":97.845,"capital":-0.699,"financial":-491.872,"assets":139.735,"liabilities":668.206,"derivatives":36.599,"discrepancy":-129.764},
+    {"period":"2026-Q2","current":-259.961,"gdpPct":-3.193,"trade":-203.946,"goods":-294.831,"services":90.884,"primary":-18.26,"secondary":-37.755,"receipts":1445.348,"exports":969.143,"goodsOut":640.319,"servicesOut":328.824,"primaryIn":415.119,"secondaryIn":61.087,"payments":1705.309,"imports":1173.089,"goodsIn":935.15,"servicesIn":237.939,"primaryOut":433.378,"secondaryOut":98.842,"capital":1.251,"financial":-358.225,"assets":664.133,"liabilities":946.859,"derivatives":-75.499,"discrepancy":-99.515}
+  ]
+}
+]

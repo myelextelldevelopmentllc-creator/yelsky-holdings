@@ -444,6 +444,11 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     data["bank_stress"] = _agency_editions("bank_stress.json", as_of, ("2025-09-30", "2026-06-24"))
     data["bank_credit"] = _agency_editions(
         "bank_credit.json", as_of, ("2026-05-27", "2026-11-02", "2026-11-24", "2026-12-01"))
+    data["payments_releases"] = _agency_editions("payments_releases.json", as_of, (
+        "2023-12-20", "2024-03-21", "2024-06-20", "2024-09-19", "2024-12-18",
+        "2025-03-20", "2025-06-24", "2025-09-23", "2026-01-14", "2026-03-25",
+        "2026-06-24", "2026-09-24", "2026-12-18",
+    ))
     data["nass_planting"] = _nass_planting_archive(as_of)
     page_data = write_report_chunks(data, output, target_bytes=(4 if issuer_mode else 1) * 1024 * 1024) if external_data else data
     payload = json.dumps(page_data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
