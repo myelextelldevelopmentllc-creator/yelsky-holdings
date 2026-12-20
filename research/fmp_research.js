@@ -172,6 +172,129 @@ function renderEarningsCalendar() {
     ),
   );
 }
+
+function analystRangeSnapshot(entry, ticker, cutoff) {
+  const result = {status:typeof entry?.status==="string" ? entry.status : "unavailable",
+    retrieved:null, rows:[], rejected:0, restricted:0};
+  if (!calendarDay(cutoff)) return {...result,status:"cutoff unavailable"};
+  if (typeof ticker!=="string" || !/^[A-Z0-9][A-Z0-9.-]{0,18}$/.test(ticker))
+    return {...result,status:"issuer unavailable"};
+  if (!["available","partial"].includes(result.status)) return result;
+  const receipt = entry.retrieved_at_utc;
+  if (typeof receipt!=="string" ||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(receipt) ||
+      !Number.isFinite(Date.parse(receipt)) || !calendarDay(receipt.slice(0,10)) ||
+      new Date(receipt).toISOString().slice(0,19)!==receipt.slice(0,19) ||
+      receipt.slice(0,10)>cutoff)
+    return {...result,status:"retrieval date unavailable"};
+  result.retrieved = receipt;
+  if (!Array.isArray(entry.rows)) return {...result,status:"invalid rows"};
+  const fields = ["revenueAvg","revenueLow","revenueHigh","epsAvg","epsLow","epsHigh",
+    "numAnalystsRevenue","numAnalystsEps"];
+  const ordered = (low,avg,high) => (low==null || high==null || low<=high) &&
+    (low==null || avg==null || low<=avg) && (high==null || avg==null || avg<=high);
+  const counts = ["numAnalystsRevenue","numAnalystsEps"];
+  const records = new Map();
+  for (const record of entry.rows) {
+    const data = record?.values;
+    if (record?.symbol!==ticker || !calendarDay(record?.date) ||
+        (record.currency!=null && (typeof record.currency!=="string" || !/^[A-Z]{3}$/.test(record.currency))) ||
+        !data || typeof data!=="object" || Array.isArray(data) ||
+        fields.some(k=>data[k]!=null && (!Number.isFinite(data[k]) || Math.abs(data[k])>=1e18))) {
+      result.rejected++;
+      continue;
+    }
+    const v = Object.fromEntries(fields.map(k=>[k,data[k]??null]));
+    const currency = record.currency??null;
+    if (!ordered(v.revenueLow,v.revenueAvg,v.revenueHigh) || !ordered(v.epsLow,v.epsAvg,v.epsHigh) ||
+        [v.revenueLow,v.revenueAvg,v.revenueHigh].some(x=>x!=null && x<0) ||
+        counts.some(k=>v[k]!=null && (!Number.isInteger(v[k]) || v[k]<0 || v[k]>100000))) {
+      result.rejected++;
+      continue;
+    }
+    // A provider response may include counts without a reporting currency.
+    // Avoid converting an unknown amount to USD by default.
+    if (!currency) {
+      for (const field of fields) if (!counts.includes(field)) v[field]=null;
+    }
+    if (!fields.some(k=>Number.isFinite(v[k]))) {result.rejected++;continue;}
+    const key = record.date+"|"+currency;
+    const item = {symbol:ticker,date:record.date,currency,values:v};
+    const prev = records.get(key);
+    if (prev===undefined) records.set(key,item);
+    else if (prev===null || fields.some(k=>prev.values[k]!==v[k])) {
+      // Conflicting observations in this edition have no independent vintage.
+      result.rejected+=prev===null ? 1 : 2;
+      records.set(key,null);
+    }
+  }
+  result.rows = Array.from(records.values()).filter(Boolean).sort((a,b)=>
+    a.date.localeCompare(b.date) || (a.currency||"").localeCompare(b.currency||""));
+  result.restricted = result.rows.filter(item=>!item.currency).length;
+  if (!result.rows.length) result.status=result.rejected?"invalid rows":"empty";
+  return result;
+}
+
+function analystRangeText(v,kind) {
+  const values = ["Low","Avg","High"].map(suffix=>v[kind+suffix]);
+  if (!values.some(Number.isFinite)) return "Unavailable";
+  return values.map(x=>Number.isFinite(x)?String(x):"—").join(" – ");
+}
+
+function renderAnalystRangeReview(host,row,entry,cutoff) {
+  const snapshot = analystRangeSnapshot(entry,row.ticker,cutoff);
+  const section = {
+    title:"Annual analyst estimates",
+    units:"Revenue in reported currency units. EPS in reported currency per share. Analyst counts in people.",
+    note:"Financial Modeling Prep annual targets as retrieved. Filters match the displayed table.",
+    headers:["Target date","Issuer","Currency","Revenue low / average / high",
+      "EPS low / average / high","Revenue analysts","EPS analysts","FMP retrieved UTC"],
+    rows:[]
+  };
+  const box=valElement("section",undefined,"analyst-range-review");
+  box.id="analyst-range-review";
+  box.append(valElement("h4","Annual analyst estimates and counts"),
+    valElement("p","FMP annual targets at the retrieval time. Revenue uses currency units and EPS is per share. Past target dates are historical estimates. Ratings and revisions are outside this snapshot.","val-note"));
+  const status=valElement("p","FMP analyst estimates · "+snapshot.status+
+    (snapshot.retrieved?" · retrieved "+snapshot.retrieved:"")+
+    (snapshot.rejected?" · "+snapshot.rejected+" invalid or conflicting records skipped":"")+
+    (snapshot.restricted?" · Counts only where currency is missing.":""),"val-note");
+  status.id="analyst-range-status";
+  box.append(status);
+  host.append(box);
+  if (!snapshot.rows.length) return {section,snapshot};
+  const controls=valElement("div",undefined,"val-controls");
+  function filter(label,name,all,options) {
+    const field=valElement("label",label), select=valElement("select");
+    select.setAttribute("aria-label",name);
+    select.add(new Option(all,"all"));
+    for (const option of [...new Set(options)].sort()) select.add(new Option(option,option));
+    field.append(select);
+    controls.append(field);
+    return select;
+  }
+  const year=filter("Target year","Analyst estimate year","All target years",snapshot.rows.map(r=>r.date.slice(0,4)));
+  const currency=filter("Currency","Analyst estimate currency","All currencies",snapshot.rows.map(r=>r.currency||"Not supplied"));
+  const table=valElement("div");
+  function draw() {
+    // The workbook consumes this same section object and therefore the same filtered rows.
+    section.rows=snapshot.rows.filter(item=>
+      (year.value==="all" || item.date.startsWith(year.value)) &&
+      (currency.value==="all" || (item.currency||"Not supplied")===currency.value)).map(item=>[
+        item.date,item.symbol,item.currency||"Not supplied",
+        analystRangeText(item.values,"revenue"),analystRangeText(item.values,"eps"),
+        item.values.numAnalystsRevenue??"Unavailable",item.values.numAnalystsEps??"Unavailable",
+        snapshot.retrieved
+      ]);
+    table.replaceChildren(section.rows.length?renderFinancialTable(section):
+      valElement("p","No estimates match this filter.","val-note"));
+  }
+  year.onchange=currency.onchange=draw;
+  box.append(controls,table);
+  draw();
+  return {section,snapshot};
+}
+
 function renderExtendedResearch(host, row, onSections) {
   if(report.sec_issuers) mountPublicFilings(host,row,report.as_of);
   renderSecComparison(host, row, report.as_of);
@@ -201,7 +324,6 @@ function renderExtendedResearch(host, row, onSections) {
     "balance-sheet-statement",
     "cash-flow-statement",
     "shares-float",
-    "analyst-estimates",
   ]) {
     const entry = research[endpoint] || { status: "unavailable", rows: [] };
     host.append(
@@ -227,6 +349,8 @@ function renderExtendedResearch(host, row, onSections) {
     sections.push(section);
     host.append(renderFinancialTable(section));
   }
+  const analystReview=renderAnalystRangeReview(host,row,research["analyst-estimates"],report.as_of);
+  if (analystReview.snapshot.rows.length) sections.push(analystReview.section);
   const comparisons = [
     ["income-statement", "revenue", "revenue"],
     ["income-statement", "operatingIncome", "operating_income"],
@@ -363,6 +487,8 @@ function renderExtendedResearch(host, row, onSections) {
       ["Provider", "Financial Modeling Prep"],
       ["Company", row.ticker],
       ["Report cutoff", report.as_of],
+      ["FMP analyst availability", analystReview.snapshot.status],
+      ["Analyst retrieval UTC", analystReview.snapshot.retrieved||"No eligible receipt"],
       [
         "Period basis",
         "Annual source statements and annual consensus estimates; not NTM.",
