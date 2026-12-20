@@ -896,3 +896,190 @@ function initBankStress() {
   host.before(box);update("date");
 }
 if(typeof document!=="undefined" && typeof report!=="undefined") queueMicrotask(initBankStress);
+
+// FDIC QBP condition data in USD millions, with each published vintage
+// isolated. FRED labels quarterly levels by the first month of the quarter.
+function publicBankCredit(editions,cutoff,through,vintage=null) {
+  const {check,day}=aggregateTools;
+  check(day(through)&&day(cutoff)&&through<=cutoff,"Choose a credit release date through the report cutoff.");
+  check(Array.isArray(editions)&&editions.length<=4,"Invalid credit archive.");
+  const dates={"FDIC Table II-A":"2026-05-27",SLOOS:"2026-11-02","FDIC QBP":"2026-11-24","H.15":"2026-12-01"};
+  const codes={
+    "FDIC QBP":"QBPBSNUMINST QBPBSTAS QBPBSTASTLN QBPBSTASTLNLESSRES QBPBSTLKDP QBPBSTLKDPDOFFDP QBPBSTLKFHLB QBPBSTLKTEQK QBPBSLN30889 QBPBSLN90 QBPBSLNNAC QBPLNTLNNCUR QBPLNTLNNTCGOFFR QBPLNTLN3089DUR",
+    SLOOS:"DRTSCILM","H.15":"MPRIME GS3M"
+  };
+  const info=new Map(), streams=new Map();
+  const expected=["2025-Q1","2025-Q4","2026-Q1"];
+  const validAmount=n=>Number.isFinite(n)&&Math.abs(n)<=1e10;
+  const quarter=n=>(Math.floor(n/4))+"-Q"+(n%4+1);
+  for(const item of editions) {
+    check(item&&Object.hasOwn(dates,item.kind)&&item.known===dates[item.kind]&&item.issued===item.known,
+      "Invalid agency or publication date.");
+    if(item.known>through) continue;
+    const {kind,source,fields,rows}=item, original=kind==="FDIC Table II-A", profile=kind==="FDIC QBP";
+    check(!info.has(kind)&&Array.isArray(rows)&&rows.length===(original?3:43),"Missing or duplicate credit edition or rows.");
+    if(original || profile) {
+      const schema=original?"period institutions assets loans reserves deposits domestic equity late noncurrent":
+        "period institutions assets loans reserves deposits domestic advances equity late past90 nonaccrual noncurrentPct chargeOffPct latePct";
+      check(JSON.stringify(fields)===JSON.stringify(schema.split(" ")) &&
+        source===(original?"https://www.fdic.gov/quarterly-banking-profile/quarterly-banking-profile-first-quarter-2026.pdf#page=11":
+          "https://fred.stlouisfed.org/release/tables?eid=1217638&rid=482"),"Check the FDIC columns and publication.");
+    }
+    if(!original) check(JSON.stringify(item.codes)===JSON.stringify(codes[kind].split(" ")),"Wrong FRED series.");
+    const byPeriod=new Map();
+    for(const [i,row] of rows.entries()) {
+      const size=original||profile?fields.length:kind==="SLOOS"?2:7;
+      check(Array.isArray(row)&&row.length===size && row[0]===(original?expected[i]:quarter(2016*4+i)) &&
+        row.slice(1).every(validAmount),"Missing, malformed or duplicate quarter.");
+      const [period,...values]=row;
+      if(original||profile) {
+        const r=Object.fromEntries(fields.map((key,j)=>[key,row[j]]));
+        if(profile) r.noncurrent=r.past90+r.nonaccrual;
+        check(values.every(n=>n>=0) && Number.isSafeInteger(r.institutions)&&r.institutions>0&&
+          r.loans>0&&r.loans<=r.assets && r.deposits>0&&r.deposits<=r.assets &&
+          r.domestic<=r.deposits && r.equity<=r.assets && r.noncurrent+r.late<=r.loans && r.reserves<=r.loans,
+          "Check FDIC balances, units and institution count.");
+        const lateRate=100*r.late/r.loans,noncurrentRate=100*r.noncurrent/r.loans;
+        if(profile) check(Math.abs(noncurrentRate-r.noncurrentPct)<1e-8 && Math.abs(lateRate-r.latePct)<1e-8 &&
+          r.chargeOffPct<=100,"Reported credit rates and balances do not reconcile.");
+        byPeriod.set(period,{...r,lateRate,noncurrentRate,delinquency:lateRate+noncurrentRate,
+          coverage:r.noncurrent?100*r.reserves/r.noncurrent:null,loanDeposit:100*r.loans/r.deposits,
+          equityRatio:100*r.equity/r.assets});
+      } else {
+        check(values.every(n=>Math.abs(n)<=100),"Check the survey or reference rates.");
+        if(kind==="SLOOS") byPeriod.set(period,values[0]);
+        else {
+          const [p1,p2,p3,t1,t2,t3]=values;
+          const bp=(a,b,c)=>Math.round(100*a)+Math.round(100*b)+Math.round(100*c);
+          byPeriod.set(period,{monthly:values,spread:(bp(p1,p2,p3)-bp(t1,t2,t3))/3});
+        }
+      }
+    }
+    info.set(kind,item);
+    streams.set(kind,byPeriod);
+  }
+  const choices=["FDIC QBP","FDIC Table II-A"].filter(k=>info.has(k));
+  check(choices.length,"No packaged FDIC edition published through this date.");
+  const key=vintage??choices[0];
+  check(choices.includes(key),"Choose a published FDIC edition.");
+  const base=streams.get(key), rates=streams.get("H.15"), survey=streams.get("SLOOS");
+  const periods=Array.from(base.keys());
+  const ordinal=s=>Number(s.slice(0,4))*4+Number(s.at(-1))-1;
+  const records=[];
+  for(let n=ordinal(periods[0]);n<=ordinal(periods.at(-1));n++) {
+    const period=quarter(n), row=base.get(period);
+    if(!row) {records.push({period,missing:true,signal:"No FDIC row in this edition"});continue;}
+    const prev=base.get(quarter(n-1)), prior=base.get(quarter(n-4));
+    const r=rates?.get(period), last=rates?.get(quarter(n-1));
+    const growth=prev?100*(row.loans/prev.loans-1):null;
+    const signal=!prev?"Missing prior quarter":!r||!last?"Spread edition absent":
+      growth<0 && r.spread>last.spread && row.delinquency>prev.delinquency?"Watch":"Criteria unmet";
+    records.push({...row,growth,depositYoy:prior?100*(row.deposits/prior.deposits-1):null,
+      loanYoy:prior?100*(row.loans/prior.loans-1):null,signal,spread:r?.spread??null,
+      monthly:r?.monthly,tightening:survey?.get(period)??null,changeBp:prev?100*(row.delinquency-prev.delinquency):null,
+      spreadChange:r&&last?r.spread-last.spread:null});
+  }
+  return {records:records.reverse(),edition:info.get(key),choices,through,
+    conditions:["SLOOS","H.15"].filter(k=>info.has(k)).map(k=>info.get(k))};
+}
+
+function bankCreditCSV(book,rows) {
+  const {edition:e,conditions,through}=book;
+  const [survey,rates]=["SLOOS","H.15"].map(k=>conditions.find(item=>item.kind===k));
+  return [["period","scope","released_through","fdic_edition","fdic_known","fdic_source","fdic_series","institutions",
+    "assets_usd_m","loans_usd_m","reserves_usd_m","deposits_usd_m","domestic_deposits_usd_m","equity_usd_m","fhlb_advances_usd_m",
+    "late_30_89_usd_m","past_90_usd_m","nonaccrual_usd_m","noncurrent_usd_m","noncurrent_pct","coverage_pct","loans_deposits_pct",
+    "loan_qoq_pct","loan_yoy_pct","deposit_yoy_pct","delinquency_pct","delinquency_change_bp","charge_off_pct_annualized",
+    "net_tightening_pct","DRTSCILM_updated","MPRIME_1","MPRIME_2","MPRIME_3","GS3M_1","GS3M_2","GS3M_3","H15_updated",
+    "prime_less_treasury_bp","spread_change_bp","joint_pressure"],
+    ...rows.map(r=>[r.period,"All FDIC-insured institutions",through,e.kind,e.known,e.source,e.codes?.join(" "),
+      r.institutions,r.assets,r.loans,r.reserves,r.deposits,r.domestic,r.equity,r.advances,r.late,r.past90,r.nonaccrual,r.noncurrent,
+      r.noncurrentRate,r.coverage,r.loanDeposit,r.growth,r.loanYoy,r.depositYoy,r.delinquency,r.changeBp,r.chargeOffPct,
+      r.tightening,survey?.known,...(r.monthly??Array(6).fill(null)),rates?.known,r.spread,r.spreadChange,r.signal])];
+}
+
+// Published quarterly comparisons sit beside the optional private reader.
+function initBankCredit() {
+  const host=$("release-analysis");
+  if(!host || !report.bank_credit?.length) return;
+  const box=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  box.id="bank-credit-history";box.style.gridColumn="1 / -1";box.style.minWidth="0";
+  function field(title,type) {
+    const label=tn("label",title+" "),el=tn(type?"input":"select");
+    if(type) el.type=type;
+    el.setAttribute("aria-label",title);label.append(el);controls.append(label);
+    return el;
+  }
+  const day=field("Credit data through","date"), edition=field("FDIC edition"), end=field("Credit quarter");
+  const span=field("Credit history"), mode=field("Bank measure");
+  day.max=day.value=report.as_of;
+  for(const n of [4,12,43]) span.add(new Option(n===43?"All earlier quarters":n+" quarters",String(n)));
+  for(const name of ["Loan quality","Funding and capital","Credit conditions"]) mode.add(new Option(name,name));
+  const status=tn("p","","val-note"),result=tn("div");status.setAttribute("role","status");
+  const num=(n,d=2)=>Number.isFinite(n)?n.toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d}):"—";
+  const pct=n=>Number.isFinite(n)?num(n,3)+"%":"—";
+  function link(label,url) {
+    const el=tn("a",label);el.href=url;el.rel="noopener noreferrer";el.target="_blank";return el;
+  }
+  function draw(reset) {
+    result.replaceChildren();status.textContent="";
+    if(reset==="date") edition.replaceChildren();
+    if(reset) end.replaceChildren();
+    try {
+      const book=publicBankCredit(report.bank_credit,report.as_of,day.value,edition.value||null);
+      const {records,edition:e,conditions}=book;
+      if(!edition.options.length) for(const k of book.choices) {
+        const known=report.bank_credit.find(entry=>entry.kind===k).known;
+        edition.add(new Option(known+" · "+k,k));
+      }
+      if(!end.options.length) for(const r of records) end.add(new Option(r.period,r.period));
+      const rows=records.filter(r=>r.period<=end.value).slice(0,Number(span.value));
+      const current=rows[0];
+      if(!current) throw Error("Choose a covered quarter.");
+      status.textContent="All FDIC-insured institutions · USD millions · NSA · FDIC "+e.known+
+        (e.kind==="FDIC QBP"?" · Revised history":" · Table II-A comparison columns")+
+        conditions.map(c=>" · "+c.kind+" update "+c.known).join("")+
+        " · "+rows.filter(r=>!r.missing).length+" of "+rows.length+" displayed periods reported";
+      const descriptions=[
+        ["Institutions","Loans","30–89 days late","Noncurrent","Noncurrent / loans","Reserves","Coverage","Net charge-offs*"],
+        ["Assets","Total deposits","Domestic","Deposit YoY","Loans / deposits","FHLB advances","Equity","Equity / assets"],
+        ["Loan QoQ","Loan YoY","Delinquency","Change (bp)","Net tightening","Prime spread (bp)","Change (bp)","Joint pressure"]
+      ];
+      const index=mode.selectedIndex;
+      const columns=r=>r.missing?["No FDIC row",...Array(7).fill(null)]:index===0?
+        [r.institutions,num(r.loans,3),num(r.late,3),num(r.noncurrent,3),pct(r.noncurrentRate),num(r.reserves,3),pct(r.coverage),pct(r.chargeOffPct)]:
+        index===1?[num(r.assets,3),num(r.deposits,3),num(r.domestic,3),pct(r.depositYoy),pct(r.loanDeposit),num(r.advances,3),num(r.equity,3),pct(r.equityRatio)]:
+        [pct(r.growth),pct(r.loanYoy),pct(r.delinquency),num(r.changeBp),pct(r.tightening),num(r.spread),num(r.spreadChange),r.signal];
+      result.append(terminalTable(["Quarter",...descriptions[index]],rows.map(r=>[r.period,...columns(r)])),
+        tb("Export credit evidence",()=>terminalCSV(bankCreditCSV(book,rows),"fdic-"+current.period+"-"+e.known+".csv")),
+        link("FDIC · "+e.kind+" ↗",e.source));
+      if(!current.missing) {
+        const notes=tn("p",current.period+" · "+current.institutions+" institutions · "+num(current.noncurrent,3)+
+          " noncurrent"+(current.past90!=null?" = "+num(current.past90,3)+" at least 90 days late + "+num(current.nonaccrual,3)+" nonaccrual":"")+
+          " · Loans "+num(current.loans,3)+" · Deposits "+num(current.deposits,3),"val-note");
+        result.append(notes);
+        if(index===2&&current.monthly) result.append(tn("p",current.period+" monthly inputs (%) · Prime "+
+          current.monthly.slice(0,3).map(v=>num(v)).join(" / ")+" · Treasury "+
+          current.monthly.slice(3).map(v=>num(v)).join(" / "),"val-note"));
+      }
+      const sources=tn("details");
+      sources.append(tn("summary","Sources, timing and method"),
+        tn("p","Point-in-time balances. Noncurrent includes nonaccrual and 90+ days overdue. Delinquency also includes 30–89 days late. Both divide by total loans and leases before reserves. Coverage divides reserves by noncurrent loans. * Annualized quarterly net charge-offs measure losses after recoveries. Default counts are separate.","val-note"),
+        tn("p","Watch requires shrinking loans from the preceding quarter, a wider spread and rising delinquency together. Quarterly spread averages three monthly bank prime rates less three-month constant-maturity Treasury yields, in basis points. Prime averages daily values and Treasury averages business days. This lending benchmark differs from a traded credit spread.","val-note"),
+        tn("p","Net tightening is the domestic bank survey balance for large and middle-market commercial and industrial loans, by survey quarter. It describes changes over the prior three months. Survey values and rates use their own dated updates. Earlier observations reflect revisions in the chosen editions. Historical comparisons only, with no real-time crisis signal.","val-note"));
+      for(const item of [e,...conditions]) {
+        if(!item.codes) continue;
+        const line=tn("p",item.kind+" · "+item.known+" via FRED · ","val-note");
+        for(const code of item.codes) line.append(link(code,"https://fred.stlouisfed.org/series/"+code)," ");
+        sources.append(line);
+      }
+      result.append(sources);
+    } catch(error){status.textContent=error.message;}
+  }
+  day.oninput=()=>draw("date");edition.onchange=()=>draw("edition");
+  end.onchange=mode.onchange=span.onchange=()=>draw();
+  box.append(tn("summary","US banking · loan quality, funding and credit conditions"),controls,status,
+    tn("p","Credit fields use the updates available by the chosen date. Missing quarters stay visible. The quarter selector changes observation time only. — indicates an absent field or comparison.","val-note"),result);
+  host.before(box);draw("date");
+}
+if(typeof document!=="undefined" && typeof report!=="undefined") queueMicrotask(initBankCredit);

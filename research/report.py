@@ -442,6 +442,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         template = template.replace('<html lang="en">', '<html lang="en" data-theme="dark" data-preparing="true">', 1)
     data["nass_corn"] = _nass_corn_archive(as_of)
     data["bank_stress"] = _agency_editions("bank_stress.json", as_of, ("2025-09-30", "2026-06-24"))
+    data["bank_credit"] = _agency_editions(
+        "bank_credit.json", as_of, ("2026-05-27", "2026-11-02", "2026-11-24", "2026-12-01"))
     data["nass_planting"] = _nass_planting_archive(as_of)
     page_data = write_report_chunks(data, output, target_bytes=(4 if issuer_mode else 1) * 1024 * 1024) if external_data else data
     payload = json.dumps(page_data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
