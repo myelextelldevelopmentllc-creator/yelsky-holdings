@@ -89,6 +89,11 @@ const GraphitePlots = (() => {
     const months = new Map(), pairs = [];
     let atr = 0;
     const market = new Map();
+    let firstPair=null, lastPair=null, referenceEnd=null;
+    for(const point of reference) {
+      if(point.date>end) break;
+      referenceEnd=point.date;
+    }
     for (let i=1;i<reference.length && reference[i].date<=end;i++) {
       const a=reference[i-1], b=reference[i];
       market.set(a.date+"/"+b.date,b.close/a.close-1);
@@ -99,7 +104,11 @@ const GraphitePlots = (() => {
       atr = i<14 ? atr+tr : (13*atr+tr)/14;
       if (i===13) atr /= 14;
       const r = prev && market.get(prev.date+"/"+p.date);
-      if (Number.isFinite(r)) pairs.push([r,p.close/close-1]);
+      if (Number.isFinite(r)) {
+        firstPair ??= prev.date;
+        lastPair=p.date;
+        pairs.push([r,p.close/close-1]);
+      }
       const m = +p.date.slice(0,4)*12 + Number(p.date.slice(5,7))-1;
       months.set(m,p);
     }
@@ -113,9 +122,11 @@ const GraphitePlots = (() => {
     const mx = pairs.reduce((s,p)=>s+p[0],0)/n, my = pairs.reduce((s,p)=>s+p[1],0)/n;
     const variance = pairs.reduce((s,[x])=>s+(x-mx)**2,0);
     const cov = pairs.reduce((s,[x,y])=>s+(x-mx)*(y-my),0);
-    const beta = n>=30 && variance>1e-15 ? cov/variance : null;
+    // Coincident last prices alone do not establish a shared final return.
+    const aligned=lastPair===end;
+    const beta = aligned && n>=30 && variance>1e-15 ? cov/variance : null;
     return {end, start, high, low, observations:window.length, short:bars[0].date>start,
-      atr:bars.length>=14?atr:null, beta, n, season};
+      atr:bars.length>=14?atr:null, beta, n, season, firstPair, lastPair, referenceEnd, aligned};
   }
   return {parse, resample, relative, dailyStudies, enterBars};
 })();
@@ -301,7 +312,8 @@ function initGraphitePlots() {
     const num = v => Number.isFinite(v) ? v.toLocaleString("en-US",{maximumFractionDigits:6}) : "—";
     const closes=source.points.filter(p=>p.date<=d.end).map(p=>({date:p.date,value:p.close}));
     const refCloses=(ref?.points||[]).filter(p=>p.date<=d.end).map(p=>({date:p.date,value:p.close}));
-    const daily=TerminalMath.dailyWindow(closes), paired=daily && TerminalMath.dailyWindow(refCloses);
+    const daily=TerminalMath.dailyWindow(closes), referenceDaily=TerminalMath.dailyWindow(refCloses);
+    const paired=daily && referenceDaily && d.aligned;
     const study=(name,n)=>TerminalMath.technical(closes,name,n).at(-1)?.value;
     const pair=paired?TerminalMath.returnCorrelation(closes,refCloses):null;
     const rangeStart=closes.findIndex(p=>p.date>d.start);
@@ -318,7 +330,13 @@ function initGraphitePlots() {
       [[study("macd"),study("macd-signal"),study("macd-histogram"),study("volatility",20),pair?.value].map(num)]);
     signal.id="gp-signals";
     block.append(latest,signal);
-    if (!daily || (ref && !paired)) block.append(tn("p","Sparse history. Daily ATR, beta and correlation require sufficiently frequent inputs. Volatility checks its own 20-return window.","val-note"));
+    if(ref) {
+      const coverage=d.n?d.firstPair+" to "+d.lastPair:"none";
+      block.append(tn("p","Reference through "+(d.referenceEnd||"no eligible observation")+
+        " · Matched intervals "+coverage+(d.aligned?".":
+          ". Beta and correlation withheld. The last return interval must match the chart end."),"val-note"));
+    }
+    if (!daily || (ref && !referenceDaily)) block.append(tn("p","Sparse history. Daily ATR, beta and correlation require sufficiently frequent inputs. Volatility checks its own 20-return window.","val-note"));
     if (Date.parse(report.as_of)-Date.parse(d.end)>7*86400000)
       block.append(tn("p","Historical observations end more than seven days before the report cutoff.","val-note"));
     const detail = tn("details");
@@ -333,7 +351,7 @@ function initGraphitePlots() {
         num(mean),values.filter(v=>v>0).length,num(Math.min(...values)),num(Math.max(...values))]);
     }
     detail.append(tn("p","Raw local bars through the chart end, including earlier history. No split or dividend correction. "+
-      "Range uses observed highs and lows after "+d.start+". Gaps may bias results. ATR needs 14 bars. "+
+      "Range uses observed highs and lows over 364 days after "+d.start+". Gaps may bias results. ATR needs 14 bars. "+
       "Beta uses at least 30 matching daily return intervals and a varying reference. "+
       "Seasonality uses successive last observed closes with a following month present. Verify calendar coverage.","val-note"));
     detail.append(tn("p","Periods count observations. Bands use two population standard deviations. Signal uses a 9-observation EMA of MACD. Histogram equals MACD less signal. Sample volatility uses log returns and 252 sessions. Log correlation and simple-return beta use identical date pairs. A dash means insufficient or undefined inputs. No exchange calendar validation.","val-note"));
