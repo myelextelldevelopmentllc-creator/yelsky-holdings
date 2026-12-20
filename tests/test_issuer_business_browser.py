@@ -61,6 +61,9 @@ class IssuerBusinessBrowser(unittest.TestCase):
             security = page.locator("#terminal-alert-security")
 
             def select(ticker):
+                picker = page.locator(".security-picker")
+                if not picker.evaluate("el => el.open"):
+                    picker.locator(":scope > summary").click()
                 page.locator("#terminal-search").fill(ticker)
                 hits = page.locator("#terminal-search-results")
                 if not hits.evaluate("el => el.parentElement.open"):

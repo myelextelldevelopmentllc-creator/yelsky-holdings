@@ -1,5 +1,13 @@
 // Optional navigation around the existing workspaces. Research records stay with their original owners.
 let terminalShell = null;
+let publicationRouter = null;
+function savedPublication(state) {
+  const target=state?.yelskyShell?.target;
+  const code=target ? (target.route==="desk" && target.tab===null && !target.panel &&
+    (target.key==null || typeof target.key==="string") ? target.publication : null) :
+    state?.yelskyPublication;
+  return publicationRouter?.valid(code) ? code : null;
+}
 
 // Only declared destinations may be visited from saved browser data. Labels and
 // keywords are static: never index uploaded content, notes or account settings.
@@ -212,21 +220,28 @@ function initTerminalShell() {
       return;
     }
     const group=area.querySelector('select[aria-label="Indicator group"]');
-    if(!group) return;
-    group.value=item[2];
-    group.dispatchEvent(new Event("change"));
+    if(group && code!=="MACRO") {
+      group.value=item[2];
+      group.dispatchEvent(new Event("change"));
+    }
     const detail=item[3] && $(item[3]);
     if(detail) detail.open=true;
     if(!load.disabled && !area.querySelector("[data-series]")) load.click();
   }
+  // All publication entry points use the same declared codes, including
+  // direct monitor actions, command search, pinned views and history.
+  publicationRouter = {
+    valid(code) {
+      return !!report.sec_issuers && publications.some(([key])=>key===code);
+    },
+    enter(code) {
+      activeDetail = code ? {route:"desk", tab:null, publication:code} : null;
+      if (code) showPublication(code);
+    }
+  };
   function openDetail(target) {
     activeDetail = null;
     const {route, tab} = target;
-    if (route === "desk" && target.publication) {
-      activeDetail = {route, tab, publication: target.publication};
-      showPublication(target.publication);
-      return;
-    }
     const item = destinationFor(target);
     if (!item) return;
     const panel = destinationPanel(item.panel);
@@ -247,12 +262,14 @@ function initTerminalShell() {
     if (savedLayout) layout = loadLayout(savedLayout);
     // Entering the journal renders its form immediately for the selected issuer.
     if (Object.hasOwn(target, "key")) selectKey(target.key);
-    navigateWorkspace(target.route);
+    navigateWorkspace(target.route,true,target.publication);
     if (target.tab && terminalState.tab !== target.tab) terminalTab(target.tab);
     if (report.sec_issuers && target.tab==="charts" && terminalState.selected)
       terminalLoadHistory(terminalState.selected);
-    $("main-content").focus({preventScroll: true});
-    openDetail(target);
+    if (!target.publication) {
+      $("main-content").focus({preventScroll: true});
+      openDetail(target);
+    }
   }
   function addEntries(host, items, describe, open, remove) {
     host.replaceChildren();
@@ -418,6 +435,7 @@ function initTerminalShell() {
     layout.entities[slot("research")] = target.key;
     const previous = history.state?.yelskyShell?.target;
     const state = {...history.state, yelskyShell: {target, layout}};
+    delete state.yelskyPublication;
     // The legacy router already pushes when the hash changes. Same-hash company/tab changes need an entry here.
     if (push && validTarget(previous) && !same(previous, target)) history.pushState(state, "");
     else history.replaceState(state, "");
@@ -445,8 +463,10 @@ function initTerminalShell() {
         layout = loadLayout(saved.layout);
         selectKey(saved.target.key);
       }
-      navigateWorkspace(location.hash, false);
-      if (hasTarget) {
+      const publication=savedPublication(history.state);
+      navigateWorkspace(location.hash, false, publication);
+      if (hasTarget && !publication) {
+        if (route==="desk" && !saved.target.panel) $("main-content").focus({preventScroll:true});
         if (saved.target.tab && terminalState.tab !== saved.target.tab) terminalTab(saved.target.tab);
         openDetail(saved.target);
       }
@@ -577,7 +597,7 @@ function initTerminalShell() {
     if(!commandActions.length) results.append(tn("p",saved?"No matching saved entries.":"No matching function or published company."));
   }
   function enable(on, fromLoad = false) {
-    if (!on) activeDetail = null;
+    if (!on && !activeDetail?.publication) activeDetail = null;
     if (on && !byKey) byKey = new Map(report.rows.map(row => [securityKey(row), row]));
     terminalShell = on ? {changed, restore, commands} : null;
     document.documentElement.dataset.shell = on ? "v2" : "classic";
@@ -694,6 +714,8 @@ function initTerminalShell() {
     if ($("shell-navigation").open) renderShelf();
   });
   if (readPreference(prefix + "enabled", report.sec_issuers ? "true" : "false") === "true") enable(true, true);
+  else if (savedPublication(history.state))
+    navigateWorkspace(location.hash, false, savedPublication(history.state));
 }
 
 

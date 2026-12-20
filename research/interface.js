@@ -80,21 +80,35 @@ function normalizeView(hash) {
         ? name
         : "desk";
 }
-function navigateWorkspace(view, changeHistory = true) {
-  view = normalizeView(view);
-  const section = view === "watchlist" ? "universe" :
-    ["brain", "investments"].includes(view) ? "terminal" : view === "storage" ? "data" : view;
-  for (const panel of document.querySelectorAll("[data-workspace]"))
-    panel.hidden = panel.dataset.workspace !== section;
+function setWorkspaceHeading(view, publication) {
+  const macro = $("graphite-functions")?.querySelector('[data-function="MACRO"]');
+  const economic = !!(macro && view === "desk" && publication);
   for (const link of document.querySelectorAll("[data-route]")) {
-    const active = link.dataset.route === view;
+    const active = !economic && link.dataset.route === view;
     link.classList.toggle("active", active);
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
     if (active && link.closest(".side-drawer")) link.closest(".side-drawer").open = true;
   }
-  document.title = viewNames[view] + " — YELSKY HOLDINGS";
-  $("view-name").textContent = viewNames[view];
+  if (macro) {
+    if (economic) macro.setAttribute("aria-current","page");
+    else macro.removeAttribute("aria-current");
+  }
+  const heading = $("view-name");
+  if (economic) heading.dataset.publication = publication;
+  else delete heading.dataset.publication;
+  heading.textContent = economic ? (publication === "MACRO" ? "Economy" : "Economy · " + publication) : viewNames[view];
+  document.title = heading.textContent + " — YELSKY HOLDINGS";
+}
+function navigateWorkspace(view, changeHistory = true, requestedPublication = null) {
+  view = normalizeView(view);
+  const section = view === "watchlist" ? "universe" :
+    ["brain", "investments"].includes(view) ? "terminal" : view === "storage" ? "data" : view;
+  for (const panel of document.querySelectorAll("[data-workspace]"))
+    panel.hidden = panel.dataset.workspace !== section;
+  const publication = view === "desk" && publicationRouter?.valid(requestedPublication)
+    ? requestedPublication : null;
+  setWorkspaceHeading(view, publication);
   if (view === "watchlist" && !watchlistOnly) {
     $("search").value = "";
     $("industry").value = "all";
@@ -124,10 +138,16 @@ function navigateWorkspace(view, changeHistory = true) {
   if (view === "terminal") terminalTab("snapshot");
   if (view === "brain") terminalTab("brain");
   if (view === "investments") terminalTab("investments");
-  if (changeHistory && location.hash !== "#" + view)
-    history.pushState(null, "", location.href.split("#")[0] + "#" + view);
-  terminalShell?.changed();
+  if (changeHistory && location.hash !== "#" + view) {
+    history.pushState(publication ? {yelskyPublication:publication} : null, "", location.href.split("#")[0] + "#" + view);
+  } else if (changeHistory && view === "desk" && !terminalShell &&
+      savedPublication(history.state) !== publication) {
+    // Hidden terminal tools still allow Back between the monitor and Economy.
+    history.pushState(publication ? {yelskyPublication:publication} : null, "");
+  }
   window.scrollTo({ top: 0, behavior: "auto" });
+  publicationRouter?.enter(publication);
+  terminalShell?.changed();
   if (view === "storage") requestAnimationFrame(() =>
     $("private-storage").scrollIntoView({ behavior: "auto", block: "start" }));
 }
@@ -803,7 +823,11 @@ for (const link of document.querySelectorAll('a[href^="#"]')) {
 }
 function followWorkspaceHistory() {
   if (terminalShell) terminalShell.restore();
-  else navigateWorkspace(location.hash, false);
+  else {
+    const publication=savedPublication(history.state);
+    navigateWorkspace(location.hash, false, publication);
+    if (!publication && normalizeView(location.hash)==="desk") $("main-content").focus({preventScroll:true});
+  }
 }
 window.addEventListener("popstate", followWorkspaceHistory);
 window.addEventListener("hashchange", followWorkspaceHistory);

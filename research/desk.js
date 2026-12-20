@@ -676,7 +676,7 @@ function initIssuerMonitor() {
     ["GP", "Charts", () => open(terminalState.selected, "charts")],
     ["SPLC", "Exposure", () => navigateWorkspace("exposure")],
     ["ATLAS", "Map", () => navigateWorkspace("atlas")],
-    ["MACRO", "Economy", () => { navigateWorkspace("desk"); $("official-series").scrollIntoView(); if (!$("official-series").querySelector("[data-series]")) $("load-series").click(); }],
+    ["MACRO", "Economy", () => navigateWorkspace("desk",true,"MACRO")],
     ["EQS", "Scan", () => navigateWorkspace("universe")],
     ["BRAIN", "Library", () => navigateWorkspace("brain")],
     ["RISK", "Portfolio", () => navigateWorkspace("risk")],
@@ -834,7 +834,8 @@ function initInstitutionalShell(functions) {
   function contextState() {
     const row=terminalState.selected, tab=terminalState.tab;
     const route=normalizeView(location.hash);
-    const code=route==="terminal"?({filing:"FA",charts:"GP"})[tab]:active[route];
+    const code=route==="desk" && $("view-name").dataset.publication ? "MACRO" :
+      route==="terminal"?({filing:"FA",charts:"GP"})[tab]:active[route];
     for(const b of functions.children) b.setAttribute("aria-pressed",String(b.dataset.function===code));
     summary.textContent=row?row.ticker+" · "+row.exchange:"Select security";
     title.textContent=tab==="charts"?"GP   /   Chart studio":
