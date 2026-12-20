@@ -37,20 +37,28 @@ const aggregateTools=(()=>{
     const status=tn("p","","val-note"), table=tn("div"), guide=tn("p","","val-note");
     status.setAttribute("role","status");
     const citations=tn("div",undefined,"monitor-controls");
-    let packet,token=0,offset=0,study,archive=false;
+    let packet,token=0,offset=0,study,archive=false,historyOpen=false;
+    const historyButton=tb("Release history",()=>{
+      historyOpen=!historyOpen;
+      query.value="";offset=0;draw();
+    });
     function draw() {
       table.replaceChildren();
+      historyButton.hidden=!study?.historyView?.rows.length;
+      if (historyButton.hidden) historyOpen=false;
+      historyButton.textContent=historyOpen?"Latest observations":"Release history";
       if (!study) return;
+      const view=historyOpen?study.historyView:study;
       const term=query.value.toLowerCase().trim();
-      const rows=study.rows.filter(r=>r.some(v=>String(v??"").toLowerCase().includes(term)));
-      status.textContent=[study.note,rows.length+" / "+study.rows.length+" rows","Known through "+date.value].join(" · ");
+      const rows=view.rows.filter(r=>r.some(v=>String(v??"").toLowerCase().includes(term)));
+      status.textContent=[study.note,historyOpen?view.note:"",rows.length+" / "+view.rows.length+" rows","Known through "+date.value].filter(Boolean).join(" · ");
       if (!rows.length) return;
-      table.append(terminalTable(study.headers,rows.slice(offset,offset+20).map(r=>r.map(fmt))));
+      table.append(terminalTable(view.headers,rows.slice(offset,offset+20).map(r=>r.map(fmt))));
       if (offset) table.append(tb("Previous rows",()=>{offset-=20;draw();}));
       if (offset+20<rows.length) table.append(tb("Next rows",()=>{offset+=20;draw();}));
     }
     function update() {
-      study=null;offset=0;status.textContent="";draw();
+      study=null;offset=0;status.textContent="";table.replaceChildren();historyButton.hidden=true;
       citations.replaceChildren();
       citations.hidden=true;
       guide.textContent=options[mode.value];
@@ -73,25 +81,30 @@ const aggregateTools=(()=>{
               citations.append(link);
             }
             const note=mode.value==="Crop balance"?
-              "Selected editions only. Changes compare the earliest and latest eligible editions shown.":
+              "Selected editions only. Latest observations compare the earliest and latest eligible editions shown.":
+              packet.commodity==="Corn"?
+              "Use the FAS summary for net sales and exports, and the current marketing year transactions for outstanding sales. "+
+              "Each week appears once. Rounding can leave a residual.":
               "Net sales use current marketing year totals. Dec 7, 2023 uses reported new sales less purchases and cancellations. "+
+              "Weekly tables repeat the prior week. Zero change means unchanged at published precision. "+
               "Rounding can leave a residual. Sales outstanding do not predict shipments.";
             citations.append(tn("span",note,"val-note"));
-          } else study.note="No archived wheat report was published by this date.";
+          } else study.note="No archived "+packet.commodity.toLowerCase()+" report was published by this date.";
         } else study.note="Private extract · "+study.note;
         draw();
       } catch(e) {status.textContent=e.message;}
     }
-    function clear(){token++;file.value="";packet=null;archive=false;query.value="";update();}
-    function showArchive(name) {
+    function clear(){historyOpen=false;token++;file.value="";packet=null;archive=false;query.value="";update();}
+    function showArchive(name,commodity="Wheat") {
       clear();
       mode.value=name;
       local.open=false;
-      packet=wheatArchive(name);
+      packet=cropArchive(name,commodity);
       archive=true;
       update();
     }
     file.onchange=async()=>{
+      historyOpen=false;
       const seq=++token,item=file.files[0];packet=null;archive=false;query.value="";update();
       if (!item) return;
       local.open=true;
@@ -105,7 +118,7 @@ const aggregateTools=(()=>{
       } catch(e) {if (seq===token) status.textContent=e instanceof SyntaxError?"Invalid aggregate JSON.":e.message;}
     };
     mode.onchange=()=>{
-      if (id==="release-analysis" && ["Crop balance","Export sales"].includes(mode.value)) showArchive(mode.value);
+      if (id==="release-analysis" && ["Crop balance","Export sales"].includes(mode.value)) showArchive(mode.value,archive?packet.commodity:"Wheat");
       else clear();
     };
     date.oninput=update;query.oninput=()=>{offset=0;draw();};
@@ -127,7 +140,9 @@ const aggregateTools=(()=>{
     actions.append(published);
     if (id==="release-analysis") {
       actions.append(tb("USDA wheat balance",()=>showArchive("Crop balance")),
-        tb("USDA wheat sales",()=>showArchive("Export sales")));
+        tb("USDA wheat sales",()=>showArchive("Export sales")),
+        tb("USDA corn balance",()=>showArchive("Crop balance","Corn")),
+        tb("USDA corn sales",()=>showArchive("Export sales","Corn")),historyButton);
     }
     panel.append(tn("summary",title),actions,
       tn("p","Published observations open without a file. Private extracts require release dates.","val-note"),
