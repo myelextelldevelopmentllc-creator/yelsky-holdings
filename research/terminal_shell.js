@@ -418,7 +418,10 @@ function initTerminalShell() {
     }
     const metric = layout.metric, price = metric === "close";
     const proof = row.evidence?.[metric], quote = row.market_price;
-    const value = terminalMetric(row, metric);
+    // Inspect the original quote so we can explain why a close was withheld.
+    // Never publish the raw value unless it passes the eligibility checks below.
+    const value = price ? quote?.close : terminalMetric(row, metric);
+    const matched = !price || filingIdentity(row, quote);
     // Match the producers' date-only eligibility without inventing publication timestamps.
     const textFact = fact => typeof fact === "string" && fact.trim() ? fact : null;
     const isoDate = fact => {
@@ -441,8 +444,9 @@ function initTerminalShell() {
       (!filed || !periodEligible || filed < period || filed >= cutoff);
     // Missing receipts may leave a reported value visible with a warning.
     // Contradictory dates must not appear as eligible observations.
-    const observed = Number.isFinite(value) && periodEligible && !filingConflict &&
-      (!price || (value > 0 && quote?.currency === "USD" && quoteFresh && rawQuote));
+    const observed = matched && Number.isFinite(value) && periodEligible && !filingConflict &&
+      (!price || (value > 0 && quote?.currency === "USD" && quoteFresh && rawQuote &&
+        (!report.sec_issuers || terminalClose(row) !== null)));
     const basis = price && rawQuote ? priceAdjustmentLabels.unadjusted : null;
     // The legacy annual producer binds facts to the issuer CIK in its query.
     // An accession prefix identifies the submitter, not necessarily that issuer.
@@ -460,6 +464,7 @@ function initTerminalShell() {
     const filingEvidence = Boolean(periodEligible && !filingConflict && filed && validIssuer && tag && accession);
     const quoteEvidence = Boolean(quoteFresh && rawQuote && textFact(quote?.source) && basis);
     const observationStatus = !Number.isFinite(value) ? "No value in this report"
+      : !matched ? "Quote does not match selected issuer"
       : price && quote?.currency !== "USD" ? "Unsupported or missing quote currency; USD-only inspector"
       : price && value <= 0 ? "Invalid daily close"
       : !cutoff ? "Invalid or missing report cutoff; observation unavailable"

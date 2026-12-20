@@ -66,6 +66,8 @@ def check_inspector_provenance(browser, url):
     cutoff_error = "Invalid or missing report cutoff; observation unavailable"
     cases = [
         ({}, {}, "close", "$12.50", "USD per share", "Synthetic fixture", "Unadjusted close", "Published USD close"),
+        *[(identity, {}, "close", unavailable, unavailable, unavailable, unavailable, "Quote does not match selected issuer")
+          for identity in ({"ticker": "MSFT"}, {"symbol": "MSFT"}, {"cik": "0000789019"}, {"exchange": "OTHER"})],
         ({"currency": "EUR"}, {}, "close", unavailable, unavailable, unavailable, unavailable, currency_error),
         ({"currency": None}, {}, "close", unavailable, unavailable, unavailable, unavailable, currency_error),
         *[({"adjustment_policy": policy}, {}, "close", unavailable, unavailable, unavailable, unavailable, quote_basis_error)
