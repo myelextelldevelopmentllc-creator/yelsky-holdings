@@ -447,8 +447,11 @@ function renderRisk(rebuild = false) {
 
 // One aligned, flow-adjusted simple return per observed session, in percent.
 // No price interpolation, calendar padding, subscription calls or ledger writes.
-function portfolioHistory(text,cutoff,annualRate=0) {
+function portfolioHistory(text,cutoff,annualRate=0,opening="") {
   const fail=message=>{throw Error(message);};
+  const dateOK=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  if(!dateOK(cutoff) || (opening!=="" && !dateOK(opening))) fail("Check the report cutoff and opening date.");
   if(!Number.isFinite(annualRate)||annualRate<=-100||annualRate>100)
     fail("Use an annual hurdle above −100% and at most 100%.");
   const rows=text.trim().split(/\r?\n/), header=rows.shift();
@@ -460,21 +463,55 @@ function portfolioHistory(text,cutoff,annualRate=0) {
     if(!/^-?\d+(?:\.\d+)?$/.test(value)||+value<=-100||+value>10000) fail("Invalid simple return. Use percentages above −100 and at most 10,000.");
     return +value/100;
   };
-  let prev="", wealth=1, peak=1, worst=0;
+  let prev=opening, wealth=1, peak=1, worst=0, peakDate=opening, episode=null;
+  let span=0, intervals=0, longest=0, unobserved=0, benchmarkWealth=1;
   const data=rows.map(row=>{
     const fields=row.split(","), day=fields[0];
     if(fields.length!==(paired?3:2)||!/^\d{4}-\d\d-\d\d$/.test(day)||
        !Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day||
        day<=prev||day>cutoff) fail("Dates must be valid, unique, ascending and within the cutoff.");
+    if(prev) {
+      const days=(Date.parse(day)-Date.parse(prev))/86400000;
+      span+=days;
+      intervals++;
+      longest=Math.max(longest,days);
+      // Count intervening weekdays without treating them as exchange sessions.
+      const weekday=new Date(prev).getUTCDay();
+      const missing=days-1;
+      unobserved+=5*Math.floor(missing/7);
+      for(let k=1;k<=missing%7;k++) {
+        const dow=(weekday+k)%7;
+        if(dow!==0 && dow!==6) unobserved++;
+      }
+    }
     prev=day;
     const r=read(fields[1]), b=paired?read(fields[2]):null;
+    if(paired) {
+      benchmarkWealth*=1+b;
+      if(!(benchmarkWealth>0&&Number.isFinite(benchmarkWealth))) fail("Benchmark growth exceeds the numeric range.");
+    }
     wealth*=1+r;
     if(!(wealth>0&&Number.isFinite(wealth))) fail("Compounded growth exceeds the numeric range.");
-    peak=Math.max(peak,wealth);
-    const draw=wealth/peak-1;
-    worst=Math.min(worst,draw);
+    // Allow accumulated rounding at a recovered peak after conversion to
+    // twelve decimal places in percentage points.
+    if(wealth>=peak || peak-wealth<=peak*1e-13) {
+      if(episode && !episode.recovered) episode.recovered=day;
+      peak=Math.max(wealth,peak);
+      peakDate=day;
+    }
+    const draw=peak-wealth<=peak*1e-13?0:wealth/peak-1;
+    if(draw<worst) {
+      worst=draw;
+      episode={peak:peakDate || null,trough:day,recovered:null};
+    }
     return {day,r,b,draw};
   });
+  const benchmarkReturn=paired?benchmarkWealth-1:null;
+  const cadence={longest,unobserved,sparse:longest>4 || span>2*intervals};
+  // Keep observed wealth and drawdown for irregular series. Session-scaled
+  // statistics would give a misleading horizon on weekly or monthly inputs.
+  if(cadence.sparse) return {data,worst,episode,cadence,benchmarkReturn,compound:wealth-1,
+    vol:null,sharpe:null,sortino:null,tails:[]};
   const n=data.length, sum=fn=>data.reduce((s,p)=>s+fn(p),0);
   const mean=sum(p=>p.r)/n, sd=fn=>Math.sqrt(sum(p=>fn(p)**2)/(n-1));
   const daily=sd(p=>p.r-mean);
@@ -487,7 +524,7 @@ function portfolioHistory(text,cutoff,annualRate=0) {
     const value=losses[full], es=(losses.slice(0,full).reduce((s,v)=>s+v,0)+(mass-full)*value)/mass;
     return {level,value,es};
   }
-  const result={data,worst,compound:wealth-1,vol:daily*Math.sqrt(252),
+  const result={data,worst,episode,cadence,benchmarkReturn,compound:wealth-1,vol:daily*Math.sqrt(252),
     sharpe:ratio(daily),sortino:ratio(downside),tails:[tail(95),tail(99)]};
   if(paired) {
     const bench=sum(p=>p.b)/n, spread=mean-bench, bsd=sd(p=>p.b-bench);
@@ -566,6 +603,63 @@ function riskEntryCSV(text, mode) {
   return out.join("\n");
 }
 
+// Federal Reserve Board, H.10. USD per currency unit. Keep the release
+// date separate from the observation and preserve ND rather than filling it.
+function riskCurrencyHistory(cutoff) {
+  if(typeof cutoff!=="string" || !/^\d{4}-\d\d-\d\d$/.test(cutoff) ||
+     !Number.isFinite(Date.parse(cutoff)) || new Date(cutoff).toISOString().slice(0,10)!==cutoff)
+    throw Error("Check the report cutoff.");
+  const rows=[
+    ["2025-01-01",null,null,"2025-01-06"],
+    ["2025-01-02",1.0261,1.2376,"2025-01-06"],
+    ["2025-01-03",1.0292,1.2419,"2025-01-06"],
+    ["2025-01-06",1.0397,1.2530,"2025-01-13"],
+    ["2025-01-07",1.0369,1.2499,"2025-01-13"],
+    ["2025-01-08",1.0313,1.2366,"2025-01-13"],
+    ["2025-01-09",1.0298,1.2303,"2025-01-13"],
+    ["2025-01-10",1.0238,1.2215,"2025-01-13"],
+    ["2025-01-13",1.0209,1.2158,"2025-01-21"],
+    ["2025-01-14",1.0292,1.2188,"2025-01-21"],
+    ["2025-01-15",1.0282,1.2214,"2025-01-21"],
+    ["2025-01-16",1.0303,1.2246,"2025-01-21"],
+    ["2025-01-17",1.0287,1.2181,"2025-01-21"],
+    ["2025-01-20",null,null,"2025-01-27"],
+    ["2025-01-21",1.0423,1.2331,"2025-01-27"],
+    ["2025-01-22",1.0420,1.2324,"2025-01-27"],
+    ["2025-01-23",1.0420,1.2347,"2025-01-27"],
+    ["2025-01-24",1.0515,1.2496,"2025-01-27"],
+    ["2025-01-27",1.0492,1.2479,"2025-02-03"],
+    ["2025-01-28",1.0427,1.2433,"2025-02-03"],
+    ["2025-01-29",1.0416,1.2435,"2025-02-03"],
+    ["2025-01-30",1.0420,1.2453,"2025-02-03"],
+    ["2025-01-31",1.0400,1.2447,"2025-02-03"],
+    ["2025-02-03",1.0277,1.2389,"2025-02-10"],
+    ["2025-02-04",1.0379,1.2487,"2025-02-10"],
+    ["2025-02-05",1.0419,1.2516,"2025-02-10"],
+    ["2025-02-06",1.0368,1.2435,"2025-02-10"],
+    ["2025-02-07",1.0329,1.2396,"2025-02-10"],
+    ["2025-02-10",1.0312,1.2385,"2025-02-18"],
+    ["2025-02-11",1.0346,1.2423,"2025-02-18"],
+    ["2025-02-12",1.0392,1.2444,"2025-02-18"],
+    ["2025-02-13",1.0428,1.2528,"2025-02-18"],
+    ["2025-02-14",1.0498,1.2609,"2025-02-18"],
+    ["2025-02-17",null,null,"2025-02-24"],
+    ["2025-02-18",1.0457,1.2614,"2025-02-24"],
+    ["2025-02-19",1.0406,1.2571,"2025-02-24"],
+    ["2025-02-20",1.0475,1.2643,"2025-02-24"],
+    ["2025-02-21",1.0455,1.2647,"2025-02-24"],
+    ["2025-02-24",1.0478,1.2640,"2025-03-03"],
+    ["2025-02-25",1.0498,1.2652,"2025-03-03"],
+    ["2025-02-26",1.0514,1.2696,"2025-03-03"],
+    ["2025-02-27",1.0414,1.2628,"2025-03-03"],
+    ["2025-02-28",1.0402,1.2591,"2025-03-03"]
+  ].filter(row=>row[3]<cutoff);
+  const paired=rows.filter(row=>row[1]!==null && row[2]!==null);
+  if(paired.length<31) throw Error("Fewer than 30 paired returns published before this cutoff.");
+  const levels=paired.map(([day,eur,gbp])=>[day,eur,0,gbp].join(",")).join("\n");
+  return {rows,opening:paired[0][0],csv:riskEntryCSV(levels,"values")};
+}
+
 function initReturnAnalysis() {
   const panel=tn("section",undefined,"health-section"), grid=tn("div",undefined,"risk-panels");
   panel.id="risk-history";
@@ -575,7 +669,7 @@ function initReturnAnalysis() {
   note.setAttribute("role","status");
   rate.id="risk-hurdle";rate.type="number";rate.step="any";rate.value="0";
   load.id="risk-import";load.type="file";load.accept=".csv";load.setAttribute("aria-label","Daily returns CSV");
-  let version=0, input="", observer, source="";
+  let version=0, input="", observer, source="", opening="", publication=null;
   const paste=tn("details"), mode=tn("select"), editor=tn("textarea"), guide=tn("p",undefined,"val-note");
   mode.setAttribute("aria-label","Return input format");
   mode.append(new Option("Session returns (%)","returns"),new Option("Closing values and flows","values"));
@@ -592,30 +686,54 @@ function initReturnAnalysis() {
     grid.replaceChildren();
   }
   function clear() {
-    version++;input="";source="";resetResults();load.value=editor.value="";note.textContent="No return history loaded.";
+    version++;input="";source="";opening="";publication=null;resetResults();load.value=editor.value="";note.textContent="No return history loaded.";
   }
   function draw() {
     resetResults();
     if(!input) return;
     try {
-      const r=portfolioHistory(input,report.as_of,rate.valueAsNumber);
+      const r=portfolioHistory(input,report.as_of,rate.valueAsNumber,opening);
       const format=v=>Number.isFinite(v)?v.toFixed(3):"—";
       const pct=v=>Number.isFinite(v)?(100*v).toFixed(2)+"%":"—";
       const metrics=tn("section"),tails=tn("section"),plot=tn("section");
-      const rows=[["Cumulative return",pct(r.compound)],["Annualized volatility",pct(r.vol)],
-        ["Maximum drawdown",pct(r.worst)],["Sharpe",format(r.sharpe)],["Sortino",format(r.sortino)]];
+      const rows=[["Cumulative return",pct(r.compound)],["Maximum drawdown",pct(r.worst)]];
+      if(!r.cadence.sparse) rows.push(["Annualized volatility",pct(r.vol)],["Sharpe",format(r.sharpe)],["Sortino",format(r.sortino)]);
+      if(r.benchmarkReturn!==null) rows.push(["Benchmark return",pct(r.benchmarkReturn)],
+        ["Return difference",((r.compound-r.benchmarkReturn)*100).toFixed(2)+" pp"]);
       if(r.benchmark) rows.push(["Beta",format(r.benchmark.beta)],["Correlation",format(r.benchmark.correlation)],
         ["Annual tracking error",pct(r.benchmark.tracking)]);
-      metrics.append(tn("h3","Portfolio statistics"),terminalTable(["Measure","Value"],rows));
-      tails.append(tn("h3","Historical loss · 1 session"),terminalTable(["Confidence","VaR","Expected shortfall"],
+      metrics.append(tn("h3",publication?"EUR statistics · USD basis":"Portfolio statistics"),terminalTable(["Measure","Value"],rows));
+      if(r.episode) metrics.append(tn("p","Peak "+(r.episode.peak || "before first return")+" · Trough "+r.episode.trough+
+        " · "+(r.episode.recovered?"Recovered "+r.episode.recovered:"Unrecovered at series end"),"val-note"));
+      if(r.cadence.sparse) tails.append(tn("h3","Irregular dates"),
+        tn("p","Annualized measures, one-session loss estimates and rolling studies withheld. Check missing dates and frequency."));
+      else tails.append(tn("h3","Historical loss · 1 session"),terminalTable(["Confidence","VaR","Expected shortfall"],
         r.tails.map(t=>[t.level+"%",pct(t.value),pct(t.es)])),
         tn("p","Positive values are losses. A negative loss is a gain. Estimates based on fewer than five tail observations are especially uncertain.","val-note"));
       const chart=tn("div");
       chart.id="risk-drawdown";
       plot.append(tn("h3","Drawdown from peak · %"),chart);
       grid.append(metrics,tails,plot);
-      addRollingRisk(rolling,r.data);
-      addHedgeCandidates(rolling,r.data);
+      tails.append(tn("p","Longest interval "+r.cadence.longest+" calendar days · Weekdays without observations "+
+        r.cadence.unobserved+" (includes holidays). No exchange calendar assumed.","val-note"));
+      if(publication) {
+        const evidence=tn("details");
+        evidence.id="risk-fx-sources";
+        evidence.append(tn("summary","Federal Reserve Board · H.10 observations and releases"),
+          tn("p","Historical New York noon buying rates in USD per currency unit. Returns compare EUR with GBP. No interest, execution costs or leverage. ND means no observation. No gap filling.","val-note"),
+          terminalTable(["Observed","USD per EUR","USD per GBP","Released"],publication.rows.map(([d,e,g,issued])=>{
+            const a=tn("a",issued);
+            a.href="https://www.federalreserve.gov/releases/h10/"+issued.replaceAll("-","")+"/";
+            a.rel="noopener noreferrer";
+            a.target="_blank";
+            return [d,e===null?"ND":e.toFixed(4),g===null?"ND":g.toFixed(4),a];
+          })));
+        rolling.append(evidence);
+      }
+      if(!r.cadence.sparse) {
+        addRollingRisk(rolling,r.data);
+        addHedgeCandidates(rolling,r.data);
+      }
       const values=r.data.map(p=>({date:p.day,value:p.draw*100}));
       let width=0;
       function renderChart() {
@@ -633,15 +751,16 @@ function initReturnAnalysis() {
       renderChart();
       observer=new ResizeObserver(renderChart);
       observer.observe(chart);
-      note.textContent=source+" · "+r.data[0].day+" through "+r.data.at(-1).day+" · "+r.data.length+" local session returns · "+
-        (r.benchmark?"paired benchmark":"no benchmark supplied")+" · — undefined ratio.";
+      note.textContent=source+" · "+(opening || r.data[0].day)+" through "+r.data.at(-1).day+" · "+r.data.length+
+        (r.cadence.sparse?" observed returns":publication?" historical returns":" local session returns")+" · "+
+        (r.data[0].b!==null?"paired benchmark":"no benchmark supplied")+" · — undefined ratio.";
     } catch(error){grid.replaceChildren();note.textContent=error.message;}
   }
   load.onchange=async()=>{
     const file=load.files[0];
     if(!file) return clear();
     resetResults();
-    editor.value="";paste.open=false;source="CSV";input="";
+    editor.value="";paste.open=false;source="CSV";input="";opening="";publication=null;
     note.textContent="Reading local file…";
     const current=++version;
     if(file.size>1000000){note.textContent="File exceeds 1 MB.";return;}
@@ -654,7 +773,7 @@ function initReturnAnalysis() {
   };
   rate.oninput=draw;
   function invalidate() {
-    version++;input="";source="";load.value="";resetResults();
+    version++;input="";source="";opening="";publication=null;load.value="";resetResults();
     note.textContent="Apply the observations to calculate risk.";
   }
   editor.oninput=invalidate;
@@ -671,17 +790,28 @@ function initReturnAnalysis() {
       invalidate();
       try {
         input=riskEntryCSV(editor.value,mode.value);
+        if(mode.value==="values") opening=editor.value.split(/[\t,]/,1)[0].trim();
         source=mode.value==="values"?"Closing values · end-of-session flows":"Entered returns";
         draw();
       } catch(error){note.textContent=error.message;}
     }));
-  form.append(label,tb("Clear returns",clear));
+  const history=tb("EUR vs GBP · Jan–Feb 2025",()=>{
+    invalidate();
+    try {
+      publication=riskCurrencyHistory(report.as_of);
+      source="Historical FX · EUR vs GBP in USD · Federal Reserve Board H.10 · released through "+publication.rows.at(-1)[3];
+      input=publication.csv;
+      opening=publication.opening;
+      draw();
+    } catch(error){note.textContent=error.message;}
+  });
+  form.append(label,history,tb("Clear returns",clear));
   const method=tn("details");
   method.append(tn("summary","Input and calculation conventions"),
-    tn("p","CSV header date,return_pct or date,return_pct,benchmark_pct. Supply 30–10,000 consecutive trading sessions in ascending YYYY-MM-DD order, with simple returns in percentage points adjusted for external cash flows. No calendar checks or gap filling. Dates cannot exceed the report cutoff."),
+    tn("p","CSV header date,return_pct or date,return_pct,benchmark_pct. Supply 30–10,000 consecutive trading sessions in ascending YYYY-MM-DD order, with simple returns in percentage points adjusted for external cash flows. An interval over four days or average spacing over two days withholds session-based risk. Verify holidays and missing trading days. No gap filling. Dates cannot exceed the report cutoff."),
     tn("p","Volatility and tracking error use sample standard deviation × √252. Sharpe uses mean excess return over the daily equivalent of the annual hurdle. Sortino uses the root mean square of negative excess returns across all observations. Both ratios scale by √252. Drawdown includes the initial investment as a peak. VaR uses nearest rank on losses. Expected shortfall averages the worst tail with a fractional boundary when needed."));
   panel.append(tn("h2","Return history · local analysis"),
-    tn("p","Separate from the paper ledger. Enter private observations or use a local file. Both stay in this tab.","val-note"),paste,fileBox,form,method,note,grid,rolling);
+    tn("p","Separate from the paper ledger. Choose the historical currency comparison or enter private observations. Inputs stay in this tab.","val-note"),paste,fileBox,form,method,note,grid,rolling);
   $("view-risk").append(panel,optionRiskPanel());
   clear();
 }
