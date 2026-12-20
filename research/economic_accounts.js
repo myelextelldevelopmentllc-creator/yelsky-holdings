@@ -80,7 +80,11 @@ const aggregateTools=(()=>{
               link.rel="noopener noreferrer";
               citations.append(link);
             }
-            const note=mode.value==="Crop balance"?
+            const soy=packet.commodity==="Soybeans";
+            const note=mode.value==="Crop balance" && soy?
+              "Whole soybeans. Domestic use adds crush, seed and USDA residual. Reconciliation residual compares total supply with total use and ending stocks. Changes use the first eligible edition shown.":
+              soy?"FAS commodity 801 · current marketing year. Net sales include cancellations. Each row uses the weekly exports and outstanding sales from the same release. Rounded figures may leave a difference.":
+              mode.value==="Crop balance"?
               "Selected editions only. Latest observations compare the earliest and latest eligible editions shown.":
               packet.commodity==="Corn"?
               "Use the FAS summary for net sales and exports, and the current marketing year transactions for outstanding sales. "+
@@ -142,7 +146,9 @@ const aggregateTools=(()=>{
       actions.append(tb("USDA wheat balance",()=>showArchive("Crop balance")),
         tb("USDA wheat sales",()=>showArchive("Export sales")),
         tb("USDA corn balance",()=>showArchive("Crop balance","Corn")),
-        tb("USDA corn sales",()=>showArchive("Export sales","Corn")),historyButton);
+        tb("USDA corn sales",()=>showArchive("Export sales","Corn")),
+        tb("USDA soybean balance",()=>showArchive("Crop balance","Soybeans")),
+        tb("USDA soybean sales",()=>showArchive("Export sales","Soybeans")),historyButton);
     }
     panel.append(tn("summary",title),actions,
       tn("p","Published observations open without a file. Private extracts require release dates.","val-note"),

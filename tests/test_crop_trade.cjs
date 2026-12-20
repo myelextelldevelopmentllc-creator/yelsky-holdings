@@ -175,3 +175,56 @@ assert.equal(cornWeeks[3].slice(2,9).join(","),"2026-03-05,1503.3,1684.8,24776.8
 assert.ok(cornWeeks[3][11].startsWith("FAS 2026-03-05"));
 assert.equal(run({...exportsUS,rows:exportsUS.rows.filter((_,i)=>i!==2)},"2026-03-12").rows.at(-1)[8],null);
 console.log("Corn balances, September seasons, published net sales and precision residuals passed.");
+
+// USDA WASDE 676–678, published October, November and December 2026.
+// The comparative columns become available on each edition's publication date.
+const beans=cropArchive("Crop balance","Soybeans"),beanSales=cropArchive("Export sales","Soybeans");
+assert.equal(beans.unit,"million bushels");
+assert.equal(beans.publications.length,3);
+assert.equal(beans.rows.length,9);
+assert.equal(run(beans,"2026-10-08").rows.length,0);
+for(const [date,reports,production,domestic,sales,ending,use] of [
+  ["2026-10-09",1,4562,2892,1695,315,4587],["2026-11-09",1,4562,2892,1695,315,4587],
+  ["2026-11-10",2,4574,2894,1720,300,4614],["2026-12-09",2,4574,2894,1720,300,4614],
+  ["2026-12-10",3,4574,2874,1740,300,4614]
+]) {
+  const check=run(beans,date),row=check.rows.at(-1);
+  assert.equal(check.rows.length,3);
+  assert.equal(check.historyView.rows.length,3*reports);
+  assert.ok(check.historyView.rows.every(x=>x[7]===0 && x[2]<=date));
+  assert.equal(row.slice(0,3).join(","),"2026-09-01,2027-08-31,Forecast");
+  assert.equal(row.slice(3,11).join(","),[315,production,25,domestic,sales,ending,0,use].join(","));
+  assert.equal(row[11],100*ending/use);
+  assert.equal(row[12],reports===1?null:100*ending/use-100*315/4587);
+  assert.ok(row[13].includes("p. 15"));
+}
+assert.equal(beans.publications.at(-1).url,
+  "https://esmis.nal.usda.gov/sites/default/release-files/796182/wasde1226.pdf#page=15");
+for(const [packet,novEnd,decEnd,use,revision,page] of [
+  [annual,743,748,1856,"0,0,5,0,0,5",11],[corn,1758,1858,16155,"0,0,0,0,-100,100",12],
+  [beans,300,300,4614,"0,0,0,-20,20,0",15]]) {
+  assert.equal(run(packet,"2026-12-09").rows.at(-1)[8],novEnd);
+  const after=run(packet,"2026-12-10"),last=after.rows.at(-1);
+  assert.equal(last[8],decEnd);
+  assert.equal(last[10],use);
+  assert.equal(last[11],100*decEnd/use);
+  assert.ok(last[13].includes("WASDE 678"));
+  assert.ok(packet.publications.at(-1).url.endsWith("wasde1226.pdf#page="+page));
+  assert.equal(after.historyView.rows.at(-1).slice(10,16).join(","),revision);
+  assert.equal(after.historyView.rows.at(-1)[4],"WASDE 677");
+}
+assert.equal(beanSales.unit,"thousand metric tons");
+assert.equal(run(beanSales,"2026-03-04").rows.length,0);
+assert.equal(run(beanSales,"2026-03-11").rows.length,1);
+const weeks=run(beanSales,"2026-03-12").rows;
+assert.equal(weeks.length,2);
+assert.equal(weeks[0].slice(0,6).join(","),"2025-09-01,2026-08-31,2026-02-26,383.5,1119.5,9880.6");
+assert.equal(weeks[0][8],null);
+assert.equal(weeks[1].slice(2,6).join(","),"2026-03-05,456.7,995.3,9342");
+assert.equal(weeks[1][6].toFixed(1),"-538.6");
+assert.equal(weeks[1][7].toFixed(1),"-538.6");
+assert.equal(weeks[1][8],0);
+assert.ok(weeks[1][11].includes("FAS 2026-03-05"));
+assert.ok(beanSales.publications[0].url.endsWith("2-26-26.pdf#page=30"));
+assert.ok(beanSales.publications[1].url.endsWith("3-5-26.pdf#page=32"));
+console.log("Three soybean vintages, December wheat and corn, weekly commitments and source cutoffs passed.");

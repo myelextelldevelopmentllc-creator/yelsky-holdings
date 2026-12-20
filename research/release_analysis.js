@@ -358,7 +358,7 @@ function wheatArchive(analysis) {
 }
 
 function cropArchive(analysis,commodity) {
-  if (commodity!=="Wheat" && commodity!=="Corn") throw Error("Unknown USDA commodity.");
+  if (!["Wheat","Corn","Soybeans"].includes(commodity)) throw Error("Unknown USDA commodity.");
   const annual=analysis==="Crop balance";
   if (!annual && analysis!=="Export sales") throw Error("Unknown USDA crop view.");
   const wasde="https://esmis.nal.usda.gov/sites/default/release-files/";
@@ -372,7 +372,11 @@ function cropArchive(analysis,commodity) {
       ["WASDE 677","2026-11-10",wasde+"796142/wasde1126.pdf#page=11",[
         [2024,"Reported",696,1979,150,1141,829,855],
         [2025,"Estimate",855,1989,125,1141,908,920],
-        [2026,"Forecast",920,1534,145,1106,750,743]]]
+        [2026,"Forecast",920,1534,145,1106,750,743]]],
+      ["WASDE 678","2026-12-10",wasde+"796182/wasde1226.pdf#page=11",[
+        [2024,"Reported",696,1979,150,1141,829,855],
+        [2025,"Estimate",855,1989,125,1141,908,920],
+        [2026,"Forecast",920,1534,150,1106,750,748]]]
     ]:[
       ["FAS 2023-12-21","2023-12-21",fas+"export-sales/Year2023/CAM%2012-14-23.pdf#page=4",[
         [2023,"2023-12-07",1490.5,289.6,6142.5],
@@ -401,7 +405,11 @@ function cropArchive(analysis,commodity) {
       ["WASDE 677","2026-11-10",wasde+"796142/wasde1126.pdf#page=12",[
         [2024,"Reported",1763,14892,22,12253,2873,1551],
         [2025,"Estimate",1551,16964,31,13022,3429,2095],
-        [2026,"Forecast",2095,15893,25,12980,3275,1758]]]
+        [2026,"Forecast",2095,15893,25,12980,3275,1758]]],
+      ["WASDE 678","2026-12-10",wasde+"796182/wasde1226.pdf#page=12",[
+        [2024,"Reported",1763,14892,22,12253,2873,1551],
+        [2025,"Estimate",1551,16964,31,13022,3429,2095],
+        [2026,"Forecast",2095,15893,25,12980,3175,1858]]]
     ]:[
       ["FAS 2026-02-20","2026-02-20",fas+"export-sales/Year2026/CAM%202-12-26.pdf#page=1",[
         [2025,"2026-02-12",1469.5,1626.9,25913.4]]],
@@ -413,10 +421,34 @@ function cropArchive(analysis,commodity) {
         [2025,"2026-03-05",1503.3,1684.8,24776.8]]]
     ];
   }
-  const editions=wheat?wheatEditions():cornEditions();
+  function soybeanEditions() {
+    // Whole beans only. Domestic use is crush + seed + the USDA residual.
+    // The oil and meal tables on p.15 use different units and crop years.
+    if(annual) {
+      const edition=(n,issued,path,production,crush,exports,seed,residual,ending)=>
+        ["WASDE "+n,issued,wasde+path+"#page=15",[
+          [2024,"Reported",342,4374,30,2445+70+14,1892,325],
+          [2025,"Estimate",325,4261,22,2646+75+57,1515,315],
+          [2026,"Forecast",315,production,25,crush+seed+residual,exports,ending]]];
+      return [
+        edition(676,"2026-10-09","796099/wasde1026.pdf",4562,2780,1695,73,39,315),
+        edition(677,"2026-11-10","796142/wasde1126.pdf",4574,2780,1720,76,38,300),
+        edition(678,"2026-12-10","796182/wasde1226.pdf",4574,2760,1740,76,38,300)
+      ];
+    }
+    return [
+      ["FAS 2026-03-05","2026-03-05",fas+"export-sales/Bell%20Report/Combined%20Bell%20Report%202-26-26.pdf#page=30",[
+        [2025,"2026-02-26",383.5,1119.5,9880.6]]],
+      ["FAS 2026-03-12","2026-03-12",fas+"export-Sales/Bell%20Report/Combined%20Bell%20Report%203-5-26.pdf#page=32",[
+        [2025,"2026-03-05",456.7,995.3,9342]]]
+    ];
+  }
+  const soy=commodity==="Soybeans";
+  const editions=soy?soybeanEditions():wheat?wheatEditions():cornEditions();
   const rows=[],publications=[];
   for (const [vintage,issued,url,values] of editions) {
-    const source=annual?"USDA WASDE p. "+(wheat?11:12):
+    const source=annual?"USDA WASDE p. "+(soy?15:wheat?11:12):
+      soy?"USDA FAS · Soybeans 801 · MY1":
       wheat?"USDA FAS · All wheat transactions":"USDA FAS · Corn summary and transactions";
     publications.push({vintage,issued,url});
     for (const [year,...fields] of values) {

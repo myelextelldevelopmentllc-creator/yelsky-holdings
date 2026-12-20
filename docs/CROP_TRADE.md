@@ -1,6 +1,6 @@
 # Agricultural balance and export releases
 
-YEL-MACRO-073 and YEL-MACRO-074. Open Macro → Economy and select the USDA balance or sales for wheat or corn in release analysis. Selected historical WASDE and FAS reports open directly with dated source links. These editions do not provide continuous or live coverage. For other coverage, you can open one authorized aggregate JSON object under Use a private research file. No API access or retention. Use analysis, commodity, area, unit, definition, adjustment and up to 10,000 rows (5 MB). Use a single set of definitions, origin, reporting convention and quantity units. Missing numbers must be null.
+YEL-MACRO-073 and YEL-MACRO-074. Open Macro → Economy and select the USDA balance or sales for wheat, corn or soybeans in release analysis. Selected historical WASDE and FAS reports open directly with dated source links. These editions do not provide continuous or live coverage. For other coverage, you can open one authorized aggregate JSON object under Use a private research file. No API access or retention. Use analysis, commodity, area, unit, definition, adjustment and up to 10,000 rows (5 MB). Use a single set of definitions, origin, reporting convention and quantity units. Missing numbers must be null.
 
 Each row has source, vintage ID, issued publication date, known date, seasonStart and seasonEnd. Use YYYY-MM-DD and the actual inclusive marketing year, including for forecasts. Supply full comparable replacements. The cutoff excludes unavailable releases. Among eligible versions, newest publication wins. Duplicate publication days and ambiguous revisions are rejected. Earlier evidence identifies the first supplied eligible version, which may omit an earlier publication.
 
@@ -35,3 +35,19 @@ Corn uses September 1 through August 31. The wheat season starts June 1. Selecti
 [WASDE 676, October 9](https://esmis.nal.usda.gov/sites/default/release-files/796099/wasde1026.pdf#page=12) and [WASDE 677, November 10](https://esmis.nal.usda.gov/sites/default/release-files/796142/wasde1126.pdf#page=12) of 2026 report three US corn seasons on page 12. All quantities are in million bushels. For 2026/27 the October forecast had 1,849 ending stocks and 16,305 use. The November forecast had 1,758 and 16,255. Stocks divided by use fell from 11.3401% to 10.8151% using the unrounded ratios for the change.
 
 The four FAS releases on [February 20](https://apps.fas.usda.gov/export-sales/Year2026/CAM%202-12-26.pdf), [February 26](https://apps.fas.usda.gov/export-sales/Year2026/CAM%202-19-26.pdf), [March 5](https://apps.fas.usda.gov/export-Sales/Year2026/CAM%202-26-26.pdf) and [March 12](https://apps.fas.usda.gov/export-sales/Year2026/CAM%203-5-26.pdf) of 2026 cover weeks ending February 12 through March 5. The corn archive includes the current week once per release. Sales and shipments use the summary for 2025/26 converted from metric tons to thousand metric tons. Outstanding sales use the current marketing year transaction table. For March 5, FAS reports net sales of 1,503.3. Rounded components would give 1,503.2. The unexplained difference for February 26 remains visible at −0.1.
+
+## Selected US soybean editions
+
+The soybean marketing year starts September 1. [October 9](https://esmis.nal.usda.gov/sites/default/release-files/796099/wasde1026.pdf#page=15), [November 10](https://esmis.nal.usda.gov/sites/default/release-files/796142/wasde1126.pdf#page=15) and [December 10](https://esmis.nal.usda.gov/sites/default/release-files/796182/wasde1226.pdf#page=15) 2026 WASDE page 15 reports contain three marketing years each. Only the whole-bean table is used. Domestic use adds crush, seed and USDA’s own residual. The review’s separate balance residual checks whether total supply equals use plus ending stocks.
+
+| 2026/27 forecast in million bushels | October | November | December |
+| --- | ---: | ---: | ---: |
+| Production | 4,562 | 4,574 | 4,574 |
+| Domestic use | 2,892 | 2,894 | 2,874 |
+| Exports | 1,695 | 1,720 | 1,740 |
+| Total use | 4,587 | 4,614 | 4,614 |
+| Ending stocks | 315 | 300 | 300 |
+
+The [December wheat table](https://esmis.nal.usda.gov/sites/default/release-files/796182/wasde1226.pdf#page=11) raised projected 2026/27 imports and ending stocks by 5 million bushels. The [December corn table](https://esmis.nal.usda.gov/sites/default/release-files/796182/wasde1226.pdf#page=12) lowered exports by 100 million and raised ending stocks by 100 million. Use Release history to compare with November. The default summary measures the change from the earliest eligible edition for that season.
+
+The [March 5 FAS release](https://apps.fas.usda.gov/export-sales/Bell%20Report/Combined%20Bell%20Report%202-26-26.pdf#page=30) and [March 12 FAS release](https://apps.fas.usda.gov/export-Sales/Bell%20Report/Combined%20Bell%20Report%203-5-26.pdf#page=32) cover weeks ending February 26 and March 5, 2026. The current marketing year is 2025/26. Soybeans use commodity 801 and all destinations. In thousand metric tons, outstanding sales declined from 9,880.6 to 9,342.0. The second week's net sales of 456.7 less shipments of 995.3 explain the decline of 538.6 at published precision. These weekly releases do not establish December shipments.
