@@ -67,11 +67,16 @@ class RelationshipNavigationBrowser(unittest.TestCase):
                         "reviewer": "Private reviewer", "note": "Private test rationale",
                         "evidence_url": f"https://example.invalid/{key}", "evidence_label": "Test receipt"}
 
-            def upload(rows):
+            def upload(rows, name="test.json"):
                 ledger = {"format": "yelsky-disclosed-relationships-v1", "decisions": rows}
                 page.locator("#exposure-import").set_input_files({
-                    "name": "test.json", "mimeType": "application/json",
+                    "name": name, "mimeType": "application/json",
                     "buffer": json.dumps(ledger).encode()})
+
+            def upload_raw(payload, name="raw.json"):
+                page.locator("#exposure-import").set_input_files({
+                    "name": name, "mimeType": "application/json",
+                    "buffer": payload})
 
             def download(button):
                 with page.expect_download() as capture:
@@ -120,13 +125,55 @@ class RelationshipNavigationBrowser(unittest.TestCase):
             self.assertEqual([r["id"] for r in download(save)["links"]], ["c"])
             search.fill("No matching rows")
             expect(save).to_be_disabled()
+            page.evaluate("""() => {
+                const native = File.prototype.text;
+                window.__pendingRelationshipReads = [];
+                File.prototype.text = function() {
+                    if (this.name === "slow.json")
+                        return new Promise(resolve => window.__pendingRelationshipReads.push(
+                            () => native.call(this).then(resolve)));
+                    return native.call(this);
+                };
+            }""")
+            upload([edge("slow", 7, 8)], "slow.json")
+            status = page.locator("#exposure-status")
+            expect(status).to_contain_text("Reading relationship file")
+            expect(focal).to_be_disabled()
+            expect(page.locator("#exposure-export")).to_be_disabled()
+            expect(page.locator("#exposure-evidence")).to_be_empty()
+            expect(save).to_be_disabled()
+            expect(links).to_have_count(0)
+            expect(export).to_be_disabled()
+            upload([edge("fast", 5, 6)], "fast.json")
+            expect(status).to_contain_text("Loaded 1 cited relationship candidates")
+            expect(focal).to_have_value("")
+            page.evaluate("""() => Promise.all(window.__pendingRelationshipReads.splice(0)
+                              .map(release => release()))""")
+            expect(focal.locator("option[value='0000000005']")).to_have_count(1)
+            expect(focal.locator("option[value='0000000007']")).to_have_count(0)
+            expect(page.locator("#exposure-status")).to_contain_text("Loaded 1 cited relationship candidates")
+            upload([edge("duplicate", 5, 6), edge("duplicate", 6, 7)], "duplicate.json")
+            expect(links).to_have_count(0)
+            expect(page.locator("#exposure-status")).to_contain_text("duplicate_candidate_id")
+            upload_raw(b'{"invalid":', "malformed.json")
+            expect(status).to_contain_text("Invalid JSON")
+            expect(export).to_be_disabled()
+            upload_raw(b"x" * (1_000_001), "oversized.json")
+            expect(links).to_have_count(0)
+            expect(page.locator("#exposure-status")).to_contain_text("file_size_limit")
             upload([edge("other", 5, 6)])
+            expect(status).to_contain_text("Loaded 1 cited relationship candidates")
             expect(focal).to_have_value("")
             expect(back).to_be_disabled()
             expect(forward).to_be_disabled()
             expect(export).to_be_disabled()
             expect(links).to_have_count(0)
+            upload([edge("slow", 7, 8)], "slow.json")
+            expect(status).to_contain_text("Reading relationship file")
             page.locator("#exposure-clear").click()
+            page.evaluate("""() => Promise.all(window.__pendingRelationshipReads.splice(0)
+                              .map(release => release()))""")
+            expect(status).to_contain_text("decisions cleared")
             expect(focal).to_be_disabled()
             expect(page.get_by_role("button", name="Review Coca-Cola competition disclosure")).to_be_visible()
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+2"))

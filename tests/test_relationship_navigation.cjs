@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-const {graphHistory,graphSelection,snapshot,parseEdge,filingQueue} = require("../research/relationship_review.js");
+const {relationshipQueue,graphHistory,graphSelection,snapshot,parseEdge,filingQueue} = require("../research/relationship_review.js");
 const issuer=cik=>({kind:"issuer",cik:cik.padStart(10,"0"),name:"Issuer "+cik,private:"hidden detail"});
 const edge=(id,source,target,kind="supplies")=>parseEdge({candidate_id:id,source,target,kind,decision:"confirmed",
   observed_at:"2026-02-01T00:00:00Z",reviewed_at:"2026-03-01T00:00:00Z",
@@ -67,3 +67,19 @@ for(let i=0;i<200;i++) history.remember({...state,focal:String(i)});
 let steps=0;
 while(history.move(-1)) steps++;
 assert.equal(steps,99);
+
+const format="yelsky-disclosed-relationships-v1";
+const candidates=relationshipQueue({format,candidates:[a,b]});
+assert.equal(candidates.ledger,false);
+assert.equal(candidates.edges.length,2);
+assert.equal(relationshipQueue({format,decisions:[c]}).ledger,true);
+for (const bad of [null,{},[],{format:"other",candidates:[a]},
+    {format,candidates:[a],decisions:[b]},{format,candidates:null,decisions:[b]},
+    {format,decisions:[a,{...b,candidate_id:a.candidate_id}]},
+    {format,decisions:[a,null]},{format,candidates:[a,{...b,observed_at:"2026-02-30T00:00:00Z"}]},
+    {format,decisions:[]},{format,candidates:""},{format,decisions:[a,{...b,source:b.target}]},
+    {format,decisions:[b,{...a,evidence_url:"javascript:alert(1)"}]}])
+  assert.throws(()=>relationshipQueue(bad));
+const limit=Array.from({length:1000},(_,i)=>({...a,candidate_id:"r"+i}));
+assert.equal(relationshipQueue({format,candidates:limit}).edges.length,1000);
+assert.throws(()=>relationshipQueue({format,candidates:[...limit,b]}),/invalid_relationship_rows/);

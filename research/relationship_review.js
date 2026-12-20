@@ -269,8 +269,20 @@
       reviewed_through:new Date(opts.reviewedThrough).toISOString(),
       synthetic:links.some(e=>new URL(e.evidence_url).hostname.endsWith(".invalid")),links};
   }
+  function relationshipQueue(data) {
+    if (!data || data.format!=="yelsky-disclosed-relationships-v1" ||
+        Object.hasOwn(data,"candidates")===Object.hasOwn(data,"decisions"))
+      throw new Error("invalid_relationship_file");
+    const ledger=Object.hasOwn(data,"decisions");
+    const rows=ledger?data.decisions:data.candidates;
+    if (!Array.isArray(rows) || !rows.length || rows.length>MAX_ROWS) throw new Error("invalid_relationship_rows");
+    const edges=rows.map(parseEdge);
+    if (new Set(edges.map(edge=>edge.candidate_id)).size!==edges.length)
+      throw new Error("duplicate_candidate_id");
+    return {edges,ledger};
+  }
   if (typeof document === "undefined") {
-    module.exports = {graphHistory, graphSelection, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
+    module.exports = {relationshipQueue, graphHistory, graphSelection, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
     return;
   }
   function decisionFor(edge) {
@@ -967,21 +979,31 @@
       decision === "revoked" ? "Relationship review revoked locally; export the handoff for private operator review." :
       "Relationship rejected locally and excluded from the graph.";
   }
+  function resetRelationshipView() {
+    imported.edges=[];
+    imported.focal="";
+    $("exposure-reviewer").value="";
+    $("exposure-note").value="";
+    $("exposure-attest").checked=false;
+    renderFocals();
+    renderCandidate();
+  }
   $("exposure-import").addEventListener("change", async event => {
     const file = event.target.files?.[0]; if (!file) return;
     const generation=++queueGeneration;
+    // Keep prior decisions and the handoff journal. While reading a new
+    // file, no visible receipt or export should refer to the replaced queue.
+    event.target.value="";
+    resetRelationshipView();
+    $("exposure-status").textContent="Reading relationship file…";
     try {
       if (file.size > MAX_BYTES) throw new Error("file_size_limit");
-      const data = JSON.parse(await file.text());
+      const input=await file.text();
       if(generation!==queueGeneration) return;
-      if (!data || data.format !== "yelsky-disclosed-relationships-v1") throw new Error("invalid_relationship_file");
-      const rows = data.candidates || data.decisions;
-      if (!Array.isArray(rows) || !rows.length || rows.length > MAX_ROWS) throw new Error("invalid_relationship_rows");
-      const edges = rows.map(parseEdge);
-      if (new Set(edges.map(edge => edge.candidate_id)).size !== edges.length) throw new Error("duplicate_candidate_id");
-      // Only a decision ledger (not a candidate file) can restore prior reviews.
-      // A local decision, including rejection, takes precedence over a reimport.
-      if (!Array.isArray(data.candidates) && Array.isArray(data.decisions)) {
+      const {edges,ledger}=relationshipQueue(JSON.parse(input));
+      // Confirmed fields in a candidate file never create a review.
+      // A local decision, including rejection, takes precedence.
+      if (ledger) {
         for (const edge of edges)
           if (reviewedDecision(edge) && !decisions.has(edge.candidate_id))
             decisions.set(edge.candidate_id, edge);
@@ -989,13 +1011,16 @@
       }
       imported.edges = edges;
       renderFocals(); renderCandidate();
-      $("exposure-status").textContent = "Loaded " + imported.edges.length + " cited relationship candidates. None were added to the graph until confirmed.";
+      const confirmed=currentConfirmations().length;
+      $("exposure-status").textContent = "Loaded " + imported.edges.length + " cited relationship candidates. " +
+        confirmed + " confirmed for local graph review. Date and relationship filters apply.";
       updateButtons();
     } catch (error) {
       if(generation!==queueGeneration) return;
-      imported.edges = []; renderFocals(); renderCandidate(); updateButtons();
-      $("exposure-status").textContent = "Could not import relationship file: " + error.message; }
-    event.target.value = "";
+      resetRelationshipView();
+      $("exposure-status").textContent = "Could not import relationship file. " +
+        (error instanceof SyntaxError ? "Invalid JSON." : error.message);
+    }
   });
   $("exposure-candidate").addEventListener("change", () => {
     worksheet.replaceChildren();
@@ -1017,13 +1042,11 @@
   });
   $("exposure-clear").addEventListener("click", () => {
     ++queueGeneration;
-    imported.edges = []; imported.focal = ""; decisions.clear();
-    clearShares();
-    search.value = "";
+    decisions.clear();
     journal.length = 0; // Explicit clear discards the local handoff, not private history.
     try { localStorage.removeItem(KEY); } catch {}
-    renderFocals(); renderCandidate(); $("exposure-status").textContent = "Imported relationship queue and browser decisions cleared.";
-    $("exposure-reviewer").value = ""; $("exposure-note").value = ""; $("exposure-attest").checked = false;
+    resetRelationshipView();
+    $("exposure-status").textContent = "Imported relationship queue and browser decisions cleared.";
   });
   $("exposure-export").addEventListener("click", () => {
     const confirmed = currentConfirmations();
