@@ -19,6 +19,46 @@ packet.jobs=[
 ];
 packet.job_count=5;
 packet.candidate_count=3;
+{
+  const {review,ads}=vm.runInNewContext(code.slice(code.indexOf("function secIdentifierReview("),
+    code.indexOf("function addexDisclosure("))+";({review:secIdentifierReview,ads:adxnEvidence})");
+  const listings=[
+    {cik:"0000000123",ticker:"ABC",exchange:"A",name:"First"},
+    {cik:"0000000123",ticker:"ABC.B",exchange:"A",name:"First Class B"},
+    {cik:"0000000321",ticker:"ABC",exchange:"Other Venue"},
+    {cik:"../bad",ticker:"ABC",exchange:"A"},
+    {cik:"0000000000",ticker:"ABC",exchange:"A"},
+    null
+  ];
+  const result=review(listings," Ticker: abc ");
+  assert.equal(result.issuers,2);
+  assert.equal(result.invalid,2);
+  assert.equal(result.matches.length,2);
+  assert.equal(result.matches[0].issuer,"https://www.sec.gov/edgar/browse/?CIK=0000000123");
+  assert.equal(result.matches[1].name,"—");
+  assert.equal(review(listings,"ABC@other").matches.length,0);
+  assert.equal(review(listings,"abc @ OTHER venue").matches[0].cik,"0000000321");
+  assert.equal(review(listings,"CIK 123").matches.length,2);
+  assert.equal(review(listings,"CIK:123").issuers,1);
+  assert.equal(review(listings,"123@A").matches.length,2);
+  assert.equal(review(listings,"0000000123").matches.length,2);
+  assert.equal(review(listings,"abc.b").matches.length,1);
+  assert.equal(review([listings[0],listings[0]],"ABC").matches.length,2);
+  for(const term of ["ABC@", "abc@a@b","MSFT/AAPL","000","CIK:","CIK 00000000000","@a",null,42])
+    assert.equal(review(listings,term),null);
+
+  for(const cutoff of ["2023-10-22",null,"2026-02-29","2026-02-30","2027","2026-12-20T00:00:00Z"])
+    assert.equal(ads(cutoff).length,0);
+  const event=ads("2023-10-23");
+  assert.equal(event.length,1);
+  assert.equal(event[0].effective,"2023-10-23");
+  assert.equal(event[0].previous,6);
+  assert.equal(event[0].ordinary,120);
+  assert.equal(event[0].ordinary/event[0].previous,event[0].oldADS);
+  assert.equal(event[0].index,"https://www.sec.gov/Archives/edgar/data/1574232/000110465923110607/0001104659-23-110607-index.htm");
+  assert.equal(ads("2026-05-14").length,1);
+  assert.equal(ads("2026-05-15")[1].document,"https://www.sec.gov/Archives/edgar/data/1574232/000110465926062447/adxn-20251231x20f.htm");
+}
 (async()=>{
  const result=await read(packet);
  assert.deepEqual(Array.from(result.jobs,j=>j.outcome),["Ambiguous","One candidate","No match","Provider warning","Provider error"]);

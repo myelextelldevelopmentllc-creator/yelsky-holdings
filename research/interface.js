@@ -2092,21 +2092,123 @@ async function identifierSnapshot(data) {
   return {id,when:data.retrieved_at,jobs,conflicts,missingParents};
 }
 
-// Read only the current SEC snapshot. A CIK can identify several listing rows.
+// Directory evidence is a snapshot. A CIK is a registrant, not a security key.
+// Do not collapse duplicate rows or transfer an instrument code across venues.
+function secIdentifierReview(rows,raw) {
+  if(typeof raw!=="string" || raw.length>100 || !Array.isArray(rows)) return null;
+  const parts=raw.trim().toUpperCase().split("@").map(s=>s.trim());
+  const [key,venue]=parts;
+  if(parts.length>2 || (parts.length===2 && !/^[A-Z0-9][A-Z0-9 .&/-]{0,49}$/.test(venue))) return null;
+  const id=key.match(/^(?:CIK(?:\s*:\s*|\s+))?(\d{1,10})$/);
+  const cik=id && Number(id[1])>0?id[1].padStart(10,"0"):null;
+  const ticker=!cik && key.match(/^(?:TICKER(?:\s*:\s*|\s+))?([A-Z][A-Z0-9.-]{0,14})$/)?.[1];
+  if(!cik && !ticker) return null;
+  const matches=[],issuers=new Set();
+  let invalid=0;
+  for(const row of rows) {
+    if(!row || (cik?row.cik!==cik:row.ticker!==ticker)) continue;
+    if(typeof row.cik!=="string" || !/^\d{10}$/.test(row.cik) || Number(row.cik)===0 ||
+        typeof row.ticker!=="string" || !/^[A-Z][A-Z0-9.-]{0,14}$/.test(row.ticker)) {
+      invalid++;
+      continue;
+    }
+    const exchange=typeof row.exchange==="string"?row.exchange.trim():"";
+    if(venue && exchange.toUpperCase()!==venue) continue;
+    issuers.add(row.cik);
+    matches.push({cik:row.cik,ticker:row.ticker,exchange:exchange||"—",
+      name:typeof row.name==="string" && row.name.trim()?row.name.trim():"—",
+      issuer:"https://www.sec.gov/edgar/browse/?CIK="+row.cik});
+  }
+  return {cik,ticker:ticker||null,venue:venue||null,matches,issuers:issuers.size,invalid};
+}
+
+// Filing-specific historical evidence. The issuers, forms and venues here come
+// from the cover pages and ADS ratio sections, never from a ticker coincidence.
+function adxnEvidence(cutoff) {
+  if(typeof cutoff!=="string" || !/^\d{4}-\d\d-\d\d$/.test(cutoff) ||
+    !Number.isFinite(Date.parse(cutoff)) || new Date(cutoff).toISOString().slice(0,10)!==cutoff) return [];
+  return [
+    ["2023-10-23","424B3","0001104659-23-110607","tm2328899-1_424b3.htm","ADS Ratio Change"],
+    ["2026-05-15","20-F","0001104659-26-062447","adxn-20251231x20f.htm","ADS trading history"]
+  ].filter(([filed])=>filed<=cutoff).map(([filed,form,accession,doc,section])=>{
+    const root="https://www.sec.gov/Archives/edgar/data/1574232/"+accession.replaceAll("-","")+"/";
+    return {filed,form,accession,section,document:root+doc,index:root+accession+"-index.htm",
+      effective:"2023-10-23",previous:6,ordinary:120,oldADS:20};
+  });
+}
+
+function addexDisclosure(panel) {
+  const filings=adxnEvidence(report.as_of);
+  if(!filings.length) return ()=>{};
+  const group=tn("section",undefined,"health-section"),output=tn("div"),cutoff=tn("input");
+  group.id="ads-filing-review";
+  cutoff.type="date";
+  cutoff.max=report.as_of;
+  cutoff.setAttribute("aria-label","ADS evidence known through");
+  function source(label,url) {
+    const a=tn("a",label);
+    a.href=url;
+    a.target="_blank";
+    a.rel="noopener noreferrer";
+    return a;
+  }
+  function render() {
+    output.replaceChildren();
+    const receipts=cutoff.value<=report.as_of?adxnEvidence(cutoff.value):[];
+    if(!receipts.length) {
+      output.append(tn("p","No eligible ratio filing for this date. Report cutoff "+report.as_of+"."));
+      return;
+    }
+    const change=receipts[0];
+    output.append(tn("p","Addex Therapeutics Ltd · CIK 0001574232 · Historical disclosure only. "+
+      "The two ADXN listings have different units. No price, FIGI or current listing inference.","val-note"),
+      terminalTable(["Venue in filing","Symbol","Instrument","Unit at "+change.effective],[
+        ["Nasdaq Capital Market","ADXN","American depositary share",change.ordinary+" ordinary shares"],
+        ["SIX Swiss Exchange","ADXN","Ordinary share","1 ordinary share"]
+      ]),
+      tn("p","Effective "+change.effective+" · "+change.previous+" → "+change.ordinary+
+        " ordinary shares per ADS. One new ADS replaced "+change.oldADS+
+        " old ADSs. Fractional entitlements were sold for cash."),
+      terminalTable(["Filed","Form","Issuer evidence","SEC filing index"],
+        receipts.map(r=>[r.filed,r.form,source(r.section,r.document),source(r.accession,r.index)])));
+    if(receipts.length===2) output.append(tn("p","The 20-F dates the prior six-share ratio from 2020-01-29 through 2023-10-22.","val-note"));
+  }
+  const toggle=tb("ADXN · Depositary shares and ordinary shares",()=>{
+    group.hidden=!group.hidden;
+    toggle.setAttribute("aria-expanded",String(!group.hidden));
+    if(group.hidden) output.replaceChildren();
+    else render();
+  });
+  toggle.setAttribute("aria-controls",group.id);
+  const reset=()=>{
+    group.hidden=true;
+    toggle.setAttribute("aria-expanded","false");
+    cutoff.value=report.as_of;
+    output.replaceChildren();
+  };
+  const label=tn("label","Known through ");
+  label.append(cutoff);
+  cutoff.oninput=render;
+  group.append(label,output);
+  panel.append(toggle,group);
+  reset();
+  return reset;
+}
+
 function issuerLookup(panel) {
   const form=tn("form",undefined,"monitor-controls"), input=tn("input");
   const state=tn("p",undefined,"val-note"), table=tn("div");
   state.setAttribute("role","status");
   input.type="search";
-  input.maxLength=16;
+  input.maxLength=100;
   input.autocomplete="off";
   input.setAttribute("aria-label","SEC ticker or CIK");
-  input.placeholder="Ticker or CIK";
+  input.placeholder="Ticker, CIK or ticker@venue";
   const submit=tn("button","Search SEC","btn secondary");
   submit.type="submit";
   const reset=()=>{
     table.replaceChildren();
-    state.textContent="SEC snapshot · "+report.as_of+" · Exact ticker or issuer CIK. Search stays in this tab.";
+    state.textContent="SEC snapshot · "+report.as_of+" · Exact ticker or issuer CIK. Add @venue to match the displayed venue. Search stays in this tab.";
   };
   function preview(symbol) {
     const batch=$("bulk-match"), column=batch.querySelector("textarea");
@@ -2123,25 +2225,28 @@ function issuerLookup(panel) {
   form.onsubmit=e=>{
     e.preventDefault();
     reset();
-    const key=input.value.trim().toUpperCase();
-    const cik=/^\d{1,10}$/.test(key) && Number(key)>0 ? key.padStart(10,"0") : null;
-    if (!cik && !/^[A-Z][A-Z0-9.-]{0,14}$/.test(key)) {
-      state.textContent="Enter a ticker or a positive CIK of up to ten digits.";
+    const review=secIdentifierReview(report.rows,input.value);
+    if(!review) {
+      state.textContent="Enter a ticker or a positive CIK of up to ten digits. Use one exact @venue if needed.";
       return;
     }
-    const rows=report.rows.filter(r=>cik ? r.cik===cik : r.ticker===key);
-    state.textContent="SEC snapshot · "+report.as_of+" · "+(rows.length ?
-      rows.length+(rows.length===1?" listing match":" listing matches")+". Preview opens the local batch. External lookup requires separate consent on an authorized device." :
-      "No match in this snapshot.");
-    if (!rows.length) return;
-    table.append(terminalTable(["Ticker","Issuer","Venue","CIK","OpenFIGI"],rows.map(r=>{
+    const {matches:rows,invalid,issuers}=review;
+    const outcome=rows.length===1?"1 listing match.":rows.length?
+      rows.length+" listing matches. Ambiguous · "+issuers+" distinct registrant"+(issuers===1?"":"s")+". No automatic selection.":
+      "No match in this snapshot.";
+    state.textContent="SEC snapshot · "+report.as_of+" · "+outcome+
+      (invalid?" Excluded "+invalid+" invalid records.":"");
+    if(!rows.length) return;
+    table.append(terminalTable(["Ticker","Listing name","Venue","Registrant CIK","OpenFIGI"],rows.map(r=>{
       const link=tn("a",r.cik);
-      link.href="https://www.sec.gov/edgar/browse/?CIK="+encodeURIComponent(r.cik);
+      link.href=r.issuer;
       link.target="_blank";
       link.rel="noopener noreferrer";
-      return [r.ticker,r.name||"—",r.exchange||"—",link,/^[A-Z][A-Z0-9.]{0,11}$/.test(r.ticker)?
+      return [r.ticker,r.name,r.exchange,link,/^[A-Z][A-Z0-9.]{0,11}$/.test(r.ticker)?
         tb("Preview "+r.ticker,()=>preview(r.ticker)):"Unsupported ticker"];
-    })));
+    })),tn("p","SEC issuer directory · "+report.as_of+" report cutoff. This is a listing association. "+
+      "The listing start date, share class, depositary ratio and FIGI are not inferred. "+
+      "Preview copies only the ticker into a local batch. Confirm the venue before any separate authorized lookup.","val-note"));
   };
   input.oninput=reset;
   const clear=()=>{input.value="";reset();};
@@ -2271,7 +2376,7 @@ function initIdentifierDesk() {
   };
   controls.append(tb("Clear review",reset));
   panel.append(tn("summary","Identifier converter · SEC and OpenFIGI"));
-  const clearIssuer=issuerLookup(panel), optional=tn("div");
+  const clearIssuer=issuerLookup(panel), clearADS=addexDisclosure(panel), optional=tn("div");
   const toggle=tb("Optional OpenFIGI file review",()=>{
     optional.hidden=!optional.hidden;
     toggle.setAttribute("aria-expanded",String(!optional.hidden));
@@ -2285,6 +2390,7 @@ function initIdentifierDesk() {
   const leave=()=>{
     reset();
     clearIssuer();
+    clearADS();
     optional.hidden=true;
     toggle.setAttribute("aria-expanded","false");
   };
