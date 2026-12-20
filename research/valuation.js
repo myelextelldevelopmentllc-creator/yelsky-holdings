@@ -1546,10 +1546,15 @@ function publishedIssuerDebt(panel) {
       ["debt_noncurrent","Noncurrent portion","LongTermDebtNoncurrent"],["equity","Equity","StockholdersEquity"]];
     const lines=fields.map(([key,,tag])=>current.lines.find(r=>r.key===key && r.tag===tag));
     const number=n=>Number.isFinite(n)?n.toLocaleString("en-US",{maximumFractionDigits:2}):"—";
-    const total=lines[0]?.value+lines[1]?.value;
-    const equity=lines[2]?.value;
+    // Equity has its own receipt. Rejecting it must not hide an otherwise
+    // complete debt total. Never add the two portions across filings.
+    const [due,later,equity]=lines;
+    const total=due?.value>=0 && later?.value>=0 && sameAnnualFiling(due,later)
+      ? due.value+later.value : null;
+    const multiple=equity && Number.isFinite(total)
+      ? current.calculations.find(c=>c.name==="Long-term debt / equity")?.value : null;
     out.append(tn("p",row.name+" · CIK "+row.cik+" · "+current.period+" · Long-term debt USD "+number(total)+
-      " · Debt / equity "+(equity>0&&Number.isFinite(total/equity)?number(total/equity)+"×":"—")),
+      " · Debt / equity "+(Number.isFinite(multiple)?number(multiple)+"×":"—")),
       terminalTable(["Annual balance","USD","US-GAAP tag","SEC filing"],fields.map(([,label],i)=>{
         const r=lines[i];
         return [label,number(r?.value),r?.tag,filedLink(r,r?.filed+" ↗")];
