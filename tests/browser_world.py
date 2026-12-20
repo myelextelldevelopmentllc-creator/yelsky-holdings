@@ -92,4 +92,6 @@ with sync_playwright() as p:
     if url.startswith("http://127.0.0.1:"):
         from browser_crop_trade import check_crop_trade
         check_crop_trade(browser, url)
+        from browser_agriculture import check_agriculture
+        check_agriculture(browser, url)
     browser.close()
