@@ -3069,6 +3069,36 @@ function issuerReturnDrivers(years) {
   });
 }
 
+// Attribute the change in margin × turnover × multiplier. Average over
+// all six factor replacement orders, giving each interaction equal treatment.
+function issuerReturnChanges(drivers) {
+  return drivers.slice(0,-1).map((current,i)=>{
+    const prior=drivers[i+1], dates={period:current.period,from:prior.period};
+    const fail=reason=>({...dates,reason});
+    if(current.reason || prior.reason) return fail(current.reason||prior.reason);
+    const gap=(Date.parse(current.period)-Date.parse(prior.period))/86400000;
+    if(!(gap>=350 && gap<=380) || current.inputs.length!==6 || prior.inputs.length!==6)
+      return fail("Need adjacent complete years");
+    if(current.inputs.some((input,j)=>input.tag!==prior.inputs[j].tag))
+      return fail("SEC tag changed");
+    for(const j of [2,3]) {
+      const opening=current.inputs[j+2],closing=prior.inputs[j];
+      if(opening.period!==prior.period || opening.period!==closing.period || opening.value!==closing.value ||
+         opening.accession!==closing.accession || opening.filed!==closing.filed)
+        return fail("Opening balance differs from prior close");
+    }
+    const a=[prior.margin,prior.turnover,prior.multiplier],b=[current.margin,current.turnover,current.multiplier];
+    const pieces=a.map((value,k)=>{
+      const j=(k+1)%3, l=(k+2)%3;
+      return (b[k]-value)*(2*a[j]*a[l]+a[j]*b[l]+b[j]*a[l]+2*b[j]*b[l])/6;
+    });
+    const delta=current.roe-prior.roe,sum=pieces.reduce((total,value)=>total+value,0);
+    if(!Number.isFinite(delta) || !Number.isFinite(sum) ||
+       Math.abs(sum-delta)>1e-9*Math.max(1,Math.abs(delta))) return fail("Attribution does not reconcile");
+    return {...dates,delta,margin:pieces[0],turnover:pieces[1],multiplier:pieces[2]};
+  });
+}
+
 // Balance-sheet long-term debt only. No short-term borrowings, debt
 // substitutes, investments or estimated portions enter this comparison.
 function issuerDebtHistory(years) {
@@ -3351,6 +3381,20 @@ function issuerAccountsPanel(row) {
       for(const tr of table.querySelectorAll(":scope > table > tbody > tr"))
         for(let i=1;i<=5;i++) tr.cells[i].style.textAlign="right";
       output.append(table);
+      const changes=issuerReturnChanges(history);
+      const pp=n=>Number.isFinite(n)?(n>0?"+":"")+number(n):"—";
+      if(changes.length) {
+        const attribution=tn("details");
+        attribution.append(tn("summary","Attribute the change in ROE"),
+          tn("p","Percentage points. Each contribution averages all six orders of replacing the prior factors "+
+            "with current values. Use the SEC inputs for both years above. The calculation describes the arithmetic, "+
+            "without attributing business causes.","val-note"));
+        const bridge=terminalTable(["From","To","Net margin","Turnover","Equity multiplier","ROE change","Check"],
+          changes.map(r=>[r.from,r.period,pp(r.margin),pp(r.turnover),pp(r.multiplier),pp(r.delta),r.reason||"Reconciled"]));
+        for(const tr of bridge.querySelectorAll("tbody tr"))
+          for(let j=2;j<=5;j++) tr.cells[j].style.textAlign="right";
+        attribution.append(bridge);output.append(attribution);
+      }
     }
   }
   function conversion(accounts) {
