@@ -184,6 +184,7 @@ async function openValuation(row){
     try{
       const data=await verifiedAnnualHistory(row);
       row.history=data.history;
+      row.annual_notes=data.annual_notes;
       row.history_warning=null;
     }
     catch{row.history_warning='Historical detail could not be loaded. Showing the latest embedded annual figures only. For the full report, open the published site with its financial-data files.';}

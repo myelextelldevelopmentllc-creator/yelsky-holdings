@@ -8,7 +8,7 @@ import uuid
 from datetime import date
 from pathlib import Path
 
-from .filing_notes import with_period_starts
+from .filing_notes import annual_notes, published_tables, with_period_starts
 from .metrics import annual_metrics
 from .indicators import selection_indicators
 from .model_checks import accounting_checks
@@ -243,9 +243,14 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     for cik, history in financial_histories.items():
         if not cik.isdigit():
             raise ValueError("Invalid financial history CIK")
+        packet = {"as_of": as_of, "snapshot_id": snapshot["snapshot_id"], "cik": cik, "history": history}
         if issuer_mode:
-            history = with_period_starts(db, cik, history, as_of)
-        (financial_dir / f"{cik}.json").write_text(json.dumps({"as_of": as_of, "snapshot_id": snapshot["snapshot_id"], "cik": cik, "history": history}, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
+            packet["history"] = with_period_starts(db, cik, history, as_of)
+            notes = annual_notes(db, cik, history, as_of)
+            if notes:
+                packet["annual_notes"] = notes
+        (financial_dir / f"{cik}.json").write_text(
+            json.dumps(packet, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
     filing_index = {cik: {item["accession"]: item["primary_document"]}
                     for cik, item in filing_cache.items()
                     if item.get("status") == "available" and item.get("primary_document")}
@@ -287,6 +292,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     data["financial_history_root"] = financial_dir.name
     if issuer_mode:
         data["sec_issuers"] = len(cache)
+        data["annual_disclosures"] = [d for d in published_tables(as_of) if d["cik"] in cache]
         data["latest_fact_date"] = db.execute(
             "SELECT MAX(filed_date) FROM financial_facts WHERE filed_date<? AND cik IN "
             "(SELECT cik FROM listing_observations WHERE snapshot_id=?)",
