@@ -857,7 +857,7 @@ function intradaySample(p,at,minutes) {
   const bins=Array.from({length:Math.ceil((end-start)/step)},(_,i)=>({
     start:iso(start+i*step),end:iso(Math.min(end,start+(i+1)*step)),volume:0,turnover:0,trades:0,quotes:0
   }));
-  const versions=new Map();
+  const versions=new Map(), prints=new Map();
   let excluded=0,cancelled=0,corrected=0;
   for(const r of p.rows) {
     check(stamp(r?.known),"Use UTC timestamps with seconds and Z.");
@@ -885,6 +885,8 @@ function intradaySample(p,at,minutes) {
       if(!r.eligible){excluded++;continue;}
       check(price(r.price) && size(r.shares),"Invalid trade price or shares.");
       b.volume+=r.shares;b.turnover+=r.price*r.shares;b.trades++;
+      if(!prints.has(b)) prints.set(b,[]);
+      prints.get(b).push(r);
     } else {
       check(price(r.bid) && price(r.ask) && r.ask>=r.bid && size(r.bidShares) && size(r.askShares) &&
         Number.isSafeInteger(r.sequence) && r.sequence>=0 && !seqs.has(r.sequence),
@@ -896,6 +898,29 @@ function intradaySample(p,at,minutes) {
   let volume=0,turnover=0,spreads=0,observed=0,traded=0;
   for(const b of bins) {
     b.vwap=b.volume?b.turnover/b.volume:null;
+    const tick=prints.get(b);
+    if(tick) {
+      const prices=tick.map(r=>r.price);
+      b.high=Math.max(...prices);
+      b.low=Math.min(...prices);
+      // Version and receipt order do not establish execution order.
+      tick.sort((a,c)=>a.time.localeCompare(c.time));
+      function endpoint(first) {
+        const time=(first?tick[0]:tick.at(-1)).time;
+        const same=tick.filter(r=>r.time===time);
+        if(same.every(r=>r.price===same[0].price)) return same[0].price;
+        const unique=new Set();
+        for(const r of same) {
+          if(!Number.isSafeInteger(r.sequence) || r.sequence<0 || unique.has(r.sequence)) return null;
+          unique.add(r.sequence);
+        }
+        same.sort((a,c)=>a.sequence-c.sequence);
+        return (first?same[0]:same.at(-1)).price;
+      }
+      b.open=endpoint(true);
+      b.close=endpoint(false);
+      b.ordered=b.open!==null && b.close!==null;
+    }
     if(b.volume) traded++;
     turnover+=b.turnover;volume+=b.volume;
     if(b.last) {
@@ -906,6 +931,60 @@ function intradaySample(p,at,minutes) {
   }
   return {bins,volume,vwap:volume?turnover/volume:null,meanBps:observed?spreads/observed:null,
     observed,traded,excluded,cancelled,corrected};
+}
+
+// Each run has consecutive, ordered intervals. No interpolated prices,
+// no bridging unobserved minutes and no comparison across a break.
+function intradayRuns(bins) {
+  const runs=[];
+  let run=null;
+  for(const b of bins) {
+    if(!b.ordered) {run=null;continue;}
+    if(!run || run.end!==b.start) {
+      run={start:b.start,points:[]};
+      runs.push(run);
+    }
+    run.end=b.end;
+    run.points.push({date:b.start.slice(11,19),value:b.close,open:b.open,high:b.high,
+      low:b.low,close:b.close,volume:b.volume});
+  }
+  return runs;
+}
+
+function intradayCandles(bins,currency) {
+  const host=tn("div"), runs=intradayRuns(bins);
+  const missing=bins.filter(b=>!b.trades).length, ambiguous=bins.filter(b=>b.trades && !b.ordered).length;
+  host.append(tn("p",missing+" without eligible trades · "+ambiguous+" with unresolved order · "+
+    "No candle crosses a gap. Volume and VWAP include all eligible trades.","val-note"));
+  if(!runs.length) return host;
+  const select=tn("select"), controls=tn("div",undefined,"monitor-controls"), plot=tn("div");
+  const label=tn("label","Continuous window UTC ");
+  select.setAttribute("aria-label","Continuous window UTC");
+  select.style.maxWidth="100%";
+  for(const [i,r] of runs.entries()) {
+    const end=r.end.slice(0,10)===r.start.slice(0,10)?r.end.slice(11,19):r.end.slice(0,19);
+    select.add(new Option(r.start.slice(0,19)+" – "+end+" · "+r.points.length,String(i)));
+  }
+  select.value=String(runs.length-1);
+  label.append(select);
+  controls.append(label);
+  host.append(controls,plot);
+  function render() {
+    const run=runs[Number(select.value)];
+    plot.replaceChildren();
+    if(!run || !plot.isConnected) return;
+    drawGraphitePlot(plot,run.points,"Candles",0,false);
+    const output=plot.querySelector("output"), svg=plot.querySelector("svg"), slider=plot.querySelector("input");
+    Object.assign(output.style,{display:"flex",gap:"4px 12px",flexWrap:"wrap"});
+    Object.assign(svg.style,{display:"block",width:"100%",height:"auto",maxHeight:"none"});
+    svg.setAttribute("aria-label","Observed intraday candles in "+currency+" and volume in shares");
+    slider.setAttribute("aria-label","Inspect intraday trade interval");
+    slider.style.width="100%";
+    plot.querySelector("p").textContent="Interval starts in UTC · Prices in "+currency+" · Volume in shares · Inspect with pointer or arrow keys.";
+  }
+  select.onchange=render;
+  requestAnimationFrame(render);
+  return host;
 }
 
 function mountIntradaySample() {
@@ -933,8 +1012,9 @@ function mountIntradaySample() {
       function page(i) {
         const utc=t=>t.slice(0,10)+" "+t.slice(11,19);
         const rows=s.bins.slice(i,i+12).map(b=>[utc(b.start),utc(b.end),b.last?utc(b.last.time):null,b.quotes,fmt(b.last?.bid),fmt(b.last?.ask),
-          fmt(b.last?.bidShares),fmt(b.last?.askShares),fmt(b.spread),fmt(b.bps),b.trades,fmt(b.volume||null),fmt(b.vwap)]);
-        box.replaceChildren(terminalTable(["Start UTC","End excl.","Quote UTC","Quotes","Bid","Ask","Bid sh","Ask sh","Spread","bp","Trades","Trade sh","VWAP"],rows));
+          fmt(b.last?.bidShares),fmt(b.last?.askShares),fmt(b.spread),fmt(b.bps),b.trades,fmt(b.volume||null),fmt(b.vwap),
+          fmt(b.open),fmt(b.high),fmt(b.low),fmt(b.close),!b.trades?"No trades":b.ordered?"Ordered":"Check sequence"]);
+        box.replaceChildren(terminalTable(["Start UTC","End excl.","Quote UTC","Quotes","Bid","Ask","Bid sh","Ask sh","Spread","bp","Trades","Trade sh","VWAP","Open","High","Low","Close","Order"],rows));
         if(i) box.append(tb("Previous",()=>page(i-12)));
         if(i+12<n) box.append(tb("Next",()=>page(i+12)));
       }
@@ -942,7 +1022,7 @@ function mountIntradaySample() {
       output.append(tn("p","Quoted intervals "+s.observed+"/"+n+" · Mean spread "+fmt(s.meanBps)+" bp · Traded intervals "+
         s.traded+"/"+n+" · Observed volume "+fmt(s.volume||null)+" shares · Sample VWAP "+fmt(s.vwap)+" "+p.currency),
         tn("p","Excluded trades "+s.excluded+" · Cancelled "+s.cancelled+" · Replaced versions "+s.corrected+
-          " · Missing intervals may reflect gaps or inactivity. No carry-forward.","val-note"),box);
+          " · Missing intervals may reflect gaps or inactivity. No carry-forward.","val-note"),intradayCandles(s.bins,p.currency),box);
     } catch(e) {output.replaceChildren();status.textContent=e.message;}
   }
   function clear(){token++;file.value="";sample=null;draw();}
@@ -961,7 +1041,7 @@ function mountIntradaySample() {
   const help=tn("details");
   help.append(tn("summary","Observation fields"),
     tn("p","Supply instrument, venue, session, source, eligibility, currency, unit (shares), start, end and rows. Use UTC timestamps with seconds and Z. Rows need instrument, venue, id, type, time, known, version from 1 and cancelled flag.","val-note"),
-    tn("p","quote · sequence, bid, ask, bidShares, askShares. trade · eligible flag, price and shares. Use full replacements.","val-note"));
+    tn("p","quote · sequence, bid, ask, bidShares, askShares. trade · eligible flag, price and shares. Supply unique nonnegative execution sequence numbers to order trades at the same second. Use full replacements.","val-note"));
   panel.append(tn("summary","Intraday research · spreads, depth and VWAP"),
     tn("p","Private instrument independent of chart selection. Last quote per interval, equally weighted across observed intervals. VWAP uses eligible trades only. Research use only.","val-note"),
     controls,help,status,output);
