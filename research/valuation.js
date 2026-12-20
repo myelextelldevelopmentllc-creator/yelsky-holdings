@@ -71,7 +71,7 @@ function financialWorkbook(sections,company,asOf,filings=false){
   return storedZip(files);
 }
 function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
-  let history=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence}]).slice(0,5).reverse();
+  let history=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence,period_starts:row.period_starts}]).slice(0,5).reverse();
   if (typeof report!=="undefined" && report.sec_issuers) {
     // Apply the same public receipt checks to displayed history and the
     // workbook. A later scenario date cannot unlock a newer filing.
@@ -163,6 +163,8 @@ function matchedCashReceipts(row,cutoff) {
       !(t.comparable_end<t.annual_end && t.annual_end<t.period_end)) return false;
   const gap=(Date.parse(t.period_end)-Date.parse(t.comparable_end))/86400000;
   if (gap<350 || gap>380 || (cutoff!=null && !day(cutoff))) return false;
+  if (t.cik!=null && (typeof t.cik!=="string" && !Number.isSafeInteger(t.cik) ||
+      !/^\d{1,10}$/.test(t.cik) || Number(t.cik)!==Number(row.cik))) return false;
   const tags=["NetCashProvidedByUsedInOperatingActivities","PaymentsToAcquirePropertyPlantAndEquipment"];
   for (const role of ["current","prior"]) {
     const sources=t.evidence?.[role], end=role==="current"?t.period_end:t.comparable_end;
@@ -174,13 +176,34 @@ function matchedCashReceipts(row,cutoff) {
           (cutoff && x.filed>=cutoff) || x.filed!==sources[0].filed ||
           x.accession!==sources[0].accession || x.filed>t.evidence.current[0].filed ||
           (x.accession===t.evidence.current[0].accession && x.filed!==t.evidence.current[0].filed) ||
-          (x.start!=null && (!day(x.start) || x.start>end)) ||
+          x.accession===row.evidence?.operating_cash?.accession || x.accession===row.evidence?.capex?.accession ||
+          (x.start!=null && (!day(x.start) || Date.parse(end)-Date.parse(x.start)<74*86400000 ||
+            Date.parse(end)-Date.parse(x.start)>284*86400000 ||
+            (role==="current" && Date.parse(x.start)-Date.parse(t.annual_end)!==86400000))) ||
           (x.end!=null && x.end!==end) || (x.form!=null && !["10-Q","10-Q/A"].includes(x.form)) ||
           (x.taxonomy!=null && x.taxonomy!=="us-gaap") || (x.currency!=null && x.currency!=="USD") ||
           (x.unit!=null && x.unit!=="USD") ||
           (x.cik!=null && (!/^\d{1,10}$/.test(x.cik) || Number(x.cik)!==Number(row.cik)))) return false;
     }
     if (sources[0].start!=null && sources[1].start!=null && sources[0].start!==sources[1].start) return false;
+  }
+  // When the report includes the matching interim filing, use its actual
+  // inputs, including comparative rows. A newer quarter is not the source
+  // of an earlier TTM observation.
+  const q=row.quarterly_filing;
+  if (cutoff && q?.status==="available" && q.period_end===t.period_end) {
+    try {
+      const b=periodBridge(row,cutoff);
+      if (!b.ttm || b.conflict || b.ttm.fcf!==t.free_cash_flow) return false;
+      if (Array.isArray(q.comparative_facts)) {
+        for (const key of ["operating_cash","capex"]) {
+          if (q.comparative_facts.some(f=>f?.key===key) &&
+              !b.flows.some(f=>f.key===key && f.value===t[key])) return false;
+        }
+      }
+    } catch {
+      return false;
+    }
   }
   return true;
 }
@@ -1190,7 +1213,7 @@ function annualReceipts(row,cutoff) {
   const validIssuer=id=>(typeof id==="string" || Number.isSafeInteger(id)) && /^\d{1,10}$/.test(id) && Number(id)>0;
   if(!day(cutoff) || !validIssuer(row.cik)) throw Error("Invalid issuer or cutoff.");
   const tags=statementTags(), knownTags=new Set(Object.values(tags).flat());
-  const series=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence}])
+  const series=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence,period_starts:row.period_starts}])
     .filter(h=>day(h?.period_end) && h.period_end<cutoff).sort((a,b)=>b.period_end.localeCompare(a.period_end));
   if(new Set(series.map(h=>h.period_end)).size!==series.length) throw Error("Duplicate fiscal years. Check filing versions.");
   const groups={
@@ -1238,8 +1261,10 @@ function annualReceipts(row,cutoff) {
   });
   const divide=(a,b)=>Number.isFinite(a) && Number.isFinite(b) && b>0 && Number.isFinite(a/b)?a/b:null;
   const multiply=(n,f)=>n===null?null:n*f;
-  const debt=v=>v.debt_current+v.debt_noncurrent;
-  const capital=v=>debt(v)+v.equity-v.cash;
+  // Do not let a positive balance conceal a negative debt component. The
+  // underlying reported amounts stay visible for a filing-level review.
+  const debt=v=>v.debt_current>=0 && v.debt_noncurrent>=0?v.debt_current+v.debt_noncurrent:NaN;
+  const capital=v=>v.cash>=0?debt(v)+v.equity-v.cash:NaN;
   return periods.map(({period,lines,values:v},index)=>{
     const prior=periods[index+1];
     const gap=prior?(Date.parse(period)-Date.parse(prior.period))/86400000:0;
@@ -1272,7 +1297,7 @@ function annualReceipts(row,cutoff) {
         coherentOpening(...invested) && aligned("operating_income","pretax_income","tax_expense")?
         multiply(divide(nopat,average(capital)),100):null,"Operating income × (1 − effective tax) / mean invested capital"],
       ["Long-term debt / equity","×",coherent("debt_current","debt_noncurrent","equity")?divide(debt(v),v.equity):null,"Current + noncurrent long-term debt, divided by equity"],
-      ["Liabilities / assets","%",coherent("liabilities","assets")?multiply(divide(v.liabilities,v.assets),100):null,"Total liabilities / total assets"],
+      ["Liabilities / assets","%",v.liabilities>=0 && coherent("liabilities","assets")?multiply(divide(v.liabilities,v.assets),100):null,"Total liabilities / total assets"],
       ["Interest coverage","×",coherent("operating_income","interest_expense")?divide(v.operating_income,v.interest_expense):null,"Operating income / interest expense"]
     ].map(([name,unit,value,formula])=>({name,unit,value:Number.isFinite(value)?value:null,formula}));
     return {period,prior:p?.period??null,lines,calculations};

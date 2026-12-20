@@ -38,3 +38,34 @@ test("a separate complete earlier filing is eligible. Bad receipts are not",()=>
     assert.equal(view(r),null,change.toString());
   }
 });
+test("matching quarterly receipts must also reconcile the independent comparative columns",()=>{
+  // MSFT, USD millions. One quarter after June 2026 year end.
+  const cik="0000789019", keys=["operating_cash","capex"];
+  const fy=pair("0001193125-26-323660","2026-07-29");
+  const q=pair("0001193125-26-436133","2026-10-28");
+  const facts=(start,end,values)=>q.map((s,i)=>({...s,cik,form:"10-Q",unit:"USD",taxonomy:"us-gaap",
+    key:keys[i],start,end,basis:"three_months",value:values[i]}));
+  const year={period_end:"2026-06-30",values:{operating_cash:182935,capex:115948,free_cash_flow:66987},
+    period_starts:{operating_cash:"2025-07-01",capex:"2025-07-01"},evidence:{operating_cash:fy[0],capex:fy[1]}};
+  const base={cik,history:[year,{period_end:"2025-06-30",values:{},evidence:{}}],
+    period_end:year.period_end,metrics:year.values,evidence:year.evidence,
+    quarterly_filing:{cik,status:"available",form:"10-Q",filed:q[0].filed,accession:q[0].accession,
+      period_end:"2026-09-30",facts:facts("2026-07-01","2026-09-30",[58000,39367]),
+      comparative_facts:facts("2025-07-01","2025-09-30",[45057,19394])},
+    trailing:{status:"available",period_end:"2026-09-30",annual_end:year.period_end,comparable_end:"2025-09-30",
+      operating_cash:195878,capex:135921,free_cash_flow:59957,current_ytd_fcf:18633,prior_ytd_fcf:25663,
+      evidence:{current:q,prior:structuredClone(q)}}};
+  assert.equal(view(base),59957);
+  for (const change of [
+    (t,f)=>f.comparative_facts[1].value++, t=>t.evidence.prior.forEach(x=>x.start=t.comparable_end),
+    t=>t.evidence.current.forEach(x=>x.start=t.period_end),t=>t.cik="0000000001",
+    t=>t.evidence.prior=fy,t=>{t.operating_cash++;t.current_ytd_fcf++;t.free_cash_flow++;},
+    t=>{t.operating_cash++;t.capex++;}
+  ]) {
+    const r=structuredClone(base);
+    change(r.trailing,r.quarterly_filing);
+    assert.equal(view(r),null,change.toString());
+    guard(r);
+    assert.equal(r.trailing.free_cash_flow,null);
+  }
+});
