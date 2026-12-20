@@ -24,6 +24,7 @@ function researchDestinations() {
     ["brain", "evidence-tables", "Extract SEC tables", "cited inputs evidence financial filings"],
     ["brain", "research-screen", "Financial question screen", "SEC companies income revenue natural language"],
     ["brain", "brain-filing-digest", "Filing changes", "balance sheet digest material movements"],
+    ["brain", "restatement-receipts", "SEC restatements", "non-reliance warnings amended accounts prior reports Symbotic Radio One"],
     ["news", "filing-monitor", "SEC filing monitor", "8-K watch alerts publication snapshot"],
     ["atlas", "port-distance", "Port and airport distance", "nearest coordinates nautical miles"],
     ["identity", "entity-crosswalk", "SEC listing crosswalk", "CIK issuer mapping tickers share classes"],

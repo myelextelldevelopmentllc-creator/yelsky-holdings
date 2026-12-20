@@ -1998,11 +1998,212 @@ function filingEventHistory(records,before,through) {
   return rows;
 }
 
+// Compare only accounts explicitly restated by an issuer. An 8-K/A can amend a
+// warning without supplying the replacement 10-Q or 10-K financial statements.
+function restatementHistory(records,before) {
+  const filings=filedRecords(records,before),histories=new Map(),unique=new Set();
+  const invalid=()=>{ throw Error("Check SEC statement periods, warning history and restatement totals."); };
+  const hasKeys=(obj,expected)=>obj && typeof obj==="object" && !Array.isArray(obj) &&
+    Object.keys(obj).length===expected.length && expected.every(k=>Object.hasOwn(obj,k));
+  const integer=v=>Number.isSafeInteger(v) && Math.abs(v)<1e9;
+  function amounts(r,original) {
+    const annual=r.form.startsWith("10-K"),current=r.accounts;
+    const income=["revenue","cost","gross","operating","loss","minorityLoss","commonLoss","epsCents"];
+    const balance=["stockholders","minority","equity"];
+    const sections=annual?{balance:[...balance,"paidIn",...(original?["redeemable"]:[])],year:["loss"]}:
+      {balance:[...balance,"assets","liabilities"],quarter:income};
+    if(!annual && r.period==="2024-03-30") sections.sixMonths=income;
+    if(!annual && r.period==="2024-06-29") sections.nineMonths=income;
+    if(r.unit!=="USD thousands" || (annual ? r.perShare!==undefined : r.perShare!=="US cents") ||
+        !hasKeys(current,Object.keys(sections))) invalid();
+    for(const [part,fields] of Object.entries(sections)) {
+      const data=current[part],end={};
+      if(!hasKeys(data,fields)) invalid();
+      for(const k of fields) {
+        const v=data[k];
+        if(original) {
+          // The Radio One amendment shows a dash for the old mezzanine line.
+          const first=k==="redeemable" ? 0 : original.accounts[part][k];
+          if(!Array.isArray(v) || v.length!==3 || !v.every(integer) || first!==v[0] || v[0]+v[1]!==v[2]) invalid();
+          end[k]=v[2];
+        } else {
+          if(!integer(v)) invalid();
+          end[k]=v;
+        }
+      }
+      if(part==="balance") {
+        if(end.stockholders+end.minority!==end.equity ||
+           (!annual && end.assets!==end.liabilities+end.equity) ||
+           (annual && original && (data.equity[1]!==-data.redeemable[1] ||
+             data.paidIn[1]!==data.stockholders[1]))) invalid();
+      } else if(annual) {
+        if(original && data.loss[1]!==0) invalid();
+      } else if(end.revenue-end.cost!==end.gross || end.commonLoss+end.minorityLoss!==end.loss) invalid();
+    }
+  }
+  for(const r of filings) {
+    const {cik,form,period,accession,document,filed}=r;
+    const annual=cik==="0001041657",warning=form==="8-K" || form==="8-K/A",change=form.endsWith("/A");
+    const filename=annual ? (warning?"form8-kjuly222010.htm":change?"form10-ka2009.htm":"form10-k2009.htm") :
+      (warning && change?"d868548d8ka.htm":"sym-"+String(period).replaceAll("-","")+".htm");
+    if(!publicFilingDay(period) || period>filed || unique.has(accession) ||
+       accession.slice(11,13)!==filed.slice(2,4) || document!==filename ||
+       (!annual && cik!=="0001837240") || r.issuer!==(annual?"Radio One":"Symbotic") ||
+       typeof r.note!=="string" || !r.note.trim() || r.note.length>700) invalid();
+    unique.add(accession);
+    if(annual && (warning || change)) r.index+="l";
+    if(warning) {
+      const affected=Array.from(histories.values()).filter(h=>h.original.cik===cik);
+      if(r.section!=="Item 4.02" || r.accounts!==undefined || r.original!==undefined ||
+          period!==(annual?"2010-07-22":"2024-11-18") || !Array.isArray(r.affected) ||
+          affected.length!==(annual?1:3) || affected.length!==r.affected.length) invalid();
+      for(const h of affected) {
+        const previous=h.notices.at(-1);
+        if(!r.affected.includes(h.original.accession) || h.original.filed>=period || h.amendment ||
+            change!==!!previous || r.updates!==previous?.accession ||
+            (change && (previous.period!==period || previous.filed>=filed || previous.form!=="8-K"))) invalid();
+        h.notices.push(r);
+      }
+      continue;
+    }
+    if(form!==(annual?"10-K":"10-Q")+(change?"/A":"") || period>=filed ||
+       (annual ? period!=="2009-12-31" : !["2023-12-30","2024-03-30","2024-06-29"].includes(period)) ||
+       r.section!==(annual?(change?"Note 2":"Item 8"):(change?"Note 3":"Part I, Item 1"))) invalid();
+    if(!change) {
+      if(r.original!==undefined || r.notice!==undefined ||
+          Array.from(histories.values()).some(h=>h.original.cik===cik && h.original.period===period)) invalid();
+      amounts(r);
+      histories.set(accession,{original:r,notices:[],amendment:null});
+    } else {
+      const h=histories.get(r.original),latest=h?.notices.at(-1);
+      if(!latest || h.amendment || h.original.cik!==cik || h.original.period!==period ||
+         latest.filed>=filed || latest.accession!==r.notice) invalid();
+      amounts(r,h.original);
+      h.amendment=r;
+    }
+  }
+  return Array.from(histories.values()).sort((a,b)=>b.original.period.localeCompare(a.original.period));
+}
+
+function restatementRows(h) {
+  const parts={balance:"Balance sheet",quarter:"3 months",sixMonths:"6 months",nineMonths:"9 months",year:"Year"};
+  const labels={assets:"Total assets",liabilities:"Total liabilities",stockholders:"Stockholders’ equity",
+    minority:"Noncontrolling interests",equity:"Total equity",revenue:"Revenue",cost:"Cost of revenue",
+    gross:"Gross profit",operating:"Operating loss",loss:"Net loss",minorityLoss:"Loss to noncontrolling interests",
+    commonLoss:"Loss to common stockholders",epsCents:"Basic and diluted loss per share",paidIn:"Additional paid-in capital",
+    redeemable:"Redeemable noncontrolling interests"};
+  const source=h.amendment || h.original;
+  return Object.entries(source.accounts).flatMap(([part,items])=>Object.entries(items).map(([k,v])=>{
+    const share=k==="epsCents",factor=share?100:1;
+    const cells=Array.isArray(v)?v:[v];
+    return {duration:parts[part],label:labels[k],unit:share?"USD/share":source.unit,
+      values:cells.map(x=>x/factor)};
+  }));
+}
+
+function secHistoryPanel(host,id,title,data,read,describe,show) {
+  const panel=tn("details",undefined,"health-section");
+  panel.id=id;
+  panel.append(tn("summary",title));
+  host.after(panel);
+  panel.ontoggle=()=>{
+    if(!panel.open || panel.childElementCount>1) return;
+    const bar=tn("div",undefined,"monitor-controls"),select=tn("select"),before=tn("input"),
+      status=tn("p","","val-note"),body=tn("div");
+    status.setAttribute("role","status");
+    before.type="date";
+    before.max=before.value=report.as_of;
+    for(const [name,field] of [["Filed before",before],["Company and report",select]]) {
+      const label=tn("label",name+" ");
+      field.setAttribute("aria-label",name);
+      label.append(field);
+      bar.append(label);
+    }
+    function draw() {
+      const chosen=select.value;
+      select.replaceChildren();
+      select.disabled=true;
+      body.replaceChildren();
+      try {
+        if(!publicFilingDay(before.value) || before.value>report.as_of)
+          throw Error("Use a valid date through "+report.as_of+".");
+        const list=read(data,before.value);
+        for(const row of list) {
+          const option=tn("option",describe(row));
+          option.value=row.original.accession;
+          select.append(option);
+        }
+        if(!list.length) {
+          status.textContent="No eligible documents in this collection before "+before.value+".";
+          return;
+        }
+        select.disabled=false;
+        const item=list.find(row=>row.original.accession===chosen) || list[0];
+        select.value=item.original.accession;
+        status.textContent=show(body,item,before.value);
+      } catch(error) {
+        body.replaceChildren();
+        status.textContent=error.message;
+      }
+    }
+    bar.append(tb("Latest report date",()=>{ before.value=report.as_of; draw(); }));
+    panel.append(bar,status,body);
+    before.oninput=select.onchange=draw;
+    draw();
+  };
+  return panel;
+}
+
+function secHistoryTable(receipts) {
+  return terminalTable(["Filed","Report date","Document","SEC filing index","Company disclosure"],
+    receipts.map(r=>{
+      const detail=tn("div",r.note);
+      detail.style.whiteSpace="normal";
+      detail.style.minWidth="24ch";
+      detail.style.maxWidth="72ch";
+      return [r.filed,r.period,documentLink(r.form+" · "+r.section,r.source),documentLink(r.accession,r.index),detail];
+    }));
+}
+
+function mountRestatementReceipts(host) {
+  return secHistoryPanel(host,"restatement-receipts","SEC restatements · Warnings and corrected accounts",
+    report.restatement_receipts,restatementHistory,h=>h.original.issuer+" · "+h.original.period,
+    (body,h,before)=>{
+      const {original,notices,amendment}=h,history=[original,...notices,...(amendment?[amendment]:[])];
+      const rows=restatementRows(h),head=["Period","Account","Units","Originally reported"];
+      if(amendment) head.push("Signed adjustment","As restated");
+      const status=amendment ? "Restated · Use the amended accounts filed "+amendment.filed+". Original amounts are superseded." :
+        notices.length ? "Do not rely on these original accounts. No amended statements in this selection yet." :
+        "Original filing · No subsequent warning in this collection before "+before+".";
+      const cells=rows.map(r=>[r.duration,r.label,r.unit,...r.values]);
+      body.append(tn("h4",original.issuer+" · CIK "+original.cik+" · Period ended "+original.period),
+        secHistoryTable(history),
+        tn("p","Selected SEC statements only. Amounts follow each published duration independently. Rounding can cause differences between quarters and year-to-date totals.","val-note"),
+        terminalTable(head,cells.map(row=>row.map((x,i)=>{
+          if(i<3) return x;
+          const digits=row[2]==="USD/share"?2:0;
+          return x.toLocaleString("en-US",{minimumFractionDigits:digits,maximumFractionDigits:digits,
+            signDisplay:i===4?"exceptZero":"auto"});
+        }))));
+      if(amendment && original.form==="10-K")
+        body.append(tn("p","The amendment shows a dash for the original redeemable balance. The comparison uses zero for that line.","val-note"));
+      body.append(tb("Export comparison",()=>{
+        const meta=["Issuer","CIK","Period ended","Filed before","Reliance status","Original","Notice history","Amendment","Original source","Correction source"];
+        const context=[original.issuer,original.cik,original.period,before,status,original.accession,
+          notices.map(r=>r.source).join(" "),amendment?.accession,original.source,amendment?.source];
+        terminalCSV([[...meta,...head],...cells.map(row=>[...context,...row])],
+          "sec-accounts-"+original.cik+"-"+original.period+"-before-"+before+".csv");
+      }));
+      return status;
+    });
+}
+
 function mountFilingEventHistory(host) {
   const panel=tn("details",undefined,"health-section");
   panel.id="filed-event-timeline";
   panel.append(tn("summary","SEC events · Management changes, Chapter 11 and receivership"));
   host.after(panel);
+  if(report.restatement_receipts?.length) mountRestatementReceipts(panel);
   panel.ontoggle=()=>{
     if(!panel.open || panel.childElementCount>1) return;
     const bar=tn("div",undefined,"monitor-controls"),start=tn("input"),end=tn("input"),

@@ -1,0 +1,336 @@
+[
+  {
+    "cik": "0001041657",
+    "accession": "0001041657-10-000006",
+    "filed": "2010-04-01",
+    "period": "2009-12-31",
+    "document": "form10-k2009.htm",
+    "issuer": "Radio One",
+    "form": "10-K",
+    "section": "Item 8",
+    "note": "Consolidated annual accounts as first filed for FY2009.",
+    "unit": "USD thousands",
+    "accounts": {
+      "balance": {
+        "paidIn": 1014512,
+        "stockholders": 242065,
+        "minority": 5988,
+        "equity": 248053
+      },
+      "year": {
+        "loss": -52887
+      }
+    }
+  },
+  {
+    "cik": "0001041657",
+    "accession": "0001041657-10-000035",
+    "filed": "2010-07-28",
+    "period": "2010-07-22",
+    "document": "form8-kjuly222010.htm",
+    "section": "Item 4.02",
+    "issuer": "Radio One",
+    "form": "8-K",
+    "note": "On July 22 management and the audit committee withdrew reliance on FY2007 through FY2009 and interim accounts from 2009 through Q1 2010. Reach Media’s redeemable interests belonged outside permanent equity. Radio One expected no effect on operations, cash flow, net income or EPS. This comparison covers FY2009 only.",
+    "affected": [
+      "0001041657-10-000006"
+    ]
+  },
+  {
+    "cik": "0001041657",
+    "accession": "0001041657-10-000063",
+    "filed": "2010-08-23",
+    "period": "2009-12-31",
+    "document": "form10-ka2009.htm",
+    "section": "Note 2",
+    "issuer": "Radio One",
+    "form": "10-K/A",
+    "note": "The annual amendment remeasured and moved redeemable noncontrolling interests into mezzanine equity. The reported net loss stayed the same.",
+    "unit": "USD thousands",
+    "original": "0001041657-10-000006",
+    "notice": "0001041657-10-000035",
+    "accounts": {
+      "balance": {
+        "paidIn": [1014512, -46237, 968275],
+        "stockholders": [242065, -46237, 195828],
+        "minority": [5988, -5988, 0],
+        "equity": [248053, -52225, 195828],
+        "redeemable": [0, 52225, 52225]
+      },
+      "year": {
+        "loss": [-52887, 0, -52887]
+      }
+    }
+  },
+  {
+    "cik": "0001837240",
+    "accession": "0001837240-24-000039",
+    "document": "sym-20231230.htm",
+    "period": "2023-12-30",
+    "filed": "2024-02-08",
+    "issuer": "Symbotic",
+    "form": "10-Q",
+    "section": "Part I, Item 1",
+    "note": "FY2024 Q1 financial statements as first filed.",
+    "unit": "USD thousands",
+    "perShare": "US cents",
+    "accounts": {
+      "balance": {
+        "assets": 1324304,
+        "liabilities": 1152429,
+        "stockholders": 160607,
+        "minority": 11268,
+        "equity": 171875
+      },
+      "quarter": {
+        "revenue": 368450,
+        "cost": 298343,
+        "gross": 70107,
+        "operating": -19049,
+        "loss": -12967,
+        "minorityLoss": -11039,
+        "commonLoss": -1928,
+        "epsCents": -2
+      }
+    }
+  },
+  {
+    "cik": "0001837240",
+    "accession": "0001837240-24-000111",
+    "document": "sym-20240330.htm",
+    "period": "2024-03-30",
+    "filed": "2024-05-07",
+    "issuer": "Symbotic",
+    "form": "10-Q",
+    "section": "Part I, Item 1",
+    "note": "FY2024 Q2 financial statements as first filed.",
+    "unit": "USD thousands",
+    "perShare": "US cents",
+    "accounts": {
+      "balance": {
+        "assets": 1588017,
+        "liabilities": 1174391,
+        "stockholders": 417061,
+        "minority": -3435,
+        "equity": 413626
+      },
+      "quarter": {
+        "revenue": 424301,
+        "cost": 380139,
+        "gross": 44162,
+        "operating": -50952,
+        "loss": -40952,
+        "minorityLoss": -34372,
+        "commonLoss": -6580,
+        "epsCents": -7
+      },
+      "sixMonths": {
+        "revenue": 792751,
+        "cost": 678483,
+        "gross": 114268,
+        "operating": -70001,
+        "loss": -53919,
+        "minorityLoss": -45411,
+        "commonLoss": -8508,
+        "epsCents": -10
+      }
+    }
+  },
+  {
+    "cik": "0001837240",
+    "accession": "0001837240-24-000168",
+    "document": "sym-20240629.htm",
+    "period": "2024-06-29",
+    "filed": "2024-07-31",
+    "issuer": "Symbotic",
+    "form": "10-Q",
+    "section": "Part I, Item 1",
+    "note": "FY2024 Q3 financial statements as first filed.",
+    "unit": "USD thousands",
+    "perShare": "US cents",
+    "accounts": {
+      "balance": {
+        "assets": 1558442,
+        "liabilities": 1179147,
+        "stockholders": 418695,
+        "minority": -39400,
+        "equity": 379295
+      },
+      "quarter": {
+        "revenue": 491862,
+        "cost": 424456,
+        "gross": 67406,
+        "operating": -25187,
+        "loss": -14204,
+        "minorityLoss": -11716,
+        "commonLoss": -2488,
+        "epsCents": -2
+      },
+      "nineMonths": {
+        "revenue": 1284613,
+        "cost": 1102939,
+        "gross": 181674,
+        "operating": -95188,
+        "loss": -68123,
+        "minorityLoss": -57127,
+        "commonLoss": -10996,
+        "epsCents": -12
+      }
+    }
+  },
+  {
+    "cik": "0001837240",
+    "accession": "0001837240-24-000213",
+    "document": "sym-20241118.htm",
+    "period": "2024-11-18",
+    "filed": "2024-11-18",
+    "issuer": "Symbotic",
+    "form": "8-K",
+    "section": "Item 4.02",
+    "note": "The audit committee recommended restating the first three FY2024 quarters. Recording milestone costs early also accelerated revenue under percentage-of-completion accounting. Symbotic warned against relying on the three original reports.",
+    "affected": [
+      "0001837240-24-000039",
+      "0001837240-24-000111",
+      "0001837240-24-000168"
+    ]
+  },
+  {
+    "cik": "0001837240",
+    "accession": "0001193125-24-266541",
+    "document": "d868548d8ka.htm",
+    "filed": "2024-11-27",
+    "period": "2024-11-18",
+    "issuer": "Symbotic",
+    "form": "8-K/A",
+    "section": "Item 4.02",
+    "note": "On November 25 Symbotic also identified unbillable cost overruns affecting Q2, Q3 and Q4. The company withdrew reliance on its November 18 earnings release and presentation. This notice updates the warning for Q1 through Q3. Q4 falls outside this comparison.",
+    "affected": [
+      "0001837240-24-000039",
+      "0001837240-24-000111",
+      "0001837240-24-000168"
+    ],
+    "updates": "0001837240-24-000213"
+  },
+  {
+    "cik": "0001837240",
+    "accession": "0001837240-24-000226",
+    "document": "sym-20231230.htm",
+    "filed": "2024-12-04",
+    "period": "2023-12-30",
+    "issuer": "Symbotic",
+    "form": "10-Q/A",
+    "section": "Note 3",
+    "note": "The amendment presents FY2024 Q1 as previously reported, the signed adjustments and the restated results. The changes cover both consolidated results and ownership allocations.",
+    "unit": "USD thousands",
+    "perShare": "US cents",
+    "original": "0001837240-24-000039",
+    "notice": "0001193125-24-266541",
+    "accounts": {
+      "balance": {
+        "assets": [1324304, -8507, 1315797],
+        "liabilities": [1152429, -2402, 1150027],
+        "stockholders": [160607, -217736, -57129],
+        "minority": [11268, 211631, 222899],
+        "equity": [171875, -6105, 165770]
+      },
+      "quarter": {
+        "revenue": [368450, -8507, 359943],
+        "cost": [298343, -2457, 295886],
+        "gross": [70107, -6050, 64057],
+        "operating": [-19049, -6050, -25099],
+        "loss": [-12967, -6105, -19072],
+        "minorityLoss": [-11039, -5197, -16236],
+        "commonLoss": [-1928, -908, -2836],
+        "epsCents": [-2, -1, -3]
+      }
+    }
+  },
+  {
+    "cik": "0001837240",
+    "accession": "0001837240-24-000228",
+    "document": "sym-20240330.htm",
+    "filed": "2024-12-04",
+    "period": "2024-03-30",
+    "issuer": "Symbotic",
+    "form": "10-Q/A",
+    "section": "Note 3",
+    "note": "The amendment presents FY2024 Q2 as previously reported, the signed adjustments and the restated results. The changes cover both consolidated results and ownership allocations.",
+    "unit": "USD thousands",
+    "perShare": "US cents",
+    "original": "0001837240-24-000111",
+    "notice": "0001193125-24-266541",
+    "accounts": {
+      "balance": {
+        "assets": [1588017, -35099, 1552918],
+        "liabilities": [1174391, -15116, 1159275],
+        "stockholders": [417061, -219965, 197096],
+        "minority": [-3435, 199982, 196547],
+        "equity": [413626, -19983, 393643]
+      },
+      "quarter": {
+        "revenue": [424301, -30969, 393332],
+        "cost": [380139, -17027, 363112],
+        "gross": [44162, -13942, 30220],
+        "operating": [-50952, -13942, -64894],
+        "loss": [-40952, -13878, -54830],
+        "minorityLoss": [-34372, -11649, -46021],
+        "commonLoss": [-6580, -2229, -8809],
+        "epsCents": [-7, -2, -9]
+      },
+      "sixMonths": {
+        "revenue": [792751, -39476, 753275],
+        "cost": [678483, -19484, 658999],
+        "gross": [114268, -19992, 94276],
+        "operating": [-70001, -19992, -89993],
+        "loss": [-53919, -19983, -73902],
+        "minorityLoss": [-45411, -16846, -62257],
+        "commonLoss": [-8508, -3137, -11645],
+        "epsCents": [-10, -3, -13]
+      }
+    }
+  },
+  {
+    "cik": "0001837240",
+    "accession": "0001837240-24-000230",
+    "document": "sym-20240629.htm",
+    "filed": "2024-12-04",
+    "period": "2024-06-29",
+    "issuer": "Symbotic",
+    "form": "10-Q/A",
+    "section": "Note 3",
+    "note": "The amendment presents FY2024 Q3 as previously reported, the signed adjustments and the restated results. The changes cover both consolidated results and ownership allocations.",
+    "unit": "USD thousands",
+    "perShare": "US cents",
+    "original": "0001837240-24-000168",
+    "notice": "0001193125-24-266541",
+    "accounts": {
+      "balance": {
+        "assets": [1558442, -58050, 1500392],
+        "liabilities": [1179147, -25547, 1153600],
+        "stockholders": [418695, -222158, 196537],
+        "minority": [-39400, 189655, 150255],
+        "equity": [379295, -32503, 346792]
+      },
+      "quarter": {
+        "revenue": [491862, -21524, 470338],
+        "cost": [424456, -9091, 415365],
+        "gross": [67406, -12433, 54973],
+        "operating": [-25187, -12433, -37620],
+        "loss": [-14204, -12520, -26724],
+        "minorityLoss": [-11716, -10327, -22043],
+        "commonLoss": [-2488, -2193, -4681],
+        "epsCents": [-2, -3, -5]
+      },
+      "nineMonths": {
+        "revenue": [1284613, -61000, 1223613],
+        "cost": [1102939, -28575, 1074364],
+        "gross": [181674, -32425, 149249],
+        "operating": [-95188, -32425, -127613],
+        "loss": [-68123, -32503, -100626],
+        "minorityLoss": [-57127, -27173, -84300],
+        "commonLoss": [-10996, -5330, -16326],
+        "epsCents": [-12, -6, -18]
+      }
+    }
+  }
+]
