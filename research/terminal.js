@@ -327,6 +327,132 @@ function quarterlyShareBridge(filing,row) {
   return {basic:basic.value,diluted:diluted.value,difference,pct:100*difference/basic.value,start:basic.start,end:basic.end};
 }
 
+// Both columns come from the same 10-Q. A historical comparator becomes visible
+// with this edition, even if its reporting period ended much earlier.
+function epsEditions(raw,cik,before,through=before) {
+  const valid=n=>Number.isSafeInteger(n) && n>=0;
+  const positive=n=>Number.isFinite(n) && n>0;
+  const visible=[],seen=new Set();
+  if(typeof cik!=="string" || !/^\d{10}$/.test(cik) || !Number(cik)) throw Error("Select an issuer.");
+  const apple=cik==="0000320193";
+  for(const r of filedRecords(raw,before,through)) {
+    if(r.cik!==cik) continue;
+    const {period,quarter,current:c,comparison:p,rsu,fy}=r;
+    if((!apple && cik!=="0000789019") || r.form!=="10-Q" ||
+        !terminalFilingDay(period) || period>r.filed || seen.has(period) || c?.end!==period ||
+        r.document!==(apple?"aapl-":"msft-")+period.replaceAll("-","")+".htm" ||
+        r.filed.slice(2,4)!==r.accession.slice(11,13) ||
+        !terminalFilingDay(p?.end) || ![364,365,366,371].includes((Date.parse(period)-Date.parse(p.end))/86400000) ||
+        !Number.isInteger(fy) || ![1,2,3].includes(quarter) || r.shares!==(apple?"thousands":"millions") ||
+        (apple ? (fy!==2026 || period!==["2025-12-27","2026-03-28","2026-06-27"][quarter-1] ||
+          p.end!==["2024-12-28","2025-03-29","2025-06-28"][quarter-1]) :
+          (quarter!==1 || period!==String(fy-1)+"-09-30" || p.end!==String(fy-2)+"-09-30")))
+      throw Error("Check the 10-Q period, comparative and share unit.");
+    seen.add(period);
+    const scale=apple?1000:1;
+    for(const x of [c,p]) {
+      if(![x.basic,x.effect,x.diluted,x.expense,x.earnings].every(valid) || !x.basic || !x.earnings ||
+          x.basic+x.effect!==x.diluted || ![x.basicEPS,x.dilutedEPS].every(positive))
+        throw Error("Incomplete or inconsistent EPS denominators.");
+      // The numerators and denominators are both rounded in these six reports.
+      for(const [shares,eps] of [[x.basic,x.basicEPS],[x.diluted,x.dilutedEPS]]) {
+        const low=(x.earnings-0.5)*scale/(shares+0.5),high=(x.earnings+0.5)*scale/(shares-0.5);
+        if(Math.abs(eps*100-Math.round(eps*100))>1e-7 || eps+0.005<low || eps-0.005>high)
+          throw Error("Reported EPS does not reconcile within the published precision.");
+      }
+    }
+    if(apple) {
+      const a=rsu;
+      if(a?.start!=="2025-09-27" || ![a.opening,a.granted,a.vested,a.forfeited,a.closing,a.expenseYTD].every(valid) ||
+          ![a.taxQuarter,a.taxYTD].every(n=>Number.isSafeInteger(n) && n<=0) ||
+          ![a.openingFair,a.grantFair,a.vestFair,a.forfeitFair,a.closingFair,a.costBillions,a.years].every(positive) ||
+          a.opening+a.granted-a.vested-a.forfeited!==a.closing || a.expenseYTD<c.expense ||
+          (quarter===1 && (a.expenseYTD!==c.expense || a.taxYTD!==a.taxQuarter)))
+        throw Error("Invalid restricted stock unit activity or compensation period.");
+      const last=visible.find(x=>x.fy===fy && x.quarter===quarter-1);
+      if(last) {
+        const b=last.rsu;
+        if(a.opening!==b.opening || a.openingFair!==b.openingFair || a.granted<b.granted ||
+            a.vested<b.vested || a.forfeited<b.forfeited ||
+            b.expenseYTD+c.expense!==a.expenseYTD || b.taxYTD+a.taxQuarter!==a.taxYTD)
+          throw Error("Quarter and year-to-date disclosures do not reconcile.");
+      }
+    } else if(rsu!==undefined) throw Error("Unexpected award activity for this filing.");
+    visible.push({...r,extraPct:100*c.effect/c.basic,priorPct:100*p.effect/p.basic,
+      basicChangePct:100*(c.basic-p.basic)/p.basic,dilutedChangePct:100*(c.diluted-p.diluted)/p.diluted,
+      expenseChange:c.expense-p.expense});
+  }
+  return visible.reverse();
+}
+
+function mountEpsEditions(host,row) {
+  const raw=report.eps_disclosures;
+  if(!Array.isArray(raw) || !raw.some(r=>r?.cik===row.cik)) return;
+  const box=tn("section",undefined,"health-section"),panel=tn("details"),bar=tn("div",undefined,"scan-grid");
+  const date=tn("input"),edition=tn("select"),out=tn("div"),note=tn("p","","val-note");
+  box.id="eps-disclosures";
+  panel.append(tn("summary","10-Q notes · dilution and stock compensation"),bar,note,out);
+  note.setAttribute("role","status");
+  box.append(panel);
+  host.append(box);
+  const input=tn("label","Notes filed through"),which=tn("label","Reporting period");
+  date.type="date";
+  date.value=date.max=new Date(Date.parse(report.as_of)-86400000).toISOString().slice(0,10);
+  input.append(date); which.append(edition); bar.append(input,which);
+  const num=n=>n.toLocaleString("en-US"),pct=n=>(n>0?"+":"")+n.toFixed(2)+"%";
+  let rows=[];
+  function draw() {
+    out.replaceChildren();
+    const r=rows[edition.selectedIndex];
+    if(!r) return;
+    const {current:c,comparison:p,rsu:a}=r;
+    const link=tn("p",r.form+" · filed "+r.filed+" · ","val-note");
+    link.append(documentLink(r.section,r.source)," · ",documentLink(r.accession,r.index));
+    const values=(x,extra)=>[x.end,num(x.basic),num(x.effect),num(x.diluted),pct(extra),
+      num(x.earnings),x.basicEPS.toFixed(2),x.dilutedEPS.toFixed(2),num(x.expense)];
+    out.append(link,
+      tn("h3","Three months ended · weighted-average shares in "+r.shares),
+      terminalTable(["Quarter","Basic","Award effect","Diluted","Effect / basic","Earnings ($m)","Basic EPS ($)","Diluted EPS ($)","Compensation ($m)"],
+        [values(c,r.extraPct),values(p,r.priorPct)]),
+      tn("p","Same-quarter change · basic "+pct(r.basicChangePct)+" · diluted "+pct(r.dilutedChangePct)+
+        " · share-based compensation "+(r.expenseChange>0?"+":"")+num(r.expenseChange)+" USD million."),
+      tn("p","Each pair uses one filing’s presentation and rounded denominators. Award effects measure incremental shares for EPS. Issuance, repurchases and outstanding shares require separate evidence.","val-note"));
+    if(!a) return;
+    const roll=tn("details");
+    roll.append(tn("summary","Restricted stock units · "+(3*r.quarter)+" months ended "+r.period),
+      terminalTable(["Activity","RSUs (thousands)","Weighted-average grant-date fair value ($)"],[
+        ["Opening · "+a.start,num(a.opening),a.openingFair.toFixed(2)],
+        ["Granted","+"+num(a.granted),a.grantFair.toFixed(2)],
+        ["Vested","−"+num(a.vested),a.vestFair.toFixed(2)],
+        ["Forfeited","−"+num(a.forfeited),a.forfeitFair.toFixed(2)],
+        ["Closing · "+r.period,num(a.closing),a.closingFair.toFixed(2)]]),
+      terminalTable(["USD million","Quarter","Fiscal year to date"],[
+        ["Share-based compensation expense",num(c.expense),num(a.expenseYTD)],
+        ["Related income tax benefit",num(a.taxQuarter),num(a.taxYTD)]]),
+      tn("p","Unrecognized RSU cost at "+r.period+" · $"+a.costBillions.toFixed(1)+
+        " billion. Company estimate of weighted-average recognition period · "+a.years.toFixed(1)+" years.","val-note"));
+    out.append(roll);
+  }
+  function refresh() {
+    edition.replaceChildren();
+    edition.disabled=true;
+    out.replaceChildren();
+    rows=[];
+    try {
+      if(!date.value || date.value>date.max) throw Error("Choose a date through "+date.max+".");
+      rows=epsEditions(raw,row.cik,report.as_of,date.value);
+      for(const r of rows) edition.add(new Option("FY"+r.fy+" Q"+r.quarter+" · "+r.period,r.period));
+      edition.disabled=!rows.length;
+      note.textContent=rows.length?row.ticker+" · Selected original 10-Q editions. Check EDGAR for subsequent amendments.":
+        "No matching note disclosures through "+date.value+".";
+      draw();
+    } catch(e) { note.textContent=e.message; }
+  }
+  date.oninput=refresh;
+  edition.onchange=draw;
+  refresh();
+}
+
 function renderTerminalFiling() {
   const host = $("terminal-filing");
   host.replaceChildren();
@@ -370,6 +496,7 @@ function renderTerminalFiling() {
   share.append(tn("p", "Outstanding shares are a point-in-time count. Diluted weighted-average shares are a different measure for EPS and are not a verified current diluted valuation denominator.", "val-note"));
   host.append(share);
   if (report.sec_issuers && row.history_path) host.append(issuerAccountsPanel(row));
+  mountEpsEditions(host,row);
   if (filing.status !== "available") { host.append(tn("p", filing.reason || "No eligible 10-Q facts are available in this snapshot.")); return; }
   host.append(line("Form / accession", filing.form + " · " + filing.accession),
     line("Filed / period ended", filing.filed + " / " + (filing.period_end || "Unavailable")),
