@@ -337,31 +337,98 @@ function renderDesk() {
   renderMacro();
 }
 function appendResearchNote(host, row) {
-  const label = interfaceNode(
-      "label",
-      "Research notes · saved in this browser",
-    ),
+  const key = "yelsky.note." + securityKey(row);
+  const label = interfaceNode("label", "Research notes · " + row.ticker),
     input = document.createElement("textarea"),
-    status = interfaceNode(
-      "small",
-      "Use Private storage to transfer notes between devices.",
-    );
+    status = interfaceNode("small"),
+    actions = interfaceNode("span");
+  let baseline = "", conflict = false;
   input.maxLength = 4000;
-  input.dataset.privateKey = "yelsky.note." + securityKey(row);
   input.rows = 4;
-  input.value = readPreference("yelsky.note." + securityKey(row), "");
+  input.dataset.noteEditor = key;
   input.setAttribute("aria-label", "Research notes for " + row.ticker);
-  input.oninput = () => {
-    try {
-      localStorage.setItem("yelsky.note." + securityKey(row), input.value);
-      status.textContent = "Saved in this browser.";
-    } catch {
-      status.textContent =
-        "Browser storage unavailable. Copy your note before closing.";
+  status.setAttribute("role", "status");
+  actions.hidden = true;
+  function read() {
+    try { return localStorage.getItem(key) ?? ""; }
+    catch { return null; }
+  }
+  function connected() {
+    return host.isConnected !== false && input.isConnected !== false;
+  }
+  function unavailable() {
+    // A sync refresh may update an idle field. Never let it replace an unsaved edit.
+    delete input.dataset.privateKey;
+    status.textContent =
+      "Browser storage unavailable or full. Copy your edit before closing this view.";
+  }
+  function accept(value, message) {
+    baseline = value;
+    if (input.value !== value) input.value = value;
+    input.dataset.privateKey = key;
+    conflict = false;
+    actions.replaceChildren();
+    actions.hidden = true;
+    status.textContent = message;
+  }
+  function showConflict() {
+    if (conflict) return;
+    conflict = true;
+    delete input.dataset.privateKey;
+    status.textContent =
+      "This note changed in another editor. Your edit is still here. Choose which version to keep.";
+    const useSaved = interfaceNode("button", "Use saved note");
+    useSaved.type = "button";
+    useSaved.onclick = () => {
+      if (!connected() || !conflict) return;
+      const latest = read();
+      if (latest === null) { unavailable(); return; }
+      accept(latest, "Loaded the saved note.");
+    };
+    const keepMine = interfaceNode("button", "Keep my edit");
+    keepMine.type = "button";
+    keepMine.onclick = () => {
+      if (conflict) save(true);
+    };
+    actions.replaceChildren(useSaved, keepMine);
+    actions.hidden = false;
+  }
+  function save(overwrite) {
+    if (!connected() || (conflict && !overwrite)) return;
+    const current = read();
+    if (current === null) { unavailable(); return; }
+    if (!overwrite && current !== baseline && current !== input.value) {
+      showConflict();
+      return;
     }
+    try {
+      localStorage.setItem(key, input.value);
+    } catch { unavailable(); return; }
+    accept(input.value, "Saved in this browser.");
+  }
+  const initial = read();
+  if (initial === null) unavailable();
+  else accept(initial, initial ? "Saved in this browser." : "Notes save in this browser.");
+  input.oninput = () => save(false);
+  input.checkResearchNote = () => {
+    if (!connected()) return;
+    const latest = read();
+    if (latest === null) { unavailable(); return; }
+    if (latest !== input.value && latest !== baseline) showConflict();
   };
+  // One listener for the document. A replaced drawer retains no active editor.
+  if (!appendResearchNote.observing) {
+    window.addEventListener("storage", checkResearchNoteEditors);
+    appendResearchNote.observing = true;
+  }
   label.append(input);
-  host.append(heading("Research journal"), label, status);
+  host.append(heading("Research journal"), label, status, actions);
+}
+function checkResearchNoteEditors(event) {
+  for (const field of document.querySelectorAll("textarea[data-note-editor]")) {
+    if (event.key === null || event.key === field.dataset.noteEditor)
+      field.checkResearchNote();
+  }
 }
 function initDesk() {
   setupSelectionIndicators();
