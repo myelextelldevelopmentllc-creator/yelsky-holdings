@@ -107,12 +107,15 @@ function filterRecentTargets(items,describe,query) {
 
 // Hints describe the loaded report or the local action. They never probe
 // an authenticated service or grant access while the user is typing.
-function commandGuide(code,snapshot,row) {
+function reportCutoffHint(snapshot) {
   const day=snapshot.as_of;
   const valid=typeof day==="string" && /^\d{4}-\d\d-\d\d$/.test(day) &&
     Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10)===day;
+  return valid?(snapshot.sec_issuers?"SEC filings before ":"Report date ")+day:"Report date unavailable";
+}
+function commandGuide(code,snapshot,row) {
+  const cutoff=reportCutoffHint(snapshot);
   const published=!!snapshot.sec_issuers;
-  const cutoff=valid?(published?"SEC filings before ":"Report date ")+day:"Report date unavailable";
   const issuer=row?.ticker||"MSFT", coverage=published?"Published SEC snapshot":"Loaded report";
   const entries={
     HOME:["Open the market monitor and switch published studies.","MON"],
@@ -140,11 +143,87 @@ function commandGuide(code,snapshot,row) {
     DATA:["Check source coverage, last success and provider restrictions.","DATA","Source status"],
     STORE:["Review storage, backups and encrypted sync.","STORE","Private storage"],
     HELP:["Find the research workflow and keyboard instructions.","HELP","Guide"],
-    METHOD:["Inspect formulas and screening assumptions.","METHOD","Methodology"]
+    METHOD:["Inspect formulas and screening assumptions.","METHOD","Methodology"],
+    MACRO:["Compare published indicators by observation date and unit.","MACRO","Economy releases"],
+    WDI:["Select countries and the same indicator and year before comparing.","MACRO WDI","World Bank annual observations"],
+    RATES:["Match maturity and observation date. Rates are percentages.","MACRO RATES","Treasury and policy releases"],
+    LABOR:["Check release date, frequency and seasonal adjustment before comparing jobs and wages.","MACRO LABOR","Labor releases"],
+    ENERGY:["Compare physical units and release dates for oil, gas and electricity.","MACRO ENERGY","Energy releases"],
+    PRICES:["Compare GDP and price measures on consistent periods and index bases.","MACRO PRICES","Output and prices"],
+    HOUSING:["Inspect survey coverage and the release date for housing and income.","MACRO HOUSING","Population and housing releases"],
+    ENV:["Check observation dates and units for weather and solar activity.","MACRO ENV","Environment releases"]
   };
   if(!Object.hasOwn(entries,code)) return "";
   const [description,example,scope=coverage]=entries[code];
   return description+" · "+example+" · "+scope+" · "+cutoff;
+}
+
+// Only static panel descriptions go into the command directory. A lookup
+// neither reads saved records nor starts a provider request.
+function researchGuide(panel,label,snapshot) {
+  const notes={
+    "coverage-desk":"Filter SEC issuers and inspect missing annual receipts before comparing totals.",
+    "release-analysis":"Select a USDA wheat release and compare balances in the same unit.",
+    "crop-replay":"Compare the forecast edition with later harvest figures by crop and state.",
+    "derivative-contracts":"Check the contract multiplier, expiry and roll method before comparing prices.",
+    "fund-disclosures":"Check report date, publication and fund identifier before adding weights.",
+    "bulk-match":"Check ambiguous rows before using matched tickers. Imported identifiers stay local.",
+    "identifier-desk":"Choose an identifier type and verify venue and share class on each candidate.",
+    "growth-forecast":"Compare held-out annual errors against the persistence baseline.",
+    "country-cycle":"Choose an indicator and year to compare World Bank peers with reported values.",
+    "bank-stress-history":"Select a bank and scenario. Compare the minimum capital ratio with its hurdle.",
+    "bank-credit-history":"Compare loan categories and survey dates before reading changes in standards.",
+    "bea-payments":"Inspect the BEA account, quarter, sign and release edition.",
+    "official-fx-reference":"Choose two currencies and inspect the common fixing date and quote direction.",
+    "issuer-checks":"Select issuers and compare reported values, exclusions and source links.",
+    "evidence-tables":"Verify the SEC table heading, units and original cells before reusing a value.",
+    "research-screen":"Set the financial criterion and inspect included and excluded SEC issuers.",
+    "brain-filing-digest":"Select an issuer and trace balance changes to dated filings.",
+    "restatement-receipts":"Compare the warning date, affected periods and subsequent amendment.",
+    "disclosure-history":"Inspect disclosure dates and distinguish reported events from commentary.",
+    "filing-monitor":"Filter by issuer and form, then open the SEC index for the filing date.",
+    "port-distance":"Choose locations and compare nautical miles. Distances do not imply a route.",
+    "entity-crosswalk":"Check exchange, ticker and share class against the issuer CIK.",
+    "market-activity":"Inspect the reporting venue and denominator before interpreting volume.",
+    "venue-sessions":"Select a venue and day and verify the session time zone and closures.",
+    "sensor-notice":"Check mission status against the notice date before using observations.",
+    "forecast-review":"Compare two forecast vintages for the same target period.",
+    "annual-diagnostics":"Choose an issuer and open the fiscal receipts behind a ratio or change.",
+    "saved-universe":"Compare dated runs against their saved universes and factor settings.",
+    "credit-review":"Inspect debt, cash, coverage and downside assumptions on the same date.",
+    "operating-screens":"Review eligibility and filing inputs before interpreting the score.",
+    "source-spread":"Match instrument, currency and price timestamp before calculating a spread.",
+    "intraday-sample":"Set a time window and verify observed trades and volume before reading VWAP.",
+    "constituent-review":"Check dated membership and return coverage before ranking the universe.",
+    "proxy-review":"Choose a meeting and trace directors, compensation and votes to the proxy and results.",
+    "investment-book":"Inspect private confirmations and FIFO lots without sending any orders.",
+    "grant-review":"Verify the assignee, grant date and issuer attribution in the source.",
+    "issuer-disclosures":"Check ownership role and effective date against the filing.",
+    "interest-history":"Compare dated ownership disclosures and check superseding reports.",
+    "live-traffic":"Choose a transport layer and check the last observation, coverage and retry time.",
+    "customs-districts":"Choose a district, flow and month to compare merchandise value.",
+    "energy-assets":"Check the facility identity, reported operator and ownership date.",
+    "global-releases":"Match the region, physical units and release date before comparing observations.",
+    "option-risk":"Review expiry, strike and rate conventions before interpreting the model Greeks.",
+    "risk-history":"Match observation dates and benchmark intervals before reading drawdown or tail losses.",
+    "disclosure-pairs":"Compare dated passages and check issuer identity across original disclosures.",
+    "commodity-codes":"Select the classification edition and inspect one-to-many matches.",
+    "trade-exposure":"Check the commodity code, jurisdiction and effective date of the requirement.",
+    "uk-register":"Find a company number and inspect registry status, filings and charges.",
+    "uk-screen":"Set eligibility and date filters and check exclusions in the UK extract.",
+    "contract-scope":"Check disclosed counterparties, reporting period and concentration denominator.",
+    "bond-study":"Enter dated bond cash flows and check yield and duration conventions.",
+    "debt-directory":"Search disclosed debt and verify maturity and currency in the filing.",
+    "annual-receipts":"Select an issuer model and follow each fiscal line to its SEC filing.",
+    "period-bridge":"Compare fiscal, interim and prior-year periods before using trailing amounts.",
+    "public-filing-desk":"Compare SEC filing editions for the active issuer and check amendments.",
+    "reported-segment-results":"Match reporting structure and units before comparing segment results.",
+    "provider-status-summary":"Inspect the latest provider receipt, coverage and permitted retry time.",
+    "provider-status":"Review private connection diagnostics without exposing credentials.",
+    "device-vault":"Review pairing, encrypted records and synchronization choices for this device."
+  };
+  if(!Object.hasOwn(notes,panel)) return "";
+  return notes[panel]+" · ? "+label+" · "+reportCutoffHint(snapshot);
 }
 
 function initTerminalShell() {
@@ -725,7 +804,7 @@ function initTerminalShell() {
         (route === "storage" && d.route === "data") ||
         (defaultTab.has(route) && defaultTab.has(d.route))) && availablePanel(d.panel));
       for (const {route,tab,panel,label} of matchResearchDestination(available,input))
-        option(label+" · "+viewNames[route],{route,tab,panel});
+        option(label+" · "+viewNames[route],{route,tab,panel},undefined,researchGuide(panel,label,report));
     }
     if(related) {
       panelResults(related[1] || "", true);
@@ -752,7 +831,7 @@ function initTerminalShell() {
         const word=code.toLowerCase();
         const match=guide ? (word+" "+label.toLowerCase()).includes(term) :
           (code==="MACRO" && "macro economy".includes(term)) || term==="macro "+word;
-        if(match) option(code+" · "+label,{route:"desk",tab:null,publication:code});
+        if(match) option(code+" · "+label,{route:"desk",tab:null,publication:code},undefined,commandGuide(code,report));
       }
       if (guide) panelResults(term,false);
       if(term && !guide) {

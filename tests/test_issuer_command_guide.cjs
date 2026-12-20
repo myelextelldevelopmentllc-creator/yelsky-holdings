@@ -21,3 +21,21 @@ const rows=[{ticker:"MSFT",name:"Microsoft",exchange:"NASDAQ",cik:"0000789019"}]
 assert.equal(find(rows,"MSFT US EQUITY").rows[0],rows[0]);
 assert.equal(find(rows,"MSFT@NYSE US EQUITY").count,0);
 console.log("All 25 command hints, source dates, issuer suffix and private scope checks passed");
+const {entries,explain}=vm.runInNewContext(fs.readFileSync("research/terminal_shell.js","utf8")+
+  ";({entries:researchDestinations(),explain:researchGuide})");
+const published="MACRO WDI RATES LABOR ENERGY PRICES HOUSING ENV".split(" ");
+for(const code of published) {
+  const hint=guide(code,sec);
+  assert.ok(hint.includes(code),code);
+  assert.ok(hint.endsWith("SEC filings before 2026-12-19"));
+}
+const seen=new Set();
+for(const {panel,label} of entries) {
+  const hint=explain(panel,label,sec);
+  assert.ok(hint.endsWith(" · ? "+label+" · SEC filings before 2026-12-19"),panel);
+  assert.ok(!seen.has(hint.split(" · ")[0]),panel);
+  seen.add(hint.split(" · ")[0]);
+}
+assert.equal(explain("constructor","",sec),"");
+assert.match(explain("device-vault","Sync",{as_of:"2026-02-30"}),/date unavailable/);
+console.log(published.length,"publication guides and",seen.size,"distinct panel guides passed");

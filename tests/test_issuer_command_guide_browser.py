@@ -70,6 +70,15 @@ class IssuerCommandGuide(unittest.TestCase):
             expect(page.get_by_role("listbox", name="Matching commands and securities")).to_be_visible()
             cmd.press("Escape")
             expect(cmd).to_have_attribute("aria-expanded", "false")
+            for query, phrase in (("? WDI", "World Bank annual observations"),
+                                  ("? RATES", "Rates are percentages"),
+                                  ("? bond yield", "bond cash flows")):
+                page.keyboard.press("Control+k")
+                cmd.fill(query)
+                expect(hint).to_contain_text(phrase)
+                expect(hint).to_contain_text("SEC filings before")
+                expect(cmd).to_be_focused()
+                cmd.press("Escape")
             issue("? GP", "eligible bars")
             issue("MSFT FA", "share source")
             expect(page.locator("#terminal-selected")).to_contain_text("MSFT")
