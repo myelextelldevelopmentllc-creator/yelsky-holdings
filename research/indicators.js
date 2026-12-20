@@ -249,9 +249,9 @@ function publicSeriesSnapshot(raw,checked,today,table) {
   return {series,power};
 }
 
-function initSourceDesk() {
-  initUkRegister();
-  const metrics={
+// The inspector consumes only observations that actually passed the panel's checks.
+// It never persists provider payloads or mixes the EIA release with an API check.
+const publicSeriesCatalog=Object.freeze({
     gdp:["Real GDP growth","% annualized","BEA · NIPA 1.1.1","https://www.bea.gov/data/gdp/gross-domestic-product"],
     unemployment:["Unemployment rate","% · seasonally adjusted","BLS · LNS14000000","https://data.bls.gov/timeseries/LNS14000000"],
     payroll:["Nonfarm payrolls","thousand jobs · seasonally adjusted","BLS · CES0000000001","https://data.bls.gov/timeseries/CES0000000001"],
@@ -279,7 +279,35 @@ function initSourceDesk() {
     population:["Population","people · 5-year estimate","Census · ACS B01003","https://data.census.gov/table/ACSDT5Y2024.B01003"],
     income:["Median household income","2024 USD · 5-year estimate","Census · ACS B19013","https://data.census.gov/table/ACSDT5Y2024.B19013"],
     cme:["Solar activity","coronal mass ejections · 7 days ending above","NASA · DONKI","https://kauai.ccmc.gsfc.nasa.gov/DONKI/"]
-  };
+  });
+let publicSeriesEvidence=Object.freeze([]);
+function publicSeriesEntry(id,point,checked,table=null) {
+  if (!Object.hasOwn(publicSeriesCatalog,id) || !Array.isArray(point) ||
+      point.length!==2 || typeof point[0]!=="string" || !Number.isFinite(point[1])) return null;
+  const [title,unit,source,link]=publicSeriesCatalog[id];
+  if (table) {
+    if (id!=="power" || !table.points?.length || point!==table.points.at(-1)) return null;
+    return Object.freeze({id,title,unit,source:"EIA · Electric Power Monthly, Table 5.3",
+      link:table.source,observation:point[0],value:point[1],release:table.release,next:table.next,
+      method:"Residential column, published table. Preliminary historical reference."});
+  }
+  if (!publicSeriesClock(checked)) return null;
+  const method=id==="gdp"?"Annualized growth from the preceding quarter.":
+    id==="cme"?"Count for the seven days ending on the observation date.":
+    unit.includes("5-year")?"Five-year American Community Survey estimate.":
+    dailyRateKeys.includes(id)||dailyEnergyKeys.includes(id)?"Last daily observation in this release.":
+    "Last reported monthly observation in this release.";
+  return Object.freeze({id,title,unit,source,link,observation:point[0],value:point[1],checked,method});
+}
+function publishSeriesEvidence(entries) {
+  publicSeriesEvidence=Object.freeze(entries.slice());
+  document.dispatchEvent(new Event("yelsky-series-evidence"));
+}
+
+function initSourceDesk() {
+  initUkRegister();
+  const metrics=publicSeriesCatalog;
+  const evidence=[];
   // EIA Electric Power Monthly, Table 5.3, Residential column. Retain the source
   // vintage separately from the automated API check and from BLS city averages.
   const monthlyPower={
@@ -383,6 +411,8 @@ function initSourceDesk() {
     if(Array.isArray(rows)&&rows.length&&rows.length<=6&&rows.every(row=>
       Array.isArray(row)&&row.length===2&&/^20\d\d(?:Q[1-4]|-\d\d(?:-\d\d)?)?$/.test(row[0])&&Number.isFinite(row[1]))) {
       const [period,value]=rows.at(-1);
+      const proof=publicSeriesEntry(id,rows.at(-1),checked,reference?monthlyPower:null);
+      if(proof) evidence.push(proof);
       if(reference) {
         card.dataset.reference="power";
         card.append(tn("p","Published table · "+monthlyPower.release+" · preliminary · "+
@@ -409,6 +439,8 @@ function initSourceDesk() {
     return card.dataset.series===id;
   }
   function clearMetrics() {
+    evidence.length=0;
+    publishSeriesEvidence(evidence);
     filter.hidden=true;
     grid.replaceChildren();
     for (const panel of [labor,rates,moves,energy,curve]) {
@@ -460,6 +492,7 @@ function initSourceDesk() {
         status.textContent+=" Showing only the dated EIA residential table. No automated series loaded.";
       }
     } finally {
+      publishSeriesEvidence(evidence);
       load.textContent="Refresh indicators";
       load.disabled=false;
     }

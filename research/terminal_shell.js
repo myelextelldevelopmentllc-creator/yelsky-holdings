@@ -383,6 +383,7 @@ function initTerminalShell() {
       details.append(tn("dt", field), tn("dd", fact || "Unavailable"));
     host.append(details);
   }
+  if (report.sec_issuers) mountPublishedInspector($("shell-evidence"));
   const drawDock = report.sec_issuers && mountInspectorDock(dock => {
     layout.dock = dock;
     sync(false);
@@ -952,6 +953,59 @@ function mountEvidenceLab(api) {
 }
 
 // Desktop settings travel with workspace history. Live links are per window only.
+// The public series selection is independent of security groups, metrics and saved layouts.
+function mountPublishedInspector(anchor) {
+  const box=tn("details"), summary=tn("summary","Public series sources");
+  box.id="shell-series-evidence";
+  const label=tn("label","Indicator "), select=tn("select"), proof=tn("div");
+  select.setAttribute("aria-label","Inspect public series");
+  proof.setAttribute("aria-live","polite");
+  label.append(select);
+  box.append(summary,label,proof);
+  anchor.after(box);
+  function show() {
+    proof.replaceChildren();
+    const row=publicSeriesEvidence.find(entry=>entry.id===select.value);
+    if (!row) return;
+    const values=tn("dl");
+    const observed=row.value.toLocaleString("en-US",{maximumFractionDigits:10});
+    const checked=row.checked && publicSeriesClock(row.checked);
+    const fields=[
+      ["Observation",row.observation],["Value",observed+" "+row.unit],
+      ["Source",connectedLink(row.source+" ↗",row.link)],["Method",row.method],
+      ...(row.release ? [["Table release",row.release],["Next scheduled issue",row.next]] :
+        [["Checked",checked?checked.toISOString().slice(0,19).replace("T"," ")+" UTC":"Unknown"],
+         ["Refresh",!checked?"Invalid receipt":Date.now()-checked.getTime()>36*3600000?
+            "Overdue · dated observation":"Snapshot, subject to revision"]]),
+      ["Historical use","Publication time and revision history are not established by this snapshot."],
+      ["Use rights","Check the cited source before redistribution."],
+    ];
+    for (const [name,value] of fields) {
+      const detail=tn("dd");
+      detail.append(value);
+      values.append(tn("dt",name),detail);
+    }
+    proof.append(values);
+  }
+  function replace() {
+    const prior=select.value;
+    select.replaceChildren();
+    for (const row of publicSeriesEvidence) {
+      const option=tn("option",row.title);
+      option.value=row.id;
+      select.append(option);
+    }
+    box.hidden=!publicSeriesEvidence.length;
+    if (publicSeriesEvidence.length)
+      select.value=publicSeriesEvidence.some(row=>row.id===prior)?prior:publicSeriesEvidence[0].id;
+    show();
+  }
+  select.onchange=show;
+  box.ontoggle=show;
+  document.addEventListener("yelsky-series-evidence",replace);
+  replace();
+}
+
 function inspectorDock(saved) {
   const edge = ["left", "right", "above", "below"].includes(saved?.edge) ? saved.edge : "right";
   const size = Number.isInteger(saved?.size) && saved.size >= 20 && saved.size <= 42 ? saved.size : 25;
