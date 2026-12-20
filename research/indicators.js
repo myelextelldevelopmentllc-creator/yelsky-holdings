@@ -342,6 +342,7 @@ function initSourceDesk() {
     wrap.scrollIntoView({block:"start"});
   });
   $("global-economy").before(wrap);
+  wrap.append(policyDesk(report.as_of));
   mountForecastReview(wrap);
   const panel=tn("details",undefined,"connected-panel");
   panel.id="provider-status";
@@ -831,4 +832,112 @@ function showCurveMoves(panel,series,checked,stamp) {
   }
   panel.append(controls,status,body,tn("p","H.15 constant maturities are reference yields. The effective federal funds rate is shown separately. These latest published observations exclude security prices and historical release vintages.","val-note"));
   draw();
+}
+
+// Scheduled 2025 decisions. Rates are integer basis points. Effective dates
+// below come only from the linked release or its implementation note.
+function bankDecisions2025() {
+  const day=s=>s?"2025-"+s.slice(0,2)+"-"+s.slice(2):null;
+  const fed="https://www.federalreserve.gov/newsevents/pressreleases/monetary2025";
+  const ecb="https://www.ecb.europa.eu/press/pr/date/2025/html/ecb.mp25";
+  const boe="https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2025/";
+  return [
+    ...[["0129","0130",425,425],["0319","0320",425,425],["0507","0508",425,425],
+      ["0618","0620",425,425],["0730","0731",425,425],["0917","0918",425,400],
+      ["1029","1030",400,375],["1210","1211",375,350]]
+      .map(([d,e,before,after])=>({bank:"Federal Reserve",measure:"Federal funds target range",
+        meeting:day(d),published:day(d),effective:day(e),before,after,width:25,
+        source:fed+d+"a.htm",note:fed+d+"a1.htm"})),
+    ...[["0130","0205",300,275,"530b29e622"],["0306","0312",275,250,"d4340800b3"],
+      ["0417","0423",250,225,"42727d0735"],["0605","0611",225,200,"3b5f67d007"],
+      ["0724",null,200,200,"50bc70e13f"],["0911",null,200,200,"6afb7a9490"],
+      ["1030",null,200,200,"cf0540b5c0"],["1218",null,200,200,"58b0e415a6"]]
+      .map(([d,e,before,after,id])=>({bank:"ECB",measure:"Deposit facility",
+        meeting:day(d),published:day(d),effective:day(e),before,after,width:0,
+        source:ecb+d+"~"+id+".en.html"})),
+    ...[["0205","0206",475,450,"february"],["0319","0320",450,450,"march"],
+      ["0507","0508",450,425,"may"],["0618","0619",425,425,"june"],
+      ["0806","0807",425,400,"august"],["0917","0918",400,400,"september"],
+      ["1105","1106",400,400,"november"],["1217","1218",400,375,"december"]]
+      .map(([m,d,before,after,month])=>({bank:"Bank of England",measure:"Bank Rate",
+        meeting:day(m),published:day(d),effective:null,before,after,width:0,
+        source:boe+month+"-2025"}))
+  ];
+}
+
+function policyWindow(bank,from,to,cutoff) {
+  const valid=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  const archive=bankDecisions2025();
+  const banks=[...new Set(archive.map(r=>r.bank))].filter(b=>bank==="All" || b===bank);
+  if(!banks.length || ![from,to,cutoff].every(valid) || from>to || from<"2025-01-01" ||
+      to>"2025-12-31" || to>=cutoff) throw Error("Choose 2025 announcement dates before the report date.");
+  const rows=archive.filter(r=>banks.includes(r.bank) && from<=r.published && r.published<=to)
+    .sort((a,b)=>b.published.localeCompare(a.published)||a.bank.localeCompare(b.bank));
+  const totals=banks.map(name=>{
+    const selected=rows.filter(r=>r.bank===name);
+    const delta=selected.length?selected.reduce((n,r)=>n+r.after-r.before,0):null;
+    return {name,count:selected.length,delta};
+  });
+  return {rows,totals};
+}
+
+function policyDesk(cutoff) {
+  const box=tn("details"), controls=tn("div",undefined,"monitor-controls"), output=tn("div");
+  box.id="policy-decisions";
+  box.append(tn("summary","Central bank policy decisions · 2025 archive"));
+  const last=Date.parse(cutoff);
+  if(!Number.isFinite(last) || new Date(last).toISOString().slice(0,10)!==cutoff || cutoff<="2025-01-01") {
+    box.append(tn("p","No eligible decisions for this report date."));
+    return box;
+  }
+  const end=cutoff>"2025-12-31"?"2025-12-31":new Date(last-86400000).toISOString().slice(0,10);
+  function control(name,node) {
+    const label=tn("label",name+" ");
+    label.append(node);
+    controls.append(label);
+    node.oninput=draw;
+    return node;
+  }
+  const bank=control("Central bank",tn("select"));
+  for(const b of ["All",...new Set(bankDecisions2025().map(r=>r.bank))]) bank.add(new Option(b));
+  const from=control("Announced from",tn("input")),to=control("Announced through",tn("input"));
+  for(const field of [from,to]) {
+    field.type="date"; field.min="2025-01-01"; field.max=end;
+  }
+  from.value=from.min;to.value=end;
+  function rate(bp,width) {
+    return (bp/100).toFixed(2)+(width?"–"+((bp+width)/100).toFixed(2):"");
+  }
+  const signed=n=>n>0?"+"+n:String(n);
+  function link(label,url) {
+    const a=tn("a",label);
+    a.href=url;a.target="_blank";a.rel="noopener noreferrer";
+    return a;
+  }
+  function draw() {
+    output.replaceChildren();
+    let result;
+    try {result=policyWindow(bank.value,from.value,to.value,cutoff);}
+    catch(err) {output.append(tn("p",err.message));return;}
+    output.append(tn("p",result.totals.map(t=>t.name+" · "+(t.count?
+      t.count+" decisions · "+signed(t.delta)+" bp net":"No decision in this period")).join("   /   "),"val-note"));
+    if(!result.rows.length) return;
+    output.append(terminalTable(["Bank and instrument","Meeting ended","Announced","Effective","Prior %","New %","Change (bp)","Source"],
+      result.rows.map(r=>{
+        const source=tn("span");
+        source.append(link("Decision",r.source));
+        if(r.note) source.append(" · ",link("Implementation",r.note));
+        const name=tn("div",r.bank);
+        name.append(tn("br"),tn("small",r.measure));
+        const delta=r.after-r.before;
+        return [name,r.meeting,r.published,r.effective||"Unspecified",rate(r.before,r.width),rate(r.after,r.width),
+          delta===0?"Hold · 0":(delta>0?"Raise · ":"Cut · ")+signed(delta),source];
+      })));
+  }
+  box.append(controls,tn("p","Historical policy decisions by announcement date. Rates in percent per year. "+
+    "Changes in basis points apply to both US range endpoints. Effective dates appear only when stated by the bank. "+
+    "These are policy settings, separate from daily traded rates.","val-note"),output);
+  draw();
+  return box;
 }
