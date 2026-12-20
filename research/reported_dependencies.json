@@ -1,0 +1,195 @@
+[
+  {
+    "cik": "0001003078",
+    "issuer": "MSC Industrial Direct",
+    "accession": "0001003078-24-000107",
+    "document": "msm-20240831.htm",
+    "form": "10-K",
+    "filed": "2024-10-24",
+    "end": "2024-08-31",
+    "section": "Suppliers",
+    "observations": [
+      {
+        "metric": "procurement",
+        "scope": "Largest single supplier",
+        "basis": "Total purchases",
+        "precision": "ceiling",
+        "percent": 5
+      }
+    ]
+  },
+  {
+    "cik": "0000936468",
+    "issuer": "Lockheed Martin",
+    "accession": "0000936468-25-000009",
+    "document": "lmt-20241231.htm",
+    "form": "10-K",
+    "filed": "2025-01-28",
+    "end": "2024-12-31",
+    "section": "Risk factors · US government contracts",
+    "observations": [
+      {
+        "metric": "government",
+        "scope": "US government",
+        "basis": "Consolidated net sales",
+        "precision": "reported",
+        "percent": 73
+      },
+      {
+        "metric": "government",
+        "scope": "Defense Department subset",
+        "basis": "Consolidated net sales",
+        "precision": "reported",
+        "percent": 65
+      }
+    ]
+  },
+  {
+    "cik": "0001133421",
+    "issuer": "Northrop Grumman",
+    "accession": "0001133421-25-000006",
+    "document": "noc-20241231.htm",
+    "form": "10-K",
+    "filed": "2025-01-30",
+    "end": "2024-12-31",
+    "section": "Sales by customer type",
+    "observations": [
+      {
+        "metric": "government",
+        "scope": "US government as ultimate customer, including subcontracts",
+        "basis": "External customer sales",
+        "precision": "reported",
+        "percent": 87,
+        "part": 35436,
+        "total": 41033,
+        "unit": "USD millions"
+      }
+    ]
+  },
+  {
+    "cik": "0001133421",
+    "issuer": "Northrop Grumman",
+    "accession": "0001133421-26-000003",
+    "document": "noc-20251231.htm",
+    "form": "10-K",
+    "filed": "2026-01-27",
+    "end": "2025-12-31",
+    "section": "Sales by customer type",
+    "observations": [
+      {
+        "metric": "government",
+        "scope": "US government as ultimate customer, including subcontracts",
+        "basis": "External customer sales",
+        "precision": "reported",
+        "percent": 84,
+        "part": 35183,
+        "total": 41954,
+        "unit": "USD millions"
+      }
+    ]
+  },
+  {
+    "cik": "0000936468",
+    "issuer": "Lockheed Martin",
+    "accession": "0001628280-26-004195",
+    "document": "lmt-20251231.htm",
+    "form": "10-K",
+    "filed": "2026-01-29",
+    "end": "2025-12-31",
+    "section": "Risk factors · US government contracts",
+    "observations": [
+      {
+        "metric": "government",
+        "scope": "US government",
+        "basis": "Consolidated sales",
+        "precision": "reported",
+        "percent": 72
+      },
+      {
+        "metric": "government",
+        "scope": "Defense Department subset",
+        "basis": "Consolidated sales",
+        "precision": "reported",
+        "percent": 63
+      }
+    ]
+  },
+  {
+    "cik": "0000929008",
+    "issuer": "WESCO International",
+    "accession": "0000929008-26-000008",
+    "document": "wcc-20251231.htm",
+    "form": "10-K",
+    "filed": "2026-02-13",
+    "end": "2025-12-31",
+    "section": "Item 1 · Customers and Suppliers",
+    "observations": [
+      {
+        "metric": "procurement",
+        "scope": "Ten largest suppliers",
+        "basis": "Purchases",
+        "precision": "approximate",
+        "percent": 32
+      },
+      {
+        "metric": "procurement",
+        "scope": "Largest single supplier",
+        "basis": "Total purchases",
+        "precision": "ceiling",
+        "percent": 6
+      },
+      {
+        "metric": "revenue",
+        "scope": "Top ten customers",
+        "basis": "Sales",
+        "precision": "approximate",
+        "percent": 15
+      },
+      {
+        "metric": "revenue",
+        "scope": "Largest single customer",
+        "basis": "Sales",
+        "precision": "ceiling",
+        "percent": 5
+      }
+    ]
+  },
+  {
+    "cik": "0000015615",
+    "issuer": "MasTec",
+    "accession": "0000015615-26-000020",
+    "document": "mtz-20251231.htm",
+    "form": "10-K",
+    "filed": "2026-02-26",
+    "end": "2025-12-31",
+    "section": "Customer concentration",
+    "observations": [
+      {
+        "metric": "revenue",
+        "scope": "Top ten customers",
+        "basis": "Revenue",
+        "precision": "reported",
+        "percent": 34
+      }
+    ]
+  },
+  {
+    "cik": "0001417663",
+    "issuer": "SANUWAVE Health",
+    "accession": "0001628280-26-021443",
+    "document": "snwv-20251231.htm",
+    "form": "10-K",
+    "filed": "2026-03-26",
+    "end": "2025-12-31",
+    "section": "Major vendors",
+    "observations": [
+      {
+        "metric": "procurement",
+        "scope": "Vendor A (identity undisclosed)",
+        "basis": "Total purchases",
+        "precision": "reported",
+        "percent": 26
+      }
+    ]
+  }
+]

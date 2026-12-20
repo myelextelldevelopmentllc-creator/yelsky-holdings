@@ -449,6 +449,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         "2025-03-20", "2025-06-24", "2025-09-23", "2026-01-14", "2026-03-25",
         "2026-06-24", "2026-09-24", "2026-12-18",
     ))
+    data["reported_dependencies"] = _filed_records("reported_dependencies.json", as_of)
     data["nass_planting"] = _nass_planting_archive(as_of)
     page_data = write_report_chunks(data, output, target_bytes=(4 if issuer_mode else 1) * 1024 * 1024) if external_data else data
     payload = json.dumps(page_data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")

@@ -281,8 +281,57 @@
       throw new Error("duplicate_candidate_id");
     return {edges,ledger};
   }
+  // Directly reported percentages are document observations, not graph edges.
+  // Group disclosures and upper bounds cannot identify or rank a named party.
+  function reportedDependencies(records,before,asOf) {
+    if(day(before)>day(asOf) || !Array.isArray(records)) throw Error("Check the filing cutoff and archive.");
+    const seen=new Set(), rows=[];
+    const clean=s=>typeof s==="string" && /^[A-Za-z0-9]/.test(s) && s.length<=180 && !/[\x00-\x1f]/.test(s);
+    for(const r of records) {
+      if(!r || typeof r.cik!=="string" || !/^\d{10}$/.test(r.cik) || !Number(r.cik) ||
+          typeof r.accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(r.accession) ||
+          !Number(r.accession.slice(0,10)) || !Number(r.accession.slice(-6)) ||
+          typeof r.document!=="string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*\.htm$/.test(r.document) ||
+          r.form!=="10-K" || day(r.filed)<day(r.end) || r.filed>=asOf ||
+          !clean(r.issuer) || !clean(r.section) || !Array.isArray(r.observations) || !r.observations.length)
+        throw Error("Invalid annual concentration filing.");
+      if(seen.has(r.accession)) throw Error("Duplicate filing.");
+      seen.add(r.accession);
+      if(r.filed>=before) continue;
+      const root="https://www.sec.gov/Archives/edgar/data/"+Number(r.cik)+"/"+r.accession.replaceAll("-","")+"/";
+      const items=new Set();
+      for(const m of r.observations) {
+        if(!m || !["revenue","procurement","government"].includes(m.metric) ||
+           !clean(m.scope) || !clean(m.basis) || !["reported","approximate","ceiling"].includes(m.precision) ||
+           !Number.isFinite(m.percent) || m.percent<0 || m.percent>100)
+          throw Error("Check the reported percentage and basis.");
+        const id=JSON.stringify([m.metric,m.scope,m.basis]);
+        if(items.has(id)) throw Error("Duplicate observation.");
+        items.add(id);
+        let calculated=null;
+        if("part" in m || "total" in m || "unit" in m) {
+          if(m.precision!=="reported" || m.unit!=="USD millions" || !Number.isSafeInteger(m.part) ||
+             !Number.isSafeInteger(m.total) || m.total<=0 || m.part<0 || m.part>m.total)
+            throw Error("Incompatible reported amounts.");
+          calculated=100*m.part/m.total;
+        }
+        rows.push({cik:r.cik,issuer:r.issuer,end:r.end,filed:r.filed,section:r.section,accession:r.accession,
+          url:root+r.document,index:root+r.accession+"-index.htm",metric:m.metric,scope:m.scope,basis:m.basis,
+          precision:m.precision,percent:m.percent,part:m.part,total:m.total,calculated,
+          check:calculated!==null && Math.round(calculated)!==m.percent});
+      }
+    }
+    return rows.sort((a,b)=>b.end.localeCompare(a.end)||a.issuer.localeCompare(b.issuer)||a.metric.localeCompare(b.metric));
+  }
+  function dependencyCSV(rows,before) {
+    return [["Filed before","CIK","Issuer","Fiscal end","Metric","Scope","Basis","Qualifier","Filed %",
+      "Part (USD millions)","Total (USD millions)","Recomputed %","Rounding difference","Filed","Location","Accession","Form 10-K","Index"],
+      ...rows.map(r=>[before,r.cik,r.issuer,r.end,r.metric,r.scope,r.basis,r.precision,r.percent,
+        r.part,r.total,r.calculated,r.calculated===null?"":r.check?"Review":"Within rounding",
+        r.filed,r.section,r.accession,r.url,r.index])];
+  }
   if (typeof document === "undefined") {
-    module.exports = {relationshipQueue, graphHistory, graphSelection, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
+    module.exports = {reportedDependencies, dependencyCSV, relationshipQueue, graphHistory, graphSelection, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
     return;
   }
   function decisionFor(edge) {
@@ -400,6 +449,61 @@
     a.rel = "noopener noreferrer";
     parent.append(a);
   }
+  function showDependencies(anchor) {
+    const box=element("details",null,"health-section"), controls=element("div",null,"monitor-controls");
+    box.id="reported-dependencies";
+    const before=field(controls,"Filings before ","date");
+    before.value=before.max=report.as_of;
+    const issuer=field(controls,"Reporting issuer ",[["","All issuers"]]);
+    const metric=field(controls,"Focus ",[["","All disclosures"],["revenue","Customer revenue"],
+      ["procurement","Supplier purchases"],["government","Government sales"]]);
+    const summary=element("p",null,"val-note"), output=element("div");
+    summary.setAttribute("role","status");
+    let shown=[];
+    const save=action(controls,"Export disclosures",()=>{
+      if(shown.length) terminalCSV(dependencyCSV(shown,before.value),"reported-dependencies-"+before.value+".csv");
+    });
+    function draw(reset) {
+      output.replaceChildren();shown=[];save.disabled=true;
+      const selected=issuer.value;
+      if(reset) issuer.replaceChildren(new Option("All issuers",""));
+      try {
+        const data=reportedDependencies(report.reported_dependencies,before.value,report.as_of);
+        if(reset) {
+          for(const [cik,name] of new Map(data.map(r=>[r.cik,r.issuer])))
+            issuer.add(new Option(name+" · "+cik,cik));
+          if(data.some(r=>r.cik===selected)) issuer.value=selected;
+        }
+        shown=data.filter(r=>(!issuer.value||r.cik===issuer.value)&&(!metric.value||r.metric===metric.value));
+        summary.textContent=shown.length+" observations in "+new Set(shown.map(r=>r.accession)).size+
+          " annual filings before "+before.value+". Historical sample only. Overlapping groups and subsets must not be added.";
+        if(!shown.length) {output.append(element("p","No matching filing in this archive."));return;}
+        const rows=shown.map(r=>{
+          const proof=element("details");
+          proof.append(element("summary",r.filed+" · 10-K"),element("p",r.section));
+          citation(proof,"Open statement ↗",r.url);
+          proof.append(" · ");
+          citation(proof,r.accession+" ↗",r.index);
+          const qualifier={reported:"Reported ",approximate:"Approx. ",ceiling:"At most "}[r.precision];
+          const ratio=r.calculated===null?"Amounts not used":
+            r.part.toLocaleString("en-US")+" / "+r.total.toLocaleString("en-US")+" USD m = "+
+              r.calculated.toFixed(2)+"%"+(r.check?" · Review rounding difference":"");
+          return [r.issuer,r.end,r.metric,r.scope,r.basis,qualifier+r.percent+"%",ratio,proof];
+        });
+        output.append(terminalTable(["Reporter","Fiscal end","Focus","Group","Denominator","Disclosure","Amount check","SEC source"],rows));
+        save.disabled=false;
+      } catch(error) {summary.textContent=error.message;}
+    }
+    before.oninput=()=>draw(true);
+    issuer.onchange=metric.onchange=()=>draw(false);
+    box.append(element("summary","Reported customer, supplier and government concentration"),controls,summary,
+      element("p","Source percentages retain their original precision. Amount checks use the displayed filing totals. "+
+        "A group or ceiling does not establish an individual contract amount. These filings do not modify private reviews.","val-note"),output);
+    anchor.before(box);
+    draw(true);
+  }
+  if(typeof report!=="undefined" && report.reported_dependencies?.length && $("contract-scope"))
+    showDependencies($("contract-scope"));
   function loadQueue(rows) {
     const pending = new Map(imported.edges.map(e => [e.candidate_id,e]));
     for (const row of rows) {
