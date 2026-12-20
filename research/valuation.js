@@ -1154,9 +1154,13 @@ function annualReceipts(row,cutoff) {
       }
       const {tag,filed,accession}=receipt;
       const url="https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm";
-      const start=receipt.start;
+      // The SEC builder preserves proved duration starts separately on
+      // each year. Reconcile both representations before deriving ratios.
+      const published=h.period_starts?.[key], start=receipt.start ?? published;
       const length=day(start)?1+(Date.parse(period)-Date.parse(start))/86400000:null;
-      const comparable=(receipt.cik==null || validIssuer(receipt.cik) && Number(receipt.cik)===Number(row.cik)) &&
+      const comparable=(h.cik===undefined || validIssuer(h.cik) && Number(h.cik)===Number(row.cik)) &&
+        (published==null || published===start) &&
+        (receipt.cik==null || validIssuer(receipt.cik) && Number(receipt.cik)===Number(row.cik)) &&
         (!knownTags.has(tag) || tags[key]?.includes(tag)) &&
         (receipt.end==null || receipt.end===period) && (receipt.unit==null || receipt.unit==="USD") &&
         (receipt.currency==null || receipt.currency==="USD") &&

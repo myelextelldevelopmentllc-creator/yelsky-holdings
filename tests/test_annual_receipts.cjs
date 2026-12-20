@@ -25,3 +25,23 @@ for(const i of [2,3,4,6]) assert.equal(values()[i],null);
 delete current.evidence.capex;
 assert.equal(values()[0],null);
 console.log("25 annual lines, cutoff, receipts, average balances, estimated ROIC and invalid bases passed.");
+
+// Both the original SEC report and newer packet format must agree on
+// issuer, annual duration and instant fields before allowing a receipt.
+const checked = change => fn({cik:"0000000123",history:[{...current,...change},prior]},"2026-11-02")[0];
+const period_starts={net_income:"2025-10-01"};
+const income=year=>year.lines.find(x=>x.key==="net_income");
+assert.equal(income(checked({period_starts})).start,"2025-10-01");
+assert.equal(income(checked({cik:123,period_starts})).value,10);
+for (const patch of [
+  {cik:"0000000124"},
+  {period_starts:{net_income:"2026-01-01"}},
+  {period_starts:{net_income:"2025-02-29"}},
+  {period_starts,evidence:{...current.evidence,net_income:{...current.evidence.net_income,start:"2025-10-02"}}},
+]) {
+  const line=income(checked(patch));
+  assert.equal(line.value,null);
+  assert.equal(line.url,undefined);
+  assert.equal(line.reason,"Incompatible receipt");
+}
+assert.equal(checked({period_starts:{equity:"2025-10-01"}}).lines.find(x=>x.key==="equity").value,null);
