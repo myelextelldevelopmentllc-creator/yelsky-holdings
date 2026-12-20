@@ -2236,6 +2236,9 @@ function initCountryEdges(anchor,countries,viewTotals) {
 }
 
 function initScheduleDirectory(anchor,cutoff) {
+  // The directory can render before Atlas first initializes its shared date.
+  // Only default on mount. Later blanks and historical dates remain explicit.
+  if (!cutoff.value) cutoff.value=report.as_of;
   const box=tn("details"), controls=tn("div",undefined,"monitor-controls"), query=tn("input");
   const kind=tn("select"), district=tn("select"), status=tn("p","","val-note"), output=tn("div");
   box.id="customs-codebook";
