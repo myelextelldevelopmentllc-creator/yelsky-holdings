@@ -10,6 +10,9 @@ const data = points.map(({date,value:v})=>[date,v,v+2,v-1,v,200].join("\t")).joi
 const bars = G.enterBars(data,day(44));
 assert.equal(bars.length,45);
 const header="date,open,high,low,close,volume";
+assert.equal(G.enterBars(header+"\n"+data,day(44)).length,45);
+assert.equal(G.enterBars(header.replaceAll(",","\t")+"\n"+data.replaceAll("\t",","),day(44)).length,45);
+assert.throws(()=>G.enterBars(header,day(44)));
 assert.equal(G.enterBars(header+"\r\n"+data.replaceAll("\t",","),day(44)).at(-1).close,bars[44].close);
 for (const bad of ["",data+"\n"+data.split("\n")[0],data.replace("102","1,02"),
   data.replace("2024-01-01","2024-02-30"),data.replace("102","0"),data.replace("104","1030x"),

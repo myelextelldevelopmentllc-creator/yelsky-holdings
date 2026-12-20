@@ -38,6 +38,9 @@ const GraphitePlots = (() => {
   function enterBars(text,through) {
     if (typeof text!=="string" || text.length>2000000 || !text.trim()) throw Error("Supply at most 2 million characters of daily bars.");
     const lines=text.replace(/\r\n?/g,"\n").replace(/\n+$/,"").split("\n");
+    const header=lines[0].split(/[,\t]/).map(v=>v.trim().toLowerCase()).join(",");
+    if (header===fields.join(",")) lines.shift();
+    if (!lines.length) throw Error("Supply at least one bar.");
     const delimiter=lines[0].includes("\t")?"\t":",";
     const body=lines.map(line=>{
       const cells=line.split(delimiter);
@@ -45,7 +48,7 @@ const GraphitePlots = (() => {
         throw Error("Use six nonempty columns and plain decimals.");
       return cells.map(c=>c.trim()).join(",");
     });
-    if (body[0].toLowerCase()!==fields.join(",")) body.unshift(fields.join(","));
+    body.unshift(fields.join(","));
     return parse(body.join("\n"),false,through);
   }
   function resample(points, interval) {
