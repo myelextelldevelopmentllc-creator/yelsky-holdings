@@ -216,8 +216,6 @@ function renderNews() {
   renderNewsroom();
   renderFilingEvents($("news-events"), 30);
   renderEarningsCalendar();
-  $("earnings-count").textContent =
-    String(report.extended_research?.calendar?.rows?.length || 0) + " events";
   $("filing-count").textContent =
     String($("news-events").querySelectorAll(".news-item").length) +
     " recent filings shown";

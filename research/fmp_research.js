@@ -17,14 +17,72 @@ function fmpValue(key, value) {
   if (key === "freeFloat") return valueCell(value / 100, "percent");
   return valueCell(value, /shares|shsout/i.test(key) ? "shares" : "usd");
 }
+function calendarDay(value) {
+  return typeof value==="string" && /^\d{4}-\d\d-\d\d$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
+}
+
+// Calendar and News consume the same bounded, dated snapshot. Keep usable
+// scheduled events if the producer omitted its status. Do not echo errors.
+function calendarSnapshot(feed,kind,cutoff) {
+  const statuses=["available","partial","empty","unconfigured","unavailable","budget_exhausted",
+    "access_denied","rate_limited","invalid_request","not_found","server_error","provider_error",
+    "oversized","invalid_json","invalid_schema","network_error","failed","stale"];
+  const missing=feed==null;
+  const status=missing?"unconfigured":statuses.includes(feed.status)?feed.status:"status unavailable";
+  const result={status,rows:[],retrieved:null,rejected:0};
+  if(missing) return result;
+  const raw=feed.retrieved_at_utc;
+  if(raw!=null) {
+    if(typeof raw!=="string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(raw) ||
+        !calendarDay(raw.slice(0,10)) || !Number.isFinite(Date.parse(raw)) ||
+        new Date(raw).toISOString().slice(0,19)!==raw.slice(0,19) ||
+        !calendarDay(cutoff) || raw.slice(0,10)>cutoff)
+      return {...result,status:"retrieval date unavailable"};
+    result.retrieved=raw;
+  }
+  if(!["available","partial","status unavailable","stale"].includes(status)) return result;
+  if(!Array.isArray(feed.rows) || !calendarDay(cutoff))
+    return {...result,status:status==="status unavailable"?status:"invalid rows"};
+  const text=(s,max)=>typeof s==="string" && s.trim() && s.length<=max?s.trim():null;
+  const amount=n=>Number.isFinite(n) && Math.abs(n)<1e18?n:null;
+  const through=result.retrieved?.slice(0,10)||cutoff;
+  for(const r of feed.rows) {
+    if(!calendarDay(r?.date)) { result.rejected++;continue; }
+    const currency=typeof r.currency==="string" && /^[A-Z]{3}$/.test(r.currency)?r.currency:null;
+    if(kind==="economic") {
+      const event=text(r.event,300);
+      if(!event) { result.rejected++;continue; }
+      result.rows.push({event,date:r.date,country:text(r.country,20)||"Global",
+        previous:amount(r.previous),estimate:amount(r.estimate),actual:r.date<through?amount(r.actual):null});
+      continue;
+    }
+    if(typeof r.symbol!=="string" || !/^[A-Za-z0-9.-]{1,19}$/.test(r.symbol)) { result.rejected++;continue; }
+    const item={symbol:r.symbol,date:r.date,currency};
+    if(kind==="dividend") {
+      result.rows.push({...item,dividend:amount(r.dividend),
+        paymentDate:calendarDay(r.paymentDate)?r.paymentDate:null});
+    } else if(kind==="earnings") {
+      const v=r.values;
+      const values={epsEstimated:amount(v?.epsEstimated),revenueEstimated:amount(v?.revenueEstimated),
+        epsActual:r.date<=through?amount(v?.epsActual):null,revenueActual:r.date<=through?amount(v?.revenueActual):null};
+      result.rows.push({...item,values});
+    }
+  }
+  if(!result.rows.length && status==="available") result.status=result.rejected?"invalid rows":"empty";
+  return result;
+}
+
+function calendarSourceLabel(snapshot) {
+  return snapshot.status+(snapshot.retrieved?" · retrieved "+snapshot.retrieved:"")+
+    (snapshot.rejected?" · "+snapshot.rejected+" invalid rows skipped":"");
+}
+
 function renderEarningsCalendar() {
   const host = $("earnings-calendar");
   if (!host) return;
   host.replaceChildren();
-  const calendar = report.extended_research?.calendar || {
-      status: "unconfigured",
-      rows: [],
-    },
+  const calendar = calendarSnapshot(report.extended_research?.calendar,"earnings",report.as_of),
     query = $("news-query").value.trim().toLowerCase(),
     onlyWatched = $("news-scope").value === "watchlist",
     watchedTickers = new Set(
@@ -34,10 +92,7 @@ function renderEarningsCalendar() {
     valElement(
       "p",
       "FMP calendar · " +
-        calendar.status +
-        (calendar.retrieved_at_utc
-          ? " · retrieved " + calendar.retrieved_at_utc
-          : "") +
+        calendarSourceLabel(calendar) +
         " · Scheduled dates can change. Empty actuals are not zeros.",
       "val-note",
     ),
@@ -47,6 +102,8 @@ function renderEarningsCalendar() {
       (!query || r.symbol.toLowerCase().includes(query)) &&
       (!onlyWatched || watchedTickers.has(r.symbol)),
   );
+  const counter=$("earnings-count");
+  if(counter) counter.textContent=rows.length+(rows.length===1?" event":" events");
   if (!rows.length) {
     host.append(
       valElement(
@@ -63,6 +120,7 @@ function renderEarningsCalendar() {
       headers: [
         "Date",
         "Company",
+        "Currency",
         "EPS estimate",
         "EPS actual",
         "Surprise (%)",
@@ -80,6 +138,7 @@ function renderEarningsCalendar() {
         return [
           r.date,
           r.symbol,
+          r.currency || "Unspecified",
           valueCell(v.epsEstimated, "price"),
           valueCell(v.epsActual, "price"),
           valueCell(surprise, "percent"),

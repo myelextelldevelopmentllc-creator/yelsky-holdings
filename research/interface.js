@@ -1005,12 +1005,17 @@ function renderFinancialCalendar() {
   const monthInput = $("calendar-month");
   if (!monthInput.value) monthInput.value = today.slice(0, 7);
   const month = monthInput.value;
-  if (!/^\d{4}-\d{2}$/.test(month)) return;
-  const feed = report.extended_research?.calendar || { status: "unconfigured", rows: [] };
-  const events = (feed.rows || []).map(item => ({
+  $("calendar-agenda-title").textContent="Selected day";
+  if (!calendarDay(month+"-01")) {
+    $("calendar-status").textContent="Choose a valid month.";
+    return;
+  }
+  const feed=calendarSnapshot(report.extended_research?.calendar,"earnings",report.as_of);
+  const events = feed.rows.map(item => ({
     date: item.date, ticker: item.symbol, kind: "earnings", title: "Earnings · provider scheduled date",
     source: "FMP", details: "EPS estimate " + showValue(valueCell(item.values?.epsEstimated, "price")) +
-      " · EPS actual " + showValue(valueCell(item.values?.epsActual, "price")),
+      " · EPS actual " + showValue(valueCell(item.values?.epsActual, "price")) +
+      " · currency " + (item.currency || "not supplied"),
   }));
   try {
     for (let index = 0; index < localStorage.length; index++) {
@@ -1020,20 +1025,23 @@ function renderFinancialCalendar() {
       try { notes = JSON.parse(localStorage.getItem(key)); } catch { continue; }
       if (!Array.isArray(notes)) continue;
       for (const note of notes) {
-        if (note?.review_date) events.push({ date: note.review_date, ticker: note.ticker || "General",
+        if (calendarDay(note?.review_date)) events.push({ date: note.review_date,
+          ticker: typeof note.ticker==="string" && note.ticker.trim() ? note.ticker : "General",
           kind: "review", title: "Research review", source: "Browser decision journal",
-          details: note.missing || "Review the saved thesis" });
+          details: typeof note.missing==="string" && note.missing || "Review the saved thesis" });
       }
     }
   } catch {}
   const additional = report.extended_research?.additional_calendars || {};
-  for (const item of additional["economic-calendar"]?.rows || []) {
+  const economic=calendarSnapshot(additional["economic-calendar"],"economic",report.as_of);
+  const dividends=calendarSnapshot(additional["dividends-calendar"],"dividend",report.as_of);
+  for (const item of economic.rows) {
     events.push({ date: item.date, ticker: item.country || "Global", kind: "economic", title: item.event,
       source: "FMP economic calendar", details: "Previous " + (item.previous ?? "Unavailable") +
         " · estimate " + (item.estimate ?? "Unavailable") + " · actual " + (item.actual ?? "Unavailable") +
         " · source event units" });
   }
-  for (const item of additional["dividends-calendar"]?.rows || []) {
+  for (const item of dividends.rows) {
     events.push({ date: item.date, ticker: item.symbol, kind: "dividend", title: "Ex-dividend date",
       source: "FMP dividend calendar", details: "Dividend per share " + (item.dividend ?? "Unavailable") +
         " · currency " + (item.currency || "not supplied") + " · payment date " + (item.paymentDate || "unavailable") });
@@ -1041,8 +1049,12 @@ function renderFinancialCalendar() {
   // SEC filing dates are observed events, unlike provider-scheduled earnings.
   // Restrict to the selected month before adding to the calendar event list.
   for (const row of report.rows) {
-    for (const filing of row.event_evidence || []) {
-      if (filing.filing_date?.slice(0, 7) !== month) continue;
+    if(!Array.isArray(row.event_evidence) || typeof row.ticker!=="string" || !calendarDay(report.as_of)) continue;
+    for (const filing of row.event_evidence) {
+      if (!calendarDay(filing?.filing_date) || filing.filing_date>=report.as_of ||
+          filing.filing_date.slice(0,7)!==month || typeof filing.form!=="string" || !filing.form.trim() ||
+          typeof filing.accession!=="string" || !/^\d{10}-\d{2}-\d{6}$/.test(filing.accession) ||
+          filing.cik!=null && String(filing.cik)!==String(row.cik)) continue;
       events.push({ date: filing.filing_date, ticker: row.ticker, kind: "filing",
         title: "SEC filing · " + filing.form, source: "SEC EDGAR",
         details: "Filed " + filing.filing_date + " · accession " + filing.accession,
@@ -1059,10 +1071,14 @@ function renderFinancialCalendar() {
     (!$("calendar-watchlist").checked || watchedTickers.has(event.ticker)) &&
     (event.ticker + " " + event.title + " " + event.details).toLowerCase().includes(query))
     .sort((a, b) => a.date.localeCompare(b.date) || a.ticker.localeCompare(b.ticker));
-  $("calendar-status").textContent = "FMP earnings " + feed.status + " · snapshot " + report.as_of +
-    " · " + visible.length + " events in " + month + " · economic " +
-    (additional["economic-calendar"]?.status || "unconfigured") + " · dividends " +
-    (additional["dividends-calendar"]?.status || "unconfigured");
+  const counts=new Map();
+  for(const item of visible) counts.set(item.kind,(counts.get(item.kind)||0)+1);
+  const totals=[["earnings","earnings"],["filing","SEC filings"],["review","reviews"],
+    ["economic","economic"],["dividend","dividends"]].filter(([key])=>counts.has(key))
+    .map(([key,label])=>counts.get(key)+" "+label).join(", ");
+  $("calendar-status").textContent = "FMP earnings " + calendarSourceLabel(feed) + " · snapshot " + report.as_of +
+    " · " + visible.length + (visible.length===1?" event in ":" events in ") + month + (totals?" ("+totals+")":"") +
+    " · economic " + calendarSourceLabel(economic) + " · dividends " + calendarSourceLabel(dividends);
   if (from && through && from > through) {
     $("calendar-status").textContent = "Choose a Through date on or after From.";
     return;
@@ -1110,8 +1126,8 @@ function renderFinancialCalendar() {
     card.append(interfaceNode("small", event.kind.toUpperCase() + " · " + event.source),
       interfaceNode("h3", event.ticker + " · " + event.title),
       interfaceNode("p", event.details, "val-note"));
-    if (event.kind === "filing" && /^\d+$/.test(event.cik || "") &&
-        /^[\w.-]+$/.test(event.accession || "") && /^[\w.-]+\.htm(l)?$/i.test(event.document || "")) {
+    if (event.kind === "filing" && /^\d{1,10}$/.test(event.cik || "") && Number(event.cik)>0 &&
+        /^[a-zA-Z0-9_-][\w.-]{0,160}\.htm(l)?$/i.test(event.document || "")) {
       const filingLink = document.createElement("a");
       filingLink.href = "https://www.sec.gov/Archives/edgar/data/" + String(Number(event.cik)) + "/" +
         event.accession.replaceAll("-", "") + "/" + event.document;
