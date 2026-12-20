@@ -79,3 +79,23 @@ for(const edit of [{date:"2024-02-30"},{date:day(0)},{close:0},{low:200},{high:1
 assert.throws(()=>calculate([bars[1],bars[0]],day(119)));
 assert.throws(()=>calculate([bars[0]],"2024-02-30"));
 console.log("Dated stochastic, ADX, OBV, MFI, ROC and Ichimoku values, shifts, gaps and cutoffs passed");
+
+// Identical H+L+C or H+L sums can differ after binary rounding. A false
+// direction would create money flow or ADX even in a fully tied window.
+function alternate(first,second) {
+  const prices=bars.slice(0,32).map(({date},i)=>{
+    const [high,low,close]=i%2?second:first;
+    return {date,open:close,high,low,close,volume:100};
+  });
+  return calculate(prices,day(31));
+}
+for(const x of alternate([10.5,7,7.2],[10.5,7.1,7.1])) assert.equal(x.mfi,null);
+for(const x of alternate([9.9,6.2,7],[10.1,6,7])) assert.equal(x.adx,null);
+for(const scale of [1,1e5,1e-4]) {
+  const a=[10,7,9].map(v=>v*scale);
+  const b=[10.01,7,9].map(v=>v*scale);
+  near(alternate(a,b).at(-1).adx,100);
+  near(alternate(a,b).at(-1).mfi,100*26.01/52.01);
+}
+// A genuine single decimal step survives even when the floating-point sums coincide.
+near(alternate([10,7,9],[10,7,9.000000000000002]).at(-1).mfi,50);

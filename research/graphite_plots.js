@@ -146,7 +146,24 @@ const GraphitePlots = (() => {
       }
       return {low,high,mid:(low+high)/2};
     }
-    const typical=p=>(p.high+p.low+p.close)/3;
+    // H+L determines the directional winner. H+L+C determines the money
+    // flow sign. Resolve close calls in the decimal precision of the bars
+    // so a tie never becomes a move and a real small tick survives.
+    function direction(a,b,withClose) {
+      const x=a.high+a.low+(withClose?a.close:0), y=b.high+b.low+(withClose?b.close:0);
+      if (Math.abs(x-y)>4*Number.EPSILON*Math.max(x,y)) return Math.sign(x-y);
+      const fields=withClose?["high","low","close"]:["high","low"];
+      if(fields.every(k=>a[k]===b[k])) return 0;
+      const terms=[a,b].flatMap(p=>fields.map(key=>{
+        const [digits,exponent]=p[key].toExponential().split("e");
+        const parts=digits.split(".");
+        return [BigInt(parts.join("")),Number(exponent)-(parts[1]?.length||0)];
+      }));
+      const base=Math.min(...terms.map(t=>t[1]));
+      const diff=terms.reduce((sum,[mantissa,power],j)=>
+        sum+(j<fields.length?mantissa:-mantissa)*10n**BigInt(power-base),0n);
+      return diff===0n?0:diff>0n?1:-1;
+    }
     for(const [i,p] of points.entries()) {
       if(!day(p?.date) || (i && p.date<=points[i-1].date))
         throw Error("Use unique daily observations in ascending order.");
@@ -168,11 +185,11 @@ const GraphitePlots = (() => {
         ? (rows[i-2].k+rows[i-1].k+k)/3 : null;
       if (p.volume==null) obv=null;
       if(age) {
-        const up=p.high-prev.high, down=prev.low-p.low;
+        const up=p.high-prev.high, down=prev.low-p.low, move=direction(p,prev,false);
         const smooth=(prior,x)=>age<=14 ? prior+x : prior*13/14+x;
         tr=smooth(tr,Math.max(p.high,prev.close)-Math.min(p.low,prev.close));
-        plus=smooth(plus,up>0 && up>down?up:0);
-        minus=smooth(minus,down>0 && down>up?down:0);
+        plus=smooth(plus,up>0 && move>0?up:0);
+        minus=smooth(minus,down>0 && move<0?down:0);
         if(age>=14) {
           // The common true-range divisor cancels in the DX ratio.
           if(tr>0 && plus+minus>0) {
@@ -185,8 +202,8 @@ const GraphitePlots = (() => {
           const total=obv+Math.sign(p.close-prev.close)*p.volume;
           obv=Number.isSafeInteger(total)?total:null;
         }
-        const price=typical(p);
-        flow[i]=p.volume==null ? null : Math.sign(price-typical(prev))*price*p.volume;
+        const price=(p.high+p.low+p.close)/3;
+        flow[i]=p.volume==null ? null : direction(p,prev,true)*price*p.volume;
       }
       let mfi=null;
       if(age>=14) {
