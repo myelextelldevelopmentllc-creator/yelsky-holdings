@@ -342,7 +342,7 @@ function initSourceDesk() {
     wrap.scrollIntoView({block:"start"});
   });
   $("global-economy").before(wrap);
-  wrap.append(policyDesk(report.as_of));
+  wrap.append(policyDesk(report.as_of),liquidityDesk(report.as_of));
   mountForecastReview(wrap);
   const panel=tn("details",undefined,"connected-panel");
   panel.id="provider-status";
@@ -942,5 +942,116 @@ function policyDesk(cutoff) {
     "Changes in basis points apply to both US range endpoints. Effective dates appear only when stated by the bank. "+
     "These are policy settings, separate from daily traded rates.","val-note"),output);
   draw();
+  return box;
+}
+
+// H.4.1 tables 5 and 1 (Wednesday column) and ECB weekly balances.
+// Observation, publication, total assets, reserves, lending and absorption.
+// Dates are explicit because holidays shift publication.
+function liquidityHistory(bank,before,reportDate) {
+  const valid=date=>typeof date==="string" && /^\d{4}-\d\d-\d\d$/.test(date) &&
+    Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date;
+  if(!valid(before) || !valid(reportDate) || before>reportDate)
+    throw Error("Enter a publication cutoff no later than the report date.");
+  if(bank!=="Federal Reserve" && bank!=="Eurosystem") throw Error("Choose a banking system.");
+  const fed=bank==="Federal Reserve";
+  const levels=fed?[
+    ["2026-10-28","2026-10-29",6745635,2895236,9538,325837],
+    ["2026-11-04","2026-11-05",6748145,2962804,9219,334503],
+    ["2026-11-11","2026-11-12",6758867,2969977,9268,336253],
+    ["2026-11-18","2026-11-19",6741452,3001790,9055,317043],
+    ["2026-11-25","2026-11-27",6732044,2928659,8886,327128],
+    ["2026-12-02","2026-12-03",6737773,2911233,9125,334139],
+    ["2026-12-09","2026-12-10",6743107,3042910,8859,329877],
+    ["2026-12-16","2026-12-17",6749679,2919473,8921,339458]
+  ]:[
+    ["2026-10-23","2026-10-27",5934983,327018,113,1943141],
+    ["2026-10-30","2026-11-03",5945410,343389,195,1899463],
+    ["2026-11-06","2026-11-10",5913173,370074,70,1897040],
+    ["2026-11-13","2026-11-17",5906258,350511,5,1915012],
+    ["2026-11-20","2026-11-24",5923063,330951,49,1921568],
+    ["2026-11-27","2026-12-01",5917480,339766,37,1851609],
+    ["2026-12-04","2026-12-08",5891667,343563,16,1869469],
+    ["2026-12-11","2026-12-15",5898671,338672,55,1864567]
+  ];
+  return levels.filter(([,issued])=>issued<before).map(([observed,issued,...balances])=>{
+    const stamp=issued.replaceAll("-","");
+    const url=fed?"https://www.federalreserve.gov/releases/h41/"+stamp+"/":
+      "https://www.ecb.europa.eu/press/annual-reports-financial-statements/wfs/2026/html/ecb.fst"+stamp.slice(2)+".en.html";
+    return {observed,issued,balances,url};
+  });
+}
+
+function liquidityDesk(reportDate) {
+  const box=tn("details"),controls=tn("div",undefined,"monitor-controls"),output=tn("div");
+  box.id="central-bank-liquidity";
+  box.append(tn("summary","Central bank liquidity · 2026 historical statements"),controls,output);
+  function control(name,field,update) {
+    const label=tn("label",name+" ");
+    field.setAttribute("aria-label",name);
+    field.oninput=update;
+    label.append(field);
+    controls.append(label);
+    return field;
+  }
+  const bank=control("Banking system",tn("select"),reset);
+  for(const name of ["Federal Reserve","Eurosystem"]) bank.add(new Option(name));
+  const before=control("Published before",tn("input"),reset);
+  before.type="date";
+  before.value=before.max=reportDate;
+  const start=control("First balance date",tn("select"),draw);
+  const end=control("Last balance date",tn("select"),draw);
+  let history;
+  function reset() {
+    output.replaceChildren();
+    for(const field of [start,end]) {
+      field.replaceChildren();
+      field.disabled=true;
+    }
+    history=[];
+    try {history=liquidityHistory(bank.value,before.value,reportDate);}
+    catch(err) {output.append(tn("p",err.message));return;}
+    if(!history.length) {
+      output.append(tn("p","No archived statement published before this date."));
+      return;
+    }
+    for(const field of [start,end]) {
+      for(const item of history) field.add(new Option(item.observed));
+      field.disabled=history.length===1;
+    }
+    end.selectedIndex=history.length-1;
+    draw();
+  }
+  function draw() {
+    output.replaceChildren();
+    const first=history[start.selectedIndex],last=history[end.selectedIndex],single=history.length===1;
+    if(!first || !last || (!single && first.observed>=last.observed)) {
+      output.append(tn("p","Choose two balance dates in chronological order."));
+      return;
+    }
+    const fed=bank.value==="Federal Reserve",units=fed?"USD millions":"EUR millions";
+    const measures=fed?["Total assets","Reserve balances with Federal Reserve Banks","Primary credit","Reverse repurchase agreements"]:
+      ["Total assets","Current accounts covering the minimum reserve system","Marginal lending facility","Deposit facility"];
+    const note=fed?"Federal Reserve H.4.1 · Wednesday balances from tables 5 and 1. Primary credit is discount window lending.":
+      "ECB weekly statement · Friday balances. Current accounts exclude deposits in the deposit facility.";
+    const links=tn("p");
+    for(const item of single?[first]:[first,last]) {
+      const a=tn("a",bank.value+" · "+item.observed+" · published "+item.issued);
+      a.href=item.url;
+      a.target="_blank";
+      a.rel="noopener noreferrer";
+      if(links.childNodes.length) links.append(" / ");
+      links.append(a);
+    }
+    const number=value=>value.toLocaleString("en-US");
+    output.append(tn("p",note+" "+(single?"One statement available. Change requires two dates.":
+      "Change is the last reported balance less the first, including any valuation effects."),"val-note"),
+      terminalTable(single?[units,first.observed]:[units,first.observed,last.observed,"Change"],
+        measures.map((name,i)=>{
+          const a=first.balances[i],b=last.balances[i];
+          return single?[name,number(a)]:[name,number(a),number(b),(b>a?"+":"")+number(b-a)];
+        })),links);
+  }
+  reset();
   return box;
 }
