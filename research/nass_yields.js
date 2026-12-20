@@ -87,6 +87,98 @@ function nassCornStages(archive,state,cutoff,asOf) {
   return rows.sort((a,b)=>b.week.localeCompare(a.week));
 }
 
+// Fixed historical experiment. Training and scoring read different annual
+// editions. Never let the outcome release revise the training column.
+function nassStageHoldout(archive,state,cutoff,asOf) {
+  const {check,day}=aggregateTools;
+  const observations=nassCornStages(archive,state,cutoff,asOf);
+  if(!observations) return null;
+  check(Array.isArray(archive.releases) && new Set(archive.states).size===archive.states.length,
+    "Check USDA yield editions and states.");
+  const states=archive.progressStates;
+  function edition(date,year,document) {
+    if(date>cutoff) return null;
+    const releases=archive.releases.filter(e=>e?.known===date);
+    if(!releases.length) return null;
+    const e=releases[0],col=e.values?.[2];
+    check(releases.length===1 && e.first===year-2 && Array.isArray(col) && col.length===archive.states.length &&
+      e.url==="https://esmis.nal.usda.gov/sites/default/release-files/"+document,
+      "Check USDA yield edition, season and source.");
+    const values=new Map();
+    for(const area of states) {
+      const n=col[archive.states.indexOf(area)];
+      check(n===null || Number.isFinite(n) && n>0 && n<=1000,"Check USDA yield in bushels per acre.");
+      if(n!==null) values.set(area,n);
+    }
+    return {known:e.known,source:e.url,values};
+  }
+  const training=edition("2025-01-10",2024,"k3569432s/nk324887m/qn59s0097/cropan25.pdf#page=10");
+  if(!training || cutoff<"2025-05-19") return [];
+  const schedule=[
+    ["2024-05-19","2025-05-18","Planted","Emerged"],
+    ["2024-07-28","2025-07-27","Silking","Dough"],
+    ["2024-09-15","2025-09-14","Dented","Mature","Harvested"]
+  ];
+  const stageRows=new Map(states.map(area=>[area,area===state?observations:nassCornStages(archive,area,cutoff,asOf)]));
+  function point(area,week,stage) {
+    const row=stageRows.get(area).find(r=>r.week===week && r.stage===stage);
+    if(!row) return null;
+    const issue={"05":"20","07":"30","09":"37"}[week.slice(5,7)];
+    const page=stage==="Emerged" || stage==="Harvested"?2:1;
+    check(day(row.known) && Date.parse(row.known)-Date.parse(week)===86400000 &&
+      row.source.endsWith("/prog"+issue+week.slice(2,4)+".pdf#page="+page),
+      "Check USDA bulletin publication date and page.");
+    return row;
+  }
+  function percentile(peers,p) {
+    const a=peers.map(r=>r.yield).sort((x,y)=>x-y);
+    const index=(a.length-1)*p,lo=Math.floor(index);
+    return a[lo]+(a[Math.ceil(index)]-a[lo])*(index-lo);
+  }
+  const trials=[];
+  for(const [previous,week,...stages] of schedule) for(const stage of stages) {
+    const fits=[];
+    for(const area of states) {
+      const target=point(area,week,stage);
+      if(!target) continue;
+      const peers=[];
+      for(const peer of states) {
+        if(peer===area || !training.values.has(peer)) continue;
+        const prior=point(peer,previous,stage);
+        if(!prior) continue;
+        peers.push({state:peer,gap:prior.gap,distance:Math.abs(prior.gap-target.gap),
+          yield:training.values.get(peer),known:prior.known,source:prior.source});
+      }
+      if(peers.length<9) continue;
+      peers.sort((a,b)=>a.distance-b.distance || a.state.localeCompare(b.state));
+      const sample=peers.filter(r=>r.distance<=peers[8].distance);
+      fits.push({state:area,stage,target,sample,available:peers.length,training:training.source,
+        trained:training.known,estimate:percentile(sample,.5),low:percentile(sample,.1),
+        high:percentile(sample,.9),baseline:percentile(peers,.5)});
+    }
+    const focus=fits.find(r=>r.state===state);
+    if(focus) trials.push({focus,fits});
+  }
+  // Join outcomes only after freezing each comparison. Never choose a stage
+  // or neighborhood by its realized errors.
+  const results=edition("2026-01-12",2025,"795725/cropan26.pdf#page=10");
+  return trials.map(({focus,fits})=>{
+    const scored=fits.filter(r=>results?.values.has(r.state));
+    let mae=0,rmse=0,baselineMae=0,inside=0;
+    for(const fit of scored) {
+      const actual=results.values.get(fit.state),delta=fit.estimate-actual;
+      mae+=Math.abs(delta);
+      rmse+=delta*delta;
+      baselineMae+=Math.abs(fit.baseline-actual);
+      if(actual>=fit.low && actual<=fit.high) inside++;
+    }
+    const n=scored.length,actual=results?.values.get(state)??null;
+    return {...focus,actual,error:actual===null?null:focus.estimate-actual,
+      outcome:results?.source??null,reported:results?.known??null,
+      score:n?{n,mae:mae/n,rmse:Math.sqrt(rmse/n),baselineMae:baselineMae/n,inside}:null};
+  });
+}
+
 function mountNassCorn() {
   const target=$("release-analysis");
   if (!target || !report.nass_corn?.releases.length) return;
@@ -103,6 +195,7 @@ function mountNassCorn() {
   mode.add(new Option("Yield and errors","yield"));
   mode.add(new Option("Harvest and production","production"));
   mode.add(new Option("Crop progress by stage","stages"));
+  mode.add(new Option("2025 yield validation by stage","holdout"));
   cutoff.type="date";
   cutoff.value=cutoff.max=report.as_of;
   for (const [name,input] of [["State",state],["Measure",mode],["Known through",cutoff]]) {
@@ -126,6 +219,48 @@ function mountNassCorn() {
   function render() {
     output.replaceChildren();
     try {
+      if (mode.value==="holdout") {
+        const trials=nassStageHoldout(report.nass_corn,state.value,cutoff.value,report.as_of);
+        if(!trials?.length) {
+          status.textContent=trials?"Insufficient comparable USDA releases through "+cutoff.value+".":
+            state.value+" is outside the 18 reporting states in these tables.";
+          return;
+        }
+        const first=trials[0],scored=trials.filter(r=>r.score);
+        status.textContent=state.value+" · 2025 historical validation · "+trials.length+
+          " stages · bu/harvested acre · "+(first.actual===null?"No state outcome through "+cutoff.value:
+          "Reported yield "+num(first.actual)+" on "+first.reported);
+        const sources=tn("p","USDA NASS · 2024 training yields ","val-note");
+        sources.append(receipt(first.training,first.trained));
+        if(first.outcome) sources.append(" · 2025 outcomes ",receipt(first.outcome,first.reported));
+        output.append(terminalTable(
+          ["2025 stage","Bulletin","vs 5Y (pp)","Peers","Median","P10","P90","Baseline","Observed","Error"],
+          trials.map(r=>[r.stage,receipt(r.target.source,r.target.known,"Crop Progress"),signed(r.target.gap),
+            r.sample.length+" / "+r.available,num(r.estimate),num(r.low),num(r.high),num(r.baseline),num(r.actual),signed(r.error)])),
+          sources,tn("p","Estimate uses the median yield of the nine closest other states in 2024, including distance ties. "+
+            "Distance compares the stage’s gap to its own five-year average. Baseline uses all eligible other states. "+
+            "P10–P90 describes peer yields. Error equals median minus observed yield.","val-note"));
+        if(scored.length) {
+          const better=scored.filter(r=>r.score.mae<r.score.baselineMae).length;
+          output.append(tn("h3","State holdouts · 2025"),
+            terminalTable(["Stage","States","Mean absolute error","Baseline MAE","RMSE","In P10–P90"],
+              scored.map(({stage,score:q})=>[stage,q.n,num(q.mae),num(q.baselineMae),num(q.rmse),q.inside+" / "+q.n])),
+            tn("p",better+" of "+scored.length+" stages had lower mean absolute error than the baseline. "+
+              "One test season. Each stage uses the same state outcomes. No live forecast.","val-note"));
+        }
+        const choose=tn("label","Inspect 2024 peers "),stage=tn("select"),detail=tn("div");
+        stage.setAttribute("aria-label","Inspect 2024 peers");
+        for(const r of trials) stage.add(new Option(r.stage,r.stage));
+        choose.append(stage);output.append(choose,detail);
+        function peers() {
+          const selected=trials.find(r=>r.stage===stage.value);
+          detail.replaceChildren(terminalTable(["Other state","2024 vs 5Y (pp)","Distance (pp)","2024 yield","2024 bulletin"],
+            selected.sample.map(r=>[r.state,signed(r.gap),num(r.distance),num(r.yield),receipt(r.source,r.known,"Crop Progress")])));
+        }
+        stage.onchange=peers;
+        peers();
+        return;
+      }
       if (mode.value==="stages") {
         const rows=nassCornStages(report.nass_corn,state.value,cutoff.value,report.as_of);
         if (!rows?.length) {

@@ -82,6 +82,16 @@ have no stage estimate. Stages overlap and cannot be added. These are
 selected historical weeks. They provide no current-season feed, yield
 forecast, satellite measurements or modeled phenology.
 
+### 2025 yield validation by stage · YEL-INTEL-035
+
+Select **2025 yield validation by stage** in the USDA corn panel. No file is needed. This is a retrospective experiment with one held-out season. Choose a date to see what was public. Each stage appears on its 2025 bulletin date. Observations and scores appear only when the January 12, 2026 annual summary is eligible.
+
+For each of 18 reporting states and seven stages, subtract the five-year average printed in the same bulletin from the reported percentage. Compare this gap with the corresponding 2024 stage gap for each other state, 52 weeks earlier. The distance is the absolute difference in percentage points. The nine nearest states and any ties at the ninth distance form the sample. Fewer than nine eligible peers with a reported training yield withholds the estimate. **Inspect 2024 peers** shows the input values and original bulletins.
+
+Training uses only 2024 yields from the January 10, 2025 summary. Exclude the evaluated state. Use the sample median, and interpolate P10 and P90 at positions 0.1 and 0.9 times the sample size less one, counting from zero. This interval describes the training sample. It has no calibrated prediction probability. Compare against the median of all eligible other states. Neither estimator uses the 2026 edition's revisions to earlier years.
+
+Measure error in bushels per harvested acre as estimated less observed. Calculate mean absolute error (MAE), root mean square error (RMSE) and inclusive interval coverage across states with outcomes. All seven stages reuse the same 18 outcomes. Treat them as seven comparisons within one season. For planting, the 18-state MAE was 23.000 against a baseline of 21.833. None of the seven stage comparisons improved on baseline MAE. This evidence does not support a live yield forecast.
+
 ## Private analysis files
 
 Open Markets, banking, sector exposure and physical activity. Use the existing [release file conventions](RELEASE_ANALYSIS.md). Each file contains analysis, definition (source, units and population), adjustment and rows. Each row includes area, category, period, source and known (first available ISO date). A revision replaces an earlier record with the same grouping key only after its own knowledge date. Keep suppressed values null.

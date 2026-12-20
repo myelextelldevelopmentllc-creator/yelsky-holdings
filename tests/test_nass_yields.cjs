@@ -129,3 +129,77 @@ for(const corrupt of [
   assert.throws(()=>progress("2025-09-15","Iowa",broken),/Check USDA/);
 }
 console.log("USDA corn stage progress and bulletin boundaries passed");
+
+const validate=vm.runInNewContext(src+";nassStageHoldout");
+const trial=(date,state="Iowa",data=archive)=>validate(data,state,date,"2026-11-17");
+const copy=()=>JSON.parse(JSON.stringify(archive));
+const unscored=trial("2026-01-11");
+const scored=trial("2026-01-12");
+const estimates=rows=>Array.from(rows,r=>[r.stage,r.estimate,r.low,r.high,r.baseline,r.sample.length]);
+assert.equal(trial("2025-05-18").length,0);
+assert.equal(trial("2025-05-19").length,2);
+assert.equal(trial("2025-07-27").length,2);
+assert.equal(trial("2025-07-28").length,4);
+assert.equal(trial("2025-09-14").length,4);
+assert.equal(trial("2025-09-15").length,7);
+assert.equal(trial("2026-01-12","Delaware"),null);
+assert.throws(()=>trial("2026-02-30"));
+assert.throws(()=>trial("2027-01-01"));
+assert.deepEqual(estimates(unscored),estimates(scored));
+assert.equal(unscored.every(r=>r.actual===null && r.score===null && r.outcome===null && r.error===null),true);
+assert.ok(!JSON.stringify(unscored).includes("cropan26"));
+assert.deepEqual(Array.from(scored,r=>[r.stage,r.estimate,r.sample.length]),[
+  ["Planted",174,10],["Emerged",174,9],["Silking",174,9],["Dough",164,11],
+  ["Dented",158,10],["Mature",152,11],["Harvested",174,9]]);
+assert.equal(scored[0].actual,210);
+assert.equal(scored[0].error,-36);
+assert.equal(scored[0].target.gap,6);
+assert.equal(scored[0].score.n,18);
+assert.equal(scored[0].score.inside,13);
+assert.equal(scored[0].score.mae,23);
+assert.ok(Math.abs(scored[0].score.rmse-Math.sqrt(12301.5/18))<1e-8);
+assert.ok(Math.abs(scored[0].low-124.8)<1e-8);
+assert.equal(scored[0].high,189);
+assert.equal(scored[0].baseline,174);
+assert.ok(scored.every(r=>r.score.mae>r.score.baselineMae));
+const testState=archive.states.indexOf("Iowa");
+const replacements=copy();
+replacements.releases.at(-2).values[2][testState]=999;
+replacements.releases.at(-1).values[1].fill(999);
+replacements.releases.at(-1).values[2].fill(1);
+const swapped=trial("2026-01-12","Iowa",replacements);
+assert.deepEqual(estimates(swapped),estimates(scored));
+assert.equal(swapped[0].actual,1);
+assert.equal(swapped[0].score.mae===scored[0].score.mae,false);
+const withheldOutcome=copy();
+withheldOutcome.releases.at(-1).values[2][testState]=null;
+const missing=trial("2026-01-12","Iowa",withheldOutcome);
+assert.equal(missing[0].score.n,17);
+assert.equal(missing[0].actual,null);
+assert.equal(missing[0].error,null);
+const sparse=copy();
+for(const name of archive.progressStates.slice(0,11)) sparse.releases.at(-2).values[2][archive.states.indexOf(name)]=null;
+assert.equal(trial("2026-01-12","Iowa",sparse).length,0);
+for(const edit of [
+  a=>a.releases.push(a.releases.at(-1)),a=>a.releases.at(-1).first=2024,
+  a=>a.releases.at(-1).url="https://example.org/cropan26.pdf",
+  a=>a.releases.at(-1).values[2][testState]="210"
+]) {
+  const data=copy();edit(data);
+  assert.deepEqual(estimates(trial("2026-01-11","Iowa",data)),estimates(unscored));
+  assert.throws(()=>trial("2026-01-12","Iowa",data),/USDA/);
+}
+const wrongBulletin=copy();
+wrongBulletin.progress[3].url=archive.progress[0].url;
+assert.throws(()=>trial("2025-05-19","Iowa",wrongBulletin),/bulletin/);
+const noTraining=copy();
+noTraining.releases=noTraining.releases.filter(e=>e.known!=="2025-01-10");
+assert.equal(trial("2026-01-12","Iowa",noTraining).length,0);
+for(const name of archive.progressStates) {
+  const fits=trial("2026-01-12",name);
+  assert.equal(fits.length,7);
+  assert.ok(fits.every(r=>r.available===17 && r.sample.length>=9 && r.low<=r.estimate && r.estimate<=r.high &&
+    r.sample.every(p=>p.state!==name && p.known<r.trained && r.trained<r.target.known &&
+      p.distance===Math.abs(p.gap-r.target.gap)) && r.reported>r.target.known));
+}
+console.log("Historical corn stage holdout, ties, excluded state, missing outcomes, baseline and vintages passed.");
