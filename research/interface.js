@@ -781,6 +781,8 @@ $("tune-weights").onclick = () => navigateWorkspace("methodology");
 const globalSearch = $("global-search"), suggestions = $("global-suggestions");
 let suggestionRows = [], suggestionIndex = 0;
 function closeSuggestions() {
+  suggestionRows = [];
+  suggestionIndex = 0;
   suggestions.hidden = true;
   globalSearch.setAttribute("aria-expanded", "false");
   globalSearch.removeAttribute("aria-activedescendant");
@@ -804,12 +806,14 @@ function showSuggestions() {
   suggestions.hidden = !suggestionRows.length;
   globalSearch.setAttribute("aria-expanded", String(!!suggestionRows.length));
   if (suggestionRows.length) globalSearch.setAttribute("aria-activedescendant", "global-suggestion-0");
+  else globalSearch.removeAttribute("aria-activedescendant");
 }
 globalSearch.addEventListener("input", showSuggestions);
 globalSearch.addEventListener("keydown", event => {
+  if (event.isComposing) return;
   if (event.key === "Escape") { closeSuggestions(); globalSearch.blur(); return; }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-    if (!suggestionRows.length) return;
+    if (suggestions.hidden || !globalSearch.value.trim() || !suggestionRows.length) return;
     event.preventDefault();
     suggestionIndex = (suggestionIndex + (event.key === "ArrowDown" ? 1 : -1) + suggestionRows.length) % suggestionRows.length;
     [...suggestions.children].forEach((button,i) => button.setAttribute("aria-selected", String(i === suggestionIndex)));
@@ -817,7 +821,7 @@ globalSearch.addEventListener("keydown", event => {
   }
   if (event.key === "Enter") {
     event.preventDefault();
-    if (suggestionRows.length) { const row = suggestionRows[suggestionIndex]; closeSuggestions(); globalSearch.value = ""; openRow(row); }
+    if (!suggestions.hidden && globalSearch.value.trim() && suggestionRows.length) { const row = suggestionRows[suggestionIndex]; closeSuggestions(); globalSearch.value = ""; openRow(row); }
     else if (globalSearch.value.trim()) { $("terminal-search").value = globalSearch.value.trim(); globalSearch.value = ""; navigateWorkspace("terminal"); $("terminal-search").dispatchEvent(new Event("input")); }
   }
 });

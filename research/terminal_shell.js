@@ -105,6 +105,48 @@ function filterRecentTargets(items,describe,query) {
   });
 }
 
+// Hints describe the loaded report or the local action. They never probe
+// an authenticated service or grant access while the user is typing.
+function commandGuide(code,snapshot,row) {
+  const day=snapshot.as_of;
+  const valid=typeof day==="string" && /^\d{4}-\d\d-\d\d$/.test(day) &&
+    Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10)===day;
+  const published=!!snapshot.sec_issuers;
+  const cutoff=valid?(published?"SEC filings before ":"Report date ")+day:"Report date unavailable";
+  const issuer=row?.ticker||"MSFT", coverage=published?"Published SEC snapshot":"Loaded report";
+  const entries={
+    HOME:["Open the market monitor and switch published studies.","MON"],
+    EQS:["Filter reported fundamentals and export matching companies.","EQS"],
+    WATCH:["Review the watchlist saved in this browser.","WATCH","Private list"],
+    DES:["Inspect an issuer, its identifiers and financial snapshot.",issuer+" DES"],
+    FA:["Inspect the share source and quarterly filing separately.","CIK 320193 FA"],
+    CHECK:["Examine accounting checks and missing inputs.",issuer+" CHECK"],
+    CHART:["Chart dated history and inspect source dates. Price studies need eligible bars.",issuer+" GP","Report and optional private data"],
+    BRAIN:["Review the selected issuer and its research evidence.",issuer+" BRAIN","Private workspace"],
+    COMP:["Compare the selected issuer with another security.",issuer+" COMP"],
+    JOURNAL:["Review investment records for the selected issuer.",issuer+" JOURNAL","Private journal"],
+    NEWS:published?["Filter the SEC monitor by issuer. Existing date and watch filters still apply.",issuer+" NEWS","SEC current and combination filings"]:
+      ["Search available headlines by ticker or company.","NEWS","Report news coverage"],
+    ALERT:["Check price rules for an issuer. Opening the form saves nothing.",issuer+" ALERT","Private rules on dated prices"],
+    IDEAS:["Record a thesis and review date.","IDEAS","Private ideas"],
+    PORT:["Inspect holdings, weights and concentration.","PORT","Private portfolio"],
+    SET:["Adjust local terminal preferences.","SET","Browser settings"],
+    CAL:["Inspect event dates and their sources.","CAL"],
+    MODEL:["Check model assumptions and filing evidence.","MODEL","Model inputs and report"],
+    ATLAS:["Inspect geographic layers and observation timestamps.","ATLAS","Layer coverage varies"],
+    RISK:["Review exposures and dated risk series.","RISK","Report and optional private data"],
+    EXPOSURE:["Review disclosed relationships and their sources.","SPLC","Disclosed relationships"],
+    IDENTITY:["Match an identifier and examine candidate issuers.","IDENTITY"],
+    DATA:["Check source coverage, last success and provider restrictions.","DATA","Source status"],
+    STORE:["Review storage, backups and encrypted sync.","STORE","Private storage"],
+    HELP:["Find the research workflow and keyboard instructions.","HELP","Guide"],
+    METHOD:["Inspect formulas and screening assumptions.","METHOD","Methodology"]
+  };
+  if(!Object.hasOwn(entries,code)) return "";
+  const [description,example,scope=coverage]=entries[code];
+  return description+" · "+example+" · "+scope+" · "+cutoff;
+}
+
 function initTerminalShell() {
   if (report.sec_issuers) Object.defineProperty(window,"YelskySEC",{value:publishedSEC(report)});
   const prefix = "yelsky.shell.v1.";
@@ -211,13 +253,13 @@ function initTerminalShell() {
   }
   function same(a, b) {
     return a && b && a.route === b.route && a.tab === b.tab && a.key === b.key &&
-      a.panel === b.panel && a.publication === b.publication;
+      a.panel === b.panel && a.publication === b.publication && !!a.issuerFilter === !!b.issuerFilter;
   }
   function nameOf(target) {
     const publication = publications.find(([code]) => code === target.publication);
     if (publication) return publication[0] + " · " + publication[1];
     const label = destinationFor(target)?.label || (target.tab && target.tab !== defaultTab.get(target.route) ? tabs.get(target.tab) : viewNames[target.route]);
-    if (!target.key || !defaultTab.has(target.route)) return label;
+    if (!target.key || (!defaultTab.has(target.route) && !target.issuerFilter)) return label;
     const row = byKey.get(target.key);
     return label + " · " + (row ? row.ticker + " / " + row.exchange : target.key);
   }
@@ -296,6 +338,14 @@ function initTerminalShell() {
     for (let parent = panel; parent; parent = parent.parentElement)
       if (parent.tagName === "DETAILS") parent.open = true;
     activeDetail = {route, tab, panel:item.panel};
+    if (item.panel==="filing-monitor" && target.issuerFilter===true && byKey.has(target.key)) {
+      const input=panel.querySelector('input[aria-label="Issuer"]');
+      if (input) {
+        input.value=byKey.get(target.key).cik;
+        input.dispatchEvent(new Event("input",{bubbles:true}));
+        activeDetail.issuerFilter=true;
+      }
+    }
     const anchor = panel.querySelector(":scope > summary") || panel;
     if (anchor === panel) anchor.tabIndex = -1;
     anchor.focus({preventScroll:true});
@@ -311,6 +361,8 @@ function initTerminalShell() {
     if (Object.hasOwn(target, "key")) selectKey(target.key);
     navigateWorkspace(target.route,true,target.publication);
     if (target.tab && terminalState.tab !== target.tab) terminalTab(target.tab);
+    if (target.tab==="alerts" && target.key && $("terminal-alert-security"))
+      $("terminal-alert-security").value=target.key;
     if (report.sec_issuers && target.tab==="charts" && terminalState.selected)
       terminalLoadHistory(terminalState.selected);
     if (!target.publication) {
@@ -556,7 +608,7 @@ function initTerminalShell() {
     // The legacy router already pushes when the hash changes. Same-hash company/tab changes need an entry here.
     if (push && validTarget(previous) && !same(previous, target)) history.pushState(state, "");
     else history.replaceState(state, "");
-    const recent = target.tab ? target : {route: target.route, tab: null, ...activeDetail};
+    const recent = target.tab || target.issuerFilter ? target : {route: target.route, tab: null, ...activeDetail};
     if (!same(lists.recent[0], recent))
       saveList("recent", [recent, ...lists.recent.filter(item => !same(item, recent))].slice(0, limits.recent));
     render();
@@ -604,6 +656,7 @@ function initTerminalShell() {
     for (const [i, button] of Array.from(results.children).entries())
       button.setAttribute("aria-selected", String(i === index));
     const active = results.children[index];
+    help.textContent=active?.dataset.guide || instructions;
     if (active) {
       query.setAttribute("aria-activedescendant", active.id);
       active.scrollIntoView({block: "nearest"});
@@ -611,7 +664,8 @@ function initTerminalShell() {
   }
   const help=tn("p","","val-note"), feedback=tn("p","","val-note");
   help.id="shell-command-help";
-  help.textContent="? functions · ? bond yield · CIK 320193 FA · TICKER@EXCHANGE GP · @related · @pins · @recent · @saved";
+  const instructions="? GP · ? bond yield · CIK 320193 FA · TICKER@EXCHANGE GP · @related · @pins · @recent · @saved";
+  help.textContent=instructions;
   feedback.id="shell-command-status";
   feedback.setAttribute("role","status");
   feedback.setAttribute("aria-atomic","true");
@@ -626,9 +680,17 @@ function initTerminalShell() {
     const labels={CHART:"GP",EXPOSURE:"SPLC",HOME:"MON"};
     results.replaceChildren();
     commandActions=[];
-    function option(label,target,layout) {
-      const run=()=>{dialog.close();visit(target,layout);};
+    function option(label,target,layout,guideText) {
+      const run=()=>{
+        dialog.close();
+        // Cancel preserves the underlying selection. Navigation must not leave
+        // the next screen covered by a stale drawer or inert under a chart.
+        if ($("overlay")?.classList.contains("open")) $("close").click();
+        if ($("gp")?.classList.contains("expanded")) $("gp-expand").click();
+        visit(target,layout);
+      };
       const button=tb(label,run);
+      if(guideText) button.dataset.guide=guideText;
       button.id="shell-command-"+commandActions.length;
       button.style.color="var(--chrome-text, var(--ink))";
       button.setAttribute("role","option");
@@ -683,7 +745,7 @@ function initTerminalShell() {
       matches.sort((a,b)=>Number(b.code.toLowerCase()===term)-Number(a.code.toLowerCase()===term));
       for(const fn of matches) {
         const label=fn.code+(labels[fn.code]?" / "+labels[fn.code]:"")+" · "+fn.label;
-        option(label,{route:fn.route,tab:fn.tab});
+        option(label,{route:fn.route,tab:fn.tab},undefined,guide || term?commandGuide(fn.code,report):"");
       }
       // Keep unqualified ticker text available for issuer discovery.
       if(report.sec_issuers) for(const [code,label] of publications) {
@@ -696,7 +758,9 @@ function initTerminalShell() {
       if(term && !guide) {
         const words=term.split(/\s+/);
         const fn=words.length>1 && functions.find(f=>
-          ["DES","FA","CHECK","BRAIN","CHART","COMP","JOURNAL"].includes(f.code) && f.code.toLowerCase()===words.at(-1));
+          (["DES","FA","CHECK","BRAIN","CHART","COMP","JOURNAL","ALERT"].includes(f.code) ||
+           (f.code==="NEWS" && report.sec_issuers && availablePanel("filing-monitor"))) &&
+          f.code.toLowerCase()===words.at(-1));
         if(fn) words.pop();
         const found=directoryLookup(report.rows,words.join(" "));
         ambiguous=found.ambiguous;
@@ -704,7 +768,9 @@ function initTerminalShell() {
         if(found.count>found.rows.length) extra=" · Showing 40 of "+found.count+" securities. Refine the query.";
         for(const row of found.rows) {
           const label=row.ticker+" · "+row.name+" / "+row.exchange+" · CIK "+row.cik+(fn?" · "+fn.label:"");
-          option(label,{route:fn?fn.route:"terminal",tab:fn?fn.tab:"snapshot",key:securityKey(row)});
+          const target={route:fn?fn.route:"terminal",tab:fn?fn.tab:"snapshot",key:securityKey(row)};
+          if (fn?.code==="NEWS") Object.assign(target,{panel:"filing-monitor",issuerFilter:true});
+          option(label,target,undefined,commandGuide(fn?.code||"DES",report,row));
         }
       }
     }
@@ -809,7 +875,14 @@ function initTerminalShell() {
   };
   query.addEventListener("keydown", event => {
     if (!terminalShell || event.isComposing) return;
-    if (event.key==="Escape") {event.preventDefault();dialog.close();launcher.focus();return;}
+    if (event.key==="Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      dialog.close();
+      if ($("gp")?.classList.contains("expanded")) $("gp-expand").focus();
+      else if (!$("overlay")?.classList.contains("open")) launcher.focus();
+      return;
+    }
     if (!commandActions.length) return;
     if (event.key === "Enter") {
       event.preventDefault();
