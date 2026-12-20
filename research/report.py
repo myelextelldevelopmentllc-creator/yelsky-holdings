@@ -355,6 +355,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     data["issuer_relationships"] = _filed_records("issuer_relationships.json", as_of)
     data["filing_events"] = _filed_records("filing_events.json", as_of)
     data["issuer_debt_series"] = _filed_records("issuer_debt_series.json", as_of)
+    data["venue_volume_reports"] = _filed_records("venue_volume_reports.json", as_of)
     if issuer_mode:
         data["sec_issuers"] = len(cache)
         data["fx_reference"] = _fx_reference_archive(as_of)

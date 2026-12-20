@@ -985,6 +985,155 @@ function activityRows(rows,cutoff) {
   return result;
 }
 
+// Volume comparisons use a single issuer's two columns and counting basis.
+// Rates and credit categories overlap across operators and are never combined.
+function venueVolumeReports(records,before,through) {
+  return filedRecords(records,before,through).reverse().map(r=>{
+    const m=r.volume,check=ok=>{if(!ok) throw Error("Check venue, dates, units and volume totals.");};
+    check(r.period==="2026-09-30" && r.prior==="2025-09-30" && r.months===3 &&
+      r.form==="10-Q" && r.period<=r.filed && r.unit==="USD millions" &&
+      m && typeof m==="object" && !Array.isArray(m));
+    for(const [label,pair] of Object.entries(m))
+      check(label.trim() && Array.isArray(pair) && pair.length===2 &&
+        pair.every(v=>Number.isSafeInteger(v) && v>=0 && v<1e12));
+    const sum=(total,...pieces)=>{
+      for(const i of [0,1]) check(m[total]?.[i]===pieces.reduce((v,key)=>v+m[key]?.[i],0));
+    };
+    let basis;
+    if(r.cik==="0001758730") {
+      check(r.issuer==="Tradeweb Markets Inc." && r.document==="tw-20260930.htm" &&
+        r.accession==="0001758730-26-000144" && r.filed==="2026-10-29" && Object.keys(m).length===6);
+      sum("Total rates","Rates cash","Rates derivatives");
+      sum("Total credit","Cash credit","Credit derivatives, China bonds and U.S. cash EP");
+      basis="Cash credit excludes derivatives, China bonds and U.S. electronically processed high-grade and high-yield activity. "+
+        "These are total platform volumes for the quarter. Rates include derivatives.";
+    } else {
+      check(r.cik==="0001278021" && r.issuer==="MarketAxess Holdings Inc." &&
+        r.document==="mktx-20260930.htm" && r.accession==="0001193125-26-450679" &&
+        r.filed==="2026-11-06" && Object.keys(m).length===12);
+      sum("Total rates","U.S. government bonds","Agency and other government bonds");
+      sum("Total credit excluding SD PT","High grade excluding SD PT","High yield excluding SD PT",
+        "Emerging markets","Eurobonds","Other credit");
+      sum("Total trading excluding SD PT","Total rates","Total credit excluding SD PT");
+      for(const group of ["High grade","High yield"])
+        for(const i of [0,1]) check(m[group+" including SD PT"]?.[i]>=m[group+" excluding SD PT"][i]);
+      basis="SD PT means single-dealer portfolio trades. The two high-grade and high-yield bases overlap. "+
+        "Matched-principal activity counts both sides. U.S. government bonds are single-counted.";
+    }
+    const rows=Object.entries(m).map(([label,[prior,current]])=>({
+      label,prior,current,change:current-prior,pct:prior===0?null:100*(current-prior)/prior
+    }));
+    return {...r,rows,basis};
+  });
+}
+
+function mountVenueVolumeReports(panel) {
+  const box=tn("details",undefined,"health-section");
+  box.id="venue-volume-reports";
+  box.append(tn("summary","Tradeweb and MarketAxess · Filed rates and credit volume"));
+  panel.append(box);
+  box.ontoggle=()=>{
+    if(!box.open || box.childElementCount>1) return;
+    const bar=tn("div",undefined,"monitor-controls"),date=tn("input"),venue=tn("select"),
+      order=tn("select"),filter=tn("input"),status=tn("p","","val-note"),output=tn("div");
+    status.setAttribute("role","status");
+    date.type="date";date.value=date.max=report.as_of;
+    filter.type="search";filter.maxLength=64;
+    for(const [name,value] of [["Filed order","reported"],["Current volume","volume"],["Change","delta"]])
+      order.add(new Option(name,value));
+    for(const [label,ctl] of [["Volumes filed through",date],["Platform",venue],["Filter measures",filter],["Order",order]]) {
+      const tag=tn("label",label+" ");
+      ctl.setAttribute("aria-label",label);
+      tag.append(ctl);
+      bar.append(tag);
+    }
+    const number=n=>n.toLocaleString("en-US"),signed=n=>(n>0?"+":"")+number(n);
+    function draw() {
+      const saved=venue.value;
+      venue.replaceChildren();
+      output.replaceChildren();
+      venue.disabled=order.disabled=filter.disabled=true;
+      let docs;
+      try {docs=venueVolumeReports(report.venue_volume_reports,report.as_of,date.value);}
+      catch {
+        status.textContent=date.value && date.validity.valid?"Could not reconcile venue reports.":
+          "Choose a filing cutoff through "+report.as_of+".";
+        return;
+      }
+      if(!docs.length) {status.textContent="No eligible volume filings.";return;}
+      for(const doc of docs) venue.add(new Option(doc.issuer,doc.cik));
+      if(docs.some(doc=>doc.cik===saved)) venue.value=saved;
+      const selected=docs[venue.selectedIndex];
+      venue.disabled=order.disabled=filter.disabled=false;
+      const rows=selected.rows.filter(x=>x.label.toLowerCase().includes(filter.value.trim().toLowerCase()));
+      if(order.value==="volume") rows.sort((a,b)=>b.current-a.current);
+      if(order.value==="delta") rows.sort((a,b)=>b.change-a.change);
+      status.textContent=rows.length+" matching measures · Three months ended · "+selected.unit+" · "+
+        selected.issuer+" · 10-Q filed "+selected.filed+". "+selected.basis;
+      if(!rows.length) return;
+      const url=selected.source;
+      output.append(terminalTable(["Reported measure",selected.prior,selected.period,"Change","Change %"],
+        rows.map(r=>[r.label,number(r.prior),number(r.current),signed(r.change),
+          r.pct===null?"—":(r.pct>0?"+":"")+r.pct.toFixed(2)+"%"])),
+        documentLink(selected.section,url),tn("span"," · "),documentLink(selected.accession,selected.index),
+        tn("p","Issuer platform volumes only. Overlapping measures and different conventions prevent a market total. "+
+          "No TRACE market share, sentiment, issue breadth or separate Rule 144A coverage.","val-note"));
+    }
+    date.oninput=filter.oninput=order.onchange=draw;
+    venue.onchange=()=>{filter.value="";draw();};
+    box.append(bar,status,output);
+    draw();
+  };
+}
+
+// Compare only explicitly aligned weekly or calendar-month cells. Suppressed
+// or partial venue totals remain inspectable in the original evidence table.
+function matchedActivityPeriods(rows,cutoff) {
+  activityRows(rows,cutoff);
+  const revisions=new Map(),series=new Map();
+  for(const r of rows) {
+    if(r.known>cutoff || !["otc","ats"].includes(r.kind)) continue;
+    const cell=JSON.stringify([r.kind,r.source,r.id,r.universe,r.end]);
+    if(!revisions.has(cell) || revisions.get(cell).known<r.known) revisions.set(cell,r);
+  }
+  for(const r of revisions.values()) {
+    if(!["Weekly","Monthly"].includes(r.frequency) || typeof r.definition!=="string" ||
+       !r.definition.trim() || r.definition.length>120) continue;
+    const isATS=r.kind==="ats",finish=new Date(r.end);
+    const start=new Date(r.end),prior=new Date(r.end);
+    if(r.frequency==="Weekly") {
+      start.setUTCDate(start.getUTCDate()-6);
+      prior.setUTCDate(prior.getUTCDate()-7);
+    } else {
+      finish.setUTCMonth(finish.getUTCMonth()+1,0);
+      if(finish.toISOString().slice(0,10)!==r.end) continue;
+      start.setUTCDate(1);
+      prior.setUTCDate(0);
+    }
+    if(r.start!==start.toISOString().slice(0,10)) continue;
+    const venue=isATS?"ATS aggregate":r.market+" · "+r.venue;
+    const key=JSON.stringify([r.kind,r.source,r.id,r.universe,r.frequency,r.definition,
+      isATS?null:r.market,isATS?null:r.venue]);
+    if(!series.has(key)) series.set(key,new Map());
+    const shares=isATS?(r.complete && r.facilities.every(f=>f.shares!==null)?
+      r.facilities.reduce((n,f)=>n+f.shares,0):null):r.shares;
+    series.get(key).set(r.end,{venue,shares,prior:prior.toISOString().slice(0,10),r});
+  }
+  const output=[];
+  for(const points of series.values()) for(const {venue,shares,prior,r} of points.values()) {
+    const earlier=points.get(prior),previous=earlier?.shares??null;
+    const roster=record=>JSON.stringify(record.facilities.map(q=>q.name.trim().toUpperCase()).sort());
+    const changed=earlier && r.kind==="ats" && roster(earlier.r)!==roster(r);
+    const status=!earlier?"Missing prior period":changed?"Different venue population":previous===null || shares===null?
+      "Missing or incomplete shares":previous===0?"Zero base":"Comparable as supplied";
+    output.push({venue,source:r.source,id:r.id,universe:r.universe,definition:r.definition,
+      prior,end:r.end,known:r.known,priorKnown:earlier?.r.known??null,shares,previous,status,
+      change:changed || previous===null || shares===null?null:shares-previous,
+      pct:!changed && previous>0 && shares!==null?100*(shares-previous)/previous:null});
+  }
+  return output.sort((a,b)=>b.end.localeCompare(a.end));
+}
+
 function initMarketActivity() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="market-activity";
@@ -1020,6 +1169,7 @@ function initMarketActivity() {
         page(0);return;
       }
       const results=activityRows(data,day.value);
+      const aligned=matchedActivityPeriods(data,day.value);
       status.textContent=Object.values(results).flat().length+" dated records · local input · completeness supplied by analyst.";
       function stack(...lines) {
         const cell=tn("div");
@@ -1051,6 +1201,15 @@ function initMarketActivity() {
         ["debt","Debt breadth and volume",["Product","Category","Issues","Volume","Unit","Sentiment"]]
       ]) if(results[kind].length) host.append(tn("h3",title),terminalTable(
         ["ID","Universe","Period end","Published","Known","Source",...fields],results[kind]));
+      if(aligned.length) {
+        const volume=n=>n===null?"—":n.toLocaleString("en-US");
+        const signed=n=>n>0?"+":"";
+        host.append(tn("h3","Adjacent share volumes · Latest known versions"),
+          terminalTable(["Series","Source / basis","Prior end / known","End / known","Prior shares","Shares","Δ shares","Δ %","Check"],
+            aligned.map(r=>[stack(r.venue,r.id,r.universe),stack(r.source,r.definition),stack(r.prior,r.priorKnown),
+              stack(r.end,r.known),volume(r.previous),volume(r.shares),signed(r.change)+volume(r.change),
+              r.pct===null?"—":signed(r.pct)+r.pct.toFixed(2)+"%",r.status])));
+      }
     } catch(e) {status.textContent=e.message;}
   }
   function clear() {
@@ -1064,6 +1223,7 @@ function initMarketActivity() {
     clear();
     const request=version;
     if (!f) return;
+    local.open=true;
     try {
       if (f.size>1048576) throw Error();
       const parsed=JSON.parse(await f.text());
@@ -1086,15 +1246,23 @@ function initMarketActivity() {
     "block · atsTrades, otherTrades, atsShares and otherShares. Use other for non-ATS only. Use one threshold and universe per row. No inferred trades.",
     "registrations · registration, firms and coverage. Aggregate counts only. Overlapping registrations are never added.",
     "structured · product, issuerClass, vintage, rating, term, couponPct, price, priceBasis, volume, volumeUnit, volumeStatus (Reported, Capped or Suppressed), frequency (Daily, Weekly or Monthly). Keep missing values null.",
+    "For adjacent ATS or OTC comparisons also provide a stable id, definition, frequency (Weekly or Monthly) and start. Use full seven-day windows or calendar months. Missing prior periods, changed ATS rosters and suppressed shares prevent comparison.",
     "ats · Supply complete (boolean) and facilities with name, shares and trades. Use comparable ATS only. HHI sums squared percentage volume shares across fully reported facilities. ATS designation alone does not identify dark pools.",
     "otc · Include market (OTC equity or Listed off-exchange), venue, shares and event (text or null).",
     "short · Include interest in shares, start, calendar, expected sessions (count), adjustment basis, comparable (boolean) and ordered volumes with date and shares. Use field names sessions and basis. Days to cover uses short interest divided by average daily volume. Verify sessions and splits. No borrow or squeeze forecast.",
     "debt · Supply product, category, issues, volume, unit and sentiment. Use provider labels and null for absent measures. Keep 144A separate. No quotes or trade-level access."
   ]) help.append(tn("p",line,"val-note"));
   controls.append(tb("Clear activity",clear));
-  panel.append(tn("summary","Delayed market activity · off-exchange, short sales, settlement, CFTC, debt, registrations and digital assets"),
+  panel.append(tn("summary","Delayed market activity · off-exchange, short sales, settlement, CFTC, debt, registrations and digital assets"));
+  mountVenueVolumeReports(panel);
+  const sources=tn("p",undefined,"val-note"),local=tn("details");
+  sources.append(documentLink("FINRA · ATS and non-ATS definitions","https://www.finra.org/filing-reporting/otc-transparency"),
+    tn("span"," · "),documentLink("FINRA · reported OTC transparency data","https://otctransparency.finra.org/otctransparency/AtsIssueData"),
+    tn("span"," · Delayed provider records open at source. ATS, OTC equity and listed off-exchange activity have different reporting populations."));
+  local.append(tn("summary","Optional private aggregates"),
     tn("p","Open authorized aggregate records for private review. Nothing is submitted, saved or matched to live prices.","val-note"),
     controls,help,status,host);
+  panel.append(sources,local);
   $("market-board").after(panel);
 }
 

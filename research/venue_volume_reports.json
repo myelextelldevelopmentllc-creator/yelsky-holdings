@@ -1,0 +1,104 @@
+[
+  {
+    "cik": "0001758730",
+    "filed": "2026-10-29",
+    "accession": "0001758730-26-000144",
+    "document": "tw-20260930.htm",
+    "form": "10-Q",
+    "section": "Item 2 · Volumes by asset class",
+    "issuer": "Tradeweb Markets Inc.",
+    "unit": "USD millions",
+    "period": "2026-09-30",
+    "prior": "2025-09-30",
+    "months": 3,
+    "volume": {
+      "Rates cash": [
+        34306862,
+        38724328
+      ],
+      "Rates derivatives": [
+        59502286,
+        86739164
+      ],
+      "Total rates": [
+        93809148,
+        125463492
+      ],
+      "Cash credit": [
+        721616,
+        872546
+      ],
+      "Credit derivatives, China bonds and U.S. cash EP": [
+        1998558,
+        3067930
+      ],
+      "Total credit": [
+        2720174,
+        3940476
+      ]
+    }
+  },
+  {
+    "cik": "0001278021",
+    "filed": "2026-11-06",
+    "accession": "0001193125-26-450679",
+    "document": "mktx-20260930.htm",
+    "form": "10-Q",
+    "section": "Item 2 · Trading volume data",
+    "issuer": "MarketAxess Holdings Inc.",
+    "unit": "USD millions",
+    "period": "2026-09-30",
+    "prior": "2025-09-30",
+    "months": 3,
+    "volume": {
+      "High grade excluding SD PT": [
+        419703,
+        455718
+      ],
+      "High grade including SD PT": [
+        434126,
+        481445
+      ],
+      "High yield excluding SD PT": [
+        86228,
+        93988
+      ],
+      "High yield including SD PT": [
+        99623,
+        108286
+      ],
+      "Emerging markets": [
+        243387,
+        255299
+      ],
+      "Eurobonds": [
+        142772,
+        144938
+      ],
+      "Other credit": [
+        40336,
+        47689
+      ],
+      "Total credit excluding SD PT": [
+        932426,
+        997632
+      ],
+      "U.S. government bonds": [
+        1480317,
+        1703289
+      ],
+      "Agency and other government bonds": [
+        75714,
+        103388
+      ],
+      "Total rates": [
+        1556031,
+        1806677
+      ],
+      "Total trading excluding SD PT": [
+        2488457,
+        2804309
+      ]
+    }
+  }
+]
