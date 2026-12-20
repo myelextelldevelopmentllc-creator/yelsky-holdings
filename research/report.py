@@ -242,7 +242,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     for cik, history in financial_histories.items():
         if not cik.isdigit():
             raise ValueError("Invalid financial history CIK")
-        (financial_dir / f"{cik}.json").write_text(json.dumps({"as_of": as_of, "snapshot_id": snapshot["snapshot_id"], "history": history}, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
+        (financial_dir / f"{cik}.json").write_text(json.dumps({"as_of": as_of, "snapshot_id": snapshot["snapshot_id"], "cik": cik, "history": history}, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
     filing_index = {cik: {item["accession"]: item["primary_document"]}
                     for cik, item in filing_cache.items()
                     if item.get("status") == "available" and item.get("primary_document")}
@@ -280,6 +280,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             "strategy_catalog": {name: spec.get("description", name.replace("_", " ").title())
                                  for name, spec in screen_configs.items()},
             "unavailable_strategies": unavailable_strategies, "rows": results}
+    # Generated files identify their issuer even when several reports share a snapshot.
+    data["financial_history_root"] = financial_dir.name
     if issuer_mode:
         data["sec_issuers"] = len(cache)
         data["latest_fact_date"] = db.execute(

@@ -68,6 +68,7 @@ class FilingVintages(unittest.TestCase):
                 self.skipTest("requires Playwright Chromium")
             root = Path(temp)
             later = publish(root)
+            self.assertEqual(later["cik"], CIK)
             handler = partial(Quiet, directory=temp)
             with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
                 thread = Thread(target=server.serve_forever, daemon=True)
@@ -99,6 +100,12 @@ class FilingVintages(unittest.TestCase):
                 return route.fulfill(json={**later, "cik": "0000789019"})
             if len(calls) == 5:
                 return route.fulfill(status=503)
+            if len(calls) == 6:
+                return route.fulfill(json={k: v for k, v in later.items() if k != "cik"})
+            if len(calls) == 7:
+                crossed = json.loads(json.dumps(later))
+                crossed["history"][0]["evidence"]["revenue"]["cik"] = "0000789019"
+                return route.fulfill(json=crossed)
             return route.fulfill(json=later)
 
         page.route(origin + HISTORY, published)
@@ -133,7 +140,7 @@ class FilingVintages(unittest.TestCase):
         expect(panel.locator('a[href*="' + AMENDMENT + '"]')).to_have_count(0)
         expect(panel).not_to_contain_text("4.6188%")
         before.fill("2025-05-21")
-        for _ in range(2):
+        for _ in range(4):
             with page.expect_response(origin + HISTORY):
                 compare.click()
             expect(panel).to_contain_text("unavailable or invalid")

@@ -489,16 +489,8 @@ async function terminalLoadHistory(row) {
   terminalTab("charts");
   status.textContent = "Loading reported annual history…";
   try {
-    const response = await fetch(row.history_path);
-    if (!response.ok) throw Error("Financial history request failed.");
-    const data = await response.json();
+    const data = await verifiedAnnualHistory(row);
     if (token !== terminalState.request) return;
-    if (
-      data.snapshot_id !== report.snapshot_id ||
-      data.as_of !== report.as_of ||
-      !Array.isArray(data.history)
-    )
-      throw Error("History does not match the current snapshot.");
     terminalState.history = terminalAnnualHistory(data.history);
     terminalState.historyRow = row;
     refreshGraphitePlots();
@@ -1383,16 +1375,8 @@ function initTerminal() {
     }
     const row = report.rows.find((r) => securityKey(r) === key);
     try {
-      const response = await fetch(row.history_path);
-      if (!response.ok) throw Error("Peer history unavailable.");
-      const data = await response.json();
+      const data = await verifiedAnnualHistory(row);
       if (e.target.value !== key) return;
-      if (
-        data.snapshot_id !== report.snapshot_id ||
-        (report.sec_issuers && data.as_of !== report.as_of) ||
-        !Array.isArray(data.history)
-      )
-        throw Error("Peer history snapshot mismatch.");
       terminalState.peerHistory = terminalAnnualHistory(data.history);
       terminalState.peerName = row.ticker;
       renderTerminalChart();
@@ -1902,7 +1886,7 @@ function issuerAccounts(row, packet, before) {
   if (!validDay(before) || !validDay(report.as_of) || before>report.as_of)
     throw Error("Enter a filing cutoff no later than "+report.as_of+".");
   if (!report.snapshot_id || packet?.snapshot_id!==report.snapshot_id || packet.as_of!==report.as_of ||
-      !Array.isArray(packet.history) || (packet.cik!=null && packet.cik!==row.cik))
+      !annualPacketOwner(row,packet))
     throw Error("Issuer history does not match this publication.");
   // Do not substitute the embedded latest values when no eligible year remains.
   const history=packet.history.map(h=>{
@@ -2035,8 +2019,39 @@ function issuerAccountPeer(query,selected) {
   return peer;
 }
 
+// Old reports predate the issuer field. New exports declare their financial
+// directory and require a matching, zero-padded CIK on every response.
+function annualPacketOwner(row,packet) {
+  const cik=row?.cik;
+  if(typeof cik!=="string" || !/^\d{10}$/.test(cik) || !Number(cik) ||
+     !Array.isArray(packet?.history)) return false;
+  if(packet.cik!==undefined || report.financial_history_root!==undefined) {
+    if(packet.cik!==cik) return false;
+  }
+  const matches=id=>id===undefined || (typeof id==="string" || Number.isSafeInteger(id)) &&
+    /^\d{1,10}$/.test(id) && Number(id)===Number(cik);
+  return packet.history.every(h=>h && typeof h==="object" && !Array.isArray(h) &&
+    matches(h.cik) && (report.financial_history_root===undefined ||
+      Object.values(h.evidence||{}).every(proof=>matches(proof?.cik))));
+}
+
+function annualHistoryPath(row) {
+  const root=report.financial_history_root ?? "index-financials";
+  if(typeof root!=="string" || !/^[^/\\?#%:]+-financials$/.test(root) ||
+     typeof row?.cik!=="string" || !/^\d{10}$/.test(row.cik) || !Number(row.cik)) return null;
+  const expected=root+"/"+row.cik+".json";
+  return row.history_path===expected ? expected : null;
+}
+
+async function verifiedAnnualHistory(row) {
+  const packet=await issuerAccountHistory(row);
+  if(!report.snapshot_id || packet?.snapshot_id!==report.snapshot_id || packet.as_of!==report.as_of ||
+      !annualPacketOwner(row,packet)) throw Error("History does not match this issuer and snapshot.");
+  return packet;
+}
+
 async function issuerAccountHistory(row) {
-  if (!/^\d{10}$/.test(row.cik) || !Number(row.cik) || row.history_path!=="index-financials/"+row.cik+".json")
+  if (!annualHistoryPath(row))
     throw Error("No published annual history for this CIK.");
   const response=await fetch(row.history_path,{mode:"same-origin",redirect:"error",credentials:"omit"});
   if (!response.ok) throw Error("Annual history unavailable.");

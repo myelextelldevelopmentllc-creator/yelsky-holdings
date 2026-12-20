@@ -1346,7 +1346,7 @@ function mountPublicFilings(host,row,cutoff) {
     } finally {if(id===version) button.disabled=false;}
   }
   const compare=tb("Compare with published annual data",()=>request(compare,review,"index-financials/"+cik+".json",data=>{
-    if(!filingIssuerMatches(data?.cik,cik) || !publicFilingDay(data?.as_of) || data.as_of<cutoff || data.as_of>new Date().toISOString().slice(0,10) ||
+    if(!annualPacketOwner(row,data) || !publicFilingDay(data?.as_of) || data.as_of<cutoff || data.as_of>new Date().toISOString().slice(0,10) ||
        typeof data.snapshot_id!=="string" || !/^[a-f0-9]{64}$/.test(data.snapshot_id)) throw Error();
     const latest=publishedAnnualFacts(data.history,cik,date.value);
     if(!latest.size) {

@@ -181,7 +181,11 @@ async function openValuation(row){
   valuationCompany=row;valuationState=null;
   if(row.history_path&&!row.history){
     $('valuation-studio').replaceChildren(valElement('div','Loading financial statements…','val-body'));
-    try{const response=await fetch(row.history_path);if(!response.ok)throw Error('Unavailable');const data=await response.json();if(data.as_of!==report.as_of||data.snapshot_id!==report.snapshot_id||!Array.isArray(data.history))throw Error('Snapshot mismatch');row.history=data.history;row.history_warning=null;}
+    try{
+      const data=await verifiedAnnualHistory(row);
+      row.history=data.history;
+      row.history_warning=null;
+    }
     catch{row.history_warning='Historical detail could not be loaded. Showing the latest embedded annual figures only. For the full report, open the published site with its financial-data files.';}
   }
   if(valuationCompany===row)renderValuationStudio();
