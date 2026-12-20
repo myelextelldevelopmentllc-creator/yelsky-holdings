@@ -63,8 +63,14 @@ class SeasonalityMatrix(unittest.TestCase):
             expect(grid.get_by_role("columnheader")).to_have_count(13)
             cells = grid.get_by_role("row").nth(1).get_by_role("button")
             expect(cells).to_have_text(["+10.00%", "0.00%", "−10.00%", "Gap", "—", "End"] + ["—"]*6)
-            self.assertEqual(3, len(set(cells.evaluate_all(
-                "xs=>xs.slice(0,3).map(b=>getComputedStyle(b.parentElement).backgroundColor)"))))
+            # Verify the control actually exposes its cell background. The
+            # general toolbar rule previously painted every child opaque.
+            colors = cells.evaluate_all("""xs=>xs.slice(0,3).map(b=>[
+                getComputedStyle(b).backgroundColor, getComputedStyle(b).backgroundImage,
+                getComputedStyle(b.parentElement).backgroundColor])""")
+            self.assertEqual([c[0:2] for c in colors], [["rgba(0, 0, 0, 0)", "none"]]*3)
+            self.assertEqual([c[2] for c in colors],
+                             ["rgb(49, 91, 67)", "rgb(8, 8, 9)", "rgb(112, 52, 61)"])
             for i, text in enumerate(["2023-12-29 to 2024-01-31", "2024-01-31 to 2024-02-29",
                                       "2024-02-29 to 2024-03-28", "Following month missing",
                                       "No observation", "Terminal month"]):
