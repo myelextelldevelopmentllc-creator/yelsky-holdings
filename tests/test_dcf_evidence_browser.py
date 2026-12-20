@@ -8,7 +8,7 @@ from threading import Thread
 import unittest
 
 from openpyxl import load_workbook
-from research.database import import_companyfacts
+from research.database import import_companyfacts, import_submissions
 from research.report import build_report
 from research.screening import run_screens
 
@@ -34,6 +34,10 @@ def build_site(root):
     try:
         db = harness.db
         db.execute("UPDATE listing_observations SET classification='sec_issuer'")
+        # The underlying test directory has a Microsoft ticker but no SIC.
+        # Supply the classification from the SEC index through the normal importer.
+        issuer = {"cik": 789019, "name": "Microsoft Corporation", "sic": "7372"}
+        import_submissions(db, issuer, meta(issuer, INDEX))
         tags = {}
         for name, amount in (
             ("RevenueFromContractWithCustomerExcludingAssessedTax", 331839),
@@ -109,7 +113,8 @@ class DcfEvidenceBrowser(unittest.TestCase):
             return load_workbook(BytesIO(save.value.path().read_bytes()))
 
         tab("Assumptions & forecast")
-        panel.locator("select").first.select_option("bridge")
+        expect(panel).to_contain_text("Scenario assumptions")
+        panel.get_by_label("Cash-flow method").select_option("bridge")
         for label, value in (
             ("Revenue growth (%)", 5), ("Operating margin (%)", 20), ("Tax rate on EBIT (%)", 25),
             ("Discount rate / WACC (%)", 10), ("Terminal growth (%)", 2), ("Forecast years", 5),
