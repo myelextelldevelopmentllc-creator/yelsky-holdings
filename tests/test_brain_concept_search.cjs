@@ -68,3 +68,8 @@ assert.equal(retrieve("sales",corpus(report,null,"sales",before),before).length,
 assert.equal(retrieve("sales",corpus(report,sample,"sales",before),before).length,1);
 sample.evidence.revenue.tag="Assets";
 assert.throws(()=>corpus(report,sample,"sales",before));
+
+assert.match(cite(dated),/2025-03-01/);
+assert.match(cite(year),/2025 · doc-b:1/);
+assert.match(cite({...dated,publication_date:undefined}),/Undated/);
+assert.notEqual(cite({...dated,version_sha256:"a".repeat(64)}),cite({...dated,version_sha256:"b".repeat(64)}));

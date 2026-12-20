@@ -92,6 +92,13 @@ class BrainConceptBrowser(unittest.TestCase):
             expect(mode).to_have_value("keywords")
             query.fill("capital expenditures")
             expect(results.locator("article")).to_have_count(2)
+            query.fill("pend")
+            expect(results.locator("article")).to_have_count(2)
+            mode.select_option("words")
+            expect(results.locator("article")).to_have_count(0)
+            query.fill("expenditures tag")
+            expect(results.locator("article")).to_have_count(1)
+            expect(results).to_contain_text("2025-05-01")
             mode.select_option("concepts")
             query.fill("capex")
             expect(results.locator("article")).to_have_count(1)
@@ -104,6 +111,15 @@ class BrainConceptBrowser(unittest.TestCase):
             query.fill("Bitcoin holdings")
             expect(results.locator("article")).to_have_count(3)
             expect(results).not_to_contain_text("Private example")
+            mode.select_option("keywords")
+            query.fill("expenditures")
+            library["passages"][1]["chunk_id"] = "demo:1"
+            page.locator("#brain-import").set_input_files({
+                "name": "ambiguous.json", "mimeType": "application/json",
+                "buffer": json.dumps(library).encode()})
+            expect(page.locator("#brain-status")).to_contain_text("Unsupported research index")
+            expect(results.locator("article")).to_have_count(0)
+            expect(page.locator("#brain-sources button")).to_have_count(0)
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+2"))
             self.assertEqual(errors, [])
         finally:

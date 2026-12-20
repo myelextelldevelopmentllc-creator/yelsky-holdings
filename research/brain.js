@@ -70,27 +70,68 @@ function currentBrainIndex(index) {
     expired_documents:expired,
     status:expired ? "private KAE snapshot; expired reviews excluded" : "private KAE snapshot"}};
 }
+// A chunk pins one passage. Neither keyword search nor the reader can safely
+// select the first match for a duplicate ID. Validate before save and restore.
+function coherentBrainSources(index) {
+  const manifest=new Map(), byDocument=new Map();
+  const text=s=>typeof s==="string" && s.length>0 && s===s.trim() && !/[\u0000-\u001f]/.test(s);
+  const metadata=r=>r && [r.document_id,r.title,r.source_path].every(text) &&
+    (r.version_sha256==null || (typeof r.version_sha256==="string" && /^[a-f0-9]{64}$/.test(r.version_sha256))) &&
+    (r.publication_date==null || validBrainReviewDate(r.publication_date)) &&
+    (r.publication_year==null || (Number.isInteger(r.publication_year) && r.publication_year>=1000 &&
+      r.publication_year<=9999 && (!r.publication_date || Number(r.publication_date.slice(0,4))===r.publication_year)));
+  if(index.documents!=null && !Array.isArray(index.documents)) return false;
+  for(const doc of index.documents||[]) {
+    if(!metadata(doc) || manifest.has(doc.document_id)) return false;
+    manifest.set(doc.document_id,doc);
+  }
+  for(const p of index.passages) {
+    if(!metadata(p) || !text(p.chunk_id) || !p.text.trim()) return false;
+    const doc=manifest.get(p.document_id);
+    if(manifest.size && !doc) return false;
+    // A page heading may differ from a manifest title. The source path and
+    // supplied version bind the passage, including when no manifest exists.
+    if(doc && (p.source_path!==doc.source_path ||
+       (doc.version_sha256!=null && p.version_sha256!==doc.version_sha256))) return false;
+    const prior=byDocument.get(p.document_id);
+    if(prior && (p.source_path!==prior.source_path ||
+       (p.version_sha256??null)!==prior.version || (!doc && p.title!==prior.title))) return false;
+    const binding=prior||{source_path:p.source_path,title:p.title,version:p.version_sha256??null};
+    for(const row of [doc,p]) {
+      if(!row) continue;
+      const year=row.publication_year??(row.publication_date?Number(row.publication_date.slice(0,4)):null);
+      if(year!=null && binding.year!=null && year!==binding.year) return false;
+      if(row.publication_date && binding.day && row.publication_date!==binding.day) return false;
+      if(year!=null) binding.year=year;
+      if(row.publication_date) binding.day=row.publication_date;
+    }
+    byDocument.set(p.document_id,binding);
+  }
+  return true;
+}
 function validBrainIndex(index) {
+  if(!index || typeof index!=="object") return false;
   const privateKae = index?.coverage?.source === "private-kae";
   const documentsValid = privateKae
     ? validBrainReviewDate(index.coverage.generated_on) && Array.isArray(index.documents) && index.documents.length <= 1000 &&
-      index.documents.every(d => typeof d.document_id === "string" &&
+      index.documents.every(d => d && typeof d.document_id === "string" &&
         typeof d.title === "string" && typeof d.source_path === "string" &&
         validBrainReviewDate(d.review_until) && /^[a-f0-9]{64}$/.test(d.version_sha256)) &&
       new Set(index.documents.map(d => d.document_id)).size === index.documents.length
     : !index.documents || (Array.isArray(index.documents) && index.documents.length <= 1000 &&
-      index.documents.every(d => typeof d.document_id === "string" &&
+      index.documents.every(d => d && typeof d.document_id === "string" &&
         typeof d.title === "string" && typeof d.source_path === "string"));
   return index?.format === "yelsky-brain-pilot-v1" && Array.isArray(index.passages) &&
     index.passages.length <= 15000 && documentsValid &&
-    index.passages.every(p =>
+    index.passages.every(p => p &&
       typeof p.text === "string" && p.text.length <= 3000 &&
       typeof p.title === "string" && typeof p.source_path === "string" &&
       typeof p.document_id === "string" && typeof p.chunk_id === "string" &&
       (!privateKae || (validBrainReviewDate(p.review_until) &&
         /^[a-f0-9]{64}$/.test(p.version_sha256) &&
         p.chunk_id.startsWith(p.document_id + ":" + p.version_sha256 + ":")))) &&
-    (!privateKae || new Set(index.passages.map(p => p.chunk_id)).size === index.passages.length);
+    new Set(index.passages.map(p => p.chunk_id)).size === index.passages.length &&
+    (privateKae || coherentBrainSources(index));
 }
 // Offline snapshots cannot prove subsequent revocation. Keep KAE snapshots in
 // memory, expire them at the next review day, and never restore them silently.
@@ -137,11 +178,28 @@ function brainSearch(query, passages, limit = 20) {
     .sort((a, b) => b.score - a.score || a.passage.chunk_id.localeCompare(b.passage.chunk_id))
     .slice(0, limit).map(result => result.passage);
 }
+function brainWordSearch(query,passages,source="") {
+  if(typeof query!=="string" || query.length>512 || !Array.isArray(passages)) return [];
+  const terms=[...new Set(brainConceptWords(query))];
+  if(!terms.length) return [];
+  const results=[];
+  for(const passage of passages) {
+    if(source && passage.document_id!==source) continue;
+    const title=new Set(brainConceptWords(passage.title));
+    const body=new Set(brainConceptWords(passage.text));
+    if(!terms.every(term=>body.has(term)||title.has(term))) continue;
+    const score=terms.reduce((n,term)=>n+(body.has(term)?1:0)+(title.has(term)?3:0),0);
+    results.push({passage,score});
+  }
+  return results.sort((a,b)=>b.score-a.score || a.passage.chunk_id.localeCompare(b.passage.chunk_id))
+    .slice(0,20).map(r=>r.passage);
+}
 function brainCitation(passage) {
   return passage.title + (passage.page ? " · p. " + passage.page :
       passage.sheet ? " · " + passage.sheet + " rows " + passage.row_start + "–" + passage.row_end : " · section") +
     " · " + passage.source_path +
-    (passage.publication_year ? " · " + passage.publication_year : "") +
+    (passage.publication_date ? " · " + passage.publication_date :
+      passage.publication_year ? " · " + passage.publication_year : " · Undated") +
     (passage.version_sha256 ? " · version " + passage.version_sha256.slice(0, 12) : "") +
     " · " + passage.chunk_id;
 }
@@ -395,6 +453,7 @@ function initBrainSearchScope() {
   scope.id="brain-search-scope";
   scope.add(new Option("Public SEC evidence","filings"));
   scope.add(new Option("Private library · keywords","keywords"));
+  scope.add(new Option("Private library · whole words","words"));
   scope.add(new Option("Private library · dated concepts","concepts"));
   label.append(scope);
   const cutoff=tn("label","Published before ");
@@ -404,10 +463,11 @@ function initBrainSearchScope() {
   cutoff.append(day);
   const hint=tn("p","","val-note");
   function describe() {
-    cutoff.hidden=scope.value==="keywords";
+    cutoff.hidden=["keywords","words"].includes(scope.value);
     hint.textContent=scope.value==="filings"?
       "Selected issuer or ticker · Annual USD facts and selected disclosures. Try “Who competes with PepsiCo?”":
-      scope.value==="keywords"?"Search all imported passages, including undated records.":
+      scope.value==="keywords"?"Partial matches in imported passages, including undated records.":
+      scope.value==="words"?"Match all words in the title or text. Undated passages are included.":
       "Only cited passages published before the cutoff. Year-only records enter after year end.";
   }
   scope.onchange=()=>{describe();renderBrainSearch();};
@@ -432,9 +492,9 @@ function renderBrainSearch() {
   const mode=$("brain-search-scope")?.value || "keywords";
   const before=$("brain-search-before")?.value;
   let matches, evidence;
-  if(mode==="keywords") {
+  if(mode==="keywords" || mode==="words") {
     if(!brainPassages.length) {host.append(tn("p","Choose Public SEC evidence or open a private index."));return;}
-    matches=brainSearch(query,brainPassages);
+    matches=mode==="words"?brainWordSearch(query,brainPassages,brainSource):brainSearch(query,brainPassages);
   } else {
     if(!validBrainReviewDate(before) || before>report.as_of) {
       host.append(tn("p","Choose a publication cutoff through "+report.as_of+"."));
