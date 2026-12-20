@@ -133,3 +133,27 @@ const dateGaps=sample.split("\n").map((line,i)=>i?new Date(Date.UTC(2025,0,i*3))
 assert.equal(analyse(dateGaps.join("\n"),"2026-02-01").cadence.sparse,true);
 assert.throws(()=>analyse(sample,"2026-02-01",0,"2026-01-01"));
 console.log("H.10 matched observations, risk checkpoints, disclosure cutoffs, gap suppression and drawdown dates passed.");
+
+// Independent checkpoints use direct H.10 endpoint price changes.
+const horizonLoss=vm.runInNewContext(fs.readFileSync("research/graphite.js","utf8")+";historicalLoss");
+for(const [h,n,v95,e95,worst] of [
+  [5,35,.018082139078580473,.019459090050070703,.02049180327868838],
+  [10,30,.01715592832634394,.017511319903360557,.01768901569186887],
+  [21,19,.0016167379933428316,.0016167379933428316,.0016167379933428316]
+]) {
+  const a=horizonLoss(r.data,h);
+  assert.equal(a.n,n);
+  close(a.tails[0].mass,n*.05);
+  close(a.tails[1].mass,n*.01);
+  close(a.tails[0].value,v95);
+  close(a.tails[0].es,e95);
+  close(a.tails[1].value,worst);
+  close(a.tails[1].es,worst);
+}
+for(const invalid of [0,2,4,5.5,22,"5",null]) assert.throws(()=>horizonLoss(result.data,invalid));
+for(const value of [NaN,Infinity,-1,-1.1,"1"]) assert.throws(()=>horizonLoss([{r:value}],1));
+assert.throws(()=>horizonLoss(result.data.slice(0,4),5));
+const rising=horizonLoss(Array.from({length:30},()=>({r:.02})),5);
+close(rising.tails[0].value,1-1.02**5);
+close(rising.tails[1].es,1-1.02**5);
+console.log("Compound historical losses, tail weights and direct H.10 endpoint comparisons passed");

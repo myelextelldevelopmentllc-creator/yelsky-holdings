@@ -447,6 +447,29 @@ function renderRisk(rebuild = false) {
 
 // One aligned, flow-adjusted simple return per observed session, in percent.
 // No price interpolation, calendar padding, subscription calls or ledger writes.
+// Compound consecutive simple returns. Longer windows share observations.
+// Never annualize a one-session loss or assume independent rolling samples.
+function historicalLoss(data,horizon) {
+  if(![1,5,10,21].includes(horizon) || !Array.isArray(data) || data.length<horizon ||
+    data.some(p=>!Number.isFinite(p?.r) || p.r<=-1 || p.r>100)) throw Error("Invalid loss window.");
+  const n=data.length-horizon+1,losses=[];
+  for(let i=0;i<n;i++) {
+    if(horizon===1) {losses.push(-data[i].r);continue;}
+    let factor=1;
+    for(let edge=i;edge<i+horizon;edge++) factor*=1+data[edge].r;
+    if(!(factor>0 && Number.isFinite(factor))) throw Error("Loss window exceeds numeric range.");
+    losses.push(1-factor);
+  }
+  losses.sort((a,b)=>b-a);
+  // Nearest-rank quantile, then mean of the worst tail mass including a fractional boundary.
+  function tail(level) {
+    const mass=n*(100-level)/100, full=Math.floor(mass);
+    const value=losses[full], es=(losses.slice(0,full).reduce((s,v)=>s+v,0)+(mass-full)*value)/mass;
+    return {level,value,es,mass};
+  }
+  return {n,tails:[tail(95),tail(99)]};
+}
+
 function portfolioHistory(text,cutoff,annualRate=0,opening="") {
   const fail=message=>{throw Error(message);};
   const dateOK=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
@@ -517,15 +540,8 @@ function portfolioHistory(text,cutoff,annualRate=0,opening="") {
   const daily=sd(p=>p.r-mean);
   const downside=Math.sqrt(sum(p=>Math.min(0,p.r-rate)**2)/n);
   const ratio=den=>den>1e-12?Math.sqrt(252)*(mean-rate)/den:null;
-  const losses=data.map(p=>-p.r).sort((a,b)=>b-a);
-  // Nearest-rank quantile, then mean of the worst tail mass including a fractional boundary.
-  function tail(level) {
-    const mass=n*(100-level)/100, full=Math.floor(mass);
-    const value=losses[full], es=(losses.slice(0,full).reduce((s,v)=>s+v,0)+(mass-full)*value)/mass;
-    return {level,value,es};
-  }
   const result={data,worst,episode,cadence,benchmarkReturn,compound:wealth-1,vol:daily*Math.sqrt(252),
-    sharpe:ratio(daily),sortino:ratio(downside),tails:[tail(95),tail(99)]};
+    sharpe:ratio(daily),sortino:ratio(downside),tails:historicalLoss(data,1).tails};
   if(paired) {
     const bench=sum(p=>p.b)/n, spread=mean-bench, bsd=sd(p=>p.b-bench);
     const cov=sum(p=>(p.r-mean)*(p.b-bench))/(n-1);
@@ -706,10 +722,26 @@ function initReturnAnalysis() {
       if(r.episode) metrics.append(tn("p","Peak "+(r.episode.peak || "before first return")+" · Trough "+r.episode.trough+
         " · "+(r.episode.recovered?"Recovered "+r.episode.recovered:"Unrecovered at series end"),"val-note"));
       if(r.cadence.sparse) tails.append(tn("h3","Irregular dates"),
-        tn("p","Annualized measures, one-session loss estimates and rolling studies withheld. Check missing dates and frequency."));
-      else tails.append(tn("h3","Historical loss · 1 session"),terminalTable(["Confidence","VaR","Expected shortfall"],
-        r.tails.map(t=>[t.level+"%",pct(t.value),pct(t.es)])),
-        tn("p","Positive values are losses. A negative loss is a gain. Estimates based on fewer than five tail observations are especially uncertain.","val-note"));
+        tn("p","Annualized measures, loss estimates and rolling studies withheld. Check missing dates and frequency."));
+      else {
+        const choose=tn("select"), reportLoss=tn("div");
+        choose.setAttribute("aria-label","Loss horizon in sessions");
+        for(const h of [1,5,10,21]) choose.add(new Option(h+(h===1?" session":" sessions"),String(h)));
+        reportLoss.id="historical-loss";
+        function compareLoss() {
+          const h=Number(choose.value), study=historicalLoss(r.data,h);
+          reportLoss.replaceChildren(tn("p",study.n+(h===1?" observations":" overlapping windows · compounded returns"),"val-note"),
+            terminalTable(["Confidence","VaR","Expected shortfall","Tail weight"],
+              study.tails.map(t=>[t.level+"%",pct(t.value),pct(t.es),t.mass.toFixed(2)])),
+            tn("p","Positive values are losses. Tail weight is measured in windows. "+
+              (h>1?"Overlapping windows share observations. ":"")+
+              (study.tails.some(t=>t.mass<1)?"Below one window, both measures equal the worst loss. ":"")+
+              (study.tails.some(t=>t.mass<5)?"Estimates below five windows of tail weight are especially uncertain.":""),"val-note"));
+        }
+        choose.onchange=compareLoss;
+        tails.append(tn("h3","Historical loss"),choose,reportLoss);
+        compareLoss();
+      }
       const chart=tn("div");
       chart.id="risk-drawdown";
       plot.append(tn("h3","Drawdown from peak · %"),chart);

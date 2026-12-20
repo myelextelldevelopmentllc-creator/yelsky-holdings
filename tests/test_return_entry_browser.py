@@ -65,6 +65,20 @@ class ReturnEntryDesktop(unittest.TestCase):
             ("Correlation", "0.877"), ("Annual tracking error", "4.21%"),
         ]:
             expect(panel.get_by_role("row").filter(has=page.get_by_text(name, exact=True))).to_contain_text(value)
+        horizon = panel.get_by_label("Loss horizon in sessions")
+        losses = panel.locator("#historical-loss")
+        expect(horizon).to_have_value("1")
+        expect(losses).to_contain_text("39 observations")
+        for h, count, v95, e95, worst, mass in [
+            ("5", 35, "1.81%", "1.95%", "2.05%", "1.75"),
+            ("10", 30, "1.72%", "1.75%", "1.77%", "1.50"),
+            ("21", 19, "0.16%", "0.16%", "0.16%", "0.95"),
+        ]:
+            horizon.select_option(h)
+            expect(losses).to_contain_text(f"{count} overlapping windows")
+            expect(losses.locator("tbody tr").first.locator("td")).to_have_text(["95%", v95, e95, mass])
+            expect(losses.locator("tbody tr").last).to_contain_text(worst)
+            expect(losses).to_contain_text("Below one window")
         receipts = panel.locator("#risk-fx-sources")
         receipts.locator("summary").click()
         expect(receipts.locator("tbody tr")).to_have_count(43)
@@ -86,6 +100,7 @@ class ReturnEntryDesktop(unittest.TestCase):
         apply = panel.get_by_role("button", name="Apply observations")
         apply.click()
         expect(panel).to_contain_text("30 local session returns")
+        expect(horizon).to_have_value("1")
         expect(panel).to_contain_text("Annual tracking error")
         expect(panel.get_by_role("row").filter(has_text="Cumulative return")).to_contain_text("-1.00%")
         expect(panel.locator("#risk-drawdown svg")).to_be_visible()
@@ -114,6 +129,8 @@ class ReturnEntryDesktop(unittest.TestCase):
         editor.fill(weekly)
         apply.click()
         expect(panel).to_contain_text("Irregular dates")
+        expect(horizon).to_have_count(0)
+        expect(losses).to_have_count(0)
         expect(panel).to_contain_text("7 calendar days")
         expect(panel).not_to_contain_text("Annualized volatility")
         expect(panel.locator("#rolling-risk,#hedge-candidates")).to_have_count(0)
@@ -126,6 +143,7 @@ class ReturnEntryDesktop(unittest.TestCase):
         expect(panel.locator("#risk-fx-sources,table,svg")).to_have_count(0)
         expect(editor).to_have_value("")
         self.assertFalse(errors)
+        print(width, "Compounded loss horizons, fractional tail weights and reset passed", flush=True)
         print(width, "H.10 source, benchmark, dated drawdown and sparse-risk isolation passed", flush=True)
         print(width, "private risk entry, closing flows, benchmark and CSV isolation passed", flush=True)
         page.close()
