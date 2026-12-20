@@ -204,3 +204,76 @@ for (const future of [
 assert.match(line("We completed the reduction in force on July 30, 2026.").cue,/Implementation wording/);
 assert.match(line("Our workforce reduction will be implemented in stages.").cue,/Plan wording/);
 console.log("Expected completion remains distinct from implemented workforce reductions");
+
+const {readItem,publicCases,docLink}=vm.runInNewContext(fs.readFileSync("research/fmp_research.js","utf8")+
+  ";({readItem:secSubmissionReview,publicCases:workforceFilings,docLink:filingDocument})");
+const exitText=(form,body)=>`<SEC-HEADER>
+ACCESSION NUMBER: 0000000321-26-000099
+CONFORMED SUBMISSION TYPE: ${form}
+CONFORMED PERIOD OF REPORT: 20260930
+FILED AS OF DATE: 20261028
+CENTRAL INDEX KEY: 0000320193
+</SEC-HEADER>
+<DOCUMENT>
+<TYPE>${form}
+<SEQUENCE>1
+<TEXT>${body}</TEXT>
+</DOCUMENT>
+<DOCUMENT>
+<TYPE>EX-99
+<SEQUENCE>2
+<TEXT>Item 2.05. Costs Associated with Exit or Disposal Activities
+We reduced our workforce in this exhibit alone.</TEXT>
+</DOCUMENT>`;
+const exitHeading="Item&nbsp;2.05. Costs Associated with Exit or Disposal Activities.";
+const clause205="Our facility closure will result in additional charges in the coming fiscal year.";
+for(const form of ["8-K","8-K/A"]) {
+  for(const heading of [exitHeading,"ITEM 2.05 — Costs Associated with Exit or Disposal Activities",
+    "<div>Item 2.05</div><div>Costs Associated with Exit or Disposal Activities</div>"]) {
+    for(const end of ["Item 5.02. Officers","SIGNATURES","Forward-Looking Statements"]) {
+      const data=exitText(form,heading+"\n"+clause205+"\n"+end+"\nOther business after the item.");
+      const r=readItem(data,320193,"2026-10-28");
+      assert.equal(r.items.length,1);
+      assert.equal(r.items[0].item,"2.05");
+      assert.equal(r.items[0].paragraphs.at(-1),clause205);
+      assert.equal(readItem(data,320193,"2026-10-28","passages").matches.length,0);
+    }
+  }
+}
+for(const body of ["Item 2.05 of this report includes costs associated with exit or disposal activities.\n"+clause205,
+  "Item 2.05\nCosts Associated with Exit or Disposal Activities\nSIGNATURES",
+  "Item 2.05 Other expenses\n"+clause205])
+  assert.throws(()=>readItem(exitText("8-K",body),320193,"2026-10-28"),/No supported/);
+assert.throws(()=>readItem(exitText("10-K",exitHeading+"\n"+clause205),320193,"2026-10-28"),/No supported/);
+const typedExit=exitText("8-K/A",exitHeading+"\n"+clause205);
+assert.throws(()=>readItem(typedExit,320193,"2026-10-27"),/cutoff/);
+assert.throws(()=>readItem(typedExit,789019,"2026-10-29"),/issuer/);
+assert.equal(line("The plan involves a reduction of approximately 10% of the Company’s total workforce.").topic,"Workforce");
+assert.equal(line("We announced a reduction of our global workforce by 9%.").topic,"Workforce");
+assert.equal(line("We will reduce headcount by about 320 employees.").detail,"about 320 employees");
+assert.equal(line("We will reduce headcount costs only by ending bonuses."),undefined);
+assert.equal(line("A reduction of our workforce expenses was announced."),undefined);
+const bounded=scan(["Item 2.05. Costs Associated with Exit or Disposal Activities",
+  "Our board approved a reduction in force.","SIGNATURES","Our supplier reported layoffs."],"8-K");
+assert.equal(bounded[0].context,"");
+assert.equal(bounded[1].section,"Unidentified section");
+
+const cases=publicCases("all","2026-12-01");
+assert.equal(cases.length,8);
+assert.equal(new Set(cases.map(r=>r.accession)).size,8);
+for(const r of cases){
+  assert.equal(publicCases(r.issuer,r.filed).length,0);
+  assert.equal(publicCases(r.issuer,"2026-12-01").length,1);
+  assert.equal(publicCases("all",r.filed).some(x=>x.issuer===r.issuer),false);
+  assert.ok(r.url.endsWith("/"+r.accession+"-index.htm"));
+  assert.ok(r.primary.startsWith("https://www.sec.gov/Archives/edgar/data/"+Number(r.issuer)+"/"+r.accession.replaceAll("-","")+"/"));
+}
+assert.equal(publicCases("0000320193","2026-12-01").length,0);
+assert.equal(publicCases("all","2026-11-31").length,0);
+const pacb=publicCases("0001299130","2026-08-06")[0];
+assert.equal(pacb.primary,"https://www.sec.gov/Archives/edgar/data/1299130/000129913026000117/pacb-20260730.htm");
+assert.equal(pacb.stage,"Board approval");
+assert.equal(publicCases("0001871638","2026-10-01")[0].stage,"Plan implemented");
+for(const file of ["../other.htm","a%2fb.htm","x.htm?y","https://example.com/a.htm","a.htm#x","item.pdf",null])
+  assert.equal(docLink(pacb.url,file),null);
+console.log("Item 2.05 boundaries, issuer and publication controls and dated workforce observations passed.");
