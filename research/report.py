@@ -221,35 +221,121 @@ def _nass_corn_archive(as_of: str) -> dict:
     return archive
 
 
+def _sec_comparison_omissions(metrics):
+    """Exclude unsupported comparisons, while keeping separately reported values."""
+    omit = set()
+    years = metrics.get("history", [])
+    if not years:
+        return omit
+
+    def compatible(year, *keys):
+        evidence = year.get("evidence", {})
+        lines = [evidence.get(key) for key in keys]
+        if not all(line and line.get("accession") and line.get("filed") for line in lines):
+            return False
+        stamps = {(line["accession"], line["filed"]) for line in lines}
+        starts = {year.get("period_starts", {}).get(key) for key in keys} - {None}
+        return len(stamps) == 1 and len(starts) <= 1
+
+    def like_revenue(new, old):
+        latest = new["evidence"].get("revenue")
+        prior = old["evidence"].get("revenue")
+        if not latest or not prior or latest["tag"] != prior["tag"]:
+            return False
+        end = date.fromisoformat(old["period_end"])
+        start = new.get("period_starts", {}).get("revenue")
+        return (350 <= (date.fromisoformat(new["period_end"]) - end).days <= 380
+                and (not start or (date.fromisoformat(start) - end).days == 1))
+
+    current = years[0]
+    if not compatible(current, "revenue", "operating_income"):
+        omit.add("operating_margin")
+    for key, factor in (("gross_profit", "gross_margin"), ("net_income", "net_margin"),
+                        ("capex", "capex_intensity")):
+        if not compatible(current, "revenue", key):
+            omit.add(factor)
+    if (current["values"].get("capex") or 0) < 0:
+        omit.add("capex_intensity")
+    if not compatible(current, "revenue", "operating_cash", "capex"):
+        omit.add("fcf_margin")
+
+    if any(not compatible(h, "revenue", "operating_income") for h in years[:5]):
+        omit.add("operating_margin_stability")
+    pairs = [like_revenue(new, old) for new, old in zip(years[:5], years[1:6])]
+    if pairs and not pairs[0]:
+        omit.update(("revenue_growth", "revenue_growth_1y", "operating_margin_change"))
+    if any(not compatible(h, "revenue", "operating_income") for h in years[:2]):
+        omit.add("operating_margin_change")
+    for length in (3, 5):
+        if not all(pairs[:length]):
+            omit.add(f"revenue_cagr_{length}y")
+    if not all(pairs):
+        omit.add("revenue_growth_consistency")
+    return omit
+
+
 def _sec_cash_view(metrics, trailing):
-    """Mirror Graphite's annual payment guard before writing any report format."""
+    """Keep raw reported cash lines and publish only supported derivations."""
     def negative_payment(values):
         payment = values.get("capex")
         return payment is not None and payment < 0
 
-    def published(values):
-        return {**values, "free_cash_flow": None} if negative_payment(values) else values
+    def paired(receipts):
+        if not isinstance(receipts, (tuple, list)) or len(receipts) != 2:
+            return False
+        cash, payment = receipts
+        return (isinstance(cash, dict) and isinstance(payment, dict)
+                and cash.get("tag") == "NetCashProvidedByUsedInOperatingActivities"
+                and payment.get("tag") == "PaymentsToAcquirePropertyPlantAndEquipment"
+                and bool(cash.get("accession")) and cash["accession"] == payment.get("accession")
+                and bool(cash.get("filed")) and cash["filed"] == payment.get("filed")
+                and all(cash.get(k) is None or payment.get(k) is None or cash[k] == payment[k]
+                        for k in ("start", "end", "unit", "cik")))
 
-    # Annual values also occur in history. Keep the signed facts, evidence and
-    # raw inputs intact, withholding only derived measures that use these years.
+    def unsupported(period):
+        values, evidence = period["values"], period.get("evidence", {})
+        if negative_payment(values):
+            return True
+        if values.get("free_cash_flow") is None:
+            return False
+        return (not paired([evidence.get("operating_cash"), evidence.get("capex")])
+                or values.get("operating_cash") is None or values.get("capex") is None
+                or values["operating_cash"] - values["capex"] != values["free_cash_flow"])
+
+    def published(values, omit):
+        return {**values, "free_cash_flow": None} if omit else values
+
     history = metrics.get("history", [])
+    affected = [unsupported(period) for period in history]
+    current = unsupported(metrics)
+    prior = negative_payment(metrics["prior"]) or any(
+        bad and period["period_end"] == metrics.get("prior_end")
+        for period, bad in zip(history, affected))
     omit = set()
-    if negative_payment(metrics["values"]):
+    if current:
         omit.update(("free_cash_flow", "free_cash_flow_yield", "fcf_margin", "fcf_yield",
                      "fcf_growth_1y", "fcf_consistency"))
-        if (trailing.get("status") == "available" and metrics["period_end"]
-                and trailing.get("annual_end") == metrics["period_end"]):
-            trailing = {**trailing, "status": "unavailable", "reason": "negative_annual_payment",
-                        "free_cash_flow": None}
-    if negative_payment(metrics["prior"]):
+    if prior:
         omit.add("fcf_growth_1y")
-    affected = [negative_payment(period["values"]) for period in history]
     if any(affected[:5]):
         omit.add("fcf_consistency")
+    if trailing.get("status") == "available":
+        sources = trailing.get("evidence") or {}
+        invalid = [role for role in ("current", "prior") if not paired(sources.get(role))]
+        invalid_base = current and trailing.get("annual_end") == metrics.get("period_end")
+        if invalid_base or invalid:
+            reason = ("negative_annual_payment" if invalid_base and negative_payment(metrics["values"])
+                      else "incompatible_cash_receipts")
+            trailing = {**trailing, "status": "unavailable", "reason": reason,
+                        "free_cash_flow": None}
+            for role in invalid:
+                trailing[role + "_ytd_fcf"] = None
     if not omit and not any(affected):
         return metrics, trailing, omit
-    view = {**metrics, "values": published(metrics["values"]), "prior": published(metrics["prior"]),
-            "history": [{**period, "values": published(period["values"])} for period in history]}
+    view = {**metrics, "values": published(metrics["values"], current),
+            "prior": published(metrics["prior"], prior),
+            "history": [{**p, "values": published(p["values"], bad)}
+                        for p, bad in zip(history, affected)]}
     return view, trailing, omit
 
 
@@ -325,6 +411,11 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         cik = listing["cik"]
         if cik not in cache:
             cache[cik] = annual_metrics(db, cik, as_of)
+            if issuer_mode:
+                # Use the same proven durations in the summary row and the
+                # detailed file so TTM checks agree before and after opening.
+                periods = with_period_starts(db, cik, cache[cik].get("history", []), as_of)
+                cache[cik] = {**cache[cik], "history": periods}
             trailing_cache[cik] = trailing_metrics(db, cik, as_of, cache[cik])
             filing_cache[cik] = latest_quarterly_filing(db, cik, as_of)
             if issuer_mode:
@@ -339,9 +430,22 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         omit_components = set()
         if issuer_mode:
             metrics, trailing, omit_components = _sec_cash_view(metrics, trailing)
+            omit_components.update(_sec_comparison_omissions(metrics))
         cap, cap_date = prices.get(listing["ticker"], (None, None))
         event_evidence = recent_event_filings(db, cik, as_of)
         screens = evaluate(metrics, cap, cap_date, as_of, listing["sic"] or "")
+        # Omit incompatible inputs from fresh decisions. Apply saved scores
+        # below, unchanged, because they describe an earlier screening run.
+        selection = selection_indicators(metrics, cap, cap_date, as_of)
+        if omit_components:
+            for field in omit_components.intersection(selection["values"]):
+                selection["values"][field] = None
+            for screen in screens.values():
+                signals = screen["signals"]
+                if omit_components.intersection(signals):
+                    for field in omit_components.intersection(signals):
+                        signals[field] = None
+                    screen.update(score=None, reason="incompatible_filing_inputs")
         for name in saved:
             screens.setdefault(name, {"score": None, "reason": "screen_not_run", "signals": {}})
         for name, recorded in saved.items():
@@ -362,7 +466,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         model = {"reason": "Recent annual revenue, operating income and free cash flow are required"}
         values = dict(metrics["values"])
         prior_revenue = metrics["prior"].get("revenue")
-        if prior_revenue and prior_revenue > 0 and values.get("revenue") is not None:
+        if ("revenue_growth" not in omit_components and prior_revenue and prior_revenue > 0
+                and values.get("revenue") is not None):
             values["revenue_growth"] = values["revenue"] / prior_revenue - 1
         fresh_financials = (metrics["period_end"] and
                             0 <= (date.fromisoformat(as_of) - date.fromisoformat(metrics["period_end"])).days <= 540)
@@ -379,7 +484,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             else:
                 model = {"model_type": "operating_dcf", "defaults": defaults, "warnings": warnings}
         financial_histories[cik] = metrics.get("history", [])
-        results.append({"fmp_research": fmp_research.get("companies",{}).get(listing["ticker"]), "accounting_checks": accounting_checks(metrics["values"]), "selection": selection_indicators(metrics, cap, cap_date, as_of), "trailing": trailing, "quarterly_filing": filing_cache[cik], "category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
+        results.append({"fmp_research": fmp_research.get("companies",{}).get(listing["ticker"]), "accounting_checks": accounting_checks(metrics["values"]), "selection": selection, "trailing": trailing, "quarterly_filing": filing_cache[cik], "category": category, "model": model,"ticker": listing["ticker"], "name": listing["security_name"],
                         "exchange": listing["exchange"], "cik": cik, "sic": listing["sic"] or "",
                         "period_end": metrics["period_end"], "prior_end": metrics["prior_end"],
                         "market_price": quotes.get(listing["ticker"]),
@@ -388,6 +493,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                         "evidence": metrics["evidence"], "event_evidence": event_evidence,
                         "reported_shares": shares.get(cik), "market_cap_usd": cap, "market_cap_provenance": cap_details.get(listing["ticker"]),
                         "market_cap_date": cap_date, "screens": screens})
+        if issuer_mode and financial_histories[cik]:
+            results[-1]["period_starts"] = financial_histories[cik][0].get("period_starts", {})
     output.parent.mkdir(parents=True, exist_ok=True)
     strategy_names = list(dict.fromkeys([*screen_configs, *unavailable_strategies]))
     score_method = {name: ("percentile" if name in saved else "v1_heuristic")
@@ -401,7 +508,6 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             raise ValueError("Invalid financial history CIK")
         packet = {"as_of": as_of, "snapshot_id": snapshot["snapshot_id"], "cik": cik, "history": history}
         if issuer_mode:
-            packet["history"] = with_period_starts(db, cik, history, as_of)
             notes = annual_notes(db, cik, history, as_of)
             if notes:
                 packet["annual_notes"] = notes
