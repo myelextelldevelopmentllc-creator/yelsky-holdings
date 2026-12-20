@@ -32,11 +32,15 @@ class FiscalChartReceipts(unittest.TestCase):
                 period["evidence"].update(
                     operating_cash=dict(common, tag="NetCashProvidedByUsedInOperatingActivities"),
                     capex=dict(common, tag="PaymentsToAcquirePropertyPlantAndEquipment"))
+                if index == 2:
+                    # A wrong unit cannot contribute to GP, but cash remains.
+                    period["evidence"]["capex"]["unit"] = "shares"
                 if index == 1:
                     period["evidence"]["capex"]["accession"] = f"0000320193-{year%100:02d}-000002"
             self.year = packet["history"][1]["period_end"]
+            self.bad_unit = packet["history"][2]["period_end"]
             self.allowed = {i["period_end"]: i["values"]["free_cash_flow"]
-                            for j, i in enumerate(packet["history"]) if j != 1}
+                            for j, i in enumerate(packet["history"]) if j not in (1, 2)}
             path.write_text(json.dumps(packet))
             handler = partial(Quiet, directory=str(root))
             with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
@@ -79,7 +83,11 @@ class FiscalChartReceipts(unittest.TestCase):
             with download.value.path().open(encoding="utf-8-sig") as f:
                 values = {r["date"]: float(r["value"]) for r in csv.DictReader(f)}
             self.assertEqual(values, self.allowed)
+            metric.select_option("capex")
+            expect(plot).to_contain_text(self.year)
+            expect(plot).not_to_contain_text(self.bad_unit)
             metric.select_option("operating_cash")
+            expect(plot).to_contain_text(self.bad_unit)
             expect(plot).to_contain_text(self.year)
             self.assertFalse(errors)
         finally:

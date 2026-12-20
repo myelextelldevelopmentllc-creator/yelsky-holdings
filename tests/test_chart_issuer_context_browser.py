@@ -40,6 +40,8 @@ class ChartIssuerContextBrowser(unittest.TestCase):
         import_submissions(case.db, sub, meta(sub))
         import_companyfacts(case.db, facts, meta(facts))
         case.db.execute("UPDATE listing_observations SET classification='sec_issuer'")
+        from browser_financials import chart_accessions
+        chart_accessions(case.db)
         folder = case.path / "site"
         folder.mkdir()
         build_report(case.db, folder / "index.html", "2026-11-15", external_data=True)

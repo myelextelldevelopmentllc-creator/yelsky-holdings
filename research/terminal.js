@@ -5,34 +5,52 @@
 function negativeAnnualPayment(values) {
   return Number.isFinite(values?.capex) && values.capex < 0;
 }
-// Use the Models receipt rules before either chart, peer comparison or CSV
-// sees a calculated amount. Keep cash and the payment as separate source facts.
-function unsupportedAnnualCash(period, cik) {
+// A failed receipt invalidates its own line, not the other lines in the
+// filing. Apply the same validation to GP, the issuer row and both exports.
+// Keep the source record immutable for review and for earlier cutoffs.
+function terminalAnnualValues(period,cik) {
   const v=period?.values;
-  if (negativeAnnualPayment(v)) return true;
-  if (v?.free_cash_flow == null) return false;
-  if (!Number.isFinite(v.operating_cash) || !Number.isFinite(v.capex) ||
-      !Number.isFinite(v.free_cash_flow) || v.operating_cash-v.capex!==v.free_cash_flow) return true;
-  const cash=period.evidence?.operating_cash, payment=period.evidence?.capex;
-  if (cash && payment && (cash.filed!==payment.filed || cash.accession!==payment.accession)) return true;
-  // Older standalone viewers lack the receipt reader. New SEC reports require it.
-  if (typeof annualReceipts!=="function") return report.financial_history_root!==undefined;
-  if (!cik) return true;
-  if (cash?.tag!=="NetCashProvidedByUsedInOperatingActivities" ||
-      payment?.tag!=="PaymentsToAcquirePropertyPlantAndEquipment") return true;
-  try {
-    const [year]=annualReceipts({cik,history:[period]},report.as_of);
-    const flow=year?.calculations.find(c=>c.name==="Free cash flow");
-    return flow?.value!==v.free_cash_flow;
-  } catch {
-    return true;
+  if (!v || !report.sec_issuers) return v;
+  let result=v;
+  function withhold(key) {
+    if (v[key]==null) return;
+    if (result===v) result={...v};
+    result[key]=null;
   }
+  const declared=period.evidence!=null || report.financial_history_root!==undefined;
+  if (declared && typeof annualReceipts==="function") {
+    let year;
+    try {
+      [year]=annualReceipts({cik,history:[period]},report.as_of);
+    } catch {
+      // Bad issuer or cutoff. Do not turn a rejected year into a raw plot.
+    }
+    const tags=statementTags();
+    for(const key of Object.keys(v)) {
+      if (v[key]==null || !Object.hasOwn(tags,key)) continue;
+      const line=year?.lines.find(item=>item.key===key);
+      if (!line?.url || !tags[key].includes(line.tag) || line.value!==v[key]) withhold(key);
+    }
+    const fcf=year?.calculations.find(c=>c.name==="Free cash flow")?.value;
+    if (fcf!==v.free_cash_flow) withhold("free_cash_flow");
+  } else if (report.financial_history_root!==undefined) {
+    // A report with an explicit issuer directory requires the receipt reader.
+    for(const key of Object.keys(v)) withhold(key);
+  }
+  const cash=period.evidence?.operating_cash, payment=period.evidence?.capex;
+  if (negativeAnnualPayment(result) || !Number.isFinite(result.operating_cash) ||
+      !Number.isFinite(result.capex) || !Number.isFinite(v.free_cash_flow) ||
+      result.operating_cash-result.capex!==v.free_cash_flow ||
+      (cash && payment && (cash.filed!==payment.filed || cash.accession!==payment.accession)))
+    withhold("free_cash_flow");
+  return result;
 }
-function terminalAnnualHistory(history, cik) {
+function terminalAnnualHistory(history,cik) {
   if (!report.sec_issuers) return history;
-  return history.map(period => unsupportedAnnualCash(period,cik ?? period?.cik)
-    ? {...period, values: {...period.values, free_cash_flow: null}}
-    : period);
+  return history.map(period=>{
+    const values=terminalAnnualValues(period,cik ?? period?.cik);
+    return values===period?.values?period:{...period,values};
+  });
 }
 function guardAnnualCash(row) {
   if (row.trailing?.status==="available" && typeof matchedCashReceipts==="function" &&
@@ -40,8 +58,12 @@ function guardAnnualCash(row) {
     row.trailing={...row.trailing,status:"unavailable",reason:"incompatible_trailing_cash",free_cash_flow:null};
   }
   if (Array.isArray(row.history)) row.history = terminalAnnualHistory(row.history,row.cik);
-  if (!unsupportedAnnualCash({period_end:row.period_end, values:row.metrics,
-      evidence:row.evidence, period_starts:row.period_starts},row.cik)) return;
+  const original=row.metrics;
+  if (!original) return;
+  row.metrics=terminalAnnualValues({period_end:row.period_end, values:original,
+    evidence:row.evidence, period_starts:row.period_starts},row.cik);
+  if (!negativeAnnualPayment(original) &&
+      (original.free_cash_flow==null || row.metrics.free_cash_flow!=null)) return;
   // Preserve row identity for saved rankings and selections. Only replace
   // derived presentation fields, never the source objects or saved runs.
   row.metrics = {...row.metrics, free_cash_flow: null};
@@ -149,11 +171,19 @@ function terminalCSV(rows, name) {
 function terminalMetric(row, key) {
   if (key === "close") return terminalClose(row)?.close;
   if (key === "market_cap") return row.market_cap_provenance?.estimated ? datedTerminalCap(row) : row.market_cap_usd;
-  if (key === "margin")
-    return row.metrics?.revenue > 0 &&
-      Number.isFinite(row.metrics.operating_income)
-      ? (100 * row.metrics.operating_income) / row.metrics.revenue
-      : null;
+  if (key === "margin") {
+    if (typeof report!=="undefined" && report?.sec_issuers && row.evidence) {
+      const sales=row.evidence.revenue, income=row.evidence.operating_income;
+      const salesStart=sales?.start ?? row.period_starts?.revenue;
+      const incomeStart=income?.start ?? row.period_starts?.operating_income;
+      if (!income || !sales || income.accession!==sales.accession || income.filed!==sales.filed ||
+          (salesStart!=null && incomeStart!=null && salesStart!==incomeStart)) return null;
+    }
+    const {revenue,operating_income}=row.metrics||{};
+    const margin=Number.isFinite(revenue) && revenue>0 && Number.isFinite(operating_income)
+      ? 100*operating_income/revenue : null;
+    return Number.isFinite(margin)?margin:null;
+  }
   return row.metrics?.[key];
 }
 const terminalFields = [

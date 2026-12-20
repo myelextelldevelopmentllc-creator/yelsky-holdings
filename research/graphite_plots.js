@@ -794,12 +794,12 @@ function renderEquityFacts(row) {
   facts.hidden=!row;
   if(!row) return;
   const metrics=row.metrics||{}, cap=row.reported_shares;
+  const margin=terminalMetric(row,"margin");
   const eligible=eligibleShares(cap) && cap.shares_date && cap.shares_date<=cap.shares_filed;
   const values=[
     ["SEC CIK",row.cik],["SIC",row.sic],["Fiscal year end",row.period_end],
     ["Revenue",money(metrics.revenue)],["Operating income",money(metrics.operating_income)],
-    ["Operating margin",metrics.revenue>0 && Number.isFinite(metrics.operating_income)?
-      percent(metrics.operating_income/metrics.revenue):null],
+    ["Operating margin",Number.isFinite(margin)?percent(margin/100):null],
     ["Net income",money(metrics.net_income)],["Free cash flow",money(metrics.free_cash_flow)],
     ["Assets",money(metrics.assets)],["Liabilities",money(metrics.liabilities)]
   ];

@@ -8,6 +8,13 @@ import sys
 from playwright.sync_api import sync_playwright, expect
 
 
+def chart_accessions(db):
+    """Positive browser controls require SEC-shaped keys on the disposable test DB."""
+    for year in range(2021, 2027):
+        db.execute("UPDATE financial_facts SET accession=? WHERE accession IN (?, ?)",
+                   (f"0000320193-{year%100:02d}-900001", f"accession-{year}", f"fixture-{year}"))
+
+
 def fixture(path):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from test_sec_market_caps import SecCapTests
@@ -25,6 +32,7 @@ def fixture(path):
                  for year in range(2021, 2025)]
         facts = {"cik": 320193, "facts": {"us-gaap": {"Revenues": {"units": {"USD": older}}}}}
         import_companyfacts(db, facts, case.meta(facts))
+        chart_accessions(db)
         run_screens(db, Path("config/screens.json"), "2026-11-17", case.case.path / "screens.csv")
         result = build_report(db, path / "index.html", "2026-11-17", external_data=True)
         html = path / "index.html"

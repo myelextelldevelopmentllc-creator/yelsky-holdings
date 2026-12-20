@@ -50,3 +50,38 @@ test("same filing, amount, duration, currency, issuer and cutoff are required",(
   try {const legacy=[history()];assert.equal(read(legacy,cik),legacy);}
   finally {report.sec_issuers=1;}
 });
+
+test("contradictory fiscal receipts do not reach GP, margin or annual outlay exports",()=>{
+  for (const change of [
+    null, x=>x.unit="shares",x=>x.currency="EUR",x=>x.cik="0000320193",
+    x=>x.end="2022-05-10",x=>x.filed="2022-02-30",x=>x.filed=report.as_of,
+    x=>x.accession="bad",x=>x.tag="Assets",x=>x.start="2022-07-01",x=>x.taxonomy="ifrs-full"
+  ]) {
+    const p=matched(), copy=p.evidence.operating_cash;
+    p.values.revenue=200;
+    p.values.operating_income=30;
+    p.evidence.revenue={...copy,tag:"Revenues"};
+    p.evidence.operating_income={...copy,tag:"OperatingIncomeLoss"};
+    if(change) {change(p.evidence.operating_income);change(p.evidence.capex);}
+    const row={cik,period_end:p.period_end,metrics:p.values,evidence:p.evidence};
+    const context={report:{...report,rows:[row]}};
+    const margin=vm.runInNewContext(source+";terminalMetric(report.rows[0],'margin')",context);
+    const value=read([p],cik)[0].values;
+    assert.equal(margin,change?null:15);
+    assert.equal(value.capex,change?null:25000000);
+    assert.equal(value.free_cash_flow,change?null:3405000000);
+    assert.equal(value.operating_cash,3430000000);
+    assert.equal(row.metrics.revenue,200);
+    assert.equal(p.values.capex,25000000);
+  }
+});
+test("keep both reported lines but require coincident periods and filings for a margin",()=>{
+  for(const edit of [{accession:"0001559720-23-000004"},{filed:"2023-02-18"},{start:"2022-01-02"}]){
+    const p=matched(), base={...p.evidence.operating_cash,start:"2022-01-01"};
+    const row={cik,period_end:p.period_end,metrics:{revenue:100,operating_income:35},evidence:{
+      revenue:{...base,tag:"Revenues"},operating_income:{...base,tag:"OperatingIncomeLoss",...edit}}};
+    const margin=vm.runInNewContext(source+";terminalMetric(report.rows[0],'margin')",{report:{...report,rows:[row]}});
+    assert.equal(margin,null);
+    assert.equal(row.metrics.operating_income,35);
+  }
+});
