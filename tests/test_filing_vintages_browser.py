@@ -69,6 +69,7 @@ class FilingVintages(unittest.TestCase):
             root = Path(temp)
             later = publish(root)
             self.assertEqual(later["cik"], CIK)
+            self.assertEqual(later["history"][0]["period_starts"]["revenue"], "2024-01-01")
             handler = partial(Quiet, directory=temp)
             with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
                 thread = Thread(target=server.serve_forever, daemon=True)
@@ -106,6 +107,11 @@ class FilingVintages(unittest.TestCase):
                 crossed = json.loads(json.dumps(later))
                 crossed["history"][0]["evidence"]["revenue"]["cik"] = "0000789019"
                 return route.fulfill(json=crossed)
+            if len(calls) == 8:
+                legacy = json.loads(json.dumps(later))
+                for item in legacy["history"]:
+                    item.pop("period_starts", None)
+                return route.fulfill(json=legacy)
             return route.fulfill(json=later)
 
         page.route(origin + HISTORY, published)
@@ -145,6 +151,11 @@ class FilingVintages(unittest.TestCase):
                 compare.click()
             expect(panel).to_contain_text("unavailable or invalid")
             expect(panel).not_to_contain_text("Effect of filing changes")
+        compare.click()
+        expect(panel).to_contain_text("Period start unavailable")
+        expect(panel).to_contain_text("109,325,742")
+        expect(panel).not_to_contain_text("-1,883,400")
+        expect(panel).not_to_contain_text("Effect of filing changes")
         compare.click()
         expect(panel).to_contain_text("4.6188%")
         open_model("AAPL")

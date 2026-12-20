@@ -86,3 +86,26 @@ assert.equal(ratios(first,edition(true,"2025-05-21",true)).length,3);
 assert.equal(ratios(first,edition(true,"2025-05-20")).length,0);
 assert.throws(()=>compare(current,facts([year(2)],"0000789019",day)),/Mismatched/);
 console.log("Original and amended SEC receipts, reversed packets, ambiguous filings and margin changes passed.");
+
+// Older histories can show both source amounts but cannot prove equal durations.
+const legacy=entries=>new Map([...entries].map(([id,f])=>[id,{...f,start:undefined}]));
+for(const [a,b] of [[legacy(first),revised],[first,legacy(revised)],[legacy(first),legacy(revised)]]) {
+  const observations=compare(a,b).changes;
+  assert.equal(observations.length,8);
+  assert.ok(observations.every(c=>c.reason==="Period start unavailable" && c.delta===undefined));
+  assert.ok(observations.every(c=>c.a.url && c.b.url));
+  assert.equal(ratios(a,b).length,0);
+}
+const retained={...year(1),period_starts:{interest_expense:"2024-10-01"}};
+assert.equal([...parse(retained).values()][0].start,"2024-10-01");
+assert.throws(()=>parse({...retained,...year(1,{...proof,start:"2024-10-02"})}),/receipt/);
+assert.throws(()=>parse({...retained,period_starts:{interest_expense:null}}),/receipt/);
+const balance=(count,receipt)=>parse({period_end:"2025-09-30",values:{assets:count},
+  evidence:{assets:{...receipt,tag:"Assets"}}});
+const previous={...proof,filed:"2026-12-17",accession:"0001683168-26-009668"};
+assert.equal(compare(balance(2,previous),balance(0,proof)).changes[0].delta,-2);
+const partial=new Map(revised);
+partial.set("2024-12-31/net_income",{...partial.get("2024-12-31/net_income"),start:undefined});
+assert.equal(ratios(first,partial).length,3);
+partial.set("2023-12-31/revenue",{...partial.get("2023-12-31/revenue"),start:undefined});
+assert.equal(ratios(first,partial).length,2);

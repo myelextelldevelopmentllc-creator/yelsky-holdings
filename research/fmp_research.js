@@ -1098,7 +1098,10 @@ function publishedAnnualFacts(history,cik,cutoff) {
           !Number.isFinite(value)) continue;
       const instant=["assets","current_assets","property_plant_equipment","cash","debt_current","debt_noncurrent",
         "current_liabilities","liabilities","retained_earnings","equity"].includes(key);
-      const duration=receipt.start===undefined ? null : 1+(Date.parse(end)-Date.parse(receipt.start))/86400000;
+      const retained=h.period_starts?.[key];
+      const start=receipt.start===undefined?retained:receipt.start;
+      if(retained!==undefined && start!==retained) throw Error("Conflicting annual receipt dates.");
+      const duration=start===undefined ? null : 1+(Date.parse(end)-Date.parse(start))/86400000;
       if(!filingIssuerMatches(receipt.cik,cik) || !Object.hasOwn(issuerAccountTags,key) ||
          !issuerAccountTags[key].includes(receipt.tag) ||
          receipt.end!==undefined && receipt.end!==end ||
@@ -1106,10 +1109,10 @@ function publishedAnnualFacts(history,cik,cutoff) {
          receipt.taxonomy!==undefined && receipt.taxonomy!=="us-gaap" ||
          receipt.currency!==undefined && receipt.currency!=="USD" ||
          receipt.unit!==undefined && receipt.unit!=="USD" ||
-         duration!==null && (instant || !publicFilingDay(receipt.start) || !(duration>=350 && duration<=380)))
+         duration!==null && (instant || !publicFilingDay(start) || !(duration>=350 && duration<=380)))
         throw Error("Inconsistent annual receipt.");
       facts.set(end+"/"+key,{cik,end,key,value,url,filed:receipt.filed,tag:receipt.tag,
-        accession:receipt.accession,start:receipt.start});
+        accession:receipt.accession,instant,start});
     }
   }
   return facts;
@@ -1128,6 +1131,7 @@ function publishedRevision(a,b) {
     return {reason:"Value changed",conflict:"Same filing"};
   }
   if(a.filed===b.filed) return {reason:a.value===b.value?"Source changed":"Multiple filings on one day",conflict:"Same day"};
+  if(!a.instant && (!a.start || !b.start)) return {reason:"Period start unavailable"};
   const later=b.filed>a.filed?b:a,earlier=later===b?a:b;
   const delta=later.value-earlier.value;
   return {reason:a.value===b.value?"Source changed":"Value changed",later,
@@ -1146,7 +1150,8 @@ function publishedRatios(facts) {
       if(Number.isFinite(value)) ratios.set(r.end+"/"+label,{end:r.end,label,value,n,base});
     };
     const prior=sales[i+1];
-    if(prior && prior.tag===r.tag) {
+    if(!r.start) continue;
+    if(prior?.start && prior.tag===r.tag) {
       const gap=(Date.parse(r.end)-Date.parse(prior.end))/86400000;
       if(gap>=350 && gap<=380) add("Revenue growth",r,prior,true);
     }
@@ -1154,7 +1159,7 @@ function publishedRatios(facts) {
     for(const [key,label] of [["gross_profit","Gross margin"],["operating_income","Operating margin"],["net_income","Net margin"]]) {
       const profit=facts.get(r.end+"/"+key);
       if(profit && profit.accession===r.accession && profit.filed===r.filed &&
-          (!profit.start || !r.start || profit.start===r.start))
+          profit.start===r.start)
         add(label,profit,r);
     }
   }

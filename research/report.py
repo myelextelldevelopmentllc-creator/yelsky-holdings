@@ -8,6 +8,7 @@ import uuid
 from datetime import date
 from pathlib import Path
 
+from .filing_notes import with_period_starts
 from .metrics import annual_metrics
 from .indicators import selection_indicators
 from .model_checks import accounting_checks
@@ -242,6 +243,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     for cik, history in financial_histories.items():
         if not cik.isdigit():
             raise ValueError("Invalid financial history CIK")
+        if issuer_mode:
+            history = with_period_starts(db, cik, history, as_of)
         (financial_dir / f"{cik}.json").write_text(json.dumps({"as_of": as_of, "snapshot_id": snapshot["snapshot_id"], "cik": cik, "history": history}, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
     filing_index = {cik: {item["accession"]: item["primary_document"]}
                     for cik, item in filing_cache.items()
