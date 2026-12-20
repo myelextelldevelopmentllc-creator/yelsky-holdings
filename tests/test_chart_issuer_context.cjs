@@ -116,6 +116,8 @@ test("a stale or foreign close and foreign EPS rows cannot appear as issuer obse
   const basic={basis:"three_months",filed:q.filed,accession:q.accession,unit:"shares",start:"2026-07-01",
     end:q.period_end,key:"basic_weighted_average_shares",tag:"WeightedAverageNumberOfSharesOutstandingBasic",value:120};
   const diluted={...basic,key:"diluted_weighted_average_shares",tag:"WeightedAverageNumberOfDilutedSharesOutstanding",value:125};
+  assert.equal(x.eps({...q,facts:[basic,diluted]},a),null);
+  q.cik=a.cik;
   assert.equal(x.eps({...q,facts:[basic,diluted]},a).difference,5);
   assert.equal(x.eps({...q,facts:[basic,{...diluted,cik:b.cik}]},a),null);
   assert.equal(x.eps({...q,ticker:"B",facts:[basic,diluted]},a),null);

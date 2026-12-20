@@ -194,3 +194,31 @@ test("a failed estimate never suppresses independently eligible shares or substi
     assert.match(copy(host),/Estimate withheld/);
   }
 });
+
+test("bind quarterly document links to the declared primary while preserving the exact filing index",()=>{
+  const render=panel("2026-10-29",1);
+  const primary=index.replace(accession+"-index.htm","msft-20260930.htm");
+  const q={...quarter,accession,cik:msft.cik,period_end:"2026-09-30",filed:"2026-10-28",
+    primary_document:"msft-20260930.htm",source_url:primary};
+  const read=patch=>links(render({...msft,quarterly_filing:{...q,...patch}}));
+  assert.deepEqual(read({}),[index,primary]);
+  for(const primary_document of ["unexpected.htm","../msft-20260930.htm","",null,["msft-20260930.htm"]])
+    assert.deepEqual(read({primary_document}),[index]);
+  for(const source_url of [index,index+"l"]) {
+    assert.deepEqual(read({source_url}),[index,source_url]);
+    assert.deepEqual(read({source_url,primary_document:null}),[index,source_url]);
+  }
+  assert.deepEqual(read({source_url:primary.replace("msft-20260930","exhibit")}),[index]);
+  assert.deepEqual(read({source_url:primary,cik:"0000320193"}),[index]);
+});
+
+test("a legacy quarterly receipt without CIK must identify the selected issuer in the SEC URL",()=>{
+  const render=panel("2026-10-29",1);
+  const other={ticker:"AAPL",cik:"0000320193",quarterly_filing:quarter};
+  const text=row=>descendants(render(row)).map(n=>n.text).join(" ");
+  assert.match(text({...msft,quarterly_filing:quarter}),/0001193125-26-123456/);
+  assert.doesNotMatch(text(other),/0001193125-26-123456/);
+  assert.doesNotMatch(text({...other,quarterly_filing:{...quarter,source_url:null}}),/0001193125-26-123456/);
+  assert.deepEqual(links(render(other)),[]);
+  assert.deepEqual(links(render(msft)),[index]);
+});

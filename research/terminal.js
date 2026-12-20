@@ -253,13 +253,21 @@ function terminalFilingDay(date) {
     Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date;
 }
 
+function filingRowCik(row) {
+  const id=row?.cik;
+  return (typeof id==="string" || Number.isSafeInteger(id)) && /^\d{1,10}$/.test(id) && Number(id)>0;
+}
 function quarterSource(row,q) {
-  if(!/^\d{1,10}$/.test(row.cik) || !Number(row.cik) || typeof q.accession!=="string" ||
+  if(!filingRowCik(row) || !filingIdentity(row,q) || typeof q.accession!=="string" ||
       !/^\d{10}-\d\d-\d{6}$/.test(q.accession) || typeof q.source_url!=="string") return null;
   const root="https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+q.accession.replaceAll("-","")+"/";
   const name=q.source_url.slice(root.length);
   if(!q.source_url.startsWith(root) || !/^[a-z0-9][a-z0-9_-]{0,179}\.(?:html?|txt)$/i.test(name)) return null;
-  if(/-index\.html?$/i.test(name) && ![q.accession+"-index.html",q.accession+"-index.htm"].includes(name)) return null;
+  // The report builder normally supplies the index alongside a separate primary filename.
+  // A direct document must match that filename if the receipt declares one.
+  if(/-index\.html?$/i.test(name)) {
+    if(![q.accession+"-index.html",q.accession+"-index.htm"].includes(name)) return null;
+  } else if(q.primary_document!==undefined && name!==q.primary_document) return null;
   return q.source_url;
 }
 
@@ -291,7 +299,8 @@ function datedTerminalCap(row) {
 
 function eligibleQuarter(row) {
   const q = row.quarterly_filing;
-  if (!filingIdentity(row,q) || q.status!=="available" || !["10-Q","10-Q/A"].includes(q.form) ||
+  if (!filingRowCik(row) || !filingIdentity(row,q) || (q.cik===undefined && !quarterSource(row,q)) ||
+      q.status!=="available" || !["10-Q","10-Q/A"].includes(q.form) ||
       typeof q.accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(q.accession) ||
       !terminalFilingDay(q.period_end) || !terminalFilingDay(q.filed) ||
       !terminalFilingDay(report.as_of) || q.period_end>q.filed) return null;
@@ -307,7 +316,8 @@ function eligibleShares(cap) {
 // substitute the point-in-time DEI count or a year-to-date observation.
 function quarterlyShareBridge(filing,row) {
   if (!Array.isArray(filing?.facts) || filing.status!=="available" ||
-      (row && !filingIdentity(row,filing)) || typeof filing.accession!=="string" ||
+      (row && (!filingRowCik(row) || filing.cik===undefined || !filingIdentity(row,filing))) ||
+      typeof filing.accession!=="string" ||
       !["10-Q","10-Q/A"].includes(filing.form) || !/^\d{10}-\d{2}-\d{6}$/.test(filing.accession) ||
       !secPeriodEligible(filing.period_end,filing.filed)) return null;
   function single(key,tag) {

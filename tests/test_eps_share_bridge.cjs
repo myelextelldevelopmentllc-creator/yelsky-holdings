@@ -20,3 +20,18 @@ report.as_of=q.filed;
 assert.equal(run([a,b]),null);
 report.as_of="2026-10-27";
 assert.equal(run([a,b]),null);
+
+report.as_of="2026-10-29";
+const msft={ticker:"MSFT",cik:"0000789019"},apple={ticker:"AAPL",cik:"0000320193"};
+const identified={...q,cik:msft.cik,facts:[a,b]};
+assert.equal(bridge(identified,msft).difference,20000000);
+assert.equal(bridge({...identified,cik:789019},msft).difference,20000000);
+assert.equal(bridge(identified,apple),null);
+assert.equal(bridge({...identified,facts:[a,{...b,cik:apple.cik}]},msft),null);
+for(const cik of [undefined,"",null,{},[msft.cik],0,apple.cik]) {
+  assert.equal(bridge({...identified,cik},msft),null);
+}
+assert.equal(bridge({...identified,cik:undefined},apple),null);
+assert.equal(bridge({...identified,cik:undefined,ticker:"MSFT"},msft),null);
+assert.equal(bridge(identified,{cik:[msft.cik]}),null);
+assert.equal(bridge(identified,{cik:"789019.00"}),null);
