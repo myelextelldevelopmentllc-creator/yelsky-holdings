@@ -666,6 +666,81 @@ function renderIssuerBusiness(host,row,cutoff) {
   host.append(panel);
 }
 
+// Reviewed paraphrases of selected annual risk factors. Keep each filing
+// separate even when the same subject appears in the following year.
+function issuerRiskReceipts(records,cik,before,cutoff,topic="") {
+  if(!Array.isArray(records) || !filingRowCik({cik}) || !terminalFilingDay(cutoff) ||
+      !terminalFilingDay(before) || before>cutoff || !["","Infrastructure","Components"].includes(topic))
+    throw Error("Check the issuer, topic and filing cutoff.");
+  const id=String(cik).padStart(10,"0"),seen=new Set(),rows=[];
+  const symbol={"0000789019":"msft","0000320193":"aapl"}[id];
+  if(!symbol) return [];
+  for(const record of records){
+    if(record?.cik!==id) continue;
+    const {accession,document,form,filed,end,items}=record;
+    if(form!=="10-K" || !terminalFilingDay(filed) || !terminalFilingDay(end) ||
+       filed<end || filed>=cutoff || typeof accession!=="string" ||
+       !/^\d{10}-\d\d-\d{6}$/.test(accession) || !Number(accession.slice(0,10)) ||
+       !Number(accession.slice(-6)) || accession.slice(11,13)!==filed.slice(2,4) ||
+       document!==symbol+"-"+end.replaceAll("-","")+".htm" || seen.has(accession) ||
+       !Array.isArray(items) || !items.length) throw Error("Invalid annual risk filing.");
+    seen.add(accession);
+    if(filed>=before) continue;
+    const root="https://www.sec.gov/Archives/edgar/data/"+Number(id)+"/"+accession.replaceAll("-","")+"/";
+    const topics=new Set();
+    for(const item of items){
+      if(!["Infrastructure","Components"].includes(item?.topic) || topics.has(item.topic) ||
+         ![item.location,item.summary].every(text=>typeof text==="string" && text.trim() && text.length<=500))
+        throw Error("Check the Item 1A source notes.");
+      topics.add(item.topic);
+      if(topic && item.topic!==topic) continue;
+      rows.push({cik:id,accession,filed,end,topic:item.topic,location:item.location,summary:item.summary,
+        url:root+document,index:root+accession+"-index.htm"});
+    }
+  }
+  return rows.sort((a,b)=>b.end.localeCompare(a.end)||a.topic.localeCompare(b.topic));
+}
+function renderRiskReceipts(host,row,records,cutoff) {
+  if(!filingRowCik(row) || !Array.isArray(records) ||
+     !records.some(r=>r?.cik===String(row.cik).padStart(10,"0"))) return;
+  const panel=tn("details"),bar=tn("div",undefined,"monitor-controls"),before=tn("input"),topic=tn("select");
+  panel.id="issuer-risk-receipts";
+  before.type="date";before.value=before.max=cutoff;
+  before.setAttribute("aria-label","Risk filings before");
+  topic.setAttribute("aria-label","Risk topic");
+  topic.add(new Option("All selected topics",""));
+  for(const name of ["Components","Infrastructure"]) topic.add(new Option(name,name));
+  const label=tn("label","10-K filed before "),body=tn("div"),status=tn("p","","val-note");
+  label.append(before);
+  status.setAttribute("role","status");
+  const print=tb("Print risk brief / PDF",()=>{
+    if(print.disabled || !panel.isConnected) return;
+    if(!printDecisionReport(body)) status.textContent="Print window blocked. Allow pop-ups to print the selected evidence.";
+  });
+  bar.append(label,topic,print);
+  function update(){
+    body.replaceChildren();print.disabled=true;status.textContent="";
+    try {
+      const rows=issuerRiskReceipts(records,row.cik,before.value,cutoff,topic.value);
+      if(!rows.length) {status.textContent="No selected disclosure before this date.";return;}
+      body.append(tn("h3",row.ticker+" · CIK "+rows[0].cik+" · 10-K Item 1A · Filed before "+before.value),
+        tn("p","Selected annual disclosures, paraphrased. A missing topic can reflect limited coverage. "+
+          "Check the full filing and subsequent amendments. These notes do not establish changes in severity.","val-note"));
+      body.append(terminalTable(["Fiscal end","Topic","Location in Item 1A","Risk summary","Filed and accession"],
+        rows.map(r=>{
+          const evidence=tn("div");
+          evidence.append(filedLink({url:r.url,tag:"10-K Item 1A",accession:r.accession},r.filed+" · 10-K ↗"),
+            tn("br"),filedLink({...r,url:r.index,tag:"SEC index"},r.accession+" ↗"));
+          return [r.end,r.topic,r.location,r.summary,evidence];
+        })));
+      print.disabled=false;
+    } catch(e){status.textContent=e.message;}
+  }
+  before.oninput=topic.onchange=update;
+  panel.append(tn("summary","Risk factors · Annual Item 1A comparison"),bar,status,body);
+  host.append(panel);update();
+}
+
 function renderTerminalSnapshot() {
   const host = $("terminal-snapshot");
   host.replaceChildren();
@@ -687,7 +762,10 @@ function renderTerminalSnapshot() {
       "val-note",
     ),
   );
-  if (report.sec_issuers) renderIssuerBusiness(host,row,report.as_of);
+  if (report.sec_issuers) {
+    renderIssuerBusiness(host,row,report.as_of);
+    renderRiskReceipts(host,row,report.issuer_risk_receipts,report.as_of);
+  }
   const grid = tn("div", undefined, "health-grid");
   terminalFields.forEach(([key, label]) => {
     const card = tn("article", undefined, "health-card"),

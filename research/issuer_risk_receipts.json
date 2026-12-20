@@ -1,0 +1,77 @@
+[
+  {
+    "cik": "0000789019",
+    "accession": "0000950170-25-100235",
+    "form": "10-K",
+    "filed": "2025-07-30",
+    "end": "2025-06-30",
+    "document": "msft-20250630.htm",
+    "items": [
+      {
+        "topic": "Infrastructure",
+        "location": "Operational risks · Online service disruptions",
+        "summary": "More traffic and AI workloads require additional datacenter capacity. Construction depends on land, reliable energy, networking equipment and GPU servers. Capacity failures could disrupt online services."
+      },
+      {
+        "topic": "Components",
+        "location": "Operational risks · Supply and quality",
+        "summary": "Competition for limited sources of components can delay server and device availability. Shortages or obsolete inventory could raise the cost of revenue."
+      }
+    ]
+  },
+  {
+    "cik": "0000320193",
+    "accession": "0000320193-25-000079",
+    "form": "10-K",
+    "filed": "2025-10-31",
+    "end": "2025-09-27",
+    "document": "aapl-20250927.htm",
+    "items": [
+      {
+        "topic": "Components",
+        "location": "Operating results · Component availability",
+        "summary": "Some custom components have a single source. Supplier capacity may lag demand for new products. Supply renewals or alternative sources may not be available on acceptable terms."
+      }
+    ]
+  },
+  {
+    "cik": "0000789019",
+    "accession": "0001193125-26-323660",
+    "form": "10-K",
+    "filed": "2026-07-29",
+    "end": "2026-06-30",
+    "document": "msft-20260630.htm",
+    "items": [
+      {
+        "topic": "Infrastructure",
+        "location": "Operational risks · Infrastructure expansion",
+        "summary": "Power supply, connection delays, permitting, community opposition and skilled labor can constrain datacenter expansion. Rising demand can require substantial spending before capacity comes online."
+      },
+      {
+        "topic": "Components",
+        "location": "Operational risks · Supply problems",
+        "summary": "Microsoft reports constraints on semiconductors, networking, power and cooling equipment. Supplier delays could increase procurement costs and postpone deployments."
+      }
+    ]
+  },
+  {
+    "cik": "0000320193",
+    "accession": "0000320193-26-000026",
+    "form": "10-K",
+    "filed": "2026-11-03",
+    "end": "2026-09-26",
+    "document": "aapl-20260926.htm",
+    "items": [
+      {
+        "topic": "Components",
+        "location": "Operating results · Component availability",
+        "summary": "Apple reports supply constraints and rising costs for key components. Custom parts may rely on one source and price increases may not offset cost pressure."
+      },
+      {
+        "topic": "Infrastructure",
+        "location": "Operating results · Compute and storage",
+        "summary": "AI services rely on computing and storage from Apple and third-party cloud providers. Expanding datacenters requires capital expenditure and long-term commitments."
+      }
+    ]
+  }
+]
