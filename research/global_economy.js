@@ -185,14 +185,14 @@ function countryEdges(batch,cutoff,countries) {
     Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
   const text=s=>typeof s==="string" && s.trim() && s.length<=180;
   const usd=n=>Number.isSafeInteger(n) && n>=0;
-  check(day(cutoff) && countries.has(batch.reporter) && text(batch.product) && text(batch.edition)
+  check(day(cutoff) && batch && typeof batch.reporter==="string" && countries.has(batch.reporter) && text(batch.product) && text(batch.edition)
     && batch.unit==="USD" && day(batch.end) && day(batch.start) && batch.start<=batch.end
     && ["import","export"].includes(batch.flow) && Array.isArray(batch.edges) && batch.edges.length<=250);
   const edges=[], seen=new Set();
-  let sum=0;
+  let sum=0, datedOut=0, mirrorCompared=0, mirrorDatedOut=0, mirrorDifference=0;
   for(const r of batch.edges) {
-    check(day(r.known) && r.known>=batch.end);
-    if (r.known>cutoff) continue;
+    check(r && day(r.known) && r.known>=batch.end);
+    if (r.known>cutoff) { datedOut++; continue; }
     check(countries.has(r.partner) && r.partner!==batch.reporter && !seen.has(r.partner) &&
       usd(r.value) && text(r.evidence) && text(r.confidence) && text(r.basis));
     seen.add(r.partner);
@@ -205,7 +205,10 @@ function countryEdges(batch,cutoff,countries) {
       if(m.known<=cutoff) {
         check(text(m.basis) && text(m.evidence) && usd(m.value));
         mirror=m;
-      }
+        mirrorCompared++;
+        mirrorDifference += (batch.flow==="export"?1:-1)*(r.value-m.value);
+        check(Number.isSafeInteger(mirrorDifference));
+      } else mirrorDatedOut++;
     }
     const [from,to]=batch.flow==="export"?[batch.reporter,r.partner]:[r.partner,batch.reporter];
     edges.push({from,to,partner:r.partner,known:r.known,value:r.value,basis:r.basis,
@@ -222,16 +225,21 @@ function countryEdges(batch,cutoff,countries) {
   }
   for(const edge of edges) edge.weight=total?100*edge.value/total:null;
   edges.sort((a,b)=>b.value-a.value || a.partner.localeCompare(b.partner));
-  return {edges,sum,total,hhi:total && sum===total?edges.reduce((s,e)=>s+e.weight**2,0):null};
+  return {edges,sum,total,hhi:total && sum===total?edges.reduce((s,e)=>s+e.weight**2,0):null,
+    coverage:{eligible:edges.length,datedOut,partnerSharePct:total?100*sum/total:null,
+      mirrorCompared,mirrorDatedOut,mirrorMissing:edges.length-mirrorCompared,
+      mirrorDifference:mirrorCompared?mirrorDifference:null}};
 }
 // Trade in goods only. Never infer the destination, origin or bilateral balance.
 function merchandiseComparison(index,code,year,through) {
+  const date=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
   const get=(id,y)=>{
+    if (!date(through) || typeof year!=="string" || !/^\d{4}$/.test(year) ||
+        typeof code!=="string" || !/^[A-Z]{3}$/.test(code) || !index?.get) return null;
     const r=index.get(JSON.stringify([code,id,y]));
     if (!r || r.code!==code || r.id!==id || r.period!==y ||
-        !/^20\d\d-\d\d-\d\d$/.test(r.updated) || !Number.isFinite(Date.parse(r.updated)) ||
-        !new Date(r.updated).toISOString().startsWith(r.updated) ||
-        r.updated>through || r.updated.slice(0,4)<=y ||
+        !date(r.updated) || !r.updated.startsWith("20") || r.updated>through || r.updated.slice(0,4)<=y ||
         !Number.isFinite(r.value) || r.value<0) return null;
     return r;
   };
@@ -717,7 +725,10 @@ function tradeBaseline(index,code,year,through) {
       const update=balances.map((r,i)=>codes[i]+" "+(r.update||
         "exports "+(r.dates[0]||"—")+" / imports "+(r.dates[1]||"—"))).join(" · ");
       const note=node("p","WTO via World Bank WDI · "+update+
-        ". Balance = exports − imports to/from the world. Changes use adjacent years. — indicates missing or differently dated inputs.");
+        ". These are reporter totals with the world. Exports flow from the reporting economy to the world, "+
+        "and imports flow from the world to the reporting economy. No bilateral partner flow is inferred. "+
+        "Balance = exports − imports to/from the world. Changes use adjacent years. "+
+        "Missing values or different edition dates are withheld.");
       note.className="val-note";
       for(const [id,label] of [["TX.VAL.MRCH.CD.WT","Exports"],["TM.VAL.MRCH.CD.WT","Imports"]]) {
         const a=node("a",label+" ↗");
@@ -1156,16 +1167,22 @@ function initCountryEdges(anchor,countries,viewTotals) {
     if (!data) return;
     try {
       if (!day.validity.valid) throw Error("Choose a day through "+report.as_of+".");
-      const {edges,sum,total,hhi}=countryEdges(data,day.value,countries);
+      const {edges,sum,total,hhi,coverage}=countryEdges(data,day.value,countries);
       if (!edges.length) {status.textContent="No reported partners known by this date.";return;}
       status.textContent=[data.reporter,data.flow,data.edition,data.product,data.start+" to "+data.end,
-        "USD "+number(sum)+" reported / "+number(total)+" total","Partner HHI "+number(hhi)].join(" · ");
+        "USD "+number(sum)+" reported / "+(total===null?"no documented denominator":number(total)+" total"),
+        "Partner coverage "+(coverage.partnerSharePct===null?"unavailable":number(coverage.partnerSharePct)+"%"),
+        "Partner HHI "+number(hhi), edges.length+" eligible partners", coverage.datedOut+" excluded by cutoff",
+        "mirrors "+coverage.mirrorCompared+"/"+edges.length,
+        "Matched exports − imports (USD) "+number(coverage.mirrorDifference)].join(" · ");
       if(total!==null) host.append(tn("p","Total source · "+data.total.evidence+" · "+data.total.known));
       const route=e=>e.from+" → "+e.to;
       const shown=edges.slice(0,8), height=shown.length*26, mid=height/2;
       const graph=document.createElementNS("http://www.w3.org/2000/svg","svg");
       graph.setAttribute("viewBox","0 0 460 "+height);
       graph.setAttribute("width","460");
+      graph.style.maxWidth="100%";
+      graph.style.height="auto";
       graph.setAttribute("height",height);
       graph.setAttribute("role","img");
       graph.setAttribute("aria-label","Largest "+shown.length+" reported country flows by value. Exact figures follow.");
@@ -1193,7 +1210,8 @@ function initCountryEdges(anchor,countries,viewTotals) {
       const mirrors=edges.filter(e=>e.mirror).map(e=>[route(e),number(e.mirror.value),number(e.difference),
         e.mirror.basis,e.mirror.evidence+" · "+e.mirror.known]);
       if (mirrors.length) host.append(terminalTable(
-        ["Country flow","Mirror USD","Exports − imports","Basis","Mirror evidence · known"],mirrors));
+        ["Country flow","Mirror USD","Exports − imports","Basis","Mirror evidence · known"],mirrors),
+        tn("p","Matched rows only. Differences may reflect freight, insurance, timing or reporting basis.","val-note"));
       else host.append(tn("p","No eligible mirror reports."));
     } catch(e) {status.textContent=e.message;}
   }
