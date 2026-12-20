@@ -281,3 +281,64 @@ console.log("Item 2.05 boundaries, issuer and publication controls and dated wor
 const twoTitles=readItem(exitText("8-K",exitHeading+"\nItem 9.01\n"+exitHeading+"\n"+clause205),320193,"2026-10-28");
 assert.equal(twoTitles.items[0].candidates,2);
 assert.equal(twoTitles.items[0].paragraphs.at(-1),clause205);
+
+{
+const histories=vm.runInNewContext(fs.readFileSync("research/fmp_research.js","utf8")+";workforceHistory");
+const go="0001500435",yahoo="0001011006";
+assert.equal(histories("all","2009-04-21").length,0);
+assert.equal(histories(yahoo,"2009-04-22").length,1);
+assert.equal(histories(yahoo,"2009-06-19").length,1);
+const costs=histories(yahoo,"2009-06-20");
+assert.equal(costs.length,2);
+assert.equal(costs[0].accession,"0001157523-09-002788");
+assert.equal(costs[1].original,costs[0].accession);
+assert.equal(costs[1].stage,"Cost estimate only");
+assert.match(costs[1].scope,/USD 22–27 million/);
+assert.equal(costs[1].primary,"https://www.sec.gov/Archives/edgar/data/1011006/000119312509134215/d8ka.htm");
+assert.equal(histories(go,"2026-04-07").length,0);
+const original=histories(go,"2026-04-08");
+assert.equal(original.length,1);
+assert.equal(original[0].original,null);
+assert.match(original[0].scope,/145 employees/);
+assert.equal(JSON.stringify(histories(go,"2026-12-14")),JSON.stringify(original));
+assert.ok(!JSON.stringify(original).includes("078897"));
+const phases=histories(go,"2026-12-15");
+assert.equal(phases.length,2);
+assert.equal(phases[0].form,"8-K");
+assert.equal(phases[1].form,"8-K/A");
+assert.equal(phases[1].original,"0001628280-26-024066");
+assert.equal(phases[0].filed,"2026-04-07");
+assert.equal(phases[1].filed,"2026-12-14");
+assert.match(phases[1].scope,/21 separated.*75 expected.*160 includes voluntary attrition/);
+assert.equal(phases[1].url,"https://www.sec.gov/Archives/edgar/data/1500435/000162828026078897/0001628280-26-078897-index.htm");
+assert.equal(phases[0].primary,"https://www.sec.gov/Archives/edgar/data/1500435/000162828026024066/gpro-20260407.htm");
+assert.equal(phases[1].primary,"https://www.sec.gov/Archives/edgar/data/1500435/000162828026078897/gpro-20260407.htm");
+assert.equal(histories("all","2026-12-15").length,4);
+assert.equal(histories("all","2026-02-29").length,0);
+assert.equal(histories("0000320193","2026-12-15").length,0);
+assert.equal(histories(1500435,"2026-12-15").length,0);
+for(const text of [
+  "The Company announced layoffs. A lease became effective March 12, 2025.",
+  "We announced a workforce reduction; the new bonus plan is effective March 12, 2025.",
+  "We announced layoffs. We announced additional layoffs effective March 12, 2025.",
+  "Our supplier announced layoffs effective March 12, 2025.",
+  "The OCC issued a consent order. New insurance is effective March 12, 2025.",
+  "We improved our operations effective March 12, 2025."
+]) assert.equal(line(text).effective,null);
+assert.equal(line("Other results were filed. We eliminated 200 positions effective 2026-10-20.").effective,"2026-10-20");
+assert.equal(line("The Federal Trade Commission (FTC) issued a consent order effective March 12, 2025.").effective,"2025-03-12");
+assert.equal(line("The Federal Trade Commission (FTC) issued a consent order.").detail,"Federal Trade Commission");
+const ambiguous=line("The SEC initiated an investigation and DOJ issued a subpoena effective March 12, 2025.");
+assert.equal(ambiguous.detail,"Multiple agencies · review");
+assert.equal(ambiguous.cue,"Disposition uncertain");
+assert.equal(ambiguous.effective,null);
+const mixed=scan(["The FTC issued a consent order and we announced layoffs effective March 12, 2025."],"8-K");
+assert.equal(mixed.length,2);
+assert.ok(mixed.every(r=>r.effective===null));
+for(const text of ["We remediated some material weaknesses.","Material weaknesses were partially remediated.",
+  "The first material weakness was remediated but a second remains unremediated."]) {
+  assert.equal(line(text).cue,"Remediation uncertain");
+  assert.equal(line(text).signal,"Check qualification");
+}
+console.log("Historical SEC amendment scope, filing boundaries, attribution and mixed remediation checks passed.");
+}

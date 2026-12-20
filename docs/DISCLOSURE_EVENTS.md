@@ -1,6 +1,17 @@
 # Reviewing issuer events across filings
 
-YEL-INTEL-007, YEL-INTEL-011 and YEL-INTEL-013 · local evidence only
+YEL-INTEL-007, YEL-INTEL-011 and YEL-INTEL-013 · dated public records and local document review
+
+## Item 2.05 histories without an upload
+
+Open Extended research, then **Workforce disclosures**. Choose the selected issuer or all covered issuers. The **Filed before** date excludes that day. A filing becomes visible only after its publication date, even when its cover page describes an earlier event. Follow each row to its filing index and primary document. Coverage is a historical selection. The absence of a row is inconclusive.
+
+- GoPro’s [April 7, 2026 plan](https://www.sec.gov/Archives/edgar/data/1500435/000162828026024066/gpro-20260407.htm) described approximately 145 employees. Its [December 14 amendment](https://www.sec.gov/Archives/edgar/data/1500435/000162828026078897/gpro-20260407.htm) reported departures, a deferred phase and a projection including voluntary attrition. Each has a different scope. Do not total them.
+- Yahoo’s [April 21, 2009 plan](https://www.sec.gov/Archives/edgar/data/1011006/000115752309002788/a5944552.htm) estimated a reduction of about 5%. Its [June 19 amendment](https://www.sec.gov/Archives/edgar/data/1011006/000119312509134215/d8ka.htm) added estimates for charges. The workforce percentage remained unchanged.
+
+## Reviewing submitted text
+
+When a passage names multiple regulators, check the original to determine which one took action. Abbreviations and full names of the same agency count together. The date suggestion is withheld for mixed topics, multiple candidate sentences, other-party workforce wording, ambiguous regulatory dispositions and tone signals. Partial remediation requires review. These filters can miss relevant statements. Always check attribution against the filing.
 
 Use [SEC filing comparison](PASSAGE_REVIEW.md) and select **Review events and covenants**. For each candidate, check the text and original source before assigning a party or status. The reader distinguishes approval language, implementation language, other named groups, an isolated percentage, ambiguous counts and relative dates. Even the issuer voice can refer to a subsidiary or another firm. A percentage need not represent affected workers. The original text controls any qualifiers such as approximately. Effective immediately never supplies an absolute date.
 

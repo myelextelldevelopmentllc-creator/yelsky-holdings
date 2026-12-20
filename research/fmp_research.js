@@ -809,6 +809,9 @@ function disclosureCue(line,topic) {
         /\b(our audit|audit procedures)\b/i.test(line)) return "Audit procedure · check opinion separately";
     if (/\bno material weakness(?:es)?\b/i.test(line) && /\b(previously|prior years?|historically)\b/i.test(line))
       return "Mixed periods · check dates";
+    if (/\bremediated\b/i.test(line) &&
+        /\b(?:partially|partly|some|except|remaining|remain(?:s|ed)?|unremediated|unresolved|incomplete|newly identified)\b/i.test(line))
+      return "Remediation uncertain";
     if (/\bunremediated\b/i.test(line)) return "Unremediated wording";
     if (/\bremediated\b/i.test(line))
       return denied || possible?"Remediation uncertain":"Remediation wording";
@@ -955,6 +958,19 @@ function passageWorksheet(item,redraw,reports) {
 }
 
 function filingPassages(lines,documentName,contract=false) {
+  const workforcePatterns=[
+    /\breductions? of (?:(?:approximately )?\d+(?:\.\d+)?% of )?(?:its|our|the company['’]s) (?:global |full-time |total )?work[ -]?force(?! (?:costs?|expenses?|spending|turnover)\b)\b/i,
+    /\b(?:will reduce|reduced|cut) (?:its |our )?(?:full-time workforce|headcount)(?! (?:costs?|expenses?|spending|turnover)\b)\b/i,
+    /\b(?:layoffs?|laid off|(?:will|plans? to) (?:cut|eliminate|terminate) (?:approximately )?[\d,]+ (?:jobs|positions|employees)|reduc(?:e|es|ed|ing) (?:its|our|the(?: company['’]s)?) (?:global )?work[ -]?force(?! (?:costs?|expenses?|spending|turnover)\b)|work[ -]?force reductions?|reductions? in (?:work[ -]?)?force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i
+  ];
+  const workforceCue=s=>workforcePatterns.some(pattern=>pattern.test(s));
+  const agencyAction=/\b(?:investigations?|enforcement actions?|consent orders?|subpoenas?|settlements?|notices? of violation|final rules?|approvals?)\b/i;
+  const regulators=[
+    /\b(?:SEC|Securities and Exchange Commission)\b/i,/\b(?:DOJ|Department of Justice)\b/i,
+    /\b(?:FTC|Federal Trade Commission)\b/i,/\b(?:FDA|Food and Drug Administration)\b/i,
+    /\b(?:EPA|Environmental Protection Agency)\b/i,/\b(?:CFPB|Consumer Financial Protection Bureau)\b/i,
+    /\b(?:OCC|Office of the Comptroller of the Currency)\b/i,/\bFederal Reserve\b/i
+  ];
   const matches=[];
   let section="Unidentified section";
   const positive=/\b(?:improved|outperformed|exceeded expectations|raised guidance|record profit)\b/i;
@@ -966,10 +982,26 @@ function filingPassages(lines,documentName,contract=false) {
     const uncertain=/\b(?:may|might|could|would|if|possible|hypothetical|potential|risk of)\b/i.test(
       line.replace(/\bMay\s+\d{1,2},\s+\d{4}\b/gi," "));
     const negated=/\b(?:not|no|never|denied|without|neither|withdrawn|rescinded)\b/i.test(line);
-    const actor=line.match(/\b(?:SEC|DOJ|FTC|FDA|EPA|CFPB|OCC|Office of the Comptroller of the Currency|Federal Reserve|Department of Justice|Securities and Exchange Commission)\b/i)?.[0];
+    let actor,ambiguous=false;
+    for(const pattern of regulators) {
+      const mention=line.match(pattern);
+      if(!mention) continue;
+      if(actor){actor="Multiple agencies · review";ambiguous=true;break;}
+      actor=mention[0];
+    }
     // A date in a proposed or withdrawn action cannot establish effectiveness.
     const suspended=/\b(?:postponed|rescheduled|delayed|cancell?ed|abandoned|proposed|pending|subject to|expects? to|intends? to|plans? to)\b/i.test(line);
+    // Never prefill a worksheet date from a different sentence, party or topic.
     const effective=uncertain || negated || suspended ? null : passageDate(line);
+    const sentences=effective?line.split(/[;!?]\s*|\.\s+/).filter(Boolean):[];
+    function matchedDate(topic) {
+      if(!effective || topic==="Tone") return null;
+      if(sentences.length===1) return effective;
+      const relevant=sentences.filter(s=>topic==="Workforce"?workforceCue(s):
+        topic==="Regulatory" && agencyAction.test(s) && regulators.some(pattern=>pattern.test(s)));
+      return relevant.length===1 && passageDate(relevant[0])===effective?effective:null;
+    }
+    const startIndex=matches.length;
     const context=[];
     for(let i=index+1;i<=index+2 && i<lines.length;i++) {
       if (/^(?:(?:section|item|article)\s+[A-Z0-9]|(?:signatures?|forward[- ]looking statements|safe harbor statement|exhibit index)[.:]?$)/i.test(lines[i])) break;
@@ -977,25 +1009,24 @@ function filingPassages(lines,documentName,contract=false) {
     }
     function add(topic,signal,detail) {
       if (matches.length>=2000 || line.length>12000) throw Error("Passage limit exceeded. Review the source directly.");
-      const cue=disclosureCue(line,topic);
+      const cue=topic==="Regulatory" && ambiguous?"Disposition uncertain":disclosureCue(line,topic);
+      const date=topic==="Tone" || cue==="Disposition uncertain" || cue.startsWith("Other party mentioned") ||
+        cue.includes("Check qualification")?null:matchedDate(topic);
       if (topic==="Tone") {
         if (cue==="Audit procedure · check opinion separately") signal="Check qualification";
         if (cue==="Remediation wording") signal="Review remediation";
         if (cue==="Remediation uncertain" || cue==="Mixed periods · check dates") signal="Check qualification";
       }
-      matches.push({topic,documentName,section,line:index+1,signal,detail,effective,cue,context:context.join(" "),text:line});
+      matches.push({topic,documentName,section,line:index+1,signal,detail,effective:date,cue,context:context.join(" "),text:line});
     }
     const caveat=negated?"Negation or withdrawal":uncertain?"Conditional":"Review";
     if (!contract) {
-      const workforceCut=/\breductions? of (?:(?:approximately )?\d+(?:\.\d+)?% of )?(?:its|our|the company['’]s) (?:global |full-time |total )?work[ -]?force(?! (?:costs?|expenses?|spending|turnover)\b)\b/i;
-      const headcountCut=/\b(?:will reduce|reduced|cut) (?:its |our )?(?:full-time workforce|headcount)(?! (?:costs?|expenses?|spending|turnover)\b)\b/i;
-      if (workforceCut.test(line) || headcountCut.test(line) || /\b(?:layoffs?|laid off|(?:will|plans? to) (?:cut|eliminate|terminate) (?:approximately )?[\d,]+ (?:jobs|positions|employees)|reduc(?:e|es|ed|ing) (?:its|our|the(?: company['’]s)?) (?:global )?work[ -]?force(?! (?:costs?|expenses?|spending|turnover)\b)|work[ -]?force reductions?|reductions? in (?:work[ -]?)?force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i.test(line))
-      {
+      if(workforceCue(line)) {
         const counts=line.match(/(?<![\d.,-])(?:~\s*|\b(?:about|approximately|roughly|nearly|over|under) )?\b(?:\d{1,3}(?:,\d{3})+|\d+) (?:positions|employees and contract workers|employees|jobs|workers|FTEs|staff members|staff|members of (?:its|our) workforce)\b/gi)||[];
         const detail=counts.length===1?counts[0]:counts.length?"Multiple counts · review":"Count not extracted";
         add("Workforce",caveat,detail);
       }
-      if (actor && /\b(?:investigations?|enforcement actions?|consent orders?|subpoenas?|settlements?|notices? of violation|final rules?|approvals?)\b/i.test(line))
+      if (actor && agencyAction.test(line))
         add("Regulatory",caveat,actor);
       const up=line.match(positive)?.[0], down=line.match(negative)?.[0];
       if (up || down) add("Tone",negated||uncertain?caveat:up&&down?"Mixed":up?"Positive wording":"Negative wording",
@@ -1007,6 +1038,8 @@ function filingPassages(lines,documentName,contract=false) {
       const exception=/\b(?:except|unless|provided that|subject to|waiv\w*|carve.out|notwithstanding)\b/i.test(clause);
       add("Covenants",exception?"Exception or waiver":"Check definitions",limit||"Read clause");
     }
+    if(matches.length-startIndex>1)
+      for(let i=startIndex;i<matches.length;i++) matches[i].effective=null;
   }
   return matches;
 }
@@ -1253,6 +1286,40 @@ function workforceFilings(cik,before) {
   return rows;
 }
 
+// Each 8-K/A explicitly identifies the original 8-K. A later publication
+// cannot change what the earlier version showed, even within the same event.
+function workforceHistory(cik,before) {
+  const cases=[
+    ["0001500435","GoPro",[
+      ["2026-04-07","0001628280-26-024066","gpro-20260407.htm","Approved plan",
+        "About 145 employees (23%). Substantial completion expected by year-end 2026."],
+      ["2026-12-14","0001628280-26-078897","gpro-20260407.htm","Timing and scope update",
+        "About 21 separated to date. About 75 expected in phase 2, primarily Q1 2027. The projected headcount decline of about 160 includes voluntary attrition. Substantial completion expected in 2027."]
+    ]],
+    ["0001011006","Yahoo!",[
+      ["2009-04-21","0001157523-09-002788","a5944552.htm","Announced plan",
+        "About 5% of employees worldwide. Charges could not yet be estimated."],
+      ["2009-06-19","0001193125-09-134215","d8ka.htm","Cost estimate only",
+        "Estimated net restructuring charges of USD 22–27 million for Q2 2009. No change to the planned 5% scope."]
+    ]]
+  ];
+  const rows=[];
+  for(const [issuer,name,versions] of cases) {
+    if(cik!=="all" && cik!==issuer) continue;
+    let initial;
+    for(const [filed,accession,file,stage,scope] of versions) {
+      const url=publishedIndex(issuer,accession,filed,before);
+      if(!url) break;
+      const primary=filingDocument(url,file);
+      if(!primary) break;
+      const form=initial?"8-K/A":"8-K";
+      rows.push({issuer,name,form,filed,accession,url,primary,stage,scope,original:initial||null});
+      initial=initial||accession;
+    }
+  }
+  return rows;
+}
+
 // Anchor to the validated issuer and accession. A snapshot supplies a
 // filename only. Do not follow a URL, traversal, encoded path or query.
 function filingDocument(index,file) {
@@ -1434,19 +1501,30 @@ function mountPublicFilings(host,row,cutoff) {
     scope.value=allWorkforce?"all":"issuer";
     function showWorkforce() {
       allWorkforce=scope.value==="all";
-      const records=workforceFilings(allWorkforce?"all":cik,through);
+      const selected=allWorkforce?"all":cik;
+      const records=workforceFilings(selected,through);
+      const history=workforceHistory(selected,through);
       filings.replaceChildren(valElement("p",(allWorkforce?"All covered issuers":row.ticker)+" · "+
-        records.length+" selected 8-K disclosures filed before "+through+
+        (records.length+history.length)+" selected 8-K filings and amendments filed before "+through+
         ". Historical sample. Check subsequent filings before treating plans as completed.","val-note"));
       if(records.length) filings.append(terminalTable(
         ["Filed","Issuer","Disclosure","Reported scope","Primary","Filing index"],
         records.map(r=>[r.filed,r.name,r.stage,r.scope,link("8-K ↗",r.primary),link(r.accession,r.url)])));
+      if(history.length) {
+        const changes=valElement("section");
+        changes.id="workforce-history";
+        changes.append(valElement("h4","Additional Item 2.05 filing histories"),
+          valElement("p","Shown in filing order for each issuer. Plans, departures and headcount changes can overlap. Do not add the figures.","val-note"),
+          terminalTable(["Filed","Issuer","Disclosure","Reported scope","Primary","Filing index","Amends"],
+            history.map(r=>[r.filed,r.name,r.stage,r.scope,link(r.form+" ↗",r.primary),link(r.accession,r.url),r.original])));
+        filings.append(changes);
+      }
     }
     scope.onchange=showWorkforce;
     const workforce=valElement("details");
     workforce.id="workforce-filings";
     workforce.append(valElement("summary","Workforce disclosures · SEC Item 2.05"),scope,filings);
-    workforce.open=allWorkforce || workforceFilings(cik,through).length>0;
+    workforce.open=allWorkforce || workforceFilings(cik,through).length>0 || workforceHistory(cik,through).length>0;
     showWorkforce();
     mountAnnualNotes(timeline,annual,notes,link);
     timeline.append(workforce);
