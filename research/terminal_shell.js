@@ -88,6 +88,23 @@ function matchResearchDestination(items, input) {
   });
 }
 
+function reorderPin(items,from,to) {
+  if(!Array.isArray(items) || !Number.isInteger(from) || !Number.isInteger(to) ||
+     Math.min(from,to)<0 || Math.max(from,to)>=items.length) throw Error("Invalid pin position.");
+  const next=items.slice();
+  next.splice(to,0,...next.splice(from,1));
+  return next;
+}
+
+function filterRecentTargets(items,describe,query) {
+  const words=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if(!words.length) return items;
+  return items.filter(item=>{
+    const label=describe(item).toLowerCase();
+    return words.every(word=>label.includes(word));
+  });
+}
+
 function initTerminalShell() {
   if (report.sec_issuers) Object.defineProperty(window,"YelskySEC",{value:publishedSEC(report)});
   const prefix = "yelsky.shell.v1.";
@@ -314,10 +331,61 @@ function initTerminalShell() {
     }
     if (!items.length) host.append(tn("li", "None saved", "shell-empty"));
   }
+  const recentQuery=tn("input");
+  recentQuery.type="search";
+  recentQuery.maxLength=72;
+  recentQuery.autocomplete="off";
+  recentQuery.placeholder="Find in history";
+  recentQuery.setAttribute("aria-label","Filter recent functions and issuers");
+  recentQuery.setAttribute("aria-controls","shell-recent");
+  recentQuery.style.maxWidth="100%";
+  $("shell-recent").before(recentQuery);
+  recentQuery.oninput=renderRecent;
+  function renderRecent() {
+    const matches=filterRecentTargets(lists.recent,nameOf,recentQuery.value);
+    addEntries($("shell-recent"),matches,nameOf,target=>visit(target));
+    if(!matches.length && recentQuery.value.trim())
+      $("shell-recent").firstElementChild.textContent="No matching history";
+  }
+  function movePin(item,offset,shortcut=false) {
+    const from=lists.pins.indexOf(item), to=from+offset;
+    if(from<0 || to<0 || to>=lists.pins.length) return;
+    status("Moved "+nameOf(item)+" to position "+(to+1)+" of "+lists.pins.length+".");
+    saveList("pins",reorderPin(lists.pins,from,to));
+    renderShelf();
+    const row=$("shell-pins").children[to];
+    const button=row.querySelector('[data-move="'+offset+'"]');
+    (!shortcut && button && !button.disabled?button:row.firstElementChild).focus();
+  }
+  function pinControls() {
+    if(lists.pins.length<2) return;
+    for(const [i,item] of lists.pins.entries()) {
+      const row=$("shell-pins").children[i], menu=row.firstElementChild;
+      row.style.flexWrap="wrap";
+      menu.style.overflowWrap="anywhere";
+      for(const [offset,word,symbol] of [[-1,"up","↑"],[1,"down","↓"]]) {
+        const button=tb(symbol,()=>movePin(item,offset));
+        button.dataset.move=String(offset);
+        button.disabled=i+offset<0 || i+offset>=lists.pins.length;
+        button.title="Move pin "+word+" · "+nameOf(item);
+        button.setAttribute("aria-label",button.title);
+        row.append(button);
+      }
+      menu.setAttribute("aria-keyshortcuts","Alt+ArrowUp Alt+ArrowDown");
+      menu.onkeydown=e=>{
+        if(!e.altKey || e.shiftKey || e.ctrlKey || e.metaKey ||
+           !["ArrowUp","ArrowDown"].includes(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        movePin(item,e.key==="ArrowUp"?-1:1,true);
+      };
+    }
+  }
   function renderShelf() {
     addEntries($("shell-pins"), lists.pins, nameOf, target => visit(target),
       index => removeItem("pins", index));
-    addEntries($("shell-recent"), lists.recent, nameOf, target => visit(target));
+    pinControls();
+    renderRecent();
     addEntries($("shell-templates"), lists.templates, item => item.name,
       item => visit(item.target, item.layout), index => removeItem("templates", index));
   }
