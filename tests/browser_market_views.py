@@ -12,7 +12,7 @@ from research.fred import SERIES
 from playwright.sync_api import sync_playwright
 parser=argparse.ArgumentParser();parser.add_argument('--screenshots',type=Path);args=parser.parse_args()
 if args.screenshots:args.screenshots.mkdir(parents=True,exist_ok=True)
-now=datetime.now(timezone.utc);today=now.date();series=[]
+now=datetime(2026,11,14,18,0,tzinfo=timezone.utc);today=now.date();series=[]
 for j,(code,(label,units)) in enumerate(SERIES.items()):
  points=[]
  if code in ('FEDFUNDS','CPIAUCSL','UNRATE','GDPC1'):
@@ -60,6 +60,7 @@ with tempfile.TemporaryDirectory() as tmp:
    page.add_init_script('localStorage.setItem("yelsky.watchlist.v1",'+json.dumps(json.dumps([key]))+')')
    svg='<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><defs><linearGradient id="g"><stop stop-color="#244c60"/><stop offset="1" stop-color="#142536"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><path d="M0 290 L110 200 180 230 280 120 350 155 420 85 500 110 640 30" fill="none" stroke="#86c7bb" stroke-width="3"/><text x="35" y="55" fill="#c4e4e0" font-family="sans-serif" font-size="15">SYNTHETIC IMAGE FIXTURE</text></svg>'
    page.route('https://media.example/**',lambda route:route.fulfill(status=404,body='missing') if 'preview-3.svg' in route.request.url else route.fulfill(content_type='image/svg+xml',body=svg))
+   page.clock.set_fixed_time(now)
    page.goto('http://127.0.0.1:'+str(server.server_port)+'/index.html');page.wait_for_function('window.yelskyReportReady===true')
    assert page.locator('.macro-chart-card').count()==8;assert page.locator('.macro-chart svg').count()==8
    first=page.locator('.macro-chart-card').first;slider=first.get_by_role('slider');before=first.locator('.macro-readout').inner_text();slider.focus();slider.press('Home');assert first.locator('.macro-readout').inner_text()!=before

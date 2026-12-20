@@ -22,6 +22,22 @@ function calendarDay(value) {
     Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
 }
 
+function eligibleFilingEvents(row, cutoff) {
+  const cik = value => (typeof value === "string" || Number.isSafeInteger(value)) &&
+    /^\d{1,10}$/.test(value) && Number(value) > 0 ? Number(value) : null;
+  const issuer = cik(row?.cik);
+  if (!issuer || !calendarDay(cutoff) || !Array.isArray(row.event_evidence)) return [];
+  const seen = new Set();
+  return row.event_evidence.filter(item => {
+    if (!calendarDay(item?.filing_date) || item.filing_date >= cutoff ||
+        typeof item.form !== "string" || !item.form.trim() ||
+        typeof item.accession !== "string" || !/^\d{10}-\d{2}-\d{6}$/.test(item.accession) ||
+        (item.cik != null && cik(item.cik) !== issuer) || seen.has(item.accession)) return false;
+    seen.add(item.accession);
+    return true;
+  });
+}
+
 // Calendar and News consume the same bounded, dated snapshot. Keep usable
 // scheduled events if the producer omitted its status. Do not echo errors.
 function calendarSnapshot(feed,kind,cutoff) {

@@ -225,14 +225,9 @@ function renderFilingEvents(host, limit) {
   const seen = new Set(),
     events = [];
   for (const row of report.rows)
-    for (const item of row.event_evidence || []) {
-      const key = row.cik + ":" + item.accession;
-      if (
-        seen.has(key) ||
-        !/^\d{10}-\d{2}-\d{6}$/.test(item.accession) ||
-        !/^\d+$/.test(row.cik)
-      )
-        continue;
+    for (const item of eligibleFilingEvents(row, report.as_of)) {
+      const key = Number(row.cik) + ":" + item.accession;
+      if (seen.has(key)) continue;
       seen.add(key);
       events.push({ ...item, row });
     }
@@ -250,7 +245,7 @@ function renderFilingEvents(host, limit) {
       item.accession.replaceAll("-", "") +
       "/" +
       item.accession +
-      "-index.html";
+      "-index.htm";
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     article.append(

@@ -1049,12 +1049,9 @@ function renderFinancialCalendar() {
   // SEC filing dates are observed events, unlike provider-scheduled earnings.
   // Restrict to the selected month before adding to the calendar event list.
   for (const row of report.rows) {
-    if(!Array.isArray(row.event_evidence) || typeof row.ticker!=="string" || !calendarDay(report.as_of)) continue;
-    for (const filing of row.event_evidence) {
-      if (!calendarDay(filing?.filing_date) || filing.filing_date>=report.as_of ||
-          filing.filing_date.slice(0,7)!==month || typeof filing.form!=="string" || !filing.form.trim() ||
-          typeof filing.accession!=="string" || !/^\d{10}-\d{2}-\d{6}$/.test(filing.accession) ||
-          filing.cik!=null && String(filing.cik)!==String(row.cik)) continue;
+    if (typeof row?.ticker !== "string") continue;
+    for (const filing of eligibleFilingEvents(row, report.as_of)) {
+      if (filing.filing_date.slice(0, 7) !== month) continue;
       events.push({ date: filing.filing_date, ticker: row.ticker, kind: "filing",
         title: "SEC filing · " + filing.form, source: "SEC EDGAR",
         details: "Filed " + filing.filing_date + " · accession " + filing.accession,

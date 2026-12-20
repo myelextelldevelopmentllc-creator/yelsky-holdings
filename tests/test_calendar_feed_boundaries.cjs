@@ -87,4 +87,38 @@ $("calendar-through").value=date;
 uiFns.month();
 assert.match($("calendar-status").textContent,/Through date/);
 assert.equal($("calendar-day-events").children.length,0);
+
+// The News monitor rejects ineligible dates before it sorts or deduplicates.
+const desk=fs.readFileSync("research/desk.js","utf8");
+const deskStart=desk.indexOf("function renderFilingEvents(");
+const deskEnd=desk.indexOf("\nfunction ",deskStart+1);
+assert.ok(deskStart>=0 && deskEnd>deskStart);
+const monitor=vm.runInNewContext(code+"\n"+desk.slice(deskStart,deskEnd)+
+  "\n({render:renderFilingEvents,eligible:eligibleFilingEvents})",{interfaceNode:node,report});
+const issuer=report.rows[0],monitorHost=node("section");
+issuer.name="Example";
+const older={...filing,filing_date:"2026-10-17",accession:"0000000001-26-000005"};
+const invalid=[null,false,undefined,{},[],{...filing,form:" "},{...filing,accession:[filing.accession]},
+  {...filing,cik:2},{...filing,cik:[]},...[null,undefined,"bad","2026-11-31",cutoff,"2027-01-01"].map(filing_date=>({...filing,filing_date}))];
+issuer.event_evidence=[...invalid,older,filing,filing];
+report.rows.push({...issuer,cik:1},{...issuer,cik:"0"},{...issuer,event_evidence:"bad"});
+for(const item of invalid) assert.equal(monitor.eligible({...issuer,event_evidence:[item]},cutoff).length,0);
+for(const cik of ["","0","00000000000",{},[1],-1,2.5]) assert.equal(monitor.eligible({...issuer,cik},cutoff).length,0);
+for(const bad of [null,undefined,"bad","2026-02-30"]) assert.equal(monitor.eligible(issuer,bad).length,0);
+assert.equal(monitor.eligible({...issuer,event_evidence:[{...filing,cik:1}]},cutoff).length,1);
+monitor.render(monitorHost,30);
+assert.equal(monitorHost.children.length,2);
+assert.equal(monitorHost.children[0].children[0].textContent,date+" · SEC EDGAR");
+assert.equal(monitorHost.children[0].children[1].href,
+  "https://www.sec.gov/Archives/edgar/data/1/000000000126000006/0000000001-26-000006-index.htm");
+assert.equal(monitorHost.children[1].children[0].textContent,older.filing_date+" · SEC EDGAR");
+monitor.render(monitorHost,1);
+assert.equal(monitorHost.children.length,1);
+report.as_of=date;
+monitor.render(monitorHost,30);
+assert.equal(monitorHost.children.length,1);
+assert.equal(monitorHost.children[0].children[0].textContent,older.filing_date+" · SEC EDGAR");
+report.as_of="bad";
+monitor.render(monitorHost,30);
+assert.match(monitorHost.children[0].textContent,/No eligible filing/);
 console.log("Calendar source state, row validity, provider isolation and filing cutoff checks passed.");

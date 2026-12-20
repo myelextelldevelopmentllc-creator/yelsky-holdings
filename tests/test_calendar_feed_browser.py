@@ -36,7 +36,10 @@ class CalendarFeedBrowser(unittest.TestCase):
         issuer = data["rows"][0]
         filing = {"form": "8-K", "filing_date": "2026-11-12",
                   "accession": "0000000001-26-000001", "primary_document": "sample.htm"}
-        issuer["event_evidence"] = [filing, dict(filing, filing_date="2026-11-17")]
+        issuer["event_evidence"] = [
+            filing, dict(filing, filing_date="2026-11-17", accession="0000000001-26-000002"),
+            dict(filing, filing_date=None, accession="0000000001-26-000003"),
+        ]
         data["extended_research"] = {
             "calendar": {"rows": [{"symbol": issuer["ticker"], "date": "2026-11-12",
                                    "values": {"epsEstimated": 0, "epsActual": 2}}, None]},
@@ -55,13 +58,13 @@ class CalendarFeedBrowser(unittest.TestCase):
                     browser = pw.chromium.launch()
                     for width in (390, 1280, 1440, 1920, 2560, 3440):
                         with self.subTest(width=width):
-                            self.check(browser, f"http://127.0.0.1:{server.server_port}/", width)
+                            self.check(browser, f"http://127.0.0.1:{server.server_port}/", width, issuer["cik"])
                     browser.close()
                 finally:
                     server.shutdown()
                     thread.join()
 
-    def check(self, browser, origin, width):
+    def check(self, browser, origin, width, issuer_cik):
         page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
         page.set_default_timeout(10000)
         errors = []
@@ -92,6 +95,10 @@ class CalendarFeedBrowser(unittest.TestCase):
             page.locator("#view-news .event-drawer").filter(has=page.locator("#earnings-calendar")).locator("summary").click()
             expect(page.locator("#earnings-calendar")).to_contain_text("FMP calendar · status unavailable")
             expect(page.locator("#earnings-count")).to_have_text("1 event")
+            expect(page.locator("#news-events .news-item")).to_have_count(1)
+            expect(page.locator("#news-events a")).to_have_attribute(
+                "href", f"https://www.sec.gov/Archives/edgar/data/{int(issuer_cik)}/"
+                        "000000000126000001/0000000001-26-000001-index.htm")
             self.assertFalse(errors, errors)
         finally:
             page.close()
