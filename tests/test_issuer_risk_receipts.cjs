@@ -33,3 +33,46 @@ for(const patch of [{accession:"0"},{accession:"0000950170-26-100235"},{document
   {filed:"2000-01-01"},{items:[null]},{items:[]},{items:[...records[0].items,records[0].items[0]]}]){
   assert.throws(()=>read([{...records[0],...patch}],ms,date,date));
 }
+
+// Short search phrases are verbatim. The risk summaries are paraphrases.
+for(const [accession,topic,phrase] of [
+  [
+    "0000950170-25-100235",
+    "Infrastructure",
+    "excessive outages, data losses, and disruptions"
+  ],
+  [
+    "0000950170-25-100235",
+    "Components",
+    "We may experience supply or quality problems."
+  ],
+  [
+    "0000320193-25-000079",
+    "Components",
+    "obtain components in sufficient quantities"
+  ],
+  [
+    "0001193125-26-323660",
+    "Infrastructure",
+    "We may be unable to develop and expand adequate infrastructure."
+  ],
+  [
+    "0001193125-26-323660",
+    "Components",
+    "We may experience supply problems."
+  ],
+  [
+    "0000320193-26-000026",
+    "Components",
+    "obtain components, compute capacity and storage resources"
+  ],
+  [
+    "0000320193-26-000026",
+    "Infrastructure",
+    "access to sufficient compute capacity and storage resources"
+  ]
+]) {
+  const filing=records.find(r=>r.accession===accession);
+  const row=find(filing.cik,date,topic).find(r=>r.accession===accession);
+  assert.equal(row.location,phrase);
+}

@@ -9,12 +9,12 @@
     "items": [
       {
         "topic": "Infrastructure",
-        "location": "Operational risks · Online service disruptions",
+        "location": "excessive outages, data losses, and disruptions",
         "summary": "More traffic and AI workloads require additional datacenter capacity. Construction depends on land, reliable energy, networking equipment and GPU servers. Capacity failures could disrupt online services."
       },
       {
         "topic": "Components",
-        "location": "Operational risks · Supply and quality",
+        "location": "We may experience supply or quality problems.",
         "summary": "Competition for limited sources of components can delay server and device availability. Shortages or obsolete inventory could raise the cost of revenue."
       }
     ]
@@ -29,7 +29,7 @@
     "items": [
       {
         "topic": "Components",
-        "location": "Operating results · Component availability",
+        "location": "obtain components in sufficient quantities",
         "summary": "Some custom components have a single source. Supplier capacity may lag demand for new products. Supply renewals or alternative sources may not be available on acceptable terms."
       }
     ]
@@ -44,12 +44,12 @@
     "items": [
       {
         "topic": "Infrastructure",
-        "location": "Operational risks · Infrastructure expansion",
+        "location": "We may be unable to develop and expand adequate infrastructure.",
         "summary": "Power supply, connection delays, permitting, community opposition and skilled labor can constrain datacenter expansion. Rising demand can require substantial spending before capacity comes online."
       },
       {
         "topic": "Components",
-        "location": "Operational risks · Supply problems",
+        "location": "We may experience supply problems.",
         "summary": "Microsoft reports constraints on semiconductors, networking, power and cooling equipment. Supplier delays could increase procurement costs and postpone deployments."
       }
     ]
@@ -64,12 +64,12 @@
     "items": [
       {
         "topic": "Components",
-        "location": "Operating results · Component availability",
+        "location": "obtain components, compute capacity and storage resources",
         "summary": "Apple reports supply constraints and rising costs for key components. Custom parts may rely on one source and price increases may not offset cost pressure."
       },
       {
         "topic": "Infrastructure",
-        "location": "Operating results · Compute and storage",
+        "location": "access to sufficient compute capacity and storage resources",
         "summary": "AI services rely on computing and storage from Apple and third-party cloud providers. Expanding datacenters requires capital expenditure and long-term commitments."
       }
     ]

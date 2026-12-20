@@ -726,12 +726,12 @@ function renderRiskReceipts(host,row,records,cutoff) {
       body.append(tn("h3",row.ticker+" · CIK "+rows[0].cik+" · 10-K Item 1A · Filed before "+before.value),
         tn("p","Selected annual disclosures, paraphrased. A missing topic can reflect limited coverage. "+
           "Check the full filing and subsequent amendments. These notes do not establish changes in severity.","val-note"));
-      body.append(terminalTable(["Fiscal end","Topic","Location in Item 1A","Risk summary","Filed and accession"],
+      body.append(terminalTable(["Fiscal end","Topic","Find this phrase in Item 1A","Risk summary","Filed and accession"],
         rows.map(r=>{
           const evidence=tn("div");
           evidence.append(filedLink({url:r.url,tag:"10-K Item 1A",accession:r.accession},r.filed+" · 10-K ↗"),
             tn("br"),filedLink({...r,url:r.index,tag:"SEC index"},r.accession+" ↗"));
-          return [r.end,r.topic,r.location,r.summary,evidence];
+          return [r.end,r.topic,"“"+r.location+"”",r.summary,evidence];
         })));
       print.disabled=false;
     } catch(e){status.textContent=e.message;}
