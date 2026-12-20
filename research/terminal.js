@@ -2364,6 +2364,152 @@ function mountIssuerRelationships(panel) {
   };
 }
 
+
+// The schedule reconciles to outstanding face value. The balance sheet records
+// term debt after discounts, issuance costs and hedge accounting adjustments.
+function reportedCapitalStructure(records,before,through) {
+  const rows=filedRecords(records,before,through);
+  const annual=[],issues=[],seen=new Set();
+  const check=x=>{if(!x) throw Error("Check capital structure source, units and reconciliation.");};
+  const amount=x=>Number.isSafeInteger(x) && Math.abs(x)<1e10;
+  const day=x=>typeof x==="string" && /^\d{4}-\d\d-\d\d$/.test(x) &&
+    Number.isFinite(Date.parse(x)) && new Date(x).toISOString().slice(0,10)===x;
+  for(const r of rows) {
+    check(r.issuer==="Apple Inc." && r.cik==="0000320193" && r.unit==="USD millions" &&
+      day(r.period) && r.period<=r.filed && amount(r.principal) && r.principal>0 &&
+      !seen.has(r.accession) && !seen.has(r.form+"/"+r.period));
+    seen.add(r.accession);
+    seen.add(r.form+"/"+r.period);
+    if(r.form==="8-K") {
+      check(Array.isArray(r.series) && r.series.length>0 && r.series.length<=50);
+      const dates=new Set();
+      let principal=0,annualCoupon=0;
+      for(const series of r.series) {
+        check(Array.isArray(series) && series.length===3);
+        const [due,bps,face]=series;
+        check(day(due) && due>r.period && !dates.has(due) &&
+          Number.isInteger(bps) && bps>=0 && bps<=10000 && amount(face) && face>0);
+        dates.add(due);
+        principal+=face;
+        annualCoupon+=bps*face;
+      }
+      check(principal===r.principal && Number.isSafeInteger(annualCoupon));
+      issues.push({...r,coupon:annualCoupon/10000,rate:annualCoupon/principal/100});
+      continue;
+    }
+    check(r.form==="10-K" && Array.isArray(r.due) && r.due.length===6 &&
+      r.due.every(x=>amount(x) && x>=0) && r.due.reduce((a,b)=>a+b,0)===r.principal);
+    check([r.discount,r.hedging,r.paid,r.retained,r.oci,r.equity].every(amount) &&
+      [r.current,r.noncurrent,r.carrying,r.commercial,r.assets,r.liabilities].every(x=>amount(x) && x>=0) &&
+      Number.isInteger(r.cpRate) && r.cpRate>=0 && r.cpRate<=10000);
+    check(r.principal+r.discount+r.hedging===r.carrying &&
+      r.current+r.noncurrent===r.carrying && r.paid+r.retained+r.oci===r.equity &&
+      r.liabilities+r.equity===r.assets && r.carrying+r.commercial<=r.liabilities);
+    const issue=issues.find(x=>x.accession===r.issue);
+    if([r.issue,r.newPrincipal,r.earlierPrincipal].some(x=>x!==undefined))
+      check(issue && issue.period<=r.period && issue.principal===r.newPrincipal &&
+        amount(r.earlierPrincipal) && r.earlierPrincipal>=0 && r.earlierPrincipal+r.newPrincipal===r.principal);
+    const debt=r.carrying+r.commercial,capital=debt+r.equity;
+    annual.push({...r,issue,debt,capital,share:capital>0 && r.equity>=0?100*debt/capital:null});
+  }
+  return {annual:annual.sort((a,b)=>b.period.localeCompare(a.period)),issues};
+}
+
+function mountCapitalStructure(panel) {
+  const box=tn("details",undefined,"health-section");
+  box.id="reported-capital-structure";
+  box.append(tn("summary","Apple · Reported debt, equity and note maturities"));
+  panel.append(box);
+  box.ontoggle=()=>{
+    if(!box.open || box.childElementCount>1) return;
+    const bar=tn("div",undefined,"monitor-controls"),date=tn("input"),scope=tn("select"),period=tn("select"),
+      output=tn("div"),note=tn("p","","val-note");
+    date.type="date";
+    date.max=date.value=report.as_of;
+    note.setAttribute("role","status");
+    for(const [label,key] of [["Book capitalization","book"],["Debt reconciliation","debt"],
+      ["Principal payments","due"],["Issued series","series"]]) scope.add(new Option(label,key));
+    for(const [label,ctrl] of [["Documents filed through",date],["Measure",scope],["Fiscal period",period]]) {
+      const field=tn("label",label+" ");
+      ctrl.setAttribute("aria-label",label);
+      field.append(ctrl);
+      bar.append(field);
+    }
+    const amount=x=>x==null?"—":x.toLocaleString("en-US",{maximumFractionDigits:4});
+    function draw() {
+      output.replaceChildren();
+      const selected=period.value;
+      period.replaceChildren();
+      period.disabled=true;
+      let result;
+      try {result=reportedCapitalStructure(report.issuer_debt_series,report.as_of,date.value);}
+      catch {
+        note.textContent=date.value && date.validity.valid?"Could not reconcile the filed capital structure.":
+          "Choose a filing cutoff through "+report.as_of+".";
+        return;
+      }
+      const {annual,issues}=result;
+      const series=scope.value==="series";
+      note.textContent="Apple Inc. · CIK 0000320193 · USD millions · SEC documents before "+report.as_of+".";
+      if(!series) {
+        period.add(new Option("Compare periods",""));
+        for(const r of annual) period.add(new Option(r.period,r.period));
+        if(annual.some(r=>r.period===selected)) period.value=selected;
+        period.disabled=!annual.length;
+      }
+      const rows=series?issues:annual.filter(r=>!period.value || r.period===period.value);
+      if(!rows.length) {
+        note.textContent+=" No matching document at this cutoff.";
+        return;
+      }
+      if(series) for(const r of rows) {
+        output.append(tn("p","Issued "+r.period+" · Senior unsecured notes · Semiannual interest on May 12 and November 12."),
+          terminalTable(["Maturity","Stated coupon","Issued principal","Annual coupon"],
+            r.series.map(([due,bps,face])=>[due,(bps/100).toFixed(3)+"%",amount(face),amount(face*bps/10000)])),
+          tn("p","Original principal "+amount(r.principal)+" · Weighted coupon "+r.rate.toFixed(3)+
+            "% · Annualized coupon "+amount(r.coupon)+". Based on original face amounts. Subsequent balances and actual interest expense can differ.","val-note"));
+      } else if(scope.value==="due") {
+        output.append(tn("p","Future face amounts at each fiscal year-end. Compare schedules separately. The same maturities can recur across filings.","val-note"));
+        for(const r of rows) output.append(terminalTable(
+          ["Schedule at",...r.due.map((_,i)=>i===5?"Thereafter":String(Number(r.period.slice(0,4))+i+1)),"Total"],
+          [[r.period,...r.due.map(amount),amount(r.principal)]]));
+      } else {
+        const debt=scope.value==="debt";
+        const measures=debt?[
+          ["Term principal","principal"],["Premium, discount and issuance costs","discount"],
+          ["Hedge adjustments","hedging"],["Carrying value","carrying"],["Current portion","current"],
+          ["Noncurrent portion","noncurrent"],["Commercial paper","commercial"],
+          ["Paper weighted rate","cpRate"],["Total borrowings","debt"]
+        ]:[
+          ["Term debt carrying value","carrying"],["Commercial paper","commercial"],["Total borrowings","debt"],
+          ["Common stock and paid-in capital","paid"],["Retained earnings / deficit","retained"],
+          ["Accumulated other comprehensive income / loss","oci"],["Book equity","equity"],
+          ["Borrowings plus book equity","capital"],["Debt share of book capital","share"]
+        ];
+        output.append(terminalTable(["Measure",...rows.map(r=>r.period)],measures.map(([label,key])=>[
+          label,...rows.map(r=>key==="cpRate"?(r.cpRate/100).toFixed(2)+"%":
+            key==="share"?(r.share==null?"—":r.share.toFixed(2)+"%"):amount(r[key]))])),
+          tn("p","Senior unsecured term notes plus unsecured commercial paper. Debt share uses carrying value and book equity. "+
+            "Other liabilities and market valuations are excluded. Negative book equity suppresses the ratio.","val-note"));
+        if(debt) for(const r of rows) if(r.issue) {
+          const link=tn("p",r.period+" · Prior series "+amount(r.earlierPrincipal)+" + new series "+amount(r.newPrincipal)+
+            " = "+amount(r.principal)+" principal · ");
+          link.append(documentLink("Issue terms",r.issue.source));
+          output.append(link);
+        }
+      }
+      for(const r of rows) {
+        const line=tn("p",r.period+" · "+r.form+" filed "+r.filed+" · ");
+        line.append(documentLink(r.section,r.source),tn("span"," · "),documentLink(r.accession,r.index));
+        output.append(line);
+      }
+    }
+    date.oninput=scope.onchange=period.onchange=draw;
+    box.append(bar,note,output);
+    draw();
+  };
+}
+
 function initDisclosurePairs() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="disclosure-pairs";
@@ -2447,6 +2593,7 @@ function initDisclosurePairs() {
   mountIssuerRelationships(panel);
   mountFilingLanguages(panel);
   mountPublicOffers(panel);
+  mountCapitalStructure(panel);
   const local=tn("details");
   local.append(tn("summary","Optional local disclosures"),
     tn("p","Open permitted local extracts. Review original and English evidence side by side. Document labels come from your file. Records stay in this tab.","val-note"),
