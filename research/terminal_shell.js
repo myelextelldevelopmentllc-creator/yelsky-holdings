@@ -21,6 +21,11 @@ function researchDestinations() {
     ["identity", "bulk-match", "Bulk ticker reconciliation", "security match symbols spreadsheet CSV XLSX"],
     ["identity", "identifier-desk", "Identifier converter", "security identifiers OpenFIGI SEC mapping"],
     ["desk", "growth-forecast", "GDP growth forecast", "annual baseline score persistence WDI backtest"],
+    ["desk", "country-cycle", "Annual country cycles", "G20 WDI country scoring peer ranks unemployment macro GDP pressures"],
+    ["desk", "bank-stress-history", "Federal Reserve bank stress", "CET1 supervisory capital minimum scenarios bank hurdle"],
+    ["desk", "bank-credit-history", "FDIC credit conditions", "SLOOS loan quality bank funding late deposits noncurrent charge offs credit cycle"],
+    ["desk", "bea-payments", "BEA balance of payments", "international transactions revisions capital financial accounts trade deficit"],
+    ["desk", "official-fx-reference", "Official FX reference rates", "ECB H10 H.10 exchange rates currency crosses"],
     ["universe", "issuer-checks", "Issuer research checks", "SEC batch validation audit scenarios"],
     ["brain", "evidence-tables", "Extract SEC tables", "cited inputs evidence financial filings"],
     ["brain", "research-screen", "Financial question screen", "SEC companies income revenue natural language"],
@@ -42,6 +47,7 @@ function researchDestinations() {
     ["terminal", "intraday-sample", "Intraday research", "spreads depth VWAP"],
     ["terminal", "constituent-review", "Market breadth", "constituents ranks"],
     ["investments", "proxy-review", "Proxy review", "executive compensation board directors committees elections voting governance"],
+    ["investments", "investment-book", "Journal positions and cash", "confirmations decision FIFO realized gains broker fees matched buys"],
     ["investments", "grant-review", "Patent evidence", "patents assignee grants"],
     ["investments", "issuer-disclosures", "Issuer disclosures", "ownership roles public filings"],
     ["investments", "interest-history", "Corporate interests over time", "ownership history"],
@@ -50,6 +56,7 @@ function researchDestinations() {
     ["atlas", "energy-assets", "Energy facilities", "power infrastructure issuer assets"],
     ["atlas", "global-releases", "Regional releases", "climate trade electricity prices residential bills income energy affordability household burden EIA Census DOE LEAD"],
     ["risk", "option-risk", "Options and implied volatility", "greeks derivatives"],
+    ["risk", "risk-history", "Risk return history", "H10 H.10 currency returns paired benchmark drawdown Sharpe Sortino VaR tail loss"],
     ["identity", "disclosure-pairs", "Bilingual disclosures", "tender offers procurement competitors auditors history subsidiaries ventures relationships capitalization debt maturities notes"],
     ["identity", "commodity-codes", "Commodity classification", "codes converter"],
     ["identity", "trade-exposure", "Trade requirements", "tariffs policy exposure"],
@@ -58,6 +65,10 @@ function researchDestinations() {
     ["exposure", "contract-scope", "Contract screener", "concentration single source"],
     ["models", "bond-study", "Bond yield and duration", "bonds convexity fixed income"],
     ["models", "debt-directory", "Debt search", "municipal bonds disclosures"],
+    ["models", "annual-receipts", "Annual filing receipts", "active model SEC financial statements ratios annual periods"],
+    ["models", "period-bridge", "Fiscal period bridge", "active model annual interim year to date quarter"],
+    ["models", "public-filing-desk", "Model filing evidence", "active model SEC 10K 10Q source review extended research"],
+    ["models", "reported-segment-results", "Reported segment results", "active model recasts geographic mix operating income segment filing"],
     ["data", "provider-status-summary", "API Control Center", "provider connections data availability API status receipts retry latency coverage"],
     ["data", "provider-status", "Private connection settings", "private diagnostic checks"],
     ["data", "device-vault", "Encrypted device sync", "vault pair devices private storage"],
@@ -168,7 +179,7 @@ function initTerminalShell() {
   function destinationPanel(id) {
     const host = $(id);
     // The aggregate reader has a section around the disclosure control.
-    return id === "release-analysis" ? host?.querySelector(":scope > details") : host;
+    return ["release-analysis","country-cycle"].includes(id) ? host?.querySelector(":scope > details") : host;
   }
   function current() {
     const route = normalizeView(location.hash);
@@ -243,11 +254,25 @@ function initTerminalShell() {
       if (code) showPublication(code);
     }
   };
+  // Model filing panels are created by the Extended research tab. Do not
+  // change the active company or reset an already selected filing cutoff.
+  function filingTab(id) {
+    if (!["reported-segment-results","public-filing-desk"].includes(id) ||
+        $("public-filing-desk") || typeof valuationCompany==="undefined" || !valuationCompany) return null;
+    if (id==="reported-segment-results") {
+      try {
+        if (!segmentEditions(report.segment_recasts??[],valuationCompany.cik,report.as_of).length) return null;
+      } catch { return null; }
+    }
+    return Array.from($("valuation-studio")?.querySelectorAll('[role="tab"]')??[])
+      .find(el=>el.textContent==="Extended research" && !el.disabled) || null;
+  }
   function openDetail(target) {
     activeDetail = null;
     const {route, tab} = target;
     const item = destinationFor(target);
     if (!item) return;
+    if (item.route==="models" && !$(item.panel)) filingTab(item.panel)?.click();
     const panel = destinationPanel(item.panel);
     if (!panel || panel.hidden) return status("This function is unavailable in the current report.");
     for (let parent = panel; parent; parent = parent.parentElement)
@@ -529,6 +554,7 @@ function initTerminalShell() {
     function availablePanel(id) {
       const panel=$(id);
       if (panel) return !panel.hidden;
+      if (id==="reported-segment-results" || id==="public-filing-desk") return !!filingTab(id);
       switch (id) {
         case "provider-status-summary": return !!$("data-health");
         case "filing-monitor": return !!$("view-news");

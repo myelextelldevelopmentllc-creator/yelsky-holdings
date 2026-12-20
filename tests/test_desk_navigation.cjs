@@ -3,7 +3,10 @@ const {researchDestinations,matchResearchDestination}=vm.runInNewContext(
   fs.readFileSync("research/terminal_shell.js","utf8")+";({researchDestinations,matchResearchDestination})");
 const entries=researchDestinations();
 const ids=input=>Array.from(matchResearchDestination(entries,input), d=>d.panel);
-assert.equal(entries.length,48);
+assert.equal(entries.length,59);
+assert.deepEqual(ids("balance of payments"),["bea-payments"]);
+assert.deepEqual(ids("H10 paired"),["risk-history"]);
+assert.deepEqual(ids("bank credit cycle"),["bank-credit-history"]);
 assert.deepEqual(ids("soybean yield"),["crop-replay"]);
 assert.deepEqual(ids("layoffs"),["disclosure-history"]);
 assert.deepEqual(ids("restatements"),["restatement-receipts"]);
@@ -38,4 +41,4 @@ for (const [query,panel] of [
   assert.deepEqual(ids(query),[panel]);
   assert.equal(entries.find(x=>x.panel===panel).route,panel==="release-analysis"?"desk":"identity");
 }
-console.log("48 destinations, scoped routes, keywords, question matching and empty states passed");
+console.log("59 destinations, scoped routes, keywords, question matching and empty states passed");
