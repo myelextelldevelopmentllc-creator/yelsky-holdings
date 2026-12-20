@@ -17,6 +17,22 @@ assert.equal(bridge.rows.find(r=>(r.cells||r)[0]==='Value per share')[1].v,null)
 assert.equal(sections[1].rows.at(-1).cells[1].v,null); // No invented balance check.
 assert.equal(vm.runInContext("showValue(valueCell(1256332350))",ctx),'1,256.3');
 assert.equal(vm.runInContext("showValue(valueCell(.1,'percent'))",ctx),'10.0%');
+// Equal 3% axes are reached through different arithmetic. A binary
+// residual used to produce an enormous value instead of a blank.
+for(const mode of ["bridge","proxy"]){
+  ctx.mode=mode;
+  const grid=vm.runInContext(`(()=>{
+    const adjusted={...a,discount_rate:.05};
+    const model=modelProjection(row.metrics.revenue,adjusted,mode);
+    return financialSections(row,adjusted,model,mode,false,false,"2026-11-16")
+      .find(s=>s.title==="Sensitivity");
+  })()`,ctx);
+  assert.equal(grid.rows[0][5].v,null);
+  assert.ok(Number.isFinite(grid.rows[0][4].v));
+  assert.ok(Number.isFinite(grid.rows[1][5].v));
+  assert.throws(()=>vm.runInContext("scenarioDCF(1000,{...a,discount_rate:.05-.02,terminal_growth:.02+.01})",ctx),/discount rate above/);
+  assert.ok(Number.isFinite(vm.runInContext("scenarioDCF(1000,{...a,discount_rate:.0301,terminal_growth:.03}).enterprise",ctx)));
+}
 ctx.sections=sections;
 const workbook=vm.runInContext("financialWorkbook(sections,'DEMO <&>','2026-11-16')",ctx);
 if(process.argv[2])fs.writeFileSync(process.argv[2],Buffer.from(workbook));

@@ -3,7 +3,9 @@ function scenarioDCF(revenue,a){
   if(!Number.isFinite(revenue)||revenue<=0)throw Error('Positive annual revenue is required.');
   const bounds={revenue_growth:[-.3,.5],operating_margin:[-1,1],tax_rate:[0,.6],fcff_to_nopat:[-5,5],discount_rate:[.01,1],terminal_growth:[-.05,.1],net_debt:[-1e15,1e15],shares:[0,1e15],years:[1,15],ev_ebitda_multiple:[0,100],ebitda_margin:[-1,2]};
   for(const [key,[lo,hi]] of Object.entries(bounds))if(!Number.isFinite(a[key])||a[key]<lo||a[key]>hi)throw Error('Invalid '+key.replaceAll('_',' ')+'.');
-  if(!Number.isInteger(a.years)||a.discount_rate<=a.terminal_growth)throw Error('Use whole forecast years and a discount rate above terminal growth.');
+  // WACC and growth may reach the same rate via different grid offsets.
+  // A floating point residue cannot support a perpetuity denominator.
+  if(!Number.isInteger(a.years)||a.discount_rate-a.terminal_growth<=Number.EPSILON)throw Error('Use whole forecast years and a discount rate above terminal growth.');
   const forecast=[];let pv=0;
   for(let year=1;year<=a.years;year++){revenue*=1+a.revenue_growth;const cash=revenue*a.operating_margin*(1-a.tax_rate)*a.fcff_to_nopat;const discounted=cash/(1+a.discount_rate)**year;pv+=discounted;forecast.push({year,revenue,cash,discounted});}
   const terminal=forecast.at(-1).cash*(1+a.terminal_growth)/(a.discount_rate-a.terminal_growth);
