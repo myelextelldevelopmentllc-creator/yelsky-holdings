@@ -43,3 +43,33 @@ for(const params of [["Other",from,to,cutoff],["All",to,from,cutoff],["ECB",from
     ["All",from,to,"bad"],["All",from,"2026-01-01","2026-01-02"]])
   assert.throws(()=>policy(...params),/announcement dates/);
 console.log("2025 policy archive, publication cutoff, rate continuity and absent months passed");
+
+const liquidity=vm.runInNewContext(fs.readFileSync("research/indicators.js","utf8")+";liquidityHistory");
+const fed="Federal Reserve",eu="Eurosystem",report="2026-12-20";
+for(const bank of [fed,eu]) {
+  const rows=liquidity(bank,report,report);
+  assert.equal(rows.length,8);
+  for(const [i,r] of rows.entries()) {
+    assert.equal(r.balances.length,4);
+    assert.ok(r.balances.every(v=>Number.isSafeInteger(v) && v>=0));
+    assert.equal(new Date(r.observed).getUTCDay(),bank===fed?3:5);
+    assert.ok(r.observed<r.issued);
+    assert.equal(liquidity(bank,r.issued,report).length,i);
+    assert.ok(r.url.includes(r.issued.replaceAll("-","").slice(bank===fed?0:2)));
+    if(i) assert.equal(Date.parse(r.observed)-Date.parse(rows[i-1].observed),604800000);
+  }
+}
+const us=liquidity(fed,report,report),ecb=liquidity(eu,report,report);
+assert.equal(us.at(-1).balances.join(","),"6749679,2919473,8921,339458");
+assert.equal(us.at(-1).balances[1]-us.at(-2).balances[1],-123437);
+assert.equal(liquidity(fed,"2026-11-27",report).at(-1).observed,"2026-11-18");
+assert.equal(liquidity(fed,"2026-11-28",report).at(-1).observed,"2026-11-25");
+assert.equal(ecb.at(-1).balances.join(","),"5898671,338672,55,1864567");
+assert.equal(ecb.at(-1).balances[0]-ecb.at(-2).balances[0],7004); // ECB transaction change is 7,003
+assert.equal(liquidity(eu,"2026-11-17","2026-11-17").at(-1).observed,"2026-11-06");
+for(const invalid of ["",null,"bad","2026-02-29","2026-12-21","2026-12-17T00:00:00Z"]) {
+  assert.throws(()=>liquidity(eu,invalid,report),/publication cutoff/);
+}
+assert.throws(()=>liquidity(fed,report,"bad"),/publication cutoff/);
+assert.throws(()=>liquidity("Other",report,report),/banking system/);
+console.log("Federal Reserve and Eurosystem weekly balances, holiday and release cutoffs passed");

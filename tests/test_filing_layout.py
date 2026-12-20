@@ -66,10 +66,13 @@ def check_filing_layout(browser, root, port, screenshots):
     packet["history"] = []
     for year, assets, equity in ((2026, 120, 60), (2025, 80, 40)):
         tags = {"revenue":"Revenues", "net_income":"NetIncomeLoss",
-                "assets":"Assets", "equity":"StockholdersEquity"}
+                "assets":"Assets", "equity":"StockholdersEquity",
+                "cash":"CashAndCashEquivalentsAtCarryingValue","debt_current":"LongTermDebtCurrent",
+                "debt_noncurrent":"LongTermDebtNoncurrent"}
         packet["history"].append({
             "period_end": f"{year}-09-30",
-            "values": dict(revenue=200, net_income=12, assets=assets, equity=equity),
+            "values": dict(revenue=200, net_income=12, assets=assets, equity=equity,
+                           cash=12, debt_current=6 if year==2026 else 2, debt_noncurrent=18),
             "evidence": {key: dict(tag=tag, filed=f"{year}-11-01",
                                     accession=f"0000320193-{year%100:02}-000001")
                          for key, tag in tags.items()}
@@ -107,5 +110,22 @@ def check_filing_layout(browser, root, port, screenshots):
         expect(panel).to_contain_text("No comparable opening year")
         expect(panel).not_to_contain_text("2026-09-30")
         print(width, "DuPont returns, evidence and filing cutoff passed", flush=True)
+        view=panel.get_by_role("combobox", name="Statement", exact=True)
+        view.select_option(label="Long-term debt")
+        cutoff.fill("2026-11-02")
+        debt_cells=panel.locator("tbody tr").first.locator(":scope > td")
+        for i, value in enumerate(["2026-09-30","6","18","24","+4","12","0.4"]):
+            expect(debt_cells.nth(i)).to_have_text(value)
+        panel.get_by_text("SEC inputs · 4", exact=True).first.click()
+        expect(panel.locator("details tbody tr")).to_have_count(8)
+        expect(panel.locator("a").first).to_have_attribute("href",
+            "https://www.sec.gov/Archives/edgar/data/320193/000032019326000001/0000320193-26-000001-index.htm")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        cutoff.fill("2026-11-01")
+        expect(debt_cells.nth(0)).to_have_text("2025-09-30")
+        expect(debt_cells.nth(4)).to_have_text("—")
+        expect(panel.locator('a[href*="000032019326000001"]')).to_have_count(0)
+        view.select_option(label="ROE drivers")
+        print(width, "Long-term debt, adjacent-year change and receipt cutoff passed", flush=True)
     assert not errors, errors
     page.close()

@@ -1908,6 +1908,15 @@ function issuerAccounts(row, packet, before) {
   const history=packet.history.map(h=>{
     const evidence={};
     for (const [key,r] of Object.entries(h?.evidence||{})) {
+      const stock=["assets","current_assets","property_plant_equipment","cash","debt_current","debt_noncurrent",
+        "current_liabilities","liabilities","retained_earnings","equity"].includes(key);
+      if(r?.cik!=null && (!(typeof r.cik==="string" || Number.isSafeInteger(r.cik)) ||
+         !/^\d{1,10}$/.test(r.cik) || Number(r.cik)!==Number(row.cik))) continue;
+      if(r?.end!=null && r.end!==h.period_end || r?.form!=null && !["10-K","10-K/A"].includes(r.form)) continue;
+      if(r?.start!=null) {
+        const days=1+(Date.parse(h.period_end)-Date.parse(r.start))/86400000;
+        if(stock || !validDay(r.start) || !(days>=350 && days<=380)) continue;
+      }
       if (r && Object.hasOwn(issuerAccountTags,key) && issuerAccountTags[key].includes(r.tag) &&
           (r.taxonomy===undefined || r.taxonomy==="us-gaap") &&
           (r.unit===undefined || r.unit==="USD") && (r.currency===undefined || r.currency==="USD"))
@@ -1919,7 +1928,9 @@ function issuerAccounts(row, packet, before) {
     .filter(y=>y.lines.some(r=>r.url)):[];
   // PP&E payments are subtracted as positive outlays. Keep the reported
   // sign and receipt in Cash, but never turn a negative payment into inflow.
+  const receipts=new Map(history.map(h=>[h.period_end,h.evidence]));
   for (const year of years) {
+    for(const line of year.lines) if(line.url) line.start=receipts.get(year.period)?.[line.key]?.start;
     const payment=year.lines.find(r=>r.key==="capex")?.value;
     if (!Number.isFinite(payment) || payment<0)
       year.calculations.find(c=>c.name==="Free cash flow").value=null;
@@ -1951,6 +1962,8 @@ function issuerReturnDrivers(years) {
         return missing("Incomplete inputs · "+y.period);
       if(receipts.some(r=>r.accession!==receipts[0].accession || r.filed!==receipts[0].filed))
         return missing("Different filings · "+y.period);
+      const starts=new Set(receipts.map(r=>r.start).filter(date=>date!=null));
+      if(starts.size>1) return missing("Different duration starts · "+y.period);
       for(const r of receipts) inputs.push({...r,period:y.period});
     }
     const [profit,sales,assets,equity,openingAssets,openingEquity]=inputs.map(r=>r.value);
@@ -1965,6 +1978,40 @@ function issuerReturnDrivers(years) {
        !agrees(roa,margin*turnover) || !agrees(roe,margin*turnover*multiplier))
       return missing("Calculation does not reconcile");
     return {period,inputs,margin,turnover,multiplier,roa,roe};
+  });
+}
+
+// Balance-sheet long-term debt only. No short-term borrowings, debt
+// substitutes, investments or estimated portions enter this comparison.
+function issuerDebtHistory(years) {
+  const rows=years.map(year=>{
+    const {period,lines}=year;
+    const item=key=>lines.find(r=>r.key===key && r.url && r.comparable!==false && Number.isFinite(r.value));
+    const current=item("debt_current"),later=item("debt_noncurrent");
+    const unavailable=reason=>({period,reason,inputs:[]});
+    if(!current || !later) return unavailable("Missing debt portion");
+    const matches=r=>r && r.filed===current.filed && r.accession===current.accession;
+    if(!matches(later)) return unavailable("Debt portions from different filings");
+    const total=current.value+later.value;
+    if(current.value<0 || later.value<0 || !Number.isFinite(total)) return unavailable("Check debt amounts");
+    const inputs=[current,later],notes=[];
+    const cash=item("cash"),equity=item("equity");
+    let afterCash=null,multiple=null;
+    if(matches(cash) && cash.value>=0) {
+      inputs.push(cash);
+      afterCash=total-cash.value;
+    } else notes.push("Check cash receipt");
+    if(matches(equity) && equity.value>0 && Number.isFinite(total/equity.value)) {
+      inputs.push(equity);
+      multiple=total/equity.value;
+    } else notes.push("Check equity receipt or sign");
+    return {period,inputs,notes,current:current.value,later:later.value,total,afterCash,multiple};
+  });
+  return rows.map((r,i)=>{
+    const prior=rows[i+1];
+    const comparable=Number.isFinite(r.total) && Number.isFinite(prior?.total) &&
+      years[i].prior===prior.period;
+    return {...r,change:comparable?r.total-prior.total:null};
   });
 }
 
@@ -2011,7 +2058,7 @@ function issuerAccountsPanel(row) {
     label.append(input);
     form.append(label);
   }
-  for (const name of ["Income","Balance","Cash","Ratios","ROE drivers","TTM and EPS"]) view.append(tn("option",name));
+  for (const name of ["Income","Balance","Cash","Ratios","ROE drivers","Long-term debt","TTM and EPS"]) view.append(tn("option",name));
   control("Statement",view);
   control("Filings before",before);
   control("Compare issuer",search);
@@ -2084,6 +2131,36 @@ function issuerAccountsPanel(row) {
       "Free cash flow requires a nonnegative PP&E payment. Cash preserves the signed amount. Returns use mean positive opening and closing balances. Invested capital uses long-term debt including its current portion, plus equity less cash. Effective tax is tax expense over positive pretax income, limited to 0–100%. See annual inputs for dates.":
       "Open SEC history for amounts, original tags, filing dates and accessions by fiscal end. Balance entries are period-end values. Income and cash flows are annual. Matching tags alone do not establish comparability.","val-note"));
   }
+  function leverage(accounts) {
+    output.append(tn("p","Long-term debt · USD. Total includes both current and noncurrent portions. "+
+      "Change uses the previous adjacent fiscal year. Debt less cash deducts cash and equivalents only. "+
+      "The multiple uses positive book equity from the same filing. Short-term borrowings are excluded.","val-note"));
+    for(const a of accounts) {
+      output.append(tn("h3",heading(a)));
+      if(!a.years.length) {
+        output.append(tn("p","No eligible annual filings."));
+        continue;
+      }
+      const rows=issuerDebtHistory(a.years).map(r=>{
+        let evidence=r.reason;
+        if(!evidence) {
+          evidence=tn("details");
+          evidence.append(tn("summary","SEC inputs · "+r.inputs.length),
+            terminalTable(["Tag","USD","Filed · accession"],r.inputs.map(line=>[
+              line.tag,number(line.value),filedLink(line,line.filed+" · "+line.accession+" ↗")
+            ])));
+          if(r.notes.length) evidence.append(tn("p",r.notes.join(" · "),"val-note"));
+        }
+        const delta=(r.change>0?"+":"")+number(r.change);
+        return [r.period,number(r.current),number(r.later),number(r.total),delta,
+          number(r.afterCash),number(r.multiple),evidence];
+      });
+      const table=terminalTable(["Fiscal end","Current","Noncurrent","Total","Change","Debt less cash","Debt / equity ×","Evidence"],rows);
+      for(const tr of table.querySelectorAll(":scope > table > tbody > tr"))
+        for(let i=1;i<=6;i++) tr.cells[i].style.textAlign="right";
+      output.append(table);
+    }
+  }
   function drivers(accounts) {
     output.append(tn("p","DuPont analysis · Net margin × asset turnover = ROA. ROA × equity multiplier = ROE. "+
       "Turnover uses sales divided by mean assets. The multiplier uses mean assets divided by mean equity. "+
@@ -2148,6 +2225,7 @@ function issuerAccountsPanel(row) {
       const accounts=[primary,peer].filter(Boolean).map(({issuer,packet})=>issuerAccounts(issuer,packet,before.value));
       status.textContent=accounts.map(a=>heading(a)+" · "+a.years.length+" eligible fiscal ends").join("   |   ");
       if (view.value==="ROE drivers") drivers(accounts);
+      else if (view.value==="Long-term debt") leverage(accounts);
       else if (view.value==="TTM and EPS") interim(accounts);
       else annual(accounts);
       output.append(tn("p","SEC Companyfacts · US GAAP · 10-K, 10-Q and amendments · Snapshot cutoff "+report.as_of+

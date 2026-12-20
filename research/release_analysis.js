@@ -354,46 +354,80 @@ function farmlandReview(packet,cutoff) {
 // Selected USDA publications, transcribed at reported precision. Source
 // editions are immutable here. Both 2023 weeks were read in the Dec 21 issue.
 function wheatArchive(analysis) {
+  return cropArchive(analysis,"Wheat");
+}
+
+function cropArchive(analysis,commodity) {
+  if (commodity!=="Wheat" && commodity!=="Corn") throw Error("Unknown USDA commodity.");
   const annual=analysis==="Crop balance";
-  if (!annual && analysis!=="Export sales") throw Error("Unknown USDA wheat view.");
+  if (!annual && analysis!=="Export sales") throw Error("Unknown USDA crop view.");
   const wasde="https://esmis.nal.usda.gov/sites/default/release-files/";
   const fas="https://apps.fas.usda.gov/";
-  const editions=annual?[
-    ["WASDE 652","2024-09-12",wasde+"3t945q76s/rf5610383/t148h943n/wasde0924.pdf#page=11",[
-      [2023,"Estimate",570,1812,138,1111,707,702],
-      [2024,"Forecast",702,1982,105,1136,825,828]]],
-    ["WASDE 677","2026-11-10",wasde+"796142/wasde1126.pdf#page=11",[
-      [2024,"Reported",696,1979,150,1141,829,855],
-      [2025,"Estimate",855,1989,125,1141,908,920],
-      [2026,"Forecast",920,1534,145,1106,750,743]]]
-  ]:[
-    ["FAS 2023-12-21","2023-12-21",fas+"export-sales/Year2023/CAM%2012-14-23.pdf#page=4",[
-      [2023,"2023-12-07",1490.5,289.6,6142.5],
-      [2023,"2023-12-14",322.7,337.4,6127.9]]],
-    ["FAS 2026-02-20","2026-02-20",fas+"export-sales/Year2026/CAM%202-12-26.pdf#page=4",[
-      [2025,"2026-02-12",288,322.6,5175]]],
-    ["FAS 2026-02-26","2026-02-26",fas+"export-sales/Year2026/CAM%202-19-26.pdf#page=4",[
-      [2025,"2026-02-12",288,322.6,5175],
-      [2025,"2026-02-19",243,540,4878]]],
-    ["FAS 2026-03-05","2026-03-05",fas+"export-Sales/Year2026/CAM%202-26-26.pdf#page=4",[
-      [2025,"2026-02-19",243,540,4878],
-      [2025,"2026-02-26",203.1,348.9,4732.2]]],
-    ["FAS 2026-03-12","2026-03-12",fas+"export-Sales/Year2026/CAM%203-5-26.pdf#page=4",[
-      [2025,"2026-02-26",203.1,348.9,4732.2],
-      [2025,"2026-03-05",455.4,432,4755.6]]]
-  ];
+  const wheat=commodity==="Wheat";
+  function wheatEditions() {
+    return annual?[
+      ["WASDE 652","2024-09-12",wasde+"3t945q76s/rf5610383/t148h943n/wasde0924.pdf#page=11",[
+        [2023,"Estimate",570,1812,138,1111,707,702],
+        [2024,"Forecast",702,1982,105,1136,825,828]]],
+      ["WASDE 677","2026-11-10",wasde+"796142/wasde1126.pdf#page=11",[
+        [2024,"Reported",696,1979,150,1141,829,855],
+        [2025,"Estimate",855,1989,125,1141,908,920],
+        [2026,"Forecast",920,1534,145,1106,750,743]]]
+    ]:[
+      ["FAS 2023-12-21","2023-12-21",fas+"export-sales/Year2023/CAM%2012-14-23.pdf#page=4",[
+        [2023,"2023-12-07",1490.5,289.6,6142.5],
+        [2023,"2023-12-14",322.7,337.4,6127.9]]],
+      ["FAS 2026-02-20","2026-02-20",fas+"export-sales/Year2026/CAM%202-12-26.pdf#page=4",[
+        [2025,"2026-02-12",288,322.6,5175]]],
+      ["FAS 2026-02-26","2026-02-26",fas+"export-sales/Year2026/CAM%202-19-26.pdf#page=4",[
+        [2025,"2026-02-12",288,322.6,5175],
+        [2025,"2026-02-19",243,540,4878]]],
+      ["FAS 2026-03-05","2026-03-05",fas+"export-Sales/Year2026/CAM%202-26-26.pdf#page=4",[
+        [2025,"2026-02-19",243,540,4878],
+        [2025,"2026-02-26",203.1,348.9,4732.2]]],
+      ["FAS 2026-03-12","2026-03-12",fas+"export-Sales/Year2026/CAM%203-5-26.pdf#page=4",[
+        [2025,"2026-02-26",203.1,348.9,4732.2],
+        [2025,"2026-03-05",455.4,432,4755.6]]]
+    ];
+  }
+  function cornEditions() {
+    // Net sales from the summary. Subtracting rounded transaction rows
+    // would change both the February 12 and March 5 reported totals.
+    return annual?[
+      ["WASDE 676","2026-10-09",wasde+"796099/wasde1026.pdf#page=12",[
+        [2024,"Reported",1763,14892,22,12253,2873,1551],
+        [2025,"Estimate",1551,16964,31,13022,3429,2095],
+        [2026,"Forecast",2095,16034,25,13005,3300,1849]]],
+      ["WASDE 677","2026-11-10",wasde+"796142/wasde1126.pdf#page=12",[
+        [2024,"Reported",1763,14892,22,12253,2873,1551],
+        [2025,"Estimate",1551,16964,31,13022,3429,2095],
+        [2026,"Forecast",2095,15893,25,12980,3275,1758]]]
+    ]:[
+      ["FAS 2026-02-20","2026-02-20",fas+"export-sales/Year2026/CAM%202-12-26.pdf#page=1",[
+        [2025,"2026-02-12",1469.5,1626.9,25913.4]]],
+      ["FAS 2026-02-26","2026-02-26",fas+"export-sales/Year2026/CAM%202-19-26.pdf#page=1",[
+        [2025,"2026-02-19",685.8,1967.4,24631.8]]],
+      ["FAS 2026-03-05","2026-03-05",fas+"export-Sales/Year2026/CAM%202-26-26.pdf#page=1",[
+        [2025,"2026-02-26",2022.6,1696,24958.3]]],
+      ["FAS 2026-03-12","2026-03-12",fas+"export-sales/Year2026/CAM%203-5-26.pdf#page=1",[
+        [2025,"2026-03-05",1503.3,1684.8,24776.8]]]
+    ];
+  }
+  const editions=wheat?wheatEditions():cornEditions();
   const rows=[],publications=[];
   for (const [vintage,issued,url,values] of editions) {
-    const source=annual?"USDA WASDE p. 11":"USDA FAS · All wheat transactions";
+    const source=annual?"USDA WASDE p. "+(wheat?11:12):
+      wheat?"USDA FAS · All wheat transactions":"USDA FAS · Corn summary and transactions";
     publications.push({vintage,issued,url});
     for (const [year,...fields] of values) {
       const keys=annual?["status","opening","production","imports","domestic","exports","ending"]:
         ["period","netSales","shipped","outstanding"];
-      rows.push({vintage,issued,known:issued,source,seasonStart:year+"-06-01",seasonEnd:(year+1)+"-05-31",
+      rows.push({vintage,issued,known:issued,source,seasonStart:year+(wheat?"-06-01":"-09-01"),
+        seasonEnd:(year+1)+(wheat?"-05-31":"-08-31"),
         ...Object.fromEntries(keys.map((key,i)=>[key,fields[i]]))});
     }
   }
-  return {analysis,rows,publications,area:"US",commodity:"Wheat",adjustment:"Unadjusted",
+  return {analysis,rows,publications,area:"US",commodity,adjustment:"Unadjusted",
     definition:annual?"USDA supply and use":"USDA FAS · current marketing year",
     ...(annual?{useBasis:"Domestic plus exports",unit:"million bushels"}:
       {destination:"All destinations",unit:"thousand metric tons"})};
@@ -486,8 +520,14 @@ function cropTrade(p,cutoff) {
         Date.parse(key)-Date.parse(previous.period)===7*86400000;
       const gap=r.netSales!==null && r.shipped!==null?r.netSales-r.shipped:null;
       const change=matched && r.outstanding!==null && previous.outstanding!==null?r.outstanding-previous.outstanding:null;
+      let unexplained=null;
+      if (gap!==null && change!==null) {
+        // Suppress binary subtraction noise only. Retain published rounding gaps.
+        const scale=Math.max(r.outstanding,previous.outstanding,Math.abs(r.netSales),r.shipped);
+        unexplained=Math.abs(change-gap)<=4*Number.EPSILON*scale?0:change-gap;
+      }
       rows.push([r.seasonStart,r.seasonEnd,key,r.netSales,r.shipped,r.outstanding,gap,change,
-        gap!==null && change!==null?change-gap:null,evidence(r),revision,matched?evidence(previous):null]);
+        unexplained,evidence(r),revision,matched?evidence(previous):null]);
     }
     previous=r;
   }
