@@ -68,4 +68,18 @@ const atr=tr.slice(14).reduce((a,v)=>a+(v-a)/14,tr.slice(0,14).reduce((a,b)=>a+b
 close(result.atr,atr);
 close(M.returnCorrelation(points,points).value,1);
 assert.equal(M.returnCorrelation(points,points.slice(0,30)),null);
+// Constant, nonzero log returns make Pearson correlation undefined.
+for (const ratio of [2, .5, 1.01, 1]) {
+  const fixed = points.map(({date},i)=>({date,value:ratio**i}));
+  assert.equal(M.returnCorrelation(fixed,fixed),null);
+  assert.equal(M.returnCorrelation(fixed,points),null);
+  assert.equal(M.returnCorrelation(points,fixed),null);
+}
+const inverse=points.map(({date,value})=>({date,value:1/value}));
+close(M.returnCorrelation(points,inverse).value,-1);
+const tiny=points.map(({date},i)=>({date,value:1+(i%2)*1e-10}));
+close(M.returnCorrelation(tiny,tiny).value,1);
+const irregular=points.map(({date},i)=>({date,value:i===0?3:2**i}));
+assert.equal(M.returnCorrelation(irregular,points.slice(1)),null);
+console.log("Constant-return and paired-only correlation checks passed");
 console.log("GP daily studies, EMA signal, cadence, independent vectors and entry validation passed");

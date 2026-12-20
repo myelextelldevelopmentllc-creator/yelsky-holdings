@@ -85,6 +85,17 @@ class PriceStudies(unittest.TestCase):
         apply.click()
         expect(values.nth(4)).to_have_text("1")
         expect(panel.locator("tbody td").nth(4)).to_have_text("1")
+        # Every benchmark return equals log(2). A rounded mean must not
+        # create a spurious numeric coefficient, including a displayed zero.
+        entry.fill("\n".join(
+            f"{date(2024, 1, 1) + timedelta(days=i)},{2**i},{2**i},{2**i},{2**i},200"
+            for i in range(45)
+        ))
+        apply.click()
+        expect(values.nth(4)).to_have_text("—")
+        expect(panel.locator("tbody td").nth(4)).to_have_text("—")
+        expect(panel.locator("tbody td").nth(5)).to_contain_text("44")
+        print(width, "Constant-return benchmark withheld", flush=True)
         clear.click()
         expect(values.nth(4)).to_have_text("—")
         target.select_option("price")
@@ -97,6 +108,22 @@ class PriceStudies(unittest.TestCase):
         expect(panel).to_contain_text("Sparse history")
         expect(values.nth(3)).to_have_text("—")
         expect(panel.locator("tbody td").first).to_have_text("—")
+        # Only February has both a preceding and following month.
+        entry.fill(history())
+        apply.click()
+        detail = panel.locator("details")
+        detail.locator("summary").click()
+        expect(detail).to_contain_text("Need three consecutive calendar months.")
+        entry.fill("\n".join(
+            f"{day},{v},{v},{v},{v},200" for day, v in
+            [("2024-01-31", 100), ("2024-02-29", 110), ("2024-03-01", 99)]
+        ))
+        apply.click()
+        if not detail.evaluate("node => node.open"):
+            detail.locator("summary").click()
+        expect(detail.locator("tbody tr")).to_have_count(1)
+        expect(detail.locator("tbody td")).to_have_text(["Feb", "1", "10", "1", "10", "10"])
+        print(width, "Seasonality detail, missing month and terminal month checked", flush=True)
         clear.click()
         expect(panel).to_have_count(0)
         expect(entry).to_have_value("")
