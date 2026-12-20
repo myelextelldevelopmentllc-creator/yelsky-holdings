@@ -186,3 +186,21 @@ for(const ambiguous of [
   "On May 1, 2026 we reviewed costs. On June 1, 2026 we approved layoffs.",
   "One division announced layoffs. On June 1, 2026 we approved a workforce reduction."
 ]) assert.ok(!line(ambiguous).cue.includes("date cue"));
+
+// Pacific Biosciences 8-K, 0001299130-26-000117, Item 2.05.
+// Projected completion must not read as completed implementation.
+for (const future of [
+  "The Company expects that the Reduction in Force will be completed by year end.",
+  "Our workforce reduction is expected to be completed next month.",
+  "On July 30, 2026, our layoffs will have been completed.",
+  "We anticipate that layoffs will be implemented in stages.",
+  "On July 30, 2026, employees will be laid off as part of a reduction in force.",
+  "Our workforce reduction should be fully completed next quarter."
+]) {
+  const candidate=line(future);
+  assert.equal(candidate.cue,(future.includes(", employees")?"Party unresolved":"Issuer wording")+" · Check qualification");
+  assert.equal(candidate.effective,null);
+}
+assert.match(line("We completed the reduction in force on July 30, 2026.").cue,/Implementation wording/);
+assert.match(line("Our workforce reduction will be implemented in stages.").cue,/Plan wording/);
+console.log("Expected completion remains distinct from implemented workforce reductions");
