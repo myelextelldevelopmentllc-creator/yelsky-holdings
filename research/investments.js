@@ -138,6 +138,103 @@ function investmentSourceLink(source) {
   return link;
 }
 
+// Filter the confirmed execution stream only after the full decision has
+// reconciled. This is a restated history, not a log of when entries were typed.
+function investmentCashPath(entries,through) {
+  if(typeof through!=="string" || !/^\d{4}-\d\d-\d\d$/.test(through) ||
+     !Number.isFinite(Date.parse(through)) || new Date(through).toISOString().slice(0,10)!==through)
+    throw Error("Choose an execution date.");
+  const events=[], references=new Set();
+  for(const {record,position,listed} of entries) {
+    if(record.choice!=="invest") {
+      if(record.fills?.length || record.sales?.length) throw Error("Check confirmations on watch decisions.");
+      continue;
+    }
+    if(!listed || !position || record.deleted || record.tombstone || (record.currency!=null && record.currency!=="USD"))
+      throw Error("Reconcile the selected decisions before comparing cash flows.");
+    const add=(fill,sale)=>{
+      if(fill.deleted || fill.tombstone || (fill.currency!=null && fill.currency!=="USD"))
+        throw Error("Check confirmation status and currency.");
+      const ref=fill.reference.trim();
+      if(references.has(ref)) throw Error("Confirmation reference already recorded.");
+      references.add(ref);
+      if(fill.executed_at_utc.slice(0,10)>through) return;
+      const gross=fill.quantity*fill.price;
+      events.push({record,fill,side:sale?"Sale":"Buy",gross,
+        change:sale?sale.net:-(gross+fill.fee),basis:sale?.basis??null,gain:sale?.gain??null,
+        matched:sale?.matched??[]});
+    };
+    for(const fill of record.fills||[]) add(fill,null);
+    for(const sale of position.closed) add(sale.fill,sale);
+  }
+  events.sort((a,b)=>a.fill.executed_at_utc.localeCompare(b.fill.executed_at_utc)||
+    a.fill.reference.localeCompare(b.fill.reference));
+  let fees=0,cash=0,realized=0,cost=0,buys=0,sales=0;
+  for(const event of events) {
+    fees+=event.fill.fee;
+    cash+=event.change;
+    if(event.side==="Buy") {buys+=event.gross;cost-=event.change;}
+    else {sales+=event.gross;cost-=event.basis;realized+=event.gain;}
+    if(!Number.isFinite(buys+sales+fees) || buys+sales+fees>1e13 ||
+       Math.abs(cash+cost-realized)>0.005 || cost< -0.005)
+      throw Error("Cash, cost and realized results do not reconcile to the cent.");
+    event.cumulative=cash;
+  }
+  return {events,fees,cash,realized,cost:Math.max(cost,0),buys,sales};
+}
+
+function investmentCashView(entries,cards) {
+  const panel=tn("details"),controls=tn("div",undefined,"monitor-controls"),body=tn("div");
+  panel.id="investment-cash-path";
+  const choose=tn("select"), end=tn("input"), status=tn("p","","val-note");
+  const decisions=entries.filter(e=>e.record.choice==="invest");
+  const label=(name,control)=>{
+    const el=tn("label",name+" ");
+    el.append(control);controls.append(el);
+  };
+  choose.add(new Option("All shown decisions",""));
+  decisions.forEach(({record:r},i)=>choose.add(new Option(r.ticker+" · "+r.exchange+" · "+r.created_at_utc,String(i))));
+  end.type="date";end.value=end.max=new Date().toISOString().slice(0,10);
+  label("Confirmation scope",choose);
+  label("Executed through UTC",end);
+  status.setAttribute("role","status");
+  function draw() {
+    body.replaceChildren();
+    try {
+      if(!end.value || end.value>end.max) throw Error("Choose a date through today in UTC.");
+      const shown=choose.value===""?entries:[decisions[Number(choose.value)]];
+      const path=investmentCashPath(shown,end.value);
+      if(!path.events.length) {
+        status.textContent="No confirmed executions in this selection.";
+        return;
+      }
+      const usd=investmentUSD;
+      status.textContent=path.events.length+" confirmations · Gross sales "+usd(path.sales)+" − gross purchases "+
+        usd(path.buys)+" − fees "+usd(path.fees)+" = net cash change "+usd(path.cash)+
+        " · Net cash change + open cost "+usd(path.cost)+" = realized P/L "+usd(path.realized)+" USD";
+      body.append(terminalTable(["Executed UTC","Listing","Side","Reference","Shares","Gross","Fee","Net change",
+        "Running change","FIFO cost","Realized P/L","Matched buys"],
+        path.events.map(({record:r,fill:f,side,gross,change,cumulative,basis,gain,matched})=>[
+          f.executed_at_utc,r.ticker+" · "+r.exchange,side,f.reference,f.quantity,usd(gross),usd(f.fee),
+          usd(change),usd(cumulative),usd(basis),usd(gain),
+          matched.map(m=>m.reference+" × "+m.quantity+" ("+usd(m.cost)+")").join(", ")||"—"
+        ])));
+      if(shown.length===1) body.append(tb("Review original decision",()=>{
+        const card=cards.get(shown[0].record);
+        card.open=true;card.querySelector("summary").focus();
+        card.scrollIntoView({block:"center"});
+      }));
+    } catch(error){status.textContent=error.message;}
+  }
+  choose.onchange=end.oninput=draw;
+  controls.append(tb("Reset cash view",()=>{choose.value="";end.value=end.max;draw();}));
+  panel.append(tn("summary","Confirmation cash flows · USD"),controls,
+    tn("p","Restated from current entries by execution time. Scope follows the current journal filter. Running change starts at zero. Excludes starting cash, transfers and income. No account balance inferred. Values round independently to cents.","val-note"),
+    status,body);
+  panel.ontoggle=()=>{if(panel.open) draw();};
+  return panel;
+}
+
 function renderInvestmentBook(records, cards) {
   const panel=$("investment-book"), issuer=$("investment-security");
   const today=investmentToday(), book=investmentBook(records,report.rows,report.as_of,today,Date.now());
@@ -180,6 +277,7 @@ function renderInvestmentBook(records, cards) {
         return [open,r.review_date,notices.join(" · ")||"—",p?.quantity,investmentUSD(p?.cost),
           investmentUSD(p?.closed.length?p.realized:null),source?investmentSourceLink(source):null];
       })));
+    if (trades.length) result.append(investmentCashView(shown,cards));
   }
   filter.onchange=draw;
   panel.hidden=false;
