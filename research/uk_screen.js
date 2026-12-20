@@ -143,7 +143,86 @@ const UKScreen = (() => {
         f.age===(c.age<2 ? "new" : c.age<5 ? "young" : c.age<10 ? "mature" : "older")))
       && (!f.missing || incomplete(c)));
   }
-  return {fields,normalize,parse,filter,incomplete,events,deadlines,registerDate};
+  function checkedStamp(data) {
+    if (!data || !Number.isSafeInteger(data.checked)) throw Error("Missing register response time.");
+    return registerDate(data.checked);
+  }
+  function safeText(value, limit) {
+    return typeof value==="string" && value.length<=limit && !/[\x00-\x1f\x7f]/.test(value);
+  }
+  function registration(id) {
+    return typeof id==="string" && /^[A-Z0-9]{8}$/.test(id);
+  }
+  function company(c) {
+    if (!c || !registration(c.id) || !safeText(c.name,200) || !c.name.trim() ||
+        !safeText(c.status??"",100) || !safeText(c.type??"",100))
+      throw Error("Register returned an invalid company.");
+    return {id:c.id,name:c.name.trim(),status:(c.status??"").trim(),type:(c.type??"").trim()};
+  }
+  function packetDate(raw, asOf) {
+    if (raw===undefined || raw==="") return "";
+    if (typeof raw!=="string" || !/^\d{4}-\d\d-\d\d$/.test(raw) || !Number.isFinite(Date.parse(raw)) ||
+        new Date(raw).toISOString().slice(0,10)!==raw || (asOf && raw>asOf))
+      throw Error("Register returned a future or invalid date.");
+    return raw;
+  }
+  function flag(value) {
+    if (value!=null && typeof value!=="boolean") throw Error("Register returned an invalid flag.");
+    return value??null;
+  }
+  function searchPacket(data, query) {
+    checkedStamp(data);
+    if (!Array.isArray(data.matches) || data.matches.length>10 || !safeText(query,80) || query.trim().length<2)
+      throw Error("Register search is unavailable.");
+    const matches=data.matches.map(company);
+    if (new Set(matches.map(c=>c.id)).size!==matches.length) throw Error("Repeated register number.");
+    return {checked:data.checked,matches};
+  }
+  function profilePacket(data, expected) {
+    const asOf=checkedStamp(data), c=data.profile;
+    if (!registration(expected) || c?.id!==expected || (data.id!=null && data.id!==expected))
+      throw Error("Register profile does not match the requested company.");
+    const profile=company(c);
+    if (!safeText(c.jurisdiction??"",100) || !safeText(c.accountsType??"",100))
+      throw Error("Register profile returned invalid period data.");
+    const sic=c.sic??[];
+    if (!Array.isArray(sic) || sic.length>5 || !sic.every(code=>typeof code==="string" && /^\d{4,5}$/.test(code)))
+      throw Error("Register profile returned invalid SIC data.");
+    profile.sic=[...new Set(sic)];
+    profile.jurisdiction=c.jurisdiction??"";
+    profile.accountsType=c.accountsType??"";
+    for (const key of ["formed","dissolved","lastAccounts","accountsFrom","accountsTo"])
+      profile[key]=packetDate(c[key],asOf);
+    if (profile.dissolved && profile.formed && profile.dissolved<profile.formed)
+      throw Error("Invalid dissolution date.");
+    for (const key of ["nextAccounts","nextConfirmation"]) profile[key]=packetDate(c[key]);
+    for (const key of ["accountsOverdue","confirmationOverdue","accountsConflict"]) profile[key]=flag(c[key]);
+    // Lookup covers the entire register. Only verified private forms can enter the screener.
+    const row=normalize(profile,asOf,"Companies House");
+    return {checked:data.checked,profile,row,asOf};
+  }
+  function chargesPacket(data, expected) {
+    const asOf=checkedStamp(data);
+    if (!registration(expected) || data.id!==expected || !Number.isSafeInteger(data.total) || data.total<0 ||
+        !Array.isArray(data.charges) || data.charges.length>Math.min(20,data.total) ||
+        (data.total>0 && !data.charges.length))
+      throw Error("Register charges are unavailable.");
+    const seen=new Set();
+    const charges=data.charges.map(charge=>{
+      if (!charge || typeof charge!=="object" || Array.isArray(charge) ||
+          (charge.number!=null && (!Number.isSafeInteger(charge.number) || charge.number<=0 || seen.has(charge.number))) ||
+          !["","outstanding","satisfied","fully-satisfied","part-satisfied"].includes(charge.status??"") ||
+          !["","charge-description","nature-of-charge"].includes(charge.type??""))
+        throw Error("Register charges returned an invalid record.");
+      if (charge.number!=null) seen.add(charge.number);
+      const clean={number:charge.number??null,status:charge.status??"",type:charge.type??""};
+      for (const key of ["created","filed","satisfied"]) clean[key]=packetDate(charge[key],asOf);
+      for (const key of ["fixed","floating","allAssets","negativePledge"]) clean[key]=flag(charge[key]);
+      return clean;
+    });
+    return {id:expected,total:data.total,checked:data.checked,charges,asOf};
+  }
+  return {fields,normalize,parse,filter,incomplete,events,deadlines,registerDate,searchPacket,profilePacket,chargesPacket};
 })();
 
 function createUKScreen(base) {

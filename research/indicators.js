@@ -660,7 +660,7 @@ function initUkRegister() {
       const res=await fetch(priceHost+"/uk-register",{method:"POST",credentials:"omit",redirect:"error",
         headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify({action,value}),
         signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]),referrerPolicy:"no-referrer",cache:"no-store"});
-      if(controller.signal.aborted) return;
+      if(controller.signal.aborted || marketDevice()!==key) return;
       if(!res.ok) {
         if(res.status===401||res.status===403) return registerLinks(action,value);
         message.textContent=({400:"Check your company name or number.",
@@ -669,22 +669,24 @@ function initUkRegister() {
       }
       const data=await res.json();
       if(controller.signal.aborted||marketDevice()!==key) return;
+      const checkedData=action==="search" ? UKScreen.searchPacket(data,value) :
+        action==="profile" ? UKScreen.profilePacket(data,value) : UKScreen.chargesPacket(data,value);
       const stamp=" · Companies House · "+new Date(data.checked).toISOString().slice(0,16).replace("T"," ")+" UTC";
       if(action==="search") {
-        message.textContent=data.matches.length+" matches shown (first 10)"+stamp;
-        for(const c of data.matches) {
+        message.textContent=checkedData.matches.length+" matches shown (first 10)"+stamp;
+        for(const c of checkedData.matches) {
           const line=tn("div",undefined,"source-line");
           line.append(tb(c.name+" · "+c.id,()=>request("profile",c.id)),tn("span",c.status));
           matches.append(line);
         }
       } else if(action==="profile") {
-        const c=data.profile;
+        const c=checkedData.profile;
         if(c.id!==value) throw Error();
         message.textContent=c.id+stamp;
         detail.append(tn("h3",c.name),row("Registration number",c.id),row("Company status",c.status),
           row("Legal form",c.type),row("Jurisdiction",c.jurisdiction),row("Incorporated",c.formed),
           row("SIC codes",c.sic.join(", ")),row("Last accounts made up to",c.lastAccounts));
-        const asOf=UKScreen.registerDate(data.checked);
+        const asOf=checkedData.asOf;
         const deadlines=UKScreen.deadlines(c,asOf);
         const end=c.accountsTo||c.lastAccounts;
         const conflict=(c.accountsTo && c.lastAccounts && c.accountsTo!==c.lastAccounts) ||
@@ -697,18 +699,22 @@ function initUkRegister() {
           terminalTable(["Return","Due","Register flag","Date check"],deadlines.map(d=>[d.label,d.due||"Unknown",d.source,d.state])),
           tn("p","Review exceptions, extensions and recent filings at Companies House. Dates alone do not establish noncompliance.","val-note"));
         if(c.dissolved) detail.append(row("Ceased",c.dissolved));
-        detail.append(tb("Add to screener",()=>screener.add(c,data.checked))," · ",
-          tb("Add and view formations",()=>screener.add(c,data.checked,true))," · ",
-          tb("Registered charges",()=>request("charges",c.id))," · ",
+        if (checkedData.row) {
+          detail.append(tb("Add to screener",()=>screener.add(c,data.checked))," · ",
+            tb("Add and view formations",()=>screener.add(c,data.checked,true))," · ");
+        } else {
+          detail.append(tn("p","This legal form is outside the supported private company screen.","val-note"));
+        }
+        detail.append(tb("Registered charges",()=>request("charges",c.id))," · ",
           connectedLink("Company record ↗",base+"company/"+c.id)," · ",
           connectedLink("Filing history ↗",base+"company/"+c.id+"/filing-history"));
       } else {
         if(data.id!==value) throw Error();
-        message.textContent=value+" · "+data.charges.length+" of "+data.total+" charges shown"+stamp;
+        message.textContent=value+" · "+checkedData.charges.length+" of "+data.total+" charges shown"+stamp;
         detail.append(tb("Company profile",()=>request("profile",value))," · ",
           connectedLink("All charges ↗",base+"company/"+value+"/charges"),
           tn("p","A registered charge indicates security over assets. It does not give the amount currently owed.","val-note"));
-        detail.append(chargeReview(data,base));
+        detail.append(chargeReview(checkedData,base));
       }
     } catch {
       if(!controller.signal.aborted) {clear();message.textContent="Register unavailable. Try the official site.";}
