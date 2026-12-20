@@ -117,3 +117,37 @@ assert.equal(line("We issued a press release about an OCC consent order.").cue,"
 assert.equal(line("We issued a press release stating the OCC terminated a consent order and issued another.").cue,"Disposition uncertain");
 assert.equal(line("We issued a news release announcing we entered into a consent order with the OCC.").cue,"Initiation language");
 assert.equal(line("The Office of the Comptroller of the Currency issued a news release."),undefined);
+
+// Short controlled variants of reporting patterns in SEC primary documents.
+// 0001422105-13-000166 (Item 2.05), 0000950170-23-036187 (Item 2.05)
+// and 0001104659-24-079001 (Item 8.01). They do not represent full filings.
+const plan=line("On December 17, 2013, the Company announced planned workforce reductions involving approximately 190 employees and contract workers.");
+assert.equal(plan.detail,"approximately 190 employees and contract workers");
+assert.match(plan.cue,/Plan wording · Announcement date cue 2013-12-17/);
+assert.equal(plan.effective,null);
+const approve=line("On July 27, 2023, the board approved a plan to reduce the Company’s workforce by approximately 255 employees, about 34% of the total.");
+assert.equal(approve.detail,"approximately 255 employees");
+assert.match(approve.cue,/Approval wording · Percentage mentioned 34% · Approval date cue 2023-07-27/);
+assert.equal(approve.effective,null);
+const notice=line("On May 12, 2025, we notified staff of a reduction in force.");
+assert.equal(notice.signal,"Review");
+assert.match(notice.cue,/Notification wording · Notice date cue 2025-05-12/);
+assert.equal(notice.effective,null);
+assert.match(line("On 2025-02-28 we implemented a plan to reduce our workforce.").cue,/Implementation date cue 2025-02-28/);
+for(const phrase of [
+  "On May 7, 2025 we may reduce our workforce.",
+  "On 2025-02-29 we implemented a workforce reduction.",
+  "On 2025-03-12 we announced and approved layoffs.",
+  "On 2025-03-12 our vendor announced layoffs.",
+  "On 2025-03-12 we did not implement the approved layoffs.",
+  "On 2025-03-12 we announced another project. Layoffs had begun.",
+  "On 2025-03-12 we announced layoffs effective 2025-04-01."
+]) assert.ok(!line(phrase).cue.includes("date cue"));
+assert.equal(line("On 2025-03-12 we announced layoffs effective 2025-04-01.").effective,"2025-04-01");
+assert.equal(line("We reduce our workforce costs by lowering energy use."),undefined);
+assert.equal(line("Our bank entered into an amendment to the 2020 OCC consent order.").cue,"Amendment language");
+assert.equal(line("The OCC consent order was amended.").cue,"Amendment language");
+assert.equal(line("The OCC may enter into an amendment to the consent order.").cue,"Disposition uncertain");
+assert.equal(line("The OCC terminated the amended consent order.").cue,"Disposition uncertain");
+assert.equal(line("A change to staffing was approved."),undefined);
+console.log("Disclosure dates, notice, workforce plan and order amendment checks passed");
