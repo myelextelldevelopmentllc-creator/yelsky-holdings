@@ -112,11 +112,20 @@ const GraphitePlots = (() => {
       const m = +p.date.slice(0,4)*12 + Number(p.date.slice(5,7))-1;
       months.set(m,p);
     }
-    const season = Array.from({length:12},()=>[]);
+    const season = Array.from({length:12},()=>[]), seasonalYears = new Map();
+    const terminalMonth = +end.slice(0,4)*12 + Number(end.slice(5,7))-1;
     // Require adjacent month ends and a subsequent month. Exclude the terminal month.
     for (const [m,p] of months) {
       const before = months.get(m-1);
-      if (before && months.has(m+1)) season[m%12].push(100*(p.close/before.close-1));
+      const year = p.date.slice(0,4);
+      if (!seasonalYears.has(year)) seasonalYears.set(year,Array(12).fill(null));
+      const reason=m===terminalMonth?"Terminal month":!before?"Previous month missing":
+        !months.has(m+1)?"Following month missing":"";
+      const value=!reason && before.close>0 && p.close>0 ? 100*(p.close/before.close-1) : null;
+      const valid=finite(value);
+      seasonalYears.get(year)[m%12]={date:p.date,from:before?.date,
+        value:valid?value:null, reason:valid?"":reason||"Invalid close"};
+      if (valid) season[m%12].push(value);
     }
     const n = pairs.length;
     const mx = pairs.reduce((s,p)=>s+p[0],0)/n, my = pairs.reduce((s,p)=>s+p[1],0)/n;
@@ -126,7 +135,7 @@ const GraphitePlots = (() => {
     const aligned=lastPair===end;
     const beta = aligned && n>=30 && variance>1e-15 ? cov/variance : null;
     return {end, start, high, low, observations:window.length, short:bars[0].date>start,
-      atr:bars.length>=14?atr:null, beta, n, season, firstPair, lastPair, referenceEnd, aligned};
+      atr:bars.length>=14?atr:null, beta, n, season, seasonalYears, firstPair, lastPair, referenceEnd, aligned};
   }
   // One result per eligible day. The plot cursor reads this prefix, never a
   // shifted value from the future. Resampled bars are only used for display.
@@ -403,6 +412,75 @@ function initGraphitePlots() {
       } finally { if (id === revisions[kind]) input.value = ""; }
     };
   }
+  const monthNames="Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+  function seasonMatrix(detail, d) {
+    const grid=tn("div",undefined,"gp-season-matrix"), output=tn("output");
+    grid.setAttribute("role","table");
+    grid.setAttribute("aria-label","Monthly close returns in percent through "+d.end);
+    const header=tn("div");
+    header.setAttribute("role","row");
+    for (const name of ["Year",...monthNames]) {
+      const column=tn("span",name);
+      column.setAttribute("role","columnheader");
+      header.append(column);
+    }
+    grid.append(header);
+    const legend=tn("p","Last observed close to close (%) · Sign gives direction. Shading deepens at 2% and 5% absolute return. "+
+      "0.00% is unchanged. Gap needs adjacent months. End is excluded. A dash means no observation. Only observed years are shown.","val-note");
+    output.textContent="Select a month to inspect its dates.";
+    const years=Array.from(d.seasonalYears.keys()).reverse();
+    // Keep the work surface bounded even with a very sparse, long source.
+    let offset=0;
+    const controls=tn("div",undefined,"gp-tools");
+    const newer=tb("Newer years",()=>draw(offset-10)), older=tb("Older years",()=>draw(offset+10));
+    const range=tn("span");
+    controls.append(newer,range,older);
+    function draw(start) {
+      grid.replaceChildren(header);
+      offset=start;
+      const chunk=years.slice(offset,offset+10);
+      range.textContent=chunk[0]+" – "+chunk.at(-1);
+      newer.disabled=offset===0;
+      older.disabled=offset+10>=years.length;
+      output.textContent="Select a month to inspect its dates.";
+      for (const year of chunk) {
+        const row=tn("div"), label=tn("span",year);
+        row.setAttribute("role","row");
+        label.setAttribute("role","rowheader");
+        row.append(label);
+        for (const [month,item] of d.seasonalYears.get(year).entries()) {
+          const cell=tn("span");
+          cell.setAttribute("role","cell");
+          const v=item?.value, magnitude=Math.abs(v);
+          const name=monthNames[month]+" "+year;
+          const observed=Number.isFinite(v);
+          let text=!item?"—":item.reason==="Terminal month"?"End":"Gap";
+          if (observed) {
+            const sign=v>0?"+":v<0?"−":"";
+            text=sign+(magnitude>0 && magnitude<.005?"<0.01":
+              magnitude>9999?magnitude.toExponential(2):magnitude.toFixed(2))+"%";
+            if (v) cell.className=(v>0?"rise":"fall")+
+              (magnitude>=5-1e-12?" strong":magnitude>=2-1e-12?" medium":"");
+          }
+          const note=name+" · "+(!item?"No observation":!observed?item.date+" · "+item.reason:
+            item.from+" to "+item.date+" · "+text);
+          const inspect=()=>{output.textContent=note;};
+          const button=tn("button",text);
+          button.type="button";
+          button.title=note;
+          button.setAttribute("aria-label",note);
+          button.onfocus=button.onpointerenter=button.onclick=inspect;
+          cell.append(button);
+          row.append(cell);
+        }
+        grid.append(row);
+      }
+    }
+    draw(0);
+    detail.append(legend);
+    if (years.length>10) detail.append(controls);
+    detail.append(grid,output);
+  }
   let showSeason = false;
   function displayStudies(source,through) {
     const ref = inputs.get("benchmark");
@@ -466,11 +544,12 @@ function initGraphitePlots() {
     detail.open = showSeason;
     detail.ontoggle = () => { if (detail.isConnected) showSeason = detail.open; };
     detail.append(tn("summary","Monthly seasonality and calculation basis"));
+    seasonMatrix(detail,d);
     const rows=[];
     for (const [month,values] of d.season.entries()) {
       if (!values.length) continue;
       const mean = values.reduce((s,r)=>s+r,0)/values.length;
-      rows.push(["Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[month],values.length,
+      rows.push([monthNames[month],values.length,
         num(mean),values.filter(v=>v>0).length,num(Math.min(...values)),num(Math.max(...values))]);
     }
     detail.append(tn("p","Raw local bars through the chart end, including earlier history. No split or dividend correction. "+
