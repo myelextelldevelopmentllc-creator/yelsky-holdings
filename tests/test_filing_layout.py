@@ -98,8 +98,9 @@ def check_filing_layout(browser, root, port, screenshots):
             expect(cells.nth(i)).to_have_text(value)
         panel.get_by_text("Six SEC inputs", exact=True).click()
         expect(panel.locator("a")).to_have_count(6)
-        expect(panel.locator("details tbody tr")).to_have_count(6)
-        expect(panel.locator("details tbody tr").first.locator("td")).to_have_count(4)
+        receipts = panel.locator("details").filter(has=page.get_by_text("Six SEC inputs", exact=True))
+        expect(receipts.locator("tbody tr")).to_have_count(6)
+        expect(receipts.locator("tbody tr").first.locator("td")).to_have_count(4)
         expect(panel.locator("a").last).to_have_attribute("href",
             "https://www.sec.gov/Archives/edgar/data/320193/000032019325000001/0000320193-25-000001-index.htm")
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
@@ -117,7 +118,8 @@ def check_filing_layout(browser, root, port, screenshots):
         for i, value in enumerate(["2026-09-30","6","18","24","+4","12","0.4"]):
             expect(debt_cells.nth(i)).to_have_text(value)
         panel.get_by_text("SEC inputs · 4", exact=True).first.click()
-        expect(panel.locator("details tbody tr")).to_have_count(8)
+        debt = panel.locator("details").filter(has=page.get_by_text("SEC inputs · 4", exact=True))
+        expect(debt.locator("tbody tr")).to_have_count(8)
         expect(panel.locator("a").first).to_have_attribute("href",
             "https://www.sec.gov/Archives/edgar/data/320193/000032019326000001/0000320193-26-000001-index.htm")
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
