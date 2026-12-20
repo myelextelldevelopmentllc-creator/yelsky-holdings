@@ -795,8 +795,11 @@ function pricePanel(symbol,openPublic) {
 }
 
 // Public annual WDI snapshot, independent of the private file-import workspace.
-function countryCycle(pages, year, cutoff) {
-  const peers = "ARG AUS BRA CAN CHN DEU FRA GBR IDN IND ITA JPN KOR MEX RUS SAU TUR USA ZAF".split(" ");
+const cycleCountries = "ARG AUS BRA CAN CHN DEU FRA GBR IDN IND ITA JPN KOR MEX RUS SAU TUR USA ZAF".split(" ");
+function countryCycle(pages, year, cutoff, peers=cycleCountries) {
+  if(!Array.isArray(peers) || !peers.length || peers.length>cycleCountries.length ||
+     peers.some(code=>!cycleCountries.includes(code)) || new Set(peers).size!==peers.length)
+    throw Error("Select distinct national economies from the list.");
   const fields = ["NY.GDP.MKTP.KD.ZG", "FP.CPI.TOTL.ZG", "SL.UEM.TOTL.ZS", "BN.CAB.XOKA.GD.ZS"];
   if (!Array.isArray(pages) || !pages.length || pages.length > 10 ||
       !/^\d{4}-\d{2}-\d{2}$/.test(cutoff) || !Number.isFinite(Date.parse(cutoff)) ||
@@ -817,7 +820,7 @@ function countryCycle(pages, year, cutoff) {
     updates.set(id,updated);
     for (const r of records) {
       if (r?.indicator?.id !== id) throw Error("Mixed indicator identities.");
-      if (!peers.includes(r.countryiso3code)) continue;
+      if (!cycleCountries.includes(r.countryiso3code)) continue;
       const key = [r.countryiso3code,id,r.date].join("/");
       if (typeof r.date !== "string" || !/^\d{4}$/.test(r.date) ||
           r.date >= updated.slice(0,4) || data.has(key) ||
@@ -846,17 +849,89 @@ function countryCycle(pages, year, cutoff) {
   const matched = updates.size === fields.length && new Set(updates.values()).size === 1;
   if (matched && eligible.length >= 3) {
     for (const row of eligible) {
-      const ranks = row.factors.map((v,i) => {
+      row.components = row.factors.map((v,i) => {
         const lower = eligible.filter(r => r.factors[i] < v).length;
         const ties = eligible.filter(r => r.factors[i] === v).length;
-        return 100 * (lower + (ties-1)/2) / (eligible.length-1);
+        return {lower,ties,rank:100 * (lower + (ties-1)/2) / (eligible.length-1)};
       });
-      row.score = ranks.reduce((sum,n) => sum+n,0) / ranks.length;
+      row.score = row.components.reduce((sum,c) => sum+c.rank,0) / row.components.length;
     }
   }
   for (const row of rows) if (!matched) row.pressure = null;
   rows.sort((a,b) => (b.score ?? -1) - (a.score ?? -1) || a.code.localeCompare(b.code));
-  return {rows, complete:eligible.length, matched, dates:fields.map(id => id+" "+(updates.get(id) ?? "unavailable"))};
+  const sources=fields.map(id=>({id,updated:updates.get(id)??null,url:"https://data.worldbank.org/indicator/"+id}));
+  const stale=sources.some(s=>s.updated && Date.parse(cutoff)-Date.parse(s.updated)>365*86400000);
+  return {rows, complete:eligible.length, matched, sources, stale,
+    dates:fields.map(id => id+" "+(updates.get(id) ?? "unavailable"))};
+}
+
+function countryCycleHistory(pages,year,cutoff,peers,focus,span) {
+  if(!Array.isArray(peers)||!peers.includes(focus)||![3,5,10].includes(span))
+    throw Error("Choose an economy from this cohort and a supported history.");
+  const years=[];
+  for(let y=year;y>=Math.max(1961,year-span+1);y--) {
+    const result=countryCycle(pages,y,cutoff,peers);
+    const row=result.rows.find(r=>r.code===focus);
+    const absent=["growth","inflation","unemployment","balance"].filter(key=>row[key]===null);
+    const reason=absent.length?"Missing "+absent.join(", "):!result.matched?"Unmatched WDI updates":
+      result.complete<3?"Fewer than three complete economies":"Scored";
+    years.push({year:y,...row,complete:result.complete,reason,sources:result.sources,
+      eligible:result.rows.filter(r=>r.factors).map(r=>r.code).sort()});
+  }
+  if(!years.length) throw Error("Choose a completed calendar year.");
+  return years;
+}
+
+function cycleHistoryCSV(years,cutoff,peers) {
+  const names=["growth","inflation","unemployment","balance"];
+  return [["report_cutoff","requested_economies","economy","year","score_status","complete_economies",
+    "prior_growth_pct","growth_pct","annual_phase","inflation_pct","unemployment_pct","current_account_pct_gdp",
+    "pressure_count","score","vintage_basis",...names.flatMap(name=>["rank","ties_including_self","contribution","indicator","updated","source"].map(v=>name+"_"+v))],
+    ...years.map(r=>[cutoff,peers.join(" "),r.code,r.year,r.reason,r.eligible.join(" "),r.prior,r.growth,r.phase,
+      r.inflation,r.unemployment,r.balance,r.pressure,r.score,"World Bank WDI · latest revisions",
+      ...r.sources.flatMap(({id,updated,url},i)=>{
+        const part=r.components?.[i];
+        return [part?.rank,part?.ties,part?part.rank/4:null,id,updated,url];
+      })])];
+}
+
+function showCycleHistory(pages,study,year,cutoff,peers,pct) {
+  const box=tn("div"), toolbar=tn("div",undefined,"monitor-controls"), detail=tn("div");
+  box.id="cycle-history";
+  const field=(label,options)=>{
+    const wrap=tn("label",label+" "), control=tn("select");
+    for(const code of options) control.add(new Option(code,code));
+    wrap.append(control);toolbar.append(wrap);
+    return control;
+  };
+  const focus=field("Cycle economy",peers), span=field("Calendar years",["3","5","10"]);
+  focus.value=peers.includes("USA")?"USA":study.rows[0].code;
+  span.value="5";
+  function draw() {
+    detail.replaceChildren();
+    try {
+      const years=countryCycleHistory(pages,year,cutoff,peers,focus.value,Number(span.value));
+      const current=years[0], data=cycleHistoryCSV(years,cutoff,peers);
+      const notes=tn("p","Peer ranks use complete observations in each year. Ties include the selected economy and split the tied ranks. Each percentile contributes one quarter of its value. Peer membership can change. Missing years stay blank in exports.","val-note");
+      detail.append(tn("h3",current.code+" · revised annual history"),notes,
+        tb("Export cycle history",()=>terminalCSV(data,"wdi-cycle-"+current.code+"-"+year+".csv")),
+        terminalTable(["Year","GDP growth","Phase","CPI","Unemployment","Current acct / GDP","Pressure / 3","Score / 100","Eligibility","Complete economies"],
+          years.map(r=>[r.year,pct(r.growth),r.phase,pct(r.inflation),pct(r.unemployment),pct(r.balance),r.pressure,
+            r.score?.toFixed(2),r.reason,r.complete+" / "+peers.length+" · "+r.eligible.join(" ")])));
+      const factors=["Real GDP growth · higher","CPI inflation · closer to 2%","Unemployment · lower","Current account / GDP · higher"];
+      detail.append(tn("h3",year+" · "+current.reason),terminalTable(["Factor","Observed","Below","Tied","Percentile","Points","World Bank WDI"],
+        current.sources.map(({updated,url},i)=>{
+          const p=current.components?.[i], source=tn("a",updated||"Series details");
+          source.href=url;source.target="_blank";source.rel="noopener noreferrer";
+          return [factors[i],pct([current.growth,current.inflation,current.unemployment,current.balance][i]),
+            p?.lower,p?.ties,p?.rank.toFixed(2),p?(p.rank/4).toFixed(2):null,source];
+        })));
+    } catch(error){detail.replaceChildren(tn("p",error.message,"val-alert"));}
+  }
+  focus.onchange=span.onchange=()=>detail.replaceChildren();
+  toolbar.append(tb("Inspect cycle history",draw));
+  box.append(toolbar,detail);
+  return box;
 }
 
 function initCountryCycle() {
@@ -876,40 +951,54 @@ function initCountryCycle() {
   label.append(year);
   result.setAttribute("role","status");
   let version = 0;
-  year.oninput = () => { version++; result.replaceChildren(); };
+  const toolbar=tn("div",undefined,"monitor-controls"), group=tn("select"), custom=tn("input");
+  const cohort=tn("label","Peer group "), subset=tn("label","Economy codes ");
+  for(const [name,codes] of [["G20 national economies",cycleCountries.join(" ")],["G7","CAN DEU FRA GBR ITA JPN USA"],
+    ["North America","CAN MEX USA"],["Custom G20 subset","custom"]]) group.add(new Option(name,codes));
+  custom.value=cycleCountries.join(" ");custom.maxLength=100;custom.autocomplete="off";
+  cohort.append(group);subset.append(custom);subset.hidden=true;
+  const invalidate=()=>{version++;result.replaceChildren();};
+  year.oninput=custom.oninput=invalidate;
+  group.onchange=()=>{subset.hidden=group.value!=="custom";invalidate();};
   const run = tb("Compare annual cycles",async () => {
     const token = ++version;
     result.replaceChildren(tn("p","Reading published WDI observations…"));
     try {
       if (!year.validity.valid || !year.value) throw Error("Choose a completed calendar year.");
-      const response = await fetch("./world-indicators.json",{credentials:"omit",redirect:"error",
+      const peers=(group.value==="custom"?custom.value:group.value).trim().toUpperCase().split(/[\s,]+/);
+      if(peers.some(c=>!cycleCountries.includes(c)) || peers.length!==new Set(peers).size)
+        throw Error("Use distinct G20 country codes. "+cycleCountries.join(" "));
+      const response = await fetch("./world-indicators.json",{cache:"no-cache",credentials:"omit",redirect:"error",
         referrerPolicy:"no-referrer",mode:"same-origin",signal:AbortSignal.timeout(30000)});
       if (!response.ok || !response.headers.get("Content-Type")?.startsWith("application/json"))
         throw Error("Published World Bank data unavailable.");
       const text = await response.text();
       if (token !== version) return;
       if (text.length > 10000000) throw Error("Snapshot exceeds size limit.");
-      const study = countryCycle(JSON.parse(text), Number(year.value),report.as_of);
+      const pages=JSON.parse(text);
+      const study = countryCycle(pages, Number(year.value),report.as_of,peers);
       const pct = v => v === null ? "Unavailable" : v.toFixed(2)+"%";
-      const summary = study.complete + "/19 complete · " + (study.matched ?
+      const summary = study.complete + "/"+peers.length+" complete · " + (study.stale?"WDI update over a year old · ":"") + (study.matched ?
         "Common WDI update · minimum three complete economies for scores" : "Missing or mixed updates. Composite measures withheld.");
       result.replaceChildren(tn("p",summary,"val-note"),
         tn("p","World Bank WDI · " + study.dates.join(" · "),"val-note"),
-        renderFinancialTable({title:year.value+" · annual conditions · 19 national G20 economies",
+        renderFinancialTable({title:year.value+" · annual conditions · "+peers.length+" national G20 economies",
           headers:["Economy","Prior growth","GDP growth","Annual phase","CPI","Unemployment","Current acct / GDP","Pressure","Score / 100"],
           rows:study.rows.map(r => [r.code,pct(r.prior),pct(r.growth),r.phase,pct(r.inflation),
             pct(r.unemployment),pct(r.balance),r.pressure === null ? "Unavailable" : r.pressure + " / 3",
-            r.score === null ? "Unavailable" : r.score.toFixed(1)])}));
+            r.score === null ? "Unavailable" : r.score.toFixed(1)])}),
+        showCycleHistory(pages,study,Number(year.value),report.as_of,peers,pct));
     } catch (e) {
       if (token === version) result.replaceChildren(tn("p",e instanceof SyntaxError ?
         "Invalid WDI snapshot." : e.message,"val-alert"));
     }
   });
+  toolbar.append(label,cohort,subset,run);
   panel.append(tn("summary","Annual economic cycles and country scores"),
     tn("p","Published WDI only · latest revisions through " + report.as_of +
       ". Observation year is not a historical release cutoff. Annual contraction and pressure flags do not determine official recessions or crises.","val-note"),
     tn("p","Pressure counts GDP growth below zero, CPI inflation ≥10% and current account ≤−5% of GDP. Score averages peer percentile ranks for higher growth and current balance, lower unemployment and inflation closer to 2%. Analyst conventions, not forecasts.","val-note"),
-    label,run,result);
+    toolbar,result);
 }
 
 // A file contains one published series family. No mixing frequencies or averaging medians.
