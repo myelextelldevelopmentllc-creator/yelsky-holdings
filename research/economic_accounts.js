@@ -82,21 +82,24 @@ const aggregateTools=(()=>{
             }
             const note=mode.value==="Crop balance"?
               "Selected editions only. Latest observations compare the earliest and latest eligible editions shown.":
+              packet.commodity==="Corn"?
+              "Use the FAS summary for net sales and exports, and the current marketing year transactions for outstanding sales. "+
+              "Each week appears once. Rounding can leave a residual.":
               "Net sales use current marketing year totals. Dec 7, 2023 uses reported new sales less purchases and cancellations. "+
               "Weekly tables repeat the prior week. Zero change means unchanged at published precision. "+
               "Rounding can leave a residual. Sales outstanding do not predict shipments.";
             citations.append(tn("span",note,"val-note"));
-          } else study.note="No archived wheat report was published by this date.";
+          } else study.note="No archived "+packet.commodity.toLowerCase()+" report was published by this date.";
         } else study.note="Private extract · "+study.note;
         draw();
       } catch(e) {status.textContent=e.message;}
     }
     function clear(){historyOpen=false;token++;file.value="";packet=null;archive=false;query.value="";update();}
-    function showArchive(name) {
+    function showArchive(name,commodity="Wheat") {
       clear();
       mode.value=name;
       local.open=false;
-      packet=wheatArchive(name);
+      packet=cropArchive(name,commodity);
       archive=true;
       update();
     }
@@ -115,7 +118,7 @@ const aggregateTools=(()=>{
       } catch(e) {if (seq===token) status.textContent=e instanceof SyntaxError?"Invalid aggregate JSON.":e.message;}
     };
     mode.onchange=()=>{
-      if (id==="release-analysis" && ["Crop balance","Export sales"].includes(mode.value)) showArchive(mode.value);
+      if (id==="release-analysis" && ["Crop balance","Export sales"].includes(mode.value)) showArchive(mode.value,archive?packet.commodity:"Wheat");
       else clear();
     };
     date.oninput=update;query.oninput=()=>{offset=0;draw();};
@@ -137,7 +140,9 @@ const aggregateTools=(()=>{
     actions.append(published);
     if (id==="release-analysis") {
       actions.append(tb("USDA wheat balance",()=>showArchive("Crop balance")),
-        tb("USDA wheat sales",()=>showArchive("Export sales")),historyButton);
+        tb("USDA wheat sales",()=>showArchive("Export sales")),
+        tb("USDA corn balance",()=>showArchive("Crop balance","Corn")),
+        tb("USDA corn sales",()=>showArchive("Export sales","Corn")),historyButton);
     }
     panel.append(tn("summary",title),actions,
       tn("p","Published observations open without a file. Private extracts require release dates.","val-note"),

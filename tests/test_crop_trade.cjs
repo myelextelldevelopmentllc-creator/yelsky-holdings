@@ -1,5 +1,5 @@
 const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
-const {run,archive}=vm.runInNewContext(["economic_accounts","release_analysis"].map(n=>fs.readFileSync("research/"+n+".js","utf8")).join("\n")+";({run:releaseAnalysis,archive:wheatArchive})");
+const {run,archive,cropArchive}=vm.runInNewContext(["economic_accounts","release_analysis"].map(n=>fs.readFileSync("research/"+n+".js","utf8")).join("\n")+";({run:releaseAnalysis,archive:wheatArchive,cropArchive})");
 const common={area:"Example",commodity:"Corn",unit:"kt",definition:"Test",adjustment:"NSA"};
 const p={...common,analysis:"Crop balance",useBasis:"Domestic plus exports"};
 const a={seasonStart:"2025-09-01",seasonEnd:"2026-08-31",vintage:"A",issued:"2025-08-02",known:"2025-08-03",
@@ -140,3 +140,38 @@ const reprints=follow.historyView.rows.filter(row=>row[4]!==null);
 assert.equal(reprints.length,3);
 assert.ok(reprints.every(row=>row.slice(8,11).every(value=>value===0)));
 console.log("Crop release history, delayed revisions, prior-week evidence and missing fields passed.");
+
+const corn=cropArchive("Crop balance","Corn"),exportsUS=cropArchive("Export sales","Corn");
+for (const packet of [corn,exportsUS]) {
+  assert.equal(packet.commodity,"Corn");
+  assert.ok(packet.rows.every(r=>r.seasonStart.endsWith("-09-01") && r.seasonEnd.endsWith("-08-31")));
+  assert.ok(packet.publications.every(item=>item.url.startsWith("https://") &&
+    packet.rows.some(row=>row.vintage===item.vintage && row.known===item.issued)));
+}
+assert.throws(()=>cropArchive("Export sales","Other"),/commodity/);
+assert.throws(()=>cropArchive("Other","Corn"),/crop view/);
+assert.equal(run(corn,"2026-10-08").rows.length,0);
+const october=run(corn,"2026-11-09");
+assert.equal(october.rows.length,3);
+assert.equal(october.rows.at(-1)[8],1849);
+assert.equal(october.rows.at(-1)[10],16305);
+assert.equal(october.rows.at(-1)[12],null);
+const november=run(corn,"2026-11-10");
+assert.equal(november.historyView.rows.length,6);
+assert.ok(november.historyView.rows.every(r=>r[7]===0));
+assert.equal(november.rows.at(-1)[8],1758);
+assert.equal(november.rows.at(-1)[10],16255);
+assert.equal(november.rows.at(-1)[11],100*1758/16255);
+assert.equal(november.rows.at(-1)[12],100*1758/16255-100*1849/16305);
+assert.equal(november.historyView.rows.at(-1).slice(10,16).join(","),"0,-141,0,-25,-25,-91");
+assert.equal(run(exportsUS,"2026-02-19").rows.length,0);
+assert.equal(run(exportsUS,"2026-03-11").rows.length,3);
+const cornWeeks=run(exportsUS,"2026-03-12").rows;
+assert.equal(cornWeeks.length,4);
+assert.equal(cornWeeks[0][8],null);
+assert.equal(cornWeeks[1][8],0);
+assert.ok(Math.abs(cornWeeks[2][8]+0.1)<1e-9);
+assert.equal(cornWeeks[3].slice(2,9).join(","),"2026-03-05,1503.3,1684.8,24776.8,-181.5,-181.5,0");
+assert.ok(cornWeeks[3][11].startsWith("FAS 2026-03-05"));
+assert.equal(run({...exportsUS,rows:exportsUS.rows.filter((_,i)=>i!==2)},"2026-03-12").rows.at(-1)[8],null);
+console.log("Corn balances, September seasons, published net sales and precision residuals passed.");
