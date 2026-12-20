@@ -263,6 +263,142 @@ function renderIssuerCoverage(host) {
   filter();
 }
 
+// Session-only receipts. Accept fixed labels, counts and timestamps from
+// existing public reads. Never store requests, credentials, positions or bodies.
+const publicSessionChecks=new Map();
+function publicFeedReceipt(feed,http,state,count,checked,until) {
+  if(!["series","vessels","flights","trains"].includes(feed)) return;
+  const time=Date.now();
+  const sourceTime=typeof checked==="string"?Date.parse(checked):checked;
+  publicSessionChecks.set(feed,{
+    time,http:Number.isInteger(http)&&http>=100&&http<=599?http:null,
+    state:["received","empty","quota","failed"].includes(state)?state:"failed",
+    count:Number.isSafeInteger(count)&&count>=0?count:null,
+    checked:Number.isFinite(sourceTime)&&sourceTime>0&&sourceTime<=time+60000?sourceTime:null,
+    until:state==="quota" && Number.isFinite(until) && until>time && until<=8640000000000000?
+      Math.ceil(until/1000)*1000:null
+  });
+  const output=document.getElementById("public-session-checks");
+  if(output) renderPublicSession(output);
+}
+
+function publicStatusTime(time) {
+  return Number.isFinite(time) && time>0 && time<=8640000000000000?
+    new Date(time).toISOString().slice(0,19).replace("T"," ")+" UTC":"—";
+}
+
+function publicSessionRows() {
+  const sources={series:"Macro · indicators",vessels:"Atlas · AIS",flights:"Atlas · ADS-B",trains:"Atlas · rail"};
+  return [...publicSessionChecks].sort((a,b)=>b[1].time-a[1].time).map(([id,r])=>{
+    const result=r.state==="quota"?"Quota reached":r.state==="failed"?
+      (r.http===null?"Request failed":r.http<300?"Invalid response":"Request failed"):
+      r.state==="empty"?"No eligible rows":"Received";
+    const count=r.count!==null && ["received","empty"].includes(r.state)?
+      r.count+(id==="series"?" automated series":" recent positions at receipt"):"—";
+    const hold=r.until?"Try after "+publicStatusTime(r.until):r.state==="quota"?"Retry time unknown":"—";
+    const age=r.checked && id==="series" && r.time-r.checked>36*3600000?" · refresh overdue":"";
+    return [sources[id],publicStatusTime(r.time),result+(r.http?" · HTTP "+r.http:""),count,
+      publicStatusTime(r.checked)+age,hold];
+  });
+}
+
+function renderPublicSession(output) {
+  const rows=publicSessionRows();
+  output.replaceChildren(rows.length?
+    terminalTable(["Public request","Last attempt","Outcome","Coverage","Source check","Retry guidance"],rows):
+    interfaceNode("p","Load indicators in Macro or select a regional feed in Atlas to see public request results here.","val-note"));
+}
+
+function providerSnapshotRows(data) {
+  const known=new Set(["available","blocked","disabled","unconfigured","cached","unavailable","partial",
+    "stale","missing","pending","access_denied","rate_limited","not_recorded","not_attempted","failed","error"]);
+  const state=s=>known.has(s)?s:"unknown";
+  const count=x=>Number.isSafeInteger(x)&&x>=0?x.toLocaleString("en-US"):"—";
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().startsWith(s)?s:"—";
+  const stamp=s=>typeof s==="string" && day(s.slice(0,10))!=="—" &&
+    /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(s)?
+    publicStatusTime(Date.parse(s)):"—";
+  const prices=data.price_refresh||{}, history=data.history_status||{}, fmp=data.extended_research||{};
+  const code=prices.http_status;
+  const diagnostic=code===429?"Quota reached":code===402?"Plan restriction":
+    code===403?"Access denied":code===401?"Authentication required":state(prices.provider_status);
+  const fail=Number.isInteger(code)&&code>=400&&code<=599;
+  const refresh=fail?"HTTP "+code+" · "+diagnostic:prices.provider_status!==undefined &&
+    prices.provider_status!==null?diagnostic:"—";
+  const rows=[
+    ["Massive · daily closes","Price refresh: "+state(prices.status),refresh,stamp(prices.retrieved_at_utc),
+      count(prices.symbols)+" symbols · "+day(prices.price_date)],
+    ["Massive · adjusted history",state(history.status),"—",stamp(history.retrieved_at_utc),
+      count(history.available)+" / "+count(history.requested)+" symbols"],
+    ["Extended FMP research",state(fmp.status),"—",stamp(fmp.retrieved_at_utc),
+      (Array.isArray(fmp.symbols)?count(fmp.symbols.length):"—")+" selected symbols"]
+  ];
+  const pilots=new Map([["World Bank","US annual population"],
+    ["Federal Reserve Bank of New York","Global Supply Chain Pressure Index (GSCPI)"],
+    ["GLEIF","Global LEI entity identity candidates"]]);
+  const reasons=new Map([["optional provider release review pending","Release review pending"],
+    ["dataset rights review pending","Rights review pending"],["review_expired","Review expired"],
+    ["policy_disabled","Policy disabled"],["policy_mismatch","Policy mismatch"],
+    ["cache_size_limit","Cache limit"],["rate_limited","Quota reached"]]);
+  // Only exact, reviewed attribution from the producer may accompany a public value.
+  const credits=new Map([
+    ["World Bank",["Dataset-specific source terms; underlying third party data noted.",
+      "The World Bank: World Development Indicators, SP.POP.TOTL."]],
+    ["Federal Reserve Bank of New York",["NY Fed Terms of Use permit business use and distribution with attribution; changes must be labeled.",
+      "Federal Reserve Bank of New York, Global Supply Chain Pressure Index, https://www.newyorkfed.org/research/policy/gscpi. Normalized from the vintage matrix; historical revisions retained."]],
+    ["GLEIF",["CC0 1.0. Search results remain candidates; a human review is required before linking a LEI to an issuer.",
+      "Global Legal Entity Identifier Foundation (GLEIF), Global LEI Index; CC0 1.0.","GLEIF Global LEI Index; CC0 1.0."]]
+  ]);
+  const notes=[];
+  if(Array.isArray(fmp.symbols) && fmp.symbols.length && Array.isArray(data.rows)) {
+    const listed=new Set(data.rows.map(row=>row?.ticker));
+    const selected=fmp.symbols.filter(symbol=>listed.has(symbol) &&
+      typeof symbol==="string" && /^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol));
+    if(selected.length) notes.push("FMP · published symbols "+selected.join(", "));
+  }
+  for(const p of Array.isArray(data.provider_pilots)?data.provider_pilots:[]) {
+    if(!p || !pilots.has(p.source) || pilots.get(p.source)!==p.indicator) continue;
+    const [rights,...attributions]=credits.get(p.source);
+    const credited=p.rights===rights && attributions.includes(p.attribution);
+    const reason=reasons.get(p.refresh_reason);
+    const attempt=state(p.refresh_status)+(reason?" · "+reason:"");
+    const period=s=>typeof s==="string" && /^\d{4}(?:-(?:0[1-9]|1[0-2]))?$/.test(s)?s:day(s);
+    const detail=[];
+    if(p.status==="available" || p.status==="cached") {
+      if(count(p.rows_cached)!=="—") detail.push(count(p.rows_cached)+" cached rows");
+      if(period(p.latest_period)!=="—") detail.push("period "+period(p.latest_period));
+      if(period(p.latest_vintage)!=="—") detail.push("vintage "+period(p.latest_vintage));
+      if(day(p.source_last_updated)!=="—") detail.push("updated "+day(p.source_last_updated));
+      if(Number.isSafeInteger(p.page) && p.page>0 && Number.isSafeInteger(p.pages_total) &&
+        p.pages_total>=p.page) detail.push("page "+p.page+" of "+p.pages_total);
+      if(p.source==="Federal Reserve Bank of New York" && Number.isFinite(p.latest_value) &&
+          credited) detail.push("index "+p.latest_value.toFixed(3));
+    }
+    rows.push([p.source+" · "+p.indicator,state(p.status),attempt,stamp(p.retrieved_at),detail.join(" · ")||"—"]);
+    if(credited) notes.push([p.source,p.rights,p.attribution].join(" · "));
+    else if(p.rights || p.attribution) notes.push(p.source+" · Check attribution and terms before using the source.");
+  }
+  return {rows,notes};
+}
+
+function renderProviderStatus(host,data) {
+  const panel=interfaceNode("section",undefined,"health-section");
+  panel.id="provider-status-summary";
+  const output=interfaceNode("div");
+  output.id="public-session-checks";
+  output.setAttribute("role","status");
+  const {rows,notes}=providerSnapshotRows(data);
+  panel.append(interfaceNode("h2","API Control Center"),interfaceNode("h3","Public requests in this tab"),output,
+    interfaceNode("h3","Report snapshot"),
+    terminalTable(["Dataset","Saved state","Refresh outcome","Recorded at","Coverage"],rows),
+    interfaceNode("p","A cached report may survive a failed refresh. A dash means the source supplied no detail. "+
+      "History and FMP samples cover selected symbols. Check adjustments and corporate actions independently.","val-note"));
+  for(const note of notes) panel.append(interfaceNode("p",note,"val-note"));
+  renderPublicSession(output);
+  host.append(panel);
+}
+
 function renderDataHealth() {
   const host = $("data-health");
   if (report.sec_issuers) $("view-data").querySelector(".page-heading h1").textContent = "Data and coverage";
@@ -271,21 +407,7 @@ function renderDataHealth() {
     (report.build_commit ? report.build_commit.slice(0, 7) : "local or unavailable") +
     " · financial cutoff: " + report.as_of + ". Compare this build with the latest merged commit before assuming a feature is deployed.", "val-note"));
   if (report.sec_issuers) renderIssuerCoverage(host);
-  const pilotSection = interfaceNode("section", undefined, "health-section");
-  pilotSection.append(interfaceNode("h2", "API Control Center · pilot status"));
-  for (const pilot of report.provider_pilots || []) {
-    pilotSection.append(interfaceNode("p", pilot.source + " · " + pilot.indicator +
-      " · " + pilot.status + (pilot.latest_period ? " · latest year " + pilot.latest_period : "") +
-      (Number.isFinite(pilot.latest_value) ? " · latest index " + pilot.latest_value.toFixed(3) : "") +
-      (pilot.latest_vintage ? " · vintage " + pilot.latest_vintage : "") +
-      (pilot.rows_cached ? " · cached rows " + pilot.rows_cached : "") +
-      (pilot.source_last_updated ? " · source updated " + pilot.source_last_updated : "") +
-      (pilot.retrieved_at ? " · retrieved " + pilot.retrieved_at : "") +
-      " · " + (pilot.rights || "Rights review required") +
-      (pilot.refresh_reason ? " · " + pilot.refresh_reason : "") +
-      (pilot.attribution ? " · " + pilot.attribution : ""), "val-note"));
-  }
-  if (report.provider_pilots?.length) host.append(pilotSection);
+  renderProviderStatus(host,report);
   const relationships = report.relationship_pilot || {};
   const graphSection = interfaceNode("section", undefined, "health-section");
   graphSection.append(interfaceNode("h2", "Evidence graph pilot"));
@@ -298,14 +420,6 @@ function renderDataHealth() {
     " · evidence: " + (relationships.source_url || "not available"),
     "val-note"));
   host.append(graphSection);
-  host.append(interfaceNode('p','Extended FMP research: '+(report.extended_research?.status||'unconfigured')+' · loaded symbols: '+(report.extended_research?.symbols?.join(', ')||'none')+'. Full-universe screening coverage is independent of this selected-company research sample.','val-note'));
-  const priceRefresh = report.price_refresh || {};
-  if (priceRefresh.status && priceRefresh.status !== 'not_recorded')
-    host.append(interfaceNode('p', 'Price refresh: '+priceRefresh.status+' · provider: '+(priceRefresh.provider_status||'available')+' · price date: '+(priceRefresh.price_date||'unavailable')+'. '+(priceRefresh.message||''), 'val-note'));
-  const historyStatus = report.history_status || {};
-  host.append(interfaceNode("p", "Selected-company adjusted history: " + (historyStatus.status || "unconfigured") +
-    " · " + (historyStatus.available || 0) + " / " + (historyStatus.requested || 0) +
-    " selected symbols. Provider adjustments and corporate actions require independent review; this sample does not cover the screening universe.", "val-note"));
   const companies = new Set(report.rows.map((r) => r.cik)).size;
   host.append(interfaceNode("p", "Coverage definitions: " + fmt(report.rows.length) + " ticker rows (scan universe), " + fmt(companies) + " distinct SEC company identifiers, and dated prices counted only when a published security has a valid close. Provider market-data totals can include symbols outside this candidate universe. These figures use different denominators.", "val-note"));
   const withFinancials = report.rows.filter(

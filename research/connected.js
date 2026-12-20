@@ -337,12 +337,15 @@ function initTraffic() {
     if (document.hidden || $("view-atlas").hidden || !panel.open) return stop();
     if (selected==="flights" && Date.now()<flightHold) return showFlightLimit();
     const controller=task=new AbortController();
+    let http;
     try {
       const res=await fetch(connectedHost+selected+(area?"?"+new URLSearchParams(area):""),{credentials:"omit",redirect:"error",signal:controller.signal});
       if (task!==controller || controller.signal.aborted) return;
+      http=res.status;
       if (selected==="flights" && (res.status===429 ||
           ["flight-quota","http-429"].includes(res.headers.get("X-Feed-Status")))) {
         flightHold=flightRetryDeadline(res.headers.get("Retry-After"),Date.now());
+        if(typeof publicFeedReceipt==="function") publicFeedReceipt("flights",http,"quota",null,null,flightHold);
         return showFlightLimit();
       }
       if(!res.ok) throw Error();
@@ -364,8 +367,14 @@ function initTraffic() {
       }
       data=result;
       paint();
+      if(typeof publicFeedReceipt==="function") {
+        const now=Date.now();
+        const count=result.rows.filter(r=>Number.isFinite(r.time) && r.time<=now+5000 && now-r.time<300000).length;
+        publicFeedReceipt(selected,http,count?"received":"empty",count,result.retrieved);
+      }
     } catch {
       if (task!==controller || controller.signal.aborted) return;
+      if(typeof publicFeedReceipt==="function") publicFeedReceipt(selected,http,http===429?"quota":"failed");
       data=null;
       display.replaceChildren();
       status.textContent="No current response. Retrying in one minute.";

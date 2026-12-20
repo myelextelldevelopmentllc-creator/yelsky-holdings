@@ -290,9 +290,11 @@ function initSourceDesk() {
     load.disabled=true;
     status.textContent="Checking US economic and environmental releases…";
     clearMetrics();
+    let http;
     try {
       const res=await fetch(priceHost+"/series",{credentials:"omit",redirect:"error",cache:"no-store",
         referrerPolicy:"no-referrer",signal:AbortSignal.timeout(12000)});
+      http=res.status;
       if(!res.ok) throw Error();
       const {checked,series:raw}=await res.json(), stamp=when(checked);
       if (!raw || Array.isArray(raw) || typeof raw!=="object") throw Error();
@@ -316,7 +318,11 @@ function initSourceDesk() {
       status.textContent=count+" of "+Object.keys(metrics).length+" automated series · checked "+stamp+
         (usePublishedTable?". Residential electricity uses a separately dated EIA table":"")+
         ". SA means seasonally adjusted. Periods may differ. Revised values are excluded from dated equity screens.";
+      if(typeof publicFeedReceipt==="function")
+        publicFeedReceipt("series",http,count?"received":"empty",count,checked);
     } catch {
+      if(typeof publicFeedReceipt==="function")
+        publicFeedReceipt("series",http,http===429?"quota":"failed");
       clearMetrics();
       status.textContent="Indicator refresh unavailable. Try again later.";
       const today=new Date().toISOString().slice(0,10);
