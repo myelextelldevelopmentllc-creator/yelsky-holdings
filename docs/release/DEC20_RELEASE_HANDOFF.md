@@ -1,31 +1,31 @@
 # Management release record · 20 December 2026 UTC
 
-**NOT RELEASE READY. 0/528 independently accepted on [`afc1e51fcf82672e1a09ee8b3d0f1ab9fd4cf641`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/afc1e51fcf82672e1a09ee8b3d0f1ab9fd4cf641).** The [pending register](DEC20_FEATURE_EVIDENCE.csv) lists every outstanding ID once in canonical order. No integration on main, staged artifact or production deployment of this candidate.
+**NOT RELEASE READY. 0/528 independently accepted on [`6c241ae64b3a4dd4f4aa71e2940104f9a6025668`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/6c241ae64b3a4dd4f4aa71e2940104f9a6025668).** The [pending register](DEC20_FEATURE_EVIDENCE.csv) lists every outstanding ID once in canonical order. No integration on main, staged artifact or production deployment of this candidate.
 
-## Combined source at 12:32 UTC
+## Combined source at 12:36 UTC
 
-Branch `astra/close-revision-evidence` contains 1297 paths at tree `4dda8483e19097552438f288006374045420d897`. [Review the source archive](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/archive/afc1e51fcf82672e1a09ee8b3d0f1ab9fd4cf641.zip). A deployable Worker artifact and its digest still require a verified build.
+Branch `astra/observed-trade-candles` contains 1301 paths at tree `50cfd05c1f06b8ff18d8cfc59c45e3e69eb8061d`. [Review the source archive](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/archive/6c241ae64b3a4dd4f4aa71e2940104f9a6025668.zip). A deployable Worker artifact and its digest still require a verified build.
 
-Relative to [`d5114100f77bcd89d3515c3432b7020a35525ce0`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/d5114100f77bcd89d3515c3432b7020a35525ce0), [6 paths changed](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/compare/d5114100f77bcd89d3515c3432b7020a35525ce0...afc1e51fcf82672e1a09ee8b3d0f1ab9fd4cf641) in 2 serial commits touching 5 feature IDs. The tree differs from [#322](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/pull/322) at 244 paths, and from current main [`1404e8518814e44c7eace4f42d16ac24e991f2b6`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/1404e8518814e44c7eace4f42d16ac24e991f2b6) at 291. Each branch starts from the preceding exact source. File comparisons include modes and object types. No workflow or release configuration changed.
+Relative to [`afc1e51fcf82672e1a09ee8b3d0f1ab9fd4cf641`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/afc1e51fcf82672e1a09ee8b3d0f1ab9fd4cf641), [6 paths changed](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/compare/afc1e51fcf82672e1a09ee8b3d0f1ab9fd4cf641...6c241ae64b3a4dd4f4aa71e2940104f9a6025668) in 2 serial commits touching 9 feature IDs. The tree differs from [#322](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/pull/322) at 248 paths, and from current main [`1404e8518814e44c7eace4f42d16ac24e991f2b6`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/1404e8518814e44c7eace4f42d16ac24e991f2b6) at 295. Each branch starts from the preceding exact source. File comparisons include modes and object types. No workflow or release configuration changed.
 
-The CSV distinguishes historical branch evidence from the latest combined work. `Candidate SHA` and `CI checkout SHA` refer to the earlier #322 investigation. `Successor SHA` identifies this review candidate. 190 rows include changes or additional tests after #322. 520 rows cite at least one V8 test file. File coverage does not certify the full feature. [Earlier checks and source PRs](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/blob/33845661211ec99026053e2bda06b4ec7bf6a50a/docs/release/DEC20_RELEASE_HANDOFF.md) remain pinned to their original revisions.
+The CSV distinguishes historical branch evidence from the latest combined work. `Candidate SHA` and `CI checkout SHA` refer to the earlier #322 investigation. `Successor SHA` identifies this review candidate. 196 rows include changes or additional tests after #322. 520 rows cite at least one V8 test file. File coverage does not certify the full feature. [Earlier checks and source PRs](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/blob/378c8126c4248bfa31a1f61844759c9c17dd2ebd/docs/release/DEC20_RELEASE_HANDOFF.md) remain pinned to their original revisions.
 
 ## Changes awaiting native verification
 
 | IDs | Exact commit and branch | Implemented scope | Test files and V8 assertions |
 | --- | --- | --- | --- |
-| `YEL-DEALS-018`<br>`YEL-DEALS-019`<br>`YEL-DEALS-037` | [`456a987a6c1f07653bdb0c6324ef7a706692242e`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/456a987a6c1f07653bdb0c6324ef7a706692242e)<br>`astra/auction-yield-reconciliation` | Six February and May 2026 TreasuryDirect originals, searchable series and term. Distinguish headline and competitive cover, reconcile bidder-class allocations, recover yield from clean price and compare a yield shock against the unmodified auction. | `tests/test_auction_yields.cjs` (79)<br>`tests/test_auction_yields_browser.py` (pending) |
-| `YEL-UI-031`<br>`YEL-TERMINAL-032` | [`afc1e51fcf82672e1a09ee8b3d0f1ab9fd4cf641`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/afc1e51fcf82672e1a09ee8b3d0f1ab9fd4cf641)<br>`astra/close-revision-evidence` | Inspect the eligible history through the UTC cutoff, with withdrawal and mismatch states, lag from session close and per-source counts across completed sessions. Earlier values never replace a failed latest observation. | `tests/test_close_versions.cjs` (27)<br>`tests/test_close_versions_browser.py` (pending) |
+| `YEL-DEALS-019`<br>`YEL-DEALS-020`<br>`YEL-DEALS-021`<br>`YEL-DEALS-027`<br>`YEL-DEALS-037` | [`310d91b8c6a1ef84757079448263699acb573d74`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/310d91b8c6a1ef84757079448263699acb573d74)<br>`astra/treasury-rate-sensitivity` | Compare archived Treasury originals against prior issues of equal tenor. Show base dirty price, modified duration, convexity and DV01 with separate exact and second-order shock changes. Restore keyboard focus on auction selection. | `tests/test_treasury_sensitivity.cjs` (76)<br>`tests/test_treasury_sensitivity_browser.py` (pending) |
+| `YEL-TERMINAL-032`<br>`YEL-TERMINAL-033`<br>`YEL-TERMINAL-034`<br>`YEL-TERMINAL-057` | [`6c241ae64b3a4dd4f4aa71e2940104f9a6025668`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/6c241ae64b3a4dd4f4aa71e2940104f9a6025668)<br>`astra/observed-trade-candles` | Derive OHLC by execution time and sequence from eligible, uncancelled trades through cutoff. Show contiguous chart windows, volume, VWAP, high and low separately when order is unresolved. | `tests/test_trade_candles.cjs` (62)<br>`tests/test_trade_candles_browser.py` (pending) |
 
 ## Verification at the combined commit
 
-Checked 379 inputs against the Git tree. Reused only identical blob IDs with matching byte lengths. Read each changed file back from GitHub. All 21 dashboard code slots resolved and the combined script from 29 JavaScript sources compiled in V8. This checks syntax. Python report generation, native Node, the Worker and Playwright remain unverified.
+Checked 383 inputs against the Git tree. Reused only identical blob IDs with matching byte lengths. Read each changed file back from GitHub. All 21 dashboard code slots resolved and the combined script from 29 JavaScript sources compiled in V8. This checks syntax. Python report generation, native Node, the Worker and Playwright remain unverified.
 
-The developer replay completed 216 CommonJS test files, 25,112 assertions and 88 registered node:test cases. This includes all 14 SEC filing-link tests. The compatibility harness supplies a subset of Node APIs, URL handling, asynchronous test execution, a JSON response and standard digest test helpers. An assertion count cannot establish an end-to-end pass.
+The developer replay completed 218 CommonJS test files, 25,250 assertions and 88 registered node:test cases. This includes all 14 SEC filing-link tests. The compatibility harness supplies a subset of Node APIs, URL handling, asynchronous test execution, a JSON response and standard digest test helpers. An assertion count cannot establish an end-to-end pass.
 
-### Independent evidence on `afc1e51fcf82672e1a09ee8b3d0f1ab9fd4cf641`
+### Independent checks on `6c241ae64b3a4dd4f4aa71e2940104f9a6025668`
 
-Independent source and calculation reviews checked each original Treasury result against its dated primary notice. Both sides of the primary dealer, direct and indirect bids add to the competitive values. Treasury headline cover includes noncompetitive bids and FIMA and excludes SOMA. These are historical auction results. No file upload or market subscription is required for this sample.
+The separate Treasury reviewer executed the calculation functions and used centered differences at ±1 bp on all six original TreasuryDirect releases. The maximum difference between analytical and finite-difference DV01 was below 0.00000017 per 100 face. The simple first coupon interval follows [31 CFR 356 Appendix B](https://www.treasurydirect.gov/files/laws-and-regulations/auction-regulations-uoc/31-cfr-part-356.pdf#page=31). Prices reproduced the six published decimals. The May high yields exceeded the prior February originals by 44.7, 29.1 and 29.6 bp for the three-, ten- and thirty-year terms. Changes compare different original issues of equal tenor. Scenario approximations diverge from full repricing as shocks grow.
 
 | Result | Term | High yield | Clean per 100 | Treasury cover | Competitive cover |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -36,13 +36,20 @@ Independent source and calculation reviews checked each original Treasury result
 | [2026-05-12](https://www.treasurydirect.gov/instit/annceresult/press/preanre/2026/R_20260512_3.pdf) | 10Y | 4.468% | 99.256552 | 2.40 | 2.407 |
 | [2026-05-13](https://www.treasurydirect.gov/instit/annceresult/press/preanre/2026/R_20260513_2.pdf) | 30Y | 5.046% | 99.292811 | 2.30 | 2.306 |
 
-The initial independent calculation compounded a fractional period. That gave a small February difference. The [Treasury convention](https://www.treasurydirect.gov/files/laws-and-regulations/auction-regulations-uoc/31-cfr-part-356.pdf#page=31) applies simple interest over 179/181 to the first coupon and accrues two days. Rechecking with this convention reproduced every stated clean price to six places and every high yield to three. The independent +100 bp shock gave 97.178015, 91.871066, 85.783933, 96.996314, 91.665850 and 85.596729 per 100 face in table order. Dates, basis, invalid amounts and over-limit scenarios were checked separately.
+| Issue | Modified duration (years) | Convexity (years²) | DV01 per 100 |
+| --- | ---: | ---: | ---: |
+| February 3Y | 2.818875 | 9.538097 | 0.028179803 |
+| February 10Y | 8.114984 | 78.030698 | 0.080826044 |
+| February 30Y | 15.898968 | 367.742239 | 0.159030446 |
+| May 3Y | 2.805188 | 9.473180 | 0.027981131 |
+| May 10Y | 8.018158 | 76.702436 | 0.079585475 |
+| May 30Y | 15.402267 | 350.335743 | 0.152933434 |
 
-Separate V8 checks of private price history confirmed a change from 100 to 101 against 99 gives −198.0198 bp. A cutoff before the revision keeps 100. A subsequent withdrawal, currency mismatch, invalid or late close suppresses the comparison. No provider credentials, real-time entitlement or live venue observation were tested. Interface review checked the event handlers and selectors. Actual browser execution is pending.
+Independent intraday QA used synthetic records of 100 shares at 10, 50 at 12 and 100 at 14. Total volume was 250 and VWAP was 12. The missing minute split the chart into two runs. A correction replaced its earlier trade. A cancellation removed it. Future receipts were ignored. Execution timestamps and sequence establish candle endpoints. Receipt timestamps have second resolution. Equal receipt times are resolved by contiguous version numbers within each trade ID. Unknown order with different prices prevents a candle at that endpoint. No live feed or redistribution entitlement has been verified.
 
-The SEC link test replay passed 14 cases with 151 assertions. The independent reviewer confirmed identical Terminal and test sources to the preceding check. [Microsoft](https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/msft-20260930.htm) disclosed 7,426,194,552 shares on 22 October for the period ending 30 September 2026. The share source is the [28 October index](https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/0001193125-26-436133-index.htm). A missing quarter does not remove it. A missing share URL or issuer switch leaves no stale share link. The SEC snapshot admits the filing on 29 October under the exclusive cutoff. Public inclusive views may use 28 October.
+The [Microsoft cover](https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/msft-20260930.htm) and [SEC index](https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/0001193125-26-436133-index.htm) remain the reference for 7,426,194,552 common shares on 22 October, period ended 30 September and filing on 28 October 2026. Independent checks of the pinned source confirmed the exclusive SEC issuer cutoff rejects 27 and 28 October and permits 29 October. An inclusive public view can admit 28 October. Missing share links do not fall back to quarterly documents. Switching and clearing issuers removes stale references. The 14-case V8 replay invoked the 56 assertion sites 151 times.
 
-[Independent contract replay](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/issues/132#issuecomment-7886703369) recorded 600 synthetic books and 31,720 checks against the preceding revision `d5114100f77bcd89d3515c3432b7020a35525ce0`. That run is supporting evidence only.
+Independent interface review checked the fixtures against the source, including auction keyboard focus, gap selection and controls. The browser suites for 390, 1280, 1440, 1920, 2560 and 3440 pixels have not run on this revision. Both new branch heads have zero hosted runs. The live URL could not be read from this session. No provider test, publication or SEC refresh was dispatched.
 
 A separate offline replay exercised 10 Worker ES module tests and 375 assertions. Source files matched unchanged Git blobs and sizes. The V8 harness adapts imports and Web APIs, including streams, timers, request bodies and a deterministic placeholder nonce. Fetch was replaced by the test doubles. This gives no live provider, credential, cryptography or Cloudflare runtime assurance. The private Worker, agency contracts and provider budget tests require native dependencies.
 
@@ -65,7 +72,7 @@ IDs without a mapped JavaScript file on this candidate are `YEL-CORE-006`, `YEL-
 
 All 25 open pull request heads were checked. 23 show successful runs. #323 contains release evidence only and has no run. [#322 run 50579379089](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50579379089) failed while uploading synthetic interface previews on the earlier checkout. There are no formal GitHub reviews on the 25 open heads. Separate scoped reviews do not confer release approval.
 
-At 12:30 UTC the artifact API showed 367 unexpired artifacts. 336 synthetic preview archives occupy 2,253,577,383 bytes, with the earliest listed preview expiry on December 26 at 02:41:13 UTC. The API cannot confirm the account's free capacity. Preserve source and release evidence. Recheck included compute and storage before upload-producing CI. The cloud executor failed its capability handshake. The desktop connection restored the controller's running state, but the selected shell is still unavailable. Restore executor access, run the native suites and test desktop widths 1280, 1440, 1920, 2560 and 3440 plus mobile. Verify all 528 behaviors independently on the same revision.
+At 12:35 UTC the artifact API showed 367 unexpired artifacts. 336 synthetic preview archives occupy 2,253,577,383 bytes, with the earliest listed preview expiry on December 26 at 02:41:13 UTC. The API cannot confirm the account's free capacity. Preserve source and release evidence. Recheck included compute and storage before upload-producing CI. The cloud executor failed its capability handshake. The desktop connection restored the controller's running state, but the selected shell is still unavailable. Restore executor access, run the native suites and test desktop widths 1280, 1440, 1920, 2560 and 3440 plus mobile. Verify all 528 behaviors independently on the same revision.
 
 The last confirmed Graphite production promotion was [50521417680](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50521417680) from [stage 50520974719](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/50520974719) for [`f7f214ae54b293cbedc5ee070a38e3bd161b339c`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/f7f214ae54b293cbedc5ee070a38e3bd161b339c). Direct verification of the currently serving Worker is pending. The rollback target must be the exact prior Worker version captured immediately before the authorized release.
 
@@ -79,7 +86,7 @@ The last confirmed Graphite production promotion was [50521417680](https://githu
 6. Smoke-test the original Worker manifest, public financials, SEC source links and eligibility dates, issuer changes, WDI totals and missing values, browser routes, daily input isolation, transport freshness, denial of anonymous private reads and authorized encrypted sync. If promotion fails, the [rollback guard](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/blob/e9a55587c68808200bd648db6b0b81179ba0e759/scripts/graphite_cutover.py) restores the captured prior Worker version only when the deployed annotation belongs to this promotion. Stop on a concurrent revision. Confirm the restored manifest, bindings and critical flows. A Git commit alone cannot identify the rollback Worker version.
 
 <details>
-<summary>Developer replay by file at afc1e51fcf82672e1a09ee8b3d0f1ab9fd4cf641</summary>
+<summary>Developer replay by file at 6c241ae64b3a4dd4f4aa71e2940104f9a6025668</summary>
 
 | Test file | Assertions | Registered node:test cases |
 | --- | ---: | ---: |
@@ -279,12 +286,14 @@ The last confirmed Graphite production promotion was [50521417680](https://githu
 | `tests/test_terminal_math.cjs` | 33 | 0 |
 | `tests/test_trade_balance.cjs` | 18 | 0 |
 | `tests/test_trade_baseline.cjs` | 26 | 0 |
+| `tests/test_trade_candles.cjs` | 62 | 0 |
 | `tests/test_trade_direction_review.cjs` | 40 | 0 |
 | `tests/test_trade_edges.cjs` | 11 | 0 |
 | `tests/test_trade_exposure.cjs` | 19 | 0 |
 | `tests/test_transport_costs.cjs` | 6 | 0 |
 | `tests/test_transport_intensity.cjs` | 6 | 0 |
 | `tests/test_transport_receipts.cjs` | 205 | 0 |
+| `tests/test_treasury_sensitivity.cjs` | 76 | 0 |
 | `tests/test_treasury_spread.cjs` | 15 | 0 |
 | `tests/test_uk_evidence_review.cjs` | 53 | 0 |
 | `tests/test_uk_record_eligibility.cjs` | 60 | 0 |
