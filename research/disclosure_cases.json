@@ -1,0 +1,263 @@
+[
+  {
+    "cik": "0001033012",
+    "accession": "0001193125-12-431883",
+    "filed": "2012-10-24",
+    "period": "2012-10-23",
+    "document": "d427799d8k.htm",
+    "section": "Item 1.01",
+    "key": "order",
+    "form": "8-K",
+    "note": "The bank accepted the OCC order effective October 23. The OCC simultaneously terminated the bank’s January 2010 OTS agreement. The bank had 60 days to submit a liquidity risk policy.",
+    "excerpts": [
+      "The OCC terminated the Supervisory Agreement simultaneous with issuance of the Order."
+    ],
+    "actions": [
+      [
+        "ots",
+        "replaced",
+        "2012-10-23"
+      ],
+      [
+        "occ",
+        "issued",
+        "2012-10-23"
+      ]
+    ]
+  },
+  {
+    "cik": "0001033012",
+    "accession": "0001193125-12-431883",
+    "filed": "2012-10-24",
+    "period": "2012-10-23",
+    "document": "d427799dex102.htm",
+    "section": "Articles I and II",
+    "key": "terms",
+    "form": "EX-10.2",
+    "note": "The bank had to designate a compliance committee within 30 days. Quarterly progress reports to the board were due within 60 days of quarter end. The board had to revise the three-year capital plan within 120 days and at least annually.",
+    "excerpts": [
+      "The Compliance Committee shall meet at least monthly."
+    ],
+    "prior": "0001193125-12-431883"
+  },
+  {
+    "cik": "0001033012",
+    "accession": "0001033012-14-000047",
+    "filed": "2014-07-29",
+    "period": "2014-06-30",
+    "document": "fbc2014063010-q.htm",
+    "section": "Consent Order and Supervisory Agreement",
+    "key": "review",
+    "form": "10-Q",
+    "note": "Flagstar reviewed its bank’s OCC obligations and the separate parent agreement. The parent had to request Federal Reserve non-objection before dividends and certain other actions.",
+    "excerpts": [
+      "The Company is subject to the Supervisory Agreement, which will remain in effect until terminated, modified, or suspended in writing by the Federal Reserve."
+    ],
+    "prior": "0001193125-12-431883",
+    "actions": [
+      [
+        "occ",
+        "reported",
+        null
+      ],
+      [
+        "fed",
+        "reported",
+        null
+      ]
+    ]
+  },
+  {
+    "accession": "0001033012-14-000060",
+    "document": "a8-kcurrentreport20140929.htm",
+    "cik": "0001033012",
+    "filed": "2014-09-29",
+    "period": "2014-09-29",
+    "key": "settlement",
+    "form": "8-K",
+    "section": "Item 8.01",
+    "note": "The bank settled CFPB allegations about loss mitigation and default servicing without admitting wrongdoing. The terms specified $27.5 million for borrowers and $10 million in penalties.",
+    "excerpts": [
+      "the Bank has entered into a settlement agreement with the Consumer Financial Protection Bureau"
+    ],
+    "actions": [
+      [
+        "cfpb",
+        "settled",
+        "2014-09-29"
+      ]
+    ]
+  },
+  {
+    "accession": "0001033012-16-000184",
+    "document": "consentorderpressrelease-f.htm",
+    "cik": "0001033012",
+    "filed": "2016-12-20",
+    "period": "2016-12-20",
+    "key": "lifting",
+    "form": "EX-99.1",
+    "section": "OCC termination announcement",
+    "note": "Flagstar announced the termination one day after it took effect. The announcement covers the bank’s OCC order only.",
+    "excerpts": [
+      "the Office of the Comptroller of the Currency (OCC) has terminated its Consent Order with Flagstar Bank, FSB"
+    ],
+    "prior": "0001193125-12-431883",
+    "actions": [
+      [
+        "occ",
+        "terminated",
+        "2016-12-19"
+      ]
+    ]
+  },
+  {
+    "accession": "0001033012-18-000111",
+    "document": "fbc2018093010q.htm",
+    "cik": "0001033012",
+    "filed": "2018-11-05",
+    "period": "2018-09-30",
+    "key": "liftingParent",
+    "form": "10-Q",
+    "section": "Consent Order and Supervisory Agreement",
+    "note": "The Federal Reserve lifted the parent agreement in August. The filing also reviews the bank’s separate CFPB settlement. Its rounded $28 million borrower figure refers to the earlier $27.5 million obligation.",
+    "excerpts": [
+      "The Supervisory Agreement originally dated January 27, 2010, was lifted by the Federal Reserve on August 14, 2018."
+    ],
+    "prior": "0001033012-14-000047",
+    "actions": [
+      [
+        "fed",
+        "lifted",
+        "2018-08-14"
+      ]
+    ]
+  },
+  {
+    "accession": "0001033012-19-000080",
+    "document": "pressrelease3q2019.htm",
+    "cik": "0001033012",
+    "filed": "2019-10-22",
+    "period": "2019-10-22",
+    "key": "expiration",
+    "form": "EX-99.1",
+    "section": "Third Quarter 2019 Highlights",
+    "note": "The CEO reported expiration of the CFPB order during Q3. The statement gives the quarter only. Management’s favorable earnings language is separate from the regulatory outcome.",
+    "excerpts": [
+      "our community banking and servicing segments again delivering strong, consistent earnings",
+      "the consent order with the CFPB expired"
+    ],
+    "prior": "0001033012-14-000060",
+    "actions": [
+      [
+        "cfpb",
+        "expired",
+        "2019 Q3"
+      ]
+    ]
+  },
+  {
+    "cik": "0001837240",
+    "accession": "0001837240-24-000168",
+    "document": "sym-20240629.htm",
+    "period": "2024-06-29",
+    "filed": "2024-07-31",
+    "key": "controls",
+    "form": "10-Q",
+    "section": "Part I, Item 4",
+    "note": "Symbotic’s CEO and CFO originally found the disclosure controls effective at June 29.",
+    "excerpts": [
+      "our disclosure controls and procedures were effective at the reasonable assurance level"
+    ]
+  },
+  {
+    "cik": "0001837240",
+    "accession": "0001837240-24-000230",
+    "document": "sym-20240629.htm",
+    "filed": "2024-12-04",
+    "period": "2024-06-29",
+    "key": "revised",
+    "form": "10-Q/A",
+    "section": "Part I, Item 4",
+    "note": "For the same date, management changed its conclusion after identifying weaknesses in cost timing and revenue recognition. The company began remediation. Its plan does not establish effectiveness.",
+    "excerpts": [
+      "our disclosure controls and procedures were not effective at the reasonable assurance level because of the existence of the material weaknesses described below.",
+      "Management anticipates that the new controls, as implemented and when tested for a sufficient period of time, will remediate the material weaknesses."
+    ],
+    "prior": "0001837240-24-000168"
+  },
+  {
+    "cik": "0001500435",
+    "accession": "0001628280-26-024066",
+    "filed": "2026-04-07",
+    "period": "2026-04-07",
+    "document": "gpro-20260407.htm",
+    "section": "Item 2.05",
+    "key": "plan",
+    "form": "8-K",
+    "note": "GoPro approved a worldwide restructuring. It expected the plan to be substantially complete by the end of 2026. The estimates depended on local requirements.",
+    "excerpts": [
+      "a global reduction in force of approximately 145 employees",
+      "an estimated aggregate charge in the range of $11.5 million to $15 million"
+    ],
+    "workforce": {
+      "basis": "2026-03-31",
+      "headcount": 631,
+      "planned": 145,
+      "percent": 23,
+      "completion": 2026
+    },
+    "costs": {
+      "unit": "USD thousands",
+      "aggregate": [
+        11500,
+        15000
+      ],
+      "q2": [
+        1500,
+        1500
+      ],
+      "q3": [
+        5500,
+        8000
+      ],
+      "q4": [
+        4500,
+        5500
+      ]
+    }
+  },
+  {
+    "cik": "0001500435",
+    "accession": "0001628280-26-078897",
+    "filed": "2026-12-14",
+    "period": "2026-04-07",
+    "document": "gpro-20260407.htm",
+    "section": "Item 2.05",
+    "key": "supplement",
+    "form": "8-K/A",
+    "note": "GoPro deferred part of the plan to preserve liquidity. The amendment updates timing and Phase 2 costs. The company could no longer estimate the remaining charges or cash outlays.",
+    "excerpts": [
+      "Approximately 21 employees have been separated under the Restructuring Plan to date",
+      "On December 10, 2026, the Company notified 25 affected employees in the United States that their employment will be terminated in February 2027.",
+      "including voluntary attrition, which is not part of the Restructuring Plan",
+      "aggregate charges of up to approximately $4.5 million in connection with Phase 2"
+    ],
+    "prior": "0001628280-26-024066",
+    "workforce": {
+      "separated": 21,
+      "phaseTwo": 75,
+      "notified": 25,
+      "notice": "2026-12-10",
+      "plannedEnd": "2027-02",
+      "withAttrition": 160,
+      "percent": 25,
+      "completion": 2027
+    },
+    "costs": {
+      "unit": "USD thousands",
+      "q2Severance": 2200,
+      "phaseTwoCeiling": 4500,
+      "remainder": null
+    }
+  }
+]

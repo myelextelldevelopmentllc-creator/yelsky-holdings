@@ -957,7 +957,8 @@ function workforceMilestone(line) {
   const day=passageDate("effective "+lead[1]);
   // Require a single event verb near the leading date in the first sentence.
   const clause=lead[2].split(/[!?]|\.\s+(?=[A-Z])/)[0];
-  if(!/\b(?:work[ -]?force|layoffs?|laid off|reduction in force|job cuts?)\b/i.test(clause)) return "";
+  if(!/\b(?:work[ -]?force|layoffs?|laid off|reduction in force|job cuts?)\b/i.test(clause) &&
+      !/\bnotified \d[\d,]* (?:affected )?employees\b[^.!?]{0,95}\bemployment will be terminated\b/i.test(clause)) return "";
   const actions=[...clause.matchAll(/\b(approved|announced|notified|implemented|completed|laid off)\b/gi)];
   if(!day || actions.length!==1 || actions[0].index>120 ||
      /\b(?:not|never|no|may|might|could|would|if|previously|until|after|before|prior|expects?|intends?)\b/i.test(clause) ||
@@ -971,16 +972,17 @@ function workforceMilestone(line) {
 function disclosureCue(line,topic) {
   const wording=line.replace(/\bMay\s+\d{1,2},\s+\d{4}\b/gi," ")
     .replace(/\b(?:approved|implemented) (?:a|the) plan to\b/gi," ");
-  const possible=/\b(may|might|could|would|if|potential|proposed|expects? to|plans? to|intends? to|seeks? to|pending)\b/i.test(wording);
+  const possible=/\b(may|might|could|would|if|potential|proposed|expects? to|plans? to(?! date\b)|intends? to|seeks? to|pending)\b/i.test(wording);
   const denied=/\b(not|never|no|neither|without|denied)\b/i.test(line);
   if(topic==="Regulatory") {
-    const ended=/\b(terminat(?:e|ed|ing|ion)|rescind(?:ed)?|lifted|withdrawn|dismissed|vacated)\b/i.test(line);
+    const ended=/\b(terminat(?:e|ed|ing|ion)|rescind(?:ed)?|lifted|expired|withdrawn|dismissed|vacated)\b/i.test(line);
     // Announcing an event does not itself initiate a regulatory action.
     const action=line.replace(/\bissued (?:an? |the )?(?:news|press) release\b/gi," ");
     const opened=/\b(issued|issuance|entered into|initiated|commenced|imposed|opened)\b/i.test(action);
     const conditionalEnd=/\b(?:until|unless|subject to|request(?:ed|ing)?|seeking|seek)\b/i.test(line);
     const amended=/\bamend(?:ed|ment|ments|ing)\b[^.!?]{0,100}\bconsent orders?\b|\bconsent orders?\b[^.!?]{0,45}\b(?:was|were|as) amended\b/i.test(line);
-    if(denied || possible || ended && (amended || opened || conditionalEnd)) return "Disposition uncertain";
+    if(denied || possible || ended && (amended || opened || conditionalEnd ||
+        /\b(?:will|would|should|expected to|when|upon|once|following a request)\b/i.test(wording))) return "Disposition uncertain";
     if(amended) return "Amendment language";
     return ended?"Termination language":opened?"Initiation language":"Disposition unspecified";
   }
@@ -990,10 +992,11 @@ function disclosureCue(line,topic) {
     const who=third?"Other party mentioned":self?"Issuer wording":"Party unresolved";
     // An expected completion is not evidence the reduction happened. Keep
     // explicit implementation followed by projected savings distinguishable.
-    const forecast=/\b(?:will|shall|would|should|can|could|may|might|to)\s+(?:have\s+)?(?:be|been)\s+(?:fully\s+)?(?:completed|eliminated|laid off)\b/i.test(line) ||
+    const forecast=/\b(?:will|may|might|would|could|should) (?:have been|be) separated\b/i.test(line) ||
+      /\b(?:will|shall|would|should|can|could|may|might|to)\s+(?:have\s+)?(?:be|been)\s+(?:fully\s+)?(?:completed|eliminated|laid off)\b/i.test(line) ||
       /\b(?:expects?|anticipates?|estimates?|believes?)\s+that\b[^.!?]*\b(?:completed|implemented|eliminated|laid off)\b/i.test(line);
     const status=denied || possible || forecast?"Check qualification":/\b(?:to be implemented|scheduled for implementation|will be implemented)\b/i.test(line)?
-      "Plan wording":/\b(implemented|completed|laid off|eliminated)\b/i.test(line)?
+      "Plan wording":/\b(?:implemented|completed|laid off|eliminated|(?:have been|were) separated under (?:a|the) restructuring plan)\b/i.test(line)?
       "Implementation wording":/\bapproved\b/i.test(line)?"Approval wording":
       /\bnotified\b/i.test(line)?"Notification wording":
       /\b(?:planned|plan to|plans? for|will (?:reduce|eliminate|lay off|cut|terminate|implement)|scheduled for implementation|to be implemented)\b/i.test(line)?"Plan wording":"Status unresolved";
@@ -1004,6 +1007,17 @@ function disclosureCue(line,topic) {
     return [who,status,percentage,timing,milestone].filter(Boolean).join(" · ");
   }
   if(topic==="Tone" && /\bmaterial weakness(?:es)?\b/i.test(line)) {
+    // "Not effective" can affirm a weakness. Future remediation is neither
+    // a clean controls opinion nor evidence that work is already complete.
+    if(/\b(?:will|would|could|may|might|expects? to|intends? to|plans? to) (?:successfully )?remediate\b/i.test(line) ||
+        /\b(?:timely (?:and effectively )?remediate any|remediation (?:plan|of these)) material weaknesses\b/i.test(line))
+      return "Prospective remediation";
+    if(/\b(?:disclosure controls and procedures|internal control over financial reporting) (?:was|were|is|are) not effective\b/i.test(line) &&
+        /\b(?:because of|due to) (?:the (?:existence|identification) of )?(?:(?:a|the) )?material weakness(?:es)?\b/i.test(line)) {
+      const other=line.replace(/\bnot effective\b/i,"");
+      return possible || /\b(?:no|not|never|denied|without|neither|if|assuming|would|unless|previously)\b/i.test(other)
+        ? "Qualified conclusion" : "Adverse controls conclusion";
+    }
     // Auditors describe testing for a risk even in a clean opinion.
     // Preserve mixed findings for review instead of discarding the passage.
     if (/\bassess(?:ing|ed) the risks? that (?:a )?material weakness(?:es)? (?:(?:may|might|could) )?exist(?:s|ed)?\b/i.test(line) &&
@@ -1160,12 +1174,14 @@ function passageWorksheet(item,redraw,reports) {
 
 function filingPassages(lines,documentName,contract=false) {
   const workforcePatterns=[
+    /\bemployees (?:have been|were) separated under (?:a|the) (?:workforce reduction|restructuring) plan\b/i,
+    /\bnotified (?:\d[\d,]* )?(?:affected )?employees\b[^.!?]{0,95}\b(?:employment will be terminated|will be laid off)\b/i,
     /\breductions? of (?:(?:approximately )?\d+(?:\.\d+)?% of )?(?:its|our|the company['’]s) (?:global |full-time |total )?work[ -]?force(?! (?:costs?|expenses?|spending|turnover)\b)\b/i,
     /\b(?:will reduce|reduced|cut) (?:its |our )?(?:full-time workforce|headcount)(?! (?:costs?|expenses?|spending|turnover)\b)\b/i,
     /\b(?:layoffs?|laid off|(?:will|plans? to) (?:cut|eliminate|terminate) (?:approximately )?[\d,]+ (?:jobs|positions|employees)|reduc(?:e|es|ed|ing) (?:its|our|the(?: company['’]s)?) (?:global )?work[ -]?force(?! (?:costs?|expenses?|spending|turnover)\b)|work[ -]?force reductions?|reductions? in (?:work[ -]?)?force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i
   ];
   const workforceCue=s=>workforcePatterns.some(pattern=>pattern.test(s));
-  const agencyAction=/\b(?:investigations?|enforcement actions?|consent orders?|subpoenas?|settlements?|notices? of violation|final rules?|approvals?)\b/i;
+  const agencyAction=/\b(?:investigations?|enforcement actions?|consent orders?|supervisory agreements?|subpoenas?|settlements?|notices? of violation|final rules?|approvals?)\b/i;
   const regulators=[
     /\b(?:SEC|Securities and Exchange Commission)\b/i,/\b(?:DOJ|Department of Justice)\b/i,
     /\b(?:FTC|Federal Trade Commission)\b/i,/\b(?:FDA|Food and Drug Administration)\b/i,
@@ -1174,7 +1190,7 @@ function filingPassages(lines,documentName,contract=false) {
   ];
   const matches=[];
   let section="Unidentified section";
-  const positive=/\b(?:improved|outperformed|exceeded expectations|raised guidance|record profit)\b/i;
+  const positive=/\b(?:improved|outperformed|exceeded expectations|raised guidance|record profit|solid results|strong, consistent earnings)\b/i;
   const negative=/\b(?:deteriorated|underperformed|missed expectations|lowered guidance|material weakness(?:es)?)\b/i;
   for (const [index,line] of lines.entries()) {
     if (/^(?:signatures?|exhibit index|forward[- ]looking statements|safe harbor statement)[.:]?$/i.test(line)) section="Unidentified section";
@@ -1215,6 +1231,8 @@ function filingPassages(lines,documentName,contract=false) {
         cue.includes("Check qualification")?null:matchedDate(topic);
       if (topic==="Tone") {
         if (cue==="Audit procedure · check opinion separately") signal="Check qualification";
+        if (cue==="Adverse controls conclusion") signal="Negative wording";
+        if (cue==="Prospective remediation" || cue==="Qualified conclusion") signal="Check qualification";
         if (cue==="Remediation wording") signal="Review remediation";
         if (cue==="Remediation uncertain" || cue==="Mixed periods · check dates") signal="Check qualification";
       }
@@ -1223,14 +1241,15 @@ function filingPassages(lines,documentName,contract=false) {
     const caveat=negated?"Negation or withdrawal":uncertain?"Conditional":"Review";
     if (!contract) {
       if(workforceCue(line)) {
-        const counts=line.match(/(?<![\d.,-])(?:~\s*|\b(?:about|approximately|roughly|nearly|over|under) )?\b(?:\d{1,3}(?:,\d{3})+|\d+) (?:positions|employees and contract workers|employees|jobs|workers|FTEs|staff members|staff|members of (?:its|our) workforce)\b/gi)||[];
+        const counts=line.match(/(?<![\d.,-])(?:~\s*|\b(?:about|approximately|roughly|nearly|over|under) )?\b(?:\d{1,3}(?:,\d{3})+|\d+) (?:positions|employees and contract workers|affected employees|employees|jobs|workers|FTEs|staff members|staff|members of (?:its|our) workforce)\b/gi)||[];
         const detail=counts.length===1?counts[0]:counts.length?"Multiple counts · review":"Count not extracted";
         add("Workforce",caveat,detail);
       }
       if (actor && agencyAction.test(line))
         add("Regulatory",caveat,actor);
       const up=line.match(positive)?.[0], down=line.match(negative)?.[0];
-      if (up || down) add("Tone",negated||uncertain?caveat:up&&down?"Mixed":up?"Positive wording":"Negative wording",
+      const projected=/\b(?:expect(?:s|ed)?|anticipate(?:s|d)?|forecast(?:s|ed)?|predicted|hopes? for|will deliver)\b/i.test(line);
+      if (up || down) add("Tone",negated||uncertain?caveat:projected?"Conditional":up&&down?"Mixed":up?"Positive wording":"Negative wording",
         [up,down].filter(Boolean).join(" · "));
     }
     if (/\b(?:covenants?|leverage ratio|interest coverage ratio|debt service coverage|restricted payments?|minimum liquidity)\b/i.test(line)) {
@@ -2198,12 +2217,178 @@ function mountRestatementReceipts(host) {
     });
 }
 
+// A change in one regulatory instrument does not close the others. Keep the
+// issuer, legal entity and earlier receipt together, including same-day exhibits.
+function disclosureCaseHistory(data,before,accounts) {
+  const rows=filedRecords(data,before),known=new Map(),cases=new Map();
+  const bank="0001033012",work="0001500435",controls="0001837240";
+  const types={
+    order:[bank,"8-K","d427799d8k.htm"],terms:[bank,"EX-10.2","d427799dex102.htm","order"],
+    review:[bank,"10-Q","fbc2014063010-q.htm","order"],
+    settlement:[bank,"8-K","a8-kcurrentreport20140929.htm"],
+    lifting:[bank,"EX-99.1","consentorderpressrelease-f.htm","order"],
+    liftingParent:[bank,"10-Q","fbc2018093010q.htm","review"],
+    expiration:[bank,"EX-99.1","pressrelease3q2019.htm","settlement"],
+    controls:[controls,"10-Q","sym-20240629.htm"],revised:[controls,"10-Q/A","sym-20240629.htm","controls"],
+    plan:[work,"8-K","gpro-20260407.htm"],supplement:[work,"8-K/A","gpro-20260407.htm","plan"]
+  };
+  const titles={[bank]:"Flagstar · Regulatory orders",[work]:"GoPro · Workforce and costs",
+    [controls]:"Symbotic · Disclosure controls"};
+  const fail=()=>{ throw Error("Check the disclosure source, attribution and sequence."); };
+  const actions={order:["ots replaced","occ issued"],review:["occ reported","fed reported"],
+    settlement:["cfpb settled"],lifting:["occ terminated"],liftingParent:["fed lifted"],expiration:["cfpb expired"]};
+  const text=s=>typeof s==="string" && s.trim() && s.length<=600;
+  // Process the primary report before its same-accession exhibit in either input order.
+  rows.sort((a,b)=>a.filed.localeCompare(b.filed) || Number(a.key==="terms")-Number(b.key==="terms"));
+  for(const r of rows) {
+    const {key,cik,form}=r;
+    if(!Object.hasOwn(types,key) || known.has(key)) fail();
+    const [issuer,kind,name,prior]=types[key],parent=known.get(prior);
+    if(cik!==issuer || form!==kind || r.document!==name || !publicFilingDay(r.period) || r.period>r.filed ||
+       r.accession.slice(11,13)!==r.filed.slice(2,4) || (prior && !parent) || r.prior!==parent?.accession ||
+       (parent && (key==="terms" ? parent.filed!==r.filed || parent.period!==r.period || parent.accession!==r.accession :
+         parent.filed>=r.filed || parent.accession===r.accession || (form.endsWith("/A") && parent.period!==r.period))) ||
+       !text(r.note) || !Array.isArray(r.excerpts) || !r.excerpts.length || r.excerpts.length>8 ||
+       !r.excerpts.every(text)) fail();
+    if(["order","terms","settlement","lifting"].includes(key)) r.index+="l";
+    known.set(key,r);
+    if(!cases.has(cik)) cases.set(cik,{original:r,title:titles[cik],events:[],positions:new Map()});
+    const h=cases.get(cik);
+    h.events.push(r);
+    const required=actions[key]||[];
+    if(!Array.isArray(r.actions??[]) || (r.actions??[]).length!==required.length) fail();
+    for(const [i,item] of (r.actions??[]).entries()) {
+      if(!Array.isArray(item) || item.length!==3) fail();
+      const [agency,state,day]=item,previous=h.positions.get(agency);
+      if(agency+" "+state!==required[i] || (state==="reported" ? day!==null : state==="expired" ?
+         day!=="2019 Q3" || r.filed<"2019-10-01" : !publicFilingDay(day) || day>r.filed ||
+         (previous && day<=previous.receipt.filed)) ||
+         (key==="order" || key==="settlement") && day!==r.period ||
+         (["lifted","expired","terminated"].includes(state) && !previous)) fail();
+      h.positions.set(agency,{state,day,receipt:r});
+    }
+    if(cik===work) {
+      const w=r.workforce,c=r.costs,valid=n=>Number.isSafeInteger(n) && n>0 && n<=1e7;
+      const pair=a=>Array.isArray(a) && a.length===2 && a.every(valid) && a[0]<=a[1];
+      if(!w || c?.unit!=="USD thousands" || !valid(w.percent) || w.percent>100 ||
+         !valid(w.completion) || w.completion<Number(r.filed.slice(0,4))) fail();
+      if(key==="plan") {
+        if(!publicFilingDay(w.basis) || w.basis>=r.period || !valid(w.headcount) || !valid(w.planned) ||
+           Math.round(100*w.planned/w.headcount)!==w.percent ||
+           ![c.aggregate,c.q2,c.q3,c.q4].every(pair) ||
+           c.aggregate.some((n,i)=>n!==c.q2[i]+c.q3[i]+c.q4[i])) fail();
+      } else {
+        if(![w.notified,w.phaseTwo,w.withAttrition,w.separated,c.q2Severance,c.phaseTwoCeiling].every(valid) ||
+           w.notified>w.phaseTwo || w.separated+w.phaseTwo>w.withAttrition ||
+           Math.round(100*w.withAttrition/parent.workforce.headcount)!==w.percent || c.remainder!==null ||
+           !publicFilingDay(w.notice) || w.notice>r.filed || w.notice<=parent.filed ||
+           !publicFilingDay(w.plannedEnd+"-01") || w.plannedEnd+"-01"<=r.filed ||
+           w.completion!==Number(w.plannedEnd.slice(0,4))) fail();
+      }
+    }
+    if(cik===controls) {
+      const related=restatementHistory(accounts,before).find(item=>item.original.accession===h.original.accession);
+      const source=key==="controls"?related?.original:related?.amendment;
+      if(!source || ["cik","filed","period","form","document","accession"].some(k=>r[k]!==source[k])) fail();
+      h.accounts=related;
+    }
+  }
+  if(known.has("order")!==known.has("terms") ||
+      (!!cases.get(controls)?.accounts.amendment)!==known.has("revised")) fail();
+  return Array.from(cases.values()).sort((a,b)=>b.original.filed.localeCompare(a.original.filed));
+}
+
+function disclosureExcerpts(h) {
+  return h.events.flatMap(r=>r.excerpts.map(text=>{
+    const hits=filingPassages([text],r.form);
+    const signals=hits.map(hit=>[hit.topic,hit.signal,hit.cue].filter(Boolean).join(" · "));
+    return {r,text,signal:signals.join(" / ") || "Insufficient wording for a signal"};
+  }));
+}
+
+function workforceComparison(h) {
+  const [plan,update]=h.events,w=plan.workforce,c=plan.costs;
+  const range=a=>a[0]===a[1]?a[0]/1000:(a[0]/1000)+"–"+(a[1]/1000);
+  const people=[
+    [plan,"Q1 ending headcount",w.headcount,w.basis,"Reported"],
+    [plan,"Worldwide plan","≈"+w.planned+" ("+w.percent+"%)","By end "+w.completion,"Initial estimate"]];
+  const money=[
+    [plan,"Whole plan charges",range(c.aggregate),"Original estimate"],
+    ...["q2","q3","q4"].map(k=>[plan,k.toUpperCase()+" 2026 cash",range(c[k]),"Original estimate"])];
+  if(update) {
+    const u=update.workforce,v=update.costs;
+    people.push([update,"Separated to date","≈"+u.separated,"By "+update.filed,"Excludes Phase 2 notices"],
+      [update,"US notices",u.notified,u.notice,"Termination planned "+u.plannedEnd],
+      [update,"Phase 2","≈"+u.phaseTwo,"Q1 2027","Expected · Includes US notices"],
+      [update,"Total decline incl. attrition","≈"+u.withAttrition+" ("+u.percent+"%)","By completion in "+u.completion,"Broader estimate"]);
+    money.push([update,"Q2 2026 severance",v.q2Severance/1000,"Recorded charge"],
+      [update,"Phase 2 charges","Up to ≈"+v.phaseTwoCeiling/1000,"Expected cash mostly Q1 2027"],
+      [update,"Remaining plan costs",null,"No estimate in amendment"]);
+  }
+  return {people,money};
+}
+
+function mountDisclosureCases(host) {
+  const read=(data,cutoff)=>disclosureCaseHistory(data,cutoff,report.restatement_receipts);
+  return secHistoryPanel(host,"disclosure-history","Workforce, regulatory orders and control findings",
+    report.disclosure_cases,read,h=>h.title,(body,h,before)=>{
+      const events=[...h.events,...(h.accounts?.notices||[])].sort((a,b)=>a.filed.localeCompare(b.filed));
+      const latest=events.at(-1),excerpts=disclosureExcerpts(h);
+      let status="Last selected filing "+latest.filed+" · Historical evidence through this document only.";
+      const cite=r=>documentLink(r.filed+" · "+r.form,r.source);
+      const grid=(labels,rows)=>terminalTable(["Source",...labels],rows.map(([r,...values])=>[cite(r),...values]));
+      body.append(tn("h4",h.title+" · CIK "+h.original.cik));
+      if(h.original.key==="plan") {
+        const {people,money}=workforceComparison(h);
+        body.append(grid(["Scope","Employees","When","Basis"],people),
+          grid(["Costs","USD millions","Basis"],money));
+        if(h.events.length>1) {
+          status+=" GoPro changed the timing. The revised total includes voluntary departures. Counts overlap.";
+          body.append(tn("p","Do not add notices to separations or combine expense estimates with cash payments. The earlier whole-plan range is historical.","val-note"));
+        }
+      } else if(h.accounts) {
+        if(h.accounts.amendment) status+=" Revised conclusion · Material weaknesses identified.";
+        else if(h.accounts.notices.length) status+=" Non-reliance notice · Read the warning before using the earlier report.";
+      } else {
+        const names={ots:["Flagstar Bank","OTS agreement"],occ:["Flagstar Bank","OCC order"],
+          fed:["Flagstar Bancorp","Federal Reserve agreement"],cfpb:["Flagstar Bank","CFPB order"]};
+        body.append(grid(["Entity","Instrument","Latest disclosure","Event date or quarter"],
+          Array.from(h.positions,([id,{receipt,state,day}])=>[receipt,...names[id],
+            state==="reported"?"Reported in force":state,day||"No new date"])),
+          tn("p","The status describes the most recent selected disclosure for each instrument. A separate agreement may have different terms.","val-note"));
+      }
+      body.append(tn("h4","Chronology"),secHistoryTable(events));
+      const short=value=>{
+        const box=tn("div",value);
+        box.style.whiteSpace="normal";
+        box.style.minWidth="24ch";
+        box.style.maxWidth="65ch";
+        return box;
+      };
+      body.append(tn("h4","Inspect the wording"),
+        tn("p","The filing identifies the reporting company. The text check uses each excerpt alone, so it may lack the speaker or scope. Tone describes language, without assigning an investment rating.","val-note"),
+        grid(["Source excerpt","Text check"],excerpts.map(({r,text,signal})=>[r,short(text),short(signal)])),
+        tb("Export evidence",()=>{
+          const rows=events.flatMap(r=>{
+            const quotes=excerpts.filter(x=>x.r===r);
+            return (quotes.length?quotes:[{}]).map(q=>[h.title,r.cik,before,r.filed,r.period,r.form,r.accession,
+              r.section,r.note,q.text,q.signal,r.source,r.index]);
+          });
+          terminalCSV([["Case","CIK","Filed before","Filed","Report date","Form","Accession","Section",
+            "Summary","Excerpt","Text check","Source","SEC index"],...rows],
+            "sec-events-"+h.original.cik+"-before-"+before+".csv");
+        }));
+      return status;
+    });
+}
+
 function mountFilingEventHistory(host) {
   const panel=tn("details",undefined,"health-section");
   panel.id="filed-event-timeline";
   panel.append(tn("summary","SEC events · Management changes, Chapter 11 and receivership"));
   host.after(panel);
   if(report.restatement_receipts?.length) mountRestatementReceipts(panel);
+  if(report.disclosure_cases?.length) mountDisclosureCases(panel);
   panel.ontoggle=()=>{
     if(!panel.open || panel.childElementCount>1) return;
     const bar=tn("div",undefined,"monitor-controls"),start=tn("input"),end=tn("input"),
