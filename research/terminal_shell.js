@@ -333,7 +333,10 @@ function initTerminalShell() {
     saveList("pins", [target, ...lists.pins]);
     renderShelf();
   }
-  if (report.sec_issuers) mountFilingClock(report.as_of);
+  if (report.sec_issuers) {
+    mountFilingClock(report.as_of);
+    mountPublishedDates(report);
+  }
   const showLab=report.sec_issuers ? mountEvidenceLab(window.YelskySEC) : null;
   function inspect() {
     const host = $("shell-evidence");
@@ -934,6 +937,107 @@ function mountFilingClock(cutoff) {
   });
   hub.append(tn("summary","Link SEC filing dates"),label,apply,clear,status,
     tn("p","This tab only. Linked filing filters exclude later filings. The rest of the workstation stays at its own dates. Earlier versions are not reconstructed.","val-note"));
+  $("shell-evidence").before(hub);
+}
+
+// Published macro releases use inclusive day boundaries. SEC filing dates use
+// a separate exclusive cutoff. Never propagate a value into an upload or a feed.
+function publishedBoundaries(day,cutoff) {
+  const valid=d=>typeof d==="string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && d>="1900-01-01" &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  if(!valid(day) || !valid(cutoff) || day>cutoff) throw Error("Outside publication snapshot");
+  return {date:day,"datetime-local":day+"T23:59"};
+}
+function linkPublishedField(field,choices,reset) {
+  const original=field.value, locked=field.readOnly, resetDisabled=reset?.disabled;
+  const controls=choices.map(el=>[el,el.value]);
+  const hint=tn("span"," · Linked in Inspector","val-note");
+  field.after(hint);
+  field.readOnly=true;
+  if(reset) reset.disabled=true;
+  function apply(value) {
+    if(field.value===value) return;
+    field.value=value;
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+  }
+  return {apply,restore(){
+    hint.remove();
+    field.readOnly=locked;
+    if(reset) reset.disabled=resetDisabled;
+    apply(original);
+    // Restore the edition before its dependent quarter, bank or pair.
+    for(const [el,value] of controls) {
+      if(el.value===value || !Array.from(el.options).some(option=>option.value===value)) continue;
+      el.value=value;
+      el.dispatchEvent(new Event("change",{bubbles:true}));
+    }
+  }};
+}
+function mountPublishedDates(data) {
+  const definitions=[
+    ["bank_stress","bank-stress-history","Fed stress tests","Fed editions through",["Stress exercise","Stress institution"]],
+    ["bank_credit","bank-credit-history","FDIC credit","Credit data through",["FDIC edition","Credit quarter"]],
+    ["payments_releases","bea-payments","BEA payments","BEA known through ET",["Payments quarter"]],
+    ["fx_reference","official-fx-reference","Official FX","FX release cutoff",
+      ["Official FX observation","FX base currency","FX quote currency"]]
+  ].filter(([key])=>data[key]?.length);
+  if(!definitions.length) return;
+  const hub=tn("details"),field=tn("input"),label=tn("label","Released through ");
+  hub.id="shell-published-clock";
+  field.type="date";field.min="1900-01-01";field.max=field.value=data.as_of;
+  label.append(field);
+  const choices=tn("div",undefined,"monitor-controls"),status=tn("p","Independent dates.","val-note");
+  status.setAttribute("role","status");
+  const items=definitions.map(([,id,name,aria,dependents])=>{
+    const item=tn("label",name+" "),check=tn("input");
+    check.type="checkbox";check.checked=true;
+    item.append(check);choices.append(item);
+    return {id,name,aria,dependents,check};
+  });
+  const linked=new Map();
+  function unlink(item) {
+    linked.get(item)?.restore();
+    linked.delete(item);
+  }
+  const clear=tb("Restore publication dates",()=>{
+    for(const item of items) unlink(item);
+    field.value=data.as_of;
+    clear.disabled=true;
+    status.textContent="Independent dates.";
+  });
+  clear.disabled=true;
+  const apply=tb("Apply publication dates",()=>{
+    let bounds;
+    try { bounds=publishedBoundaries(field.value,data.as_of); }
+    catch {
+      status.textContent="Choose a valid date through "+data.as_of+". Current filters are unchanged.";
+      return;
+    }
+    const missing=[];
+    for(const item of items) {
+      if(!item.check.checked) {unlink(item);continue;}
+      const panel=$(item.id);
+      const el=panel?.querySelector('input[aria-label="'+item.aria+'"]');
+      const type=item.id==="bea-payments"?"datetime-local":"date";
+      if(!el || el.type!==type || el.max!==publishedBoundaries(data.as_of,data.as_of)[type]) {
+        unlink(item);missing.push(item.name);continue;
+      }
+      if(linked.get(item)?.field!==el) {
+        unlink(item);
+        const controls=item.dependents.map(name=>panel.querySelector('select[aria-label="'+name+'"]')).filter(Boolean);
+        const reset=item.id==="bea-payments" && Array.from(panel.querySelectorAll("button"))
+          .find(b=>b.textContent==="Latest release");
+        linked.set(item,{field:el,...linkPublishedField(el,controls,reset)});
+      }
+      linked.get(item).apply(bounds[type]);
+    }
+    clear.disabled=!linked.size;
+    status.textContent=(linked.size?"Through "+bounds.date+" · "+Array.from(linked.keys(),x=>x.name).join(", "):
+      "Independent dates.")+(missing.length?" · No matching panel for "+missing.join(", "):"");
+  });
+  hub.append(tn("summary","Link publication dates"),label,choices,apply,clear,status,
+    tn("p","Apply links the checked archives and restores unchecked panels. BEA uses 23:59 Eastern. "+
+      "The filter covers retained releases only. SEC filings, Risk inputs and other tabs stay independent.","val-note"));
   $("shell-evidence").before(hub);
 }
 
