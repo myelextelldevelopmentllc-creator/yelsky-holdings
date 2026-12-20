@@ -126,19 +126,25 @@ function residentialDisplay(rows,checked,today,table) {
 // Dates name the observations in one published snapshot. A later retrieval
 // does not establish a release vintage for historical simulations.
 const publicMacroUnits=Object.freeze({
+  m2:"billion USD",cityPower:"USD per kWh",power:"cents per kWh",
   gdp:"percentage points",unemployment:"percentage points",CPI:"index points",PPI:"index points",
   payroll:"thousand jobs",earnings:"USD per hour",openings:"thousand openings",hires:"thousand hires",
   quits:"thousand quits",layoffs:"thousand layoffs and discharges"
 });
 
-function publicMacroWindow(id,rows,checked) {
-  if(!Object.hasOwn(publicMacroUnits,id) || !Array.isArray(rows) || !rows.length || rows.length>6) return null;
+function publicSeriesClock(checked) {
   if(typeof checked!=="string" ||
      !/^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|\+00:00)$/.test(checked)) return null;
   const time=Date.parse(checked);
   if(!Number.isFinite(time) || time>Date.now()+60000 ||
       !new Date(time).toISOString().startsWith(checked.slice(0,10))) return null;
-  const point=new Date(time),frequency=id==="gdp"?4:12;
+  return new Date(time);
+}
+
+function publicMacroWindow(id,rows,checked) {
+  if(!Object.hasOwn(publicMacroUnits,id) || !Array.isArray(rows) || !rows.length || rows.length>6) return null;
+  const point=publicSeriesClock(checked),frequency=id==="gdp"?4:12;
+  if(!point) return null;
   const current=point.getUTCFullYear()*frequency+Math.floor(point.getUTCMonth()*frequency/12);
   const order=[];
   for(const row of rows) {
@@ -146,7 +152,8 @@ function publicMacroWindow(id,rows,checked) {
     const [period,value]=row;
     if(typeof period!=="string" || !Number.isFinite(value) || Math.abs(value)>1e12 ||
        (id!=="gdp" && value<0) || (id==="unemployment" && value>100) ||
-       ((id==="CPI" || id==="PPI") && value===0)) return null;
+       (["CPI","PPI","m2","power","cityPower"].includes(id) && value===0) ||
+       (id==="power" && value>=1000)) return null;
     if(!(frequency===4?/^20\d\dQ[1-4]$/:/^20\d\d-(0[1-9]|1[0-2])$/).test(period)) return null;
     const index=Number(period.slice(0,4))*frequency+Number(period.slice(5))-1;
     if(index>=current || (order.length && index<=order.at(-1))) return null;
@@ -205,6 +212,41 @@ function addMacroComparison(host,series,title,number) {
   controls.append(start,tn("span","to"),end);
   host.append(controls,result);
   draw();
+}
+
+// Share one public eligibility decision between the indicator grid and
+// connection inspector. Never promote the dated EIA archive to an API result.
+function publicSeriesSnapshot(raw,checked,today,table) {
+  const stamp=publicSeriesClock(checked);
+  if(!stamp || !raw || typeof raw!=="object" || Array.isArray(raw)) throw Error("Invalid public report.");
+  const daily=checkedDailySeries(raw,checked);
+  const series={};
+  for(const key of [...dailyRateKeys,...dailyEnergyKeys]) if(daily[key]) series[key]=daily[key];
+  for(const key of Object.keys(publicMacroUnits)) {
+    const eligible=publicMacroWindow(key,raw[key],checked);
+    if(eligible) series[key]=eligible.rows;
+  }
+  const {byKey}=publicLaborSnapshot(raw,checked);
+  for(const key of byKey.keys()) series[key]=raw[key];
+
+  // The attached ACS definitions are specifically for the 2024 five-year
+  // estimates. Multiple releases or a different base year need their own labels.
+  for(const key of ["population","income","home","rent","units"]) {
+    const list=raw[key],item=list?.[0];
+    if(stamp.getUTCFullYear()>2024 && Array.isArray(list) && list.length===1 &&
+       Array.isArray(item) && item.length===2 && item[0]==="2024" &&
+       Number.isSafeInteger(item[1]) && item[1]>0 && item[1]<=1e12) series[key]=list;
+  }
+  const cme=raw.cme,through=stamp.toISOString().slice(0,10);
+  if(Array.isArray(cme) && cme.length===1 && Array.isArray(cme[0]) && cme[0].length===2) {
+    const [day,count]=cme[0];
+    if(typeof day==="string" && /^20\d\d-\d\d-\d\d$/.test(day) && day<through &&
+       Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day) &&
+       Number.isSafeInteger(count) && count>=0 && count<=1e12) series.cme=cme;
+  }
+  const power=residentialDisplay(series.power,checked,today,table);
+  if(power.reference) delete series.power;
+  return {series,power};
 }
 
 function initSourceDesk() {
@@ -331,7 +373,8 @@ function initSourceDesk() {
   }
   function addMetric(id,rows,reference,today,checked) {
     const [title,unit,label,href]=metrics[id];
-    const dated=publicMacroWindow(id,rows,checked);
+    const observed=reference?monthlyPower.release+"T00:00:00Z":checked;
+    const dated=publicMacroWindow(id,rows,observed);
     if(Object.hasOwn(publicMacroUnits,id) && !dated) rows=null;
     const card=tn("article",undefined,"health-card");
     const link=reference?connectedLink("EIA · Table 5.3 ↗",monthlyPower.source):connectedLink(label+" ↗",href);
@@ -384,10 +427,8 @@ function initSourceDesk() {
       http=res.status;
       if(!res.ok) throw Error();
       const {checked,series:raw}=await res.json(), stamp=when(checked);
-      if (!raw || Array.isArray(raw) || typeof raw!=="object") throw Error();
-      const series=checkedDailySeries(raw,checked);
       const today=new Date().toISOString().slice(0,10);
-      const choice=residentialDisplay(series.power,checked,today,monthlyPower);
+      const {series,power:choice}=publicSeriesSnapshot(raw,checked,today,monthlyPower);
       const usePublishedTable=choice.reference;
       let count=0;
       for(const id of Object.keys(metrics)) {
@@ -471,8 +512,9 @@ function initSourceDesk() {
       if(!res?.ok) {
         const published=await fetch(priceHost+"/series",options);
         if(!published.ok) throw Error();
-        const {checked,series}=await published.json();
+        const {checked,series:raw}=await published.json();
         if(request.signal.aborted) return;
+        const {series,power}=publicSeriesSnapshot(raw,checked,new Date().toISOString().slice(0,10),monthlyPower);
         const visible={...metrics};
         const {byKey}=publicLaborSnapshot(series,checked);
         for (const [key,title,code] of publicLaborMeasures) {
@@ -483,14 +525,14 @@ function initSourceDesk() {
           }
         }
         for(const [id,[title,,source,url]] of Object.entries(visible)) {
-          if(Object.hasOwn(publicMacroUnits,id) && !publicMacroWindow(id,series[id],checked)) continue;
           const last=Array.isArray(series[id])?series[id].at(-1):null;
           if(!Array.isArray(last)||!Number.isFinite(last[1])) continue;
           const row=tn("div",undefined,"source-line");
           row.append(connectedLink(title+" ↗",url),tn("span",source+" · "+last[0]+" · "+number.format(last[1])+" "+(visible[id][1]||"")));
           lines.append(row);
         }
-        info.textContent=lines.childElementCount+" published series · "+when(checked)+" · Public coverage only";
+        info.textContent=lines.childElementCount+" published series · "+when(checked)+" · Public coverage only"+
+          (power.reference?" · Macro shows the separate EIA table released "+monthlyPower.release+".":"");
         return;
       }
       const {checked,sources}=await res.json();
