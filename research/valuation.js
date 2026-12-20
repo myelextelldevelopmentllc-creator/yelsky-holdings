@@ -1209,19 +1209,25 @@ function periodBridge(row,cutoff) {
     new Date(s).toISOString().startsWith(s);
   const days=(a,b)=>(Date.parse(a)-Date.parse(b))/86400000;
   const validAcc=a=>typeof a==="string" && /^\d{10}-\d\d-\d{6}$/.test(a) && +a.slice(0,10)>0 && +a.slice(-6)>0;
+  const issuer=id=>(typeof id==="string" || Number.isSafeInteger(id)) &&
+    /^\d{1,10}$/.test(id) && Number(id)===Number(row.cik);
   const q=row.quarterly_filing, year=annualReceipts(row,cutoff)[0];
   if (!year || q?.status!=="available" || !["10-Q","10-Q/A"].includes(q.form) ||
       !date(q.period_end) || !date(q.filed) || q.filed<q.period_end || q.filed>=cutoff ||
-      !validAcc(q.accession) || !Array.isArray(q.facts))
+      !validAcc(q.accession) || !Array.isArray(q.facts) || (q.cik!=null && !issuer(q.cik)))
     throw Error("Matching annual and interim filing records unavailable before this cutoff.");
   const end=q.period_end, gap=days(year.period,end);
   const quarterURL=a=>"https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+a.replaceAll("-","")+"/"+a+"-index.htm";
+  if (q.source_url!=null && ![quarterURL(q.accession),quarterURL(q.accession)+"l"].includes(q.source_url))
+    throw Error("The interim source does not match this issuer and accession.");
+  const compatible=x=>(x.cik==null || issuer(x.cik)) && (x.form==null || x.form===q.form) &&
+    (x.taxonomy==null || x.taxonomy==="us-gaap") && (x.currency==null || x.currency==="USD");
   const facts=(key,basis)=>{
     const matches=q.facts.filter(x=>x?.key===key && x.basis===basis);
     if (matches.length!==1) return null;
     const x=matches[0];
     if (x.accession!==q.accession || x.filed!==q.filed || x.end!==end || x.unit!=="USD" ||
-        !tags[key]?.includes(x.tag) || !Number.isFinite(x.value)) return null;
+        !tags[key]?.includes(x.tag) || !Number.isFinite(x.value) || !compatible(x)) return null;
     if (basis==="point_in_time") return x.start==null?x:null;
     if (!date(x.start)) return null;
     const length=days(end,x.start)+1;
@@ -1268,7 +1274,61 @@ function periodBridge(row,cutoff) {
     return {annual,current:t.current_ytd_fcf,prior:t.prior_ytd_fcf,comparable:t.comparable_end,
       cash:t.operating_cash,capex:t.capex,fcf:t.free_cash_flow,links};
   }
-  return {year:year.period,end,filed:q.filed,url:quarterURL(q.accession),accession:q.accession,lines,ttm:trailing()};
+  // A full fiscal year needs no synthetic fourth quarter. For an interim year
+  // the two year-to-date amounts must come from this exact same submission.
+  function trailingStatements() {
+    const annualOnly=gap>=0;
+    const original=Array.isArray(row.history)?row.history.find(h=>h.period_end===year.period):row;
+    if (!original || (original.cik!=null && !issuer(original.cik))) return [];
+    const result=[];
+    const band=n=>n>=75 && n<=105?1:n>=165 && n<=205?2:n>=255 && n<=285?3:0;
+    const duration=band(-gap);
+    const comparison=q.comparative_facts;
+    if (!annualOnly && (!duration || !Array.isArray(comparison) || !issuer(q.cik))) return [];
+    const next=day=>new Date(Date.parse(day)+86400000).toISOString().slice(0,10);
+    for (const {key,section,annual,interim,ytd} of lines) {
+      if (!annual || section==="Balance" || !annual.comparable || (key==="capex" && annual.value<0)) continue;
+      const supplied=original.period_starts?.[key];
+      if (supplied!=null && annual.start!=null && supplied!==annual.start) continue;
+      const start=supplied??annual.start;
+      if (!date(start) || days(year.period,start)+1<350 || days(year.period,start)+1>380 ||
+          year.prior && days(start,year.prior)!==1) continue;
+      const fy={...annual,start,end:year.period};
+      if (annualOnly) {
+        result.push({key,annual:fy,value:fy.value,start,end:year.period});
+        continue;
+      }
+      const current=duration===1?interim:ytd;
+      if (!current || current.tag!==fy.tag || fy.accession===q.accession || fy.filed>q.filed ||
+          days(current.start,year.period)!==1 || band(days(end,current.start)+1)!==duration) continue;
+      const matches=comparison.filter(f=>f?.key===key && f.basis===current.basis);
+      if (matches.length!==1) continue;
+      const prior=matches[0];
+      if (prior.tag!==current.tag || prior.unit!=="USD" || prior.taxonomy!=="us-gaap" ||
+          prior.form!==q.form || !issuer(prior.cik) || !compatible(prior) ||
+          prior.accession!==q.accession || prior.filed!==q.filed || !Number.isFinite(prior.value) ||
+          prior.start!==start || !date(prior.end) || prior.end>=year.period ||
+          days(end,prior.end)<350 || days(end,prior.end)>380 ||
+          band(days(prior.end,start)+1)!==duration ||
+          Math.abs(days(prior.end,start)-days(end,current.start))>7) continue;
+      const value=fy.value+current.value-prior.value;
+      if (!Number.isFinite(value) || (key==="capex" && Math.min(current.value,prior.value,value)<0)) continue;
+      const url=quarterURL(q.accession);
+      result.push({key,annual:fy,current:{...current,url},prior:{...prior,url},
+        start:next(prior.end),end,value});
+    }
+    return result;
+  }
+  const flows=trailingStatements();
+  const cash=flows.find(x=>x.key==="operating_cash"),payment=flows.find(x=>x.key==="capex");
+  const comparable=cash && payment && cash.start===payment.start && cash.end===payment.end &&
+    sameAnnualFiling(cash.annual,payment.annual);
+  const derivedFCF=comparable?statementFCF(cash.value,payment.value):null;
+  const published=trailing();
+  const conflict=published && derivedFCF!=null &&
+    (published.cash!==cash.value || published.capex!==payment.value || published.fcf!==derivedFCF);
+  return {year:year.period,end,filed:q.filed,url:quarterURL(q.accession),accession:q.accession,lines,
+    ttm:conflict?null:published,flows,derivedFCF:conflict?null:derivedFCF,conflict:!!conflict};
 }
 
 function mountPeriodBridge(root,row,cutoff) {
@@ -1305,14 +1365,48 @@ function mountPeriodBridge(root,row,cutoff) {
     intro.append(link(b)," · SEC filings before "+cutoff);
     const view=valElement("select"), body=valElement("div");
     view.setAttribute("aria-label","Period comparison");
-    for (const [id,title] of [["Income","Income"],["Balance","Balance sheet"],["Cash","Cash flow"],["TTM","Trailing cash flow"]])
+    for (const [id,title] of [["Income","Income"],["Balance","Balance sheet"],["Cash","Cash flow"],["TTM","Trailing cash flow"],["Flows","Trailing statements"]])
       view.add(new Option(title,id));
     host.append(intro,view,body);
     function draw() {
       body.replaceChildren();
+      if (view.value==="Flows") {
+        if (!b.flows.length) {
+          body.append(valElement("p","No compatible fiscal and comparative receipts for trailing statements."));
+          return;
+        }
+        const annualOnly=b.year>=b.end;
+        const heading=annualOnly?"The latest full fiscal year is the trailing period.":
+          "Trailing amount = fiscal year + current fiscal YTD − comparable prior fiscal YTD.";
+        body.append(valElement("p",heading+" Dated USD flows only. Balances and unmatched lines are omitted.","val-note"));
+        const rows=b.flows.map(x=>{
+          const source=valElement("details");
+          source.append(valElement("summary","Receipts"));
+          for (const [title,item] of [["FY",x.annual],["Current",x.current],["Prior",x.prior]]) {
+            if (!item) continue;
+            const evidence=valElement("p",title+" · "+item.tag+" · "+item.start+" to "+item.end+" · filed "+item.filed+" · ");
+            evidence.style.overflowWrap="anywhere";
+            evidence.append(link(item));
+            source.append(evidence);
+          }
+          return [x.key.replaceAll("_"," "),x.start,x.end,fmt(x.annual.value),
+            ...annualOnly?[]:[fmt(x.current.value),fmt(x.prior.value)],fmt(x.value),source];
+        });
+        body.append(amounts(["Line","From","Through","FY",...annualOnly?[]:["Current YTD","Prior YTD"],
+            "Trailing USD","Evidence"],rows,3,annualOnly?4:6));
+        if (b.conflict)
+          body.append(valElement("p","Trailing cash-flow sources disagree. Reconcile the receipts before using FCF.","val-alert"));
+        else if (b.derivedFCF!=null)
+          body.append(valElement("p","Trailing free cash flow · "+fmt(b.derivedFCF)+" USD · operating cash less PP&E payments.","val-note"));
+        return;
+      }
       if (view.value==="TTM") {
         const t=b.ttm;
-        if (!t) {body.append(valElement("p","No reconciled trailing cash flow for this interim period."));return;}
+        if (!t) {
+          body.append(valElement("p",b.conflict?"Trailing cash-flow sources disagree. Review the trailing statements.":
+            "No reconciled trailing cash flow for this interim period."));
+          return;
+        }
         body.append(amounts(["FY FCF","Current YTD FCF","Prior YTD FCF","TTM operating cash","TTM capex","TTM FCF"],
           [[t.annual,t.current,t.prior,t.cash,t.capex,t.fcf].map(fmt)],0,5),
           valElement("p","FY + current YTD − comparable YTD through "+t.comparable+
