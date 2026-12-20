@@ -5,22 +5,51 @@
 function negativeAnnualPayment(values) {
   return Number.isFinite(values?.capex) && values.capex < 0;
 }
-function terminalAnnualHistory(history) {
+// Use the Models receipt rules before either chart, peer comparison or CSV
+// sees a calculated amount. Keep cash and the payment as separate source facts.
+function unsupportedAnnualCash(period, cik) {
+  const v=period?.values;
+  if (negativeAnnualPayment(v)) return true;
+  if (v?.free_cash_flow == null) return false;
+  if (!Number.isFinite(v.operating_cash) || !Number.isFinite(v.capex) ||
+      !Number.isFinite(v.free_cash_flow) || v.operating_cash-v.capex!==v.free_cash_flow) return true;
+  const cash=period.evidence?.operating_cash, payment=period.evidence?.capex;
+  if (cash && payment && (cash.filed!==payment.filed || cash.accession!==payment.accession)) return true;
+  // Older standalone viewers lack the receipt reader. New SEC reports require it.
+  if (typeof annualReceipts!=="function") return report.financial_history_root!==undefined;
+  if (!cik) return true;
+  if (cash?.tag!=="NetCashProvidedByUsedInOperatingActivities" ||
+      payment?.tag!=="PaymentsToAcquirePropertyPlantAndEquipment") return true;
+  try {
+    const [year]=annualReceipts({cik,history:[period]},report.as_of);
+    const flow=year?.calculations.find(c=>c.name==="Free cash flow");
+    return flow?.value!==v.free_cash_flow;
+  } catch {
+    return true;
+  }
+}
+function terminalAnnualHistory(history, cik) {
   if (!report.sec_issuers) return history;
-  return history.map(period => negativeAnnualPayment(period?.values)
+  return history.map(period => unsupportedAnnualCash(period,cik ?? period?.cik)
     ? {...period, values: {...period.values, free_cash_flow: null}}
     : period);
 }
 function guardAnnualCash(row) {
-  if (Array.isArray(row.history)) row.history = terminalAnnualHistory(row.history);
-  if (!negativeAnnualPayment(row.metrics)) return;
+  if (row.trailing?.status==="available" && typeof matchedCashReceipts==="function" &&
+      !matchedCashReceipts(row,report.as_of)) {
+    row.trailing={...row.trailing,status:"unavailable",reason:"incompatible_trailing_cash",free_cash_flow:null};
+  }
+  if (Array.isArray(row.history)) row.history = terminalAnnualHistory(row.history,row.cik);
+  if (!unsupportedAnnualCash({period_end:row.period_end, values:row.metrics,
+      evidence:row.evidence, period_starts:row.period_starts},row.cik)) return;
   // Preserve row identity for saved rankings and selections. Only replace
   // derived presentation fields, never the source objects or saved runs.
   row.metrics = {...row.metrics, free_cash_flow: null};
   if (row.trailing?.status === "available" && row.period_end &&
       row.trailing.annual_end === row.period_end) {
     row.trailing = {...row.trailing, status: "unavailable",
-      reason: "negative_annual_payment", free_cash_flow: null};
+      reason: negativeAnnualPayment(row.metrics) ? "negative_annual_payment" : "incompatible_annual_cash",
+      free_cash_flow: null};
   }
   if (row.selection?.values) {
     row.selection = {...row.selection, values: {...row.selection.values,
@@ -908,7 +937,7 @@ async function terminalLoadHistory(row) {
   try {
     const data = await verifiedAnnualHistory(row);
     if (token !== terminalState.request) return;
-    terminalState.history = terminalAnnualHistory(data.history);
+    terminalState.history = terminalAnnualHistory(data.history,row.cik);
     terminalState.historyRow = row;
     refreshGraphitePlots();
     terminalFinancialChart();
@@ -1866,7 +1895,7 @@ async function changeTerminalPeer(e) {
     if (!row) throw Error("Choose a peer from this report.");
     const data=await verifiedAnnualHistory(row);
     if (!current()) return;
-    terminalState.peerHistory=terminalAnnualHistory(data.history);
+    terminalState.peerHistory=terminalAnnualHistory(data.history,row.cik);
     terminalState.peerName=row.ticker;
     if (terminalState.chartKind==="fundamental" && terminalState.chart) renderTerminalChart();
   } catch (err) {
