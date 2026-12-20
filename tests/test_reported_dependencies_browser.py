@@ -74,7 +74,9 @@ class ReportedDependenciesBrowser(unittest.TestCase):
             panel.get_by_label("Focus").select_option("procurement")
             expect(panel).to_contain_text("Approx. 32%")
             expect(panel).to_contain_text("At most 6%")
-            expect(panel).not_to_contain_text("Northrop")
+            expect(panel.locator("tbody tr")).to_have_count(2)
+            expect(panel.locator("tbody")).to_contain_text("WESCO International")
+            expect(panel.locator("tbody")).not_to_contain_text("Northrop")
             with page.expect_download() as download:
                 panel.get_by_text("Export disclosures").click()
             with download.value.path().open(encoding="utf-8") as fh:
