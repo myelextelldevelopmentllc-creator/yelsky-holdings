@@ -128,7 +128,91 @@ const GraphitePlots = (() => {
     return {end, start, high, low, observations:window.length, short:bars[0].date>start,
       atr:bars.length>=14?atr:null, beta, n, season, firstPair, lastPair, referenceEnd, aligned};
   }
-  return {parse, resample, relative, dailyStudies, enterBars};
+  // One result per eligible day. The plot cursor reads this prefix, never a
+  // shifted value from the future. Resampled bars are only used for display.
+  function datedIndicators(points, through) {
+    const day = d => typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+      finite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+    if (!day(through) || !Array.isArray(points) || points.length>10000)
+      throw Error("Check the daily study cutoff and bar count.");
+    const rows=[], days=[], flow=[];
+    let start=0, obv=0, tr=0, plus=0, minus=0, dxCount=0, adx=0;
+    function range(i,n) {
+      if (i-start+1<n) return null;
+      let low=Infinity,high=-Infinity;
+      for(let j=i-n+1;j<=i;j++) {
+        low=Math.min(low,points[j].low);
+        high=Math.max(high,points[j].high);
+      }
+      return {low,high,mid:(low+high)/2};
+    }
+    const typical=p=>(p.high+p.low+p.close)/3;
+    for(const [i,p] of points.entries()) {
+      if(!day(p?.date) || (i && p.date<=points[i-1].date))
+        throw Error("Use unique daily observations in ascending order.");
+      if(p.date>through) continue;
+      if(![p.low,p.high,p.open,p.close].every(x=>finite(x)&&x>0&&x<=1e15) ||
+          p.low>Math.min(p.open,p.close) || p.high<Math.max(p.open,p.close) ||
+          (p.volume!=null && (!Number.isSafeInteger(p.volume)||p.volume<0||p.volume>1e15)))
+        throw Error("Invalid daily study price range or volume.");
+      days.push(Date.parse(p.date)/86400000);
+      // Restart after a long gap or a clearly sparse 14-observation window.
+      if((i && days[i]-days[i-1]>7) || (i-start>=13 && days[i]-days[i-13]>26)) {
+        start=i;
+        obv=tr=plus=minus=dxCount=adx=0;
+      }
+      const age=i-start, prev=points[i-1], r=range(i,14);
+      const dense=age>0 && (age>=13 || days[i]-days[start]<=2*age);
+      const k=r && r.high>r.low ? 100*(p.close-r.low)/(r.high-r.low) : null;
+      const d=age>=15 && [rows[i-2].k,rows[i-1].k,k].every(finite)
+        ? (rows[i-2].k+rows[i-1].k+k)/3 : null;
+      if (p.volume==null) obv=null;
+      if(age) {
+        const up=p.high-prev.high, down=prev.low-p.low;
+        const smooth=(prior,x)=>age<=14 ? prior+x : prior*13/14+x;
+        tr=smooth(tr,Math.max(p.high,prev.close)-Math.min(p.low,prev.close));
+        plus=smooth(plus,up>0 && up>down?up:0);
+        minus=smooth(minus,down>0 && down>up?down:0);
+        if(age>=14) {
+          // The common true-range divisor cancels in the DX ratio.
+          if(tr>0 && plus+minus>0) {
+            const dx=100*Math.abs(plus-minus)/(plus+minus);
+            adx=dxCount<14 ? adx+dx/14 : (13*adx+dx)/14;
+            dxCount++;
+          } else dxCount=adx=0;
+        }
+        if(obv!==null) {
+          const total=obv+Math.sign(p.close-prev.close)*p.volume;
+          obv=Number.isSafeInteger(total)?total:null;
+        }
+        const price=typical(p);
+        flow[i]=p.volume==null ? null : Math.sign(price-typical(prev))*price*p.volume;
+      }
+      let mfi=null;
+      if(age>=14) {
+        let inflow=0,outflow=0;
+        for(let j=i-13;j<=i;j++) {
+          if(!finite(flow[j])) {inflow=outflow=0;break;}
+          if(flow[j]>0) inflow+=flow[j];
+          else outflow-=flow[j];
+        }
+        if(inflow+outflow>0) mfi=100*inflow/(inflow+outflow);
+      }
+      const roc=age>=12 ? 100*(p.close/points[i-12].close-1) : null;
+      const lag=age>=26?rows[i-26]:null;
+      // Senkou spans at t use t−26. Chikou is today's known close
+      // paired with its plotting date, never written into a past row.
+      rows.push({date:p.date,from:points[start].date,k,d,adx:dxCount>=14?adx:null,
+        obv:dense?obv:null,
+        mfi,roc:dense && finite(roc)?roc:null,conversion:dense ? range(i,9)?.mid??null : null,
+        base:range(i,26)?.mid??null,
+        spanA:lag?.base!=null && lag.conversion!=null ? (lag.conversion+lag.base)/2 : null,
+        spanB:lag ? range(i-26,52)?.mid??null : null,
+        lagDate:lag?.date??null,lagClose:lag?p.close:null});
+    }
+    return rows;
+  }
+  return {parse, resample, relative, dailyStudies, enterBars, datedIndicators};
 })();
 
 // The public snapshot contains revised observations, not historical vintages.
@@ -330,6 +414,28 @@ function initGraphitePlots() {
       [[study("macd"),study("macd-signal"),study("macd-histogram"),study("volatility",20),pair?.value].map(num)]);
     signal.id="gp-signals";
     block.append(latest,signal);
+    const byDay=new Map(GraphitePlots.datedIndicators(source.points,d.end).map(r=>[r.date,r]));
+    const label=tn("h3"), cursor=tn("section");
+    cursor.id="gp-dated-studies";
+    const momentum=terminalTable(["Fast %K (14)","%D (3)","ADX (14)","OBV · shares","MFI (14)","ROC (12) · %"],
+      [Array(6).fill(null)]);
+    const cloud=terminalTable(["Ichimoku · USD","Conversion (9)","Base (26)","Span A","Span B (52)","Lagging close"],
+      [Array(6).fill(null)]);
+    cursor.append(label,momentum,cloud);
+    block.append(cursor);
+    const cells=cursor.querySelectorAll("td");
+    let selectedDay;
+    function inspect(date) {
+      if(selectedDay===date) return;
+      selectedDay=date;
+      const r=byDay.get(date);
+      label.textContent="Daily cursor · "+date+" · "+source.name+" · "+(r.from!==source.points[0].date?
+        "Restarted after sparse dates · ":"")+"From "+r.from;
+      const values=[r.k,r.d,r.adx,r.obv,r.mfi,r.roc,r.conversion,r.base,r.spanA,r.spanB,r.lagClose];
+      cells[6].textContent=r.lagDate?"Shift date "+r.lagDate:"26-bar shift";
+      values.forEach((value,i)=>{ cells[i<6?i:i+1].textContent=num(value); });
+    }
+    inspect(d.end);
     if(ref) {
       const coverage=d.n?d.firstPair+" to "+d.lastPair:"none";
       block.append(tn("p","Reference through "+(d.referenceEnd||"no eligible observation")+
@@ -355,10 +461,23 @@ function initGraphitePlots() {
       "Beta uses at least 30 matching daily return intervals and a varying reference. "+
       "Seasonality uses successive last observed closes with a following month present. Verify calendar coverage.","val-note"));
     detail.append(tn("p","Periods count observations. Bands use two population standard deviations. Signal uses a 9-observation EMA of MACD. Histogram equals MACD less signal. Sample volatility uses log returns and 252 sessions. Log correlation and simple-return beta use identical date pairs. A dash means insufficient or undefined inputs. No exchange calendar validation.","val-note"));
+    detail.append(tn("p","Cursor uses original daily bars through the selected date. %K, %D, ADX and MFI use a 0–100 scale. "+
+      "%K is the percentage of the 14-bar high-low range below the close. %D averages three consecutive valid %K values. "+
+      "ROC is the percentage close change over 12 bars. OBV starts at zero and counts signed share volume from the first close change. "+
+      "MFI is 100 × positive flow divided by total absolute flow across 14 changes. Flow uses (high + low + close) / 3 × shares and the sign of the change in that average. "+
+      "Unchanged prices add no flow. Undefined ratios, missing inputs and incomplete windows show a dash.","val-note"),
+      tn("p","Wilder ADX keeps the larger positive move in the high or decline in the low, neither on ties. "+
+      "Each direction starts with 14 changes, then uses Wilder smoothing (1/14). DX is 100 × the absolute difference of the smoothed moves divided by their sum. "+
+      "ADX starts with the mean of 14 consecutive valid DX values at bar 28 or later, then uses the same smoothing.","val-note"),
+      tn("p","Ichimoku uses high-low midpoints. Span A averages conversion and base. Span B uses 52 bars. "+
+      "Both spans use the indicated date 26 bars earlier. Lagging close pairs the cursor close with that earlier date. "+
+      "A gap over seven days or 14 bars spanning over 26 days restarts cursor calculations. "+
+      "Shorter histories must average at most two days between bars.","val-note"));
     if (rows.length) detail.append(terminalTable(["Month","Samples","Mean %","Positive months","Min %","Max %"],rows));
     else detail.append(tn("p","Need three consecutive calendar months."));
     block.append(detail);
     $("gp-history").prepend(block);
+    return inspect;
   }
   function dataset(view, row) {
     const history = terminalState.historyRow === row ? terminalState.history : null;
@@ -443,13 +562,13 @@ function initGraphitePlots() {
         pair ? [{date:pair.observations+" paired intervals",value:pair.value}] : [],
         "Need 30 identical return intervals with nonzero variance, including the final interval."];
     }
-    if (series.length) displayStudies(source,series.at(-1).date);
+    const inspect=series.length ? displayStudies(source,series.at(-1).date) : null;
     let peak = 0;
     return [unit + (view === "Volume" ? " · shares" : view === "Drawdown" ? " · security drawdown %" : " · USD"),
       series.map(p => {
         peak = Math.max(peak,p.close);
         return {...p, value:view === "Volume" ? p.volume : view === "Drawdown" ? 100*(p.close/peak-1) : p.close};
-      })];
+      }),null,inspect];
   }
   refreshGraphitePlots = () => {
     output.disabled = back.disabled = forward.disabled = true;
@@ -480,7 +599,7 @@ function initGraphitePlots() {
     renderEquityFacts(row);
     interval.disabled = range.disabled = !["Candles","OHLC","Line","Area","Volume","Relative","Correlation","Drawdown"].includes(view);
     try {
-      const [source,points,missing] = dataset(view,row);
+      const [source,points,missing,inspect] = dataset(view,row);
       const context = ["Sector","Allocation","Economics","Sovereign curve"].includes(view) ? "" : row?.ticker || "";
       status.textContent = [view,context,source,points.length+" observations",points.length ? "" : missing].filter(Boolean).join(" · ");
       if (!points.length) {
@@ -505,7 +624,7 @@ function initGraphitePlots() {
         width=host.clientWidth;
         expanded=full;
         host.replaceChildren();
-        drawGraphitePlot(host,points,view,average.disabled?0:Number(average.value),full);
+        drawGraphitePlot(host,points,view,average.disabled?0:Number(average.value),full,inspect);
       };
       repaint();
       output.disabled = false;
@@ -605,7 +724,7 @@ function renderEquityFacts(row) {
       history.map(item=>[item.period_end,...fields.map(key=>money(item.values[key]))])));
 }
 
-function drawGraphitePlot(host, points, view, period, expanded) {
+function drawGraphitePlot(host, points, view, period, expanded, inspect) {
   const ns="http://www.w3.org/2000/svg";
   const svg=document.createElementNS(ns,"svg");
   const width=Math.max(260,host.clientWidth);
@@ -710,6 +829,7 @@ function drawGraphitePlot(host, points, view, period, expanded) {
   slider.setAttribute("aria-label",view==="Drawdown"?"Inspect portfolio drawdown":"Inspect GP observation");
   const update=()=>{
     const i=Number(slider.value),p=points[i];
+    if (inspect) inspect(p.date);
     cursor.setAttribute("x1",x(i));cursor.setAttribute("x2",x(i));
     cross.setAttribute("y1",y(p.value));cross.setAttribute("y2",y(p.value));
     text.replaceChildren(tn("strong",p.date),tn("b",view==="Drawdown"?p.value.toFixed(2)+"%":format(p.value)));
