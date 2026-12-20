@@ -1833,11 +1833,17 @@ function filingEventHistory(records,before,through) {
           (type==="Chapter 11" && ["7.01","1.03"].includes(item)) ||
           (type==="Receivership" && item==="1.03")));
       valid((day===null || (publicFilingDay(day) && day<=r.filed)) &&
-        (effective===null || (publicFilingDay(effective) && condition===null)) &&
+        // An expected start requires a dated decision. The decision may
+        // precede the report period, and the start can follow the filing.
+        (effective===null || (publicFilingDay(effective) && condition===null &&
+          day!==null && effective>=day)) &&
         (condition===null || short(condition)));
       valid(!entries.some(e=>e.item===item && e.affected===affected));
       const match=original?.entries.find(e=>e.type===type && e.affected===affected);
       if(amended) valid(match && match.item===item && !match.corrected);
+      // Only changes identified as corrections can supersede a prior event.
+      // Do not allow a supplied link to suppress an unrelated disclosure.
+      valid(!Object.hasOwn(event,"corrected") && !Object.hasOwn(event,"prior"));
       const row={...event,cik:r.cik,issuer:r.issuer,period:r.period,filed:r.filed,
         link:r.link,form:r.form,accession:r.accession,index:r.index,
         passage:r.source+"#:~:text="+encodeURIComponent(anchor),

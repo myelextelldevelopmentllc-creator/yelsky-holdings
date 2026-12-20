@@ -2282,7 +2282,10 @@ function issuerRelationships(records,before,through) {
     if(kind==="competition") {
       valid(text(r.scope) && text(r.competitor) && r.competitor!==cik &&
         Object.hasOwn(relationshipIssuers,r.competitor));
+      // A missing comparison is legitimate. A supplied comparison that cannot
+      // be corroborated must never look like a successful unpaired lookup.
       item.other=null;
+      item.comparisonIssue=null;
       // Only the later receipt carries comparison metadata. A common calendar
       // year or a name match cannot establish a reciprocal statement.
       if(r.comparison!==undefined) {
@@ -2296,6 +2299,9 @@ function issuerRelationships(records,before,through) {
           valid(!other.other);
           item.other={...other};
           other.other=r;
+        } else {
+          item.comparisonIssue="Comparison withheld. The referenced earlier filing and both fiscal periods could not be matched.";
+          delete item.comparison;
         }
       }
     } else if(kind==="auditor") {
@@ -2421,7 +2427,8 @@ function mountIssuerRelationships(panel) {
           anchor=name;
           table(["Named company","Issuer description","Other company’s filing"],[
             [name,r.scope,r.other?documentLink(r.other.period+" · filed "+r.other.filed,
-              r.other.source+"#:~:text="+encodeURIComponent(r.issuer)):"No reciprocal filing in this selection"]]);
+              r.other.source+"#:~:text="+encodeURIComponent(r.issuer)):
+                (r.comparisonIssue || "No reciprocal filing in this selection")]]);
           body.append(tn("p","Each issuer describes its own competition. Fiscal year endings differ. "+
             "These statements establish neither market share nor comparable valuation.","val-note"));
         } else if(r.kind==="auditor") {

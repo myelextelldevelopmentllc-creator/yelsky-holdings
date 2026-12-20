@@ -74,3 +74,17 @@ for(const bad of [r=>r[1].ref=null,r=>r[1].ref=r[2].accession,r=>r[1].form="8-K"
   bad(rows);
   assert.throws(()=>history(rows,asOf,asOf));
 }
+
+for (const change of [{effective:"2021-06-01"}, {day:null},
+    {corrected:{accession:revision.accession}}, {prior:{filed:"2021-06-01"}}]) {
+  const rows=JSON.parse(data);
+  Object.assign(rows[0].events[0],change);
+  assert.throws(()=>history(rows,asOf,asOf),/event and its source lineage/);
+}
+const simultaneous=JSON.parse(data);
+simultaneous[0].events[0].effective=simultaneous[0].events[0].day;
+assert.equal(history(simultaneous,asOf,"2021-07-09")[0].effective,"2021-06-28");
+const later=JSON.parse(data);
+later[1].events[0].effective="2021-05-01";
+assert.equal(history(later,asOf,"2021-07-10")[0].corrected,undefined);
+assert.throws(()=>history(later,asOf,"2021-07-12"));

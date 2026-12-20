@@ -103,3 +103,20 @@ assert.doesNotMatch(JSON.stringify(at("2026-02-19")),/0001628280-26-010047/);
 const zero=JSON.parse(raw);
 zero[4].foreign=0;
 assert.equal(read(zero,day,"2025-02-14")[0].total,339);
+
+assert.equal(ko.comparisonIssue,null);
+assert.equal(pep.comparisonIssue,null);
+for (const change of [{period:"2025-10-01"},{otherPeriod:"2025-12-30"},{earlierFiling:"0000077476-26-000008"}]) {
+  const rows=JSON.parse(raw);
+  Object.assign(rows[0].comparison,change);
+  const filing=read(rows,day,day).find(r=>r.cik===ko.cik);
+  assert.match(filing.comparisonIssue,/Comparison withheld/);
+  assert.equal(filing.other,null);
+  assert.equal(filing.comparison,undefined);
+  assert.equal(filing.source,ko.source);
+  assert.equal(rows[0].comparison.earlierFiling,change.earlierFiling||pep.accession);
+}
+const withoutReference=JSON.parse(raw);
+delete withoutReference[0].comparison;
+assert.equal(read(withoutReference,day,day)[0].comparisonIssue,null);
+assert.match(read([records[0]],day,day)[0].comparisonIssue,/referenced earlier filing/);
