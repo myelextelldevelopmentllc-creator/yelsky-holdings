@@ -2,6 +2,11 @@
 function scenarioDCF(revenue,a){
   if(!Number.isFinite(revenue)||revenue<=0)throw Error('Positive annual revenue is required.');
   const bounds={revenue_growth:[-.3,.5],operating_margin:[-1,1],tax_rate:[0,.6],fcff_to_nopat:[-5,5],discount_rate:[.01,1],terminal_growth:[-.05,.1],net_debt:[-1e15,1e15],shares:[0,1e15],years:[1,15],ev_ebitda_multiple:[0,100],ebitda_margin:[-1,2]};
+  // A 3% WACC less two points lands one representable value below 1%.
+  // Normalize only that rounding interval, without mutating the input.
+  const floor=bounds.discount_rate[0];
+  if(Number.isFinite(a.discount_rate) && a.discount_rate<floor &&
+      floor-a.discount_rate<=floor*Number.EPSILON) a={...a,discount_rate:floor};
   for(const [key,[lo,hi]] of Object.entries(bounds))if(!Number.isFinite(a[key])||a[key]<lo||a[key]>hi)throw Error('Invalid '+key.replaceAll('_',' ')+'.');
   // WACC and growth may reach the same rate via different grid offsets.
   // A floating point residue cannot support a perpetuity denominator.

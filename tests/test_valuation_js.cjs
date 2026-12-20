@@ -27,6 +27,22 @@ for(const mode of ["bridge","proxy"]){
     return financialSections(row,adjusted,model,mode,false,false,"2026-11-16")
       .find(s=>s.title==="Sensitivity");
   })()`,ctx);
+  const floorGrid=vm.runInContext(`(()=>{
+    const adjusted={...a,discount_rate:.03,terminal_growth:0};
+    return financialSections(row,adjusted,modelProjection(row.metrics.revenue,adjusted,mode),mode,false,false,"2026-11-16")
+      .find(s=>s.title==="Sensitivity");
+  })()`,ctx);
+  const exact=vm.runInContext("modelProjection(row.metrics.revenue,{...a,discount_rate:.01,terminal_growth:0},mode).enterprise",ctx);
+  assert.ok(Math.abs(floorGrid.rows[0][3].v/exact-1)<1e-12);
+  assert.equal(floorGrid.rows[0][5].v,null);
+  assert.equal(vm.runInContext(`(()=>{
+    const args=Object.freeze({...a,discount_rate:.03-.02,terminal_growth:0});
+    return scenarioDCF(1000,args).enterprise===scenarioDCF(1000,{...args,discount_rate:.01}).enterprise;
+  })()`,ctx),true);
+  for(const rate of [.0099,.01-1e-12,.01-2*Number.EPSILON*.01]){
+    ctx.lowRate=rate;
+    assert.throws(()=>vm.runInContext("scenarioDCF(1000,{...a,discount_rate:lowRate,terminal_growth:0})",ctx),/Invalid discount rate/);
+  }
   assert.equal(grid.rows[0][5].v,null);
   assert.ok(Number.isFinite(grid.rows[0][4].v));
   assert.ok(Number.isFinite(grid.rows[1][5].v));
