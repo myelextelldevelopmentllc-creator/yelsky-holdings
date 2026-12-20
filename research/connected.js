@@ -1077,25 +1077,32 @@ function macroEvidence(packet, cutoff) {
 
 // Manual review only. Day-level cutoff is inclusive through end of UTC day.
 // First recorded in b345b2b86e7cf6c024061ae82d3d74e4f5bd5fed.
-// NASA's public Terra announcement is the dated evidence; the planned cutoff
-// remains owner-supplied until NASA/FIRMS publishes a matching notice.
+// Keep mission, instrument and product chronology separate. A later archive update
+// does not extend the instrument's observation period.
 function sensorNotice(day, through) {
   const valid=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
     Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
   if (!valid(day) || !valid(through) || day>through) throw Error("Choose a date through the report date.");
   const published="2026-11-17", recorded="2026-11-27", planned="2026-12-01", confirmed="2026-12-08";
+  // Public NASA notices are dated separately from the repository's recorded date.
+  // Never expose a later archive or processing record to an earlier cutoff.
+  const archivePublished="2026-12-03", processingPublished="2026-12-10";
   if (day<published || day<recorded) return null;
   const beforePlanned=day<planned, observed=day>=confirmed;
   return {
     mission:"Terra",platform:"EOS Terra",instrument:"MODIS",
     published,recorded,planned,
+    archivePublished:day>=archivePublished?archivePublished:null,
+    processingPublished:day>=processingPublished?processingPublished:null,
     current_end:observed?planned:null,planned_end:planned,observed_end:observed?planned:null,confirmed:observed?confirmed:null,
     current_status:observed?"MODIS science collection ended":"End date awaiting confirmation",
     observation_status:observed?"Last product unknown":"Unknown · no dated last observation in the reviewed evidence",
     source:"https://science.nasa.gov/blogs/science-news/2026/11/17/nasas-terra-mission-to-end/",
     evidence:[
       {label:"NASA Terra mission announcement",url:"https://science.nasa.gov/blogs/science-news/2026/11/17/nasas-terra-mission-to-end/",date:published,kind:"official announcement"},
-      {label:"NASA MCST Terra MODIS end-of-science notice",url:"https://mcst.gsfc.nasa.gov/news/terra-modis-end-science",date:confirmed,kind:"official observed-end confirmation"}
+      {label:"NASA LP DAAC Terra archive notice",url:"https://forum.earthdata.nasa.gov/viewtopic.php?t=8395",date:archivePublished,kind:"official archive availability"},
+      {label:"NASA MCST Terra MODIS end-of-science notice",url:"https://mcst.gsfc.nasa.gov/news/terra-modis-end-science",date:confirmed,kind:"official observed-end confirmation"},
+      {label:"NASA LP DAAC MODIS processing transition notice",url:"https://forum.earthdata.nasa.gov/viewtopic.php?t=8410",date:processingPublished,kind:"official processing transition"}
     ].filter(item=>item.date<=day),
     successor:{candidates:["NOAA-20 VIIRS","NOAA-21 VIIRS"],availability:"Unverified",calibration:"Unverified",decision:"No automatic substitution"},
     phase:beforePlanned?"Upcoming":day===planned?"Scheduled today":"Scheduled date passed"
@@ -1117,15 +1124,28 @@ function sensorNoticePanel(through) {
     try {notice=sensorNotice(date.value,through);}
     catch(e) {status.textContent=e.message;return;}
     if (!notice) {status.textContent="No notices recorded through this date.";return;}
-    status.textContent=notice.mission+" · "+notice.phase+" · "+(notice.observed_end?"Observed end confirmed":"Observed end unconfirmed");
-    body.append(terminalTable(["Mission / platform","Current state","NASA announcement","Planned cutoff","Observed end","Last observation","Successor review"],
-        [[notice.platform+" / "+notice.instrument,notice.current_status,notice.published,notice.planned,notice.observed_end||"Unknown",notice.observation_status,notice.successor.decision]]),
+    status.textContent=notice.mission+" · "+notice.phase+" · MODIS · "+(notice.observed_end?"Observed end confirmed":"Observed end unconfirmed");
+    const archive=notice.evidence.find(item=>item.kind==="official archive availability");
+    const confirmation=notice.evidence.find(item=>item.kind==="official observed-end confirmation");
+    const processing=notice.evidence.find(item=>item.kind==="official processing transition");
+    body.append(terminalTable(["Mission / platform","Current state","NASA announcement","Planned cutoff","Observed end","Last observation","Archive evidence","Processing evidence","Successor review"],
+        [[notice.platform+" / "+notice.instrument,notice.current_status,notice.published,notice.planned,notice.observed_end||"Unknown",notice.observation_status,
+          archive?archive.date+" · historical products remain accessible":"Not recorded through this date",
+          processing?processing.date+" · transition notice":"Not recorded through this date",notice.successor.decision]]),
       connectedLink("NASA · Terra mission announcement",notice.source),
-      ...(notice.confirmed?[
-        connectedLink("NASA MCST · Terra MODIS end of science",notice.evidence[1].url),
+      ...(archive?[
+        connectedLink("NASA LP DAAC · Terra archive notice",archive.url),
+        tn("p","The mission archive reports that Terra stopped collecting new data on December 1. Later file updates can still describe older observations.","val-note")
+      ]:[]),
+      ...(processing?[
+        connectedLink("NASA LP DAAC · MODIS processing transition",processing.url),
+        tn("p","MODIS land Version 7 begins with historical surface reflectance. Calibration, geolocation and file format changed. Compare versions separately.","val-note")
+      ]:[]),
+      ...(confirmation?[
+        connectedLink("NASA MCST · Terra MODIS end of science",confirmation.url),
         tn("p","NASA MCST confirmed the December 1 end of science collection on "+notice.confirmed+
-          ". The safe mode command around 15:50 UTC is not a last product timestamp.","val-note")
-      ]:[tn("p","NASA announced the planned end of science collection. The latest product time is unknown.","val-note")]),
+          ". The safe mode command around 15:50 UTC does not establish the last product timestamp.","val-note")
+      ]:[tn("p","The MODIS instrument team has no confirmation in this selection. The latest product time is unknown.","val-note")]),
       tn("p","Successor candidates · "+notice.successor.candidates.join(" and ")+". Availability and cross-sensor calibration are unverified, so historical Terra observations remain intact and no fallback is automatic.", "val-note"));
   }
   date.oninput=draw;
