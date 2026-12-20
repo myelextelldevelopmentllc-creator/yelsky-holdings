@@ -24,6 +24,8 @@ def check_filed_comparison(browser, url, real=False):
                 data=response.json()
                 for year in data["history"]:
                     # Supply matching synthetic balance and cash-flow receipts.
+                    year["values"]["net_income"]=22 if year["period_end"]=="2026-09-30" else 11
+                    year["evidence"]["net_income"]=dict(year["evidence"]["revenue"],tag="NetIncomeLoss")
                     for key, value, tag in [("assets",200,"Assets"),("equity",110,"StockholdersEquity"),
                                             ("operating_cash",30,"NetCashProvidedByUsedInOperatingActivities")]:
                         year["values"][key]=value
@@ -101,8 +103,18 @@ def check_filed_comparison(browser, url, real=False):
         for section,count in [("Balance",10),("Cash",5),("Ratios",7)]:
             annual.get_by_label("Statement view").select_option(section)
             expect(annual.locator("tbody tr")).to_have_count(count)
+        roe=annual.locator("tbody tr").nth(2)
+        expect(roe.locator("td").first).to_have_text("ROE (%)")
         if real:
-            expect(annual.locator("tbody tr").nth(2)).to_contain_text(" pp")
+            # The Dec 19 MSFT packet has different filing versions for the
+            # FY24 opening pair. Do not display a change against that base.
+            expect(roe.locator("td").nth(1)).to_have_text("34.04")
+            expect(roe.locator("td").nth(2)).to_have_text("—")
+            expect(roe.locator("td").nth(3)).to_have_text("—")
+            expect(roe.locator("summary")).to_have_text("Missing input")
+        else:
+            # 22/110 minus 11/110 equals 10 percentage points.
+            expect(roe.locator("td").nth(3)).to_have_text("+10 pp")
         annual.get_by_label("Statement view").select_option("Mix")
         expect(annual.get_by_label("Compare prior year")).to_be_hidden()
         annual.get_by_role("button", name="equity", exact=True).click()
