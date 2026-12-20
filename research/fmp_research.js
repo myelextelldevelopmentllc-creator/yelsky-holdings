@@ -348,7 +348,8 @@ function secSubmissionReview(source, issuer, cutoff, notesOnly = false) {
   const clean = raw.replace(/<(script|style|ix:header|ix:hidden)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
     .replace(/<\/?(?:p|div|li|br|h[1-6]|tr|table)\b[^>]*>/gi, "\n")
     .replace(/<[^<>]+>/g, " ").replace(/&(?:nbsp|#160|#xa0);/gi, " ")
-    .replace(/&(?:#8217|rsquo);/gi, "'").replace(/&amp;/gi, "&");
+    .replace(/&(?:#8217|rsquo);/gi, "'").replace(/&(?:mdash|ndash|#821[12]|#x201[34]);/gi, "—")
+    .replace(/&amp;/gi, "&");
   const lines = clean.split(/\r?\n/).map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
   if (lines.length > 150000) throw Error("Too many document lines for this view.");
   return lines;
@@ -369,6 +370,7 @@ function secSubmissionReview(source, issuer, cutoff, notesOnly = false) {
   }
   const kinds = form.startsWith("8-K") ? {
     "1.03": ["Bankruptcy or receivership", /bankruptcy|receivership/i],
+    "2.05": ["Exit or disposal activities", /^item\s+2\.05\s*[.\-:–—|]*\s*costs? associated with exit or disposal activities\b/i],
     "4.01": ["Auditor changes", /accountant|auditor/i],
     "5.02": ["Directors and officers", /director|officer|compensatory/i],
   } : {
@@ -380,12 +382,15 @@ function secSubmissionReview(source, issuer, cutoff, notesOnly = false) {
   let current;
   for (let i = 0; i < lines.length; i++) {
     const match = lines[i].match(/^item\s+(\d{1,2}(?:\.\d{2}|[a-z])?)(?=[\s.\-:–—]|$)/i);
+    if (current?.item==="2.05" && /^(?:forward[- ]looking statements|safe harbor statement|signatures?)[.:]?$/i.test(lines[i])) current=null;
     if (match || /^(?:part [ivx]+\b|signatures?$|exhibit index$)/i.test(lines[i])) {
       current = null;
       if (!match) continue;
       const item = match[1].toUpperCase(), spec = kinds[item];
       if (!spec || !spec[1].test((lines[i] + " " + (lines[i+1] || "")).slice(0,250))) continue;
-      current = { item, topic:spec[0], line:i+1, paragraphs:[] };
+      // An index entry with the title on its own line has no narrative.
+      const titleLines=item==="2.05" && !spec[1].test(lines[i]) ? 2 : 1;
+      current = { item, topic:spec[0], line:i+1, paragraphs:[], titleLines };
       sections.push(current);
     }
     if (current) current.paragraphs.push(lines[i]);
@@ -394,10 +399,11 @@ function secSubmissionReview(source, issuer, cutoff, notesOnly = false) {
   // show the candidate count so an analyst can check the filing for omissions.
   const items = [];
   for (const item of Object.keys(kinds)) {
-    const matches = sections.filter(s => s.item === item)
-      .map(s => ({...s, length:s.paragraphs.join(" ").length})).sort((a,b) => b.length-a.length);
+    const candidates = sections.filter(s => s.item === item);
+    const matches = candidates.filter(s => item!=="2.05" || s.paragraphs.length>s.titleLines)
+      .map(({titleLines,...s}) => ({...s, length:s.paragraphs.join(" ").length})).sort((a,b) => b.length-a.length);
     if (matches[0]?.length >= 60 && matches[0].paragraphs.length >= 2)
-      items.push({...matches[0], candidates:matches.length});
+      items.push({...matches[0], candidates:candidates.length});
   }
   if (!items.length) throw Error("No supported section with a readable body. Check the original filing.");
   items.sort((a, b) => a.line - b.line);
@@ -484,6 +490,8 @@ function renderSecComparison(host, row, cutoff) {
           }
           result.append(valElement("p","Item " + item.item + " · normalized line " + item.line +
             " · " + item.candidates + " heading(s) · longest match shown","val-note"));
+          if(item.item==="2.05") result.append(valElement("p",
+            "Exit costs can include facility closures. Verify the affected parties, workforce scope and implementation status in the source.","val-note"));
           function excerpts(name, paragraphs, expanded) {
             const group = valElement("details");
             group.open = expanded;
@@ -729,29 +737,76 @@ function passageDate(line) {
   return Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value ? value : null;
 }
 
+// A leading date can describe a decision or notice before any workers leave.
+// Keep it out of the effective-date field and never infer it from the filing date.
+function workforceMilestone(line) {
+  const scheduled=[...line.matchAll(/\b(?:to be implemented|scheduled for implementation) on (\d{4}-\d\d-\d\d|[a-z]+\s+\d{1,2},\s+\d{4})\b/gi)];
+  if(scheduled.length) {
+    const day=scheduled.length===1 && passageDate("effective "+scheduled[0][1]);
+    return day && !/\b(?:postponed|delayed|cancell?ed|previously|rescheduled|abandoned|withdrawn|was|were)\b/i.test(line)
+      ?"Planned implementation date cue "+day:"";
+  }
+  // A filing paragraph may start with an unrelated introductory sentence.
+  // Do not choose between multiple dated sentences or combine different events.
+  const starts=line.split(/[.!?]\s+(?=On\s+)/i);
+  if(starts.length>2 || starts.length===2 && (/^On\s/i.test(starts[0]) ||
+     /\b(?:work[ -]?force|layoffs?|laid off|reduction in force|job cuts?)\b/i.test(starts[0]))) return "";
+  const lead=starts.at(-1).match(/^On\s+(\d{4}-\d\d-\d\d|[a-z]+\s+\d{1,2},\s+\d{4}),?\s+(.+)$/i);
+  if (!lead) return "";
+  const day=passageDate("effective "+lead[1]);
+  // Require a single event verb near the leading date in the first sentence.
+  const clause=lead[2].split(/[!?]|\.\s+(?=[A-Z])/)[0];
+  if(!/\b(?:work[ -]?force|layoffs?|laid off|reduction in force|job cuts?)\b/i.test(clause)) return "";
+  const actions=[...clause.matchAll(/\b(approved|announced|notified|implemented|completed|laid off)\b/gi)];
+  if(!day || actions.length!==1 || actions[0].index>120 ||
+     /\b(?:not|never|no|may|might|could|would|if|previously|until|after|before|prior|expects?|intends?)\b/i.test(clause) ||
+     /\b(?:\d{4}-\d\d-\d\d|[a-z]+\s+\d{1,2},\s+\d{4})\b/i.test(clause)) return "";
+  const names={approved:"Approval",announced:"Announcement",notified:"Notice",
+    implemented:"Implementation",completed:"Completion","laid off":"Layoff"};
+  return names[actions[0][1].toLowerCase()]+" date cue "+day;
+}
+
 // Language cues apply only to a quoted line. Never infer the employer or legal result.
 function disclosureCue(line,topic) {
-  const possible=/\b(may|might|could|would|if|potential|proposed|expects? to|plans? to|intends? to|seeks? to|pending)\b/i.test(line);
+  const wording=line.replace(/\bMay\s+\d{1,2},\s+\d{4}\b/gi," ")
+    .replace(/\b(?:approved|implemented) (?:a|the) plan to\b/gi," ");
+  const possible=/\b(may|might|could|would|if|potential|proposed|expects? to|plans? to|intends? to|seeks? to|pending)\b/i.test(wording);
   const denied=/\b(not|never|no|neither|without|denied)\b/i.test(line);
   if(topic==="Regulatory") {
     const ended=/\b(terminat(?:e|ed|ing|ion)|rescind(?:ed)?|lifted|withdrawn|dismissed|vacated)\b/i.test(line);
-    const opened=/\b(issued|issuance|entered into|initiated|commenced|imposed|opened)\b/i.test(line);
+    // Announcing an event does not itself initiate a regulatory action.
+    const action=line.replace(/\bissued (?:an? |the )?(?:news|press) release\b/gi," ");
+    const opened=/\b(issued|issuance|entered into|initiated|commenced|imposed|opened)\b/i.test(action);
     const conditionalEnd=/\b(?:until|unless|subject to|request(?:ed|ing)?|seeking|seek)\b/i.test(line);
-    if(denied || possible || ended && (opened || conditionalEnd)) return "Disposition uncertain";
+    const amended=/\bamend(?:ed|ment|ments|ing)\b[^.!?]{0,100}\bconsent orders?\b|\bconsent orders?\b[^.!?]{0,45}\b(?:was|were|as) amended\b/i.test(line);
+    if(denied || possible || ended && (amended || opened || conditionalEnd)) return "Disposition uncertain";
+    if(amended) return "Amendment language";
     return ended?"Termination language":opened?"Initiation language":"Disposition unspecified";
   }
   if(topic==="Workforce") {
     const third=/\b(?:suppliers?|customers?|clients?|competitors?|contractors?|subsidiar(?:y|ies)|vendors?)\b/i.test(line);
     const self=/\b(we|our|the company|the registrant)\b/i.test(line);
     const who=third?"Other party mentioned":self?"Issuer wording":"Party unresolved";
-    const status=denied || possible?"Check qualification":/\b(implemented|completed|laid off|eliminated)\b/i.test(line)?
-      "Implementation wording":/\bapproved\b/i.test(line)?"Approval wording":"Status unresolved";
+    // An expected completion is not evidence the reduction happened. Keep
+    // explicit implementation followed by projected savings distinguishable.
+    const forecast=/\b(?:will|shall|would|should|can|could|may|might|to)\s+(?:have\s+)?(?:be|been)\s+(?:fully\s+)?(?:completed|eliminated|laid off)\b/i.test(line) ||
+      /\b(?:expects?|anticipates?|estimates?|believes?)\s+that\b[^.!?]*\b(?:completed|implemented|eliminated|laid off)\b/i.test(line);
+    const status=denied || possible || forecast?"Check qualification":/\b(?:to be implemented|scheduled for implementation|will be implemented)\b/i.test(line)?
+      "Plan wording":/\b(implemented|completed|laid off|eliminated)\b/i.test(line)?
+      "Implementation wording":/\bapproved\b/i.test(line)?"Approval wording":
+      /\bnotified\b/i.test(line)?"Notification wording":
+      /\b(?:planned|plan to|plans? for|will (?:reduce|eliminate|lay off|cut|terminate|implement)|scheduled for implementation|to be implemented)\b/i.test(line)?"Plan wording":"Status unresolved";
     const pct=line.match(/\b(?:100(?:\.0+)?|\d{1,2}(?:\.\d+)?)\s*%/g) || [];
     const percentage=pct.length===1?"Percentage mentioned "+pct[0]:pct.length?"Multiple percentages":"";
     const timing=/\beffective immediately\b/i.test(line)?"Relative date only":"";
-    return [who,status,percentage,timing].filter(Boolean).join(" · ");
+    const milestone=third || denied || possible || forecast?"":workforceMilestone(line);
+    return [who,status,percentage,timing,milestone].filter(Boolean).join(" · ");
   }
   if(topic==="Tone" && /\bmaterial weakness(?:es)?\b/i.test(line)) {
+    // Auditors describe testing for a risk even in a clean opinion.
+    // Preserve mixed findings for review instead of discarding the passage.
+    if (/\bassess(?:ing|ed) the risks? that (?:a )?material weakness(?:es)? (?:(?:may|might|could) )?exist(?:s|ed)?\b/i.test(line) &&
+        /\b(our audit|audit procedures)\b/i.test(line)) return "Audit procedure · check opinion separately";
     if (/\bno material weakness(?:es)?\b/i.test(line) && /\b(previously|prior years?|historically)\b/i.test(line))
       return "Mixed periods · check dates";
     if (/\bunremediated\b/i.test(line)) return "Unremediated wording";
@@ -761,11 +816,61 @@ function disclosureCue(line,topic) {
   return "";
 }
 
+function eligibleEarlierFiling(r,p) {
+  return p.cik===r.cik && p.filed<r.filed && p.accession!==r.accession &&
+    (!r.form.endsWith("/A") || (p.form.replace(/\/A$/,"")===r.form.slice(0,-2) && p.period===r.period));
+}
+
 function earlierDisclosures(item,reports) {
-  const r=item.report;
-  return reports.filter(p=>p.cik===r.cik && p.filed<r.filed && p.accession!==r.accession &&
-    (!r.form.endsWith("/A") || (p.form.replace(/\/A$/,"")===r.form.slice(0,-2) && p.period===r.period)) &&
+  return reports.filter(p=>eligibleEarlierFiling(item.report,p) &&
     p.matches.some(m=>m.topic===item.m.topic));
+}
+
+// Recompute from the visible topic on every edit. A saved analyst link is
+// evidence of review, never automatic confirmation that an event occurred.
+function disclosureLineage(rows) {
+  const topics=new Map(), links=new Map(), successors=new Map();
+  const key=(accession,topic)=>JSON.stringify([accession,topic]);
+  const party=s=>s.trim().replace(/\s+/g," ").toLowerCase();
+  for(const item of rows) {
+    const id=key(item.report.accession,item.m.topic);
+    if(!topics.has(id)) topics.set(id,[]);
+    topics.get(id).push(item);
+  }
+  for(const item of rows) {
+    const e=item.entry;
+    if(item.review!=="Relevant" || !e?.prior || !/^(0|[1-9]\d*)$/.test(e.passageIndex)) continue;
+    const prev=topics.get(key(e.prior,item.m.topic))?.[Number(e.passageIndex)];
+    if(!prev || !eligibleEarlierFiling(item.report,prev.report)) continue;
+    links.set(item,prev);
+    successors.set(prev,(successors.get(prev)||0)+1);
+  }
+  function inspect(item) {
+    let current=item, depth=0;
+    while(true) {
+      const e=current.entry;
+      if(current.review!=="Relevant") return "Unresolved · earlier passage marked "+current.review;
+      if(!e) return "Unresolved · earlier finding missing";
+      if(party(e.party)!==party(item.entry.party)) return "Unresolved · named parties differ";
+      if(e.outcome==="Scope unresolved") return "Unresolved · check scope";
+      if(e.outcome==="Original disclosure") {
+        if(current.report.form.endsWith("/A") || e.prior) return "Unresolved · check origin";
+        return depth?"Analyst chain to original · "+depth+" link"+(depth===1?"":"s"):"Analyst origin";
+      }
+      if(!e.prior) return "Unresolved · no earlier passage linked";
+      const previous=links.get(current);
+      if(!previous) return "Unresolved · earlier passage unavailable";
+      if(successors.get(previous)>1) return "Unresolved · multiple findings cite one passage";
+      if(previous.entry?.outcome==="Withdraws earlier terms") return "Unresolved · earlier withdrawal";
+      // Earlier eligibility strictly decreases the filing date on every step.
+      current=previous;
+      depth++;
+    }
+  }
+  const result=new Map();
+  for(const item of rows) if(item.review==="Relevant" && item.entry)
+    result.set(item,inspect(item));
+  return result;
 }
 
 function passageWorksheet(item,redraw,reports) {
@@ -855,21 +960,26 @@ function filingPassages(lines,documentName,contract=false) {
   const positive=/\b(?:improved|outperformed|exceeded expectations|raised guidance|record profit)\b/i;
   const negative=/\b(?:deteriorated|underperformed|missed expectations|lowered guidance|material weakness(?:es)?)\b/i;
   for (const [index,line] of lines.entries()) {
+    if (/^(?:signatures?|exhibit index|forward[- ]looking statements|safe harbor statement)[.:]?$/i.test(line)) section="Unidentified section";
     const heading=line.match(/^(?:item|section|article)\s+[\dA-Z.()\-]+\b/i);
     if (heading) section=heading[0];
-    const uncertain=/\b(?:may|might|could|would|if|possible|hypothetical|potential|risk of)\b/i.test(line);
+    const uncertain=/\b(?:may|might|could|would|if|possible|hypothetical|potential|risk of)\b/i.test(
+      line.replace(/\bMay\s+\d{1,2},\s+\d{4}\b/gi," "));
     const negated=/\b(?:not|no|never|denied|without|neither|withdrawn|rescinded)\b/i.test(line);
-    const actor=line.match(/\b(?:SEC|DOJ|FTC|FDA|EPA|CFPB|OCC|Federal Reserve|Department of Justice|Securities and Exchange Commission)\b/i)?.[0];
-    const effective=passageDate(line);
+    const actor=line.match(/\b(?:SEC|DOJ|FTC|FDA|EPA|CFPB|OCC|Office of the Comptroller of the Currency|Federal Reserve|Department of Justice|Securities and Exchange Commission)\b/i)?.[0];
+    // A date in a proposed or withdrawn action cannot establish effectiveness.
+    const suspended=/\b(?:postponed|rescheduled|delayed|cancell?ed|abandoned|proposed|pending|subject to|expects? to|intends? to|plans? to)\b/i.test(line);
+    const effective=uncertain || negated || suspended ? null : passageDate(line);
     const context=[];
     for(let i=index+1;i<=index+2 && i<lines.length;i++) {
-      if (/^(?:section|item|article)\s+[A-Z0-9]/i.test(lines[i])) break;
+      if (/^(?:(?:section|item|article)\s+[A-Z0-9]|(?:signatures?|forward[- ]looking statements|safe harbor statement|exhibit index)[.:]?$)/i.test(lines[i])) break;
       context.push(lines[i].slice(0,1200));
     }
     function add(topic,signal,detail) {
       if (matches.length>=2000 || line.length>12000) throw Error("Passage limit exceeded. Review the source directly.");
       const cue=disclosureCue(line,topic);
       if (topic==="Tone") {
+        if (cue==="Audit procedure · check opinion separately") signal="Check qualification";
         if (cue==="Remediation wording") signal="Review remediation";
         if (cue==="Remediation uncertain" || cue==="Mixed periods · check dates") signal="Check qualification";
       }
@@ -877,9 +987,11 @@ function filingPassages(lines,documentName,contract=false) {
     }
     const caveat=negated?"Negation or withdrawal":uncertain?"Conditional":"Review";
     if (!contract) {
-      if (/\b(?:layoffs?|laid off|work[ -]?force reductions?|reductions? in (?:work[ -]?)?force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i.test(line))
+      const workforceCut=/\breductions? of (?:(?:approximately )?\d+(?:\.\d+)?% of )?(?:its|our|the company['’]s) (?:global |full-time |total )?work[ -]?force(?! (?:costs?|expenses?|spending|turnover)\b)\b/i;
+      const headcountCut=/\b(?:will reduce|reduced|cut) (?:its |our )?(?:full-time workforce|headcount)(?! (?:costs?|expenses?|spending|turnover)\b)\b/i;
+      if (workforceCut.test(line) || headcountCut.test(line) || /\b(?:layoffs?|laid off|(?:will|plans? to) (?:cut|eliminate|terminate) (?:approximately )?[\d,]+ (?:jobs|positions|employees)|reduc(?:e|es|ed|ing) (?:its|our|the(?: company['’]s)?) (?:global )?work[ -]?force(?! (?:costs?|expenses?|spending|turnover)\b)|work[ -]?force reductions?|reductions? in (?:work[ -]?)?force|job cuts?|eliminat(?:ed|ing|e) [\d,]+ (?:positions|jobs))\b/i.test(line))
       {
-        const counts=line.match(/(?<![\d.,-])\b(?:\d{1,3}(?:,\d{3})+|\d+) (?:positions|employees|jobs|workers|members of (?:its|our) workforce)\b/gi)||[];
+        const counts=line.match(/(?<![\d.,-])(?:~\s*|\b(?:about|approximately|roughly|nearly|over|under) )?\b(?:\d{1,3}(?:,\d{3})+|\d+) (?:positions|employees and contract workers|employees|jobs|workers|FTEs|staff members|staff|members of (?:its|our) workforce)\b/gi)||[];
         const detail=counts.length===1?counts[0]:counts.length?"Multiple counts · review":"Count not extracted";
         add("Workforce",caveat,detail);
       }
@@ -920,9 +1032,17 @@ function renderFilingPassages(host,reports) {
     result.replaceChildren(valElement("p",rows.length+" candidate lines in "+reports.length+" filings · "+
       rows.filter(r=>r.review==="Relevant").length+" marked relevant. Review state stays in this result only.","val-note"));
     const reviewed=rows.filter(r=>r.entry && r.review==="Relevant");
-    if (reviewed.length) result.append(terminalTable(["Analyst party","Effective","Finding","Limits","Relationship","Prior filing","Filed","Accession","Locator"],
-      reviewed.map(({entry:e,report:r,m})=>[e.party,e.effective||"Unknown",e.finding,e.exception,e.outcome,earlierSource(e),r.filed,r.accession,
-        m.documentName+" · "+m.section+" · "+m.line])));
+    if (reviewed.length) {
+      const states=disclosureLineage(rows);
+      const unresolved=reviewed.filter(item=>states.get(item).startsWith("Unresolved")).length;
+      result.append(valElement("p",unresolved+" of "+reviewed.length+" findings unresolved. Links compare analyst-entered parties and passages. Check event identity and dates in the filings.","val-note"),
+        terminalTable(["Analyst party","Effective","Finding","Limits","Relationship and evidence","Prior filing","Filed","Accession","Locator"],
+          reviewed.map(item=>{
+            const {entry:e,report:r,m}=item;
+            return [e.party,e.effective||"Unknown",e.finding,e.exception,e.outcome+" · "+states.get(item),earlierSource(e),r.filed,r.accession,
+              m.documentName+" · "+m.section+" · "+m.line];
+          })));
+    }
     for (const item of rows.slice(offset,offset+10)) {
       const {m,report:r}=item, link=valElement("a",r.accession), status=valElement("select");
       link.href=r.url;link.target="_blank";link.rel="noopener noreferrer";
@@ -1012,6 +1132,44 @@ function publishedExhibits(packet,cik,cutoff) {
   });
 }
 
+// Selected Item 2.05 facts from the primary documents linked below. Each
+// date is the public filing date, never an inferred employee separation date.
+function workforceFilings(cik,before) {
+  const records=[
+    ["0001463101","Enphase Energy","2026-11-20","0001463101-26-000112","enph-20261120.htm",
+      "Employee notice","Headcount cuts and function moves affect about 320 employees (12%)."],
+    ["0001467623","Dropbox","2026-10-28","0001467623-26-000052","dbx-20261028.htm",
+      "Announced","About 9% of the global workforce."],
+    ["0001871638","Blaize Holdings","2026-09-30","0001871638-26-000057","blz-20260924.htm",
+      "Plan implemented","About 26% of employees. Substantial completion was forecast for year-end."],
+    ["0001795586","Chime Financial","2026-08-05","0001795586-26-000046","chym-20260731.htm",
+      "Committed plan","About 10% of the workforce."],
+    ["0001299130","Pacific Biosciences","2026-08-05","0001299130-26-000117","pacb-20260730.htm",
+      "Board approval","Expected reduction of about 40 employees (8%)."],
+    ["0001783879","Robinhood Markets","2026-06-16","0001783879-26-000071","hood-20260616.htm",
+      "Announced","About 10% of full-time employees. Open roles were also affected."],
+    ["0000896878","Intuit","2026-05-20","0000896878-26-000024","intu-20260520.htm",
+      "Plan announced","About 17% of the full-time workforce."],
+    ["0001659352","Codiak BioSciences","2023-03-27","0001193125-23-079964","d467120d8k.htm",
+      "Restructuring","34 employees (69%). Completion was expected in April."]
+  ];
+  const rows=[];
+  for(const [issuer,name,filed,accession,file,stage,scope] of records) {
+    if(cik!=="all" && cik!==issuer) continue;
+    const url=publishedIndex(issuer,accession,filed,before);
+    if(url) rows.push({issuer,name,filed,accession,url,stage,scope,
+      primary:filingDocument(url,file)});
+  }
+  return rows;
+}
+
+// Anchor to the validated issuer and accession. A snapshot supplies a
+// filename only. Do not follow a URL, traversal, encoded path or query.
+function filingDocument(index,file) {
+  if(typeof file!=="string" || !/^[a-zA-Z0-9_-]{1,160}\.html?$/i.test(file)) return null;
+  return index.slice(0,index.lastIndexOf("/")+1)+file;
+}
+
 function mountPublicFilings(host,row,cutoff) {
   const box=valElement("section"), form=valElement("div",undefined,"monitor-controls");
   box.id="public-filing-desk";
@@ -1025,7 +1183,7 @@ function mountPublicFilings(host,row,cutoff) {
     a.href=url;a.target="_blank";a.rel="noopener noreferrer";
     return a;
   }
-  let version=0, baseline;
+  let version=0, baseline, allWorkforce=false;
   const cik=row.cik;
   function draw() {
     version++;baseline=null;
@@ -1045,8 +1203,14 @@ function mountPublicFilings(host,row,cutoff) {
     const interim=row.quarterly_filing;
     if(interim?.status==="available" && ["10-Q","10-Q/A"].includes(interim.form) && publicFilingDay(interim.period_end))
       include(interim.form,interim.accession,interim.filed,interim.period_end);
-    for(const event of row.event_evidence||[]) if(["8-K","8-K/A"].includes(event?.form))
+    for(const event of Array.isArray(row.event_evidence)?row.event_evidence:[]) {
+      if(!["8-K","8-K/A"].includes(event?.form) || (event.cik!=null && event.cik!==cik)) continue;
       include(event.form,event.accession,event.filing_date);
+      const entry=indexes.get(event.accession);
+      if(!entry || entry.form!==event.form || entry.filed!==event.filing_date) continue;
+      const primary=filingDocument(entry.url,event.primary_document);
+      entry.primary=entry.primary===undefined || entry.primary===primary ? primary : null;
+    }
     try {
       baseline=publishedAnnualFacts(row.history,cik,through);
       for(const r of baseline.values()) include("Annual facts",r.accession,r.filed,r.end);
@@ -1055,7 +1219,29 @@ function mountPublicFilings(host,row,cutoff) {
     timeline.append(valElement("p",row.ticker+" · SEC snapshot "+cutoff+" · "+rows.length+
       " distinct filing indexes. Includes comparative periods. This is a selection of filings.","val-note"));
     if(rows.length) timeline.append(terminalTable(["Filed","Evidence","Fiscal periods","SEC filing index"],
-      rows.map(r=>[r.filed,r.form,[...r.periods].sort().join(", ")||"—",link(r.accession,r.url)])));
+      rows.map(r=>[r.filed,r.primary?link(r.form+" ↗",r.primary):r.form,[...r.periods].sort().join(", ")||"—",link(r.accession,r.url)])));
+    const filings=valElement("div"), scope=valElement("select");
+    scope.setAttribute("aria-label","Workforce filing coverage");
+    scope.add(new Option("Selected issuer","issuer"));
+    scope.add(new Option("All covered issuers","all"));
+    scope.value=allWorkforce?"all":"issuer";
+    function showWorkforce() {
+      allWorkforce=scope.value==="all";
+      const records=workforceFilings(allWorkforce?"all":cik,through);
+      filings.replaceChildren(valElement("p",(allWorkforce?"All covered issuers":row.ticker)+" · "+
+        records.length+" selected 8-K disclosures filed before "+through+
+        ". Historical sample. Check subsequent filings before treating plans as completed.","val-note"));
+      if(records.length) filings.append(terminalTable(
+        ["Filed","Issuer","Disclosure","Reported scope","Primary","Filing index"],
+        records.map(r=>[r.filed,r.name,r.stage,r.scope,link("8-K ↗",r.primary),link(r.accession,r.url)])));
+    }
+    scope.onchange=showWorkforce;
+    const workforce=valElement("details");
+    workforce.id="workforce-filings";
+    workforce.append(valElement("summary","Workforce disclosures · SEC Item 2.05"),scope,filings);
+    workforce.open=allWorkforce || workforceFilings(cik,through).length>0;
+    showWorkforce();
+    timeline.append(workforce);
     read.disabled=!/^\d{10}$/.test(cik)||!Number(cik);
     compare.disabled=!baseline?.size || row.history_path!=="index-financials/"+cik+".json";
   }
