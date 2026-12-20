@@ -1076,6 +1076,11 @@ function publishedIndex(cik,accession,filed,cutoff) {
   return "https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm";
 }
 
+function filingIssuerMatches(id,cik) {
+  return id===undefined || (typeof id==="string" || Number.isSafeInteger(id)) &&
+    /^\d{1,10}$/.test(id) && Number(id)===Number(cik);
+}
+
 function publishedAnnualFacts(history,cik,cutoff) {
   const facts=new Map(),periods=new Set();
   if(!Array.isArray(history) || history.length>30) throw Error("Annual history unavailable.");
@@ -1084,16 +1089,95 @@ function publishedAnnualFacts(history,cik,cutoff) {
     if(!publicFilingDay(end) || periods.has(end)) throw Error("Invalid or repeated fiscal period.");
     periods.add(end);
     if(end>=cutoff) continue;
+    if(!filingIssuerMatches(h.cik,cik)) throw Error("Annual issuer mismatch.");
     for(const [key,receipt] of Object.entries(h.evidence||{})) {
       const value=h.values?.[key];
       const url=publishedIndex(cik,receipt?.accession,receipt?.filed,cutoff);
       if(!url || receipt.filed<end || !/^[a-z][a-z_]{0,64}$/.test(key) ||
           typeof receipt.tag!=="string" || !/^[A-Za-z][A-Za-z0-9]{0,199}$/.test(receipt.tag) ||
           !Number.isFinite(value)) continue;
-      facts.set(end+"/"+key,{end,key,value,url,filed:receipt.filed,tag:receipt.tag,accession:receipt.accession});
+      const instant=["assets","current_assets","property_plant_equipment","cash","debt_current","debt_noncurrent",
+        "current_liabilities","liabilities","retained_earnings","equity"].includes(key);
+      const duration=receipt.start===undefined ? null : 1+(Date.parse(end)-Date.parse(receipt.start))/86400000;
+      if(!filingIssuerMatches(receipt.cik,cik) || !Object.hasOwn(issuerAccountTags,key) ||
+         !issuerAccountTags[key].includes(receipt.tag) ||
+         receipt.end!==undefined && receipt.end!==end ||
+         receipt.form!==undefined && !["10-K","10-K/A"].includes(receipt.form) ||
+         receipt.taxonomy!==undefined && receipt.taxonomy!=="us-gaap" ||
+         receipt.currency!==undefined && receipt.currency!=="USD" ||
+         receipt.unit!==undefined && receipt.unit!=="USD" ||
+         duration!==null && (instant || !publicFilingDay(receipt.start) || !(duration>=350 && duration<=380)))
+        throw Error("Inconsistent annual receipt.");
+      facts.set(end+"/"+key,{cik,end,key,value,url,filed:receipt.filed,tag:receipt.tag,
+        accession:receipt.accession,start:receipt.start});
     }
   }
   return facts;
+}
+
+// The two packets are observations from a tab and the published site. A
+// newer download need not contain a later filing. Preserve both receipts.
+function publishedRevision(a,b) {
+  if(a.cik!==b.cik || a.end!==b.end || a.key!==b.key)
+    throw Error("Mismatched annual observations.");
+  if(a.tag!==b.tag) return {reason:"Tag changed"};
+  if(a.start && b.start && a.start!==b.start) return {reason:"Duration changed"};
+  if(a.accession===b.accession) {
+    if(a.filed!==b.filed) return {reason:"Conflicting dates"};
+    if(a.value===b.value) return null;
+    return {reason:"Value changed",conflict:"Same filing"};
+  }
+  if(a.filed===b.filed) return {reason:a.value===b.value?"Source changed":"Multiple filings on one day",conflict:"Same day"};
+  const later=b.filed>a.filed?b:a,earlier=later===b?a:b;
+  const delta=later.value-earlier.value;
+  return {reason:a.value===b.value?"Source changed":"Value changed",later,
+    delta:Number.isFinite(delta)?delta:null};
+}
+
+// Each ratio is calculated inside one packet. Never borrow the denominator
+// from the other snapshot, or from another filing for the same fiscal year.
+function publishedRatios(facts) {
+  const ratios=new Map();
+  const sales=[...facts.values()].filter(r=>r.key==="revenue").sort((a,b)=>b.end.localeCompare(a.end));
+  for(const [i,r] of sales.entries()) {
+    const add=(label,n,base,change=false)=>{
+      if(base.value<=0) return;
+      const value=(n.value/base.value-(change?1:0))*100;
+      if(Number.isFinite(value)) ratios.set(r.end+"/"+label,{end:r.end,label,value,n,base});
+    };
+    const prior=sales[i+1];
+    if(prior && prior.tag===r.tag) {
+      const gap=(Date.parse(r.end)-Date.parse(prior.end))/86400000;
+      if(gap>=350 && gap<=380) add("Revenue growth",r,prior,true);
+    }
+    if(r.value<=0) continue;
+    for(const [key,label] of [["gross_profit","Gross margin"],["operating_income","Operating margin"],["net_income","Net margin"]]) {
+      const profit=facts.get(r.end+"/"+key);
+      if(profit && profit.accession===r.accession && profit.filed===r.filed &&
+          (!profit.start || !r.start || profit.start===r.start))
+        add(label,profit,r);
+    }
+  }
+  return ratios;
+}
+
+function publishedRatioChanges(before,after) {
+  const rows=[],right=publishedRatios(after);
+  for(const [key,a] of publishedRatios(before)) {
+    const b=right.get(key);
+    if(!b || a.base.end!==b.base.end) continue;
+    const numerator=publishedRevision(a.n,b.n),denominator=publishedRevision(a.base,b.base);
+    const changed=[numerator,denominator].filter(Boolean);
+    if(!changed.length || changed.some(r=>!r.later)) continue;
+    // If the two inputs moved in opposite directions there is no single
+    // newer pair. Leave the separate raw observations visible instead.
+    const fromSite=changed.map(r=>r.later===b.n || r.later===b.base);
+    if(fromSite.some(x=>x!==fromSite[0])) continue;
+    const latest=fromSite[0]?b:a,prior=fromSite[0]?a:b;
+    const delta=latest.value-prior.value;
+    if(latest.value!==prior.value && Number.isFinite(delta)) rows.push({latest,prior,delta});
+  }
+  return rows;
 }
 
 function comparePublishedFacts(before,after) {
@@ -1103,9 +1187,8 @@ function comparePublishedFacts(before,after) {
     const b=after.get(id);
     if(!b) {onlyBefore++;continue;}
     matched++;
-    const reason=a.tag!==b.tag?"Tag changed":a.value!==b.value?"Value changed":
-      a.accession!==b.accession || a.filed!==b.filed?"Source changed":null;
-    if(reason) changes.push({a,b,reason});
+    const revision=publishedRevision(a,b);
+    if(revision) changes.push({a,b,...revision});
   }
   return {changes,matched,onlyBefore,onlyAfter:after.size-matched};
 }
@@ -1263,10 +1346,14 @@ function mountPublicFilings(host,row,cutoff) {
     } finally {if(id===version) button.disabled=false;}
   }
   const compare=tb("Compare with published annual data",()=>request(compare,review,"index-financials/"+cik+".json",data=>{
-    if(!publicFilingDay(data?.as_of) || data.as_of<cutoff || data.as_of>new Date().toISOString().slice(0,10) ||
+    if(!filingIssuerMatches(data?.cik,cik) || !publicFilingDay(data?.as_of) || data.as_of<cutoff || data.as_of>new Date().toISOString().slice(0,10) ||
        typeof data.snapshot_id!=="string" || !/^[a-f0-9]{64}$/.test(data.snapshot_id)) throw Error();
     const latest=publishedAnnualFacts(data.history,cik,date.value);
-    if(!latest.size) throw Error();
+    if(!latest.size) {
+      review.textContent="No eligible published annual receipts before "+date.value+
+        ". Check the tab’s filing indexes above or choose a later cutoff.";
+      return;
+    }
     const {matched,onlyBefore,onlyAfter,changes}=comparePublishedFacts(baseline,latest);
     review.append(valElement("p","Tab "+cutoff+" vs site "+data.as_of+" · "+matched+" matched · "+
       onlyBefore+" tab only · "+onlyAfter+" site only · "+changes.length+" differences. Filed before "+date.value+
@@ -1277,8 +1364,26 @@ function mountPublicFilings(host,row,cutoff) {
       div.style.overflowWrap="anywhere";
       return div;
     };
-    if(changes.length) review.append(terminalTable(["Period","Metric","Tab USD","Site USD","Review"],
-      changes.map(({a,b,reason})=>[a.end,a.key.replaceAll("_"," "),cell(a),cell(b),reason])));
+    const signed=(n,digits=10)=>Number.isFinite(n)?n.toLocaleString("en-US",{
+      maximumFractionDigits:digits,signDisplay:"exceptZero"}):"—";
+    if(changes.length) review.append(
+      valElement("p","Change uses later minus earlier filing, regardless of download order. A dash means the two receipts cannot be ordered or compared.","val-note"),
+      terminalTable(["Period","Metric","Tab USD","Site USD","Review","Later receipt","Change USD"],
+        changes.map(({a,b,reason,later,delta,conflict})=>[a.end,a.key.replaceAll("_"," "),cell(a),cell(b),reason,
+          later?link(later.filed+" ↗",later.url):conflict||"—",signed(delta)])));
+    const ratios=publishedRatioChanges(baseline,latest);
+    if(ratios.length) {
+      function sources(r) {
+        const span=valElement("span");
+        span.append(link(r.n.filed+" ↗",r.n.url));
+        if(r.base.accession!==r.n.accession) span.append(" / ",link(r.base.filed+" ↗",r.base.url));
+        return span;
+      }
+      review.append(valElement("h4","Effect of filing changes"),
+        terminalTable(["Period","Measure","Earlier","Later","Change (pp)","Earlier sources","Later sources"],
+          ratios.map(({prior,latest,delta})=>[latest.end,latest.label,prior.value.toFixed(4)+"%",
+            latest.value.toFixed(4)+"%",signed(delta,4),sources(prior),sources(latest)])));
+    }
   }));
   const read=tb("Check subsidiary exhibits",()=>request(read,exhibits,"relationship-candidates.json",data=>{
     const rows=publishedExhibits(data,cik,date.value);
