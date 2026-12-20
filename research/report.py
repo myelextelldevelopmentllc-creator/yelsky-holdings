@@ -221,6 +221,38 @@ def _nass_corn_archive(as_of: str) -> dict:
     return archive
 
 
+def _sec_cash_view(metrics, trailing):
+    """Mirror Graphite's annual payment guard before writing any report format."""
+    def negative_payment(values):
+        payment = values.get("capex")
+        return payment is not None and payment < 0
+
+    def published(values):
+        return {**values, "free_cash_flow": None} if negative_payment(values) else values
+
+    # Annual values also occur in history. Keep the signed facts, evidence and
+    # raw inputs intact, withholding only derived measures that use these years.
+    history = metrics.get("history", [])
+    omit = set()
+    if negative_payment(metrics["values"]):
+        omit.update(("free_cash_flow", "free_cash_flow_yield", "fcf_margin", "fcf_yield",
+                     "fcf_growth_1y", "fcf_consistency"))
+        if (trailing.get("status") == "available" and metrics["period_end"]
+                and trailing.get("annual_end") == metrics["period_end"]):
+            trailing = {**trailing, "status": "unavailable", "reason": "negative_annual_payment",
+                        "free_cash_flow": None}
+    if negative_payment(metrics["prior"]):
+        omit.add("fcf_growth_1y")
+    affected = [negative_payment(period["values"]) for period in history]
+    if any(affected[:5]):
+        omit.add("fcf_consistency")
+    if not omit and not any(affected):
+        return metrics, trailing, omit
+    view = {**metrics, "values": published(metrics["values"]), "prior": published(metrics["prior"]),
+            "history": [{**period, "values": published(period["values"])} for period in history]}
+    return view, trailing, omit
+
+
 def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                  sic_prefix: str | None = None, *, external_data: bool = False) -> dict:
     as_of = date.fromisoformat(as_of).isoformat()
@@ -304,6 +336,9 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                     shares[cik] = record
         metrics = cache[cik]
         trailing = trailing_cache[cik]
+        omit_components = set()
+        if issuer_mode:
+            metrics, trailing, omit_components = _sec_cash_view(metrics, trailing)
         cap, cap_date = prices.get(listing["ticker"], (None, None))
         event_evidence = recent_event_filings(db, cik, as_of)
         screens = evaluate(metrics, cap, cap_date, as_of, listing["sic"] or "")
@@ -313,10 +348,15 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             outcome = recorded.get((listing["ticker"], listing["exchange"]))
             if outcome is None:
                 continue
+            # A recorded score and rank stay tied to the saved run. Its
+            # unsupported FCF inputs must not become fresh scenario inputs.
+            components = json.loads(outcome["components_json"])
+            for factor in omit_components:
+                components.pop(factor, None)
             screens[name].update({"score": outcome["score"],
                                   "reason": outcome["exclusion_reason"] or "screened",
                                   "rank": outcome["rank"], "peer_cohort": outcome["peer_cohort"],
-                                  "components": json.loads(outcome["components_json"]),
+                                  "components": components,
                                   "run_id": run_ids[name]})
         category = classify_business(listing["sic"] or "", listing["security_name"], metrics["values"].get("revenue"))
         model = {"reason": "Recent annual revenue, operating income and free cash flow are required"}
