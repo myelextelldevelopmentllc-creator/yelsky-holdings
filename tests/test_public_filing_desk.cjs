@@ -1,7 +1,7 @@
 const assert=require("node:assert/strict"), fs=require("node:fs"), vm=require("node:vm");
-const {publishedIndex:index,publishedAnnualFacts:facts,comparePublishedFacts:compare,publishedExhibits:exhibits}=
-  vm.runInNewContext(fs.readFileSync("research/fmp_research.js","utf8")+
-    ";({publishedIndex,publishedAnnualFacts,comparePublishedFacts,publishedExhibits})");
+const {publishedIndex:index,publishedAnnualFacts:facts,comparePublishedFacts:compare,publishedExhibits:exhibits,publishedRatioChanges:ratios}=
+  vm.runInNewContext(fs.readFileSync("research/terminal.js","utf8")+"\n"+fs.readFileSync("research/fmp_research.js","utf8")+
+    ";({publishedIndex,publishedAnnualFacts,comparePublishedFacts,publishedExhibits,publishedRatioChanges})");
 const cik="0001811210",day="2026-12-19";
 const packet=JSON.parse(fs.readFileSync("docs/blueprint/examples/lucid-relationship-candidates.json"));
 const lead=packet.candidates[0];
@@ -32,3 +32,57 @@ assert.equal(changes(year(0)).changes.length,0);
 assert.equal(changes().onlyAfter,1);
 assert.equal(changes({...year(5),period_end:"2024-09-30"}).matched,0);
 console.log("CIK, SEC host, source cutoff, zero, duplicates, missing periods and three difference classes passed.");
+
+for(const patch of [
+  {unit:"EUR"},{currency:"EUR"},{end:"2025-09-29"},{cik:789019},{cik:true},{tag:"Assets"},
+  {taxonomy:"ifrs-full"},{form:"10-Q"},{start:"2025-08-01"},{start:"2025-02-29"}
+]) assert.throws(()=>parse(year(1,{...proof,...patch})),/receipt/);
+assert.throws(()=>parse({...year(1),cik:"0000789019"}),/issuer/);
+assert.equal(changes(year(49143)).changes[0].later,undefined);
+assert.equal(changes(year(1,{...proof,filed:"2026-12-17"})).changes[0].reason,"Conflicting dates");
+const simultaneous=changes(year(1,{...proof,accession:"0001683168-26-009668"})).changes[0];
+assert.equal(simultaneous.reason,"Multiple filings on one day");
+assert.equal(simultaneous.delta,undefined);
+
+// Massimo FY2024 10-K and 10-K/A, USD. Test tags are normalized.
+// SEC indexes 0001641172-25-000763 and 0001641172-25-011711.
+function edition(amended,cutoff="2025-05-21",mix=false) {
+  const filed=amended?"2025-05-20":"2025-03-26";
+  const accession=amended?"0001641172-25-011711":"0001641172-25-000763";
+  const amounts=amended?[109325742,32459939,5049589,1761909]:[111209142,34343339,6811991,3154207];
+  const history=[amounts,[115037544,35911090,12922894,10415225]].map((values,i)=>{
+    const period_end=(2024-i)+"-12-31",row={period_end,values:{},evidence:{}};
+    const tags={revenue:"Revenues",gross_profit:"GrossProfit",operating_income:"OperatingIncomeLoss",net_income:"NetIncomeLoss"};
+    Object.entries(tags).forEach(([key,tag],idx)=>{
+      row.values[key]=values[idx];
+      row.evidence[key]={accession,filed,cik:1952853,end:period_end,start:(2024-i)+"-01-01",tag,
+        form:amended?"10-K/A":"10-K",unit:"USD"};
+    });
+    if(mix) row.evidence.net_income.accession="0001641172-25-000765";
+    return row;
+  });
+  return facts(history,"0001952853",cutoff);
+}
+const first=edition(false),revised=edition(true);
+assert.equal(edition(true,"2025-05-20").size,0);
+assert.equal(edition(false,"2025-03-26").size,0);
+for(const [a,b] of [[first,revised],[revised,first]]) {
+  const revenue=compare(a,b).changes.find(c=>c.a.key==="revenue"&&c.a.end==="2024-12-31");
+  assert.equal(revenue.delta,-1883400);
+  assert.equal(revenue.later.accession,"0001641172-25-011711");
+  const effects=ratios(a,b);
+  assert.equal(effects.length,4);
+  for(const [name,was,now] of [
+    ["Revenue growth","-3.3280","-4.9652"],["Gross margin","30.8818","29.6910"],
+    ["Operating margin","6.1254","4.6188"],["Net margin","2.8363","1.6116"]]){
+    const r=effects.find(r=>r.latest.label===name);
+    assert.equal(r.prior.value.toFixed(4),was);
+    assert.equal(r.latest.value.toFixed(4),now);
+    assert.equal(r.delta,r.latest.value-r.prior.value);
+  }
+}
+assert.equal(ratios(first,first).length,0);
+assert.equal(ratios(first,edition(true,"2025-05-21",true)).length,3);
+assert.equal(ratios(first,edition(true,"2025-05-20")).length,0);
+assert.throws(()=>compare(current,facts([year(2)],"0000789019",day)),/Mismatched/);
+console.log("Original and amended SEC receipts, reversed packets, ambiguous filings and margin changes passed.");

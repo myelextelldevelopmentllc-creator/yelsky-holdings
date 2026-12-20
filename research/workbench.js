@@ -2,8 +2,15 @@
 function scenarioDCF(revenue,a){
   if(!Number.isFinite(revenue)||revenue<=0)throw Error('Positive annual revenue is required.');
   const bounds={revenue_growth:[-.3,.5],operating_margin:[-1,1],tax_rate:[0,.6],fcff_to_nopat:[-5,5],discount_rate:[.01,1],terminal_growth:[-.05,.1],net_debt:[-1e15,1e15],shares:[0,1e15],years:[1,15],ev_ebitda_multiple:[0,100],ebitda_margin:[-1,2]};
+  // A 3% WACC less two points lands one representable value below 1%.
+  // Normalize only that rounding interval, without mutating the input.
+  const floor=bounds.discount_rate[0];
+  if(Number.isFinite(a.discount_rate) && a.discount_rate<floor &&
+      floor-a.discount_rate<=floor*Number.EPSILON) a={...a,discount_rate:floor};
   for(const [key,[lo,hi]] of Object.entries(bounds))if(!Number.isFinite(a[key])||a[key]<lo||a[key]>hi)throw Error('Invalid '+key.replaceAll('_',' ')+'.');
-  if(!Number.isInteger(a.years)||a.discount_rate<=a.terminal_growth)throw Error('Use whole forecast years and a discount rate above terminal growth.');
+  // WACC and growth may reach the same rate via different grid offsets.
+  // A floating point residue cannot support a perpetuity denominator.
+  if(!Number.isInteger(a.years)||a.discount_rate-a.terminal_growth<=Number.EPSILON)throw Error('Use whole forecast years and a discount rate above terminal growth.');
   const forecast=[];let pv=0;
   for(let year=1;year<=a.years;year++){revenue*=1+a.revenue_growth;const cash=revenue*a.operating_margin*(1-a.tax_rate)*a.fcff_to_nopat;const discounted=cash/(1+a.discount_rate)**year;pv+=discounted;forecast.push({year,revenue,cash,discounted});}
   const terminal=forecast.at(-1).cash*(1+a.terminal_growth)/(a.discount_rate-a.terminal_growth);
@@ -54,12 +61,22 @@ function sectorScenario(type,facts,a){
   throw Error('This valuation model is not available.');
 }
 function weightedScenario(screen,weights,minimum){
-  // Keep the saved run's eligibility and peer population fixed.
-  if(screen.score===null)return null;
-  const total=Object.values(weights).reduce((a,b)=>a+b,0);let covered=0,score=0;
-  if(total<=0)return null;
-  for(const [factor,w] of Object.entries(weights)){const c=screen.components?.[factor];if(c){covered+=w;score+=w*c.percentile;}}
-  return covered>0&&covered/total+1e-8>=minimum?Math.round(score/covered*100)/100:null;
+  // Reweight saved percentiles only. An absent observation contributes to
+  // the configured denominator, but never to covered weight or score.
+  if(!Number.isFinite(screen?.score) || !Number.isFinite(minimum) || minimum<0 || minimum>1)
+    return null;
+  let total=0,covered=0,score=0;
+  for(const [factor,weight] of Object.entries(weights??{})){
+    if(!Number.isFinite(weight) || weight<0) return null;
+    total+=weight;
+    const percentile=screen.components?.[factor]?.percentile;
+    if(!Number.isFinite(percentile) || percentile<0 || percentile>100) continue;
+    covered+=weight;
+    score+=weight*percentile;
+  }
+  if(!Number.isFinite(total) || !Number.isFinite(score) || covered<=0 ||
+     covered/total+1e-8<minimum) return null;
+  return Math.round(score/covered*100)/100;
 }
 function saveDownload(text,name,type){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function action(text,fn){const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=text;b.onclick=fn;return b;}

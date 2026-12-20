@@ -29,6 +29,10 @@ def check_filed_comparison(browser, url, real=False):
                         year["evidence"][key]=dict(year["evidence"]["revenue"],tag=tag)
                     for receipt in year["evidence"].values():
                         receipt["accession"]="0000320193-26-000001"
+                    # Deliberate issuer conflict must not leak a figure or SEC link.
+                    year["values"]["interest_expense"]=987654321
+                    year["evidence"]["interest_expense"]=dict(year["evidence"]["revenue"],
+                        cik="789019", tag="InterestExpense",accession="0001193125-26-000099")
                 route.fulfill(response=response,json=data)
             page.route("**/index-financials/*.json",fixture)
         page.goto(url+"#models")
@@ -46,6 +50,12 @@ def check_filed_comparison(browser, url, real=False):
         line.locator("summary").click()
         links=line.locator("a")
         expect(links).to_have_count(2)
+        if not real:
+            conflict=annual.locator("tbody tr").filter(has_text="interest expense")
+            expect(conflict).to_have_count(1)
+            expect(conflict.locator("summary")).to_have_text("Incompatible receipt")
+            expect(conflict.locator("a")).to_have_count(0)
+            expect(conflict).not_to_contain_text("987,654,321")
         if real:
             expect(links.first).to_have_attribute("href",
                 "https://www.sec.gov/Archives/edgar/data/789019/000119312526323660/0001193125-26-323660-index.htm")
@@ -57,6 +67,10 @@ def check_filed_comparison(browser, url, real=False):
         assert exported[1][0]==("0000789019" if real else "0000320193")
         assert exported[1][6]==("50115000000" if real else "20")
         assert any(r and r[-1].startswith("https://www.sec.gov/Archives/") for r in exported)
+        if not real:
+            blocked=next(r for r in exported if len(r)>2 and r[2]=="interest expense")
+            assert blocked[4:7]==["","",""] and blocked[9]=="Incompatible receipt"
+            assert "987654321" not in str(exported) and "0001193125-26-000099" not in str(exported)
         with page.expect_download() as excel_download:
             annual.get_by_text("Comparison XLSX").click()
         with Path(excel_download.value.path()).open("rb") as stream:
@@ -65,6 +79,10 @@ def check_filed_comparison(browser, url, real=False):
         assert workbook.worksheets[0]["G7"].value==int(exported[1][6])
         assert workbook.worksheets[1]["J7"].value==links.first.get_attribute("href")
         assert all(c.data_type!="f" for sheet in workbook for r in sheet for c in r)
+        if not real:
+            values=[c.value for sheet in workbook for r in sheet for c in r]
+            assert "Incompatible receipt" in values and 987654321 not in values
+            assert "0001193125-26-000099" not in str(values)
         workbook.close()
         for section,count in [("Balance",10),("Cash",5),("Ratios",7)]:
             annual.get_by_label("Statement view").select_option(section)
@@ -87,6 +105,10 @@ def check_filed_comparison(browser, url, real=False):
         assert len(mix)==151
         assert mix[1][0]==exported[1][0]
         assert mix[1][12]==mix[1][16] and mix[1][12].startswith("https://www.sec.gov/Archives/")
+        if not real:
+            invalid=[r for r in mix[1:] if r[3]=="interest_expense"]
+            assert len(invalid)==6 and all(r[8]=="Incompatible receipt" and r[9:13]==[""]*4 for r in invalid)
+            print(width, "Conflicting issuer excluded from comparison, CSV, workbook and common-size export",flush=True)
         annual.get_by_label("Fiscal year end").select_option(index=5)
         expect(annual.locator("table").first.locator("tbody tr")).to_have_count(1)
         annual.get_by_label("Statement view").select_option("Income")

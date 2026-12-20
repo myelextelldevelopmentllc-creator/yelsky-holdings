@@ -56,6 +56,32 @@ even when the selected state has no estimate. The band is empirical.
 These are retrospective errors through January 12, 2026. Remote sensing,
 prospective validation, broader crops and independent acceptance remain open.
 
+### Published crop progress · YEL-INTEL-035
+
+Select **Crop progress by stage** in the corn panel. Choose a state and a
+known-through date to see the percentages published in six historical USDA
+NASS Crop Progress bulletins. Each of the 18 reporting states has 14
+observations across two seasons. The national aggregate is excluded.
+
+| Bulletin | Corn stages |
+| --- | --- |
+| [2024-05-20](https://esmis.nal.usda.gov/sites/default/release-files/8336h188j/j3861x137/1v53mk964/prog2024.pdf) | Planted (p. 1), Emerged (p. 2) |
+| [2024-07-29](https://esmis.nal.usda.gov/sites/default/release-files/8336h188j/9019tt44t/dr270n16x/prog3024.pdf) | Silking (p. 1), Dough (p. 1) |
+| [2024-09-16](https://esmis.nal.usda.gov/sites/default/release-files/8336h188j/v405v338p/ms35w333v/prog3724.pdf) | Dented (p. 1), Mature (p. 1), Harvested (p. 2) |
+| [2025-05-19](https://esmis.nal.usda.gov/sites/default/release-files/8336h188j/np1957469/3f464260s/prog2025.pdf) | Planted (p. 1), Emerged (p. 2) |
+| [2025-07-28](https://esmis.nal.usda.gov/sites/default/release-files/8336h188j/tm70pt55s/qr46sz627/prog3025.pdf) | Silking (p. 1), Dough (p. 1) |
+| [2025-09-15](https://esmis.nal.usda.gov/sites/default/release-files/8336h188j/w37658447/9g550h40j/prog3725.pdf) | Dented (p. 1), Mature (p. 1), Harvested (p. 2) |
+
+The report omits bulletins released after the report date. The interactive
+cutoff includes the selected publication day. Weekly change uses the prior
+week in the same table, even if the archive skips several months. Prior-year
+values follow the comparison week in that bulletin. The five-year window is
+2019–2023 for 2024 reports and 2020–2024 for 2025. Both differences are
+percentage points. A dash in these USDA tables denotes zero. Uncovered states
+have no stage estimate. Stages overlap and cannot be added. These are
+selected historical weeks. They provide no current-season feed, yield
+forecast, satellite measurements or modeled phenology.
+
 ## Private analysis files
 
 Open Markets, banking, sector exposure and physical activity. Use the existing [release file conventions](RELEASE_ANALYSIS.md). Each file contains analysis, definition (source, units and population), adjustment and rows. Each row includes area, category, period, source and known (first available ISO date). A revision replaces an earlier record with the same grouping key only after its own knowledge date. Keep suppressed values null.

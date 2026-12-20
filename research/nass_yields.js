@@ -46,6 +46,47 @@ function nassCornHistory(archive, state, cutoff, asOf) {
   return {editions,regional,production,summary:summary.filter(line=>line[3]>0)};
 }
 
+// One row per USDA table and state. All four columns belong to the
+// publication, including the historical comparison and five-year average.
+function nassCornStages(archive,state,cutoff,asOf) {
+  const {day,check}=aggregateTools;
+  check(day(cutoff) && day(asOf) && cutoff<=asOf,"Choose a date through "+asOf+".");
+  const states=archive.progressStates;
+  check(Array.isArray(states) && states.length===18 && new Set(states).size===18 &&
+    states.every(name=>archive.states.includes(name)) && Array.isArray(archive.progress),
+    "Check USDA stage coverage.");
+  check(archive.states.includes(state),"Choose a listed state.");
+  const index=states.indexOf(state);
+  if(index<0) return null;
+  const rows=[],seen=new Set();
+  for(const e of archive.progress) {
+    check(day(e?.known),"Check USDA publication date.");
+    if(e.known>cutoff) continue;
+    check(day(e.week) && e.week<e.known && Array.isArray(e.stages) && e.stages.length &&
+      typeof e.url==="string" &&
+      /^https:\/\/esmis\.nal\.usda\.gov\/sites\/default\/release-files\/[a-z0-9]+\/[a-z0-9]+\/[a-z0-9]+\/prog\d{4}\.pdf$/.test(e.url),
+      "Check USDA dates or source.");
+    for(const s of e.stages) {
+      const key=e.week+"/"+s?.stage;
+      check(["Planted","Emerged","Silking","Dough","Dented","Mature","Harvested"].includes(s?.stage) &&
+        [1,2].includes(s.page) && !seen.has(key),"Check USDA stage or duplicate.");
+      seen.add(key);
+      for(const name of ["reported","previous","average","priorYear"]) {
+        const column=s[name];
+        check(Array.isArray(column) && column.length===states.length &&
+          column.every(n=>Number.isInteger(n) && n>=0 && n<=100),"Check USDA stage percentages.");
+      }
+      const observed=s.reported[index];
+      const year=Number(e.week.slice(0,4));
+      rows.push({stage:s.stage,week:e.week,known:e.known,observed,
+        previous:s.previous[index],priorYear:s.priorYear[index],average:s.average[index],
+        base:(year-5)+"–"+(year-1),weekly:observed-s.previous[index],
+        gap:observed-s.average[index],source:e.url+"#page="+s.page});
+    }
+  }
+  return rows.sort((a,b)=>b.week.localeCompare(a.week));
+}
+
 function mountNassCorn() {
   const target=$("release-analysis");
   if (!target || !report.nass_corn?.releases.length) return;
@@ -61,6 +102,7 @@ function mountNassCorn() {
   const mode=tn("select");
   mode.add(new Option("Yield and errors","yield"));
   mode.add(new Option("Harvest and production","production"));
+  mode.add(new Option("Crop progress by stage","stages"));
   cutoff.type="date";
   cutoff.value=cutoff.max=report.as_of;
   for (const [name,input] of [["State",state],["Measure",mode],["Known through",cutoff]]) {
@@ -73,17 +115,34 @@ function mountNassCorn() {
   target.before(panel);
   const num=v=>v==null?"—":v.toLocaleString("en-US",{maximumFractionDigits:3});
   const signed=v=>v>0?"+"+num(v):num(v);
-  function receipt(url,day) {
+  function receipt(url,day,title="Crop Production annual summary") {
     const a=tn("a",day+" ↗");
     a.href=url;
     a.target="_blank";
     a.rel="noopener noreferrer";
-    a.title="USDA NASS Crop Production annual summary · "+day;
+    a.title="USDA NASS "+title+" · "+day;
     return a;
   }
   function render() {
     output.replaceChildren();
     try {
+      if (mode.value==="stages") {
+        const rows=nassCornStages(report.nass_corn,state.value,cutoff.value,report.as_of);
+        if (!rows?.length) {
+          status.textContent=rows?"No crop progress releases through "+cutoff.value+" in this archive.":
+            state.value+" is outside the 18 reporting states in these tables.";
+          return;
+        }
+        status.textContent=state.value+" · Corn progress · "+rows.length+" stage observations · USDA NASS through "+rows[0].known;
+        output.append(terminalTable(
+          ["Week ending","Stage","Reported %","Prior week %","Weekly Δ (pp)","Prior year %","5Y period","5Y avg %","vs avg (pp)","Released"],
+          rows.map(r=>[r.week,r.stage,num(r.observed),num(r.previous),signed(r.weekly),num(r.priorYear),
+            r.base,num(r.average),signed(r.gap),receipt(r.source,r.known,"Crop Progress")])),
+          tn("p","Selected weeks only. Weekly changes use the previous week printed in the same report. "+
+            "The comparison year and five-year average use the USDA reference dates. "+
+            "Stage shares overlap. A lead or lag in percentage points does not measure a yield change.","val-note"));
+        return;
+      }
       const view=nassCornHistory(report.nass_corn,state.value,cutoff.value,report.as_of);
       if (!view) {
         status.textContent="No USDA editions in this archive through "+cutoff.value+".";

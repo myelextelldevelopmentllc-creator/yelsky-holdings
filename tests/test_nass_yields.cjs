@@ -82,3 +82,50 @@ for(const state of archive.states){
   }
 }
 console.log("NASS harvest, production and yield matched for 48 states across 7 seasons");
+
+const stages=vm.runInNewContext(src+";nassCornStages");
+const progress=(date,state="Iowa",a=archive)=>stages(a,state,date,"2026-11-17");
+assert.equal(progress("2024-05-19").length,0);
+assert.equal(progress("2024-05-20").length,2);
+assert.equal(progress("2025-09-14").length,11);
+assert.equal(progress("2025-09-15","Delaware"),null);
+assert.throws(()=>progress("2025-02-29"),/Choose a date/);
+assert.throws(()=>progress("2026-11-18"),/Choose a date/);
+assert.throws(()=>progress("2025-09-15","Unknown"),/listed state/);
+const sep=progress("2025-09-15");
+assert.equal(sep.length,14);
+assert.equal(sep[0].stage,"Dented");
+assert.equal(sep[0].week,"2025-09-14");
+assert.equal(sep[0].known,"2025-09-15");
+assert.equal(sep[0].observed,90);
+assert.equal(sep[0].priorYear,83);
+assert.equal(sep[0].previous,80);
+assert.equal(sep[0].average,89);
+assert.equal(sep[0].weekly,10);
+assert.equal(sep[0].gap,1);
+assert.equal(sep[0].base,"2020–2024");
+assert.equal(sep[2].previous,0);
+assert.equal(sep[2].weekly,3);
+assert.match(sep[2].source,/prog3725\.pdf#page=2$/);
+assert.equal(sep.at(-2).gap,-8);
+assert.equal(sep.at(-1).base,"2019–2023");
+assert.equal(progress("2025-05-19")[0].weekly,15);
+for(const name of archive.progressStates){
+  const list=progress("2025-09-15",name);
+  assert.equal(list.length,14);
+  for(const point of list) {
+    assert.equal(point.weekly,point.observed-point.previous);
+    assert.equal(point.gap,point.observed-point.average);
+  }
+}
+for(const corrupt of [
+  e=>e.stages.push(e.stages[0]), e=>e.stages[0].page=0, e=>e.week=e.known,
+  e=>e.stages[0].reported[0]=101, e=>e.stages[0].priorYear[1]=null,
+  e=>e.stages[0].average.pop(), e=>e.url="https://example.org/prog3725.pdf"
+]){
+  const broken=JSON.parse(JSON.stringify(archive));
+  corrupt(broken.progress.at(-1));
+  assert.equal(progress("2025-09-14","Iowa",broken).length,11);
+  assert.throws(()=>progress("2025-09-15","Iowa",broken),/Check USDA/);
+}
+console.log("USDA corn stage progress and bulletin boundaries passed");

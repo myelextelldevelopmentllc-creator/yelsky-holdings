@@ -95,3 +95,49 @@ assert.equal(find(partial).cells[1].reason,"Missing receipt");
 assert.equal(find(partial,"equity").cells[1].amount.value,null);
 assert.equal(find(partial).change,null);
 assert.equal(statementMixExport(partial,"0000789019","2026-08-02")[2][13],null);
+
+const factors=vm.runInNewContext(src.slice(src.indexOf("function annualReceipts("))+";annualFactorView");
+function checkedYears(edit) {
+  const current=fiscal(2026),previous=fiscal(2025);
+  edit(current,previous);
+  return annualReceipts({cik:"0000789019",history:[current,previous]},"2026-08-02");
+}
+for(const patch of [{cik:"320193"},{cik:["789019"]},{currency:"GBP"},{unit:"EUR"},
+    {end:"2026-06-29"},{start:"2026-04-01"},{form:"10-Q"},{taxonomy:"ifrs-full"},{tag:"Assets"}]) {
+  const checked=checkedYears(r=>Object.assign(r.evidence.operating_cash,patch));
+  const line=checked[0].lines.find(r=>r.key==="operating_cash");
+  assert.equal(line.value,null);
+  assert.equal(line.url,undefined);
+  assert.equal(checked[0].calculations[0].value,null);
+  assert.equal(factors(checked,"2026-06-30","2026-08-02")[0].conversion,null);
+  const comparison=filedComparison(checked,0,"Cash");
+  assert.equal(comparison[0].reason,"Incompatible receipt");
+  assert.equal(comparison[0].a,null);
+  assert.equal(comparison[0].b,30);
+  assert.equal(comparison[0].delta,null);
+  const [amounts,receipts]=sheets(checked,0,comparison,"0000789019","2026-08-02");
+  assert.equal(amounts.rows[0][4],null);
+  assert.equal(receipts.rows.filter(r=>r[4]==="operating_cash").length,1);
+  const row=statementMixExport(statementMix(checked,0),"0000789019","2026-08-02")
+    .find(r=>r[3]==="operating_cash");
+  assert.equal(row[9],null);
+  assert.equal(row[12],null);
+}
+const openingMismatch=checkedYears((_,p)=>p.evidence.assets.unit="EUR");
+assert.equal(openingMismatch[0].calculations[1].value,null);
+assert.equal(openingMismatch[0].calculations[2].value,40);
+const mixed=checkedYears(r=>r.evidence.capex.accession="0001193125-26-000004");
+assert.equal(mixed[0].calculations[0].value,null);
+assert.equal(mixed[0].lines.find(r=>r.key==="capex").value,10);
+assert.equal(factors(mixed,"2026-06-30","2026-08-02")[0].fcf,null);
+assert.equal(factors(mixed,"2026-06-30","2026-08-02")[0].conversion,150);
+const otherStart=checkedYears(r=>{
+  r.evidence.operating_cash.start="2025-07-01";
+  r.evidence.capex.start="2025-07-02";
+});
+assert.equal(otherStart[0].calculations[0].value,null);
+const good=checkedYears(r=>Object.assign(r.evidence.operating_cash,{
+  cik:789019,form:"10-K/A",unit:"USD",taxonomy:"us-gaap",start:"2025-07-01",end:"2026-06-30"
+}));
+assert.equal(good[0].calculations[0].value,20);
+console.log("Contradictory annual receipts withheld across statements, ratios, factors and exports");

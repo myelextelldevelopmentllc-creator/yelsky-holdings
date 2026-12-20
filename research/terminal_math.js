@@ -74,6 +74,18 @@ const TerminalMath = (() => {
     });
     return out;
   }
+  // Exclude clearly sparse series from 252-session estimates. This cannot
+  // certify exchange holidays or detect all missing individual sessions.
+  function dailyWindow(data, first = 0, last = data.length - 1) {
+    if (first < 0 || last <= first || last >= data.length) return false;
+    const day = 86400000;
+    if (Date.parse(data[last].date)-Date.parse(data[first].date) > 2*(last-first)*day) return false;
+    for (let i=first+1; i<=last; i++) {
+      const gap = Date.parse(data[i].date)-Date.parse(data[i-1].date);
+      if (!(gap > 0 && gap <= 7*day)) return false;
+    }
+    return true;
+  }
   function technical(points, name, n = 14) {
     if (!Number.isInteger(n) || n < 2 || n > 250)
       throw Error("Period must be 2–250 observations.");
@@ -113,7 +125,7 @@ const TerminalMath = (() => {
       );
       values = r.map((x, i) => {
         const w = r.slice(i - n + 1, i + 1);
-        if (i < n || w.length < n || w.some((y) => !finite(y))) return null;
+        if (i < n || w.length < n || w.some((y) => !finite(y)) || !dailyWindow(data,i-n,i)) return null;
         const m = w.reduce((a, b) => a + b, 0) / n;
         return (
           Math.sqrt(w.reduce((s, y) => s + (y - m) ** 2, 0) / (n - 1)) *
@@ -134,12 +146,17 @@ const TerminalMath = (() => {
                   .reduce((s, y) => s + (y - avg[i]) ** 2, 0) / n,
               ),
       );
-    } else if (name === "macd") {
+    } else if (["macd", "macd-signal", "macd-histogram"].includes(name)) {
       const fast = ema(v, 12),
         slow = ema(v, 26);
       values = v.map((x, i) =>
         finite(fast[i]) && finite(slow[i]) ? fast[i] - slow[i] : null,
       );
+      if (name !== "macd") {
+        const signal = ema(values, 9);
+        values = name === "macd-signal" ? signal :
+          values.map((v,i) => finite(signal[i]) ? v-signal[i] : null);
+      }
     } else throw Error("Unknown indicator.");
     return data.map((p, i) => ({ ...p, value: values[i] }));
   }
@@ -273,13 +290,24 @@ const TerminalMath = (() => {
     const a = returns(first), b = returns(second);
     const paired = [...a].filter(([date]) => b.has(date)).map(([date, value]) => [value, b.get(date)]);
     if (paired.length < minimum) return null;
-    const meanA = paired.reduce((sum, point) => sum + point[0], 0) / paired.length;
-    const meanB = paired.reduce((sum, point) => sum + point[1], 0) / paired.length;
-    const covariance = paired.reduce((sum, point) => sum + (point[0] - meanA) * (point[1] - meanB), 0);
-    const varianceA = paired.reduce((sum, point) => sum + (point[0] - meanA) ** 2, 0);
-    const varianceB = paired.reduce((sum, point) => sum + (point[1] - meanB) ** 2, 0);
-    if (varianceA <= 0 || varianceB <= 0) return null;
-    return { value: covariance / Math.sqrt(varianceA * varianceB), observations: paired.length };
+    // Center relative to one actual return. Summing a repeated nonzero
+    // log return can round the mean away from that constant and fake variance.
+    function centered(column) {
+      const origin = paired[0][column];
+      const offsets = paired.map(pair => pair[column] - origin);
+      const noise = 16 * Number.EPSILON * Math.max(1, Math.abs(origin));
+      if (!offsets.some(value => Math.abs(value) > noise)) return null;
+      const mean = offsets.reduce((sum, value) => sum + value, 0) / paired.length;
+      return offsets.map(value => value - mean);
+    }
+    if (paired.length < 2) return null;
+    const x = centered(0), y = centered(1);
+    if (!x || !y) return null;
+    const covariance = x.reduce((sum, value, i) => sum + value * y[i], 0);
+    const varianceA = x.reduce((sum, value) => sum + value ** 2, 0);
+    const varianceB = y.reduce((sum, value) => sum + value ** 2, 0);
+    const value = covariance / Math.sqrt(varianceA * varianceB);
+    return finite(value) ? { value: Math.max(-1, Math.min(1, value)), observations: paired.length } : null;
   }
   // Analyst-reviewed contract values, one current record per contract. No FX
   // assumptions, supplier inference, graph mutation or extrapolation to sales.
@@ -419,5 +447,5 @@ const TerminalMath = (() => {
     return {basis,comparisons:[...comparisons.values()],scenarios,
       sources:[...right.selected,...[...extra].filter(x=>x.cik!==cik && x.cik!==peer)]};
   }
-  return { contractComparison, contractScope, series, transform, technical, csv, ledger, statistics, returnCorrelation };
+  return { contractComparison, contractScope, series, transform, technical, dailyWindow, csv, ledger, statistics, returnCorrelation };
 })();
