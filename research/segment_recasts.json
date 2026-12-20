@@ -1,0 +1,588 @@
+[
+  {
+    "cik": "0000320193",
+    "accession": "0000320193-26-000026",
+    "filed": "2026-11-03",
+    "period": "2026-09-26",
+    "document": "aapl-20260926.htm",
+    "section": "Note 14 · Segment Information and Geographic Data",
+    "form": "10-K",
+    "unit": "USD millions",
+    "segments": [
+      "Americas",
+      "Europe",
+      "Greater China",
+      "Japan",
+      "Rest of Asia Pacific"
+    ],
+    "geography": [
+      "U.S.",
+      "China",
+      "Other countries"
+    ],
+    "ends": [
+      "2026-09-26",
+      "2025-09-27",
+      "2024-09-28"
+    ],
+    "basis": "The operating segments are geographic. Country revenue uses a separate breakdown. China includes Hong Kong and Taiwan.",
+    "results": [
+      {
+        "revenue": [
+          198083,
+          127604,
+          82378,
+          30908,
+          39861
+        ],
+        "cost": [
+          101321,
+          64387,
+          44362,
+          15203,
+          19959
+        ],
+        "operatingExpense": [
+          10754,
+          5119,
+          2690,
+          1055,
+          1516
+        ],
+        "income": [
+          86008,
+          58098,
+          35326,
+          14650,
+          18386
+        ],
+        "central": {
+          "research": -45765,
+          "administration": -8640,
+          "income": -54405
+        },
+        "countries": [
+          167746,
+          82378,
+          228710
+        ],
+        "total": 478834,
+        "operating": 158063
+      },
+      {
+        "revenue": [
+          178353,
+          111032,
+          64377,
+          28703,
+          33696
+        ],
+        "cost": [
+          95699,
+          58617,
+          35141,
+          13779,
+          17724
+        ],
+        "operatingExpense": [
+          10174,
+          4676,
+          2319,
+          969,
+          1386
+        ],
+        "income": [
+          72480,
+          47739,
+          26917,
+          13955,
+          14586
+        ],
+        "central": {
+          "research": -34550,
+          "administration": -8077,
+          "income": -42627
+        },
+        "countries": [
+          151790,
+          64377,
+          199994
+        ],
+        "total": 416161,
+        "operating": 133050
+      },
+      {
+        "revenue": [
+          167045,
+          101328,
+          66952,
+          25052,
+          30658
+        ],
+        "cost": [
+          89587,
+          55197,
+          37519,
+          11744,
+          16305
+        ],
+        "operatingExpense": [
+          9802,
+          4341,
+          2351,
+          854,
+          1291
+        ],
+        "income": [
+          67656,
+          41790,
+          27082,
+          12454,
+          13062
+        ],
+        "central": {
+          "research": -31370,
+          "administration": -7458,
+          "income": -38828
+        },
+        "countries": [
+          142196,
+          66952,
+          181887
+        ],
+        "total": 391035,
+        "operating": 123216
+      }
+    ]
+  },
+  {
+    "cik": "0000320193",
+    "accession": "0000320193-25-000079",
+    "filed": "2025-10-31",
+    "period": "2025-09-27",
+    "document": "aapl-20250927.htm",
+    "section": "Note 13 · Segment Information and Geographic Data",
+    "form": "10-K",
+    "unit": "USD millions",
+    "segments": [
+      "Americas",
+      "Europe",
+      "Greater China",
+      "Japan",
+      "Rest of Asia Pacific"
+    ],
+    "geography": [
+      "U.S.",
+      "China",
+      "Other countries"
+    ],
+    "ends": [
+      "2025-09-27",
+      "2024-09-28",
+      "2023-09-30"
+    ],
+    "basis": "The operating segments are geographic. Country revenue uses a separate breakdown. China includes Hong Kong and Taiwan. FY2023 included 53 weeks.",
+    "results": [
+      {
+        "revenue": [
+          178353,
+          111032,
+          64377,
+          28703,
+          33696
+        ],
+        "cost": [
+          95699,
+          58617,
+          35141,
+          13779,
+          17724
+        ],
+        "operatingExpense": [
+          10174,
+          4676,
+          2319,
+          969,
+          1386
+        ],
+        "income": [
+          72480,
+          47739,
+          26917,
+          13955,
+          14586
+        ],
+        "central": {
+          "research": -34550,
+          "administration": -8077,
+          "income": -42627
+        },
+        "countries": [
+          151790,
+          64377,
+          199994
+        ],
+        "total": 416161,
+        "operating": 133050
+      },
+      {
+        "revenue": [
+          167045,
+          101328,
+          66952,
+          25052,
+          30658
+        ],
+        "cost": [
+          89587,
+          55197,
+          37519,
+          11744,
+          16305
+        ],
+        "operatingExpense": [
+          9802,
+          4341,
+          2351,
+          854,
+          1291
+        ],
+        "income": [
+          67656,
+          41790,
+          27082,
+          12454,
+          13062
+        ],
+        "central": {
+          "research": -31370,
+          "administration": -7458,
+          "income": -38828
+        },
+        "countries": [
+          142196,
+          66952,
+          181887
+        ],
+        "total": 391035,
+        "operating": 123216
+      },
+      {
+        "revenue": [
+          162560,
+          94294,
+          72559,
+          24257,
+          29615
+        ],
+        "cost": [
+          92394,
+          54101,
+          39787,
+          11542,
+          16313
+        ],
+        "operatingExpense": [
+          9658,
+          4095,
+          2444,
+          827,
+          1236
+        ],
+        "income": [
+          60508,
+          36098,
+          30328,
+          11888,
+          12066
+        ],
+        "central": {
+          "research": -29915,
+          "administration": -6672,
+          "income": -36587
+        },
+        "countries": [
+          138573,
+          72559,
+          172153
+        ],
+        "total": 383285,
+        "operating": 114301
+      }
+    ]
+  },
+  {
+    "cik": "0000789019",
+    "accession": "0001193125-26-323660",
+    "filed": "2026-07-29",
+    "period": "2026-06-30",
+    "document": "msft-20260630.htm",
+    "section": "Note 18 · Segment Information and Geographic Data",
+    "form": "10-K",
+    "unit": "USD millions",
+    "segments": [
+      "Productivity and Business Processes",
+      "Intelligent Cloud",
+      "More Personal Computing"
+    ],
+    "geography": [
+      "United States",
+      "Other countries"
+    ],
+    "ends": [
+      "2026-06-30",
+      "2025-06-30",
+      "2024-06-30"
+    ],
+    "basis": "Customer location determines geography. US totals include certain multinational and OEM billings whose geographic source could not be established.",
+    "results": [
+      {
+        "revenue": [
+          139996,
+          137791,
+          54052
+        ],
+        "cost": [
+          25017,
+          57876,
+          23481
+        ],
+        "operatingExpense": [
+          31100,
+          22943,
+          16185
+        ],
+        "income": [
+          83879,
+          56972,
+          14386
+        ],
+        "central": null,
+        "countries": [
+          170794,
+          161045
+        ],
+        "total": 331839,
+        "operating": 155237
+      },
+      {
+        "revenue": [
+          120810,
+          106265,
+          54649
+        ],
+        "cost": [
+          22422,
+          40171,
+          25238
+        ],
+        "operatingExpense": [
+          28615,
+          21505,
+          15245
+        ],
+        "income": [
+          69773,
+          44589,
+          14166
+        ],
+        "central": null,
+        "countries": [
+          144546,
+          137178
+        ],
+        "total": 281724,
+        "operating": 128528
+      },
+      {
+        "revenue": [
+          106820,
+          87464,
+          50838
+        ],
+        "cost": [
+          19611,
+          29611,
+          24892
+        ],
+        "operatingExpense": [
+          27548,
+          20040,
+          13987
+        ],
+        "income": [
+          59661,
+          37813,
+          11959
+        ],
+        "central": null,
+        "countries": [
+          124704,
+          120418
+        ],
+        "total": 245122,
+        "operating": 109433
+      }
+    ]
+  },
+  {
+    "cik": "0000789019",
+    "accession": "0001193125-26-436133",
+    "filed": "2026-10-28",
+    "period": "2026-09-30",
+    "document": "msft-20260930.htm",
+    "section": "Note 16 · Segment Information and Geographic Data",
+    "form": "10-Q",
+    "unit": "USD millions",
+    "segments": [
+      "Agents and Infra",
+      "Devices and Consumer"
+    ],
+    "geography": [
+      "United States",
+      "Other countries"
+    ],
+    "ends": [
+      "2026-09-30",
+      "2025-09-30"
+    ],
+    "basis": "Customer location determines geography. US totals include certain multinational and OEM billings whose geographic source could not be established.",
+    "recastOf": "0001193125-25-256321",
+    "results": [
+      {
+        "revenue": [
+          76795,
+          15484
+        ],
+        "cost": [
+          23887,
+          5833
+        ],
+        "operatingExpense": [
+          12350,
+          4294
+        ],
+        "income": [
+          40558,
+          5357
+        ],
+        "central": null,
+        "countries": [
+          49459,
+          42820
+        ],
+        "total": 92279,
+        "operating": 45915
+      },
+      {
+        "revenue": [
+          61672,
+          16001
+        ],
+        "cost": [
+          17701,
+          6342
+        ],
+        "operatingExpense": [
+          11253,
+          4416
+        ],
+        "income": [
+          32718,
+          5243
+        ],
+        "central": null,
+        "countries": [
+          40077,
+          37596
+        ],
+        "total": 77673,
+        "operating": 37961
+      }
+    ]
+  },
+  {
+    "cik": "0000789019",
+    "accession": "0001193125-25-256321",
+    "filed": "2025-10-29",
+    "period": "2025-09-30",
+    "document": "msft-20250930.htm",
+    "section": "Note 16 · Segment Information and Geographic Data",
+    "form": "10-Q",
+    "unit": "USD millions",
+    "segments": [
+      "Productivity and Business Processes",
+      "Intelligent Cloud",
+      "More Personal Computing"
+    ],
+    "geography": [
+      "United States",
+      "Other countries"
+    ],
+    "ends": [
+      "2025-09-30",
+      "2024-09-30"
+    ],
+    "basis": "Customer location determines geography. US totals include certain multinational and OEM billings whose geographic source could not be established.",
+    "results": [
+      {
+        "revenue": [
+          33020,
+          30897,
+          13756
+        ],
+        "cost": [
+          5721,
+          12314,
+          6008
+        ],
+        "operatingExpense": [
+          6892,
+          5192,
+          3585
+        ],
+        "income": [
+          20407,
+          13391,
+          4163
+        ],
+        "central": null,
+        "countries": [
+          40077,
+          37596
+        ],
+        "total": 77673,
+        "operating": 37961
+      },
+      {
+        "revenue": [
+          28317,
+          24092,
+          13176
+        ],
+        "cost": [
+          5294,
+          8614,
+          6191
+        ],
+        "operatingExpense": [
+          6507,
+          4975,
+          3452
+        ],
+        "income": [
+          16516,
+          10503,
+          3533
+        ],
+        "central": null,
+        "countries": [
+          33913,
+          31672
+        ],
+        "total": 65585,
+        "operating": 30552
+      }
+    ]
+  }
+]

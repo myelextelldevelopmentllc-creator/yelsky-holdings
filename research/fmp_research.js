@@ -1642,6 +1642,135 @@ function mountAnnualNotes(host,table,facts,link) {
   host.append(panel);
 }
 
+// Each column stays on its filing's segment basis. Central costs are a
+// reconciliation, never another region. Geographic revenue is a second cut.
+function segmentEditions(raw,cik,before) {
+  const receipts=filedRecords(raw,before).filter(e=>e.cik===cik),seen=new Map();
+  const sum=values=>values.reduce((a,b)=>a+b,0);
+  const captions=xs=>Array.isArray(xs) && xs.length>1 && xs.length<=12 &&
+    xs.every(x=>typeof x==="string" && x.trim() && x.length<=100) && new Set(xs).size===xs.length;
+  const numbers=(xs,n,positive)=>Array.isArray(xs) && xs.length===n &&
+    xs.every(x=>Number.isSafeInteger(x) && Math.abs(x)<1e9 && (!positive || x>=0));
+  for(const r of receipts) {
+    const {segments,geography,ends,results,period,form}=r;
+    const apple=cik==="0000320193",annual=form==="10-K",len=annual?3:2;
+    if((!apple && cik!=="0000789019") || (apple && !annual) || !(annual || form==="10-Q") ||
+        r.unit!=="USD millions" || !captions(segments) || !captions(geography) ||
+        !publicFilingDay(period) || period>=r.filed || r.accession.slice(11,13)!==r.filed.slice(2,4) ||
+        r.document!==(apple?"aapl-":"msft-")+period.replaceAll("-","")+".htm" ||
+        typeof r.basis!=="string" || !r.basis.trim() || seen.has(r.accession) ||
+        !Array.isArray(ends) || ends.length!==len || period!==ends[0] ||
+        !ends.every((end,i)=>publicFilingDay(end) && (!i ||
+          [364,365,366,371].includes((Date.parse(ends[i-1])-Date.parse(end))/86400000))) ||
+        !Array.isArray(results) || results.length!==len)
+      throw Error("Check the SEC segment filing, units and periods.");
+    for(const x of results) {
+      const central=x?.central;
+      if(!numbers(x?.revenue,segments.length,true) || !numbers(x.cost,segments.length,true) ||
+          !numbers(x.operatingExpense,segments.length,true) || !numbers(x.income,segments.length,false) ||
+          !numbers(x.countries,geography.length,true) || !numbers([x.total,x.operating],2,false) ||
+          x.total<=0 || sum(x.countries)!==x.total || sum(x.revenue)!==x.total ||
+          x.revenue.some((v,i)=>v-x.cost[i]-x.operatingExpense[i]!==x.income[i]) ||
+          (apple ? (!central || !numbers([central.research,central.administration,central.income],3,false) ||
+            central.research>0 || central.administration>0 ||
+            central.research+central.administration!==central.income) : central!==null) ||
+          sum(x.income)+(central?.income||0)!==x.operating)
+        throw Error("Segment revenue, expenses or geographic totals do not reconcile.");
+    }
+    const recast=!annual && period==="2026-09-30";
+    if(recast!==(r.recastOf!==undefined)) throw Error("Check the segment change disclosure.");
+    if(recast) {
+      const prior=seen.get(r.recastOf),x=results[1],y=prior?.results[0];
+      if(!prior || prior.form!==form || prior.period!==ends[1] || prior.filed>=r.filed ||
+          prior.segments.length!==3 || segments.length!==2 || y.total!==x.total ||
+          y.operating!==x.operating || sum(x.cost)!==sum(y.cost) ||
+          sum(x.operatingExpense)!==sum(y.operatingExpense) ||
+          prior.geography.join("|")!==geography.join("|") || x.countries.some((v,j)=>v!==y.countries[j]))
+        throw Error("Missing or inconsistent earlier disclosure for the recast period.");
+      r.original=prior;
+    } else delete r.original;
+    seen.set(r.accession,r);
+  }
+  return receipts.reverse();
+}
+
+function segmentColumns(r,column) {
+  if(!Number.isInteger(column) || column<0 || column+1>=r.results.length)
+    throw Error("Choose two adjacent periods within one filing.");
+  const a=r.results[column],b=r.results[column+1];
+  const pct=(n,d)=>d?100*n/d:null;
+  const segments=r.segments.map((label,i)=>({label,sales:a.revenue[i],prior:b.revenue[i],
+    growth:pct(a.revenue[i]-b.revenue[i],b.revenue[i]),income:a.income[i],priorIncome:b.income[i],
+    margin:pct(a.income[i],a.revenue[i]),priorMargin:pct(b.income[i],b.revenue[i])}));
+  const countries=r.geography.map((label,i)=>({label,value:a.countries[i],prior:b.countries[i],
+    growth:pct(a.countries[i]-b.countries[i],b.countries[i]),weight:pct(a.countries[i],a.total),
+    priorWeight:pct(b.countries[i],b.total)}));
+  return {segments,countries};
+}
+
+function mountSegmentResults(root,editions) {
+  if(!editions.length) return;
+  const wrap=tn("details"),bar=tn("div",undefined,"monitor-controls"),source=tn("select"),pair=tn("select");
+  const output=tn("div");
+  wrap.id="reported-segment-results";
+  source.setAttribute("aria-label","Segment filing");
+  pair.setAttribute("aria-label","Comparison periods");
+  for(const r of editions)
+    source.add(new Option(r.form+" · "+r.period+" · filed "+r.filed,r.accession));
+  bar.append(source,pair);
+  wrap.append(tn("summary","Segment income, geographic mix and recasts"),bar,output);
+  root.append(wrap);
+  const num=n=>n.toLocaleString("en-US"),pct=n=>n==null?"—":n.toFixed(2)+"%";
+  function sourceLine(r) {
+    const p=tn("p",r.form+" · filed "+r.filed+" · ","val-note");
+    p.append(documentLink(r.section,r.source)," · ",documentLink("Index "+r.accession,r.index));
+    return p;
+  }
+  function render() {
+    const r=editions[source.selectedIndex],j=pair.selectedIndex;
+    output.replaceChildren();
+    const v=segmentColumns(r,j),a=r.results[j],b=r.results[j+1];
+    const dates=[r.ends[j],r.ends[j+1]];
+    const rows=v.segments.map(x=>[x.label,num(x.sales),num(x.prior),pct(x.growth),num(x.income),
+      num(x.priorIncome),pct(x.margin),pct(x.priorMargin)]);
+    if(a.central) rows.push(["Corporate",null,null,null,num(a.central.income),num(b.central.income),null,null]);
+    rows.push(["Consolidated",num(a.total),num(b.total),pct(100*(a.total-b.total)/b.total),num(a.operating),num(b.operating),
+      pct(100*a.operating/a.total),pct(100*b.operating/b.total)]);
+    output.append(sourceLine(r),tn("p",(r.form==="10-K"?"Fiscal years":"Three months")+" ended "+dates.join(" and ")+
+      " · USD millions · "+r.basis,"val-note"));
+    if(r.original) output.append(tn("p","Note 1 · The company recast the earlier quarter into two segments. Use this basis for growth. Consolidated revenue and operating income are unchanged."));
+    output.append(terminalTable(["Segment","Revenue","Prior","Growth","Operating income","Prior income","Margin","Prior margin"],rows));
+    if(a.central) output.append(terminalTable(["Corporate expenses",...dates],[
+      ["Research and development",num(a.central.research),num(b.central.research)],
+      ["General and administrative",num(a.central.administration),num(b.central.administration)]]));
+    output.append(tn("h4","Geographic revenue"),terminalTable(["Market",...dates,"Growth","Mix","Prior mix"],
+      v.countries.map(x=>[x.label,num(x.value),num(x.prior),pct(x.growth),pct(x.weight),pct(x.priorWeight)])));
+    const proof=tn("details");
+    proof.append(tn("summary","Check segment costs · "+dates[0]),terminalTable(
+      ["Segment","Revenue","Cost of revenue","Operating expenses","Operating income"],r.segments.map((name,i)=>
+        [name,num(a.revenue[i]),num(a.cost[i]),num(a.operatingExpense[i]),num(a.income[i])])));
+    output.append(proof);
+    if(!r.original) return;
+    const prior=r.original,u=prior.results[0],details=tn("details");
+    details.append(tn("summary","Original three-segment presentation · "+prior.period),sourceLine(prior),
+      tn("p","The company changed the reporting groups. No one-to-one reassignment of the old segment rows is assumed.","val-note"),
+      terminalTable(["As originally reported","Revenue","Operating income"],
+        [...prior.segments.map((name,i)=>[name,num(u.revenue[i]),num(u.income[i])]),
+        ["Consolidated",num(u.total),num(u.operating)]]));
+    output.append(details);
+  }
+  source.onchange=()=>{
+    pair.replaceChildren();
+    const r=editions[source.selectedIndex];
+    for(let i=0;i<r.ends.length-1;i++)
+      pair.add(new Option(r.ends[i]+" vs "+r.ends[i+1],String(i)));
+    pair.disabled=pair.options.length===1;
+    render();
+  };
+  pair.onchange=render;
+  source.onchange();
+}
+
 function mountPublicFilings(host,row,cutoff) {
   const box=valElement("section"), form=valElement("div",undefined,"monitor-controls");
   box.id="public-filing-desk";
@@ -1676,8 +1805,17 @@ function mountPublicFilings(host,row,cutoff) {
     if(annual) include(annual.form,annual.accession,annual.filed,annual.end);
     for(const r of notes) include(r.form,r.accession,r.filed,r.end);
     const interim=row.quarterly_filing;
-    if(interim?.status==="available" && ["10-Q","10-Q/A"].includes(interim.form) && publicFilingDay(interim.period_end))
+    if(interim?.status==="available" && ["10-Q","10-Q/A"].includes(interim.form) &&
+        publicFilingDay(interim.period_end) && filingIdentity(row,interim) &&
+        (interim.cik!==undefined || quarterSource(row,interim)))
       include(interim.form,interim.accession,interim.filed,interim.period_end);
+    let segments=[];
+    try {
+      segments=segmentEditions(report.segment_recasts??[],cik,through);
+      for(const r of segments) include(r.form,r.accession,r.filed,r.period);
+    } catch {
+      segments=null;
+    }
     for(const event of Array.isArray(row.event_evidence)?row.event_evidence:[]) {
       if(!["8-K","8-K/A"].includes(event?.form) || (event.cik!=null && event.cik!==cik)) continue;
       include(event.form,event.accession,event.filing_date);
@@ -1728,6 +1866,8 @@ function mountPublicFilings(host,row,cutoff) {
     workforce.open=allWorkforce || workforceFilings(cik,through).length>0 || workforceHistory(cik,through).length>0;
     showWorkforce();
     mountAnnualNotes(timeline,annual,notes,link);
+    if(segments) mountSegmentResults(timeline,segments);
+    else timeline.append(valElement("p","Segment results withheld. Check the source, period and consolidated totals.","val-alert"));
     timeline.append(workforce);
     read.disabled=!/^\d{10}$/.test(cik)||!Number(cik);
     compare.disabled=!baseline?.size || row.history_path!=="index-financials/"+cik+".json";
