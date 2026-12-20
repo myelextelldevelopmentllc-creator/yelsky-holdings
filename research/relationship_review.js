@@ -8,6 +8,7 @@
   const decisions = new Map();
   // This session journal is a handoff, never authoritative private history.
   const journal = [];
+  let queueGeneration = 0;
   const safeUrl = value => {
     if (typeof value !== "string" || !/^https:\/\//i.test(value) || /[\s\\]/.test(value)) return null;
     try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password ? url.href : null; }
@@ -222,8 +223,54 @@
       observed_at: "2026-03-31T16:52:00Z"
     },
   ];
+  // Store filter state only. Recompute every path against current review decisions.
+  function graphHistory() {
+    let states=[],index=-1;
+    return {
+      clear() { states=[]; index=-1; },
+      get back() { return index>0; },
+      get forward() { return index>=0 && index<states.length-1; },
+      remember({focal,asOf,mode,direction,kind,depth}) {
+        const item={focal,asOf,mode,direction,kind,depth};
+        if(index>=0 && Object.keys(item).every(k=>states[index][k]===item[k])) return;
+        states.splice(index+1);
+        states.push(item);
+        if(states.length>100) states.shift();
+        index=states.length-1;
+      },
+      move(delta) {
+        if(![1,-1].includes(delta) || !states[index+delta]) return null;
+        index+=delta;
+        return {...states[index]};
+      }
+    };
+  }
+  // The view export cannot be imported as a confirmation ledger. No notes,
+  // worksheet values, reviewer names or arbitrary imported fields travel with it.
+  function graphSelection(rows,opts) {
+    const paths=snapshot(rows,opts);
+    if(!paths.size) return null;
+    const node=n=>n.kind==="issuer"?{kind:n.kind,cik:n.cik,name:n.name}:
+      {kind:n.kind,legal_name:n.legal_name,jurisdiction:n.jurisdiction||"",
+        identity_evidence_url:safeUrl(n.identity_evidence_url)};
+    const links=[];
+    for(const path of paths.values()) {
+      const edge=path.at(-1);
+      if(edge.candidate_id.startsWith("extracted-v2:"))
+        throw Error("Export a review handoff for extracted records.");
+      links.push({id:edge.candidate_id,source:node(edge.source),target:node(edge.target),
+        kind:edge.kind,observed_at:edge.observed_at,reviewed_at:edge.reviewed_at,
+        valid_from:edge.valid_from||null,valid_until:edge.valid_until||null,
+        evidence_label:edge.evidence_label,evidence_url:safeUrl(edge.evidence_url),
+        path:path.map(e=>e.candidate_id)});
+    }
+    return {format:"yelsky-reviewed-graph-v1",focal:opts.focal,depth:opts.depth,
+      direction:opts.direction,kind:opts.kind,as_of:new Date(opts.cutoff).toISOString(),
+      reviewed_through:new Date(opts.reviewedThrough).toISOString(),
+      synthetic:links.some(e=>new URL(e.evidence_url).hostname.endsWith(".invalid")),links};
+  }
   if (typeof document === "undefined") {
-    module.exports = {exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
+    module.exports = {graphHistory, graphSelection, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
     return;
   }
   function decisionFor(edge) {
@@ -267,6 +314,10 @@
     if (issuers.has(prior)) select.value = prior;
     else if (issuers.size === 1) select.value = issuers.keys().next().value;
     imported.focal = select.value;
+    navigation.clear();
+    resetSelection();
+    clearShares();
+    recordNavigation();
   }
   function renderCandidate() {
     const select = $("exposure-candidate"), prior = select.value;
@@ -350,6 +401,7 @@
       $("exposure-status").textContent = "Queue limit reached. Export before clearing.";
       return;
     }
+    ++queueGeneration;
     imported.edges = [...pending.values()];
     imported.focal ||= focalCiks(imported.edges[0])[0] || "";
     renderFocals();
@@ -360,6 +412,18 @@
   const status = $("exposure-status");
   status.before(actions);
   action(actions,"Review four SEC disclosures",() => loadQueue(filingQueue.map(parseEdge)));
+  if(typeof report!=="undefined" && Array.isArray(report.issuer_relationships) &&
+      report.issuer_relationships.some(r=>r?.accession==="0001628280-26-010047" &&
+        r.cik==="0000021344" && r.filed==="2026-02-20" && r.filed<report.as_of &&
+        r.document==="ko-20251231.htm" && r.competitor==="0000077476"))
+    action(actions,"Review Coca-Cola competition disclosure",()=>loadQueue([parseEdge({
+      candidate_id:"ko-pep-competition-fy2025",
+      source:{kind:"issuer",cik:"0000021344",name:"The Coca-Cola Company"},
+      target:{kind:"issuer",cik:"0000077476",name:"PepsiCo, Inc."},
+      kind:"competes_with",observed_at:"2026-02-20T14:46:32Z",
+      evidence_url:"https://www.sec.gov/Archives/edgar/data/21344/000162828026010047/ko-20251231.htm",
+      evidence_label:"FY2025 Form 10-K · Item 1 · Competition · Coca-Cola names PepsiCo in many countries."
+    })]));
   const reopen = action(actions,"Reopen browser reviews",() => loadQueue([...decisions.values()]));
   const intro = $("exposure-import").closest(".panel-toolbar")?.querySelector(".val-note");
   if (intro) {
@@ -388,9 +452,74 @@
   depth.value = "2";
   const summary = element("p",null,"val-note");
   summary.setAttribute("role","status");
-  filters.append(grid,summary,element("p",
+  const navigationBar = element("div",null,"terminal-actions");
+  navigationBar.setAttribute("role","group");
+  const navigation = graphHistory();
+  const back = action(navigationBar,"Back",()=>applyNavigation(-1));
+  const forward = action(navigationBar,"Forward",()=>applyNavigation(1));
+  let visibleSettings=null;
+  function saveCitations(file,name) {
+    const data=new Blob([JSON.stringify(file,null,2)],{type:"application/json"});
+    const url=URL.createObjectURL(data),link=element("a");
+    link.href=url;
+    link.download=name;
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  const saveView = action(navigationBar,"Export cited paths",()=>{
+    try {
+      if (!visibleSettings) return;
+      const file=graphSelection(imported.edges.map(decisionFor).filter(Boolean),visibleSettings);
+      if(!file) { renderGraph(); return; }
+      saveCitations(file,"yelsky-reviewed-paths.json");
+    } catch(error) {summary.textContent=error.message;}
+  });
+  saveView.disabled=true;
+  navigationBar.setAttribute("aria-label","Relationship navigation history");
+  filters.append(grid,navigationBar,summary,element("p",
     "Graph only · UTC day end or now, whichever is earlier. Rejected and revoked records remain excluded. Unknown effective dates do not establish continuing activity. Paths do not imply control or financial exposure.","val-note"));
-  grid.addEventListener("input",renderGraph);
+  function refreshNavigation() {
+    back.disabled=!navigation.back;
+    forward.disabled=!navigation.forward;
+  }
+  function recordNavigation() {
+    try {
+      settings();
+      navigation.remember({focal:imported.focal,asOf:asOf.value,mode:mode.value,
+        direction:direction.value,kind:kind.value,depth:depth.value});
+    } catch { /* Incomplete date edits do not create history entries. */ }
+    refreshNavigation();
+  }
+  function applyNavigation(delta) {
+    const state=navigation.move(delta);
+    if(!state) return;
+    $("exposure-focal").value=state.focal;
+    imported.focal=$("exposure-focal").value;
+    asOf.value=state.asOf;
+    mode.value=state.mode;
+    direction.value=state.direction;
+    kind.value=state.kind;
+    depth.value=state.depth;
+    resetSelection();
+    refreshNavigation();
+    renderGraph();
+  }
+  function resetSelection() {
+    chosen=null;
+    basisId=null;
+    offset=0;
+    search.value="";
+  }
+  function focusIssuer(cik) {
+    const control=$("exposure-focal");
+    control.value=cik;
+    imported.focal=control.value;
+    resetSelection();
+    recordNavigation();
+    renderGraph();
+  }
+  refreshNavigation();
+  grid.addEventListener("input",()=>{recordNavigation();renderGraph();});
   function settings() {
     const now = Date.now();
     const end = Date.parse(day(asOf.value)) + 86400000 - 1;
@@ -411,6 +540,7 @@
     ["procurement","Focal procurement share"],["none","Relationships only"]]);
   const basis = field(toolbar,"Comparable basis",[]);
   const view = element("div"), measures = new Map();
+  view.style.overflowX="auto";
   let chosen, basisId, offset = 0;
   const finder = element("div",null,"terminal-actions");
   const search = field(finder,"Filter register","search",100);
@@ -418,6 +548,10 @@
   const register = element("div"), tally = element("span");
   const prev = action(finder,"Previous",()=>{ offset-=10; drawPreview(); });
   const next = action(finder,"Next",()=>{ offset+=10; drawPreview(); });
+  const exportPage=element("button","Export page citations","btn secondary");
+  exportPage.type="button";
+  finder.append(exportPage);
+  exportPage.disabled=true;
   finder.append(tally);
   function clearShares() {
     measures.clear();
@@ -435,7 +569,7 @@
     worksheet.querySelector("[data-add-share]")?.remove();
     drawPreview();
   };
-  date.oninput = () => { asOf.value=date.value; renderGraph(); };
+  date.oninput = () => { asOf.value=date.value; recordNavigation(); renderGraph(); };
   metric.oninput = () => { basisId=null; drawPreview(); };
   basis.oninput = () => { basisId=basis.selectedOptions[0]?.group; drawPreview(); };
   finder.oninput = () => { offset=0; drawPreview(); };
@@ -456,6 +590,8 @@
   function drawPreview() {
     view.replaceChildren();
     register.replaceChildren();
+    exportPage.disabled=true;
+    exportPage.onclick=null;
     basis.replaceChildren();
     finder.hidden = true;
     date.max = asOf.max;
@@ -464,8 +600,11 @@
     const edges = imported.edges.map(decisionFor).filter(Boolean);
     for (const [key,entry] of measures)
       if (!edges.includes(entry.decision) || entry.decision.decision!=="confirmed") measures.delete(key);
-    let model;
-    try { model = exposurePreview(edges,settings(),measures,metric.value,basisId); }
+    let model,options;
+    try {
+      options={...settings(),depth:1};
+      model=exposurePreview(edges,options,measures,metric.value,basisId);
+    }
     catch (error) { view.textContent=error.message; return; }
     const {rows,groups,active} = model;
     basisId = active;
@@ -505,7 +644,7 @@
         comparable.currency+" "+comparable.total+" · ","padding:4px 8px;overflow-wrap:anywhere");
       citation(note,comparable.totalRef+" · "+comparable.totalDate,comparable.totalUrl);
     }
-    const layout = block(view,"div",null,"display:grid;grid-template-columns:minmax(0,3fr) minmax(250px,1fr);gap:6px;margin-block:5px");
+    const layout = block(view,"div",null,"display:grid;min-width:730px;grid-template-columns:minmax(0,3fr) minmax(250px,1fr);gap:6px;margin-block:5px");
     const graph = block(layout,"div",null,"min-width:0;background:var(--bg);border:"+border+";padding:6px");
     const header = block(graph,"div",null,"display:flex;justify-content:space-between;gap:8px;padding:3px;color:var(--accent)");
     header.append(element("strong","Suppliers · "+supplies.length),element("strong","Customers · "+customers.length));
@@ -583,6 +722,8 @@
     block(details,"p",label(edge.source)+" → "+label(edge.target),"font-weight:bold");
     details.append(element("p",edge.kind.replaceAll("_"," ")+" · observed "+utcDay(edge.observed_at)+" UTC"));
     citation(details,edge.evidence_label,edge.evidence_url);
+    if(selected.party.kind==="issuer")
+      action(details,"Focus "+selected.party.name,()=>focusIssuer(selected.party.cik));
     block(details,"p","Reviewed "+utcDay(edge.reviewed_at)+" UTC · "+edge.reviewer,"color:var(--muted)");
     if (measure) {
       const {v,percent} = measure;
@@ -615,7 +756,17 @@
     for (const title of ["Counterparty","Role","Relationship","Share","Evidence","Observed UTC","Source"])
       head.append(element("th",title));
     const body = table.createTBody();
-    for (const r of list.slice(offset,offset+10)) {
+    const page=list.slice(offset,offset+10);
+    exportPage.disabled=page.some(r=>r.id.startsWith("extracted-v2:"));
+    exportPage.onclick=()=>{
+      try {
+        if(page.some(r=>decisionFor(r.edge)!==r.edge)) {renderGraph();return;}
+        const file=graphSelection(page.map(r=>r.edge),options);
+        if(file && file.links.length===page.length)
+          saveCitations(file,"yelsky-register-citations.json");
+      } catch(error) {summary.textContent=error.message;}
+    };
+    for (const r of page) {
       const tr = body.insertRow();
       if (r===selected) tr.style.background="var(--surface-2)";
       action(tr.insertCell(),partyName(r.party),()=>inspect(r));
@@ -719,13 +870,21 @@
     host.replaceChildren();
     worksheet.replaceChildren();
     section.hidden = true;
+    visibleSettings=null;
+    saveView.disabled = true;
     if (!imported.focal) { summary.textContent = "Choose a focal issuer to trace reviewed evidence."; return; }
     let paths;
-    try { paths = snapshot(imported.edges.map(decisionFor).filter(Boolean),settings()); }
+    try {
+      visibleSettings=settings();
+      paths=snapshot(imported.edges.map(decisionFor).filter(Boolean),visibleSettings);
+    }
     catch (error) { summary.textContent = error.message; return; }
     summary.textContent = paths.size + " cited relationships · " + asOf.value +
       (mode.value === "now" ? " · Retrospective using current reviews" : " · Reviewed by cutoff");
     section.hidden = !paths.size;
+    const restricted=[...paths.keys()].some(id=>id.startsWith("extracted-v2:"));
+    saveView.disabled = !paths.size || restricted;
+    if(restricted) summary.append(" · Use the review handoff for extracted records.");
     for (const path of paths.values()) {
       const edge = path.at(-1);
       const box = element("article",null,"exposure-edge");
@@ -747,11 +906,13 @@
         }
         box.append(trace);
       }
-      if (["supplies","manufactures_for"].includes(edge.kind)) {
-        const tools = element("div",null,"terminal-actions");
+      const tools = element("div",null,"terminal-actions");
+      if (["supplies","manufactures_for"].includes(edge.kind))
         action(tools,"Review dependency",() => dependencyPanel(edge));
-        box.append(tools);
-      }
+      for(const party of [edge.source,edge.target])
+        if(party.kind==="issuer" && party.cik!==imported.focal)
+          action(tools,"Focus "+party.name,()=>focusIssuer(party.cik));
+      if(tools.childElementCount) box.append(tools);
       host.append(box);
     }
   }
@@ -808,9 +969,11 @@
   }
   $("exposure-import").addEventListener("change", async event => {
     const file = event.target.files?.[0]; if (!file) return;
+    const generation=++queueGeneration;
     try {
       if (file.size > MAX_BYTES) throw new Error("file_size_limit");
       const data = JSON.parse(await file.text());
+      if(generation!==queueGeneration) return;
       if (!data || data.format !== "yelsky-disclosed-relationships-v1") throw new Error("invalid_relationship_file");
       const rows = data.candidates || data.decisions;
       if (!Array.isArray(rows) || !rows.length || rows.length > MAX_ROWS) throw new Error("invalid_relationship_rows");
@@ -828,7 +991,9 @@
       renderFocals(); renderCandidate();
       $("exposure-status").textContent = "Loaded " + imported.edges.length + " cited relationship candidates. None were added to the graph until confirmed.";
       updateButtons();
-    } catch (error) { imported.edges = []; renderFocals(); renderCandidate(); updateButtons();
+    } catch (error) {
+      if(generation!==queueGeneration) return;
+      imported.edges = []; renderFocals(); renderCandidate(); updateButtons();
       $("exposure-status").textContent = "Could not import relationship file: " + error.message; }
     event.target.value = "";
   });
@@ -836,7 +1001,7 @@
     worksheet.replaceChildren();
     renderEvidence();
   });
-  $("exposure-focal").addEventListener("change", event => { imported.focal = event.target.value; renderGraph(); });
+  $("exposure-focal").addEventListener("change",event=>focusIssuer(event.target.value));
   for (const id of ["exposure-reviewer", "exposure-note", "exposure-attest"])
     $(id).addEventListener("input", updateButtons);
   $("exposure-attest").addEventListener("change", updateButtons);
@@ -851,6 +1016,7 @@
     link.click(); URL.revokeObjectURL(url);
   });
   $("exposure-clear").addEventListener("click", () => {
+    ++queueGeneration;
     imported.edges = []; imported.focal = ""; decisions.clear();
     clearShares();
     search.value = "";
