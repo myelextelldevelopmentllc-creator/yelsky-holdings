@@ -692,6 +692,7 @@ function initIssuerMonitor() {
   }
   initInstitutionalShell(functions);
   const cashFlow = mountCoverageDesk(monitor, row => open(row, "filing"));
+  mountIssuerCoverageHeatmap(monitor, row => open(row, "filing"));
   function filter() {
     const term = search.value.trim().toUpperCase(), key = sort.value;
     matches = report.rows.filter(r => (r.ticker + " " + r.name + " " + r.cik).toUpperCase().includes(term));

@@ -1317,3 +1317,243 @@ function mountPublicationReview(anchor,lastDay) {
     bar,help,status,output);
   anchor.after(panel);
 }
+
+// Current SEC ticker associations. A CIK can have several share classes.
+// The accession prefix identifies the submitter, which can be a filing agent.
+function issuerCoverageHeatmap(rows,cutoff) {
+  const day=v=>typeof v==="string" && /^\d{4}-\d\d-\d\d$/.test(v) &&
+    Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0,10)===v;
+  if (!day(cutoff) || !Array.isArray(rows)) throw Error("Check SEC rows and filing cutoff.");
+  const buckets=["1–89 days","90–179 days","180–364 days","365+ days"];
+  const rejected={malformed:0,ineligible:0,conflicts:0};
+  const issuers=[],groups=new Map(),sources=new Map(),ambiguous=new Set();
+  const validCik=v=>typeof v==="string" && /^\d{1,10}$/.test(v) && Number(v)>0;
+  const validAccession=v=>typeof v==="string" && /^\d{10}-\d\d-\d{6}$/.test(v) &&
+    /[1-9]/.test(v.slice(0,10)) && /[1-9]/.test(v.slice(-6));
+  const url=(cik,a)=>"https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+a.replaceAll("-","")+"/"+a+"-index.htm";
+  for(const row of rows) {
+    if(!row || !validCik(row.cik) || typeof row.name!=="string" || !row.name.trim() || row.name.length>240 ||
+        typeof row.sic!=="string" || !/^\d{4}$/.test(row.sic) || row.sic==="0000") {
+      rejected.malformed++;
+      continue;
+    }
+    if(!day(row.period_end) || row.period_end>=cutoff || !row.evidence || Array.isArray(row.evidence)) {
+      rejected.ineligible++;
+      continue;
+    }
+    const cik=row.cik.padStart(10,"0");
+    const candidates=[];
+    for(const proof of Object.values(row.evidence)) {
+      if(!proof || !day(proof.filed) || proof.filed>=cutoff || proof.filed<row.period_end ||
+          !validAccession(proof.accession) || proof.accession.slice(11,13)!==proof.filed.slice(2,4) ||
+          (proof.form!==undefined && !["10-K","10-K/A"].includes(proof.form)) ||
+          (proof.form===undefined && (typeof proof.tag!=="string" || !proof.tag.trim())) ||
+          (proof.period_end!==undefined && proof.period_end!==row.period_end) ||
+          (proof.cik!==undefined && (!validCik(proof.cik) || Number(proof.cik)!==Number(cik)))) continue;
+      const source=url(cik,proof.accession);
+      if (proof.filing_url!==undefined && proof.filing_url!==source && proof.filing_url!==source+"l") continue;
+      const key=cik+"|"+proof.filed;
+      if(sources.has(proof.accession) && sources.get(proof.accession)!==key) ambiguous.add(proof.accession);
+      sources.set(proof.accession,key);
+      candidates.push({filed:proof.filed,accession:proof.accession,source});
+    }
+    if(!candidates.length) {rejected.ineligible++;continue;}
+    candidates.sort((a,b)=>b.filed.localeCompare(a.filed)||b.accession.localeCompare(a.accession));
+    const record={cik,name:row.name.trim(),ticker:typeof row.ticker==="string"?row.ticker.trim():"",
+      sic:row.sic,period_end:row.period_end,...candidates[0]};
+    if(!groups.has(cik)) groups.set(cik,[]);
+    groups.get(cik).push(record);
+  }
+  const counts=new Map();
+  for(const records of groups.values()) {
+    const item=records[0];
+    if(records.some(r=>r.sic!==item.sic || r.accession!==item.accession || r.period_end!==item.period_end ||
+        ambiguous.has(r.accession))) {rejected.conflicts++;continue;}
+    const age=(Date.parse(cutoff)-Date.parse(item.filed))/86400000;
+    const bucket=age<90?0:age<180?1:age<365?2:3;
+    const series=counts.get(item.sic)||[0,0,0,0];
+    series[bucket]++;
+    counts.set(item.sic,series);
+    issuers.push({...item,age,bucket});
+  }
+  issuers.sort((a,b)=>a.sic.localeCompare(b.sic)||b.filed.localeCompare(a.filed)||a.cik.localeCompare(b.cik));
+  const groupsBySic=Array.from(counts,([sic,values])=>({sic,values,total:values.reduce((a,b)=>a+b,0)}))
+    .sort((a,b)=>b.total-a.total||a.sic.localeCompare(b.sic));
+  return {buckets,issuers,groups:groupsBySic,rejected};
+}
+
+// Percent change in the number of units of the column currency bought by one
+// unit of the row currency. The reciprocal percentage need not have equal size.
+function historicalFxHeatmap(editions,through,start,end,codes) {
+  const book=officialFxBook(editions,through).filter(item=>item.source==="H10");
+  const a=book.find(r=>r.observation===start),b=book.find(r=>r.observation===end);
+  const allowed=a?[a.anchor,...a.rows.map(r=>r.code)]:[];
+  if (!a || !b || start>=end || !Array.isArray(codes) || codes.length<2 || codes.length>10 ||
+      new Set(codes).size!==codes.length || codes.some(code=>!allowed.includes(code)))
+    throw Error("Choose two published H.10 dates in chronological order.");
+  const matrix=codes.map(base=>codes.map(quote=>{
+    if(base===quote) return {state:"same"};
+    const before=officialFxCross(a,base,quote),after=officialFxCross(b,base,quote);
+    if(!before || !after) return {state:"missing"};
+    return {state:"observed",before:before.value,after:after.value,change:100*(after.value/before.value-1)};
+  }));
+  return {matrix,start:a,end:b};
+}
+
+function mountIssuerCoverageHeatmap(monitor,openIssuer) {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="issuer-coverage-heatmap";
+  const status=tn("p","","val-note"), output=tn("div"), drill=tn("div");
+  status.setAttribute("role","status");
+  const field=(label,type="select")=>{
+    const group=tn("label",label+" "), input=tn(type);
+    input.setAttribute("aria-label",label);
+    group.append(input);
+    controls.append(group);
+    return input;
+  };
+  const mode=field("Heatmap measure"),day=field("Heatmap cutoff","input");
+  mode.add(new Option("SEC filing age by SIC","issuer"));
+  if(report.fx_reference?.length) mode.add(new Option("Historical currency change","fx"));
+  day.type="date";
+  day.max=day.value=report.as_of;
+  const sector=field("SIC prefix","search"), group=field("Currency group");
+  const start=field("Start observation"),end=field("End observation");
+  const sets={
+    "Major currencies":["USD","EUR","JPY","GBP","CAD","AUD","CHF","NZD"],
+    "Europe":["EUR","USD","GBP","CHF","DKK","NOK","SEK"],
+    "Asia Pacific":["USD","JPY","AUD","CNY","HKD","INR","KRW","MYR","SGD","THB"],
+    "Other H.10 pairs":["USD","EUR","BRL","CAD","LKR","MXN","ZAR","TWD","VES"]
+  };
+  for(const name of Object.keys(sets)) group.add(new Option(name,name));
+  const link=(title,url)=>{
+    const a=tn("a",title+" ↗");
+    a.href=url;a.target="_blank";a.rel="noopener noreferrer";
+    return a;
+  };
+  const action=(text,label,onClick)=>{
+    const b=tb(text,onClick);
+    b.setAttribute("aria-label",label);
+    return b;
+  };
+  function pages(rows,size,host,show,label) {
+    let position=0;
+    const prev=tb("Previous "+label,()=>{position-=size;paint();});
+    const next=tb("Next "+label,()=>{position+=size;paint();});
+    const page=tn("div"),caption=tn("span");
+    function paint() {
+      position=Math.max(0,Math.min(position,Math.floor((rows.length-1)/size)*size));
+      prev.disabled=position===0;
+      next.disabled=position+size>=rows.length;
+      caption.textContent=(position+1)+"–"+Math.min(position+size,rows.length)+" of "+rows.length;
+      page.replaceChildren(show(rows.slice(position,position+size)));
+    }
+    if(rows.length>size) {
+      const bar=tn("div",undefined,"monitor-controls");
+      bar.append(prev,caption,next);
+      host.append(bar);
+    }
+    host.append(page);
+    paint();
+  }
+  function renderCoverage() {
+    if(!/^\d{0,4}$/.test(sector.value.trim())) throw Error("Use up to four SIC digits.");
+    const result=issuerCoverageHeatmap(report.rows,day.value);
+    const {buckets,rejected}=result;
+    const groups=result.groups.filter(row=>row.sic.startsWith(sector.value.trim()));
+    const total=groups.reduce((n,g)=>n+g.total,0);
+    status.textContent=total+" distinct issuers · "+groups.length+" SIC groups · "+
+      rejected.malformed+" malformed rows · "+rejected.ineligible+" ineligible rows · "+
+      rejected.conflicts+" ambiguous issuers withheld across this report.";
+    output.append(tn("p","Calendar days since the latest annual fact filing in this report, filed before "+day.value+
+      ". Current ticker associations only. Zero means no eligible issuer in that cell.","val-note"));
+    if(!groups.length) return;
+    const index=new Map(report.rows.map(r=>[String(Number(r?.cik))+"|"+String(r?.ticker||"").trim(),r]));
+    const inspect=(code,bucket)=>{
+      drill.replaceChildren();
+      const rows=result.issuers.filter(item=>item.sic===code && item.bucket===bucket);
+      drill.append(tn("h4","SIC "+code+" · "+buckets[bucket]+" · "+rows.length+" issuers"));
+      pages(rows,12,drill,part=>terminalTable(["Issuer","CIK","Fiscal year end","Filed","Age (days)","Source"],part.map(r=>{
+        const item=index.get(String(Number(r.cik))+"|"+r.ticker);
+        const button=action(r.ticker||r.name,"Open "+r.name+" in Terminal",()=>openIssuer(item));
+        return [button,r.cik,r.period_end,r.filed,r.age,link(r.accession,r.source)];
+      })),"issuers");
+      drill.querySelector("button:not([disabled])")?.focus();
+    };
+    const peak=Math.max(...groups.flatMap(g=>g.values));
+    pages(groups,12,output,subset=>{
+      drill.replaceChildren();
+      const table=terminalTable(["SIC",...buckets,"All"],subset.map(g=>[g.sic,...g.values.map((n,j)=>{
+        if(!n) return "0";
+        const button=action(String(n),"Inspect SIC "+g.sic+" · "+buckets[j]+" · "+n+" issuers",()=>inspect(g.sic,j));
+        button.style.backgroundColor="color-mix(in srgb, var(--accent) "+Math.round(8+26*n/peak)+"%, var(--surface))";
+        button.style.color="var(--ink)";
+        return button;
+      }),g.total]));
+      return table;
+    },"SIC groups");
+  }
+  function renderFx(refresh) {
+    if(refresh) {
+      const previous=[start.value,end.value];
+      start.replaceChildren();end.replaceChildren();
+      const days=officialFxBook(report.fx_reference,day.value).filter(r=>r.source==="H10").map(r=>r.observation);
+      for(const el of [start,end]) {
+        el.disabled=days.length<2;
+        for(const date of days) el.add(new Option(date,date));
+      }
+      if(days.length<2) throw Error("Two released H.10 observations are required by this date.");
+      if(previous.every(value=>days.includes(value))) [start.value,end.value]=previous;
+      else [start.value,end.value]=[days[1],days[0]];
+    }
+    const codes=sets[group.value], data=historicalFxHeatmap(report.fx_reference,day.value,start.value,end.value,codes);
+    const cells=data.matrix.flat().filter(c=>c.state==="observed");
+    const limit=Math.max(0,...cells.map(c=>Math.abs(c.change)));
+    const signed=v=>v===0?"0.00%":(v>0?"+":"−")+(Math.abs(v)<0.005?"<0.005":Math.abs(v).toFixed(2))+"%";
+    status.textContent="Federal Reserve H.10 · "+start.value+" to "+end.value+" · "+cells.length+
+      " of "+(codes.length*(codes.length-1))+" pairs observed. Historical reference rates only.";
+    const intro=tn("p","Row currency buys units of the column currency. Positive means the row currency strengthened. "+
+      "ND means missing. The diagonal compares the same currency. Releases · ","val-note");
+    intro.append(link(data.start.release,data.start.link)," · ",link(data.end.release,data.end.link));
+    const table=terminalTable(["Base / quote",...codes],data.matrix.map((line,i)=>[codes[i],...line.map((v,j)=>{
+      if(v.state==="same") return "—";
+      if(v.state==="missing") return "ND";
+      const unit=codes[j]+" per "+codes[i];
+      const button=action(signed(v.change),"Inspect "+unit+" · "+signed(v.change),()=>{
+        const fmt=n=>String(Number(n.toPrecision(10)));
+        drill.replaceChildren(tn("h4",unit+" · "+signed(v.change)),
+          terminalTable(["Observation","Rate","H.10 release"],[data.start,data.end].map((s,index)=>
+            [s.observation,fmt(index?v.after:v.before),link(s.release,s.link)])),
+          tn("p","Change = 100 × ("+fmt(v.after)+" ÷ "+fmt(v.before)+" − 1). Rates are shown to ten significant digits. "+
+            "The calculation uses full precision and never fills a missing date.","val-note"));
+        drill.querySelector("a")?.focus();
+      });
+      if(v.change!==0) {
+        const fill=v.change>0?"var(--gain)":"var(--loss)";
+        button.style.backgroundColor="color-mix(in srgb, "+fill+" "+Math.round(12+24*Math.abs(v.change)/limit)+"%, var(--surface))";
+        button.style.color="var(--ink)";
+      }
+      return button;
+    })]));
+    output.append(intro,table);
+  }
+  function draw(refresh=false) {
+    output.replaceChildren();drill.replaceChildren();status.textContent="";
+    const fx=mode.value==="fx";
+    sector.parentElement.hidden=fx;
+    for(const el of [group,start,end]) el.parentElement.hidden=!fx;
+    if(!day.value || !day.validity.valid || day.value>report.as_of) {
+      start.replaceChildren();end.replaceChildren();
+      start.disabled=end.disabled=true;
+      status.textContent="Choose a cutoff through "+report.as_of+".";
+      return;
+    }
+    try {if(fx) renderFx(refresh);else renderCoverage();}
+    catch(e) {status.textContent=e.message;output.replaceChildren();drill.replaceChildren();}
+  }
+  mode.onchange=day.oninput=()=>draw(true);
+  start.onchange=end.onchange=group.onchange=sector.oninput=()=>draw();
+  panel.append(tn("summary",report.fx_reference?.length?"Heatmaps · filing coverage and dated currency moves":"Heatmaps · filing coverage"),controls,status,output,drill);
+  panel.ontoggle=()=>{if(panel.open) draw(true);};
+  monitor.after(panel);
+}
