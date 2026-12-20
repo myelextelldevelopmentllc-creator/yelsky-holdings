@@ -95,6 +95,16 @@ class SnapshotDifferenceBrowser(unittest.TestCase):
             expect(entries).to_have_count(1)
             expect(entries).to_contain_text("2 hops")
             expect(entries).to_contain_text("3 hops")
+            path_filter = panel.get_by_label("Find party or citation")
+            path_filter.fill("Test receipt")  # all steps share this label
+            expect(entries).to_have_count(1)
+            path_filter.fill("Test issuer 4")
+            expect(entries).to_have_count(1)
+            panel.get_by_label("Search scope").select_option("edge")
+            expect(entries).to_have_count(0)
+            panel.get_by_label("Search scope").select_option("paths")
+            expect(entries).to_have_count(1)
+            path_filter.fill("")
             entries.locator("summary").last.click()
             expect(entries.locator("ol").last.locator("a")).to_have_count(3)
             expect(entries.locator("ol").last.locator("a").first).to_have_attribute(

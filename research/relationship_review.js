@@ -271,13 +271,13 @@
   }
   // Compare visibility within today's approved set. A review that has since
   // been revoked is excluded on both sides, even in retrospective mode.
-  function compareReviewedPaths(rows,opts,earlier,mode,subset="changes",query="") {
+  function compareReviewedPaths(rows,opts,earlier,mode,subset="changes",query="",scope="paths") {
     const previous=Date.parse(day(earlier))+86400000-1;
     if(typeof opts.focal!=="string" || !/^\d{10}$/.test(opts.focal) || !Number(opts.focal) ||
         previous>=opts.cutoff || !["then","now"].includes(mode) ||
         opts.reviewedThrough<opts.cutoff || (mode==="then" && opts.reviewedThrough!==opts.cutoff) ||
         !["changes","all","entered","left","rerouted","same"].includes(subset) ||
-        typeof query!=="string")
+        typeof query!=="string" || !["paths","edge"].includes(scope))
       throw Error("Choose a comparison day before the graph date and check the review mode.");
     if(!Array.isArray(rows) || rows.length>MAX_ROWS ||
        new Set(rows.map(r=>r.candidate_id)).size!==rows.length)
@@ -294,8 +294,9 @@
         before.length!==after.length || before.some((e,i)=>e.candidate_id!==after[i].candidate_id)?"rerouted":"same";
       counts[change]++;
       if(subset!=="all" && (subset==="changes"?change==="same":subset!==change)) continue;
-      if(term && ![...party(edge.source),...party(edge.target),edge.kind,edge.evidence_label]
-        .some(s=>s && s.toLowerCase().includes(term))) continue;
+      const steps=scope==="edge"?[edge]:[...before,...after];
+      if(term && !steps.some(step=>[...party(step.source),...party(step.target),step.kind,step.evidence_label]
+        .some(value=>typeof value==="string" && value.toLowerCase().includes(term)))) continue;
       items.push({edge,before,after,change});
     }
     return {items,counts,baseline,beforeSize:left.size,afterSize:right.size};
@@ -409,6 +410,7 @@
     imported.focal = select.value;
     navigation.clear();
     findEdge.value="";
+    searchScope.value="paths";
     earlierDay.value="";
     subset.value="changes";
     resetSelection();
@@ -636,6 +638,7 @@
   const subset=field(diffControls,"Path status",[
     ["changes","All changes"],["all","All cited relationships"],...Object.entries(changeNames)
   ]);
+  const searchScope=field(diffControls,"Search scope",[["paths","Both complete paths"],["edge","Final relationship only"]]);
   const findEdge=field(diffControls,"Find party or citation","search");
   const diffStatus=element("p",null,"val-note"),diffOutput=element("div");
   diffStatus.setAttribute("role","status");
@@ -652,7 +655,7 @@
     }
     try{
       const comparison=compareReviewedPaths(imported.edges.map(decisionFor).filter(Boolean),
-        visibleSettings,earlierDay.value,mode.value,subset.value,findEdge.value);
+        visibleSettings,earlierDay.value,mode.value,subset.value,findEdge.value,searchScope.value);
       const {counts,items,beforeSize,afterSize}=comparison;
       diffStatus.textContent=earlierDay.value+" ("+beforeSize+") → "+asOf.value+" ("+afterSize+") · "+
         (mode.value==="now"?"Current reviews":"Reviewed by each cutoff")+" · "+
