@@ -45,6 +45,11 @@ with tempfile.TemporaryDirectory() as tmp:
  items=[]
  for i in range(35):
   items.append({'title':titles[i%5]+' · fictional preview '+str(i),'url':'https://publisher.example/story/'+str(i),'publisher':['Synthetic Press','Illustrative Wire','Preview Journal'][i%3],'published_at_utc':(now-timedelta(hours=i)).isoformat(),'tickers':['AAPL'] if i==1 else ['MSFT'] if i%4==0 else [],'summary':'Synthetic interface fixture. This short summary demonstrates the card layout and is not a report about real market events.','image_url':'https://media.example/preview-'+str(i)+'.svg' if i%3==0 or i==1 else None,'provider':'Synthetic news provider'})
+ items.extend([None,dict(items[0],title=None),dict(items[0],publisher=42),
+               dict(items[0],url='http://publisher.example/unsecured'),
+               dict(items[0],url='https://publisher.example/future',
+                    published_at_utc=(now+timedelta(minutes=2)).isoformat()),
+               dict(items[0],url='https://publisher.example/invalid',published_at_utc='2026-11-31T01:00:00Z')])
  data['news']={'status':'available','retrieved_at_utc':now.isoformat(),'items':items,'providers':[{'provider':'Synthetic provider','status':'available'}]}
  html=html.replace('const report='+old,'const report='+json.dumps(data).replace('<','\\u003c')).replace('ECONOMIC CONDITIONS','FICTIONAL UI PREVIEW').replace('NEWSROOM / CURRENT EVENTS','FICTIONAL UI PREVIEW / NEWSROOM')
  (root/'index.html').write_text(html)
@@ -83,6 +88,8 @@ with tempfile.TemporaryDirectory() as tmp:
    assert reader.get_by_role('link',name='Open publisher article',exact=False).get_attribute('href').startswith('https://publisher.example/')
    page.keyboard.press('Escape')
    assert briefing.evaluate('(el)=>el===document.activeElement')
+   assert '6 excluded records' in page.locator('#news-status').inner_text()
+   assert page.locator('.news-story a[href^="http:"]').count()==0
    screenshot('Newsroom-Desktop.png')
    page.get_by_role('button',name='Load more stories',exact=True).click();assert page.locator('.news-story').count()==18
    page.locator('#news-order').select_option('latest');assert 'Fed policy' in page.locator('.lead-story h3').inner_text();assert page.locator('.news-story').count()==9
@@ -93,6 +100,10 @@ with tempfile.TemporaryDirectory() as tmp:
    page.locator('#news-window').select_option('all');page.locator('#news-order').select_option('priority')
    page.locator('#theme-toggle').click();screenshot('Newsroom-Dark.png')
    page.locator('#theme-toggle').click();page.set_viewport_size({'width':390,'height':844});screenshot('Newsroom-Mobile.png');assert not page.evaluate('document.documentElement.scrollWidth>innerWidth')
+   page.clock.set_fixed_time(now+timedelta(hours=4))
+   page.locator('#news-query').fill('Treasury')
+   assert page.locator('.news-story').count()==0
+   assert 'Stale news snapshot withheld' in page.locator('#news-status').text_content()
    page.get_by_role('link',name='Desk overview',exact=False).first.click();screenshot('Macro-Charts-Mobile.png');assert not page.evaluate('document.documentElement.scrollWidth>innerWidth')
    from browser_trade_baseline import check_trade_history
    from browser_financials import fixture

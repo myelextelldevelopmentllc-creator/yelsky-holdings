@@ -528,6 +528,65 @@ function formatNewsDate(value) {
     timeZoneName: "short",
   }).format(new Date(value));
 }
+function newsInstant(value) {
+  if (typeof value !== "string" ||
+      !/^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(value))
+    return null;
+  const ms=Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString().startsWith(value.slice(0,10)) ? ms : null;
+}
+function displayedArticle(article, now) {
+  if (typeof article?.text!=="string" || !article.text.trim() || article.text.length>60000 ||
+      typeof article.credit!=="string" || !article.credit.trim() || article.credit.length>300 ||
+      !(newsInstant(article.display_until_utc)>now)) return null;
+  return {text:article.text,credit:article.credit,display_until_utc:article.display_until_utc};
+}
+// Both renderers use the producer's 3-hour snapshot and 14-day article windows.
+// Do not admit later receipts, even if a later file is supplied with an older report.
+function newsSnapshot(feed, cutoff, now, validLink=publicNewsImage) {
+  const statuses=new Set(["unconfigured","access_denied","rate_limited","unavailable","stale","empty","available"]);
+  const result={status:feed==null?"unconfigured":"unavailable",items:[],providers:[],rejected:0};
+  if (!feed || typeof feed!=="object" || !statuses.has(feed.status)) return result;
+  if (Array.isArray(feed.providers)) {
+    for (const entry of feed.providers.slice(0,20)) {
+      if (typeof entry?.provider==="string" && entry.provider.trim() && entry.provider.length<=120 &&
+          statuses.has(entry.status))
+        result.providers.push({provider:entry.provider,status:entry.status});
+    }
+  }
+  if (feed.status!=="available") return {...result,status:feed.status};
+  if (!Number.isFinite(now) || !Array.isArray(feed.items) || feed.items.length>100 ||
+      typeof cutoff!=="string" || !/^20\d\d-\d\d-\d\d$/.test(cutoff) ||
+      !Number.isFinite(Date.parse(cutoff)) || new Date(cutoff).toISOString().slice(0,10)!==cutoff) return result;
+  const received=newsInstant(feed.retrieved_at_utc);
+  if (received===null || received>now+300000) return result;
+  if (feed.retrieved_at_utc.slice(0,10)>cutoff) return {...result,status:"after_cutoff"};
+  result.retrieved_at_utc=feed.retrieved_at_utc;
+  if (now-received>3*3600000) return {...result,status:"stale"};
+  const seen=new Set();
+  for (const record of feed.items) {
+    const time=newsInstant(record?.published_at_utc);
+    if (time===null || time>Math.min(now,received) || received-time>14*86400000 ||
+        typeof record.title!=="string" || !record.title.trim() || record.title.length>500 ||
+        typeof record.publisher!=="string" || !record.publisher.trim() || record.publisher.length>120 ||
+        typeof record.url!=="string" || !validLink(record.url) || seen.has(record.url)) {
+      result.rejected++;
+      continue;
+    }
+    const tickers=Array.isArray(record.tickers) ? record.tickers.filter(t=>
+      typeof t==="string" && /^[A-Z0-9][A-Z0-9.\-]{0,15}$/.test(t)).slice(0,20) : [];
+    result.items.push({
+      title:record.title.trim(),publisher:record.publisher.trim(),published_at_utc:record.published_at_utc,
+      url:record.url,tickers,summary:typeof record.summary==="string"?record.summary:null,
+      image_url:typeof record.image_url==="string"?record.image_url:null,
+      authorized_article:displayedArticle(record.authorized_article,now),
+    });
+    seen.add(record.url);
+  }
+  result.status=result.items.length?"available":"empty";
+  return result;
+}
+
 function newsSummary(item) {
   const summary = item.summary?.trim();
   return summary && summary.toLowerCase() !== item.title.trim().toLowerCase() ? summary : null;
@@ -544,10 +603,22 @@ function newsReaderControl(item) {
     closeReader.autofocus = true;
     dialog.append(closeReader, title, interfaceNode("p",
       (item.publisher || "Publisher not supplied") + " · " + formatNewsDate(item.published_at_utc), "val-note"));
-    const article = item.authorized_article;
-    if (article?.text && article.credit && Date.parse(article.display_until_utc) > Date.now()) {
-      dialog.append(interfaceNode("p", article.credit, "val-note"),
-        interfaceNode("div", article.text, "news-reader-copy"));
+    const article = displayedArticle(item.authorized_article, Date.now());
+    let expiry;
+    if (article) {
+      const credit=interfaceNode("p",article.credit,"val-note");
+      const copy=interfaceNode("div",article.text,"news-reader-copy");
+      dialog.append(credit,copy);
+      const expire = () => {
+        const remaining=newsInstant(article.display_until_utc)-Date.now();
+        if (remaining>0) {
+          expiry=setTimeout(expire,Math.min(remaining,2147483647));
+          return;
+        }
+        copy.remove();
+        credit.textContent="The article display period ended. Use the publisher link.";
+      };
+      expire();
     } else {
       const summary = newsSummary(item);
       dialog.append(interfaceNode("p", summary ? "Provider summary" : "Summary unavailable", "val-note"));
@@ -560,6 +631,7 @@ function newsReaderControl(item) {
     source.rel = "noopener noreferrer";
     dialog.append(source);
     dialog.addEventListener("close", () => {
+      clearTimeout(expiry);
       dialog.remove();
       button.focus();
     }, { once: true });
@@ -663,15 +735,15 @@ function newsStoryCard(story, index) {
 }
 function renderNewsroom() {
   if (report.sec_issuers) mountFilingMonitor();
-  const news = report.news || { status: "unconfigured", items: [] },
+  const now = Date.now(),
+    news = newsSnapshot(report.news, report.as_of, now),
     q = $("news-query").value.trim().toLowerCase(),
     scope = $("news-scope").value,
     order = $("news-order").value,
     window = $("news-window").value,
     watchedTickers = new Set(
       report.rows.filter(isWatched).map((r) => r.ticker),
-    ),
-    now = Date.now();
+    );
   const base = (news.items || []).filter(
     (item) =>
       safeArticleLink(item) &&
@@ -723,8 +795,8 @@ function renderNewsroom() {
         a.item.url.localeCompare(b.item.url),
     );
   const messages = {
-    unconfigured:
-      "Add FINNHUB_API_KEY or MASSIVE_API_KEY as a repository secret to enable news.",
+    unconfigured: "No licensed headline feed is attached to this snapshot.",
+    after_cutoff: "News retrieved after the report date is withheld.",
     access_denied: "News provider access was denied.",
     rate_limited: "News provider rate limit reached.",
     unavailable: "News unavailable during this build.",
@@ -737,6 +809,7 @@ function renderNewsroom() {
         " stories · " +
         new Set(base.map((i) => i.publisher)).size +
         " publishers") +
+    (news.rejected ? " · " + news.rejected + " excluded records" : "") +
     " · Hourly snapshot" +
     (news.retrieved_at_utc
       ? " · retrieved " + formatNewsDate(news.retrieved_at_utc)
@@ -755,7 +828,8 @@ function renderNewsroom() {
     board.append(
       interfaceNode(
         "p",
-        "No headlines match these filters. Try another topic or timeframe. SEC filing events remain available below.",
+        news.status==="available" ? "No headlines match these filters. Try another topic or timeframe." :
+          "SEC filing events are listed separately below.",
         "news-empty",
       ),
     );

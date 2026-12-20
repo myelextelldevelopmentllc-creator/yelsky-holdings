@@ -456,31 +456,17 @@ function renderTerminalSnapshot() {
       ]),
     ),
   );
-  const news = (report.news?.items || [])
-    .filter((n) => (n.tickers || []).includes(row.ticker))
-    .slice(0, 8);
+  const headlines = newsSnapshot(report.news, report.as_of, Date.now());
+  const news = headlines.items.filter(n=>n.tickers.includes(row.ticker)).slice(0, 8);
   const section = tn("section");
   section.append(tn("h3", "Company news"));
   if (!news.length)
-    section.append(
-      tn("p", "No ticker-tagged news in this published snapshot."),
-    );
-  news.forEach((n) => {
-    const a = tn("a", n.title);
-    if (/^https?:\/\//.test(n.url || "")) {
-      a.href = n.url;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-    }
-    section.append(
-      safeArticleLink(n) ? newsReaderControl(n) : a,
-      tn(
-        "p",
-        (n.published_at_utc || "") + " · " + (n.publisher || ""),
-        "val-note",
-      ),
-    );
-  });
+    section.append(tn("p", headlines.status==="stale" ? "Stale news snapshot withheld." :
+      headlines.status==="after_cutoff" ? "News retrieved after the report date is withheld." :
+      "No ticker-tagged news in this published snapshot."));
+  for (const item of news)
+    section.append(newsReaderControl(item),
+      tn("p", item.published_at_utc + " · " + item.publisher, "val-note"));
   host.append(section);
 }
 async function terminalLoadHistory(row) {
