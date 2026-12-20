@@ -212,7 +212,7 @@
   <div class="page-heading"><div class="eyebrow">EXPOSURE / DISCLOSED RELATIONSHIPS</div><h1>Follow the cited relationships.</h1><p>Review source-backed supplier, customer, subsidiary, and competitor links. Each edge keeps its direction, evidence date, and source.</p></div>
   <details id="contract-scope" class="health-section">
     <summary>Contract screener · concentration and single-source exposure</summary>
-    <p class="val-note">Separate local review file. Full contract amounts, not annual spend. Shares use filtered known values within each currency. Missing classifications stay unclassified. No graph updates.</p>
+    <p class="val-note">Separate local review file. Full contract amounts, not annual spend. Shares and ranks use filtered known values in each currency. Equal amounts share rank and skip places. Use plain numbers with up to four decimals and one value basis per currency. Confirm comparability for unspecified bases. Missing classifications stay unclassified. No graph updates.</p>
     <div class="scan-grid">
       <label>Reviewed contracts JSON<input id="contract-file" type="file" accept=".json"></label>
       <label>Issuer CIK<input id="contract-cik" type="text" maxlength="10" placeholder="Ten digits"></label>
@@ -403,7 +403,7 @@ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))clo
       const through = input("through").value;
       if (!through || through > report.as_of) throw Error("Choose a date within the report cutoff.");
       const dimension = input("dimension").value, direction = input("direction").value;
-      const packet=JSON.parse(data), filters={
+      const packet=TerminalMath.contractPacket(data), filters={
         through, direction, dimension, cik:input("cik").value.trim(),
         query:input("query").value, sole:input("sole").checked,
       };
@@ -441,9 +441,9 @@ $('close').onclick=close;$('overlay').onclick=e=>{if(e.target===$('overlay'))clo
           ["Company","Currency","Direct","Via suppliers","Combined","Coverage"],
           study.scenarios.map(r=>[r.company,r.currency,pct(r.direct),pct(r.indirect),pct(r.total),r.reason]));
       }
-      pages("Full contract value by " + dimension, ["Group","Currency","Known / contracts","Known value","Share of known in currency"],
+      pages("Full contract value by " + dimension, ["Group","Currency","Known / contracts","Known value","Share of known in currency","Rank","Basis"],
         groups.map(g => ["Group · " + (g.key ?? "Unclassified"), g.currency, g.known + " / " + g.count, money(g.value),
-          g.share === null ? "Unavailable" : (100*g.share).toFixed(2)+"%"]));
+          g.share === null ? "Unavailable" : (100*g.share).toFixed(2)+"%", g.rank ?? "—", g.basis ?? "Unspecified"]));
       pages("Contract terms · end exclusive",["Party / ID","Group","Full value","Start","End","Days / left","Sourcing","Known / reviewed","Evidence"],
         selected.map(r => ["Party · " + r.party + " / " + r.id, "Group · " + (r[dimension] ?? "Unclassified"),
           r.currency+" "+money(r.value),r.start,r.end,r.duration+" / "+r.remaining,r.sourcing ?? "Unknown",

@@ -311,6 +311,36 @@ const TerminalMath = (() => {
   }
   // Analyst-reviewed contract values, one current record per contract. No FX
   // assumptions, supplier inference, graph mutation or extrapolation to sales.
+  // Full contract amounts support the same four decimal places as the table.
+  // Sum integral ten-thousandths, then require a lossless numeric round trip.
+  function contractUnits(value) {
+    const [whole,part=""]=String(value).split(".");
+    if (!finite(value) || value<0 || !/^\d+$/.test(whole) || !/^\d{0,4}$/.test(part))
+      throw Error("Use nonnegative contract amounts with up to four decimal places.");
+    return BigInt(whole)*10000n+BigInt(part.padEnd(4,"0"));
+  }
+  function contractAmount(units) {
+    const value=Number(String(units/10000n)+"."+String(units%10000n).padStart(4,"0"));
+    if(value>Number.MAX_SAFE_INTEGER || contractUnits(value)!==units)
+      throw Error("Contract totals exceed safe display precision. Narrow the scope.");
+    return value;
+  }
+  function contractPacket(data) {
+    return JSON.parse(data,(key,value,context)=>{
+      if (key==="value" && typeof value==="number") {
+        const units=contractUnits(value);
+        if (context?.source) {
+          const raw=context.source;
+          const [whole,part=""]=raw.split(".");
+          if(!/^\d+(?:\.\d{1,4})?$/.test(raw) || BigInt(whole+part.padEnd(4,"0"))!==units)
+            throw Error("Use plain contract amounts with up to four decimal places and no rounding.");
+        } else if(value>Number.MAX_SAFE_INTEGER/10000) {
+          throw Error("Update the browser to validate high precision contract amounts.");
+        }
+      }
+      return value;
+    });
+  }
   function contractScope(rows, { cik, through, direction, dimension, query = "", sole = false }) {
     function day(s) {
       if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s) ||
@@ -343,6 +373,8 @@ const TerminalMath = (() => {
       if (typeof r.currency !== "string" || !/^[A-Z]{3}$/.test(r.currency) ||
           (r.value !== null && (!finite(r.value) || r.value < 0 || r.value > 1e15)))
         throw Error("Use three-letter currency and a nonnegative full value or explicit null.");
+      if (r.value !== null) contractUnits(r.value);
+      if (r.basis != null && (!text(r.basis) || r.basis.length>100)) throw Error("Check contract valuation basis.");
       if (r.country != null && (typeof r.country !== "string" || !/^[A-Z]{2}$/.test(r.country)))
         throw Error("Use two-letter country codes.");
       if (r.sourcing != null && !["sole","multiple"].includes(r.sourcing))
@@ -356,22 +388,33 @@ const TerminalMath = (() => {
     }
     const currencies = new Map();
     for (const row of selected) {
-      if (!currencies.has(row.currency)) currencies.set(row.currency,{ value:0, groups:new Map() });
+      const basis = row.basis ?? null;
+      if (!currencies.has(row.currency)) currencies.set(row.currency,{ units:0n, basis, groups:new Map() });
       const bucket = currencies.get(row.currency), key = row[dimension] ?? null;
-      if (!bucket.groups.has(key)) bucket.groups.set(key, { currency:row.currency, key, count:0, known:0, value:0 });
+      if (basis!==bucket.basis) throw Error("Use a consistent valuation basis within each currency.");
+      if (!bucket.groups.has(key)) bucket.groups.set(key, { currency:row.currency, basis, key, count:0, known:0, units:0n });
       const group = bucket.groups.get(key);
       group.count++;
       if (row.value !== null) {
+        const units=contractUnits(row.value);
         group.known++;
-        group.value += row.value;
-        bucket.value += row.value;
+        group.units += units;
+        bucket.units += units;
       }
     }
     const groups = [];
     for (const bucket of currencies.values()) {
-      for (const g of bucket.groups.values())
-        groups.push({ ...g, value:g.known ? g.value : null,
-          share:g.known && bucket.value > 0 ? g.value / bucket.value : null });
+      const total=contractAmount(bucket.units);
+      const amounts=[...bucket.groups.values()].filter(g=>g.known).map(g=>g.units);
+      const ranks=new Map();
+      amounts.sort((a,b)=>a===b?0:a>b?-1:1).forEach((units,i)=>{
+        if(!ranks.has(units)) ranks.set(units,i+1);
+      });
+      for (const {units,...g} of bucket.groups.values()) {
+        const value=g.known ? contractAmount(units) : null;
+        groups.push({ ...g, value, rank:g.known && total>0 ? ranks.get(units) : null,
+          share:g.known && total>0 ? value/total : null });
+      }
     }
     return { selected, groups };
   }
@@ -415,7 +458,7 @@ const TerminalMath = (() => {
     const scenarios=[], extra=new Set();
     const linked=r=>valid(r.partyCik) && r.partyCik!==r.cik && typeof r.linkCitation==="string" &&
       r.linkCitation.trim() && r.linkCitation.length<=300;
-    const sum=book=>book.reduce((total,r)=>total+r.value,0);
+    const sum=book=>contractAmount(book.reduce((total,r)=>total+contractUnits(r.value),0n));
     if(shock) for(const company of [cik,peer]) {
       const currencies=new Set(inputs.filter(r=>r.cik===company).map(r=>r.currency));
       for(const currency of currencies) {
@@ -447,5 +490,5 @@ const TerminalMath = (() => {
     return {basis,comparisons:[...comparisons.values()],scenarios,
       sources:[...right.selected,...[...extra].filter(x=>x.cik!==cik && x.cik!==peer)]};
   }
-  return { contractComparison, contractScope, series, transform, technical, dailyWindow, csv, ledger, statistics, returnCorrelation };
+  return { contractPacket, contractComparison, contractScope, series, transform, technical, dailyWindow, csv, ledger, statistics, returnCorrelation };
 })();
