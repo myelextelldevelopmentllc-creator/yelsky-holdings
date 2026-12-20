@@ -83,7 +83,13 @@ class PolicyDecisionsDesktop(unittest.TestCase):
         expect(rows.locator("td").nth(1)).to_have_text("2025-06-18")
         expect(rows.locator("td").nth(2)).to_have_text("2025-06-19")
         expect(rows.locator("td").nth(3)).to_have_text("Unspecified")
+        start.fill("2025-05-01")
+        end.fill("2025-05-31")
+        expect(rows.locator("td").nth(3)).to_have_text("2025-05-08")
+        expect(rows.get_by_text("Bank Rate history", exact=True)).to_have_attribute(
+            "href", "https://www.bankofengland.co.uk/boeapps/database/Bank-Rate.asp")
         end.fill("2025-06-05")
+        start.fill("2025-06-18")
         expect(panel).to_contain_text("Choose 2025 announcement dates")
         expect(panel.locator("a, table")).to_have_count(0)
         bank.select_option("ECB")

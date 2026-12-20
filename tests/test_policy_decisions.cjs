@@ -24,7 +24,10 @@ for(const [bank,net,initial,final,host] of [
       assert.equal(rows[i-1].before,r.after);
     }
     if(bank==="Federal Reserve") assert.equal(r.note,r.source.replace("a.htm","a1.htm"));
-    if(bank==="Bank of England") assert.equal(r.effective,null);
+    if(bank==="Bank of England") {
+      assert.equal(r.effective,r.before===r.after?null:r.published);
+      assert.equal(r.history,r.before===r.after?null:"https://www.bankofengland.co.uk/boeapps/database/Bank-Rate.asp");
+    }
   }
 }
 const jun=policy("Federal Reserve","2025-06-18","2025-06-18","2025-06-19");

@@ -835,11 +835,12 @@ function showCurveMoves(panel,series,checked,stamp) {
 }
 
 // Scheduled 2025 decisions. Rates are integer basis points. Effective dates
-// below come only from the linked release or its implementation note.
+// below come only from the linked release, implementation note or official Bank Rate history.
 function bankDecisions2025() {
   const day=s=>s?"2025-"+s.slice(0,2)+"-"+s.slice(2):null;
   const fed="https://www.federalreserve.gov/newsevents/pressreleases/monetary2025";
   const ecb="https://www.ecb.europa.eu/press/pr/date/2025/html/ecb.mp25";
+  const bankRateHistory="https://www.bankofengland.co.uk/boeapps/database/Bank-Rate.asp";
   const boe="https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2025/";
   return [
     ...[["0129","0130",425,425],["0319","0320",425,425],["0507","0508",425,425],
@@ -855,13 +856,13 @@ function bankDecisions2025() {
       .map(([d,e,before,after,id])=>({bank:"ECB",measure:"Deposit facility",
         meeting:day(d),published:day(d),effective:day(e),before,after,width:0,
         source:ecb+d+"~"+id+".en.html"})),
-    ...[["0205","0206",475,450,"february"],["0319","0320",450,450,"march"],
-      ["0507","0508",450,425,"may"],["0618","0619",425,425,"june"],
-      ["0806","0807",425,400,"august"],["0917","0918",400,400,"september"],
-      ["1105","1106",400,400,"november"],["1217","1218",400,375,"december"]]
-      .map(([m,d,before,after,month])=>({bank:"Bank of England",measure:"Bank Rate",
-        meeting:day(m),published:day(d),effective:null,before,after,width:0,
-        source:boe+month+"-2025"}))
+    ...[["0205","0206",475,450,"february","0206"],["0319","0320",450,450,"march",null],
+      ["0507","0508",450,425,"may","0508"],["0618","0619",425,425,"june",null],
+      ["0806","0807",425,400,"august","0807"],["0917","0918",400,400,"september",null],
+      ["1105","1106",400,400,"november",null],["1217","1218",400,375,"december","1218"]]
+      .map(([m,d,before,after,month,e])=>({bank:"Bank of England",measure:"Bank Rate",
+        meeting:day(m),published:day(d),effective:day(e),before,after,width:0,
+        history:e?bankRateHistory:null,source:boe+month+"-2025"}))
   ];
 }
 
@@ -896,6 +897,7 @@ function policyDesk(cutoff) {
     const label=tn("label",name+" ");
     label.append(node);
     controls.append(label);
+    node.setAttribute("aria-label",name);
     node.oninput=draw;
     return node;
   }
@@ -928,6 +930,7 @@ function policyDesk(cutoff) {
         const source=tn("span");
         source.append(link("Decision",r.source));
         if(r.note) source.append(" · ",link("Implementation",r.note));
+        if(r.history) source.append(" · ",link("Bank Rate history",r.history));
         const name=tn("div",r.bank);
         name.append(tn("br"),tn("small",r.measure));
         const delta=r.after-r.before;
