@@ -72,3 +72,11 @@ Storage: terminal settings, rules and ledger are **browser-local**, separate fro
 6. Build point-in-time portfolio backtesting and cited document comparison only after their data and evaluation requirements are met.
 
 This map intentionally distinguishes working features from planned breadth. Passing local tests does not establish live data coverage or a validated investment conclusion.
+
+## Issuer evidence and price rules
+
+Terminal → Snapshot links a valid SEC issuer CIK to the current EDGAR directory. Dated business summaries are limited to Apple, Microsoft, Alphabet, Amazon, NVIDIA, Boeing and General Motors. Each summary cites its original annual filing, names the reporting period and becomes eligible only after the filing date. Microsoft's September 2026 segment recast appears separately after the October 28 filing. The amendment links use available matching events only. They do not establish complete amendment coverage or historical ticker membership.
+
+Changing companies selects the corresponding security in Price rules. An existing rule can be paused, resumed or removed. A duplicate does not replace a paused rule. Malformed saved data, simultaneous changes and failed writes leave the stored list intact. Only an eligible dated snapshot close can match a rule. Desktop notifications still require explicit opt-in in the open tab.
+
+Checks are in `tests/test_issuer_business_evidence.cjs`, `tests/test_price_notifications.cjs` and `tests/test_issuer_business_browser.py`. The browser suite uses a loopback report and exercises issuer changes, linked evidence, paused rules and failed saves.

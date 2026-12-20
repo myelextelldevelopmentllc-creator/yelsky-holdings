@@ -189,7 +189,12 @@ function terminalSelect(row) {
     $("terminal-chart").replaceChildren();
     $("terminal-chart-status").textContent = "Load history for the selected issuer.";
   }
+  const changed = terminalState.selected !== row;
   terminalState.selected = row;
+  if (changed) {
+    const ruleIssuer=$("terminal-alert-security");
+    if (ruleIssuer) ruleIssuer.value=row?securityKey(row):"";
+  }
   if ($('issuer-market')) marketPanel($('issuer-market'),currentSymbol(row));
   terminalState.request++;
   $("terminal-selected").textContent =
@@ -342,6 +347,118 @@ function renderTerminalFiling() {
   }
   host.append(tn("p", "Complete notes, management discussion, risk factors, legal proceedings and issuer-specific tables are not contained in this extract. Review the original 10-Q for a complete investment assessment.", "val-note"));
 }
+// Dated paraphrases of 10-K Item 1 and the accompanying segment disclosures.
+// Only these source records are curated. Never infer a description from a ticker or SIC.
+const issuerBusinessSources=Object.freeze({
+  "0000789019": {
+    end:"2026-06-30",filed:"2026-07-29",accession:"0001193125-26-323660",document:"msft-20260630.htm",
+    business:"Microsoft provides cloud infrastructure, AI tools, business software, devices, operating systems and gaming services.",
+    segments:["Productivity and Business Processes","Intelligent Cloud","More Personal Computing"],
+  },
+  "0000320193": {
+    end:"2026-09-26",filed:"2026-11-03",accession:"0000320193-26-000026",document:"aapl-20260926.htm",
+    business:"Apple sells smartphones, computers, tablets, wearables and accessories and provides digital content, payment and other services. Its reporting segments are geographic.",
+    segments:["Americas","Europe","Greater China","Japan","Rest of Asia Pacific"],
+  },
+  "0001652044": {
+    end:"2025-12-31",filed:"2026-02-05",accession:"0001652044-26-000018",document:"goog-20251231.htm",
+    business:"Alphabet operates Google’s search, advertising, media, subscription, device and cloud products. Other Bets groups smaller businesses.",
+    segments:["Google Services","Google Cloud","Other Bets"],
+  },
+  "0001018724": {
+    end:"2025-12-31",filed:"2026-02-06",accession:"0001018724-26-000004",document:"amzn-20251231.htm",
+    business:"Amazon operates consumer stores and seller services, media and subscriptions, devices and cloud infrastructure.",
+    segments:["North America","International","AWS"],
+  },
+  "0001045810": {
+    end:"2026-01-25",filed:"2026-02-25",accession:"0001045810-26-000021",document:"nvda-20260125.htm",
+    business:"NVIDIA supplies accelerated computing, networking, software and AI platforms for data centers and vehicles, plus consumer and professional graphics processors.",
+    segments:["Compute & Networking","Graphics"],
+  },
+  "0000012927": {
+    end:"2025-12-31",filed:"2026-01-30",accession:"0001628280-26-004357",document:"ba-20251231.htm",
+    business:"Boeing develops and manufactures commercial and defense aircraft, space and security systems and provides aftermarket support.",
+    segments:["Commercial Airplanes","Defense, Space & Security","Global Services"],
+  },
+  "0001467858": {
+    end:"2025-12-31",filed:"2026-01-27",accession:"0001467858-26-000013",document:"gm-20251231.htm",
+    business:"General Motors designs and sells vehicles and parts, offers software and subscriptions and provides financing through GM Financial.",
+    segments:["GM North America","GM International","GM Financial"],
+  },
+});
+function issuerBusinessProfile(row, cutoff) {
+  const day=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  const cikOf=id=>(typeof id==="string" || Number.isSafeInteger(id)) && /^\d{1,10}$/.test(id) &&
+    Number(id)>0 ? String(id).padStart(10,"0") : null;
+  const cik=cikOf(row?.cik);
+  if (!day(cutoff) || !cik) return null;
+  const base="https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/";
+  const sources=(accession,document)=>{
+    const folder=base+accession.replaceAll("-","")+"/";
+    return {index:folder+accession+"-index.htm",document:document?folder+document:null};
+  };
+  const profile={cik,register:"https://www.sec.gov/edgar/browse/?CIK="+cik+"&owner=exclude",
+    annual:null,update:null,amendments:[]};
+  const record=issuerBusinessSources[cik];
+  if (!record || record.filed>=cutoff) return profile;
+  profile.annual={...record,segments:record.segments.slice(),...sources(record.accession,record.document)};
+  if (cik==="0000789019" && "2026-10-28"<cutoff) {
+    const accession="0001193125-26-436133";
+    profile.update={filed:"2026-10-28",end:"2026-09-30",accession,
+      segments:["Agents and Infra","Devices and Consumer"],...sources(accession,"msft-20260930.htm")};
+  }
+  // Only call a record an amendment when its explicit form, period and issuer agree.
+  const seen=new Set();
+  for (const item of Array.isArray(row.event_evidence)?row.event_evidence:[]) {
+    const id=item?.accession;
+    if (item?.form!=="10-K/A" || item.report_date!==record.end ||
+        (item.cik!=null && cikOf(item.cik)!==cik) || !day(item.filing_date) ||
+        item.filing_date<record.filed || item.filing_date>=cutoff ||
+        typeof id!=="string" || !/^\d{10}-\d{2}-\d{6}$/.test(id) ||
+        Number(id.slice(0,10))===0 || Number(id.slice(-6))===0 || seen.has(id) || id===record.accession) continue;
+    seen.add(id);
+    profile.amendments.push({filed:item.filing_date,accession:id,...sources(id)});
+  }
+  profile.amendments.sort((a,b)=>b.filed.localeCompare(a.filed));
+  return profile;
+}
+function renderIssuerBusiness(host,row,cutoff) {
+  const profile=issuerBusinessProfile(row,cutoff);
+  if (!profile) return;
+  const link=(title,url)=>{
+    const a=tn("a",title);
+    a.href=url;a.target="_blank";a.rel="noopener noreferrer";
+    return a;
+  };
+  const panel=tn("details"), record=profile.annual;
+  panel.id="issuer-business-profile";
+  panel.append(tn("summary","Issuer profile · "+row.name+" · CIK "+profile.cik),
+    tn("p",row.ticker+" · "+row.exchange+" · SIC "+(row.sic||"not reported")+
+      " · report cutoff "+cutoff,"val-note"));
+  if (record) {
+    panel.append(tn("p",record.business),
+      tn("p","10-K segments for year ended "+record.end+" · "+record.segments.join(" / ")),
+      link("10-K Item 1 and segment notes · filed "+record.filed+" ↗",record.document),
+      " · ",link(record.accession+" ↗",record.index));
+    const q=profile.update;
+    if (q) panel.append(tn("p","The 10-Q for "+q.end+" recasts earlier periods into "+
+      q.segments.join(" / ")+". Compare segments on the same reporting basis."),
+      link("10-Q segment change · filed "+q.filed+" ↗",q.document)," · ",link(q.accession+" ↗",q.index));
+    for (const amendment of profile.amendments) {
+      const note=tn("p","Check the original summary against ");
+      note.append(link("10-K/A · "+amendment.filed+" · "+amendment.accession+" ↗",amendment.index));
+      panel.append(note);
+    }
+    panel.append(tn("p","Summary of the cited filings. Amendment coverage is incomplete.","val-note"));
+  } else {
+    panel.append(tn("p","No reviewed business summary for this issuer at the cutoff. See Item 1 in its dated 10-K or the corresponding annual report.","val-note"));
+  }
+  panel.append(link("SEC issuer filings and amendments ↗",profile.register),
+    tn("span"," · current EDGAR directory, outside this snapshot","val-note"));
+  host.append(panel);
+}
+
 function renderTerminalSnapshot() {
   const host = $("terminal-snapshot");
   host.replaceChildren();
@@ -363,6 +480,7 @@ function renderTerminalSnapshot() {
       "val-note",
     ),
   );
+  if (report.sec_issuers) renderIssuerBusiness(host,row,report.as_of);
   const grid = tn("div", undefined, "health-grid");
   terminalFields.forEach(([key, label]) => {
     const card = tn("article", undefined, "health-card"),
@@ -1193,13 +1311,20 @@ let terminalNoticesOn = false;
 function terminalPriceRule(rule, rows, cutoff) {
   const valid = d => typeof d === "string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
     Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10) === d;
-  if (!rule || typeof rule.key !== "string" || !rule.key ||
-      !["above","below"].includes(rule.direction) || !Number.isFinite(rule.level) || rule.level <= 0)
+  if (!rule || typeof rule.key !== "string" || !rule.key.trim() ||
+      !["above","below"].includes(rule.direction) || !Number.isFinite(rule.level) || rule.level <= 0 ||
+      (rule.enabled!==undefined && typeof rule.enabled!=="boolean"))
     return {message:"Invalid rule"};
-  const candidates = rows.filter(r => securityKey(r) === rule.key);
+  const candidates = (Array.isArray(rows)?rows:[]).filter(r => r && securityKey(r) === rule.key);
   if (candidates.length !== 1) return {message:candidates.length ? "Ambiguous security" : "Security unavailable"};
   const row = candidates[0], price = row.market_price;
+  if (rule.enabled===false) return {row,message:"Rule paused"};
   if (!price || !Number.isFinite(price.close) || price.close <= 0 ||
+      (price.ticker!=null && price.ticker!==row.ticker) ||
+      (price.symbol!=null && price.symbol!==row.ticker) ||
+      (price.exchange!=null && price.exchange!==row.exchange) ||
+      (price.cik!=null && ((typeof price.cik!=="string" && !Number.isSafeInteger(price.cik)) ||
+        !/^\d{1,10}$/.test(price.cik) || Number(price.cik)!==Number(row.cik))) ||
       !valid(cutoff) || !valid(price.as_of) || price.as_of >= cutoff ||
       Date.parse(cutoff)-Date.parse(price.as_of) > 7*86400000 ||
       typeof price.source !== "string" || !price.source.trim() ||
@@ -1284,35 +1409,69 @@ function terminalPriceNotices(host, matches, rules) {
     state.textContent = "Desktop notice unavailable. Check permission and browser storage. Rules remain visible here.";
   });
 }
-function renderTerminalAlerts() {
+function readPriceRules() {
+  try {
+    const raw=localStorage.getItem("yelsky.terminal.alerts");
+    const list=raw===null?[]:JSON.parse(raw);
+    if (Array.isArray(list) && list.length<=100) return {raw,list};
+  } catch {}
+  return null;
+}
+function priceRuleChange(snapshot,rule,rows,cutoff) {
+  if (!snapshot || !Array.isArray(snapshot.list)) return {error:"Saved price rules are unreadable."};
+  const {list}=snapshot;
+  const result=terminalPriceRule(rule, rows, cutoff);
+  if (!result.row || rule.enabled===false) return {error:"Choose a unique listed security, a condition and a positive price."};
+  if (list.some(a=>a?.key===rule.key && a.direction===rule.direction && a.level===rule.level))
+    return {error:"Rule already saved. Check whether the existing rule is paused."};
+  if (list.length>=100) return {error:"Price rule limit reached. Remove a rule before adding another."};
+  return {next:[...list,{key:rule.key,direction:rule.direction,level:rule.level}]};
+}
+function savePriceRules(snapshot,next) {
+  // Do not erase an unreadable or concurrently edited list.
+  const current=readPriceRules();
+  if (!snapshot || !current) return "Saved price rules are unreadable. No change saved.";
+  if (snapshot.raw!==current.raw) return "Saved rules changed. Review the refreshed list before trying again.";
+  if (!Array.isArray(next) || next.length>100) return "Invalid price rule list.";
+  try {
+    terminalSave("alerts",next);
+    return "";
+  } catch {
+    return "Could not save price rules. Check available browser storage.";
+  }
+}
+function renderTerminalAlerts(notice="") {
   const host = $("terminal-alert-list");
   host.replaceChildren();
-  const alerts = terminalStore("alerts", []);
-  if (!Array.isArray(alerts) || alerts.length > 100) {
+  if (typeof notice==="string" && notice) {
+    const status=tn("p",notice,"val-note");
+    status.setAttribute("role","status");
+    host.append(status);
+  }
+  const snapshot = readPriceRules();
+  if (!snapshot) {
     host.append(tn("p","Saved price rules are unreadable."));
     return;
   }
+  const alerts=snapshot.list;
   const results = alerts.map(a => terminalPriceRule(a,report.rows,report.as_of));
   terminalPriceNotices(host, results.map(r=>r.match).filter(Boolean), alerts);
   if (!alerts.length) host.append(tn("p", "No price rules saved."));
   alerts.forEach((a, i) => {
     const {row,message} = results[i];
     const line = tn("div", undefined, "health-section");
+    const valid=message!=="Invalid rule";
     line.append(
-      tn("strong", message==="Invalid rule" ? "Invalid rule" :
+      tn("strong", !valid ? "Invalid rule" :
         (row?.ticker || a.key) + " " + a.direction + " $" + a.level),
-      tn("p", message),
-      tb("Remove rule", () => {
-        if (JSON.stringify(terminalStore("alerts",null)) !== JSON.stringify(alerts)) {
-          renderTerminalAlerts();
-          host.prepend(tn("p","Saved rules changed. Review the refreshed list before removing a rule.","val-note"));
-          return;
-        }
-        alerts.splice(i, 1);
-        terminalSave("alerts", alerts);
-        renderTerminalAlerts();
-      }),
-    );
+      tn("p", message));
+    if (valid) line.append(tb(a.enabled===false?"Resume rule":"Pause rule",()=>{
+      const next=alerts.map((rule,j)=>j===i?{...rule,enabled:rule.enabled===false}:rule);
+      renderTerminalAlerts(savePriceRules(snapshot,next));
+    }));
+    line.append(tb("Remove rule", () => {
+      renderTerminalAlerts(savePriceRules(snapshot,alerts.filter((_,j)=>j!==i)));
+    }));
     host.append(line);
   });
 }
@@ -1472,18 +1631,11 @@ function initTerminal() {
   };
   $("terminal-alert-form").onsubmit = (e) => {
     e.preventDefault();
-    const all = terminalStore("alerts", []),
-      level = Number($("terminal-alert-level").value);
-    if (!Number.isFinite(level) || level <= 0 || all.length >= 100) return;
-    const key = $("terminal-alert-security").value, direction = $("terminal-alert-direction").value;
-    if (!Array.isArray(all) || all.some(a=>a?.key===key && a.direction===direction && a.level===level)) {
-      renderTerminalAlerts();
-      $("terminal-alert-list").prepend(tn("p","Rule already saved or local list unavailable.","val-note"));
-      return;
-    }
-    all.push({key,direction,level});
-    terminalSave("alerts", all);
-    renderTerminalAlerts();
+    const rule={key:$("terminal-alert-security").value,direction:$("terminal-alert-direction").value,
+      level:Number($("terminal-alert-level").value)};
+    const snapshot=readPriceRules();
+    const change=priceRuleChange(snapshot,rule,report.rows,report.as_of);
+    renderTerminalAlerts(change.error||savePriceRules(snapshot,change.next));
   };
   $("terminal-command-open").onclick = () => {
     const d = $("terminal-command");
