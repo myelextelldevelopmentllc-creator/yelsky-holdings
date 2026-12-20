@@ -2,6 +2,7 @@
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import json
 import tempfile
 from threading import Thread
 import unittest
@@ -30,6 +31,15 @@ class PortfolioPairAlignment(unittest.TestCase):
                 self.skipTest("requires Playwright Chromium")
             root = Path(temp) / "report"
             fixture(root)
+            keys = []
+            for chunk in sorted((root / "index-data").glob("chunk-*.json")):
+                data = json.loads(chunk.read_text())
+                for row in data["rows"][:2-len(keys)]:
+                    row["market_price"] = {"close": 105, "as_of": "2026-11-16",
+                                           "source": "Local QA", "currency": "USD"}
+                    keys.append(":".join([row["cik"], row["exchange"], row["ticker"]]))
+                chunk.write_text(json.dumps(data))
+            self.assertEqual(len(set(keys)), 2)
             handler = partial(Quiet, directory=str(root))
             with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
                 thread = Thread(target=server.serve_forever, daemon=True)
@@ -39,13 +49,13 @@ class PortfolioPairAlignment(unittest.TestCase):
                     browser = pw.chromium.launch()
                     for width in (390, 1280, 1440, 1920, 2560, 3440):
                         with self.subTest(width=width):
-                            self.check(browser, url, width)
+                            self.check(browser, url, width, keys)
                     browser.close()
                 finally:
                     server.shutdown()
                     thread.join()
 
-    def check(self, browser, url, width):
+    def check(self, browser, url, width, keys):
         page = browser.new_page(viewport={"width":width, "height":960}, service_workers="block")
         page.set_default_timeout(20000)
         errors = []
@@ -78,28 +88,27 @@ class PortfolioPairAlignment(unittest.TestCase):
         expect(basis).not_to_contain_text("including the final interval")
         expect(page.locator("#gp-output")).to_be_enabled()
         # Use the built report's fixtures and disposable browser storage only.
-        page.evaluate("""() => {
-            const rows=report.rows.slice(0,2);
+        page.evaluate("""keys => {
             const tx={quantity:1,price:100,fee:0};
             const ledger=[{...tx,side:"deposit",price:300}];
-            for(const r of rows) {
-                r.market_price={close:105,as_of:"2026-11-16"};
-                ledger.push({...tx,side:"buy",key:securityKey(r)});
-            }
+            for(const key of keys) ledger.push({...tx,side:"buy",key});
             localStorage.setItem("yelsky.terminal.ledger",JSON.stringify(ledger));
-        }""")
+        }""", keys)
         book = page.locator("#terminal-portfolio-table")
         for n, expected in [(40, False), (45, True), (39, False)]:
-            page.evaluate("""n=>{
-                for(const [i,r] of report.rows.slice(0,2).entries()){
+            page.evaluate("""([n, keys])=>{
+                for(const [i,key] of keys.entries()){
                     const points=Array.from({length:i?n:45},(_,j)=>({
                         date:new Date(Date.UTC(2024,0,j+1)).toISOString().slice(0,10),value:95+j%5
                     }));
-                    localStorage.setItem("yelsky.price-history.v1."+securityKey(r),
+                    localStorage.setItem("yelsky.price-history.v1."+key,
                       JSON.stringify({source:"Local QA",points,adjustment:"split"}));
                 }
-                renderTerminalPortfolio();
-            }""", n)
+            }""", [n, keys])
+            if not page.locator(".terminal-toolbox[open]").count():
+                page.locator(".terminal-toolbox > summary").click()
+            page.locator('[data-terminal-tab="portfolio"]').click()
+            expect(book).to_be_visible()
             expect(book).to_contain_text("Portfolio concentration")
             if expected:
                 expect(book).to_contain_text("Matched log-return correlations")
