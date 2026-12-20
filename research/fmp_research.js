@@ -348,7 +348,8 @@ function secSubmissionReview(source, issuer, cutoff, notesOnly = false) {
   const clean = raw.replace(/<(script|style|ix:header|ix:hidden)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
     .replace(/<\/?(?:p|div|li|br|h[1-6]|tr|table)\b[^>]*>/gi, "\n")
     .replace(/<[^<>]+>/g, " ").replace(/&(?:nbsp|#160|#xa0);/gi, " ")
-    .replace(/&(?:#8217|rsquo);/gi, "'").replace(/&amp;/gi, "&");
+    .replace(/&(?:#8217|rsquo);/gi, "'").replace(/&(?:mdash|ndash|#821[12]|#x201[34]);/gi, "—")
+    .replace(/&amp;/gi, "&");
   const lines = clean.split(/\r?\n/).map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
   if (lines.length > 150000) throw Error("Too many document lines for this view.");
   return lines;
@@ -398,11 +399,11 @@ function secSubmissionReview(source, issuer, cutoff, notesOnly = false) {
   // show the candidate count so an analyst can check the filing for omissions.
   const items = [];
   for (const item of Object.keys(kinds)) {
-    const matches = sections.filter(s => s.item === item)
-      .filter(s => s.paragraphs.length>s.titleLines)
+    const candidates = sections.filter(s => s.item === item);
+    const matches = candidates.filter(s => item!=="2.05" || s.paragraphs.length>s.titleLines)
       .map(({titleLines,...s}) => ({...s, length:s.paragraphs.join(" ").length})).sort((a,b) => b.length-a.length);
     if (matches[0]?.length >= 60 && matches[0].paragraphs.length >= 2)
-      items.push({...matches[0], candidates:matches.length});
+      items.push({...matches[0], candidates:candidates.length});
   }
   if (!items.length) throw Error("No supported section with a readable body. Check the original filing.");
   items.sort((a, b) => a.line - b.line);

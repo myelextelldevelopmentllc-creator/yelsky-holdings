@@ -228,7 +228,7 @@ We reduced our workforce in this exhibit alone.</TEXT>
 const exitHeading="Item&nbsp;2.05. Costs Associated with Exit or Disposal Activities.";
 const clause205="Our facility closure will result in additional charges in the coming fiscal year.";
 for(const form of ["8-K","8-K/A"]) {
-  for(const heading of [exitHeading,"ITEM 2.05 — Costs Associated with Exit or Disposal Activities",
+  for(const heading of [exitHeading,"Item 2.05 &mdash; Costs Associated with Exit or Disposal Activities","ITEM 2.05 — Costs Associated with Exit or Disposal Activities",
     "<div>Item 2.05</div><div>Costs Associated with Exit or Disposal Activities</div>"]) {
     for(const end of ["Item 5.02. Officers","SIGNATURES","Forward-Looking Statements"]) {
       const data=exitText(form,heading+"\n"+clause205+"\n"+end+"\nOther business after the item.");
@@ -277,3 +277,7 @@ assert.equal(publicCases("0001871638","2026-10-01")[0].stage,"Plan implemented")
 for(const file of ["../other.htm","a%2fb.htm","x.htm?y","https://example.com/a.htm","a.htm#x","item.pdf",null])
   assert.equal(docLink(pacb.url,file),null);
 console.log("Item 2.05 boundaries, issuer and publication controls and dated workforce observations passed.");
+
+const twoTitles=readItem(exitText("8-K",exitHeading+"\nItem 9.01\n"+exitHeading+"\n"+clause205),320193,"2026-10-28");
+assert.equal(twoTitles.items[0].candidates,2);
+assert.equal(twoTitles.items[0].paragraphs.at(-1),clause205);
