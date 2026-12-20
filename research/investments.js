@@ -1446,6 +1446,260 @@ function issuerDisclosures(data,cik,through,history=false) {
       g.count===g.reported && g.total<=Number.MAX_SAFE_INTEGER?g.total:null])};
 }
 
+// Toyota 6-K Exhibit 99.1, "Specified investment shares". Each tuple has
+// name, shares, prior shares, balance sheet JPY millions, prior JPY millions,
+// reported holder of TMC shares, and the comparative disclosure state.
+// Never aggregate with deemed holdings or interpret a split as a purchase.
+const specifiedReports=[
+  {
+    period:"2024-03-31",filed:"2024-06-25",
+    accession:"0001193125-24-167425",document:"d70988dex991.htm",
+    rows:[
+      ["KDDI CORPORATION",253094600,316794400,1134370,1296639,"Yes","reported"],
+      ["MS&AD Insurance Group Holdings, Inc.",52610933,52610933,427885,216020,"Yes","reported"],
+      ["NIPPON TELEGRAPH AND TELEPHONE CORPORATION",2019385000,80775400,363085,320032,"Yes","reported"],
+      ["Mitsubishi UFJ Financial Group, Inc.",149263153,149263153,232403,126560,"Yes","reported"],
+      ["Renesas Electronics Corporation",75015900,75015900,200330,143543,"No","reported"],
+      ["Suzuki Motor Corporation",24000000,24000000,166896,115296,"Yes","reported"],
+      ["Hotai Motor Co., Ltd.",45294234,44406112,138049,124868,"Yes","reported"],
+      ["Grab Holdings Limited",222906079,222906079,105976,89592,"No","reported"],
+      ["PT Astra International Tbk",1920000000,1920000000,94925,102528,"Yes","reported"],
+      ["Isuzu Motors Limited",39000000,39000000,80145,61581,"Yes","reported"],
+      ["Uber Technologies, Inc.",5125868,5125868,59753,21697,"No","reported"],
+      ["Joby Aviation, Inc.",72871831,72871831,59140,42231,"No","reported"],
+      ["Mazda Motor Corporation",31928500,31928500,56050,39112,"Yes","reported"],
+      ["Yamaha Motor Co., Ltd.",37500000,12500000,53381,43250,"Yes","reported"],
+      ["Sumitomo Metal Mining Co., Ltd.",11058000,11058000,50723,55832,"Yes","reported"],
+      ["Sumitomo Mitsui Financial Group, Inc.",5375312,5375312,47889,28478,"Yes","reported"],
+      ["Hamamatsu Photonics K.K.",8400000,8400000,44965,59724,"No","reported"],
+      ["Tokio Marine Holdings, Inc.",9414165,9414165,44275,23978,"Yes","reported"],
+      ["Panasonic Holdings Corporation",20700000,20700000,29922,24467,"Yes","reported"],
+      ["Aurora Innovation, Inc.",47348178,47348178,20217,8788,"No","reported"],
+      ["Yamato Holdings Co., Ltd.",5748133,5748133,12404,13043,"No","reported"],
+      ["Central Japan Railway Company",3000000,1300000,11178,20553,"Yes","reported"],
+      ["Inchcape plc",6666327,6666327,9229,8548,"No","reported"],
+      ["Mitsui High-tec, Inc.",935500,935500,8160,7821,"Yes","reported"],
+      ["Daido Steel Co., Ltd.",4345000,869000,7893,4519,"Yes","reported"],
+      ["KYB Corporation",1469417,1965417,7597,7901,"Yes","reported"],
+      ["GS Yuasa Corporation",2236080,2236080,7035,5326,"Yes","reported"],
+      ["Toyo Tire Corporation",2387475,4774875,6752,7377,"Yes","reported"],
+      ["Sumitomo Electric Industries, Ltd.",2420000,2420000,5681,4107,"Yes","reported"],
+      ["Shin-Etsu Chemical Co., Ltd.",744000,148800,4898,3181,"Yes","reported"],
+      ["Seino Holdings Co., Ltd.",2210716,2210716,4676,3228,"Yes","reported"],
+      ["PKSHA Technology Inc.",766600,766600,4186,1384,"No","reported"],
+      ["ZENRIN CO., LTD",4272000,4272000,3627,3563,"Yes","reported"],
+      ["Akebono Brake Industry Co., Ltd.",15495175,15495175,2262,2247,"Yes","reported"],
+      ["Fukuyama Transporting Co., Ltd.",309100,618295,1120,2220,"Yes","reported"],
+      ["DAIICHI KOUTSU SANGYO Co., Ltd.",1078000,1078000,911,866,"No","reported"],
+      ["CHUO MALLEABLE IRON CO., LTD.",792000,792000,392,323,"Yes","reported"],
+      ["MISONOZA Inc.",80000,80000,149,142,"No","reported"],
+      ["Nakanihon KOGYO Co., Ltd.",12000,15000,128,148,"No","reported"],
+      ["Getaround,Inc.",702127,702127,33,27,"No","reported"],
+      ["Harmonic Drive Systems Inc. (Note 2)",null,4379400,null,19247,"No","reported"],
+      ["NOK CORPORATION (Note 2)",null,6809500,null,9962,"Yes","reported"],
+      ["NSK Ltd. (Note 2)",null,10000000,null,7560,"No","reported"],
+      ["ANA HOLDINGS INC. (Note 2)",null,1933800,null,5562,"No","reported"],
+      ["East Japan Railway Company",null,491000,null,3601,"No","reported"],
+      ["NICHIAS Corporation (Note 2)",null,1237851,null,3294,"Yes","reported"],
+      ["Japan Airlines Co., Ltd. (Note 2)",null,921000,null,2378,"No","reported"],
+      ["Toho Gas Co., Ltd (Note 2)",null,526200,null,1296,"Yes","reported"],
+      ["Pacific Industrial Co., Ltd. (Note 2)",null,1097397,null,1266,"Yes","reported"]
+    ]
+  },
+  {
+    period:"2025-03-31",filed:"2025-06-18",
+    accession:"0001193125-25-142314",document:"d53506dex991.htm",
+    rows:[
+      ["KDDI CORPORATION",203294600,253094600,959347,1134370,"Yes","reported"],
+      ["MS&AD Insurance Group Holdings, Inc.",105551899,52610933,340405,427885,"Yes","reported"],
+      ["NIPPON TELEGRAPH AND TELEPHONE CORPORATION",2019385000,2019385000,292205,363085,"Yes","reported"],
+      ["Mitsubishi UFJ Financial Group, Inc.",102580000,149263153,206288,232403,"Yes","reported"],
+      ["Suzuki Motor Corporation",96000000,24000000,173760,166896,"Yes","reported"],
+      ["Grab Holdings Limited",222906079,222906079,150980,105976,"No","reported"],
+      ["Renesas Electronics Corporation",75015900,75015900,149094,200330,"No","reported"],
+      ["Hotai Motor Co., Ltd.",45294234,45294234,124609,138049,"Yes","reported"],
+      ["PT Astra International Tbk",1920000000,1920000000,85962,94925,"Yes","reported"],
+      ["Isuzu Motors Limited",39000000,39000000,78644,80145,"Yes","reported"],
+      ["Joby Aviation, Inc",72871831,72871831,65593,59140,"No","reported"],
+      ["Pony AI Inc. (Note 2)",42453831,null,55987,null,"No","omitted"],
+      ["Uber Technologies, Inc.",5125868,5125868,55841,59753,"No","reported"],
+      ["Aurora Innovation, Inc.",47348178,47348178,47610,20217,"No","reported"],
+      ["Sumitomo Metal Mining Co., Ltd.",11058000,11058000,35883,50723,"Yes","reported"],
+      ["Mazda Motor Corporation",31928500,31928500,30083,56050,"Yes","reported"],
+      ["Yamaha Motor Co., Ltd.",18750000,37500000,22350,53381,"Yes","reported"],
+      ["Panasonic Holdings Corporation",8227800,20700000,14576,29922,"No","reported"],
+      ["Yamato Holdings Co., Ltd.",5748133,5748133,11275,12404,"No","reported"],
+      ["Inchcape plc",6666327,6666327,8657,9229,"No","reported"],
+      ["KYB Corporation",2938834,1469417,8637,7597,"No","reported"],
+      ["Sumitomo Electric Industries, Ltd.",2420000,2420000,5968,5681,"Yes","reported"],
+      ["GS Yuasa Corporation",2236080,2236080,5327,7035,"Yes","reported"],
+      ["Daido Steel Co., Ltd.",4345000,4345000,5171,7893,"Yes","reported"],
+      ["ZENRIN CO., LTD",4272000,4272000,4533,3627,"Yes","reported"],
+      ["Mitsui High-tec, Inc.",4677500,935500,3237,8160,"Yes","reported"],
+      ["Shin-Etsu Chemical Co., Ltd.",744000,744000,3152,4898,"Yes","reported"],
+      ["PKSHA Technology Inc.",766600,766600,2251,4186,"No","reported"],
+      ["Akebono Brake Industry Co., Ltd.",15495175,15495175,1658,2262,"No","reported"],
+      ["Electreon Wireless Ltd.",291911,null,955,null,"No","none"],
+      ["DAIICHI KOUTSU SANGYO Co., Ltd.",1078000,1078000,825,911,"No","reported"],
+      ["CHUO MALLEABLE IRON CO., LTD.",792000,792000,371,392,"Yes","reported"],
+      ["MISONOZA Inc.",80000,80000,136,149,"No","reported"],
+      ["Dynamic Map Platform Co., Ltd. (Note 3)",10000,null,15,null,"No","omitted"],
+      ["Sumitomo Mitsui Financial Group, Inc. (Note 4)",null,5375312,null,47889,"Yes","reported"],
+      ["Hamamatsu Photonics K.K. (Note 4)",null,8400000,null,44965,"No","reported"],
+      ["Tokio Marine Holdings, Inc. (Note 4)",null,9414165,null,44275,"Yes","reported"],
+      ["Central Japan Railway Company (Note 4)",null,3000000,null,11178,"No","reported"],
+      ["Toyo Tire Corporation (Note 4)",null,2387475,null,6752,"Yes","reported"],
+      ["Seino Holdings Co., Ltd. (Note 4)",null,2210716,null,4676,"No","reported"],
+      ["Fukuyama Transporting Co., Ltd. (Note 4)",null,309100,null,1120,"Yes","reported"],
+      ["Nakanihon KOGYO Co., Ltd. (Note 4)",null,12000,null,128,"No","reported"],
+      ["Getaround, Inc(Note 4)",null,702127,null,33,"No","reported"]
+    ]
+  },
+  {
+    period:"2026-03-31",filed:"2026-06-17",
+    accession:"0001193125-26-273320",document:"d175179dex991.htm",
+    rows:[
+      ["KDDI CORPORATION",363365900,203294600,989627,959347,"Yes","reported"],
+      ["NTT, Inc. (Note 2)",2019385000,2019385000,317447,292205,"Yes","reported"],
+      ["MS&AD Insurance Group Holdings, Inc.",70371899,105551899,283739,340405,"Yes","reported"],
+      ["Mitsubishi UFJ Financial Group, Inc.",102580000,102580000,266708,206288,"Yes","reported"],
+      ["Suzuki Motor Corporation",96000000,96000000,180048,173760,"Yes","reported"],
+      ["Joby Aviation, Inc",122573621,72871831,161872,65593,"No","reported"],
+      ["Renesas Electronics Corporation",75015900,75015900,161397,149094,"No","reported"],
+      ["Hotai Motor Co., Ltd.",56617792,45294234,136600,124609,"Yes","reported"],
+      ["Grab Holdings Limited",222906079,222906079,130436,150980,"No","reported"],
+      ["PT Astra International Tbk",1920000000,1920000000,112800,85962,"Yes","reported"],
+      ["Sumitomo Metal Mining Co., Ltd.",11058000,11058000,97919,35883,"Yes","reported"],
+      ["Isuzu Motors Limited",39000000,39000000,86619,78644,"Yes","reported"],
+      ["Pony AI Inc.",42453831,42453831,64074,55987,"No","reported"],
+      ["Uber Technologies, Inc.",5125868,5125868,58948,55841,"No","reported"],
+      ["Mazda Motor Corporation",31928500,31928500,33174,30083,"Yes","reported"],
+      ["Aurora Innovation, Inc.",47348178,47348178,31189,47610,"No","reported"],
+      ["Bridgestone Corporation",7977348,null,26062,null,"Yes","none"],
+      ["Yamaha Motor Co., Ltd.",18750000,18750000,21103,22350,"Yes","reported"],
+      ["Sumitomo Electric Industries, Ltd.",2420000,2420000,20280,5968,"Yes","reported"],
+      ["GS Yuasa Corporation",2236080,2236080,11800,5327,"Yes","reported"],
+      ["Inchcape plc",6666327,6666327,10551,8657,"No","reported"],
+      ["Yamato Holdings Co., Ltd.",5748133,5748133,10028,11275,"No","reported"],
+      ["Daido Steel Co., Ltd.",4345000,4345000,7875,5171,"Yes","reported"],
+      ["Shin-Etsu Chemical Co., Ltd.",744000,744000,4657,3152,"Yes","reported"],
+      ["ZENRIN CO., LTD",4272000,4272000,4229,4533,"Yes","reported"],
+      ["Mitsui High-tec, Inc.",4677500,4677500,2755,3237,"Yes","reported"],
+      ["PKSHA Technology Inc.",766600,766600,2033,2251,"No","reported"],
+      ["Akebono Brake Industry Co., Ltd.",15495175,15495175,1813,1658,"No","reported"],
+      ["Electreon Wireless Ltd.",291911,291911,678,955,"No","reported"],
+      ["CHUO MALLEABLE IRON CO., LTD.",792000,792000,493,371,"Yes","reported"],
+      ["Gold Hydrogen Limited",7142857,null,290,null,"No","none"],
+      ["MISONOZA Inc.",85000,80000,132,136,"No","reported"],
+      ["OKAYA & CO., LTD",13000,null,117,null,"Yes","none"],
+      ["Dynamic Map Platform Co., Ltd.",10000,10000,6,15,"No","reported"],
+      ["Panasonic Holdings Corporation (Note 3)",null,8227800,null,14576,"No","reported"],
+      ["KYB Corporation (Note 3)",null,2938834,null,8637,"No","reported"],
+      ["DAIICHI KOUTSU SANGYO Co., Ltd. (Note 3)",null,1078000,null,825,"No","reported"]
+    ]
+  }
+];
+function specifiedInterests(before,through,mode="latest",side="all",query="",archive=specifiedReports){
+  const valid=x=>typeof x==="string" && /^\d{4}-\d\d-\d\d$/.test(x) &&
+    Number.isFinite(Date.parse(x)) && new Date(x).toISOString().slice(0,10)===x;
+  if(!valid(before) || !valid(through) || through>=before)
+    throw Error("Choose a filing cutoff before the report date.");
+  if(!["latest","history"].includes(mode) || !["all","held","mutual","absent"].includes(side) ||
+      typeof query!=="string" || !Array.isArray(archive)) throw Error("Check the filing filters.");
+  const term=query.trim().toLowerCase();
+  const editions=[];
+  const seen=new Set();
+  for(const entry of archive){
+    if(!valid(entry?.filed)) throw Error("Invalid governance filing date.");
+    if(entry.filed>through) continue;
+    const {period,filed,accession,document,rows}=entry;
+    const ref=specifiedReports.find(t=>t.filed===filed);
+    if(!ref || ref.period!==period || ref.accession!==accession || ref.document!==document ||
+        seen.has(filed) || !Array.isArray(rows) || rows.length!==ref.rows.length)
+      throw Error("Check the Toyota filing and table coverage.");
+    seen.add(filed);
+    const dir="https://www.sec.gov/Archives/edgar/data/1094517/"+accession.replaceAll("-","")+"/";
+    const names=new Set();
+    const count=n=>Number.isSafeInteger(n) && n>0;
+    const money=n=>Number.isSafeInteger(n) && n>=0;
+    const observations=rows.map(row=>{
+      if(!Array.isArray(row) || row.length!==7) throw Error("Incomplete shareholding record.");
+      const [name,shares,prior,value,priorValue,holder,comparison]=row;
+      if(typeof name!=="string" || !name.trim() || names.has(name) ||
+         !(shares===null?value===null:count(shares) && money(value)) ||
+         !["reported","none","omitted"].includes(comparison) ||
+         !(comparison==="reported"?count(prior) && money(priorValue):prior===null && priorValue===null) ||
+         !["Yes","No"].includes(holder)) throw Error("Invalid shareholding observation.");
+      names.add(name);
+      return {name,shares,prior,value,priorValue,holder,comparison,mutual:shares!==null && holder==="Yes"};
+    });
+    editions.push({period,filed,accession,index:dir+accession+"-index.htm",link:dir+document,observations});
+  }
+  editions.sort((a,b)=>b.filed.localeCompare(a.filed));
+  // Choose the report before filtering parties. Do not backfill a missing
+  // company with an older year's position or propagate prior holder flags.
+  return (mode==="latest"?editions.slice(0,1):editions).map(({observations,...ref})=>({
+    ...ref,rows:observations.filter(r=>r.name.toLowerCase().includes(term) &&
+      (side==="all" || (side==="held" && r.shares!==null) || (side==="mutual" && r.mutual) ||
+        (side==="absent" && r.shares===null)))
+  }));
+}
+function specifiedTable(history){
+  const headers=["March end","Company","Shares held","Prior shares","JPY m","Prior JPY m",
+    "Holds Toyota shares","Filed","Exhibit 99.1","SEC index"];
+  const previous=(r,n)=>r.comparison==="omitted"?"Omitted":r.comparison==="none"?"None held":n;
+  const rows=history.flatMap(d=>d.rows.map(r=>[d.period,r.name,r.shares??"None held",previous(r,r.prior),
+    r.value??"—",previous(r,r.priorValue),r.holder,d.filed,d.link,d.index]));
+  return [headers,...rows];
+}
+function specifiedPanel(before){
+  const box=tn("details"),controls=tn("div",undefined,"monitor-controls");
+  box.id="specified-investments";
+  function choice(name,options){
+    const label=tn("label",name+" "),el=tn(options?"select":"input");
+    if(options) for(const [key,title] of options)el.add(new Option(title,key));
+    el.setAttribute("aria-label",name);label.append(el);controls.append(label);return el;
+  }
+  const through=choice("Governance filings through");
+  through.type="date";through.max=through.value=new Date(Date.parse(before)-86400000).toISOString().slice(0,10);
+  const mode=choice("Governance history",[["latest","Latest eligible filing"],["history","All eligible filings"]]);
+  const side=choice("Holding scope",[["all","All reported rows"],["held","Shares held"],
+    ["mutual","Shares held and holder flag Yes"],["absent","Reported none held"]]);
+  const query=choice("Find investment");query.type="search";
+  const status=tn("p","","val-note"),body=tn("div");
+  status.setAttribute("role","status");
+  let sheet=null;
+  const save=tb("Export specified shares",()=>{
+    if(sheet) terminalCSV(sheet,"toyota-specified-shares-"+through.value+".csv");
+  });
+  controls.append(save);
+  function render(){
+    body.replaceChildren();sheet=null;save.disabled=true;status.textContent="";
+    if(!box.open) return;
+    try{
+      const history=specifiedInterests(before,through.value,mode.value,side.value,query.value);
+      if(!history.length){status.textContent="No archived governance filing through this date.";return;}
+      const [headers,...rows]=specifiedTable(history);
+      status.textContent=rows.length+" matching rows · "+history.length+(history.length===1?" filing":" filings")+" · Latest filed "+history[0].filed+
+        " · Historical, unadjusted share counts and balance sheet values in millions of yen.";
+      if(!rows.length) return;
+      const table=terminalTable(headers,rows.map(r=>r.map((v,i)=>i===8?connectedLink("Table ↗",v):
+        i===9?connectedLink("Index ↗",v):typeof v==="number"?v.toLocaleString("en-US"):v)));
+      table.style.maxHeight="27rem";table.style.overflow="auto";
+      for(const tr of table.querySelectorAll("tr"))
+        for(let i=2;i<=5;i++)tr.cells[i].style.textAlign="right";
+      body.append(table);sheet=[headers,...rows];save.disabled=false;
+    }catch(e){status.textContent=e.message;}
+  }
+  box.ontoggle=render;
+  mode.onchange=side.onchange=through.oninput=query.oninput=render;
+  box.append(tn("summary","Cross-shareholdings · Toyota governance archive"),
+    tn("p","Toyota Motor Corporation · CIK 0001094517 · Form 6-K, Exhibit 99.1 · Specified investment shares. This fixed archive is independent of the company worksheet.","val-note"),
+    controls,status,
+    tn("p","The holder flag records Toyota’s disclosure of the reverse interest. It gives no reverse size, voting rights or control. Prior figures are the same filing’s comparatives. Omitted figures and absent rows cannot establish a zero position. Splits can change counts. Deemed holdings are excluded.","val-note"),body);
+  return box;
+}
+
 function initIssuerDisclosures() {
   const issuer=$("investment-security"), panel=tn("details"), grid=tn("div",undefined,"scan-grid");
   panel.id="issuer-disclosures";
@@ -1567,7 +1821,7 @@ function initIssuerDisclosures() {
   panel.append(tn("summary","Issuer disclosures · ownership, roles, public affairs and finance"),caption,grid,
     help,status,results);
   const resetPair=interestWorksheet(panel,cutoff,()=>cik);
-  $("investment-from-brain").before(panel);
+  $("investment-from-brain").before(specifiedPanel(report.as_of),panel);
   panel.syncIssuer();
 }
 
