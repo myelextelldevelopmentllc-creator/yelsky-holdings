@@ -84,3 +84,22 @@ for(const corrupt of [
 const edited=JSON.parse(raw);
 edited[2].events[1][2]="Unverified firm";
 assert.equal(read(edited,day,"2018-02-14")[0].engagement,undefined);
+
+// Neither a same-year mismatch nor a replacement receipt can pair the companies.
+for(const alter of [
+  rows=>rows[0].period="2025-01-01", rows=>rows[1].period="2025-01-01",
+  rows=>rows[1].accession="0000077476-26-000008", rows=>delete rows[0].comparison,
+  rows=>rows[1].filed="2026-02-21",
+]) {
+  const rows=JSON.parse(raw);
+  alter(rows);
+  assert.equal(read(rows,day,day).filter(x=>x.kind==="competition" && x.other).length,0);
+}
+const reordered=read([...records].reverse(),day,day);
+assert.equal(reordered.find(r=>r.cik===pep.cik).other.accession,ko.accession);
+assert.equal(reordered.find(r=>r.since).engagement.filed,change.filed);
+assert.equal(read([records[0]],day,day)[0].other,null);
+assert.doesNotMatch(JSON.stringify(at("2026-02-19")),/0001628280-26-010047/);
+const zero=JSON.parse(raw);
+zero[4].foreign=0;
+assert.equal(read(zero,day,"2025-02-14")[0].total,339);

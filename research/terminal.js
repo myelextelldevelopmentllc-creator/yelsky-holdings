@@ -2191,10 +2191,22 @@ function issuerRelationships(records,before,through) {
     if(kind==="competition") {
       valid(text(r.scope) && text(r.competitor) && r.competitor!==cik &&
         Object.hasOwn(relationshipIssuers,r.competitor));
-      const other=filed.filter(x=>x.kind===kind && x.cik===r.competitor && x.competitor===cik &&
-        day(x.period) && x.period.slice(0,4)===period.slice(0,4));
-      valid(other.length<=1);
-      item.other=other[0] || null;
+      item.other=null;
+      // Only the later receipt carries comparison metadata. A common calendar
+      // year or a name match cannot establish a reciprocal statement.
+      if(r.comparison!==undefined) {
+        const match=r.comparison;
+        valid(match && day(match.period) && day(match.otherPeriod) &&
+          typeof match.earlierFiling==="string" && /^\d{10}-\d\d-\d{6}$/.test(match.earlierFiling));
+        const other=result.find(x=>x.kind===kind && x.cik===r.competitor && x.competitor===cik &&
+          x.accession===match.earlierFiling && x.filed<r.filed &&
+          x.period===match.otherPeriod && period===match.period);
+        if(other) {
+          valid(!other.other);
+          item.other={...other};
+          other.other=r;
+        }
+      }
     } else if(kind==="auditor") {
       valid(Array.isArray(r.events) && r.events.length>0);
       let last="";
@@ -2317,7 +2329,8 @@ function mountIssuerRelationships(panel) {
           if(!matches(name,r.scope)) continue;
           anchor=name;
           table(["Named company","Issuer description","Other company’s filing"],[
-            [name,r.scope,r.other?filing(r.other,r.issuer):"No reciprocal filing in this selection"]]);
+            [name,r.scope,r.other?documentLink(r.other.period+" · filed "+r.other.filed,
+              r.other.source+"#:~:text="+encodeURIComponent(r.issuer)):"No reciprocal filing in this selection"]]);
           body.append(tn("p","Each issuer describes its own competition. Fiscal year endings differ. "+
             "These statements establish neither market share nor comparable valuation.","val-note"));
         } else if(r.kind==="auditor") {

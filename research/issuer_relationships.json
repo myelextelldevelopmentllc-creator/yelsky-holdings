@@ -9,7 +9,8 @@
     "kind": "competition",
     "period": "2025-12-31",
     "competitor": "0000077476",
-    "scope": "Primary competitor in many countries"
+    "scope": "Primary competitor in many countries",
+    "comparison": {"period": "2025-12-31", "otherPeriod": "2025-12-27", "earlierFiling": "0000077476-26-000007"}
   },
   {
     "cik": "0000077476",
