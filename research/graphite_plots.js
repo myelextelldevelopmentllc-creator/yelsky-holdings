@@ -998,14 +998,9 @@ function sourceSpread(p,cutoff,delay) {
       Number.isSafeInteger(r.version) && r.version>0,"Check session, source, revision and UTC clocks.");
     if (r.known<=cutoff) s.feeds[i].push(r);
   }
-  function latest(rows,s) {
-    if (!rows.length) return {state:"Missing"};
-    rows.sort((a,b)=>a.version-b.version);
-    for (const [i,r] of rows.entries()) {
-      requireField(r.version===i+1 && (!i || rows[i-1].known<r.known),"Revision order is incomplete or ambiguous.");
-    }
-    const r=rows.at(-1);
-    const state=name=>({state:name,version:r.version,known:r.known,published:r.published});
+  function inspect(r,s) {
+    const state=name=>({state:name,version:r.version,known:r.known,published:r.published,
+      lagSeconds:(Date.parse(r.known)-Date.parse(s.close))/1000});
     if (r.withdrawn===true) return state("Withdrawn");
     const different=basis.filter(k=>p[k]!==r[k]);
     if (r.close!==s.close) different.push("session close");
@@ -1015,11 +1010,33 @@ function sourceSpread(p,cutoff,delay) {
     if (Date.parse(r.known)-Date.parse(s.close)>delay*60000) return state("Late");
     return {...state("Eligible"),value:r.price};
   }
+  function latest(rows,s) {
+    if (!rows.length) return {state:"Missing",history:[]};
+    rows.sort((a,b)=>a.version-b.version);
+    const history=rows.map((r,i)=>{
+      requireField(r.version===i+1 && (!i || rows[i-1].known<r.known),"Revision order is incomplete or ambiguous.");
+      return inspect(r,s);
+    });
+    // Never backfill from an older eligible close after a cancellation or invalid revision.
+    return {...history.at(-1),history};
+  }
   return [...schedule.values()].filter(s=>s.close<=cutoff).sort((a,b)=>b.close.localeCompare(a.close)).map(s=>{
     const [a,b]=s.feeds.map(rows=>latest(rows,s));
     const delta=a.value!=null && b.value!=null ? b.value-a.value : null;
     return {session:s.id,close:s.close,a,b,delta,bps:delta===null?null:delta/a.value*10000};
   });
+}
+
+function sourceSpreadCounts(rows,key) {
+  if(!["a","b"].includes(key)) throw Error("Choose a comparison source.");
+  const counts=new Map();
+  let revisions=0;
+  for(const r of rows) {
+    const item=r[key], name=item.state.split(" · ")[0];
+    counts.set(name,(counts.get(name)||0)+1);
+    revisions+=Math.max(0,item.history.length-1);
+  }
+  return {counts,revisions};
 }
 
 function mountSourceSpread() {
@@ -1058,10 +1075,30 @@ function mountSourceSpread() {
         (all.length-pairs.length)+" gaps"].filter(Boolean).join(" · ");
       const fmt=n=>n==null?"—":n.toLocaleString("en-US",{maximumSignificantDigits:15});
       const signed=n=>n>0?"+"+fmt(n):fmt(n);
+      if(all.length) for(const [key,source] of [["a",p.sources[0]],["b",p.sources[1]]]) {
+        const {counts,revisions}=sourceSpreadCounts(all,key);
+        const summary=Array.from(counts,([name,count])=>name+" "+count);
+        output.append(tn("p",[source+" · All completed sessions",...summary,"Revisions "+revisions].join(" · "),"val-note"));
+      }
       function detail(d) {
         if (!d.known) return d.state;
-        const item=tn("details");
-        item.append(tn("summary",d.state+" · v"+d.version),tn("div","Published "+d.published),tn("div","Known "+d.known));
+        const item=tn("details"), listing=tn("div");
+        item.append(tn("summary",d.state+" · v"+d.version),listing);
+        function page(index) {
+          const entries=d.history.slice(Math.max(0,index-10),index).reverse();
+          listing.replaceChildren();
+          for(const e of entries) {
+            const block=tn("div");
+            const label=e.version===d.version?"Latest":"Superseded";
+            block.append(tn("strong",label+" v"+e.version+" · "+e.state+(e.value==null?"":" · "+fmt(e.value))),
+              tn("div","Published "+e.published),tn("div","Known "+e.known),
+              tn("div","Known minus scheduled close "+signed(e.lagSeconds)+" s"));
+            listing.append(block);
+          }
+          if(index>10) listing.append(tb("Older revisions",()=>page(index-10)));
+          if(index<d.history.length) listing.append(tb("Newer revisions",()=>page(Math.min(index+10,d.history.length))));
+        }
+        item.addEventListener("toggle",()=>{if(item.open && !listing.childElementCount) page(d.history.length);});
         return item;
       }
       if (!rows.length) output.append(tn("p",all.length?"No gaps.":"No completed sessions by this cutoff."));
@@ -1092,7 +1129,7 @@ function mountSourceSpread() {
     tn("p","Supply permitted (true), sources [A, B], instrument, venue, currency, unit, closeType and adjustment (raw, split or total_return). Include factorSet for adjusted series. Sessions in sessions have id and close. Repeat the basis and close per observation in rows."),
     tn("p","Rows include session, source, price, version starting at 1, withdrawn (boolean), published and known. Use UTC timestamps through seconds ending in Z. Supply all revisions and expected sessions, including missing days."));
   panel.append(tn("summary","Price sources · differences and gaps"),
-    tn("p","Private file independent of the selected ticker. Difference = (B − A) / A × 10,000 bp. Late means known after the session close plus your tolerance. No carry-forward, source ranking or automated provider requests.","val-note"),
+    tn("p","Private file independent of the selected ticker. Difference = (B − A) / A × 10,000 bp. Late means known after the session close plus your tolerance. Expand a source to inspect earlier versions through the cutoff. Only each latest eligible observation enters a pair. No carry-forward, source ranking or automated provider requests.","val-note"),
     controls,help,status,output);
   $("gp-history").after(panel);
   new MutationObserver(()=>{panel.hidden=$("gp").classList.contains("expanded");}).observe($("gp"),{attributes:true,attributeFilter:["class"]});
