@@ -320,3 +320,262 @@ function mountNassCorn() {
   panel.ontoggle=()=>{if (panel.open) render();};
 }
 if (typeof document!=="undefined" && typeof report!=="undefined") queueMicrotask(mountNassCorn);
+
+// Historical release replay, in publication order. The predictor is for the
+// selected 18 states. The response is the national annual yield estimate.
+function nassPlantingHistory(archive,options) {
+  const {day,check}=aggregateTools,{through,asOf,crop,stage,week}=options;
+  check(day(through) && day(asOf) && through<=asOf,"Choose a date through "+asOf+".");
+  check(["corn","soy"].includes(crop) && ["planted","emerged"].includes(stage) &&
+    ["last","prior"].includes(week),"Choose a crop, a stage and a May week.");
+  check(archive?.source==="USDA NASS" && archive.progressUnit==="% of acreage in 18 selected states" &&
+    archive.yieldUnit==="bushels per acre" && archive.productionUnit==="billion bushels" &&
+    Array.isArray(archive.progress) && Array.isArray(archive.releases),"Check the USDA source, coverage and units.");
+  const yields=new Map(),weeks=new Map(),urls=new Set(),years=new Set();
+  const pct=x=>Number.isInteger(x) && x>=0 && x<=100;
+  function sunday(s) {
+    const t=new Date(Date.UTC(s,4,31));
+    t.setUTCDate(31-t.getUTCDay()-(week==="prior"?7:0));
+    return t.toISOString().slice(0,10);
+  }
+  function visible(entry) {
+    check(day(entry?.known),"Check the USDA publication date.");
+    if(entry.known>through) return false;
+    const {season,url}=entry;
+    check(Number.isInteger(season) && season>=2010 && season<=Number(through.slice(0,4)) &&
+      typeof url==="string" && !urls.has(url) &&
+      /^https:\/\/esmis\.nal\.usda\.gov\/(?:sites\/default\/release-files|usda-esmis\/files)\/(?:[a-z0-9]+\/){1,3}[a-zA-Z0-9_-]+\.pdf$/.test(url),
+      "Check the USDA edition and source URL.");
+    years.add(season);
+    urls.add(url);
+    return true;
+  }
+  for(const e of archive.releases) {
+    if(!visible(e)) continue;
+    const {season,known,issued,url,revision}=e;
+    const updates={2010:"2011-01-14",2014:"2015-02-05",2023:"2024-03-11"};
+    check(day(issued),"Check the USDA issue date.");
+    const file=season<2018 ? "CropProdSu-"+issued.slice(5)+"-"+(season+1)+(revision?"_revision":"") :
+      "cropan"+String(season+1).slice(-2);
+    const issueDay={2012:"01-11",2013:"01-10",2018:"02-08",2019:"01-10",2024:"01-10"}[season] || "01-12";
+    check(issued===(season+1)+"-"+issueDay && issued<=known && known===(updates[season]||issued) &&
+      (updates[season]?typeof revision==="string" && revision.trim():revision===null) &&
+      !yields.has(season) && url.endsWith("/"+file+".pdf") &&
+      [e.corn,e.soy].every(x=>Number.isFinite(x?.yield) && x.yield>0 && x.yield<500 &&
+        Number.isFinite(x.production) && x.production>0 && x.production<100),
+      "Check the USDA annual estimate, vintage and units.");
+    yields.set(season,e);
+  }
+  for(const e of archive.progress) {
+    if(!visible(e)) continue;
+    const {season,url,week:ending,known}=e;
+    const delta=(Date.parse(known)-Date.parse(ending))/86400000;
+    const weekNo={2019:22,2020:23,2021:23,2022:23,2023:21,2024:21,2025:21,2026:22}[season];
+    const file=season<2019 ? url.endsWith("/CropProg-"+known.slice(5)+"-"+season+".pdf") :
+      weekNo && url.endsWith("/prog"+(weekNo-(Number(String(ending).slice(-2))<25?1:0))+String(season).slice(-2)+".pdf");
+    const lag=Number(String(ending).slice(-2));
+    check(day(ending) && ending.startsWith(season+"-05-") && +ending.slice(8)>=18 &&
+      new Date(ending).getUTCDay()===0 && delta===(lag>=24 && lag<=30?2:1) && file && !weeks.has(ending),
+      "Check the USDA survey week and release date.");
+    for(const code of ["corn","soy"]) {
+      const a=e[code]?.planted,b=e[code]?.emerged;
+      for(const sample of [a,b]) {
+        if(sample===null) continue;
+        check(pct(sample?.current) && pct(sample.average) && pct(sample.coverage) && sample.coverage>0 &&
+          (sample.previous===null || pct(sample.previous)) && Number.isInteger(sample.page) &&
+          sample.page>0 && sample.page<=10,"Check USDA stage percentages, page and acreage coverage.");
+      }
+      // The May 26, 2020 bulletin lists the same 18 states but different
+      // prior-year coverage in the stage headers. Keep both as published.
+      check(!a || !b || (a.current>=b.current && (a.coverage===b.coverage || known==="2020-05-26")),
+        "Check planted and emerged acreage on the same basis.");
+    }
+    weeks.set(ending,e);
+  }
+  if(!years.size) return [];
+  const series=[];
+  for(let season=Math.min(...years);season<=Math.max(...years);season++) {
+    const end=sunday(season);
+    if(end>through) continue;
+    const report=weeks.get(end),sample=report?.[crop][stage]||null;
+    const result=yields.get(season),outcome=result?.[crop].yield??null;
+    const row={season,end,report,sample,delta:sample?sample.current-sample.average:null,
+      movement:sample?.previous!=null?sample.current-sample.previous:null,
+      result,outcome,baseline:null,model:null,train:[]};
+    if(report) {
+      // Use three consecutive prior annual summaries, never a later edition's
+      // revised historical column, the target harvest or a future result.
+      const prior=[1,2,3].map(i=>yields.get(season-i));
+      if(prior.every(r=>r && r.known<report.known))
+        row.baseline=prior.reduce((sum,r)=>sum+r[crop].yield,0)/prior.length;
+      if(sample && row.baseline!==null) {
+        const fit=series.filter(r=>r.baseline!==null && r.delta!==null && r.result && r.result.known<report.known);
+        row.train=fit.map(r=>r.season);
+        if(fit.length>=5) {
+          // Regress historical yield minus the trailing mean on the published
+          // progress gap in percentage points. Retain an intercept and the fit range.
+          const mean=fn=>fit.reduce((s,r)=>s+fn(r),0)/fit.length;
+          const x=mean(r=>r.delta),y=mean(r=>r.outcome-r.baseline);
+          const spread=mean(r=>(r.delta-x)**2);
+          if(spread>0) {
+            const slope=mean(r=>(r.delta-x)*(r.outcome-r.baseline-y))/spread;
+            const intercept=y-slope*x,limits=fit.map(r=>r.delta);
+            const estimate=row.baseline+intercept+slope*row.delta;
+            if(Number.isFinite(estimate) && estimate>0)
+              row.model={estimate,slope,intercept,low:Math.min(...limits),high:Math.max(...limits)};
+          }
+        }
+      }
+    }
+    series.push(row);
+  }
+  return series;
+}
+
+function nassPlantingErrors(rows) {
+  const completed=rows.filter(r=>r.model && Number.isFinite(r.outcome));
+  if(!completed.length) return null;
+  function error(value) {
+    const diffs=completed.map(r=>value(r)-r.outcome);
+    return {mae:diffs.reduce((s,v)=>s+Math.abs(v),0)/diffs.length,
+      rmse:Math.sqrt(diffs.reduce((s,v)=>s+v*v,0)/diffs.length)};
+  }
+  return {count:completed.length,model:error(r=>r.model.estimate),baseline:error(r=>r.baseline)};
+}
+
+function nassPlantingScenario(row,crop,stage,change) {
+  const {check}=aggregateTools;
+  check(row?.model && row.sample && row.report?.[crop]?.[stage]===row.sample,"Select a fitted season and stage.");
+  const current=row.sample.current+change;
+  const {planted,emerged}=row.report[crop];
+  check(Number.isFinite(change) && current>=0 && current<=100 &&
+    (row.sample.previous===null || current>=row.sample.previous) &&
+    (stage==="planted" ? !emerged || current>=emerged.current : !planted || current<=planted.current),
+    "Keep the assumed share between the previous week and 100%, with emergence at or below planting.");
+  const {estimate,slope,low,high}=row.model,altered=estimate+change*slope;
+  check(Number.isFinite(altered) && altered>0,"The assumption yields an invalid estimate.");
+  const outside=x=>x<low || x>high;
+  return {current,estimate,altered,change:altered-estimate,baselineOutside:outside(row.delta),
+    scenarioOutside:outside(row.delta+change)};
+}
+
+function mountNassPlanting() {
+  const target=$("release-analysis");
+  if(!target || !report.nass_planting?.progress?.length || $("crop-replay")) return;
+  const panel=tn("details",undefined,"health-section");
+  panel.id="crop-replay";
+  panel.style.gridColumn="1 / -1";
+  panel.style.minWidth="0";
+  panel.append(tn("summary","USDA · Corn and soybean yields by May progress"));
+  target.before(panel);
+  panel.ontoggle=()=>{
+    if(!panel.open || panel.childElementCount>1) return;
+    const bar=tn("div",undefined,"monitor-controls"),crop=tn("select"),stage=tn("select"),
+      week=tn("select"),cutoff=tn("input"),season=tn("select"),shift=tn("input"),
+      status=tn("p","","val-note"),history=tn("div"),inspect=tn("div");
+    status.setAttribute("role","status");
+    inspect.setAttribute("aria-live","polite");
+    for(const [input,labels] of [[crop,{corn:"Corn for grain",soy:"Soybeans"}],
+        [stage,{planted:"Planted",emerged:"Emerged"}],[week,{last:"Last Sunday in May",prior:"Previous Sunday"}]])
+      for(const [key,label] of Object.entries(labels)) input.add(new Option(label,key));
+    cutoff.type="date";
+    cutoff.max=cutoff.value=report.as_of;
+    shift.type="number";
+    shift.step="any";
+    shift.value="0";
+    shift.style.width="8ch";
+    for(const [name,input] of [["Crop",crop],["Stage",stage],["Week",week],["Known through",cutoff],
+        ["Test season",season],["Change (pp)",shift]]) {
+      const label=tn("label",name+" ");
+      input.setAttribute("aria-label",name);
+      label.append(input);
+      bar.append(label);
+    }
+    bar.append(tb("Reset change",()=>{shift.value="0";scenario();}));
+    const decimal=n=>Number.isFinite(n)?n.toFixed(2):"—";
+    const pct=n=>Number.isFinite(n)?n+"%":"—";
+    const points=n=>Number.isFinite(n)?(n>0?"+":"")+n:"—";
+    const outside=r=>r.model && (r.delta<r.model.low || r.delta>r.model.high);
+    function link(e,page) {
+      return e ? documentLink(e.known,e.url+(page?"#page="+page:"")) : "—";
+    }
+    let rows=[];
+    function scenario() {
+      inspect.replaceChildren();
+      const r=rows.find(item=>String(item.season)===season.value);
+      if(!r) return;
+      try {
+        const x=nassPlantingScenario(r,crop.value,stage.value,shift.valueAsNumber);
+        inspect.append(terminalTable(["Season","Reported","Assumed","3-year mean","Model","Scenario","Change","Annual estimate"],
+          [[r.season,pct(r.sample.current),pct(Number(x.current.toFixed(3))),decimal(r.baseline),decimal(x.estimate),
+            decimal(x.altered),decimal(x.change),decimal(r.outcome)]]),
+          tn("p","Fit seasons "+r.train.join(", ")+" · Slope "+r.model.slope.toFixed(4)+
+            " bu/acre per percentage point · Training range "+r.model.low+" to "+r.model.high+" pp"+
+            (x.baselineOutside?" · Original outside range":"")+(x.scenarioOutside?" · Scenario outside range":"")+
+            ". Changing the assumption leaves historical errors and reported data intact.","val-note"));
+      } catch(error) { inspect.append(tn("p",error.message,"val-note")); }
+    }
+    function draw() {
+      rows=[];
+      inspect.replaceChildren();
+      history.replaceChildren();
+      season.replaceChildren();
+      season.disabled=shift.disabled=true;
+      shift.value="0";
+      try {
+        rows=nassPlantingHistory(report.nass_planting,{crop:crop.value,stage:stage.value,
+          week:week.value,through:cutoff.value,asOf:report.as_of});
+        if(!rows.length) { status.textContent="No USDA observations in this selection."; return; }
+        const errors=nassPlantingErrors(rows);
+        status.textContent=errors ? errors.count+" scored seasons · Mean absolute error, bu/acre · Three-year mean "+
+          decimal(errors.baseline.mae)+" · Progress model "+decimal(errors.model.mae)+
+          (errors.model.mae>errors.baseline.mae?" · Model error is higher":errors.model.mae<errors.baseline.mae?
+            " · Model error is lower":" · Equal error")+
+          " · RMSE "+decimal(errors.baseline.rmse)+" and "+decimal(errors.model.rmse)+" respectively." :
+          "No scored seasons yet. A fit requires five earlier progress and outcome pairs after three years of history.";
+        const latest=rows.slice().reverse();
+        for(const r of latest) if(r.model) season.add(new Option(String(r.season),String(r.season)));
+        season.disabled=shift.disabled=!season.options.length;
+        scenario();
+        history.append(terminalTable(["Week ended","USDA bulletin","Prior week","Current","Weekly Δ (pp)","5Y avg",
+          "Gap (pp)","Coverage","US yield","Production","Annual source"],
+          latest.map(r=>[r.end,link(r.report,r.sample?.page),pct(r.sample?.previous),pct(r.sample?.current),
+            points(r.movement),pct(r.sample?.average),points(r.delta),pct(r.sample?.coverage),
+            r.outcome?.toFixed(1),r.result?.[crop.value].production.toFixed(crop.value==="corn"?1:2),
+            link(r.result,3)])));
+        const notes=rows.filter(r=>r.result?.revision).map(r=>r.result.issued+" reissued "+r.result.known+" for "+r.result.revision);
+        if(notes.length) history.append(tn("p","Annual source notes · "+notes.join(" · ")+".","val-note"));
+        if(rows.some(r=>r.report?.known==="2020-05-26"))
+          history.append(tn("p","May 26, 2020 · The planted and emerged headers give different prior-year coverage for the same 18 states. Each table keeps its published percentage.","val-note"));
+        history.append(tn("h4","Yield replay · Bushels per acre"),
+          terminalTable(["Season","Training pairs","3-year mean","Model","Annual estimate","Model minus annual","Scope"],
+            latest.map(r=>[r.season,r.train.length,decimal(r.baseline),decimal(r.model?.estimate),
+              decimal(r.outcome),r.model && r.outcome!==null?decimal(r.model.estimate-r.outcome):"—",
+              !r.sample?"Stage missing":!r.model?"Insufficient training":outside(r)?"Outside training range":"Within range"])),
+          tn("p","For each May bulletin, the baseline uses three consecutive prior US annual yields. A linear fit with an intercept relates prior departures from that baseline to the stage gap versus each published five-year average. Each fit uses only earlier releases. Errors use identical completed seasons. This is a historical sensitivity check. Weather, field conditions and satellite observations are outside the model.","val-note"),
+          tb("Export replay",()=>{
+            const headings=["Crop","Stage","Known through","Week ended","Issued","Percent","Prior week (%)","5Y (%)",
+              "Gap (pp)","Coverage (%)","Stage source","Training seasons","3-year mean (bu/acre)","Model (bu/acre)",
+              "Outside training range","US yield (bu/acre)","US production (billion bu)","Annual issue","Edition known","Annual source"];
+            terminalCSV([headings,...rows.map(r=>[crop.value,stage.value,cutoff.value,r.end,r.report?.known,r.sample?.current,
+              r.sample?.previous,r.sample?.average,r.delta,r.sample?.coverage,r.report?.url,r.train.join(" "),
+              r.baseline,r.model?.estimate,outside(r),r.outcome,r.result?.[crop.value].production,r.result?.issued,
+              r.result?.known,r.result?.url])],"nass-"+crop.value+"-"+stage.value+"-"+week.value+"-"+cutoff.value+".csv");
+          }));
+      } catch(error) {
+        rows=[];
+        season.replaceChildren();
+        season.disabled=shift.disabled=true;
+        history.replaceChildren();
+        inspect.replaceChildren();
+        status.textContent=error.message;
+      }
+    }
+    crop.onchange=stage.onchange=week.onchange=cutoff.oninput=draw;
+    season.onchange=()=>{shift.value="0";scenario();};
+    shift.oninput=scenario;
+    panel.append(bar,status,tn("p","USDA NASS · Progress covers 18 selected states. Coverage is their share of the prior year’s planted acreage. US yield is in bushels per harvested acre and production in billion bushels. Dashes mark missing reports or fields. Percentage-point changes affect the selected test season only.","val-note"),inspect,history);
+    draw();
+  };
+}
+if (typeof document!=="undefined" && typeof report!=="undefined") queueMicrotask(mountNassPlanting);

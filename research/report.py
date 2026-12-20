@@ -178,6 +178,22 @@ def _fx_reference_archive(as_of: str) -> list[dict]:
     return eligible
 
 
+def _nass_planting_archive(as_of: str) -> dict:
+    """Only expose editions already available, including named reissue dates."""
+    archive = json.loads(Path(__file__).with_name("nass_planting.json").read_text(encoding="utf-8"))
+    cutoff = date.fromisoformat(as_of)
+    for section, field in (("progress", "week"), ("releases", "issued")):
+        eligible = []
+        for entry in archive[section]:
+            known = date.fromisoformat(entry["known"])
+            if known < date.fromisoformat(entry[field]):
+                raise ValueError("A USDA edition predates its reference period or release")
+            if known <= cutoff:
+                eligible.append(entry)
+        archive[section] = eligible
+    return archive
+
+
 def _nass_corn_archive(as_of: str) -> dict:
     """Include only USDA editions public by the report date, even in page source."""
     archive = json.loads(Path(__file__).with_name("nass_corn.json").read_text(encoding="utf-8"))
@@ -409,6 +425,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     if issuer_mode and external_data:
         template = template.replace('<html lang="en">', '<html lang="en" data-theme="dark" data-preparing="true">', 1)
     data["nass_corn"] = _nass_corn_archive(as_of)
+    data["nass_planting"] = _nass_planting_archive(as_of)
     page_data = write_report_chunks(data, output, target_bytes=(4 if issuer_mode else 1) * 1024 * 1024) if external_data else data
     payload = json.dumps(page_data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
     template = template.replace("/*DESIGN_CSS*/", (Path(__file__).parent / "design.css").read_text(encoding="utf-8"))

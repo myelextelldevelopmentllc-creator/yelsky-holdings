@@ -15,6 +15,7 @@ function researchDestinations() {
   return [
     ["desk", "coverage-desk", "SEC coverage by issuer", "annual receipts gaps accounting free cash flow"],
     ["desk", "release-analysis", "USDA wheat balances and sales", "WASDE FAS grain exports crop supply demand releases"],
+    ["desk", "crop-replay", "Corn and soybean yield history", "USDA progress planted emerged soybeans harvest crop agriculture model validation"],
     ["identity", "derivative-contracts", "Options and futures contracts", "derivatives roll adjustment curve contract specifications"],
     ["identity", "fund-disclosures", "Fund disclosures and holdings", "funds public portfolio reports"],
     ["identity", "bulk-match", "Bulk ticker reconciliation", "security match symbols spreadsheet CSV XLSX"],
