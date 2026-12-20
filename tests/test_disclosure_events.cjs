@@ -180,3 +180,9 @@ for(const phrase of ["cut 500 jobs","terminate 500 employees","implement a workf
   assert.match(line("We will "+phrase+".").cue,/Plan wording/);
 assert.equal(line("We eliminated 200 positions effective May 1, 2025.").effective,"2025-05-01");
 console.log("Unconfirmed effective dates suppressed and projected employment cuts flagged");
+
+assert.match(line("We reviewed operating costs. On May 12, 2026, we notified staff of a reduction in force.").cue,/Notice date cue 2026-05-12/);
+for(const ambiguous of [
+  "On May 1, 2026 we reviewed costs. On June 1, 2026 we approved layoffs.",
+  "One division announced layoffs. On June 1, 2026 we approved a workforce reduction."
+]) assert.ok(!line(ambiguous).cue.includes("date cue"));

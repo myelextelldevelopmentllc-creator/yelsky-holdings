@@ -738,7 +738,12 @@ function workforceMilestone(line) {
     return day && !/\b(?:postponed|delayed|cancell?ed|previously|rescheduled|abandoned|withdrawn|was|were)\b/i.test(line)
       ?"Planned implementation date cue "+day:"";
   }
-  const lead=line.match(/^On\s+(\d{4}-\d\d-\d\d|[a-z]+\s+\d{1,2},\s+\d{4}),?\s+(.+)$/i);
+  // A filing paragraph may start with an unrelated introductory sentence.
+  // Do not choose between multiple dated sentences or combine different events.
+  const starts=line.split(/[.!?]\s+(?=On\s+)/i);
+  if(starts.length>2 || starts.length===2 && (/^On\s/i.test(starts[0]) ||
+     /\b(?:work[ -]?force|layoffs?|laid off|reduction in force|job cuts?)\b/i.test(starts[0]))) return "";
+  const lead=starts.at(-1).match(/^On\s+(\d{4}-\d\d-\d\d|[a-z]+\s+\d{1,2},\s+\d{4}),?\s+(.+)$/i);
   if (!lead) return "";
   const day=passageDate("effective "+lead[1]);
   // Require a single event verb near the leading date in the first sentence.
