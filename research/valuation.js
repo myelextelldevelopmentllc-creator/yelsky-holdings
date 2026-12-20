@@ -792,7 +792,7 @@ function bondWorkbench(root) {
         valElement("p",b.shifted===null?"Shift outside the supported pricing range.":
           "Shift "+params.shock+" bp · Repriced dirty "+fmt(b.shifted)+" · Change "+fmt(b.shifted-b.dirty)+
           " · Duration and convexity approximation "+fmt(b.estimate),"val-note"),
-        valElement("p","Source · Your inputs. Nominal annual yield compounded at coupon frequency. DV01 is the approximate loss for +1 bp. Local approximation can diverge for large shifts.","val-note"));
+        valElement("p","Source · Your inputs. Nominal annual yield compounded at coupon frequency, including fractional periods. The Treasury auction study uses simple interest for the first interval. DV01 is the approximate loss for +1 bp. Local approximation can diverge for large shifts.","val-note"));
     } catch (e) { output.textContent=e.message; }
   }
   calculate();
@@ -871,6 +871,148 @@ function debtDirectory(rows,at,query="") {
   return {bonds,events,auctions,history};
 }
 
+// TreasuryDirect original fixed-principal auction results. USD amounts are
+// [tendered, accepted]. Keep the printed subtotal separate from competitive bids.
+function treasuryResults(through,term="",query="") {
+  if(typeof through!=="string" || !/^\d{4}-\d\d-\d\d$/.test(through) ||
+      !Number.isFinite(Date.parse(through)) || new Date(through).toISOString().slice(0,10)!==through ||
+      !["","3","10","30"].includes(term) || typeof query!=="string" || query.length>80)
+    throw Error("Choose a valid date and Treasury term.");
+  const releases=[
+    {pdf:"R_20260210_2",term:3,series:"AK-2029",coupon:3.5,high:3.518,clean:99.948932,accrued:0.19337,
+      bid:[151909720000,57729734400],other:[165278500,165278500],fima:[105000000,105000000],subtotal:[152179998500,58000012900],cover:2.62,
+      dealer:[85688000000,6313424000],direct:[21633000000,18425590400],indirect:[44588720000,32990720000],
+      release:"2026-02-10",issue:"2026-02-17",dated:"2026-02-15",next:"2026-08-15",maturity:"2029-02-15"},
+    {pdf:"R_20260211_2",term:10,series:"B-2036",coupon:4.125,high:4.177,clean:99.578196,accrued:0.2279,
+      bid:[100115133000,41834683000],other:[165357500,165357500],fima:[0,0],subtotal:[100280490500,42000040500],cover:2.39,
+      dealer:[57120000000,5595700000],direct:[11451000000,9236850000],indirect:[31544133000,27002133000],
+      release:"2026-02-11",issue:"2026-02-17",dated:"2026-02-15",next:"2026-08-15",maturity:"2036-02-15"},
+    {pdf:"R_20260212_3",term:30,series:"Bonds of February 2056",coupon:4.75,high:4.75,clean:99.999398,accrued:0.26243,
+      bid:[66513037000,24961985000],other:[38086800,38086800],fima:[0,0],subtotal:[66551123800,25000071800],cover:2.66,
+      dealer:[31548100000,1468440000],direct:[10187100000,6035250000],indirect:[24777837000,17458295000],
+      release:"2026-02-12",issue:"2026-02-17",dated:"2026-02-15",next:"2026-08-15",maturity:"2056-02-15"},
+    {pdf:"R_20260511_3",term:3,series:"AN-2029",coupon:3.875,high:3.965,clean:99.747787,accrued:0,
+      bid:[146914420000,57599404500],other:[200595700,200595700],fima:[200000000,200000000],subtotal:[147315015700,58000000200],cover:2.54,
+      dealer:[85456000000,9737000000],direct:[14626000000,11600454500],indirect:[46832420000,36261950000],
+      release:"2026-05-11",issue:"2026-05-15",dated:"2026-05-15",next:"2026-11-15",maturity:"2029-05-15"},
+    {pdf:"R_20260512_3",term:10,series:"C-2036",coupon:4.375,high:4.468,clean:99.256552,accrued:0,
+      bid:[100759818000,41869018000],other:[131024400,131024400],fima:[0,0],subtotal:[100890842400,42000042400],cover:2.4,
+      dealer:[55974000000,5015000000],direct:[12418500000,10078500000],indirect:[32367318000,26775518000],
+      release:"2026-05-12",issue:"2026-05-15",dated:"2026-05-15",next:"2026-11-15",maturity:"2036-05-15"},
+    {pdf:"R_20260513_2",term:30,series:"Bonds of May 2056",coupon:5,high:5.046,clean:99.292811,accrued:0,
+      bid:[57504603000,24937681600],other:[62324000,62324000],fima:[0,0],subtotal:[57566927000,25000005600],cover:2.3,
+      dealer:[30894500000,2907060000],direct:[6770900000,5420900000],indirect:[19839203000,16609721600],
+      release:"2026-05-13",issue:"2026-05-15",dated:"2026-05-15",next:"2026-11-15",maturity:"2056-05-15"}
+  ];
+  const match=query.trim().toLowerCase();
+  return releases.filter(r=>r.release<=through && (!term || +term===r.term) &&
+    [r.series,r.issue,r.release,r.maturity].some(s=>s.toLowerCase().includes(match))).reverse();
+}
+
+function treasuryReprice(r,shift=0) {
+  if(!Number.isFinite(shift) || Math.abs(shift)>1000) throw Error("Enter a yield change within ±1,000 bp.");
+  const check=ok=>{if(!ok) throw Error("Treasury result does not reconcile. Check the dated notice.");};
+  const date=x=>typeof x==="string" && /^\d{4}-\d\d-\d\d$/.test(x) &&
+    Number.isFinite(Date.parse(x)) && new Date(x).toISOString().slice(0,10)===x;
+  check(r && [r.release,r.dated,r.issue,r.next,r.maturity].every(date) && r.release<=r.issue &&
+    r.dated<=r.issue && r.issue<r.next && r.next<r.maturity &&
+    [3,10,30].includes(r.term) && r.maturity===(+r.dated.slice(0,4)+r.term)+r.dated.slice(4) &&
+    [r.clean,r.coupon,r.high,r.accrued,r.cover].every(n=>Number.isFinite(n) && n>=0) && r.clean>0);
+  const classes=[r.dealer,r.direct,r.indirect];
+  for(const bids of [r.bid,r.other,r.fima,r.subtotal,...classes])
+    check(Array.isArray(bids) && bids.length===2 && bids.every(v=>Number.isSafeInteger(v) && v>=0) && bids[0]>=bids[1]);
+  for(const i of [0,1]) {
+    check(classes.reduce((sum,pair)=>sum+pair[i],0)===r.bid[i]);
+    check(r.bid[i]+r.other[i]+r.fima[i]===r.subtotal[i]);
+  }
+  check(r.bid[1]>0 && +(r.subtotal[0]/r.subtotal[1]).toFixed(2)===r.cover);
+  // 31 CFR 356 App. B, non-indexed notes and bonds. Discount the first
+  // interval using simple interest and all subsequent half-years geometrically.
+  const span=Date.parse(r.next)-Date.parse(r.dated);
+  const couponEnd=new Date(r.dated);
+  couponEnd.setUTCMonth(couponEnd.getUTCMonth()+6);
+  check(couponEnd.toISOString().slice(0,10)===r.next);
+  const fraction=(Date.parse(r.next)-Date.parse(r.issue))/span;
+  const pay=r.coupon/2, accrued=pay*(1-fraction);
+  function price(yieldPct) {
+    const rate=yieldPct/200;
+    let value=100;
+    for(let i=1;i<r.term*2;i++) value=(value+pay)/(1+rate);
+    // At the first coupon date the current coupon is due, plus all future flows.
+    return (value+pay)/(1+fraction*rate)-accrued;
+  }
+  const clean=price(r.high);
+  check(+clean.toFixed(6)===r.clean && +(10*accrued).toFixed(5)===r.accrued);
+  let lower=-10,upper=50;
+  for(let i=0;i<70;i++) {
+    const mid=(lower+upper)/2;
+    if(price(mid)>r.clean) lower=mid;
+    else upper=mid;
+  }
+  const ytm=(lower+upper)/2;
+  check(+ytm.toFixed(3)===r.high);
+  const shifted=price(r.high+shift/100);
+  return {competitive:r.bid[0]/r.bid[1],shares:classes.map(pair=>100*pair[1]/r.bid[1]),
+    fraction,accrued,clean,ytm,shifted,change:shifted-clean};
+}
+
+function publishedTreasuryAuctions(panel) {
+  const box=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  box.id="treasury-auction-results";
+  const through=tn("input"), term=tn("select"), search=tn("input"), shift=tn("input");
+  through.type="date";
+  through.value=through.max=report.as_of;
+  term.add(new Option("All terms",""));
+  for(const t of [3,10,30]) term.add(new Option(t+" years",t));
+  search.type="search";
+  search.maxLength=80;
+  Object.assign(shift,{type:"number",min:"-1000",max:"1000",step:"any",value:"0"});
+  for(const [label,input] of [["Results through",through],["Original term",term],["Series or date",search],["Auction shift (bp)",shift]]) {
+    const wrap=tn("label",label+" ");
+    wrap.append(input);
+    controls.append(wrap);
+  }
+  const status=tn("p",undefined,"val-note"), listing=tn("div"), detail=tn("div");
+  status.setAttribute("role","status");
+  let selected="";
+  function draw() {
+    listing.replaceChildren();
+    detail.replaceChildren();
+    try {
+      if(!through.value || through.value>report.as_of) throw Error("Use a date within this report.");
+      const rows=treasuryResults(through.value,term.value,search.value).map(r=>[r,treasuryReprice(r,shift.valueAsNumber)]);
+      status.textContent=rows.length+" selected original issues · Historical TreasuryDirect results by publication date. USD per 100 face unless noted.";
+      if(!rows.length) {selected="";return;}
+      if(!rows.some(([r])=>r.pdf===selected)) selected=rows[0][0].pdf;
+      const [r,m]=rows.find(([r])=>r.pdf===selected);
+      listing.append(terminalTable(["Auction","Series","Term","Coupon","Maturity","Clean","High yield","Treasury cover","Competitive ×"],
+        rows.map(([x,y])=>{
+          const button=tb(x.release,()=>{selected=x.pdf;draw();});
+          button.setAttribute("aria-pressed",String(x.pdf===selected));
+          return [button,x.series,x.term+"Y",x.coupon.toFixed(3)+"%",x.maturity,x.clean.toFixed(6),x.high.toFixed(3)+"%",
+            x.cover.toFixed(2),y.competitive.toFixed(3)];
+        })));
+      const usd=v=>v.toLocaleString("en-US");
+      detail.append(tn("h4",r.series+" · Dated "+r.dated+" · Issued "+r.issue+" · Next coupon "+r.next),
+        terminalTable(["Bids","Tendered USD","Accepted USD","Of competitive awards"],
+          [["Primary dealer",r.dealer],["Direct",r.direct],["Indirect",r.indirect],["Competitive",r.bid],
+            ["Noncompetitive",r.other],["FIMA",r.fima],["Treasury subtotal",r.subtotal]]
+            .map(([name,pair],i)=>[name,usd(pair[0]),usd(pair[1]),i<3?m.shares[i].toFixed(2)+"%":"—"])),
+        tn("p","Headline cover includes noncompetitive and FIMA tenders and excludes SOMA. The competitive ratio uses only the first three classes.","val-note"),
+        terminalTable(["Implied YTM","Repriced clean","Accrued per 1,000","Yield shift","Scenario clean","Change per 100"],
+          [[m.ytm.toFixed(6)+"%",m.clean.toFixed(6),r.accrued.toFixed(5),shift.value+" bp",m.shifted.toFixed(6),m.change.toFixed(6)]]),
+        tn("p","YTM uses the published clean price. The scenario shifts the quoted high yield and holds the settlement date fixed. Simple interest to the first coupon, then semiannual compounding.","val-note"),
+        connectedLink("Treasury result ↗","https://www.treasurydirect.gov/instit/annceresult/press/preanre/2026/"+r.pdf+".pdf"),
+        " · ",connectedLink("31 CFR 356, Appendix B ↗","https://www.treasurydirect.gov/files/laws-and-regulations/auction-regulations-uoc/31-cfr-part-356.pdf#page=31"));
+    } catch(e) {status.textContent=e.message;}
+  }
+  through.oninput=term.onchange=search.oninput=shift.oninput=draw;
+  controls.append(tb("Reset auction shift",()=>{shift.value="0";draw();}));
+  box.append(tn("summary","Treasury auctions · Bidding, allocation and yield checks"),controls,status,listing,detail);
+  panel.append(box);
+  draw();
+}
+
 function debtDirectoryPanel() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="debt-directory";
@@ -931,6 +1073,7 @@ function debtDirectoryPanel() {
     tn("p","Bond · issue, maturity, couponPct, seniority, currency. Municipal · category, event, filed UTC. Auction · announced UTC, reopening flag, settlement, results UTC (null pending), tendered, accepted, highYieldPct and allocations [dealers, direct, indirect] or null.","val-note"));
   panel.append(tn("summary","Debt search · bonds, municipal disclosures and Treasury auctions"));
   if(report.sec_issuers) publishedIssuerDebt(panel);
+  publishedTreasuryAuctions(panel);
   const local=tn("details");
   local.append(tn("summary","Optional private instruments and auction results"),
     tn("p","Private sample · Competitive cover uses comparable competitive bids only. High yield is an auction result. Calendar dates do not confirm redemption.","val-note"),
