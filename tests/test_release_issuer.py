@@ -43,6 +43,17 @@ def replay(root):
         point = dict(end="2026-10-22", val=COUNT, filed="2026-10-28", form="10-Q", accn=ACCESSION)
         facts = {"cik": 789019, "facts": {"dei": {
             "EntityCommonStockSharesOutstanding": {"units": {"shares": [point]}}}}}
+        # Note 2 is presented in millions. Companyfacts supplies whole shares.
+        # These are quarterly weighted averages, distinct from the DEI cover fact.
+        quarter = dict(start="2026-07-01", end="2026-09-30", filed="2026-10-28",
+                       form="10-Q", accn=ACCESSION, fy=2027, fp="Q1")
+        facts["facts"]["us-gaap"] = {
+            tag: {"units": {"shares": [dict(quarter, val=millions * 1_000_000)]}}
+            for tag, millions in (
+                ("WeightedAverageNumberOfSharesOutstandingBasic", 7426),
+                ("WeightedAverageNumberOfDilutedSharesOutstanding", 7446),
+            )
+        }
         import_companyfacts(db, facts, meta(facts, INDEX))
 
         def generate(folder, as_of):
@@ -108,6 +119,9 @@ class MicrosoftShareSource(unittest.TestCase):
         expect(page.locator("#terminal-selected")).to_contain_text("MSFT")
         panel = page.locator("#terminal-filing")
         link = panel.locator("a", has_text="Open share-count filing index")
+        bridge = panel.locator("#eps-share-bridge")
+        if folder != "eligible":
+            expect(bridge).to_have_count(0)
         if folder == "filed":
             self.assertFalse(row["share_filing"])
             expect(link).to_have_count(0)
@@ -123,6 +137,14 @@ class MicrosoftShareSource(unittest.TestCase):
             expect(panel).to_contain_text("2026-10-22 / 2026-10-28")
             if folder == "eligible":
                 expect(panel).to_contain_text("2026-10-28 / 2026-09-30")
+                expect(bridge).to_be_visible()
+                expect(bridge.locator("tbody tr")).to_have_count(1)
+                expect(bridge.locator("tbody td")).to_have_text([
+                    "2026-07-01 to 2026-09-30", "7,426,000,000", "7,446,000,000",
+                    "20,000,000", "0.27%",
+                ])
+                expect(bridge).to_contain_text("SEC 10-Q · " + ACCESSION + " · Filed 2026-10-28")
+                expect(bridge).not_to_contain_text("7,426,194,552")
             else:
                 expect(panel).not_to_contain_text("2026-10-28 / 2026-09-30")
         page.keyboard.press("Control+k")
@@ -134,6 +156,9 @@ class MicrosoftShareSource(unittest.TestCase):
         expect(panel).to_be_visible()
         self.assertNotIn(ACCESSION, panel.inner_html())
         expect(link).to_have_count(0)
+        expect(bridge).to_have_count(0)
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.assertFalse(errors)
+        print(width, folder, "MSFT Note 2 EPS denominator and DEI separation passed", flush=True)
         print(width, folder, "MSFT official DEI replay and issuer change passed", flush=True)
         page.close()
