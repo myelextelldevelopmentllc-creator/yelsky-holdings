@@ -2158,6 +2158,212 @@ function mountFilingLanguages(panel) {
   };
 }
 
+// Each entry describes one filed document. Year-end and event dates never open the cutoff.
+const relationshipIssuers={
+  "0000021344":"The Coca-Cola Company",
+  "0000077476":"PepsiCo, Inc.",
+  "0001490281":"Groupon, Inc.",
+  "0001045609":"Prologis, Inc."
+};
+const relationshipKinds={
+  competition:"Competitors",auditor:"Auditor history",
+  subsidiaries:"Subsidiaries",ventures:"Unconsolidated ventures"
+};
+
+function issuerRelationships(records,before,through) {
+  const filed=filedRecords(records,before,through);
+  const valid=x=>{if(!x) throw Error("Inconsistent issuer relationship evidence.");};
+  const text=x=>typeof x==="string" && x.trim()===x && x.length>0 && x.length<=180;
+  const day=x=>text(x) && /^\d{4}-\d\d-\d\d$/.test(x) &&
+    Number.isFinite(Date.parse(x)) && new Date(x).toISOString().slice(0,10)===x;
+  const count=x=>Number.isSafeInteger(x) && x>=0 && x<1e9;
+  const percent=x=>Number.isFinite(x) && x>=0 && x<=100;
+  const unique=new Set(), prior=new Map();
+  const result=[];
+  for(const r of filed) {
+    const {cik,period,kind}=r;
+    valid(text(kind) && Object.hasOwn(relationshipIssuers,cik) && Object.hasOwn(relationshipKinds,kind) &&
+      day(period) && period<=r.filed && (r.form==="10-K" || (kind==="auditor" && r.form==="8-K")));
+    const key=[cik,kind,period].join("/");
+    valid(!unique.has(key));
+    unique.add(key);
+    const item={...r,issuer:relationshipIssuers[cik],label:relationshipKinds[kind]};
+    if(kind==="competition") {
+      valid(text(r.scope) && text(r.competitor) && r.competitor!==cik &&
+        Object.hasOwn(relationshipIssuers,r.competitor));
+      const other=filed.filter(x=>x.kind===kind && x.cik===r.competitor && x.competitor===cik &&
+        day(x.period) && x.period.slice(0,4)===period.slice(0,4));
+      valid(other.length<=1);
+      item.other=other[0] || null;
+    } else if(kind==="auditor") {
+      valid(Array.isArray(r.events) && r.events.length>0);
+      let last="";
+      for(const e of r.events) {
+        valid(Array.isArray(e) && e.length===3 && day(e[0]) && e[0]>=period &&
+          e[0]<=r.filed && e[0]>last && text(e[2]) &&
+          (r.form==="8-K"?["Dismissal","Engagement"].includes(e[1]):e[1]==="Audit report"));
+        last=e[0];
+      }
+      if(r.form==="10-K") {
+        valid(r.events.length===1 && Number.isInteger(r.since) && r.since>=1800 &&
+          r.since<=Number(period.slice(0,4)));
+        const action=prior.get(cik);
+        if(action && action.events.some(e=>e[1]==="Engagement" && e[2]===r.events[0][2] &&
+            e[0].slice(0,4)===String(r.since))) item.engagement=action;
+      } else {
+        valid(r.since==null);
+        prior.set(cik,r);
+      }
+    } else if(kind==="subsidiaries") {
+      valid(text(r.direct) && r.direct!==item.issuer && count(r.domestic) && count(r.foreign) &&
+        Array.isArray(r.entities) && r.entities.length>0);
+      const groups=new Map();
+      for(const e of r.entities) {
+        valid(Array.isArray(e) && text(e[0]) && text(e[1]) && (e.length===2 ||
+          (e.length===4 && ["domestic","foreign","all"].includes(e[2]) && count(e[3]))));
+        const group=e[2]||"named",old=groups.get(e[0]);
+        if(old) valid(old[0]===e[1] && old[1]!==group &&
+          [old[1],group].sort().join()==="domestic,foreign");
+        groups.set(e[0],[e[1],old?"both":group]);
+      }
+      const previous=prior.get(cik+"/subs");
+      item.named=groups.size;
+      item.total=r.domestic+r.foreign;
+      if(previous && previous.direct===r.direct && previous.period<period) item.previous=previous;
+      prior.set(cik+"/subs",r);
+    } else {
+      valid(day(r.prior) && r.prior<period && r.unit==="USD thousands" &&
+        Array.isArray(r.total) && r.total.length===2 && r.total.every(count) &&
+        Array.isArray(r.ventures) && r.ventures.length>0);
+      const names=new Set(),sums=[0,0];
+      item.interests=r.ventures.map(e=>{
+        valid(Array.isArray(e) && e.length===5 && text(e[0]) && !names.has(e[0]));
+        names.add(e[0]);
+        const [name,a,b,old,amount]=e;
+        valid(((a===null && old===null) || (percent(a) && count(old))) && percent(b) && count(amount));
+        if(old!==null) sums[0]+=old;
+        sums[1]+=amount;
+        return {name,a,b,old,amount,points:a===null?null:Number((b-a).toFixed(4))};
+      });
+      valid(sums.every((sum,i)=>sum===r.total[i]));
+    }
+    result.push(item);
+  }
+  return result.reverse();
+}
+
+function mountIssuerRelationships(panel) {
+  const box=tn("details",undefined,"health-section");
+  box.id="issuer-relationships";
+  box.append(tn("summary","Competitors · Auditor history · Subsidiaries and ventures"));
+  panel.append(box);
+  box.ontoggle=()=>{
+    if(!box.open || box.childElementCount>1) return;
+    const bar=tn("div",undefined,"monitor-controls"),output=tn("div"),status=tn("p","","val-note");
+    status.setAttribute("role","status");
+    const date=tn("input"),issuer=tn("select"),kind=tn("select"),search=tn("input");
+    date.type="date";
+    date.max=date.value=report.as_of;
+    search.type="search";
+    search.maxLength=100;
+    for(const [title,control] of [["Filed through",date],["Reporting issuer",issuer],
+      ["Relationship",kind],["Name or jurisdiction",search]]) {
+      const label=tn("label",title+" ");
+      control.setAttribute("aria-label",title);
+      label.append(control);
+      bar.append(label);
+    }
+    const number=x=>x==null?"—":x.toLocaleString("en-US");
+    const signed=x=>(x>0?"+":"")+number(x);
+    const filing=(r,anchor="")=>documentLink(r.form+" · "+r.section+" · "+r.filed,
+      r.source+(anchor?"#:~:text="+encodeURIComponent(anchor):""));
+    function draw() {
+      const oldIssuer=issuer.value,oldKind=kind.value;
+      output.replaceChildren();
+      issuer.replaceChildren();
+      kind.replaceChildren();
+      issuer.disabled=kind.disabled=search.disabled=true;
+      let records;
+      try {records=issuerRelationships(report.issuer_relationships,report.as_of,date.value);}
+      catch {
+        status.textContent=date.value && date.validity.valid?"Could not verify relationship records.":
+          "Choose a filing cutoff through "+report.as_of+".";
+        return;
+      }
+      if(!records.length) {status.textContent="No relationship filings at this cutoff.";return;}
+      const ids=[...new Set(records.map(r=>r.cik))];
+      for(const cik of ids) issuer.add(new Option(relationshipIssuers[cik],cik));
+      if(ids.includes(oldIssuer)) issuer.value=oldIssuer;
+      const selected=records.filter(r=>r.cik===issuer.value);
+      const kinds=[...new Set(selected.map(r=>r.kind))];
+      for(const k of kinds) kind.add(new Option(relationshipKinds[k],k));
+      if(kinds.includes(oldKind)) kind.value=oldKind;
+      issuer.disabled=kind.disabled=search.disabled=false;
+      const q=search.value.trim().toLowerCase();
+      const matches=(...values)=>values.join(" ").toLowerCase().includes(q);
+      const pct=x=>x==null?"—":x.toFixed(1)+"%";
+      let shown=0;
+      for(const r of selected.filter(x=>x.kind===kind.value)) {
+        const lead=tn("p"),body=tn("div");
+        const table=(headers,rows)=>{
+          if(rows.length) {
+            shown+=rows.length;
+            body.append(terminalTable(headers,rows));
+          }
+        };
+        let anchor;
+        if(r.kind==="competition") {
+          const name=relationshipIssuers[r.competitor];
+          if(!matches(name,r.scope)) continue;
+          anchor=name;
+          table(["Named company","Issuer description","Other company’s filing"],[
+            [name,r.scope,r.other?filing(r.other,r.issuer):"No reciprocal filing in this selection"]]);
+          body.append(tn("p","Each issuer describes its own competition. Fiscal year endings differ. "+
+            "These statements establish neither market share nor comparable valuation.","val-note"));
+        } else if(r.kind==="auditor") {
+          anchor=r.events[0][2];
+          table(["Date","Event","Firm","Corroboration"],r.events.filter(e=>matches(...e)).map(e=>
+            [e[0],e[1],e[2],r.engagement?filing(r.engagement):"—"]));
+          if(r.since) body.append(tn("p","The audit report states service since "+r.since+
+            ". The report signature date and engagement date are separate events.","val-note"));
+        } else if(r.kind==="subsidiaries") {
+          anchor=r.direct;
+          const prev=r.previous;
+          const change=prev?" · "+signed(r.total-prev.domestic-prev.foreign)+" from "+prev.period:"";
+          body.append(tn("p",r.direct+" is a direct subsidiary of "+r.issuer+". The partnership reports "+
+            number(r.domestic)+" domestic and "+number(r.foreign)+" foreign subsidiaries ("+number(r.total)+change+
+            "). "+r.named+" additional entities named in the exhibit. Group counts can overlap. Do not sum these rows.","val-note"));
+          table(["Named entity","Organization","Subsidiary scope","Reported count","Evidence"],
+            r.entities.filter(e=>matches(e[0],e[1],e[2])).map(e=>[e[0],e[1],e[2]||"Named only",number(e[3]),
+              documentLink("Exhibit 21.1",r.source+"#:~:text="+encodeURIComponent(e[0]))]));
+        } else {
+          anchor="Unconsolidated Co-Investment Ventures";
+          body.append(tn("p","Investments and advances · "+r.unit+" · full table "+number(r.total[0])+
+            " on "+r.prior+" and "+number(r.total[1])+" on "+r.period+
+            ". Ownership changes are percentage points. A dash preserves a missing comparison. No control inferred.","val-note"));
+          table(["Venture",r.prior,r.period,"Δ pp","Prior amount","Amount"],
+            r.interests.filter(e=>matches(e.name)).map(e=>[e.name,pct(e.a),pct(e.b),
+              e.points==null?"—":signed(e.points),number(e.old),number(e.amount)]));
+        }
+        if(!body.querySelector("table")) continue;
+        lead.append(tn("span",(r.form==="8-K"?"First event ":"Period ended ")+r.period+" · "),
+          filing(r,anchor),tn("span"," · "),documentLink(r.accession,r.index));
+        output.append(lead,body);
+      }
+      for(const c of output.querySelectorAll("th:first-child,td:first-child")) {
+        c.style.whiteSpace="normal";
+        c.style.overflowWrap="anywhere";
+      }
+      status.textContent="CIK "+issuer.value+" · "+shown+" matching rows · Selected historical filings before "+
+        report.as_of+". Check the filing index for amendments. This collection does not establish current relationships.";
+    }
+    date.oninput=search.oninput=draw;
+    issuer.onchange=kind.onchange=()=>{search.value="";draw();};
+    box.append(bar,status,output);
+    draw();
+  };
+}
+
 function initDisclosurePairs() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="disclosure-pairs";
@@ -2237,7 +2443,8 @@ function initDisclosurePairs() {
     tn("p","Use one JSON object per anchored passage in an array. Required text fields are issuer, source, document, anchor, original, published and known. Use YYYY-MM-DD dates. Optional english requires englishAnchor, englishKnown and translation (submitted, human or AI). Derived text never changes the original."),
     tn("p","Optional tender object fields are offer, event (offer, amendment, withdrawal or result), bidder, target, terms, start and end. Optional proceeds fields are placement (public or private), use, asOf, unit, planned and actual. Use whole amounts as digit strings in identical units or null for unknown actuals. A difference does not establish available cash."));
   controls.append(tb("Clear disclosures",clear));
-  panel.append(tn("summary","Bilingual disclosures · Tender offers and proceeds"));
+  panel.append(tn("summary","Bilingual disclosures · Tender offers and proceeds · Issuer relationships"));
+  mountIssuerRelationships(panel);
   mountFilingLanguages(panel);
   mountPublicOffers(panel);
   const local=tn("details");

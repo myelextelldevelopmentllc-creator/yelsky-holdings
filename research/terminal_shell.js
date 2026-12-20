@@ -47,7 +47,7 @@ function researchDestinations() {
     ["atlas", "energy-assets", "Energy facilities", "power infrastructure issuer assets"],
     ["atlas", "global-releases", "Regional releases", "climate trade electricity"],
     ["risk", "option-risk", "Options and implied volatility", "greeks derivatives"],
-    ["identity", "disclosure-pairs", "Bilingual disclosures", "tender offers procurement"],
+    ["identity", "disclosure-pairs", "Bilingual disclosures", "tender offers procurement competitors auditors history subsidiaries ventures relationships"],
     ["identity", "commodity-codes", "Commodity classification", "codes converter"],
     ["identity", "trade-exposure", "Trade requirements", "tariffs policy exposure"],
     ["identity", "uk-register", "Companies House", "UK register company lookup charges"],
