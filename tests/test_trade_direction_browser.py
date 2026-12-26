@@ -38,7 +38,7 @@ class TradeDirectionBrowser(unittest.TestCase):
                 thread.start()
                 try:
                     browser = pw.chromium.launch()
-                    for width in (390, 1280, 1440, 1920, 2560, 3440):
+                    for width in (320, 390, 1280, 1440, 1920, 2560, 3440):
                         with self.subTest(width=width):
                             self.check(browser, f"http://127.0.0.1:{server.server_port}/", width)
                     browser.close()
@@ -86,7 +86,13 @@ class TradeDirectionBrowser(unittest.TestCase):
             panel.get_by_label("Trade JSON").set_input_files(
                 dict(name="trade.json", mimeType="application/json", buffer=json.dumps(packet).encode()))
             expect(panel).to_contain_text("Partner HHI 5,200")
-            day = panel.get_by_label("Known through")
+            # The private calendar and the public services release clock
+            # belong to different datasets. Editing one must not change the other.
+            services = panel.get_by_label("Services known through ET", exact=True)
+            expect(services).to_have_attribute("type", "datetime-local")
+            services_before = services.input_value()
+            day = panel.get_by_label("Known through", exact=True)
+            expect(day).to_have_attribute("type", "date")
             day.fill("2025-12-31")
             expect(panel).to_contain_text("Partner coverage 60%")
             expect(panel).to_contain_text("mirrors 1/1")
@@ -98,6 +104,7 @@ class TradeDirectionBrowser(unittest.TestCase):
             expect(panel).not_to_contain_text("MEX")
             panel.get_by_text("Clear trade", exact=True).click()
             expect(panel.locator("table")).to_have_count(0)
+            expect(services).to_have_value(services_before)
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+2"))
             self.assertEqual(errors, [])
         finally:
