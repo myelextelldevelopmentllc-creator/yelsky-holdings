@@ -1114,6 +1114,118 @@ function crudeImportCSV(study) {
         c.named,c.quantified,c.sum,c.share])])];
 }
 
+// Taiwan MOF March country-product tables and later all-goods summaries.
+// Date-only issues use the next day. Both timed releases were at 16:00
+// in Taipei, 03:00 Eastern Standard Time on those specific dates.
+const taiwanReceipts=[
+  ["2026-04-16","2026-04-16","a9b61c8f4b4dfed1fc41fcb4692be9bc3beded23be8cfd0abaafcecb816e2b36"],
+  ["2026-11-09T16:00+08:00","2026-11-09T03:00-05:00","9c48dc778e274dfd281ff757c5f92196e6716433656d0bad982bdd1169a69da5"],
+  ["2026-12-09T16:00+08:00","2026-12-09T03:00-05:00","c1f50061e6ac46f437c4b030f91c625563be87dee8e8cbce6293d8c8a868e991"]
+];
+async function reviewedTaiwanTrade(raw,asOf,goods) {
+  const expected=taiwanReceipts.filter(([day])=>day.slice(0,10)<asOf);
+  const invalid=()=>{throw Error("Check the Taiwan trade editions, country labels and official sources.");};
+  if(!serviceDay(asOf) || !Array.isArray(raw) || raw.length!==expected.length) invalid();
+  const editions=structuredClone(raw);
+  for(const [i,issue] of editions.entries()) {
+    if(issue?.published!==expected[i][0] || await publicTradeDigest(issue)!==expected[i][2]) invalid();
+  }
+  const mirror=await reviewedTradeNetwork({goods},asOf);
+  return {editions,asOf,goods:mirror.goods};
+}
+
+function taiwanTradeIssues(book,through) {
+  const issues=book.editions.map((r,i)=>({published:taiwanReceipts[i][1],issue:r}));
+  return availableServiceReleases(issues,book.asOf,through).map(x=>x.issue);
+}
+
+function taiwanConcentration(named,total) {
+  if(!Number.isSafeInteger(total) || total<=0) throw Error("Missing Taiwan product denominator.");
+  const values=named.map(r=>r.value).filter(Number.isSafeInteger);
+  const sum=values.reduce((a,b)=>a+b,0);
+  if(!values.length || sum>total) throw Error("Cannot reconcile named partner coverage.");
+  const squares=list=>list.reduce((a,b)=>a+b*b,0);
+  // Every rounded value and the total can differ from the observation by
+  // half a displayed unit. All omitted shares together are at most the
+  // complement of the minimum named shares. Squaring that combined mass
+  // gives an upper bound irrespective of its distribution among partners.
+  const low=values.map(v=>Math.max(0,2*v-1)/(2*total+1));
+  const high=values.map(v=>Math.min(1,(2*v+1)/(2*total-1)));
+  const remaining=Math.max(0,1-low.reduce((a,b)=>a+b,0));
+  return {count:named.length,stated:values.length,sum,coverage:100*sum/total,unassigned:total-sum,
+    namedHHI:squares(values.map(v=>100*v/total)),
+    lower:Math.floor(10000*squares(low)),upper:Math.min(10000,Math.ceil(10000*(squares(high)+remaining**2)))};
+}
+
+function taiwanMirror(book,through,edition,period,flow,row) {
+  if(!book.goods || edition.month!=="2026-10" || row.name!=="U.S.A." || row.value===null ||
+     !availableServiceReleases([{published:"2026-12-08T08:30-05:00"}],book.asOf,through).length) return null;
+  const us=censusGoodsRows(book.goods,through.slice(0,10),"2026",period.includes("YTD")?"ytd":"oct");
+  const taiwan=us?.rows.find(r=>r.name==="Taiwan"), outbound=flow==="exports";
+  const value=outbound?taiwan?.imports:taiwan?.exports;
+  if(!Number.isFinite(value)) return null;
+  return {value,basis:outbound?"US customs imports":"US F.A.S. exports including re-exports",
+    gap:(outbound?1:-1)*(row.value*10-Math.round(value*10))/10,
+    issue:book.goods.edition+" · Exhibit "+us.exhibit,published:"2026-12-08T08:30-05:00",
+    source:us.source+"#page="+taiwan.page};
+}
+
+function taiwanTradeStudy(book,{through,published,period,flow,product,query=""}) {
+  const edition=taiwanTradeIssues(book,through).find(r=>r.published===published);
+  if(!edition || !["exports","imports"].includes(flow) || typeof query!=="string" || query.length>120 ||
+     !edition.periods.includes(period)) throw Error("Choose an eligible Taiwan report, direction and period.");
+  const grid=edition[flow], col=grid.products.find(p=>p.name===product);
+  if(!col) throw Error("Choose an available product from this Taiwan release.");
+  const i=edition.periods.indexOf(period), values=col.values[i], total=values[0], outbound=flow==="exports";
+  // The final import page changes both India/UK and Belgium/Papua New Guinea.
+  const names=col.partners??grid.partners, chinese=col.chinese??grid.chinese;
+  const detail=grid.table===8 || grid.table===9;
+  const rows=names.map((name,j)=>{
+    const role=j===0?"Total":name==="Other Countries"?"Residual":
+      ["ASEAN","Mainland China & Hong Kong","Europe","Middle East"].includes(name)?"Group":"Country or territory";
+    const value=Number.isSafeInteger(values[j])?values[j]:null;
+    const printed=col.shareTenths?.[i][j];
+    const [from,to]=role!=="Country or territory"?["",""]:outbound?["Taiwan",name]:[name,"Taiwan"];
+    const row={name,role,from,to,original:chinese?.[j],value,mark:value===null?values[j]:"",
+      weight:value===null?null:100*value/total,reported:printed==null?null:printed/10,
+      confidence:value===null?"Zero or unavailable":"Published · rounded"};
+    return {...row,mirror:taiwanMirror(book,through,edition,period,flow,row)};
+  });
+  const match=query.trim().toLowerCase();
+  const stats=taiwanConcentration(rows.filter(r=>r.role==="Country or territory"),total);
+  const residual=rows.find(r=>r.role==="Residual");
+  const month=Number(edition.month.slice(5));
+  return {asOf:book.asOf,through,published,period,product,flow,detail,stats,residual,total,unit:edition.unit,
+    source:edition.source,title:edition.title,table:grid.table,pair:col.pair,
+    attribution:edition.attribution,license:edition.license,notice:edition.notice,terms:edition.licenseUrl,
+    page:grid.pdf+"#page="+col.page,control:grid.control+"#page="+col.totalPage,
+    totalTable:detail?grid.table-2:1,
+    start:(period.includes("YTD")?"2026-01":edition.month)+"-01",
+    end:new Date(Date.UTC(2026,month,0)).toISOString().slice(0,10),
+    basis:outbound?"FOB · destination · includes re-exports":"CIF · origin · includes re-imports",
+    count:rows.length,rows:rows.filter(r=>r.name.toLowerCase().includes(match) || r.original?.includes(match))};
+}
+
+function taiwanTradeCSV(study) {
+  const s=study,c=s.stats;
+  return [["Report before","Known through ET","Published","Publisher","Edition","License","Notice","License URL",
+    "Period","Start","End","Reporter","Flow","Product","Basis","Unit","Geography","Chinese label","Role","From","To",
+    "Value","Mark","Confidence","Taiwan total","Weight percent","Published share percent",
+    "Named economies","Quantified","Named sum","Coverage percent","Printed other","Other mark","Total less named sum",
+    "Named HHI contribution","Country HHI lower bound","Country HHI upper bound","HHI method",
+    "Table","Column pair","Value source","Total table","Total source","Publication source",
+    "US mirror issue","US mirror published","US basis","US mirror USD millions","Exporter less importer USD millions",
+    "US mirror source"],
+    ...s.rows.map(r=>[s.asOf,s.through,s.published,s.attribution,s.title,s.license,s.notice,s.terms,
+      s.period,s.start,s.end,"Taiwan",s.flow,s.product,s.basis,s.unit,r.name,r.original,r.role,r.from,r.to,
+      r.value,r.mark,r.confidence,s.total,r.weight,r.reported,c.count,c.stated,c.sum,c.coverage,
+      s.residual?.value,s.residual?.mark,c.unassigned,c.namedHHI,c.lower,c.upper,
+      "All quantified named economies before filtering · rounding and undistributed remainder bounds",
+      !s.detail && r.role==="Total"?1:s.table,s.pair,!s.detail && r.role==="Total"?s.control:s.page,
+      s.totalTable,s.control,s.source,r.mirror?.issue,r.mirror?.published,r.mirror?.basis,
+      r.mirror?.value,r.mirror?.gap,r.mirror?.source])];
+}
+
 // Country evidence only. Select one product edition, period and reporting basis per file.
 // FT900 Exhibit 18 has a different country set in each direction.
 // A dash represents zero OR less than half the published unit. Keep it
@@ -3016,14 +3128,15 @@ function tradeNetworkGraph(host,study,amount,share,inspect) {
   }
   const chart=tn("div"), partners=tn("div"), hub=tn("div"), routes=tn("div");
   chart.setAttribute("role","group");
-  chart.setAttribute("aria-label",inbound?"Partners to United States":"United States to partners");
+  const reporter=study.reporter??"United States";
+  chart.setAttribute("aria-label",inbound?"Partners to "+reporter:reporter+" to partners");
   const outer="minmax(0,1.5fr)", inner="minmax(0,1fr)";
   Object.assign(chart.style,{display:"grid",alignItems:"center",marginBlock:"12px",
     gridTemplateColumns:(inbound?outer:inner)+" clamp(36px,18%,160px) "+(inbound?inner:outer)});
   Object.assign(partners.style,{display:"grid",gap:"6px",minWidth:"0"});
   Object.assign(hub.style,{padding:"8px 4px",border:"1px solid var(--accent)",borderRadius:"6px",
     textAlign:"center",overflowWrap:"anywhere"});
-  hub.append(tn("strong","United States"),tn("br"),study.flow);
+  hub.append(tn("strong",reporter),tn("br"),study.flow);
   Object.assign(routes.style,{position:"relative",alignSelf:"stretch"});
   chart.append(inbound?partners:hub,routes,inbound?hub:partners);
   const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
@@ -3416,6 +3529,200 @@ function appendCrudeImports(host,raw,asOf) {
   }
 }
 
+function appendTaiwanTrade(host,raw,asOf) {
+  if(raw===undefined || (Array.isArray(raw) && !raw.length && asOf<="2026-04-16")) return;
+  const section=tn("details"), controls=tn("div",undefined,"monitor-controls");
+  const state=tn("p","Checking Taiwan trade releases…","val-note"), output=tn("div");
+  section.id="taiwan-trade";
+  state.setAttribute("role","status");
+  section.append(tn("summary","Taiwan trade · products, partners and concentration"),state);
+  host.append(section);
+  let book,observer,loading=false;
+  section.ontoggle=async()=>{
+    observer?.disconnect();
+    if(!section.open || loading) return;
+    if(!book) {
+      loading=true;
+      try {
+        book=await reviewedTaiwanTrade(raw,asOf,report.census_goods);
+      } catch {
+        state.textContent="Taiwan figures withheld. Check the release dates, values and source labels in a secure report.";
+        return;
+      } finally { loading=false; }
+      section.insertBefore(controls,state);
+      section.append(output);
+    }
+    if(section.open) draw(issue.value?"open":"reset");
+  };
+  function field(title,tag="select") {
+    const label=tn("label",title+" "),input=tn(tag);
+    input.setAttribute("aria-label",title);
+    input.style.maxWidth=label.style.maxWidth="100%";
+    input.style.minWidth=label.style.minWidth="0";
+    label.append(input);
+    controls.append(label);
+    return input;
+  }
+  const time=field("Taiwan known through ET","input"), issue=field("Taiwan publication");
+  const flow=field("Taiwan direction"), product=field("Taiwan product"), period=field("Taiwan period");
+  const query=field("Taiwan partner or group","input");
+  time.type="datetime-local";
+  time.value=time.max=asOf+"T00:00";
+  query.type="search";
+  query.maxLength=120;
+  const download=tb("Export Taiwan CSV",()=>draw("export"));
+  controls.append(download,tb("Latest Taiwan trade",()=>{time.value=time.max;draw("reset");}));
+  time.oninput=()=>draw("reset");
+  issue.onchange=()=>draw("issue");
+  flow.onchange=()=>draw("flow");
+  period.onchange=product.onchange=query.oninput=()=>draw("filter");
+  const amount=n=>n.toLocaleString("en-US");
+  const share=w=>w===null?"—":w>0 && w<.001?"<0.001%":w.toFixed(3)+"%";
+  const price=r=>r.value===null?r.mark:amount(r.value);
+  function link(title,url) {
+    const a=tn("a",title+" ↗");
+    a.href=url;
+    a.target="_blank";
+    a.rel="noopener noreferrer";
+    return a;
+  }
+  function render(s) {
+    const c=s.stats;
+    state.textContent=s.rows.length+" of "+s.count+" reported rows · "+s.title+" · Released "+s.published+
+      (s.detail?" · Day only. Available from the following day.":" · 03:00 ET on the release date.");
+    const head=tn("p"), credit=tn("p",undefined,"val-note");
+    head.append(tn("strong","Taiwan "+s.flow+" · "+s.product+" · "+amount(s.total)+" "+s.unit),
+      tn("br"),s.start+" – "+s.end+" · "+s.basis,tn("br"),
+      link("Table "+s.table+(s.pair?" · pair "+s.pair:""),s.page)," · ",
+      link("Total · Table "+s.totalTable,s.control)," · ",link("Publication",s.source));
+    credit.append(s.attribution," · ",link(s.license,s.terms),tn("br"),s.notice);
+    output.append(head,tn("p",s.detail?
+      "Detailed monthly tables. The 40 named partners differ by direction. Product definitions can overlap. "+
+      "The full-width dash － means zero or unavailable and receives no calculated weight.":
+      "All-goods summary. The ministry lists three individual partners alongside groups. Groups can overlap other breakdowns and are excluded from country concentration.","val-note"));
+    const coverage=tn("p");
+    coverage.append(tn("strong","Named coverage "+share(c.coverage)),
+      " · "+c.stated+" of "+c.count+" named economies quantified · "+amount(c.sum)+" / "+amount(s.total)+
+      " "+s.unit,tn("br"),"Total less quantified countries "+amount(c.unassigned)+
+      " · Other Countries "+(s.residual?price(s.residual):"not separately reported"));
+    const bounds=tn("p");
+    bounds.append(tn("strong","Country HHI range "+amount(c.lower)+"–"+amount(c.upper)),
+      " · Named contribution "+c.namedHHI.toFixed(2)+" points");
+    output.append(coverage,bounds,tn("p","Weights use the full Taiwan total for this product, flow and period. "+
+      "Filters preserve the denominator and concentration. The Herfindahl–Hirschman Index sums squared percentage shares. "+
+      "The lower bound uses the smallest named shares allowed by rounding. The upper bound allows all remaining trade to sit with one economy. "+
+      "Neither a company relationship nor consumption dependence can be inferred.","val-note"));
+    if(!s.rows.length) {
+      output.append(tn("p","No geography matches in this table."),credit);
+      return;
+    }
+    const graph=tn("div"), focus=tn("p");
+    focus.setAttribute("aria-live","polite");
+    output.append(graph,focus);
+    const countries=s.rows.filter(r=>r.role==="Country or territory")
+      .sort((a,b)=>(b.value??-1)-(a.value??-1) || a.name.localeCompare(b.name));
+    function inspect(row) {
+      focus.replaceChildren(tn("strong",row.from+" → "+row.to)," · ",
+        row.value===null?row.mark+" · No weight":price(row)+" / "+amount(s.total)+" = "+share(row.weight),
+        " · "+s.unit+" · "+row.confidence);
+    }
+    if(countries.length) observer=tradeNetworkGraph(graph,{rows:countries,flow:s.flow,reporter:"Taiwan",
+      graphHint:"Choose a partner to see its share.",unitSuffix:" "+s.unit},amount,share,inspect);
+    else graph.append(tn("p","Aggregates stay in the ledger. Only individual partners have links.","val-note"));
+    const us=countries.find(r=>r.mirror);
+    if(us) {
+      const x=us.mirror, mirror=tn("p");
+      mirror.append(tn("strong","U.S.A. · same direction from two reporters"),tn("br"),
+        "Taiwan "+s.basis+" "+price(us)+" · "+x.basis+" "+amount(x.value)+gapLabel(x.gap),tn("br"),
+        link("US Census Bureau and BEA · "+x.issue,x.source)," · Published "+x.published);
+      output.append(mirror,tn("p","Valuation, origin, final destination, transit, re-exports, timing and rounding can explain differences. "+
+        "A gap alone cannot establish misreporting.","val-note"));
+    } else output.append(tn("p","No eligible matching foreign report for these rows. Opposite-direction trade is a different flow.","val-note"));
+    const grid=terminalTable(["Partner or group",s.unit,"Share of total",...(s.detail?[]:["Published share"]),"Evidence"],s.rows.map(r=>{
+      const title=tn("div");
+      if(r.from) {
+        const button=tb(r.name,()=>{
+          if(observer) observer.select(r);
+          else inspect(r);
+          focus.scrollIntoView({block:"nearest"});
+        });
+        button.style.whiteSpace="normal";
+        title.append(button);
+      } else title.append(tn("strong",r.name));
+      if(r.original) title.append(tn("br"),r.original);
+      title.append(tn("br"),r.role);
+      return [title,price(r),share(r.weight),...(s.detail?[]:[r.reported===null?"—":r.reported.toFixed(1)+"%"]),
+        link("Table "+(!s.detail && r.role==="Total"?1:s.table),!s.detail && r.role==="Total"?s.control:s.page)];
+    }));
+    grid.tabIndex=0;
+    grid.style.maxHeight="28rem";
+    grid.setAttribute("role","region");
+    grid.setAttribute("aria-label","Taiwan partner ledger");
+    grid.querySelector("table").classList.add("wdi-observations");
+    grid.querySelectorAll("tbody td:first-child").forEach(cell=>cell.classList.add("wdi-description"));
+    output.append(grid,tn("p","The CSV includes all matching rows, public cutoffs, source receipts and unfiltered weights. "+
+      "These dated releases may be revised. No private import required.","val-note"),credit);
+    download.disabled=false;
+    function gapLabel(gap) {
+      return " · Exporter less importer "+(gap>0?"+":"")+gap.toLocaleString("en-US",
+        {minimumFractionDigits:1,maximumFractionDigits:1})+" USD millions";
+    }
+  }
+  function draw(action) {
+    observer?.disconnect();
+    observer=null;
+    output.replaceChildren();
+    download.disabled=true;
+    const clear=()=>{for(const field of [issue,period,product,flow]) field.replaceChildren();};
+    try {
+      if(report.as_of!==asOf) throw Error("Reopen this report before reviewing Taiwan trade.");
+      const through=time.value, choices=taiwanTradeIssues(book,through);
+      if(!choices.length) {
+        clear();
+        state.textContent="No eligible Taiwan edition by this time.";
+        return;
+      }
+      const reset=action==="reset";
+      if(reset) {
+        issue.replaceChildren(...choices.slice().reverse().map(r=>new Option(r.month+
+          (r.published.length===10?" · Products by country":" · All-goods summary"),r.published)));
+        flow.replaceChildren(new Option("Exports from Taiwan","exports"),new Option("Imports to Taiwan","imports"));
+      }
+      const selected=choices.find(r=>r.published===issue.value);
+      if(!selected) throw Error("Choose a public Taiwan edition.");
+      if(reset || action==="issue") {
+        query.value="";
+        period.replaceChildren(...selected.periods.map(p=>new Option(p,p)));
+      }
+      if(reset || action==="issue" || action==="flow") {
+        const old=product.value, names=selected[flow.value].products.map(p=>p.name);
+        product.replaceChildren(...names.map(v=>new Option(v,v)));
+        if(action==="flow") {
+          if(names.includes(old)) product.value=old;
+          else {
+            product.prepend(new Option("Select another product",""));
+            product.value="";
+          }
+        }
+      }
+      if(!product.value) {
+        state.textContent="The previous product is absent from this direction. Choose a reported product.";
+        return;
+      }
+      const result=taiwanTradeStudy(book,{through,published:issue.value,period:period.value,
+        flow:flow.value,product:product.value,query:query.value});
+      render(result);
+      if(action==="export" && result.rows.length) terminalCSV(taiwanTradeCSV(result),
+        "taiwan-"+result.flow+"-"+result.published.slice(0,10)+".csv");
+    } catch(error) {
+      observer?.disconnect();
+      output.replaceChildren();
+      clear();
+      state.textContent=error.message;
+    }
+  }
+}
+
 function initCountryEdges(anchor,countries,viewTotals) {
   const panel=tn("section",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="country-edges";
@@ -3531,6 +3838,7 @@ function initCountryEdges(anchor,countries,viewTotals) {
     tn("p","Compare World Bank country totals or inspect the dated US partner tables. Mirror reports require separate evidence.","val-note"));
   appendPublishedTradeNetwork(body);
   appendCrudeImports(body,report.crude_trade,report.as_of);
+  appendTaiwanTrade(body,report.taiwan_trade,report.as_of);
   appendCensusGoodsRelease(body,report.census_goods,report.as_of);
   appendMotorTrade(body,report.motor_trade,report.as_of);
   appendServiceReleases(body,report.service_releases,report.as_of);
