@@ -1436,12 +1436,16 @@ function digitalActivity(p,through) {
   const check=(ok,msg)=>{if(!ok) throw Error(msg);};
   check(p?.permitted===true && text(p.universe) && text(p.method) && text(p.digital) && day(through) &&
     Array.isArray(p.rows) && p.rows.length && p.rows.length<=2000,"Supply permitted aggregate digital records and method.");
-  const latest=new Map(), seen=new Set();
+  const latest=new Map(), seen=new Set(), subjects=new Map();
   for(const r of p.rows) {
     check(day(r?.known),"Check release knowledge date.");
     if(r.known>through) continue;
     check(text(r.source) && text(r.id) && day(r.published) && day(r.end) && r.end<=r.published && r.published<=r.known,
       "Verify date order and source.");
+    const identity=JSON.stringify([r.asset,r.chain,r.contract,r.kind,r.venue,r.protocol,r.pool,r.base,r.quote,
+      r.start,r.end,r.market,r.wrapped,r.source]);
+    check(!subjects.has(r.id) || subjects.get(r.id)===identity,"Version changed asset, period, market or source.");
+    subjects.set(r.id,identity);
     const version=JSON.stringify([r.id,r.known]);
     check(!seen.has(version),"Duplicate version.");seen.add(version);
     const old=latest.get(r.id);
@@ -1494,13 +1498,14 @@ function digitalActivity(p,through) {
     const values=[];
     for(const group of groups.values()) {
       const key=venue?"adjustedUSD":"capUSD";
-      const sum=group.every(r=>r[key]!==null)?group.reduce((s,r)=>s+r[key],0):null;
+      const sameBasis=!venue || new Set(group.map(r=>r.coverage)).size===1;
+      const sum=sameBasis && group.every(r=>r[key]!==null)?group.reduce((s,r)=>s+r[key],0):null;
       const hhi=sum?group.reduce((s,r)=>s+10000*(r[key]/sum)**2,0):null;
       for(const r of group) values.push([r.end,r.asset,...venue?[r.venue,r.coverage,r.reportedUSD]:[],
         r[key],sum?100*r[key]/sum:null,hhi,cite(r)]);
     }
     return table(["Date","Asset",...venue?["Spot venue","Coverage","Reported USD"]:[],venue?"Adjusted USD":"Cap USD","Share %","HHI",receipt],
-      values,venue?"Per asset and day. Missing adjusted volume withholds comparison.":"Per supplied market day. Wrapped assets excluded.");
+      values,venue?"Per asset and day. Missing adjusted volume or mixed coverage withholds comparison.":"Per supplied market day. Wrapped assets excluded.");
   }
   if(p.digital==="Protocol") {
     return table(["From","Through","Chain","Protocol","TVL USD","Liquid USD","Fees USD","Revenue USD","Distributed USD",receipt],
@@ -1793,4 +1798,125 @@ function mountDigitalMarketDashboard() {
   order.onchange=day.oninput=draw;
   panel.ontoggle=()=>{if(panel.open) draw();};
   $("market-board").after(panel);
+  mountDisclosedSupply(panel);
+}
+
+// Historical reported dollar amounts in millions. Actual issuer and prior-year
+// columns share a source. Keep quarter flows separate from annual and YTD totals.
+function circleSupplyEditions() {
+  return [
+    ["2025-12-31","10-K","0001876042-26-000062","2026-03-09T08:36:51-04:00",
+      [75266,64870,12503,257465,226056],[43857,33342,2236,141342,121897]],
+    ["2026-03-31","10-Q","0001876042-26-000150","2026-05-11T09:16:55-04:00",
+      [77049,75200,13669,73539,71756],[59976,54136,3857,53222,37103]],
+    ["2026-06-30","10-Q","0001876042-26-000248","2026-08-05T09:02:57-04:00",
+      [73269,76524,12442,83004,86784],[61333,61039,6040,42174,40817]],
+    ["2026-09-30","10-Q","0001876042-26-000311","2026-11-04T09:12:46-05:00",
+      [73879,73264,13868,104304,103694],[73749,67842,10234,79680,67264]]
+  ];
+}
+
+function disclosedSupply(before,through,editions=circleSupplyEditions()) {
+  const check=ok=>{if(!ok) throw Error("Check USDC filing identity, period, units and cutoff.");};
+  const day=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+      Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  check(day(before) && day(through) && through<=before && Array.isArray(editions));
+  const registry=circleSupplyEditions(),seen=new Set(),rows=[];
+  for (const edition of editions) {
+    check(Array.isArray(edition) && edition.length===6);
+    const [end,form,accession,accepted,current,prior]=edition;
+    const record=registry.find(e=>e[2]===accession);
+    check(record && record[0]===end && record[1]===form && record[3]===accepted && !seen.has(accession));
+    seen.add(accession);
+    const filed=accepted.slice(0,10);
+    if (filed>=before || filed>through) continue;
+    const base="https://www.sec.gov/Archives/edgar/data/1876042/"+accession.replaceAll("-","")+"/";
+    for (const [i,amounts] of [current,prior].entries()) {
+      check(Array.isArray(amounts) && amounts.length===5 && record[i+4].every((expected,j)=>
+        Number.isSafeInteger(amounts[j]) && amounts[j]>=0 && amounts[j]===expected));
+      const [closing,average,platform,minted,redeemed]=amounts;
+      const year=Number(end.slice(0,4))-i;
+      const quarter=Number(end.slice(5,7))/3;
+      const start=year+"-"+(form==="10-K"?"01":String(3*quarter-2).padStart(2,"0"))+"-01";
+      check(platform<=closing);
+      rows.push({end:year+end.slice(4),start,frequency:form==="10-K"?"Year":"Q"+quarter,
+        column:i?"Comparative":"Current period",closing,average,platform,minted,redeemed,
+        net:minted-redeemed,change:i?null:closing-prior[0],percent:!i && prior[0]>0?(closing/prior[0]-1)*100:null,
+        form,filed,accepted,accession,source:base+"crcl-"+end.replaceAll("-","")+".htm",
+        index:base+accession+"-index.htm"});
+    }
+  }
+  // Verify a stock-flow bridge only when the opening date is actually covered.
+  for (const r of rows) {
+    const opening=new Date(Date.parse(r.start)-86400000).toISOString().slice(0,10);
+    const previous=rows.find(other=>other.end===opening);
+    r.opening=previous?.closing??null;
+    r.openingSource=previous?.index??null;
+    r.residual=previous?r.closing-previous.closing-r.net:null;
+  }
+  return rows.sort((a,b)=>b.end.localeCompare(a.end));
+}
+
+function disclosedSupplyCSV(rows,before,through) {
+  return [["Issuer","CIK","Asset","Basis","Period start","Period end","Reported column","Unit",
+    "Closing","Daily average","On platform","Minted","Redeemed","Net issuance","YoY change",
+    "YoY percent","Opening","Stock change less net issuance","Opening source","Form","Filed","Accepted",
+    "Accession","Original","SEC index","Filings through","Snapshot before"],
+    ...rows.map(r=>["Circle Internet Group, Inc.","0001876042","USDC",r.frequency,r.start,r.end,r.column,
+      "USD millions",r.closing,r.average,r.platform,r.minted,r.redeemed,r.net,r.change,r.percent,r.opening,
+      r.residual,r.openingSource,r.form,r.filed,r.accepted,r.accession,r.source,r.index,through,before])];
+}
+
+function mountDisclosedSupply(after) {
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="disclosed-usdc";
+  const through=tn("input"),frequency=tn("select"),output=tn("div"),note=tn("p","","val-note");
+  note.setAttribute("role","status");
+  through.type="date";through.max=through.value=report.as_of;
+  for (const name of ["All periods","Quarter","Year"]) frequency.add(new Option(name,name));
+  for (const [name,input] of [["USDC filings through",through],["Period basis",frequency]]) {
+    const label=tn("label",name+" ");input.setAttribute("aria-label",name);label.append(input);controls.append(label);
+  }
+  let visible=[];
+  const save=tb("Export USDC",()=>{
+    if (visible.length) terminalCSV(disclosedSupplyCSV(visible,report.as_of,through.value),
+      "usdc-disclosures-"+through.value+".csv");
+  });
+  controls.append(save);
+  const number=n=>n==null?"—":n.toLocaleString("en-US");
+  const signed=n=>n==null?"—":(n>0?"+":"")+number(n);
+  function show() {
+    output.replaceChildren();visible=[];save.disabled=true;
+    let rows;
+    try {rows=disclosedSupply(report.as_of,through.value);}
+    catch {note.textContent="Check the date and disclosed USDC evidence. No figures shown.";return;}
+    visible=rows.filter(r=>frequency.value==="All periods" || (frequency.value==="Year"?r.frequency==="Year":r.frequency!=="Year"));
+    if (!visible.length) {note.textContent="No qualifying Circle filings for this date and basis.";return;}
+    save.disabled=false;
+    note.textContent="Circle Internet Group, Inc. · CIK 0001876042 · USD millions · historical filings through "+
+      visible[0].filed+" · snapshot excludes filings on or after "+report.as_of;
+    const detail=tn("div");
+    function inspect(r) {
+      detail.replaceChildren(tn("p",r.start+" to "+r.end+" · "+r.column+" · accepted "+r.accepted+
+        " · change from comparable year "+(r.percent==null?"—":(r.percent>0?"+":"")+r.percent.toFixed(2)+"%"),"val-note"),
+        documentLink("Circle "+r.form,r.source)," · ",documentLink(r.accession,r.index));
+      if (r.opening!=null) {
+        const line=tn("p","Opening "+number(r.opening)+" · closing "+number(r.closing)+
+          " · change less net issuance "+signed(r.residual)+" · ","val-note");
+        line.append(documentLink("Opening balance source",r.openingSource));detail.append(line);
+      } else detail.append(tn("p","No eligible opening balance for this period.","val-note"));
+    }
+    output.append(terminalTable(["End · inspect","Period","Circulation","Daily mean","On platform","Minted",
+      "Redeemed","Net issuance","YoY Δ","Filed · index"],visible.map(r=>[
+      tb(r.end,()=>inspect(r)),r.frequency,number(r.closing),number(r.average),number(r.platform),
+      number(r.minted),number(r.redeemed),signed(r.net),signed(r.change),documentLink(r.filed,r.index)])),detail);
+    inspect(visible[0]);
+  }
+  panel.append(tn("summary","USDC supply · Circle filings"),controls,note,output,
+    tn("p","Circulation is issued USDC outstanding. On-platform balances are included. Minted less redeemed "+
+      "covers Circle Mint fiat activity over the stated quarter or year. Comparative columns use the same filing. "+
+      "Rounded figures can leave a residual. No chain allocation, bridge balances, trading price or live supply.","val-note"));
+  through.oninput=frequency.onchange=show;
+  panel.ontoggle=()=>{if(panel.open) show();};
+  after.after(panel);
 }

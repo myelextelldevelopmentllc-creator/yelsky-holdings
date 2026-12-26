@@ -17,3 +17,7 @@ assert.equal(calc("Pools",[pool])[0][12],2);
 assert.throws(()=>calc("Pools",[{...pool,basis:"Quotes"}]),/trade/);
 assert.throws(()=>calc("Pools",[{...pool,ohlc:[1,2,1,4]}]),/bounds/);
 console.log("Venue coverage, adjusted HHI, fees and distributions, pool reserves and trade bars passed.");
+assert.equal(calc("Venues",[v,{...other,coverage:"Other definition"}])[0][7],null);
+assert.equal(calc("Venues",[{...v,adjustedUSD:0},{...other,adjustedUSD:0}])[0][6],null);
+assert.throws(()=>calc("Pools",[pool,{...pool,known:"2025-02-12",base:"Other"}]),/Version changed/);
+assert.throws(()=>calc("Protocol",[p1,{...p1,known:"2025-02-12",chain:"Other"}]),/Version changed/);
