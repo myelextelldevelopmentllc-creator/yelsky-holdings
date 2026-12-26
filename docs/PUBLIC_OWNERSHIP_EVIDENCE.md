@@ -21,7 +21,7 @@ The observation column keeps the date precision of the reported event or positio
 * Volkswagen Group received 50% of the venture equity at formation in November 2024. This identifies the group without assigning its stake to a particular affiliate.
 * Rivian consolidates the variable interest entity as its primary beneficiary. This accounting treatment gives no voting percentage.
 
-**Mind Robotics** is the collective name for Mind Robotics, Inc. and Mind Robotics, LLC in the cited reports. Note 19 of that same 10-K describes a resulting 53.5% equity interest after the November 2025 seed round and consolidation as primary beneficiary. Each subsequent 10-Q reports one interest for the pair on a shares outstanding basis. The table does not apportion those percentages to individual entities or calculate a change from the seed round.
+**Mind Robotics** is the collective name for Mind Robotics, Inc. and Mind Robotics, LLC in the cited reports. Note 19 of that same 10-K describes a resulting 53.5% equity interest after the November 2025 seed round and consolidation as primary beneficiary as of December 31, 2025. Both observations first appear at the February 13, 2026 cutoff, after the filing on February 12. Each subsequent 10-Q reports one interest for the pair on a shares outstanding basis. The table does not apportion those percentages to individual entities or calculate a change from the seed round.
 
 | SEC filing | Note 2, Strategic investments | Rivian's reported position |
 | --- | --- | --- |

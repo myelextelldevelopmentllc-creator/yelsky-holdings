@@ -81,10 +81,12 @@ test("joint venture equity, accounting consolidation and subsidiary listings rem
 test("March deconsolidation and quarter-end interests have independent dates and bases",()=>{
   const mind=date=>observations(date,end).filter(r=>r.topic==="Mind Robotics");
   assert.equal(mind("2026-02-12").length,0);
+  assert.deepEqual(mind("2026-02-13").map(r=>[r.kind,r.when]),[
+    ["Equity","2025-11"],["Accounting","2025-12-31"]]);
   assert.equal(mind("2026-04-30").length,2);
   const accounting=mind(end).filter(r=>r.kind==="Accounting");
   assert.deepEqual(accounting.map(r=>[r.filed,r.when,r.percent]),[
-    ["2026-02-12",null,null],["2026-04-30","2026-03",null]]);
+    ["2026-02-12","2025-12-31",null],["2026-04-30","2026-03",null]]);
   assert.match(accounting[1].statement,/deconsolidated.*equity method/);
   const equity=mind(end).filter(r=>r.kind==="Equity");
   assert.ok(equity.every(r=>r.target==="Mind Robotics, Inc. and Mind Robotics, LLC"));
