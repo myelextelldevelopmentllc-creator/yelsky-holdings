@@ -90,7 +90,7 @@ def latest_quarterly_filing(db, cik: str, as_of: str) -> dict:
         "AND (taxonomy='us-gaap' OR taxonomy='dei')", (cik, accession, cutoff),
     ).fetchall()
     report_date = filing['report_date']
-    groups = {}
+    groups, post_report = {}, set()
     candidates = []
     for row in facts:
         if row['filed_date'] != filing['filing_date'] or row['form'] != filing['form']:
@@ -133,6 +133,11 @@ def latest_quarterly_filing(db, cik: str, as_of: str) -> dict:
         if report_date and basis != "point_in_time" and row["end_date"] != report_date:
             continue
         group = (key, basis)
+        # A later balance from a dated event or note is not the period close.
+        # The DEI cover observation has its own explicitly dated exception.
+        if basis == "point_in_time" and key != "shares_outstanding" and end > report_end:
+            post_report.add(group)
+            continue
         # Prefer the exact reporting date over an earlier comparative balance,
         # then the canonical concept. Frame order is not evidence of priority.
         priority = TAGS.get(key, (row['tag'],)).index(row['tag']) if key in TAGS else 0
@@ -140,7 +145,9 @@ def latest_quarterly_filing(db, cik: str, as_of: str) -> dict:
         choices = groups.setdefault(group, {}).setdefault(rank, {})
         choices[(start, value)] = item
 
-    selected, other, excluded = {}, [], []
+    selected, other = {}, []
+    excluded = [{"key": key, "basis": basis, "reason": "after_report_date"}
+                for key, basis in sorted(post_report)]
     for group, choices in sorted(groups.items()):
         rank = max(choices)
         best = choices[rank]
