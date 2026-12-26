@@ -79,7 +79,9 @@ test("a confirmed pre-change statement remains on the original basis",()=>{
   assert.equal(JSON.stringify(r),copy);
 });
 test("future, mismatched and unknown receipts cannot support a continuing comparison",()=>{
-  for(const fault of [{...current,filed:before},{...first},{...current,form:"10-K/A"},
+  const malformed=["constructor","__proto__",new Array(current.accession),{toString:"bad"}]
+    .map(accession=>({...current,accession}));
+  for(const fault of [...malformed,{...current,filed:before},{...first},{...current,form:"10-K/A"},
                       {...current,accession:"0000066740-26-111111"},null]) {
     const r=row();r.evidence.revenue=fault;core.guardScreenPresentation(r,before);
     assert.equal(r.selection.values.revenue_cagr_3y,null);
