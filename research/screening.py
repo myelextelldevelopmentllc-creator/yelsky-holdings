@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .database import sync_securities, utcnow
 from .metrics import annual_metrics
-from .report import read_prices
+from .report import _sec_annual_view, _sec_issuer_snapshot, read_prices
 
 FACTORS = {
     "roic_estimate": "higher", "fcf_consistency": "higher", "operating_margin_stability": "higher",
@@ -192,6 +192,7 @@ def run_screens(db, config_path: Path, as_of: str, output: Path,
                           "AND l.ticker=s.ticker AND l.exchange=s.exchange "
                           "WHERE s.last_seen_snapshot_id=? AND s.classification IN ('candidate_common','sec_issuer') "
                           "ORDER BY s.ticker,s.exchange", (snapshot_id,)).fetchall()
+    issuer_mode = _sec_issuer_snapshot(db, snapshot_id)
     ticker_counts = defaultdict(int)
     for listing in listings:
         ticker_counts[listing["ticker"]] += 1
@@ -200,19 +201,27 @@ def run_screens(db, config_path: Path, as_of: str, output: Path,
     for row in listings:
         cik = row["cik"]
         if cik not in metric_cache:
-            metric_cache[cik] = annual_metrics(db, cik, as_of)
+            metric = annual_metrics(db, cik, as_of)
+            if issuer_mode:
+                metric_cache[cik] = _sec_annual_view(db, cik, as_of, metric, {})
+            else:
+                metric_cache[cik] = metric, {}, set()
             event_cache[cik] = recent_event_filings(db, cik, as_of)
-        metric = metric_cache[cik]
+        metric, _, omit = metric_cache[cik]
         cap, cap_date = (prices.get(row["ticker"], (None, None))
                          if ticker_counts[row["ticker"]] == 1 else (None, None))
         if cap_date and (date.fromisoformat(as_of) - date.fromisoformat(cap_date)).days > 30:
             cap = None
+        # Filter before constructing the peer distribution, not just at export.
+        factors = calculate_factors(metric, cap)
+        for factor in omit:
+            factors.pop(factor, None)
         candidates.append({"security_id": row["security_id"], "ticker": row["ticker"],
                            "cik": cik, "sic": row["sic"] or "", "period_end": metric["period_end"],
                            "category": classify_business(row["sic"] or "", row["security_name"],
                                                          metric["values"].get("revenue")),
                            "event_evidence": event_cache[cik],
-                           "factors": calculate_factors(metric, cap)})
+                           "factors": factors})
     output.parent.mkdir(parents=True, exist_ok=True)
     summaries = []
     for name in selected:
@@ -285,7 +294,8 @@ def run_screens(db, config_path: Path, as_of: str, output: Path,
                         json.dumps({"strategy": spec, "unavailable_strategies":
                                     config.get("unavailable_strategies", {}),
                                     "min_peers": config["min_peers"],
-                                    "factor_version": "annual-us-gaap-v2-filing-recency-v1",
+                                    "factor_version": ("annual-us-gaap-v3-filing-recency-v1" if issuer_mode
+                                                       else "annual-us-gaap-v2-filing-recency-v1"),
                                     "missing_policy": "renormalize_observed_weights_after_coverage"},
                                    sort_keys=True),
                         utcnow(), len(result_rows), len(ranked)))

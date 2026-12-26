@@ -59,7 +59,8 @@ class SignedOutlayExport(unittest.TestCase):
             return {row["ticker"]: row for row in csv.DictReader(file)}
 
     def test_issuer_download_withholds_only_unsupported_cash_flow(self):
-        self.db.execute("UPDATE listing_observations SET classification='sec_issuer'")
+        # Record the legacy run before moving this fixture to the issuer report.
+        # Its historical score survives even though reweighting must omit FCF.
         config = self.root / "screens.json"
         config.write_text(json.dumps({"min_peers": 5, "strategies": {
             "quality": {"min_weight_coverage": 1, "weights": {"operating_margin": .5, "fcf_margin": .5}}}}))
@@ -69,6 +70,7 @@ class SignedOutlayExport(unittest.TestCase):
             "WHERE run_id=? AND ticker='SAH'", (run["run_id"],)).fetchone()
         self.assertIsNotNone(rank)
         self.assertIn("fcf_margin", json.loads(components))
+        self.db.execute("UPDATE listing_observations SET classification='sec_issuer'")
         rows = self.export()
         for ticker, expected in {"SAH": None, "GAIN": 12, "LOSS": -5, "BURN": -11,
                                  "ZERO": 0, "NONE": 8, "GAP": None, "NOCFO": None}.items():
@@ -97,6 +99,21 @@ class SignedOutlayExport(unittest.TestCase):
         self.assertEqual(history["evidence"]["capex"], {
             "accession": "0001628280-26-010570", "filed": "2026-02-23",
             "tag": "PaymentsToAcquirePropertyPlantAndEquipment"})
+
+        fresh = run_screens(self.db, config, "2026-12-19", self.root / "fresh.csv")["runs"][0]
+        with open(fresh["output"], newline="", encoding="utf-8") as file:
+            ranked = {r["ticker"]: r for r in csv.DictReader(file)}
+        self.assertEqual(ranked["SAH"]["reason"], "insufficient_factor_coverage")
+        self.assertEqual((ranked["SAH"]["rank"], ranked["SAH"]["score"]), ("", ""))
+        self.assertNotIn("fcf_margin", json.loads(ranked["SAH"]["components_json"]))
+        self.assertEqual(json.loads(ranked["GAIN"]["components_json"])["fcf_margin"]["peers"], 5)
+        self.assertFalse(self.db.execute(
+            "SELECT 1 FROM factor_values JOIN securities USING(security_id) "
+            "WHERE run_id=? AND ticker='SAH' AND factor='fcf_margin'", (fresh["run_id"],)).fetchone())
+        saved = self.db.execute(
+            "SELECT rank, score, components_json FROM screen_results JOIN securities USING(security_id) "
+            "WHERE run_id=? AND ticker='SAH'", (run["run_id"],)).fetchone()
+        self.assertEqual(tuple(saved), (rank, score, components))
 
     def test_embedded_report_protects_individual_years_without_mutating_source(self):
         self.db.execute("UPDATE listing_observations SET classification='sec_issuer'")
