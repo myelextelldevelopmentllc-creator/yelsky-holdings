@@ -50,9 +50,8 @@ async function identifiers(symbol,env,headers,reject) {
     if(!res.ok) return reject(res.status===429?429:502);
     if(!/^application\/json(?:;|$)/i.test(res.headers.get("Content-Type")||"")) return reject(502);
     const raw=JSON.parse(await readBounded(res,512000));
-    if(!Array.isArray(raw)||raw.length!==1||raw[0]?.error) return reject(502);
-    const none=raw[0]?.warning==="No identifier found."&&!raw[0].data;
-    const candidates=none?[]:normalizeResponse(raw,1)[0].candidates;
+    const [{status,candidates}]=normalizeResponse(raw,1);
+    if(status!=="matched" && status!=="no_match") return reject(502);
     return Response.json({symbol,checked:Date.now(),candidates},{headers});
   } catch {return reject(502);}
 }

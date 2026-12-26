@@ -75,6 +75,12 @@ assert.deepEqual(lookup.candidates,[{figi:"BBG000BPH459"},{figi:"BBG000BPH460"}]
 assert.equal(lookups,1);
 globalThis.fetch=async()=>Response.json([{warning:"No identifier found."}]);
 assert.deepEqual((await (await stats("identifiers/MSFT",secret)).json()).candidates,[]);
+globalThis.fetch=async()=>Response.json([{warning:"Some results may be incomplete."}]);
+assert.equal((await stats("identifiers/MSFT",secret)).status,502);
+globalThis.fetch=async()=>Response.json([{warning:"No identifier found.",data:null}]);
+assert.equal((await stats("identifiers/MSFT",secret)).status,502);
+globalThis.fetch=async()=>Response.json([{data:[{figi:"BBG000BPH459",compositeFIGI:null,shareClassFIGI:null}]}]);
+assert.deepEqual((await (await stats("identifiers/MSFT",secret)).json()).candidates,[{figi:"BBG000BPH459"}]);
 globalThis.fetch=async()=>Response.json([{data:[{figi:"bad"}]}]);
 assert.equal((await stats("identifiers/MSFT",secret)).status,502);
 globalThis.fetch=async()=>Response.json([{error:"provider message"}]);
