@@ -2269,6 +2269,10 @@ function issuerAdsEvidence(parent,request) {
       "Accepted (ET)","20-F cover","SEC filing index"],rows.map(r=>[
       r.period,r.ordinaryOutstanding.toLocaleString("en-US"),String(r.ordinaryPerADS),r.accepted.slice(0,-3),
       connectedLink("Original ↗",r.document),connectedLink(r.accession,r.index)]));
+    for(const cell of table.querySelectorAll("tr>:nth-child(2),tr>:nth-child(3)")) {
+      cell.classList.add("numeric");
+      cell.style.textAlign="right";
+    }
     table.setAttribute("aria-label","Ordinary shares and depositary units");
     table.setAttribute("role","region");
     table.tabIndex=0;
