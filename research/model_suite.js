@@ -187,7 +187,7 @@ function dcfScenarioSet(
   });
 }
 function renderThreeStatement(host, row, onSections, draft = {}) {
-  if (report.sec_issuers) host.append(actionReviewPanel(row), lifecyclePanel());
+  if (report.sec_issuers) host.append(actionReviewPanel(row), lifecyclePanel(), filedGaapPanel());
   if (row.category === "operating") renderDealModels(host, row);
   host.append(
     valElement("h3", "Linked three-statement forecast"),
@@ -831,6 +831,240 @@ function dealDirectoryPanel() {
   panel.append(tn("summary","Transactions · precedents, offerings, buybacks and participants"),
     tn("p","Local market sample independent of the model issuer. Search changes the credit universe. Use comparable terms and unscaled currency amounts. No industry league coverage implied.","val-note"),
     controls,help,status,output);
+  return panel;
+}
+
+// Alcatel-Lucent, 2006 Form 20-F. The four columns are the issuer's
+// convenience USD for 2006, then EUR for 2006, 2005 and 2004, in millions.
+// Null preserves a printed dash. Note 40 has no USD balance sheet column.
+function filedGaapRecords() {
+  return [{
+    issuer:"Alcatel-Lucent", cik:"0000886125", accession:"0001308179-07-000075", form:"20-F",
+    period:"2006-12-31", filed:"2007-04-06", accepted:"2007-04-06 17:29:57", recorded:"2026-12-26",
+    document:"alcatelform20f.htm", section:"Notes 39 and 40", scale:1000000,
+    columns:["2006-USD","2006-EUR","2005-EUR","2004-EUR"], usdPerEur10000:13197, rateDay:"2006-12-31",
+    // IFRS financial statements, F-5 and F-7.
+    totalIncome:[-173,-131,971,645], minorityIncome:[59,45,41,69], parentIncome:[-232,-176,930,576],
+    totalEquity:[21103,15991,6704,5286], minorityEquity:[657,498,477,373], parentEquity:[20446,15493,6227,4913],
+    // Note 39, F-124. Preserve the disclosed order and signs, including tax.
+    incomeOpening:[-232,-176,930,576], incomeClosing:[-780,-590,763,550],
+    incomeChanges:[
+      ["Business combinations and goodwill amortization","38(a)(b)",-532,-403,-100,-43],
+      ["Capitalized development costs","38(c)",52,39,23,73],
+      ["Restructuring","38(d)",-61,-47,-52,-97],
+      ["Sale and leaseback","38(h)",-66,-50,-2,23],
+      ["Compound financial instruments","38(i)",52,39,-27,-33],
+      ["Discontinued operations","38(l)",null,null,null,-35],
+      ["Share-based payments","38(g)",-5,-4,69,60],
+      ["Pension and post-retirement benefits","38(f)",80,61,-9,30],
+      ["Cumulative adjustments on sale of subsidiaries","38(m)",null,null,34,null],
+      ["Inventory write-down reversals","38(j)",4,3,null,-25],
+      ["Marketable securities at fair value","38(o)",null,null,-21,null],
+      ["Equity affiliates","38(n)",-14,-10,-3,-3],
+      ["Other adjustments","",-12,-9,-14,-4],["Tax effect","",-44,-33,-65,28]
+    ],
+    equityOpening:[20446,15493,6227,4913], equityClosing:[25450,19284,8719,6864],
+    equityChanges:[
+      ["Business combinations and goodwill amortization","38(a)(b)",5850,4433,3265,3107],
+      ["Capitalized development costs","38(c)",-192,-146,-194,-224],
+      ["Restructuring","38(d)",16,12,60,109],
+      ["Sale and leaseback","38(h)",-323,-245,-195,-193],
+      ["Compound financial instruments","38(i)",-1109,-840,-116,-734],
+      ["Pension and post-retirement benefits","38(f)",1105,837,-420,-287],
+      ["Discontinued operations","38(l)",null,null,null,3],
+      ["Inventory write-down reversals","38(j)",-28,-21,-25,-25],
+      ["Equity affiliates","38(n)",24,18,100,101],
+      ["Other adjustments","",7,5,17,48],["Tax effect","",-346,-262,null,46]
+    ],
+    // Independent U.S. GAAP checks, Note 40, F-125 and F-128–129.
+    continuing:[-780,-590,763,556], discontinued:[null,null,null,-6], income40:[-780,-590,763,550],
+    assets:[45643,24184,23888], currentLiabilities:[11684,9320,9799], noncurrentLiabilities:[14178,5673,6850],
+    minority40:[497,472,375], equity40:[19284,8719,6864]
+  }];
+}
+
+function filedGaapReconciliation(before, through, {statement="income",column="2006-EUR",
+    knownThrough=null,records=filedGaapRecords()} = {}) {
+  const day=checkActionCutoff(before,through);
+  if (knownThrough!==null && !day(knownThrough)) throw Error("Check the catalogue date.");
+  if (!["income","equity"].includes(statement) ||
+      !["2006-EUR","2005-EUR","2004-EUR","2006-USD"].includes(column))
+    throw Error("Select a filed statement and a published column.");
+  const [r]=checkedPublicRecords(records,before,through,{"0001308179-07-000075":["2007-04-06",0xf5668eb0]});
+  if (!r || (knownThrough!==null && knownThrough<r.recorded)) return null;
+  const income=statement==="income", i=r.columns.indexOf(column), convenience=i===0;
+  const currency=column.slice(-3), year=column.slice(0,4);
+  const start=income?year+"-01-01":null, end=year+"-12-31";
+  const check=ok=>{if(!ok) throw Error("Check the published accounting reconciliation.");};
+  const mainPage=income?"F-5":"F-7", controlPage=income?"F-125":"F-128–129";
+  const link=text=>r.source+"#:~:text="+encodeURIComponent(text);
+  const primary=link(income?"Consolidated income statements":"Liabilities and shareholders’ equity");
+  const note38=link("continuing 20.95% interest in Thales");
+  const note39=link("Note 39 - Reconciliation to U.S. GAAP");
+  const note40=link(income?"Summarized U.S. GAAP Consolidated Income Statements":"Classified Balance Sheet as of December");
+  const total=(income?r.totalIncome:r.totalEquity)[i], minority=(income?r.minorityIncome:r.minorityEquity)[i];
+  const parent=(income?r.parentIncome:r.parentEquity)[i];
+  const opening=income?r.incomeOpening:r.equityOpening, closing=income?r.incomeClosing:r.equityClosing;
+  check(total-minority===parent && parent===opening[i]);
+  const adjustments=income?r.incomeChanges:r.equityChanges;
+  const lines=[["IFRS attributable to parent","",...opening],...adjustments,["U.S. GAAP as filed","",...closing]];
+  const rows=lines.map(([label,reference,...values],index)=>{
+    const role=!index?"IFRS":index===lines.length-1?"U.S. GAAP":"Adjustment";
+    const amount=values[i], eur=convenience?values[1]:null;
+    check(values.length===4 && values.every(n=>n===null || Number.isSafeInteger(n)));
+    // Integer ten-thousandths of USD millions. No intermediate rounding.
+    const product=eur===null?null:eur*r.usdPerEur10000;
+    const difference=product===null || amount===null?null:amount*10000-product;
+    return {label,reference,role,amount,eur,converted:product===null?null:product/10000,
+      fxDifference:difference===null?null:difference/10000};
+  });
+  const sum=rows.slice(1,-1).reduce((value,row)=>row.amount===null?value:value+row.amount,0);
+  const arithmetic=parent+sum, reported=closing[i], residual=reported-arithmetic;
+  // A published pair can agree across notes while the displayed addends
+  // do not sum to it. Keep this check independent of the Note 39 arithmetic.
+  const control=[];
+  let comparison=null;
+  if (income) {
+    control.push(["Continuing operations",r.continuing[i]],["Discontinued operations",r.discontinued[i]]);
+    comparison=r.income40[i];
+    check(r.continuing[i]+(r.discontinued[i]??0)===comparison);
+  } else if (!convenience) {
+    const j=i-1;
+    control.push(["Assets",r.assets[j]],["Current liabilities",r.currentLiabilities[j]],
+      ["Noncurrent liabilities",r.noncurrentLiabilities[j]],["Minority interests",r.minority40[j]]);
+    comparison=r.equity40[j];
+    check(r.assets[j]-r.currentLiabilities[j]-r.noncurrentLiabilities[j]-r.minority40[j]===comparison);
+  }
+  check(comparison===null || comparison===reported);
+  const scope="The 2006 IFRS results include Lucent from December 1. Businesses earmarked for Thales were "+
+    "discontinued under IFRS and continuing under U.S. GAAP for 2004–06. Note 38(l) explains the difference.";
+  return {before,through,knownThrough,statement,column,currency,start,end,convenience,rows,control,comparison,scope,note38,
+    total,minority,parent,sum,arithmetic,reported,residual,change:reported-parent,mainPage,controlPage,primary,note39,note40,
+    rate:convenience?r.usdPerEur10000/10000:null,rateDay:convenience?r.rateDay:null,
+    issuer:r.issuer,cik:r.cik,form:r.form,accession:r.accession,source:r.source,index:r.index,
+    period:r.period,filed:r.filed,accepted:r.accepted,recorded:r.recorded,scale:r.scale};
+}
+
+function filedGaapCSV(before,through,options) {
+  const v=filedGaapReconciliation(before,through,options);
+  if (!v) throw Error("No filing at these cutoffs.");
+  const csv=[["Report before","Filed through","Recorded through","Catalogue date","Issuer","CIK","Form",
+    "Filing period","Filed","Accepted ET","Accession","Statement","Period start","Period end","Presentation",
+    "Currency","Scale","Section","Page","Role","Measure","Note reference","Basis","Amount",
+    "Reference date","USD per EUR","Displayed EUR","EUR times rate in USD","Printed USD less conversion",
+    "Note 40 check","Reporting scope","Note 38 policy","Source section","SEC document","SEC index"]];
+  function add(section,page,link,role,measure,amount,details={}) {
+    const rate=v.convenience && section==="Note 39" && role!=="Calculation";
+    csv.push([before,through,v.knownThrough,v.recorded,v.issuer,v.cik,v.form,v.period,v.filed,v.accepted,v.accession,
+      v.statement,v.start,v.end,v.convenience?"USD convenience translation":"EUR reporting column",v.currency,v.scale,
+      section,page,role,measure,details.reference,role==="Calculation"?"Calculated":amount===null?"Printed dash":"As filed",
+      amount,rate?v.rateDay:null,rate?v.rate:null,details.eur,details.converted,details.fxDifference,
+      v.comparison===null?"No USD equity column":"Agrees at printed precision",v.scope,v.note38,link,v.source,v.index]);
+  }
+  for (const [label,value] of [["Total",v.total],["Minority interests",v.minority],["Attributable to parent",v.parent]])
+    add("IFRS as adopted by EU",v.mainPage,v.primary,"Statement",label,value);
+  for (const row of v.rows) add("Note 39","F-124",v.note39,row.role,row.label,row.amount,row);
+  for (const [label,value] of [["Sum of printed adjustments",v.sum],["IFRS plus printed adjustments",v.arithmetic],
+      ["U.S. GAAP less IFRS as filed",v.change],["Filed U.S. GAAP less arithmetic",v.residual]])
+    add("Note 39","F-124",v.note39,"Calculation",label,value);
+  if (v.comparison!==null) {
+    for (const [label,value] of v.control) add("Note 40",v.controlPage,v.note40,"Component",label,value);
+    add("Note 40",v.controlPage,v.note40,"U.S. GAAP",v.statement==="income"?"Net income or loss":"Shareholders’ equity",v.comparison);
+  }
+  return csv;
+}
+
+function filedGaapPanel() {
+  const panel=tn("details",undefined,"health-section"),controls=tn("div",undefined,"monitor-controls");
+  panel.id="filed-gaap-reconciliation";
+  const status=tn("p","","val-note"),output=tn("div"),before=report.as_of;
+  status.setAttribute("role","status");
+  const statement=tn("select"),column=tn("select"),day=tn("input"),clock=tn("select"),known=tn("input");
+  statement.add(new Option("Net income or loss","income"));
+  statement.add(new Option("Shareholders’ equity","equity"));
+  for (const year of [2006,2005,2004]) column.add(new Option(year+" · EUR",year+"-EUR"));
+  column.add(new Option("2006 · USD convenience","2006-USD"));
+  day.type=known.type="date";
+  day.max=day.value=before;
+  clock.add(new Option("Public filing","public"));
+  clock.add(new Option("Known to this catalogue","known"));
+  const records=filedGaapRecords();
+  known.value=records[0].recorded;
+  function field(label,input) {
+    const wrapper=tn("label",label+" ");
+    input.setAttribute("aria-label",label);
+    wrapper.append(input);
+    controls.append(wrapper);
+    input.oninput=()=>draw();
+    return wrapper;
+  }
+  field("Statement",statement);
+  field("Published column",column);
+  field("Filed through",day);
+  field("Availability",clock);
+  const knownLabel=field("Recorded through",known);
+  const save=tb("Export reconciliation",()=>draw(true));
+  controls.append(save);
+  const amount=n=>n===null?"—":n.toLocaleString("en-US",{maximumFractionDigits:4});
+  function draw(download=false) {
+    save.disabled=true;
+    output.replaceChildren();
+    knownLabel.hidden=clock.value!=="known";
+    try {
+      if (report.as_of!==before || !["public","known"].includes(clock.value) ||
+          !day.validity.valid || (!knownLabel.hidden && !known.validity.valid))
+        throw Error("Check the report and filing dates.");
+      const options={statement:statement.value,column:column.value,records,knownThrough:knownLabel.hidden?null:known.value};
+      const v=filedGaapReconciliation(before,day.value,options);
+      if (!v) {
+        status.textContent="No eligible statement at these filing and catalogue dates.";
+        return;
+      }
+      const unit=v.currency+" millions";
+      status.textContent=v.issuer+" · CIK "+v.cik+" · Form "+v.form+" for "+v.period+
+        " · filed "+v.filed+" · accepted "+v.accepted+" ET · recorded "+v.recorded+".";
+      output.append(tn("h4",statement.selectedOptions[0].text+" · "+
+        (v.start?v.start+" through ":"At ")+v.end+" · "+unit),
+        tn("p","IFRS as adopted by the EU. Total "+amount(v.total)+" less minority interests "+amount(v.minority)+
+          " gives "+amount(v.parent)+" attributable to the parent."),documentLink("IFRS · "+v.mainPage,v.primary),
+        " · ",documentLink("Note 39 · F-124",v.note39)," · ",documentLink("Note 40 · "+v.controlPage,v.note40),
+        " · ",documentLink("20-F",v.source)," · ",documentLink(v.accession,v.index),
+        tn("h4","Note 39 · Issuer’s estimated adjustments"),
+        disclosureTable("Filed GAAP adjustments",["Measure","Policy note",unit],v.rows.map(r=>[
+          r.label,r.reference||"—",amount(r.amount)])),
+        tn("p","Dashes in amount columns are as printed and contribute no amount to the sum.","val-note"),
+        disclosureTable("Filed GAAP arithmetic",["Printed adjustments","IFRS plus adjustments","Filed U.S. GAAP",
+          "Filed less arithmetic","Filed U.S. GAAP less IFRS"],[[v.sum,v.arithmetic,v.reported,v.residual,v.change].map(amount)]),
+        tn("p",v.residual===0?"The displayed adjustments reconcile to the filed amount.":
+          "Unresolved difference of "+amount(v.residual)+" "+unit+". The published figures are preserved. "+
+          "The filing does not explain the difference here."),
+        tn("h4","Note 40 · U.S. GAAP cross-check"));
+      if (v.comparison===null)
+        output.append(tn("p","No USD balance sheet column in Note 40. Select the EUR column to check equity."));
+      else output.append(disclosureTable("U.S. GAAP components",["Measure",unit],
+        v.control.map(([label,value])=>[label,amount(value)])),
+        tn("p",(v.statement==="income"?"Continuing plus discontinued operations":"Assets less both liability groups and minority interests")+
+          " gives "+amount(v.comparison)+" "+unit+". Note 40 agrees with the filed Note 39 result."));
+      if (v.convenience) output.append(tn("h4","Convenience translation · Note 39"),
+        tn("p","The issuer cites "+v.rate+" USD per EUR on "+v.rateDay+
+          ". This check multiplies the displayed EUR amounts by that reference. It cannot establish unrounded amounts or an actual transaction rate."),
+        disclosureTable("Convenience translation",["Measure","EUR millions","USD at stated rate","Printed USD","Printed less conversion"],
+          v.rows.map(r=>[r.label,amount(r.eur),amount(r.converted),amount(r.amount),amount(r.fxDifference)])));
+      output.append(tn("p",v.scope+" This comparison applies only to the selected filing.","val-note"),
+        documentLink("Note 38(l) · Discontinued operations",v.note38));
+      save.disabled=false;
+      if (download) terminalCSV(filedGaapCSV(before,day.value,options),"sec-886125-"+v.statement+"-"+v.column+".csv");
+    } catch (error) {
+      save.disabled=true;
+      output.replaceChildren();
+      status.textContent=error.message;
+    }
+  }
+  panel.append(tn("summary","Filed IFRS to U.S. GAAP reconciliation"),
+    tn("p","Historical SEC example independent of the selected model. No import required. "+
+      "The filing must precede the report date. Catalogue mode also checks when this review was recorded.","val-note"),
+    controls,status,output);
+  panel.ontoggle=()=>{if(panel.open) draw();};
   return panel;
 }
 
