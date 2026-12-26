@@ -2384,11 +2384,19 @@ function renderTerminalCommands(start=0) {
   const q=$("terminal-command-query").value.trim().toLowerCase();
   const host=$("terminal-command-results");
   host.replaceChildren();
+  function visit(route,listing) {
+    $("terminal-command").close();
+    if ($("overlay")?.classList.contains("open")) $("close").click();
+    if ($("gp")?.classList.contains("expanded")) $("gp-expand").click();
+    navigateWorkspace(route);
+    if(listing) {
+      terminalSelect(listing);
+      terminalTab("snapshot");
+    }
+    $("main-content").focus({preventScroll:true});
+  }
   if(!start) for (const [name,label] of Object.entries(viewNames)) {
-    if(label.toLowerCase().includes(q)) host.append(tb(label,()=>{
-      $("terminal-command").close();
-      navigateWorkspace(name);
-    }));
+    if(label.toLowerCase().includes(q)) host.append(tb(label,()=>visit(name)));
   }
   const rows=terminalListingRows(report.rows,q);
   const note=tn("p","","val-note");
@@ -2398,12 +2406,7 @@ function renderTerminalCommands(start=0) {
   else if(pages) note.textContent="Listings "+(start+1)+"–"+Math.min(rows.length,start+12)+" of "+rows.length;
   else if(rows.length>1) note.textContent=rows.length+" listings · Choose a security.";
   if(note.textContent) host.append(note);
-  terminalListingPage(host,rows,start,12,r=>{
-    $("terminal-command").close();
-    navigateWorkspace("terminal");
-    terminalSelect(r);
-    terminalTab("snapshot");
-  },renderTerminalCommands);
+  terminalListingPage(host,rows,start,12,r=>visit("terminal",r),renderTerminalCommands);
 }
 function initTerminalViews() {
   const host = $("terminal-views"),
