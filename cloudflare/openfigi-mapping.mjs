@@ -1,4 +1,5 @@
-import {ProviderBudgetBlocked, reserveProviderBudget} from "./provider-budget.mjs";
+import {ProviderBudgetBlocked, reserveProviderBudget, holdProviderAccount,
+        validAccountPolicy, reviewInstant} from "./provider-budget.mjs";
 
 const ENDPOINT = "https://api.openfigi.com/v3/mapping";
 const OPENFIGI_POLICY = Object.freeze({
@@ -39,8 +40,7 @@ const safePolicy = policy => policy?.enabled === true && policy.review_status ==
   Number.isInteger(policy.daily_requests) && policy.daily_requests > 0 && policy.daily_requests <= 100 &&
   Number.isInteger(policy.max_bytes) && policy.max_bytes >= 1024 && policy.max_bytes <= 10_000_000 &&
   Number.isInteger(policy.timeout_seconds) && policy.timeout_seconds > 0 && policy.timeout_seconds <= 30 &&
-  typeof policy.expires_at === "string" && /[zZ]|[+-]\d\d:\d\d$/.test(policy.expires_at) &&
-  Number.isFinite(Date.parse(policy.expires_at));
+  Number.isFinite(reviewInstant(policy.expires_at));
 const FIGI = /^[A-Z0-9]{12}$/;
 
 function normalizeJobs(value, maxJobs) {
@@ -77,7 +77,15 @@ export function normalizeResponse(payload, jobCount) {
   return payload.map((item, index) => {
     if (!item || typeof item !== "object" || Array.isArray(item))
       throw new Error("invalid_provider_response");
-    if (typeof item.error === "string") return {index, status:"provider_error", candidates:[]};
+    // V3 uses a warning when the identifier cannot be mapped. An error is
+    // not evidence of absence, and a mixed response must not create a match.
+    if (Object.hasOwn(item,"error") || Object.hasOwn(item,"warning")) {
+      if (Object.hasOwn(item,"data") || Object.hasOwn(item,"error") && Object.hasOwn(item,"warning"))
+        throw new Error("invalid_provider_response");
+      if (typeof item.error==="string" && item.error.trim()) return {index,status:"provider_error",candidates:[]};
+      if (typeof item.warning==="string" && item.warning.trim()) return {index,status:"no_match",candidates:[]};
+      throw new Error("invalid_provider_response");
+    }
     if (!Array.isArray(item.data) || item.data.length > 20)
       throw new Error("invalid_provider_response");
     const candidates = item.data.map(candidate => {
@@ -145,8 +153,11 @@ export async function mapOpenFigi(request, env, {
   // D1, or accessing the optional key. The production policy remains disabled.
   const observedAt=now();
   if (!safePolicy(policy)) return respond({error:"OpenFIGI mapping is disabled pending review"},503);
-  if(observedAt.valueOf()>=Date.parse(policy.expires_at))
+  if(!(observedAt instanceof Date) || !Number.isFinite(observedAt.valueOf()) ||
+      observedAt.valueOf()>=reviewInstant(policy.expires_at))
     return respond({error:"OpenFIGI mapping policy review has expired"},503);
+  if (!validAccountPolicy(policy,observedAt))
+    return respond({error:"Shared account policy unavailable"},503);
   if (!env?.RESEARCH_DB) return respond({error:"Shared provider budget is unavailable"},503);
   let raw, jobs;
   try {
@@ -160,14 +171,16 @@ export async function mapOpenFigi(request, env, {
   if(typeof apiKey!=="string" || !apiKey.trim() || apiKey.length>512)
     return respond({error:"OpenFIGI credential unavailable"},503);
   const body=JSON.stringify(jobs);
-  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(body));
+  const encoded=new TextEncoder().encode(body);
+  if(encoded.byteLength>policy.max_request_bytes) return respond({error:"Mapping request too large"},413);
+  const digest=await crypto.subtle.digest("SHA-256",encoded);
   const requestHash=[...new Uint8Array(digest)].map(value=>value.toString(16).padStart(2,"0")).join("");
-  const retrievedAt=observedAt;
+  const reservedAt=now();
   try {
-    await reserveProviderBudget(env.RESEARCH_DB,policy,{method:"POST",requestHash,now:retrievedAt});
+    await reserveProviderBudget(env.RESEARCH_DB,policy,{method:"POST",requestHash,now:reservedAt});
   } catch (error) {
     const reason=error instanceof ProviderBudgetBlocked?error.message:"budget_unavailable";
-    const status=reason==="daily_budget_exhausted"?429:503;
+    const status=["daily_budget_exhausted","account_budget_held"].includes(reason)?429:503;
     return respond({error:reason},status);
   }
   try {
@@ -176,6 +189,13 @@ export async function mapOpenFigi(request, env, {
       headers:{"accept":"application/json","content-type":"application/json","X-OPENFIGI-APIKEY":apiKey},
       body,
     });
+    if (upstream.status===429 || (upstream.status===503 && upstream.headers.has("retry-after")) ||
+        upstream.headers.get("ratelimit-remaining")==="0") {
+      try {
+        await holdProviderAccount(env.RESEARCH_DB,policy,
+          upstream.headers.get("retry-after") ?? upstream.headers.get("ratelimit-reset"),now());
+      } catch { return respond({error:"Shared provider hold unavailable"},503); }
+    }
     if(upstream.status===413) return respond({error:"Provider rejected mapping batch size"},413);
     if(upstream.status===429) return respond({error:"Provider rate limit reached"},429);
     if(!upstream.ok) return respond({error:"Provider request failed"},502);
@@ -183,6 +203,9 @@ export async function mapOpenFigi(request, env, {
       return respond({error:"Provider returned an unsupported response"},502);
     const payload=JSON.parse(await readBounded(upstream,policy.max_bytes));
     const results=normalizeResponse(payload,jobs.length);
+    const retrievedAt=now();
+    if (!validAccountPolicy(policy,retrievedAt) || retrievedAt<reservedAt)
+      return respond({error:"Unavailable at the response time"},503);
     return respond({source:"OpenFIGI",policy_id:policy.policy_id,request_hash:requestHash,
       retrieved_at:retrievedAt.toISOString(),results});
   } catch {
