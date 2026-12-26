@@ -3269,6 +3269,235 @@ function mountPublicOffers(panel) {
   };
 }
 
+// KWESST, CIK 1889823, Item 5.B. One snapshot per reviewed Form 20-F.
+// Repeated columns are transcribed once. Their measurement dates stay fixed.
+function proceedsAllocationRecords() {
+  const base=()=>({cik:"0001889823",form:"20-F",document:"form20f.htm",section:"Item 5.B",
+    issuer:"KWESST Micro Systems Inc.",publicClose:"2022-12-09",fxDay:"2022-12-16",cadCentsPerUSD:137,
+    publicUSD:[
+      ["March 2022 borrowings",1460000],["August 2022 borrowings",220000],["CEBA loans",51000],
+      ["Product development",529000],["General and administrative",2469000],["Selling and marketing",1355000],
+      ["Research and development, net",296000],["Negative working capital at Sep 30, 2022 excluding these loans",2286226],
+      ["Unallocated working capital",2297213]
+    ],totalUSD:10963439,
+    // Plan, estimated unaudited use and issuer's unspent column. Preserve printed dashes.
+    priorStart:"2021-04-29",priorEnd:"2022-09-30",
+    priorCAD:[
+      ["TASCS IFM",400000,314087,85913],["BLDS",200000,305788,-105788],["Phantom",500000,793852,-293852],
+      ["GreyGhost",200000,15840,184160],["ATAK",500000,304162,195838],["LEC",500000,761943,-261943],
+      ["CEO and employee loans",191600,191600,null],["Unsecured borrowings",310527,310527,null],
+      ["Prepaid royalties to DEFSEC",150000,150000,null],["Unallocated working capital",2516366,2320694,195672],
+      ["Transferred from 2020 financing",235345,235345,null]
+    ],development:[2300000,2495672,-195672],allocated:[2952127,3147799,-195672],priorTotal:[5703838,5703838,null]});
+  const later=()=>({...base(),publicEnd:"2023-09-30",
+    // Expected CAD, reported expenditures CAD. FY2024 repeats FY2023's columns.
+    publicCAD:[[2000200,2027517],[301400,338976],[69870,70000],[724730,683450],[3382530,4128985],
+      [1856350,2447930],[405520,1287581],[3132130,3132130],[3147182,903342]],publicTotal:[15019911,15019911],
+    julyClose:"2023-07-21",julyGrossUSD:5588397,julyNetCAD:6300000});
+  return [
+    {...base(),period:"2022-09-30",filed:"2023-01-27",accepted:"2023-01-27 16:22:33",accession:"0001062993-23-001487"},
+    {...later(),period:"2023-09-30",filed:"2024-01-22",accepted:"2024-01-19 19:07:54",accession:"0001062993-24-001096",
+      julyUsedCAD:900000},
+    {...later(),period:"2024-09-30",filed:"2024-12-30",accepted:"2024-12-27 21:52:01",accession:"0001062993-24-021234",
+      julyUsedCAD:6300000,priorTotal:[5703838,5703838,0]}
+  ];
+}
+
+function proceedsAllocationView(records,before,through,selection) {
+  const editions=checkedPublicRecords(records,before,through,{
+    "0001062993-23-001487":["2023-01-27",0x14a12564],
+    "0001062993-24-001096":["2024-01-22",0x82172d9f],
+    "0001062993-24-021234":["2024-12-30",0x52bd23cb]
+  });
+  const options=[];
+  if(editions.length) options.push(["public","Public · U.S. IPO and Canadian offering"],["prior","Private · 2021 financing"]);
+  if(editions.length>1) options.push(["july","Private · July 2023 placement"]);
+  const title=options.find(([key])=>key===selection)?.[1];
+  if(!title) return {options};
+  const latest=editions.at(-1),sources=editions.slice(selection==="july"?1:0).map(
+    ({period,filed,accepted,form,source,index,accession})=>({period,filed,accepted,form,source,index,accession}));
+  const rows=[],notes=[],view={options,title,rows,notes,sources,issuer:latest.issuer,cik:latest.cik};
+  const check=ok=>{if(!ok) throw Error("Check the financing amounts and filing dates.");};
+  const sum=(field,count=rows.length)=>rows.slice(0,count).reduce((s,row)=>s+row[field],0);
+  const n=x=>x.toLocaleString("en-US");
+  if(selection==="public") {
+    const {publicUSD,publicCAD,cadCentsPerUSD}=latest;
+    view.close=latest.publicClose;
+    view.end=latest.publicEnd;
+    view.fxDay=latest.fxDay;
+    view.fx=cadCentsPerUSD/100;
+    view.section="Item 5.B · U.S. IPO and Canadian offering · Use of Proceeds";
+    view.basis="Combined 12-month USD plan. The FX check uses the issuer’s rounded CAD per USD reference.";
+    notes.push("The USD plan covers both offerings. The FX check rounds each USD amount × "+view.fx+
+      " CAD per USD to the nearest dollar. KWESST cites the Bank of Canada on "+view.fxDay+
+      ". The issuer supplies no actual exchange rates for each expense.");
+    const line=(use,usd,cad,role)=>{
+      const [plan,used]=cad||[];
+      const converted=Math.floor((usd*cadCentsPerUSD+50)/100);
+      if(cad) check(plan===converted);
+      return {use,role,usd,converted,plan,used,delta:cad?plan-used:null};
+    };
+    publicUSD.forEach(([use,usd],i)=>rows.push(line(use,usd,publicCAD?.[i],"Allocation")));
+    const total=line("All uses",latest.totalUSD,latest.publicTotal,"Filed total");
+    check(sum("usd")===total.usd);
+    if(publicCAD) {
+      check(sum("used")===total.used && sum("plan")===total.plan+1);
+      view.basis+=" Later tables say US IPO and repeat all nine USD lines. Reported uses follow FIFO.";
+      notes.push("The later US IPO table repeats all nine USD amounts from the combined plan. "+
+        "CAD plans add to "+n(sum("plan"))+" vs "+n(total.plan)+" filed. The CAD 1 difference is consistent "+
+        "with rounding each line separately. Reported use totals CAD "+n(total.used)+".",
+        "The issuer applies first in, first out (FIFO). Product development is estimated. Administration includes "+
+        "litigation settlements and excludes noncash costs. Unallocated costs include equipment, inventory and FX.");
+    } else notes.push("The first filing supplies the USD plan. CAD plan and use columns remain blank until disclosed.");
+    notes.push("CEBA excludes the forgivable amount. A loan settlement involved units. Reported uses cannot establish cash payments.");
+    rows.push(total);
+    sources.forEach((r,i)=>r.role=["Combined plan","Plan and FIFO use","Same spending table through "+view.end][i]);
+  } else if(selection==="prior") {
+    view.start=latest.priorStart;
+    view.end=latest.priorEnd;
+    view.section="Item 5.B · Use of Proceeds from Prior Financings · FY2022 Fiscal 2021 Highlights";
+    view.basis="Estimated unaudited CAD uses. Includes the 2020 transfer. No attribution to a single closing.";
+    const add=(use,role,[plan,used,unspent])=>{
+      const delta=plan-used;
+      check(unspent===null?delta===0:unspent===delta);
+      rows.push({use,role,plan,used,unspent,delta});
+    };
+    for(const [use,...values] of latest.priorCAD) add(use,"Allocation",values);
+    const subtotal=(use,count,totals)=>{
+      check(sum("plan",count)===totals[0] && sum("used",count)===totals[1]);
+      add(use,count===latest.priorCAD.length?"Filed total":"Filed subtotal",totals);
+    };
+    subtotal("Product development",6,latest.development);
+    subtotal("Specific allocations including development",9,latest.allocated);
+    subtotal("All uses including transfer",latest.priorCAD.length,latest.priorTotal);
+    notes.push("The issuer’s table refers to brokered financing. Its total includes CAD 235,345 from 2020 and "+
+      "exceeds the April brokered gross of CAD 4,470,071. The issuer separately reports CAD 1,500,000 gross in September. "+
+      "The table cannot establish the net proceeds of either closing.",
+      "Product development exceeded plan by CAD "+n(-latest.development[2])+
+      ". Unallocated working capital was below plan by the same amount. The table excludes common-share settlements. "+
+      "TASCS IFM is net of CAD 1 million in customer funding.",
+      "The unspent column preserves printed dashes. Plan less used is calculated independently.");
+    sources.forEach((r,i)=>r.role=(i?"Repeated uses":"Estimated uses")+
+      (editions[i].priorTotal[2]===null?" · total unspent shown as dash":" · total unspent shown as zero"));
+  } else {
+    const previous=sources.length>1?editions[1]:null;
+    const {julyGrossUSD:gross,julyNetCAD:net,julyUsedCAD:used}=latest;
+    check(used<=net && (!previous || (previous.julyNetCAD===net && previous.julyUsedCAD<=used)));
+    view.close=latest.julyClose;
+    view.end=latest.period;
+    view.section="Item 5.B · July 2023 private placement · Use of Proceeds";
+    view.basis="Cumulative FIFO use. CAD amounts rounded to 0.1 million. No quantified plan by use.";
+    rows.push({use:"General working capital",role:"Cumulative use",gross,net,used,remainder:net-used,
+      priorEnd:previous?.period,priorUsed:previous?.julyUsedCAD,change:previous?used-previous.julyUsedCAD:null});
+    sources.forEach((r,i)=>r.role=i?"Full draw after the IPO proceeds":"Estimated use through "+r.period);
+    notes.push("The issuer estimates use on a first in, first out basis. The residual is net proceeds less "+
+      "the disclosed use at the same date. Closing gross is USD. CAD amounts are rounded to the nearest 0.1 million.");
+    if(previous) notes.push("The latest amount includes CAD "+n(previous.julyUsedCAD)+" through "+previous.period+
+      ". Additional use was about CAD "+n(used-previous.julyUsedCAD)+
+      ". KWESST says it used the IPO proceeds first. Do not add these cumulative observations.");
+  }
+  return view;
+}
+
+function proceedsAllocationCSV(records,before,through,selection) {
+  const v=proceedsAllocationView(records,before,through,selection);
+  if(!v.rows) throw Error("Choose an available financing.");
+  const refs=key=>v.sources.map(r=>r[key]).join(" | ");
+  return [["Report before","Filed through","Issuer","CIK","Financing","Closed","Use from","Use through","Role","Use",
+    "Plan USD","CAD per USD","Reference date","FX check CAD","Plan CAD","Used CAD","Plan less used CAD","Filed unspent CAD",
+    "Gross USD","Net CAD","Net less used CAD","Previous use through","Previous cumulative CAD","Additional use CAD",
+    "Measurement basis","Reconciliation notes","Section","Fiscal periods","Filed","Accepted ET","Evidence roles","Accessions",
+    "SEC documents","SEC indexes"],
+    ...v.rows.map(r=>[before,through,v.issuer,v.cik,v.title,v.close,v.start,v.end,r.role,r.use,r.usd,v.fx,v.fxDay,r.converted,
+      r.plan,r.used,r.delta,r.unspent,r.gross,r.net,r.remainder,r.priorEnd,r.priorUsed,r.change,v.basis,v.notes.join(" "),v.section,
+      ...["period","filed","accepted","role","accession","source","index"].map(refs)])];
+}
+
+function mountProceedsAllocation(panel) {
+  const group=tn("details",undefined,"health-section");
+  group.id="sec-proceeds-allocations";
+  group.append(tn("summary","SEC financing plans and actual uses · CAD and USD"));
+  panel.append(group);
+  group.ontoggle=()=>{
+    if(!group.open || group.childElementCount>1) return;
+    const controls=tn("div",undefined,"monitor-controls"),output=tn("div"),status=tn("p","","val-note");
+    status.setAttribute("role","status");
+    const pick=tn("select"),day=tn("input");
+    day.type="date";
+    day.max=day.value=report.as_of;
+    for(const [label,field] of [["Financing filed through",day],["Financing",pick]]) {
+      const wrapper=tn("label",label+" ");
+      field.setAttribute("aria-label",label);
+      wrapper.append(field);
+      controls.append(wrapper);
+    }
+    const records=proceedsAllocationRecords();
+    let choice="public";
+    const invalidate=message=>{
+      output.replaceChildren();
+      pick.replaceChildren();
+      pick.disabled=save.disabled=true;
+      status.textContent=message;
+    };
+    const save=tb("Export allocations",()=>{
+      if(!day.validity.valid || !day.value || choice!==pick.value) return render();
+      try {
+        terminalCSV(proceedsAllocationCSV(records,report.as_of,day.value,choice),
+          "sec-1889823-"+choice+"-allocations-"+day.value+".csv");
+      } catch {invalidate("Check the financing and SEC source records.");}
+    });
+    controls.append(save);
+    const amount=v=>v==null?"—":v.toLocaleString("en-US");
+    function render() {
+      invalidate("Select a valid filing date through "+report.as_of+".");
+      if(!day.value || !day.validity.valid) return;
+      let view;
+      try {view=proceedsAllocationView(records,report.as_of,day.value,choice);}
+      catch {invalidate("Check the financing and SEC source records.");return;}
+      for(const [key,title] of view.options) pick.add(new Option(title,key));
+      pick.disabled=!pick.length;
+      pick.value=choice;
+      if(!view.rows) {
+        status.textContent=pick.length?"Choose an available financing or a later date.":"No selected filing by this date.";
+        return;
+      }
+      save.disabled=false;
+      const {sources,rows}=view;
+      status.textContent=view.issuer+" · CIK "+view.cik+" · "+sources.length+
+        " selected 20-F filing"+(sources.length===1?"":"s")+" before "+report.as_of+" and through "+day.value+".";
+      const head=["Use","Role"],fields=[];
+      const columns=choice==="july"?[
+        ["gross","Gross USD"],["net","Net CAD"],["used","Cumulative use CAD"],["remainder","Net − used CAD"],
+        ["priorEnd","Previous date"],["priorUsed","Previous use CAD"],["change","Additional use CAD"]
+      ]:[
+        ...(choice==="public"?[["usd","Plan USD"],["converted","FX check CAD"]]:[]),
+        ["plan","Plan CAD"],["used","Used CAD"],["delta","Plan − used CAD"],
+        ...(choice==="prior"?[["unspent","Filed unspent CAD"]]:[])
+      ];
+      for(const [key,label] of columns) {fields.push(key);head.push(label);}
+      output.append(tn("h4",view.title),
+        tn("p",[(view.close?"Closed "+view.close:""),(view.start?"Use from "+view.start:""),
+          view.end?"Use through "+view.end:"No quantified use in this table"].filter(Boolean).join(" · ")),
+        tn("p",view.basis),disclosureTable("Financing allocations",head,rows.map(r=>[
+          r.use,r.role,...fields.map(key=>amount(r[key]))])),
+        tn("p","A dash marks an unavailable amount. "+(choice==="july"?"":"A negative plan less used means spending above plan. "+
+          "Totals and subtotals overlap allocations. ")+
+          "An arithmetic difference cannot establish cash on hand.","val-note"),
+        ...view.notes.map(note=>tn("p",note)),
+        tn("h4","Source history · "+view.section),
+        disclosureTable("Financing source history",
+          ["Fiscal period","Filed","Accepted ET","Evidence","SEC filing","SEC index"],
+          sources.map(r=>[r.period,r.filed,r.accepted,r.role,documentLink(r.form,r.source),documentLink(r.accession,r.index)])));
+    }
+    pick.onchange=()=>{choice=pick.value;render();};
+    day.oninput=render;
+    group.append(tn("p","Selected SEC records included with this report. No import required. "+
+      "Compare the latest reported uses for one financing with its earlier filings. Filing dates govern availability.",
+      "val-note"),controls,status,output);
+    render();
+  };
+}
+
 function pairedFilingSections(records,before,through) {
   const text=(s,n)=>typeof s==="string" && s.trim() && s.length<=n && !/[\u0000-\u001f]/.test(s);
   const check=ok=>{if(!ok) throw Error("Check paired SEC exhibit, language and section anchors.");};
@@ -4614,6 +4843,7 @@ function initDisclosurePairs() {
   mountIssuerRelationships(panel);
   mountFilingLanguages(panel);
   mountPublicOffers(panel);
+  mountProceedsAllocation(panel);
   mountCapitalStructure(panel);
   const local=tn("details");
   local.append(tn("summary","Optional local disclosures"),

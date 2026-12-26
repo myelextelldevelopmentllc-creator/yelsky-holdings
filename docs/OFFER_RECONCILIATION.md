@@ -1,6 +1,6 @@
 # SEC tender offers, financing proceeds and bilingual exhibits
 
-In **Identity**, open **Bilingual disclosures · Tender offers and proceeds · Issuer relationships**. The public panels work without an import, account or live request. They use 13 selected offer and financing records and two issuer-filed exhibits. Follow the source and filing index links to check the originals.
+In **Identity**, open **Bilingual disclosures · Tender offers and proceeds · Issuer relationships**. The public panels work without an import, account or live request. They use 13 selected offer and financing records, three KWESST annual filings and two issuer-filed exhibits. Follow the source and filing index links to check the originals.
 
 These examples provide partial coverage for YEL-DEALS-031, YEL-DEALS-032 and YEL-UI-030. EDINET and Open DART integration, provider permissions, multilingual taxonomy and broader coverage remain separate work. No service or rights settings change.
 
@@ -41,6 +41,42 @@ The [March 18 release](https://www.sec.gov/Archives/edgar/data/1858848/000095017
 | Repurchase | $10,000,000 obligation | $10,000,000 reported. |
 
 Known payments total $1.15 million on the initial evidence. They total $15.85 million after confirmation. The later arithmetic remainder of approximately $15.65 million is the net amount less these three uses. The issuer describes the balance generally as working capital and general corporate purposes. Neither an unspent cash balance nor a precise allocation follows from this subtraction.
+
+## KWESST plans and actual uses in CAD and USD
+
+Open **SEC financing plans and actual uses · CAD and USD**. Choose a financing and an inclusive filing date. **Export allocations** downloads the visible financing with its figures, precision, dates, interpretation and linked filing history. The same filters apply on export. The report cutoff remains exclusive. Source columns separated by a vertical bar follow the same chronological order. Each edition of KWESST Micro Systems Inc. (CIK 0001889823) supplies a distinct fiscal period, SEC acceptance time and filing date.
+
+| Form 20-F period | SEC acceptance, Eastern | Filing date and index | First eligible report cutoff |
+| --- | --- | --- | --- |
+| [2022-09-30](https://www.sec.gov/Archives/edgar/data/1889823/000106299323001487/form20f.htm) | 2023-01-27 16:22:33 | [2023-01-27](https://www.sec.gov/Archives/edgar/data/1889823/000106299323001487/0001062993-23-001487-index.htm) | 2023-01-28 |
+| [2023-09-30](https://www.sec.gov/Archives/edgar/data/1889823/000106299324001096/form20f.htm) | 2024-01-19 19:07:54 | [2024-01-22](https://www.sec.gov/Archives/edgar/data/1889823/000106299324001096/0001062993-24-001096-index.htm) | 2024-01-23 |
+| [2024-09-30](https://www.sec.gov/Archives/edgar/data/1889823/000106299324021234/form20f.htm) | 2024-12-27 21:52:01 | [2024-12-30](https://www.sec.gov/Archives/edgar/data/1889823/000106299324021234/0001062993-24-021234-index.htm) | 2024-12-31 |
+
+These are selected disclosures in Item 5.B. The issuer’s currency convention treats an unqualified dollar sign as CAD. The selection omits other placements and does not establish the first public disclosure of a given amount. Dates control the panel and CSV. The bundled public examples are present in the application code.
+
+### U.S. IPO and Canadian offering
+
+The offerings closed on December 9, 2022, after the FY2022 period end. That filing’s **Use of Proceeds** table covers the combined 12-month plan in USD. The next two tables use a shorter US IPO heading. All nine USD lines and the USD 10,963,439 total agree. The panel shows the combined plan once. It does not allocate it between markets.
+
+KWESST cites a December 16, 2022 Bank of Canada reference of CAD 1.37 per USD. **FX check CAD** multiplies each USD plan by 137 Canadian cents and rounds to the nearest whole Canadian dollar. The plan and spending columns in CAD remain blank until the FY2023 filing. The rounded reference does not establish a transaction rate or the issuer’s original unrounded rate.
+
+| Calculation | CAD |
+| --- | ---: |
+| USD total × 1.37 | 15,019,911.43 |
+| Reported plan total | 15,019,911 |
+| Sum of the nine rounded plan lines | 15,019,912 |
+| Sum of the nine reported uses | 15,019,911 |
+
+Rounding each plan separately reproduces the one-dollar difference. **Plan less used** is negative for an overrun. Net R&D exceeded plan by CAD 882,061. Unallocated working capital came in CAD 2,243,840 below plan. The reported totals agree. The difference between component sums cannot establish unused funds.
+
+Both later filings present cumulative first-in, first-out (FIFO) expenditures **through September 30, 2023**. The FY2024 statement of full drawdown repeats the same table. Its amounts are counted once. The footnotes distinguish estimates, settlement in units, forgivable amounts and noncash exclusions.
+
+### Private financings
+
+* **2021 financing.** All three filings repeat the estimated unaudited **Use of Proceeds from Prior Financings** for April 29, 2021 through September 30, 2022. The eleven lines include a CAD 235,345 transfer from 2020 in the CAD 5,703,838 total. Development exceeded plan by CAD 195,672, exactly offset by lower working capital use. Add only rows labeled **Allocation**. Subtotals and totals overlap them. The first two filings display a dash for total unspent. FY2024 prints zero. The calculated difference is zero in each edition. FY2022 **Fiscal 2021 Highlights** describes separate gross amounts of CAD 4,470,071 in April and CAD 1,500,000 in September. The notes describe April as brokered and September as non-brokered. The broader use table cannot establish net proceeds for either closing.
+* **July 2023 placement.** KWESST closed on July 21, reporting USD 5,588,397 gross and about CAD 6.3 million net. FY2023 estimates CAD 0.9 million used for general working capital by September 30, 2023, leaving an arithmetic difference of roughly CAD 5.4 million. FY2024 reports the full CAD 6.3 million used by September 30, 2024, including the earlier amount. Additional use is about CAD 5.4 million. The issuer reports drawing the IPO proceeds first. No quantified allocation plan is supplied here. The 2022 currency reference does not apply.
+
+These observations support YEL-DEALS-032 and dated currency and source checks under YEL-CORE-006, YEL-CORE-008 and YEL-CORE-012. They do not establish Open DART access or coverage. Run `node --test tests/test_proceeds_allocations.cjs` and `python -B tests/browser_proceeds_allocations.py` for the date, amount, scope, negative and download controls.
 
 ## Two filed languages
 
