@@ -2,7 +2,7 @@
 
 **YEL-CORE-006, YEL-CORE-007, YEL-CORE-008 and YEL-CORE-012**
 
-Open **Identity → Statement changes · revenue classification and currency**. Choose a filing pair and a public cutoff. The view reads four selected Form 20-F filings locally. No file import, external price or FX service is required. **Export comparison** includes both accessions, the filing and acceptance dates, the original documents, statement links, units, comparison dates and calculated amounts.
+Open **Identity → Statement changes · revenue classification and currency**. Choose a filing pair and a public cutoff. The view reads four selected Forms 20-F and two Forms 10-K locally. No file import, external price or FX service is required. **Export comparison** includes both accessions, the filing and acceptance dates, the original documents, statement links, units, comparison dates and calculated amounts.
 
 Each comparison uses a fixed pair of editions. Later disclosures elsewhere in the report leave that pair intact. A filing must be public by the selected day and strictly before the report cutoff. **Known to this catalogue** also requires the recorded day, December 26, 2026. The recorded date describes this review independently of the report date. There is no intraday backtest. If either edition is absent, the view clears all values and links and disables the export.
 
@@ -41,6 +41,26 @@ The comparison uses consolidated net sales in millions of euros and the IFRS con
 
 * The FY2023 [20-F](https://www.sec.gov/Archives/edgar/data/924613/000092461324000013/nok-20231231.htm) was [filed February 29, 2024](https://www.sec.gov/Archives/edgar/data/924613/000092461324000013/0000924613-24-000013-index.htm). EDGAR accepted it at 11:48:06 EST. See [net sales](https://www.sec.gov/Archives/edgar/data/924613/000092461324000013/R3.htm).
 * The FY2024 [20-F](https://www.sec.gov/Archives/edgar/data/924613/000092461325000008/nok-20241231.htm) was [filed March 13, 2025](https://www.sec.gov/Archives/edgar/data/924613/000092461325000008/0000924613-25-000008-index.htm). EDGAR accepted it at 13:24:32 EDT. See [continuing net sales](https://www.sec.gov/Archives/edgar/data/924613/000092461325000008/R3.htm), [accounting policy](https://www.sec.gov/Archives/edgar/data/924613/000092461325000008/R20.htm) and [discontinued net sales](https://www.sec.gov/Archives/edgar/data/924613/000092461325000008/R50.htm).
+
+### 3M Company · CIK 0000066740
+
+3M completed the separation of Solventum on April 1, 2024. The 2024 Form 10-K presents historical results of that business in discontinued operations. The US GAAP consolidated line is **Net sales** (`us-gaap:Revenues`), in millions of US dollars. The 2023 and 2024 covers both set the financial statement error correction flag to false. A change of presentation can affect the comparison even without that flag.
+
+| Following fiscal year | Earlier prior sales | Prior discontinued | Continuing prior denominator | Following year continuing sales | Annual change | Growth |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2024 | 32,681 | 8,071 | 24,610 | 24,575 | −35 | −0.142% |
+| 2023 | 34,229 | 8,068 | 26,161 | 24,610 | −1,551 | −5.929% |
+
+The 2024 comparison uses 24,610 as the denominator. Using 32,681 from the earlier filing would imply a misleading decline of 24.803%. In 2023 the denominator is 26,161. Both ratios use the reported continuing sales in the 2024 filing. The 1,987 of discontinued sales for 2024 is a separate observation and is never subtracted from the 24,575 of continuing sales. Supply and transition agreements remain on the basis 3M reported. The view makes no estimate of sales had the separation occurred earlier.
+
+| Edition | Accepted in New York | Filed | Primary SEC records |
+| --- | --- | --- | --- |
+| FY2023 | 2024-02-07 09:25:16 EST | 2024-02-07 | [Index](https://www.sec.gov/Archives/edgar/data/66740/000006674024000016/0000066740-24-000016-index.htm) · [Cover](https://www.sec.gov/Archives/edgar/data/66740/000006674024000016/R1.htm) · [10-K](https://www.sec.gov/Archives/edgar/data/66740/000006674024000016/mmm-20231231.htm) · [Net sales](https://www.sec.gov/Archives/edgar/data/66740/000006674024000016/R3.htm) |
+| FY2024 | 2025-02-05 09:57:15 EST | 2025-02-05 | [Index](https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/0000066740-25-000006-index.htm) · [Cover](https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/R1.htm) · [10-K](https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/mmm-20241231.htm) · [Net sales](https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/R3.htm) · [Discontinued operations in Note 2](https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/R12.htm) |
+
+The “Total Company” and “Worldwide” lines in the [2023 revenue note](https://www.sec.gov/Archives/edgar/data/66740/000006674024000016/R12.htm) and [2024 revenue note](https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/R13.htm) corroborate all six income statement amounts. The exported QName follows the consolidated income statement in R3. Agreement of amounts alone does not establish that another taxonomy concept has the same scope.
+
+The annual pair becomes eligible when both 10-Ks are available. The filing date used here establishes availability of these specific columns. It makes no claim about the first public announcement or earlier interim disclosures. No US GAAP amount is combined with an IFRS amount or translated at another issuer’s convenience rate.
 
 ## Ellomay currency comparison
 
