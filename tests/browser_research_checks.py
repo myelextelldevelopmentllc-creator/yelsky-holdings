@@ -44,7 +44,9 @@ with sync_playwright() as pw:
                              (4,"149,918,300,000"),(5,"49,186,000,000"),(7,"2026-12-09"),(8,"66,987,000,000")]:
                 expect(rows.nth(i)).to_contain_text(value)
         else:
-            expect(rows.nth(2)).to_contain_text("Missing or ineligible")
+            # Fixture includes both annual receipts for this period, 20 / 120.
+            expect(rows.nth(2)).to_contain_text("16.6667")
+            expect(rows.nth(2)).to_contain_text("Calculated")
         rows.nth(4).get_by_role("button").click()
         expect(panel).to_contain_text("5% rise")
         expect(panel).to_contain_text("location exposures unavailable")
@@ -58,6 +60,10 @@ with sync_playwright() as pw:
         cutoff.fill("2026-10-28" if archive else "2026-11-01")
         expect(panel.locator("table")).to_have_count(0)
         expect(panel.locator("a")).to_have_count(0)
+        role.select_option("quant")
+        submit.click()
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("Missing or ineligible")
         role.select_option("equity")
         submit.click()
         expect(rows).to_have_count(1)
