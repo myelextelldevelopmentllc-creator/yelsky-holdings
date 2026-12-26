@@ -71,7 +71,9 @@ def write_report_chunks(data: dict, output: Path, target_bytes: int = 1024 * 102
         raise ValueError("Report chunk target must be at least 512 bytes")
     directory = output.parent / f"{output.stem}-data"
     directory.mkdir(parents=True, exist_ok=True)
-    build_id = uuid.uuid4().hex
+    build_id = data.get("financial_build_id", uuid.uuid4().hex)
+    if not isinstance(build_id, str) or not re.fullmatch("[a-f0-9]{32}", build_id):
+        raise ValueError("Invalid financial build identity")
     chunks, pending = [], []
     size = 0
     def flush():
@@ -841,11 +843,15 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         score_method.setdefault(name, "v1_heuristic")
     financial_dir = output.parent / f"{output.stem}-financials"
     financial_dir.mkdir(parents=True, exist_ok=True)
+    # Multiple SEC editions in one UTC day can share a ticker map. Reuse
+    # the report's chunk identity to distinguish their annual responses.
+    financial_build_id = uuid.uuid4().hex if issuer_mode else None
     for cik, history in financial_histories.items():
         if not cik.isdigit():
             raise ValueError("Invalid financial history CIK")
         packet = {"as_of": as_of, "snapshot_id": snapshot["snapshot_id"], "cik": cik, "history": history}
         if issuer_mode:
+            packet["build_id"] = financial_build_id
             notes = annual_notes(db, cik, history, as_of)
             if notes:
                 packet["annual_notes"] = notes
@@ -890,6 +896,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             "unavailable_strategies": unavailable_strategies, "rows": results}
     # Generated files identify their issuer even when several reports share a snapshot.
     data["financial_history_root"] = financial_dir.name
+    if issuer_mode:
+        data["financial_build_id"] = financial_build_id
     data["offer_receipts"] = _filed_records("offer_receipts.json", as_of)
     data["filing_languages"] = _filed_records("filing_language_sources.json", as_of)
     data["digital_asset_filings"] = _filed_records("digital_asset_filings.json", as_of)
