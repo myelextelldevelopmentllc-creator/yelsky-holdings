@@ -6,6 +6,8 @@ The comparison uses the report's latest eligible annual US GAAP facts, in USD, b
 
 When a filing supplies fiscal starts, each flow must span 350–380 days inclusive. Flows combined in a single period must have consistent starts. For changes and opening-balance calculations, each supplied start must follow the preceding fiscal end by one day when that end is available. A gap or overlap can invalidate a comparison while leaving the individual reported amounts available. Older archives without starts retain the end-date check.
 
+An explicit fiscal-year CIK must match the selected issuer, including the oldest year used for opening assets. The diagnostics panel rejects a mismatched history. When used separately, the cash table withholds affected cells and comparisons. Older years without a CIK remain eligible under the report's issuer. Numeric CIKs and equivalent zero-padded strings identify the same issuer.
+
 - Growth is percentage change from a positive USD base. Changes in percentage margins are percentage points. Ratio changes are differences.
 - Gross and operating margin divide the corresponding numerator by positive revenue. Cash conversion divides cash from operations by positive earnings.
 - Free cash flow subtracts nonnegative PP&E payments from cash from operations. A negative payment needs review.

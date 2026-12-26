@@ -392,8 +392,15 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
 function annualCashChecks(history,cutoff,cik) {
   const valid=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
     Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
-  if (!valid(cutoff) || !/^\d{10}$/.test(cik) || !Number(cik) || !Array.isArray(history) ||
+  if (!valid(cutoff) || typeof cik!=="string" || !/^\d{10}$/.test(cik) || !Number(cik) || !Array.isArray(history) ||
       !history.length) throw Error("Missing annual history or issuer.");
+  // The cash table also runs without the Terminal scripts. A year can supply
+  // the opening balance even when it has no displayed column of its own.
+  const validIssuer=typeof filingRowCik==="function"?filingRowCik:
+    row=>(typeof row.cik==="string" || Number.isSafeInteger(row.cik)) &&
+      /^\d{1,10}$/.test(row.cik) && Number(row.cik)>0;
+  const matches=row=>validIssuer(row) && Number(row.cik)===Number(cik);
+  const wrongIssuer=year=>year?.cik!==undefined && !matches(year);
   const tags={
     revenue:["Revenues","RevenueFromContractWithCustomerExcludingAssessedTax","SalesRevenueNet"],
     net_income:["NetIncomeLoss"], operating_income:["OperatingIncomeLoss"], gross_profit:["GrossProfit"],
@@ -427,9 +434,12 @@ function annualCashChecks(history,cutoff,cik) {
     if (!Number.isFinite(value) || !tags[key].includes(proof?.tag) || !valid(proof.filed) ||
         proof.filed<y.period_end || proof.filed>=cutoff || typeof proof.accession!=="string" ||
         !/^\d{10}-\d{2}-\d{6}$/.test(proof.accession) || !Number(proof.accession.slice(0,10)) ||
-        !Number(proof.accession.slice(-6)) || (proof.unit!=null && proof.unit!=="USD") ||
+        !Number(proof.accession.slice(-6)) || (proof.unit!==undefined && proof.unit!=="USD") ||
+        (proof.currency!==undefined && proof.currency!=="USD") ||
+        (proof.taxonomy!==undefined && proof.taxonomy!=="us-gaap") ||
+        (proof.form!=null && !["10-K","10-K/A"].includes(proof.form)) ||
         (proof.end!=null && proof.end!==y.period_end) ||
-        (proof.cik!=null && String(proof.cik).padStart(10,"0")!==cik)) return null;
+        (proof.cik!=null && !matches(proof))) return null;
     const published=y.period_starts?.[key], start=proof.start??published;
     if(start!=null){
       if((published!=null && published!==start) || !valid(start) ||
@@ -445,6 +455,8 @@ function annualCashChecks(history,cutoff,cik) {
   const aligned=(i,inputs)=>!years[i+1] || inputs.every(line=>follows(line,years[i+1].period_end));
   return metrics.map(([label,unit,keys,calc])=>{
     const cell=i=>{
+      if(wrongIssuer(years[i]) || (keys.includes("prior_assets") && wrongIssuer(years[i+1])))
+        return {value:null,reason:"Issuer mismatch"};
       const inputs=keys.map(k=>read(i,k));
       if(inputs.some(x=>!x)) return {value:null,reason:"Missing or invalid receipt"};
       if(inputs.some(x=>!x.prior && (x.accession!==inputs[0].accession || x.filed!==inputs[0].filed)))
@@ -458,6 +470,7 @@ function annualCashChecks(history,cutoff,cik) {
     };
     const now=cell(0), prior=cell(1);
     let reason=now.reason || (!years[1]?"No adjacent year":prior.reason);
+    if(!reason && wrongIssuer(years[2]) && prior.inputs.some(x=>x.start!=null)) reason="Issuer mismatch";
     if(!reason && now.inputs.some((x,i)=>x.tag!==prior.inputs[i].tag)) reason="Tag changed";
     if(!reason && (!aligned(0,now.inputs) || !aligned(1,prior.inputs)))
       reason="Fiscal start differs";
