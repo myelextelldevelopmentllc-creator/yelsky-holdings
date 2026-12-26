@@ -301,7 +301,7 @@ def _sec_annual_inputs(year, keys, as_of=None, owner=None):
     if issuer is None or len(sources) != 1 or len(dates) != 1:
         return None
     start = dates.pop()
-    if not reviewed_statement_matches(issuer, year, keys, start):
+    if not reviewed_statement_matches(issuer, year, keys, start, as_of):
         return None
     return start, end, tags, issuer
 
@@ -340,6 +340,29 @@ def _sec_scan_cash_basis(cik, history, as_of):
     return dict(cik=cik, count=len(years), periods=records)
 
 
+def _disputed_filing_days(years, as_of):
+    """One accession cannot have two distinct, already public filing days."""
+    anchors = {}
+    conflicts = set()
+    for year in years:
+        evidence = year.get("evidence")
+        if not isinstance(evidence, dict):
+            continue
+        for line in evidence.values():
+            if not isinstance(line, dict) or not _sec_accession(line.get("accession")):
+                continue
+            accession, filed = line["accession"], line.get("filed")
+            try:
+                day = date.fromisoformat(filed)
+                if filed != day.isoformat() or filed < year["period_end"] or (as_of and filed >= as_of):
+                    continue
+            except (TypeError, KeyError, ValueError):
+                continue
+            if anchors.setdefault(accession, filed) != filed:
+                conflicts.add(accession)
+    return conflicts
+
+
 def _sec_comparison_omissions(metrics, as_of=None, *, changes=None):
     """Exclude unsupported comparisons, while keeping separately reported values."""
     omit = set()
@@ -347,8 +370,18 @@ def _sec_comparison_omissions(metrics, as_of=None, *, changes=None):
     if not years:
         return omit
 
+    conflicts = _disputed_filing_days(years, as_of)
+
     def inputs(year, keys):
+        if as_of is not None:
+            values = year.get("values", {})
+            for key in keys:
+                value = values.get(key)
+                if type(value) not in (int, float) or not math.isfinite(value):
+                    return None
         period = _sec_annual_inputs(year, keys, as_of, metrics)
+        if period and conflicts and any(year["evidence"][k]["accession"] in conflicts for k in keys):
+            return None
         # An old tag-only comparison can be inspected without amounts.
         # An actual numeric result always needs a known fiscal start.
         if period and period[0] is None and all(k in year["values"] for k in keys):

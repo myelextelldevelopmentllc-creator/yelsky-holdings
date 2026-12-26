@@ -17,11 +17,22 @@ class PresentationChange:
     # Accession -> (filed, most recent annual column, presentation).
     editions: dict[str, tuple[str, int, int]]
 
-    def basis(self, year, line):
+    def available(self, period, as_of):
+        # Never select one possible value by comparing it with an annual
+        # column that has not yet been released. The first re-presented
+        # comparatives have earlier original statements of their own.
+        return not any(
+            basis and period == f"{latest}-12-31" and as_of and as_of <= filed
+            for filed, latest, basis in self.editions.values()
+        )
+
+    def basis(self, year, line, as_of=None):
         """0 for original, 1 for continuing or None for unsupported."""
         period = year["period_end"]
         receipt = year["evidence"][line]
         published = receipt["filed"]
+        if not self.available(period, as_of):
+            return None
         column = self.editions.get(receipt["accession"])
         if column:
             filed, latest, _ = column
@@ -68,7 +79,7 @@ CHANGES = {
 }
 
 
-def reviewed_statement_matches(cik, year, keys, start):
+def reviewed_statement_matches(cik, year, keys, start, as_of=None):
     """Check the actual period and values even before a later scope change.
 
     No early disclosure of a later filing. The known source can already
@@ -78,6 +89,8 @@ def reviewed_statement_matches(cik, year, keys, start):
         for line in keys:
             if line not in ("revenue", "operating_income", "net_income"):
                 continue
+            if not change.available(year["period_end"], as_of):
+                return False
             receipt = year["evidence"][line]
             column = change.editions.get(receipt["accession"])
             if not column:
@@ -115,8 +128,8 @@ def presentation_exclusions(cik, years, as_of=None):
                 try:
                     pair = (new["evidence"][line], old["evidence"][line])
                     accessions = [item["accession"] for item in pair]
-                    basis = change.basis(new, line)
-                    if basis is not None and basis == change.basis(old, line):
+                    basis = change.basis(new, line, as_of)
+                    if basis is not None and basis == change.basis(old, line, as_of):
                         continue
                 except (KeyError, TypeError):
                     continue
