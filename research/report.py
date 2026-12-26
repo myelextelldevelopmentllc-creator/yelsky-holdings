@@ -11,6 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from .comparability import presentation_exclusions, reviewed_statement_matches
+from .fx_publications import published_fx_reference
 from .filing_notes import annual_notes, published_tables, with_period_starts
 from .motor_trade import published_motor_trade
 from .service_releases import published_service_releases
@@ -174,17 +175,8 @@ def _residential_electricity(as_of: str) -> list[dict]:
 
 
 def _fx_reference_archive(as_of: str) -> list[dict]:
-    """Keep weekly H.10 observations together until the weekly release date."""
-    editions = json.loads(Path(__file__).with_name("fx_reference_editions.json").read_text(encoding="utf-8"))
-    cutoff = date.fromisoformat(as_of)
-    eligible = []
-    for edition in editions:
-        published = date.fromisoformat(edition["release"])
-        if any(date.fromisoformat(day) > published for day in edition["dates"]):
-            raise ValueError("FX observation after its publication")
-        if published <= cutoff:
-            eligible.append(edition)
-    return eligible
+    """Bind only reviewed publications available at the report cutoff."""
+    return published_fx_reference(as_of)
 
 
 def _agency_editions(resource: str, as_of: str, expected: tuple[str, ...]) -> list[dict]:
