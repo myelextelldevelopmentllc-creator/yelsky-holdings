@@ -7,6 +7,7 @@ import json
 import math
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
 import time
 from urllib.error import HTTPError
 from urllib.request import build_opener
@@ -16,35 +17,82 @@ from scripts.source_refresh import TODAY, NoRedirect, fetch
 INDICATORS = ("TX.VAL.MRCH.CD.WT", "TM.VAL.MRCH.CD.WT", "NY.GDP.MKTP.CD",
               "NY.GDP.MKTP.KD.ZG", "NY.GDP.PCAP.CD", "FP.CPI.TOTL.ZG",
               "SL.UEM.TOTL.ZS", "SP.POP.TOTL", "NE.TRD.GNFS.ZS", "BN.CAB.XOKA.GD.ZS")
+NONNEGATIVE = {"TX.VAL.MRCH.CD.WT", "TM.VAL.MRCH.CD.WT", "NY.GDP.MKTP.CD",
+               "NY.GDP.PCAP.CD", "SP.POP.TOTL", "NE.TRD.GNFS.ZS"}
+# Match the domains of the four rates used in the public country-cycle comparison.
+CYCLE = {"NY.GDP.MKTP.KD.ZG", "FP.CPI.TOTL.ZG", "SL.UEM.TOTL.ZS", "BN.CAB.XOKA.GD.ZS"}
+MAX_BYTES = 10_000_000
+
+
+def _count(value):
+    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,3}", value):
+        value = int(value)
+    if type(value) is not int or not 1 <= value <= 5000:
+        raise ValueError("Invalid WDI count")
+    return value
+
+
+def _check_value(code, value):
+    if value is None:
+        return
+    limit = 1_000_000 if code in CYCLE else 10**17
+    if type(value) not in (int, float) or not -limit <= value <= limit:
+        raise ValueError("Invalid WDI number")
+    if ((code in NONNEGATIVE and value < 0) or
+            (code == "SL.UEM.TOTL.ZS" and not 0 <= value <= 100) or
+            (code == "SP.POP.TOTL" and value != int(value))):
+        raise ValueError("Invalid WDI domain")
 
 
 def normalize(payload, code):
+    if (code not in INDICATORS or not isinstance(payload, list) or len(payload) != 2
+            or not isinstance(payload[0], dict) or not isinstance(payload[1], list)):
+        raise ValueError("Unexpected WDI response")
     meta, rows = payload
-    if (code not in INDICATORS or str(meta["sourceid"]) != "2" or
-            int(meta["page"]) != 1 or int(meta["pages"]) != 1 or
-            int(meta["total"]) != len(rows) or not 1 <= len(rows) <= 5000 or
-            date.fromisoformat(meta["lastupdated"]) > TODAY):
+    if (_count(meta.get("sourceid")) != 2 or _count(meta.get("page")) != 1
+            or _count(meta.get("pages")) != 1 or _count(meta.get("total")) != len(rows)
+            or _count(meta.get("per_page", len(rows))) < len(rows)):
         raise ValueError("Unexpected WDI metadata")
+    updated = meta.get("lastupdated")
+    if not isinstance(updated, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", updated):
+        raise ValueError("Invalid WDI edition date")
+    edition = date.fromisoformat(updated)
+    if edition > TODAY:
+        raise ValueError("Future WDI edition")
     unique = {}
     for raw in rows:
-        name, iso, period, value = raw["country"]["value"], raw["countryiso3code"], raw["date"], raw["value"]
-        if raw["indicator"]["id"] != code or not re.fullmatch("20[0-9]{2}",period) or not TODAY.year-10 <= int(period) < TODAY.year:
-            raise ValueError("Incorrect observation")
-        if not re.fullmatch("[A-Z]{3}", iso):
-            continue
-        if not isinstance(name,str) or not 0 < len(name.strip()) <= 200 or (iso,period) in unique:
+        if (not isinstance(raw, dict) or not isinstance(raw.get("country"), dict)
+                or not isinstance(raw.get("indicator"), dict) or raw["indicator"].get("id") != code
+                or "value" not in raw):
+            raise ValueError("Unexpected WDI observation")
+        name, iso = raw["country"].get("value"), raw.get("countryiso3code")
+        period, value = raw.get("date"), raw["value"]
+        # An unreported cell still has a year. A source update cannot supply
+        # any part of the calendar year in which it was published.
+        if (not isinstance(period, str) or not re.fullmatch("20[0-9]{2}", period)
+                or not TODAY.year - 10 <= int(period) < edition.year):
+            raise ValueError("Invalid annual WDI period")
+        # Retain aggregate codes for the existing geography filter in Macro.
+        if (not isinstance(iso, str) or not re.fullmatch("[A-Z]{3}", iso)
+                or not isinstance(name, str) or not 0 < len(name.strip()) <= 200 or (iso, period) in unique):
             raise ValueError("Invalid economy or duplicate")
-        if value is not None:
-            if type(value) not in (int,float) or not math.isfinite(value) or abs(value)>1e17:
-                raise ValueError("Invalid numeric data")
-            if (code in (*INDICATORS[:3], "NY.GDP.PCAP.CD", "SP.POP.TOTL") and value < 0 or
-                    code=="SL.UEM.TOTL.ZS" and not 0 <= value <= 100):
-                raise ValueError("Invalid domain")
+        _check_value(code, value)
         unique[iso,period] = {"indicator":{"id":code},"country":{"value":name.strip()},
                               "countryiso3code":iso,"date":period,"value":value}
     if not any(r["value"] is not None for r in unique.values()):
         raise ValueError("Empty series")
-    return [{"page":1,"pages":1,"total":len(unique),"sourceid":"2","lastupdated":meta["lastupdated"]},list(unique.values())]
+    return [{"page":1,"pages":1,"total":len(unique),"sourceid":"2","lastupdated":updated},list(unique.values())]
+
+
+def _csv_number(text):
+    if not text:
+        return None
+    if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
+        raise ValueError("Invalid WDI CSV number")
+    value = float(text)
+    if not math.isfinite(value) or (value == 0 and re.search(r"[1-9]", text.lower().split("e")[0])):
+        raise ValueError("WDI CSV number outside supported precision")
+    return value
 
 
 def from_csv(raw, code):
@@ -54,15 +102,24 @@ def from_csv(raw, code):
         if len(files)!=1 or files[0].file_size>4000000:
             raise ValueError("Unexpected archive")
         with archive.open(files[0]) as f:
-            table = list(csv.reader(io.StringIO(f.read(4000001).decode("utf-8-sig"))))
-    if table[0][:2]!=["Data Source","World Development Indicators"] or table[2][0]!="Last Updated Date":
+            table = list(csv.reader(io.StringIO(f.read(4000001).decode("utf-8-sig")), strict=True))
+    if (len(table) < 6 or table[0][:2] != ["Data Source", "World Development Indicators"]
+            or len(table[2]) < 2 or table[2][0] != "Last Updated Date"):
         raise ValueError("Unexpected CSV source")
     titles = table[4]
     if titles[:4]!=["Country Name","Country Code","Indicator Name","Indicator Code"]:
         raise ValueError("Unexpected CSV columns")
-    columns = [(titles.index(str(year)),str(year)) for year in range(TODAY.year-10,TODAY.year)]
+    years = [str(year) for year in range(TODAY.year - 10, TODAY.year)]
+    if any(titles.count(year) != 1 for year in years):
+        raise ValueError("Missing or duplicate WDI CSV year")
+    columns = [(titles.index(year), year) for year in years]
+    last = max(index for index, _ in columns)
+    if sum(bool(row) for row in table[5:]) * len(columns) > 5000:
+        raise ValueError("WDI CSV observation limit exceeded")
+    if any(row and len(row) <= last for row in table[5:]):
+        raise ValueError("Truncated WDI CSV row")
     rows = [{"country":{"value":r[0]},"countryiso3code":r[1],"indicator":{"id":r[3]},
-             "date":year,"value":float(r[i]) if r[i] else None}
+             "date":year,"value":_csv_number(r[i])}
             for r in table[5:] if r for i,year in columns]
     return normalize([dict(sourceid="2",page=1,pages=1,total=len(rows),lastupdated=table[2][1]),rows],code)
 
@@ -105,27 +162,52 @@ def collect(code):
     return None
 
 
+def _unique_fields(items):
+    record = {}
+    for key, value in items:
+        if key in record:
+            raise ValueError("Duplicate field in WDI cache")
+        record[key] = value
+    return record
+
+
+def _recoverable(page):
+    meta, rows = page
+    return ((TODAY - date.fromisoformat(meta["lastupdated"])).days <= 90
+            and len({r["countryiso3code"] for r in rows if r["value"] is not None}) >= 100)
+
+
 def previous(path):
     # Treat cache entries as untrusted, including their indicator identities,
     # source dates and observation window. Never change a retained vintage.
-    if path is None or not path.is_file() or path.stat().st_size>10000000:
-        return {}
     try:
-        pages=json.loads(path.read_text())
+        if path is None or not path.is_file() or path.stat().st_size > MAX_BYTES:
+            return {}
+        pages = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
         if not isinstance(pages,list) or len(pages)!=len(INDICATORS):
             return {}
         result={}
         for page in pages:
             code=page[1][0]["indicator"]["id"]
-            meta,rows=normalize(page,code)
-            if code in result or (TODAY-date.fromisoformat(meta["lastupdated"])).days>90:
+            checked = normalize(page, code)
+            if code in result or not _recoverable(checked):
                 return {}
-            if len({r["countryiso3code"] for r in rows if r["value"] is not None})<100:
-                return {}
-            result[code]=[meta,rows]
+            result[code] = checked
         return result
-    except (OSError,TypeError,ValueError,LookupError,OverflowError):
+    except (OSError, TypeError, ValueError, LookupError, OverflowError, RecursionError):
         return {}
+
+
+def _replace_snapshot(path, data):
+    # A failed write must leave the previous recovery copy intact.
+    stream = NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def build(path,backup=None):
@@ -133,19 +215,27 @@ def build(path,backup=None):
     pages=[]
     with ThreadPoolExecutor(2) as pool:
         for code,page in zip(INDICATORS,pool.map(collect,INDICATORS)):
-            if code in cached and (not page or page[0]["lastupdated"]<cached[code][0]["lastupdated"]):
+            if page is not None:
+                try:
+                    page = normalize(page, code)
+                except ValueError:
+                    page = None
+                    print("WDI rejected", code, "invalid edition")
+            if code in cached and (not page or not _recoverable(page)
+                                   or page[0]["lastupdated"] < cached[code][0]["lastupdated"]):
                 page=cached[code]
                 print("WDI retained",code,page[0]["lastupdated"])
             if page:
                 pages.append(page)
     data = json.dumps(pages,allow_nan=False,separators=(",",":"))
-    if len(data)>10000000:
+    if len(data) > MAX_BYTES:
         raise ValueError("WDI snapshot too large")
-    path.write_text(data)
+    _replace_snapshot(path, data)
     print("WDI indicators",len(pages),"of",len(INDICATORS))
-    if backup and len(pages)==len(INDICATORS):
+    if (backup and len(pages) == len(INDICATORS) and all(map(_recoverable, pages))
+            and pages != [cached.get(code) for code in INDICATORS]):
         backup.parent.mkdir(parents=True,exist_ok=True)
-        backup.write_text(data)
+        _replace_snapshot(backup, data)
 
 
 if __name__ == "__main__":

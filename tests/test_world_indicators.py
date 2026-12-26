@@ -37,7 +37,7 @@ class WorldIndicators(unittest.TestCase):
         with ZipFile(buffer,"w") as z:
             years = ",".join(str(n) for n in range(TODAY.year-10,TODAY.year))
             z.writestr("API_"+self.code+"_DS2.csv",
-                       "Data Source,World Development Indicators\n\nLast Updated Date,2025-01-01\n\n"
+                       f"Data Source,World Development Indicators\n\nLast Updated Date,{TODAY.isoformat()}\n\n"
                        "Country Name,Country Code,Indicator Name,Indicator Code,"+years+"\n"
                        "Canada,CAN,Exports,"+self.code+",1,2,3,4,5,6,7,8,9,\n")
         _, rows = from_csv(buffer.getvalue(),self.code)
