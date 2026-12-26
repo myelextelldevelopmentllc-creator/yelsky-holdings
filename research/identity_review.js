@@ -1148,6 +1148,7 @@ function mountNyseIssuerEvents(anchor) {
       known.value="2026-12-26";
       paint();
     }
+    let selectedId=null;
     const download=tb("Export events CSV",()=>paint(true));
     function paint(save=false) {
       output.replaceChildren();
@@ -1167,6 +1168,7 @@ function mountNyseIssuerEvents(anchor) {
         const detail=tn("div");
         detail.setAttribute("aria-live","polite");
         function inspect(r) {
+          selectedId=r.id;
           const refs=tn("div",undefined,"monitor-controls");
           refs.append(documentLink("SEC index · "+r.accession,r.index),documentLink(r.form,r.primary));
           if (r.exhibit) refs.append(documentLink("Exhibit",r.exhibit));
@@ -1194,8 +1196,9 @@ function mountNyseIssuerEvents(anchor) {
           }));
         output.append(detail,table);
         // Do not reroute the workspace or change the selected security.
-        buttons[0].setAttribute("aria-pressed","true");
-        inspect(rows[0]);
+        const current=save ? Math.max(0,rows.findIndex(r=>r.id===selectedId)) : 0;
+        buttons[current].setAttribute("aria-pressed","true");
+        inspect(rows[current]);
         download.disabled=false;
         if(save) terminalCSV(nyseIssuerCSV(args),"nyse-events-before-"+args.filedBefore+".csv");
       } catch(error) {
