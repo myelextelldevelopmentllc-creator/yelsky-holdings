@@ -1417,6 +1417,7 @@ function publishedAnnualFacts(history,cik,cutoff) {
     for(const [key,receipt] of Object.entries(h.evidence||{})) {
       const value=h.values?.[key];
       if(bad?.has(receipt?.accession) || Object.hasOwn(h.annual_exclusions||{},key)) continue;
+      if(key==="revenue" && typeof issuerRevenueEligible==="function" && !issuerRevenueEligible(cik,h,cutoff)) continue;
       const url=publishedIndex(cik,receipt?.accession,receipt?.filed,cutoff);
       if(!url || receipt.filed<end || !/^[a-z][a-z_]{0,64}$/.test(key) ||
           typeof receipt.tag!=="string" || !/^[A-Za-z][A-Za-z0-9]{0,199}$/.test(receipt.tag) ||

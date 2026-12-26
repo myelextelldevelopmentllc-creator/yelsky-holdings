@@ -74,6 +74,11 @@ test("DCF growth uses a consistent annual series and cannot inherit a capped seg
   row.history[1]=year(segment);
   assert.equal(statementDefaults(row).revenue_growth,null);
   row.history[1]=year({...segment,tag:"Revenues"});
+  // A substituted tag cannot turn the same VITAS amount into a 10-K total.
+  assert.equal(statementDefaults(row).revenue_growth,null);
+  // An unrelated fixture with compatible inputs still gets the ordinary cap.
+  row.cik="0000000001";
+  row.history_path="index-financials/"+row.cik+".json";
   assert.equal(statementDefaults(row).revenue_growth,.2);
   row.history[0].period_starts.revenue="2025-01-02";
   assert.equal(statementDefaults(row).revenue_growth,null);
