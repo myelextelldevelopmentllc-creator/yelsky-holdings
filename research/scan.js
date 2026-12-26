@@ -180,43 +180,73 @@ function creditUniverse(rows,cutoff) {
   const valid=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
     Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
   if(!valid(cutoff)) throw Error("Invalid cutoff.");
+  const tags=statementTags();
+  // Group the listings before making a decision. A later conflicting class
+  // must not be hidden by whichever ticker happened to sort first.
   for(const row of rows) {
-    if(!/^\d{10}$/.test(row.cik) || !Number(row.cik)) continue;
-    if(seen.has(row.cik)) {
-      seen.get(row.cik).add(row.ticker);
-      continue;
-    }
-    const tickers=new Set([row.ticker]);
-    seen.set(row.cik,tickers);
-    const end=row.period_end;
-    if(row.category!=="operating" || !valid(end) || end>=cutoff ||
+    if(typeof row?.cik!=="string" || !/^\d{10}$/.test(row.cik) || !Number(row.cik)) continue;
+    if(!seen.has(row.cik)) seen.set(row.cik,[]);
+    seen.get(row.cik).push(row);
+  }
+  for(const [cik,group] of seen) {
+    const tickers=new Set(group.map(r=>r.ticker));
+    const end=group[0].period_end;
+    if(group.some(r=>r.category!=="operating" || r.period_end!==end) || !valid(end) || end>=cutoff ||
       (Date.parse(cutoff)-Date.parse(end))/86400000>550) {excluded++;continue;}
-    const evidence=[];
+    const evidence=[],omissions=[],receipts=new Map();
+    const statements=group.map(r=>{
+      const [year]=annualReceipts({cik,period_end:end,metrics:r.metrics,evidence:r.evidence,
+        period_starts:r.period_starts},cutoff);
+      return new Map(year.lines.map(line=>[line.key,line]));
+    });
     function read(key,signed=false) {
-      const value=row.metrics?.[key], proof=row.evidence?.[key];
-      if(!Number.isFinite(value) || (!signed && value<0) || !valid(proof?.filed) ||
-        proof.filed<end || proof.filed>=cutoff || !proof.tag ||
-        !/^\d{10}-\d\d-\d{6}$/.test(proof.accession)) return null;
-      evidence.push([key,value,proof.tag,proof.filed,proof.accession]);
-      return value;
+      const first=statements[0].get(key);
+      for(let i=0;i<statements.length;i++) {
+        const line=statements[i].get(key), proof=group[i].evidence?.[key];
+        if(!line?.url || !tags[key].includes(line.tag) || !Number.isFinite(line.value) ||
+           (!signed && line.value<0) || (Object.hasOwn(proof,"value") && proof.value!==line.value) ||
+           (line.section!=="Balance" && !valid(line.start))) {
+          omissions.push(key+" · missing or incompatible annual evidence");
+          return null;
+        }
+        if(["value","start","tag","filed","accession"].some(k=>first[k]!==line[k])) {
+          omissions.push(key+" · conflicting issuer listings");
+          return null;
+        }
+      }
+      receipts.set(key,first);
+      evidence.push([key,first.value,first.tag,first.filed,first.accession,first.start]);
+      return first.value;
+    }
+    function together(...keys) {
+      const items=keys.map(k=>receipts.get(k));
+      if(items.some(x=>!x)) return false;
+      if(sameAnnualFiling(...items)) return true;
+      omissions.push(keys.join(" / ")+" · different filing or fiscal interval");
+      return false;
     }
     const cash=read("cash"), due=read("debt_current"), op=read("operating_income",true);
     const interest=read("interest_expense"), assets=read("current_assets"), liabilities=read("current_liabilities");
     const flow=read("operating_cash",true), earnings=read("net_income",true), equity=read("equity",true);
     const ratio=(a,b)=>a!==null && b>0 && Number.isFinite(a/b)?a/b:null;
-    const shortfall=cash!==null && due!==null ? Math.max(0,due-cash) : null;
-    const less=(a,b)=>a!==null && b!==null?a<b:null;
+    const liquidity=together("current_assets","current_liabilities");
+    const service=together("operating_income","interest_expense") && interest>0;
+    const maturity=together("cash","debt_current");
+    const shortfall=maturity ? Math.max(0,due-cash) : null;
     const flags=[
-      ["Operating cash flow below zero",less(flow,0)],
-      ["Equity below zero",less(equity,0)],
-      ["Current assets below current liabilities",less(assets,liabilities)],
-      ["Operating income below positive interest expense",interest>0?less(op,interest):null],
-      ["Cash below current portion of long-term debt",less(cash,due)]
+      ["Operating cash flow below zero",flow===null?null:flow<0],
+      ["Equity below zero",equity===null?null:equity<0],
+      ["Current assets below current liabilities",liquidity?assets<liabilities:null],
+      ["Operating income below positive interest expense",service?op<interest:null],
+      ["Cash below current portion of long-term debt",maturity?cash<due:null]
     ];
     const known=flags.filter(([,v])=>v!==null).length, hits=flags.filter(([,v])=>v).length;
-    const downside=earnings===null || flow===null || op===null?null:earnings>0 && flow<0 && op>0;
-    eligible.push({cik:row.cik,tickers,end,flags,evidence,shortfall,coverage:ratio(op,interest),
-      current:ratio(assets,liabilities),downside,known,hits,score:known===5?hits:null});
+    const downside=together("net_income","operating_cash","operating_income")?earnings>0 && flow<0 && op>0:null;
+    const complete=known===5 && sameAnnualFiling(...[...receipts.values()].filter(r=>r.key!=="net_income"));
+    if(known===5 && !complete) omissions.push("Composite · checks use different annual statements");
+    if(interest===0) omissions.push("Interest coverage · no positive expense");
+    eligible.push({cik,tickers,end,flags,evidence,omissions,shortfall,coverage:service?ratio(op,interest):null,
+      current:liquidity?ratio(assets,liabilities):null,downside,known,hits,score:complete?hits:null});
   }
   eligible.sort((a,b)=>b.hits-a.hits || b.known-a.known || a.cik.localeCompare(b.cik));
   return {eligible,excluded};
@@ -236,7 +266,7 @@ function mountCreditReview() {
     ["Refinancing · uncovered current debt",r=>r.shortfall>0],
     ["Interest coverage below 1×",r=>r.coverage!==null && r.coverage<1],
     ["Complete score",r=>r.score!==null],
-    ["Missing checks",r=>r.known<5]
+    ["Missing checks",r=>r.score===null]
   ];
   for (const [label] of filters) filter.add(new Option(label));
   for(const [name,input] of [["Screen ",filter],["Issuer ",query]]) {
@@ -252,14 +282,15 @@ function mountCreditReview() {
   function inspect(row) {
     detail.replaceChildren(tn("h3",row.cik+" · "+row.end+" · Reported USD"),
       terminalTable(["Rule","Outcome"],row.flags.map(([label,v])=>[label,v===null?"Missing":v?"Flag":"Clear"])));
-    if (row.evidence.length) detail.append(terminalTable(["Input","USD","SEC tag","Filed","Index"],
-      row.evidence.map(([key,value,tag,day,acc])=>{
+    if (row.evidence.length) detail.append(terminalTable(["Input","USD","SEC tag","Period","Filed","Index"],
+      row.evidence.map(([key,value,tag,day,acc,start])=>{
         const link=tn("a",acc+" ↗");
         link.href="https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+acc.replaceAll("-","")+"/"+acc+"-index.htm";
         link.target="_blank";
         link.rel="noopener noreferrer";
-        return [key,number(value),tag,day,link];
+        return [key,number(value),tag,start?start+" to "+row.end:"As of "+row.end,day,link];
       })));
+    for(const note of row.omissions) detail.append(tn("p",note.replaceAll("_"," "),"val-note"));
     detail.scrollIntoView({block:"nearest"});
   }
   function draw(reset=false) {
@@ -274,7 +305,7 @@ function mountCreditReview() {
     prev.disabled=offset===0;
     next.disabled=offset+15>=matches.length;
     status.textContent=matches.length+" of "+cache.eligible.length+" eligible issuers · "+cache.excluded+
-      " outside sector or date scope · filings before "+report.as_of+
+      " outside sector, date or listing scope · filings before "+report.as_of+
       (matches.length?" · "+(offset+1)+"–"+Math.min(matches.length,offset+15):"");
     if (!matches.length) return;
     table.append(terminalTable(["Inspect","Fiscal end","Flags","Checks known","Risk score / 5","Current ratio",
@@ -285,7 +316,7 @@ function mountCreditReview() {
   }
   controls.append(prev,next);
   panel.append(tn("summary","Credit and downside review · SEC annual evidence"),
-    tn("p","Operating issuers with fiscal years ending within 550 days. Each adverse check adds one point. Scores require all five checks. Select a ticker for the source and rule breakdown.","val-note"),
+    tn("p","Operating issuers with fiscal years ending within 550 days. Each adverse check adds one point. Scores require all five checks from one annual statement. Select a ticker for the source and rule breakdown.","val-note"),
     controls,status,table,detail,
     tn("p","Debt gap measures the current portion of long-term debt above reported cash. Profit with cash burn requires positive net and operating income with negative operating cash flow. Missing evidence is shown as a dash. No loan terms, default probability, borrow availability or trade recommendation is implied.","val-note"));
   panel.ontoggle=()=>draw(true);
