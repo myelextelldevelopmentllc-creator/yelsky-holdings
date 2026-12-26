@@ -133,3 +133,37 @@ test("a legacy issuer packet must corroborate the historical balance, date and r
   r.metrics.assets=404548000000;
   assert.equal(go(doc).annual,null);
 });
+
+test("published packets cannot discard the issuer path or override the companion period",()=>{
+  const s={...snapshot,row_chunks:["index-data/chunk-0.json"]};
+  const r=record();
+  r.ticker="MSFT";
+  r.evidence.assets={tag:annual.tag,filed:annual.filed,accession:annual.accession};
+  const packet={as_of:s.as_of,snapshot_id:s.snapshot_id,history:[{
+    period_end:annual.end,values:{...r.metrics},evidence:structuredClone(r.evidence)
+  }]};
+  const compare=(p=packet)=>digest(r,s,s.as_of,20,p).rows[0];
+  assert.equal(compare().annual,null);
+  assert.equal(compare().interim,null);
+  r.history_path="";
+  assert.equal(compare().annual,null);
+  r.history_path="index-financials/0000320193.json";
+  assert.equal(compare().annual,null);
+  r.history_path="index-financials/"+cik+".json";
+  r.quarterly_filing.cik=cik;
+  assert.equal(compare().delta,21027000000);
+  for(const props of [{ticker:"AAPL"},{symbol:"AAPL"},{cik:"0000320193"}])
+    assert.equal(compare({...packet,...props}).annual,null);
+  for(const props of [{key:"liabilities"},{basis:"three_months"},{period_end:"2025-06-30"},
+      {source_url:"https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/0000320193-26-000026-index.htm"},
+      {form:"10-Q"},{currency:"EUR"},{start:"2025-01-01"}]){
+    const alt=structuredClone(packet);
+    Object.assign(alt.history[0].evidence.assets,props);
+    assert.equal(compare(alt).annual,null,JSON.stringify(props));
+  }
+  r.evidence.assets.form="10-K";
+  packet.history[0].evidence.assets.form="10-K/A";
+  assert.equal(compare().annual,null);
+  for (const bad of [{end:"2025-12-31"},{taxonomy:"ifrs-full"}])
+    assert.equal(check(r=>Object.assign(r.quarterly_filing,bad)).interim,null);
+});

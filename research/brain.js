@@ -944,11 +944,22 @@ function brainFilingDigest(row, snapshot, before, threshold, packet) {
     (record.currency===undefined || record.currency==="USD");
   const excluded=(entry,key)=>Object.hasOwn(entry.annual_exclusions||{},key) ||
     (entry.excluded_facts||[]).some(x=>x?.key===key && x.reason!=="after_report_date");
+  const published = !!(snapshot.row_chunks?.length || snapshot.release_policy==="sec_issuers_v1" ||
+    snapshot.financial_history_root!==undefined || Object.hasOwn(row,"history_path"));
   const interim = q?.status === "available" && ["10-Q", "10-Q/A"].includes(q.form) &&
-    identify(q) && Array.isArray(q.facts) && (q.cik===cik || typeof q.source_url==="string" || !row.history_path) &&
+    identify(q) && (q.end===undefined || q.end===q.period_end) &&
+    (q.taxonomy===undefined || q.taxonomy==="us-gaap") &&
+    Array.isArray(q.facts) && (q.cik===cik || typeof q.source_url==="string" || !published) &&
     ["excluded_facts","other_observations","comparative_facts"].every(k=>q[k]===undefined || Array.isArray(q[k]));
+  // Unbound historical receipts require the issuer-specific companion
+  // packet. An accession prefix identifies the filer, not necessarily
+  // the registrant. Joint filings make prefix matching unreliable.
+  const years = packet && packet.as_of===snapshot.as_of && packet.snapshot_id===snapshot.snapshot_id &&
+    identify(packet) && Array.isArray(packet.history) ?
+    packet.history.filter(y=>y?.period_end===row.period_end) : [];
   const seen=new Map(), ambiguous=new Set();
   for (const proof of [...Object.values(row.evidence||{}), q,
+      ...years.flatMap(y=>Object.values(y.evidence||{})),
       ...["facts","comparative_facts","other_observations","excluded_facts"].flatMap(k=>
         Array.isArray(q?.[k])?q[k]:[])]) {
     if (!proof?.accession || proof.form===undefined) continue;
@@ -956,30 +967,21 @@ function brainFilingDigest(row, snapshot, before, threshold, packet) {
       ambiguous.add(proof.accession);
     seen.set(proof.accession,proof.form);
   }
-  // Unbound historical receipts require the issuer-specific companion
-  // packet. An accession prefix identifies the filer, not necessarily
-  // the registrant. Joint filings make prefix matching unreliable.
-  const years = packet && packet.as_of===snapshot.as_of && packet.snapshot_id===snapshot.snapshot_id &&
-    (packet.cik===undefined || packet.cik===cik) && Array.isArray(packet.history) ?
-    packet.history.filter(y=>y?.period_end===row.period_end) : [];
   function supported(key, proof, amount) {
-    if (!row.history_path && snapshot.financial_history_root===undefined) return true;
-    if (snapshot.financial_history_root!==undefined || years.length!==1) return false;
+    if (!published) return true;
+    if (snapshot.financial_history_root!==undefined || years.length!==1 ||
+        row.history_path!=="index-financials/"+cik+".json") return false;
     const year=years[0], other=year.evidence?.[key];
     return identify(year) && identify(other) && year.values?.[key]===amount &&
       !Object.hasOwn(year.annual_exclusions||{},key) && !Object.hasOwn(year.period_starts||{},key) &&
       ["tag","accession","filed"].every(k=>other[k]===proof[k]) &&
-      (other.value===undefined || other.value===amount) && (other.end===undefined || other.end===row.period_end) &&
-      other.start==null && (other.unit===undefined || other.unit==="USD") &&
-      (other.taxonomy===undefined || other.taxonomy==="us-gaap") &&
-      (other.form===undefined || ["10-K","10-K/A"].includes(other.form) &&
-        (proof.form===undefined || proof.form===other.form));
+      !!receipt(other,amount,row.period_end,proof.tag,true,key,true);
   }
   // Never combine an eligible numeric value with another period's source.
   // The archived summaries used tag, accession and date only. Once a
   // producer binds a value, require the whole annual identity to agree.
   const conflicts = typeof filingDateConflicts === "function" ? filingDateConflicts([row]) : null;
-  function receipt(proof, value, period, tag, annual, key) {
+  function receipt(proof, value, period, tag, annual, key, companion=false) {
     const url = publishedIndex(cik, proof?.accession, proof?.filed, before);
     if (!url || !publicFilingDay(period) || proof.filed < period || proof.tag !== tag ||
         !Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER ||
@@ -988,7 +990,6 @@ function brainFilingDigest(row, snapshot, before, threshold, packet) {
         (proof.period_end!==undefined && proof.period_end!==period) ||
         (proof.basis !== undefined && proof.basis !== "point_in_time") ||
         (proof.end !== undefined && proof.end !== period) ||
-        (proof.cik !== undefined && proof.cik !== cik) ||
         (proof.taxonomy !== undefined && proof.taxonomy !== "us-gaap") ||
         (proof.unit !== undefined && proof.unit !== "USD") ||
         (proof.currency !== undefined && proof.currency !== "USD") ||
@@ -996,7 +997,7 @@ function brainFilingDigest(row, snapshot, before, threshold, packet) {
         (proof.source_url !== undefined && ![url,url+"l"].includes(proof.source_url))) return null;
     const bound=annual && (Object.hasOwn(proof,"value") ||
       ["cik","end","currency","unit","taxonomy","form"].every(k=>Object.hasOwn(proof,k)));
-    if (annual && !bound && !supported(key,proof,value)) return null;
+    if (annual && !companion && !bound && !supported(key,proof,value)) return null;
     if (bound && (
         proof.value !== value || proof.end !== period || proof.cik !== cik ||
         proof.taxonomy !== "us-gaap" || proof.unit !== "USD" || proof.currency !== "USD" ||
@@ -1118,7 +1119,7 @@ function renderBrainFilingDigest(row) {
     box.append(tn("br"), link, tn("br"), "Filed "+r.filed);
     return box;
   }
-  const needsHistory = row.history_path && report.financial_history_root===undefined &&
+  const needsHistory = !!row.history_path && report.financial_history_root===undefined &&
     Object.values(row.evidence||{}).some(r=>r && !Object.hasOwn(r,"value"));
   let packet, loading=false, failed=false;
   const retry=tn("button","Retry filing history");
