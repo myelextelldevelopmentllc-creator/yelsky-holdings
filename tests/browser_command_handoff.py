@@ -71,6 +71,9 @@ def check(instance, width, origin, archive):
     hits.locator("button").first.click()
     expect(selected).to_contain_text("MSFT")
     if archive:
+        # Selection closes the drawer. Paging must keep it open.
+        expect(picker).to_have_js_property("open", False)
+        picker.locator("summary").first.click()
         find.fill("bank")
         hits.get_by_text("More listings", exact=True).click()
         expect(page.locator("#terminal-search-count")).to_contain_text("31–60")
