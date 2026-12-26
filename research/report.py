@@ -221,10 +221,38 @@ def _nass_corn_archive(as_of: str) -> dict:
     return archive
 
 
-def _sec_annual_inputs(year, keys, as_of=None):
-    """Return one proved fiscal interval and the tags used in its calculation."""
+def _sec_accession(value):
+    # The first ten digits can identify a filing agent. They need not be
+    # the issuer CIK, and the accession year can differ from the filing date.
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{10}-[0-9]{2}-[0-9]{6}", value):
+        return False
+    return int(value[:10]) > 0 and int(value[-6:]) > 0
+
+
+def _sec_receipt_cik(*records):
+    """Return a canonical CIK, an empty string for legacy absence, or None for conflicts."""
+    issuer = ""
+    for record in records:
+        if "cik" not in record:
+            continue
+        value = record["cik"]
+        if type(value) is int and 0 < value < 10**10:
+            value = str(value)
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}", value) or not int(value):
+            return None
+        value = value.zfill(10)
+        if issuer and value != issuer:
+            return None
+        issuer = value
+    return issuer
+
+
+def _sec_annual_inputs(year, keys, as_of=None, owner=None):
+    """Return one proved fiscal interval, source tags and issuer."""
     evidence = year.get("evidence", {})
     starts = year.get("period_starts")
+    if not isinstance(evidence, dict) or (starts is not None and not isinstance(starts, dict)):
+        return None
     sources, dates, tags = set(), set(), []
     try:
         end = date.fromisoformat(year["period_end"])
@@ -236,7 +264,7 @@ def _sec_annual_inputs(year, keys, as_of=None):
                 return None
             filed = date.fromisoformat(line.get("filed"))
             accession = line.get("accession")
-            if (not isinstance(accession, str) or not accession.strip()
+            if (not _sec_accession(accession)
                     or filed.isoformat() != line["filed"] or filed < end
                     or (as_of is not None and line["filed"] >= as_of)
                     or line.get("end", year["period_end"]) != year["period_end"]
@@ -263,9 +291,10 @@ def _sec_annual_inputs(year, keys, as_of=None):
             dates.add(start)
     except (KeyError, ValueError, TypeError):
         return None
-    if len(sources) != 1 or len(dates) != 1:
+    issuer = _sec_receipt_cik(owner or {}, year, *(evidence[key] for key in keys))
+    if issuer is None or len(sources) != 1 or len(dates) != 1:
         return None
-    return dates.pop(), end, tags
+    return dates.pop(), end, tags, issuer
 
 
 def _sec_comparison_omissions(metrics, as_of=None):
@@ -276,7 +305,7 @@ def _sec_comparison_omissions(metrics, as_of=None):
         return omit
 
     def inputs(year, keys):
-        period = _sec_annual_inputs(year, keys, as_of)
+        period = _sec_annual_inputs(year, keys, as_of, metrics)
         # An old tag-only comparison can be inspected without amounts.
         # An actual numeric result always needs a known fiscal start.
         if period and period[0] is None and all(k in year["values"] for k in keys):
@@ -289,9 +318,9 @@ def _sec_comparison_omissions(metrics, as_of=None):
     def adjacent(new, old):
         if not new or not old:
             return False
-        start, end, tags = new
-        _, prior_end, prior_tags = old
-        return (tags == prior_tags and 350 <= (end - prior_end).days <= 380
+        start, end, tags, cik = new
+        _, prior_end, prior_tags, prior_cik = old
+        return (cik == prior_cik and tags == prior_tags and 350 <= (end - prior_end).days <= 380
                 and (start is None or (start - prior_end).days == 1))
 
     def comparisons(*keys, limit=2):
@@ -363,10 +392,11 @@ def _sec_cash_view(metrics, trailing, as_of=None):
         return (isinstance(cash, dict) and isinstance(payment, dict)
                 and cash.get("tag") == "NetCashProvidedByUsedInOperatingActivities"
                 and payment.get("tag") == "PaymentsToAcquirePropertyPlantAndEquipment"
-                and bool(cash.get("accession")) and cash["accession"] == payment.get("accession")
+                and _sec_accession(cash.get("accession")) and cash["accession"] == payment.get("accession")
                 and bool(cash.get("filed")) and cash["filed"] == payment.get("filed")
+                and _sec_receipt_cik(metrics, cash, payment) is not None
                 and all(cash.get(k) is None or payment.get(k) is None or cash[k] == payment[k]
-                        for k in ("start", "end", "unit", "cik")))
+                        for k in ("start", "end", "unit")))
 
     def unsupported(period):
         values, evidence = period["values"], period.get("evidence", {})
@@ -374,7 +404,7 @@ def _sec_cash_view(metrics, trailing, as_of=None):
             return True
         if values.get("free_cash_flow") is None:
             return False
-        return (_sec_annual_inputs(period, ("operating_cash", "capex"), as_of) is None
+        return (_sec_annual_inputs(period, ("operating_cash", "capex"), as_of, metrics) is None
                 or not paired([evidence.get("operating_cash"), evidence.get("capex")])
                 or values.get("operating_cash") is None or values.get("capex") is None
                 or values["operating_cash"] - values["capex"] != values["free_cash_flow"])
@@ -422,7 +452,8 @@ def _sec_annual_view(db, cik, as_of, metrics, trailing):
     """Use the same retained fiscal dates for screening and publication."""
     periods = with_period_starts(db, cik, metrics["history"], as_of)
     current_starts = periods[0]["period_starts"] if periods else {}
-    retained = {**metrics, "history": periods, "period_starts": current_starts}
+    retained = {**metrics, "cik": _sec_receipt_cik({"cik": cik}, metrics),
+                "history": periods, "period_starts": current_starts}
     view, trailing, omit = _sec_cash_view(retained, trailing, as_of)
     omit.update(_sec_comparison_omissions(view, as_of))
     return view, trailing, omit

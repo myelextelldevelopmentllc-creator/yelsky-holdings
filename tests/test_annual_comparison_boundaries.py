@@ -10,7 +10,7 @@ import unittest
 from research.database import connect, import_companyfacts, import_submissions
 from research.filing_notes import with_period_starts
 from research.metrics import annual_metrics
-from research.report import _sec_comparison_omissions, build_report
+from research.report import _sec_cash_view, _sec_comparison_omissions, build_report
 from research.screening import run_screens
 from test_pipeline import meta
 
@@ -93,7 +93,9 @@ class AnnualComparisons(unittest.TestCase):
                 self.assertEqual(inputs, before)
         for i in (0, 1):
             for bad in ({"start": "2024-10-01"}, {"filed": AS_OF}, {"filed": "2022-01-01"},
-                        {"accession": ""}, {"form": "10-Q"}, {"unit": "EUR"}, {"end": "2024-10-31"}):
+                        {"accession": ""}, {"accession": "broken"}, {"accession": "0000000000-26-000001"},
+                        {"accession": "0000002000-26-000000"}, {"accession": "0000002000-26-000001 "},
+                        {"form": "10-Q"}, {"unit": "EUR"}, {"end": "2024-10-31"}):
                 with self.subTest(year=i, bad=bad):
                     periods = deepcopy(years)
                     periods[i]["evidence"]["revenue"].update(bad)
@@ -108,6 +110,74 @@ class AnnualComparisons(unittest.TestCase):
             omit = _sec_comparison_omissions({"history": periods}, AS_OF)
             self.assertIn("operating_cash_growth", omit)
             self.assertNotIn("operating_income_growth", omit)
+
+    def test_explicit_issuer_identity_matches_the_period_and_both_operands(self):
+        raw = annual_metrics(self.db, CIK, AS_OF)
+        periods = with_period_starts(self.db, CIK, raw["history"], AS_OF)
+        base = {**raw, "history": periods, "period_starts": periods[0]["period_starts"], "cik": CIK}
+        for i in (0, 1):
+            for bad in ("0000002003", -1, 0, False, None, "2000 ", [2000], "00000002000"):
+                with self.subTest(year=i, cik=bad):
+                    item = deepcopy(base)
+                    item["history"][i]["evidence"]["revenue"]["cik"] = bad
+                    omit = _sec_comparison_omissions(item, AS_OF)
+                    self.assertIn("revenue_growth", omit)
+                    self.assertNotIn("operating_cash_growth", omit)
+                    item["history"][i]["cik"] = bad
+                    self.assertIn("operating_cash_growth", _sec_comparison_omissions(item, AS_OF))
+                    self.assertIsNone(_sec_cash_view(item, {}, AS_OF)[0]["history"][i]["values"]["free_cash_flow"])
+        for year in periods:
+            year["cik"] = 2000
+            year["evidence"]["operating_cash"]["cik"] = "2000"
+            year["evidence"]["capex"]["cik"] = CIK
+        self.assertNotIn("operating_cash_growth", _sec_comparison_omissions(base, AS_OF))
+        self.assertEqual(_sec_cash_view(base, {}, AS_OF)[0]["values"]["free_cash_flow"], 50)
+        periods[0]["evidence"]["capex"]["cik"] = 2003
+        self.assertIsNone(_sec_cash_view(base, {}, AS_OF)[0]["values"]["free_cash_flow"])
+        periods[1]["cik"] = 2003
+        self.assertIn("revenue_growth", _sec_comparison_omissions({"history": periods}, AS_OF))
+
+    def test_agent_accession_at_new_year_can_support_the_issuer(self):
+        # A synthetic filing agent with a prior-year accession. The submitter
+        # prefix is independent of the issuer key enforced by the facts query.
+        self.db.execute("UPDATE financial_facts SET accession='0000001000-25-000001', filed_date='2026-01-02' "
+                        "WHERE cik=? AND end_date='2025-12-31'", (CIK,))
+        row, _, export = self.publish()
+        self.assertEqual(float(export["growth_score"]), 71.7)
+        self.assertEqual(row["selection"]["values"]["operating_margin"], .6)
+        self.assertEqual(row["metrics"]["free_cash_flow"], 50)
+
+    def test_invalid_accession_stops_fresh_publication_and_ranking(self):
+        for accession in ("broken", "0000000000-26-000000"):
+            with self.subTest(accession=accession):
+                self.db.execute("UPDATE financial_facts SET accession=? WHERE cik=? AND end_date='2025-12-31'",
+                                (accession, CIK))
+                row, history, export = self.publish()
+                self.assertEqual(history[0]["evidence"]["revenue"]["accession"], accession)
+                self.assertEqual(history[0]["values"]["revenue"], 120)
+                self.assertEqual(history[0]["values"]["capex"], 10)
+                self.assertIsNone(history[0]["values"]["free_cash_flow"])
+                self.assertEqual(history[1]["values"]["free_cash_flow"], 40)
+                self.assertIsNone(row["metrics"]["free_cash_flow"])
+                for key in ("operating_margin", "ev_ebitda", "debt_ebitda", "revenue_cagr_3y", "fcf"):
+                    self.assertIsNone(row["selection"]["values"][key])
+                self.assertEqual(export["free_cash_flow_usd"], "")
+                self.assertEqual(export["growth_score"], "")
+                self.assertNotIn("defaults", row["model"])
+        for number in range(1, 6):
+            self.issuer(f"PEER{number}", number)
+        config = self.root / "accessions.json"
+        config.write_text(json.dumps({"min_peers": 5, "strategies": {
+            "growth": {"min_weight_coverage": 1, "weights": {
+                "revenue_growth_1y": .5, "operating_margin": .25, "fcf_margin": .25}}}}))
+        run = run_screens(self.db, config, AS_OF, self.root / "invalid.csv", self.caps)["runs"][0]
+        with open(run["output"], newline="", encoding="utf-8") as file:
+            ranked = {r["ticker"]: r for r in csv.DictReader(file)}
+        self.assertEqual((ranked["TEST"]["score"], ranked["TEST"]["rank"]), ("", ""))
+        self.assertEqual(json.loads(ranked["TEST"]["components_json"]), {})
+        self.assertEqual(sorted(int(r["rank"]) for r in ranked.values() if r["rank"]), [1, 2, 3, 4, 5])
+        for factor in json.loads(ranked["PEER1"]["components_json"]).values():
+            self.assertEqual(factor["peers"], 5)
 
     def test_retained_transition_sales_cannot_seed_growth_or_model(self):
         # A transition period inside the raw selector's range, but too short
