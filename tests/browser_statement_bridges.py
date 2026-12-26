@@ -40,17 +40,26 @@ def checked_amounts(mode, row):
         int(row[key]) if row[key] else None for key in (
             "Earlier edition prior", "Prior period reclassification", "Later edition prior",
             "Later edition current", "Annual change")]
-    assert row["Currency"] == "EUR"
-    assert row["Scale"] == ("1000000" if mode == "nokia" else "1000")
+    assert row["Currency"] == ("USD" if mode == "3m" else "EUR")
+    assert row["Scale"] == ("1000" if mode == "ellomay" else "1000000")
     assert current - prior == change
     if row["Line"] == "Subsidies":
         assert earlier is None and recast is None
     else:
         assert earlier + recast == prior
     values = [earlier, recast]
-    if mode == "nokia":
+    if mode in {"nokia", "3m"}:
         assert int(row["Prior discontinued sales"]) == -recast
-        assert row["Later Reconciliation"].endswith("/R50.htm") and row["Later Policy"].endswith("/R20.htm")
+        if mode == "nokia":
+            assert row["Later Reconciliation"].endswith("/R50.htm") and row["Later Policy"].endswith("/R20.htm")
+        else:
+            assert row["Later Reconciliation"].endswith("/R12.htm") and not row["Later Policy"]
+            assert row["Standard"] == "US GAAP" and row["XBRL QName"] == "us-gaap:Revenues"
+            assert row["Form"] == "10-K" and row["Earlier Filed"] == "2024-02-07"
+            assert (earlier, prior, current, change) == {
+                "2024-12-31": (32681, 24610, 24575, -35),
+                "2023-12-31": (34229, 26161, 24610, -1551),
+            }[row["End"]]
         values.append(-recast)
     values.extend([prior, current, change])
     growth = row["Growth percent"]
@@ -106,6 +115,7 @@ def check(browser, origin, width):
         for key, size, late, day, count in [
                 ("ellomay", 10, "2026-04-30", "2026-05-01", 6),
                 ("nokia", 2, "2025-03-12", "2025-03-13", 8),
+                ("3m", 2, "2025-02-04", "2025-02-05", 7),
                 ("currency", 12, "2026-04-30", "2026-05-01", 8)]:
             choice.select_option(key)
             through.fill(late)
@@ -113,6 +123,11 @@ def check(browser, origin, width):
             expect(panel.locator("a, table")).to_have_count(0)
             through.fill(day)
             expect(data.locator("tbody tr")).to_have_count(size)
+            if key == "3m":
+                expect(panel).to_contain_text("US GAAP · USD millions")
+                expect(panel).to_contain_text("Solventum")
+                expect(panel).not_to_contain_text("IFRS")
+                expect(data.locator("tbody tr").first).to_contain_text("-0.142%")
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             links = panel.locator("a").evaluate_all("""a=>a.map(x=>[
                 x.href,x.target,x.rel])""")
@@ -130,15 +145,15 @@ def check(browser, origin, width):
             for row, shown in zip(rows, display, strict=True):
                 assert row["Public through"] == row["Later Filed"] == day
                 assert row["Review"] == key and row["Recorded through"] == "2026-12-26"
-                assert row["CIK"] == ("0000924613" if key == "nokia" else "0000946394")
+                assert row["CIK"] == {"nokia": "0000924613", "3m": "0000066740"}.get(key, "0000946394")
                 assert {href for href, _, _ in links} == {v for v in row.values() if v.startswith("https://")}
                 assert checked_amounts(key, row) == shown, (key, row["Line"], shown)
         through.evaluate("e => e.value='2026-12-25'")
         save.click()
         expect(save).to_be_disabled()
         expect(panel.locator("a, table")).to_have_count(0)
-        assert len(downloads) == 3 and not outside and not errors, (downloads, outside, errors)
-        print(width, "Three comparisons, 24 reconciliations and three downloads passed", flush=True)
+        assert len(downloads) == 4 and not outside and not errors, (downloads, outside, errors)
+        print(width, "Four comparisons, 26 reconciliations and four downloads passed", flush=True)
     finally:
         page.close()
 
