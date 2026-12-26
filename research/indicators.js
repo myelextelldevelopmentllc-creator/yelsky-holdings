@@ -850,21 +850,91 @@ function initSourceDesk() {
   const info=tn("p",undefined,"val-note"), lines=tn("div");
   info.setAttribute("role","status");
   const names={
-    SEC:"SEC EDGAR", CPI:"Consumer prices", BLS:"Bureau of Labor Statistics", BEA:"Bureau of Economic Analysis",
+    SEC:"SEC EDGAR", BLS:"Bureau of Labor Statistics", BEA:"Bureau of Economic Analysis",
     EIA:"Energy Information Administration", Census:"US Census Bureau", DONKI:"NASA DONKI", FIRMS:"NASA FIRMS",
     UK:"Companies House", UKstream:"Companies House stream", DART:"Open DART", CDSE:"Copernicus Data Space",
     CDS:"Climate Data Store", Alpha:"Alpha Vantage", Twelve:"Twelve Data", cmc:"CoinMarketCap",
-    cg:"CoinGecko", tiingo:"Tiingo", sam:"SAM.gov", GFW:"Global Fishing Watch", EPO:"European Patent Office"
+    cg:"CoinGecko", tiingo:"Tiingo", sam:"SAM.gov", GFW:"Global Fishing Watch", EPO:"European Patent Office",
+    ...Object.fromEntries(("AISStream Alpaca Comtrade CourtListener EDINET Earthdata Ember FINRA FMP FRED Finnhub "+
+      "GridStatus Massive NOAA OpenAI OpenAlex OpenFIGI USGS USITC WTO").split(" ").map(id=>[id,id]))
   };
   const labels={sample:"Sample received", series:"Indicators published", metadata:"Metadata or connection verified",
     auth:"Authentication only",mapping:"Mapping only · key unconfirmed",limited:"Budget or quota check",
     retiring:"Retiring · offline", rights:"Permission needed",absent:"Unconfigured",schema:"Unexpected data",
     check:"Review response",network:"Connection failed"};
+  const scope=tn("select"),filters=tn("label","Show checks "),detail=tn("p",undefined,"val-note");
+  for(const [value,title] of [["all","All providers"],["review","Needs review"],["coverage","Published fields"],
+                              ["sample","Samples"],["metadata","Metadata"]]) {
+    const opt=tn("option",title);
+    opt.value=value;
+    scope.append(opt);
+  }
+  filters.append(scope);
+  filters.hidden=true;
+  detail.hidden=true;
   let current;
   function clear() {
     current?.abort();
+    scope.onchange=null;
+    scope.value="all";
+    filters.hidden=detail.hidden=true;
+    detail.textContent="";
     lines.replaceChildren();
     info.textContent="";
+  }
+  function ownerStatus(receipt,token) {
+    const {checked,sources,elapsed_ms:times={},issues={},coverage={}}=receipt;
+    const stamp=publicSeriesClock(checked);
+    if(!stamp||[sources,times,issues,coverage].some(v=>!v||typeof v!=="object"||Array.isArray(v))) throw Error();
+    const list=Object.entries(sources);
+    const counts={BLS:18,FRED:9,EIA:1,DONKI:1,BEA:1,Census:5};
+    if(!list.length||[times,issues,coverage].some(v=>Object.keys(v).some(k=>!Object.hasOwn(sources,k)))) throw Error();
+    const success=["series","sample","metadata"],totals=success.map(k=>list.filter(([,v])=>v===k).length);
+    const rows=list.map(([id,result])=>{
+      if(!Object.hasOwn(names,id)||typeof result!=="string"||
+         (!Object.hasOwn(labels,result)&&!/^[345]\d{2}$/.test(result))||
+         (result==="series"&&!Object.hasOwn(counts,id))) throw Error();
+      const time=times[id],issue=issues[id],fields=coverage[id];
+      if(time!==undefined&&(!Number.isSafeInteger(time)||time<0||time>600000||["GFW","AISStream"].includes(id)||
+          ["absent","rights","retiring"].includes(result))) throw Error();
+      if(issue!==undefined&&(!/^[345]\d{2}$/.test(result)||!["gateway","rejected"].includes(issue))) throw Error();
+      if(fields!==undefined&&(!Object.hasOwn(counts,id)||!Array.isArray(fields)||fields.length!==2||
+         fields[1]!==counts[id]||!Number.isSafeInteger(fields[0])||fields[0]<0||fields[0]>fields[1])) throw Error();
+      const partial=fields&&fields[0]!==fields[1],ok=success.includes(result)&&!partial;
+      const parts=[result==="series"&&partial?"Incomplete publication":
+        Object.hasOwn(labels,result)?labels[result]:"HTTP "+result];
+      if(result==="429") parts.push("Rate limited at last check");
+      if(issue==="gateway") parts.push("Gateway response");
+      if(issue==="rejected") parts.push("Credential rejection marker");
+      else if(["400","401","403"].includes(result)) parts.push("Credential status unconfirmed");
+      if(fields) parts.push(fields[0]+"/"+fields[1]+" public fields");
+      if(time!==undefined) parts.push(time+" ms");
+      if(!ok) {
+        const route={EIA:"Macro has EIA energy via FRED and the dated residential table",
+          WTO:"Macro → Load world indicators for WTO trade via World Bank",
+          AISStream:"Map → Live transport for independent AIS coverage"}[id];
+        if(route) parts.push(route);
+      }
+      const row=tn("div",undefined,"source-line");
+      row.append(tn("strong",names[id]),tn("span",parts.join(" · ")));
+      return {row,result,ok,fields,title:names[id]};
+    }).sort((a,b)=>a.title.localeCompare(b.title));
+    const passed=rows.filter(r=>r.ok).length;
+    const measured=Object.keys(times).length;
+    detail.textContent="The receipt dates the last batch. A passing check applies only to the listed operation. "+
+      "Previous successes, remaining quota and wider entitlements are unconfirmed. "+
+      (measured?measured+" checks include total processing time.":"No durations recorded.");
+    function show() {
+      if(marketDevice()!==token) {clear();return;}
+      const visible=rows.filter(r=>scope.value==="all"||(scope.value==="review"&&!r.ok)||
+        (scope.value==="coverage"&&r.fields)||scope.value===r.result);
+      lines.replaceChildren(...visible.map(r=>r.row));
+      info.textContent=passed+" of "+list.length+" passed their listed check · "+totals[0]+" publishing checks · "+
+        totals[1]+" samples · "+totals[2]+" metadata checks · "+when(checked)+" · "+visible.length+" shown";
+    }
+    filters.hidden=detail.hidden=false;
+    scope.onchange=show;
+    show();
   }
   const inspect=tb("Check connections",async()=>{
     clear();
@@ -918,25 +988,9 @@ function initSourceDesk() {
           (Object.keys(withheld).length?" · Check withheld daily series in Macro.":"");
         return;
       }
-      const {checked,sources}=await res.json();
+      const receipt=await res.json();
       if(request.signal.aborted||marketDevice()!==token) return;
-      let passed=0;
-      const list=Object.entries(sources).sort(([a],[b])=>(names[a]||a).localeCompare(names[b]||b));
-      for(const [name,result] of list) {
-        const row=tn("div",undefined,"source-line");
-        if(["sample","series","metadata"].includes(result)) passed++;
-        const note=/^[345]\d{2}$/.test(result)?"HTTP "+result:labels[result]||"Review required";
-        const recovery=result==="series"||result==="sample"||result==="metadata"?"":({
-          EIA:" · Macro has EIA energy via FRED and the dated residential table",
-          WTO:" · Macro → Load world indicators for WTO trade via World Bank",
-          AISStream:" · Map → Live transport for independent AIS coverage"
-        })[name]||"";
-        row.append(tn("strong",names[name]||name),tn("span",note+recovery));
-        lines.append(row);
-      }
-      const totals=["series","sample","metadata"].map(kind=>list.filter(([,value])=>value===kind).length);
-      info.textContent=passed+" of "+list.length+" passed their listed check · "+totals[0]+" publishers · "+
-        totals[1]+" samples · "+totals[2]+" metadata checks · "+when(checked);
+      ownerStatus(receipt,token);
     } catch {
       if(!request.signal.aborted) {
         if(publicStart!==undefined) recordSeriesFailure(publicHttp,publicRetry,publicStart);
@@ -947,7 +1001,7 @@ function initSourceDesk() {
   });
   panel.append(tn("summary","Provider connections"),
     tn("p","These checks cover individual requests. Access to a sample does not establish a live feed or publishing rights."),
-    inspect,info,lines,privateFeedSettings(clear));
+    inspect,filters,info,detail,lines,privateFeedSettings(clear));
   $("private-storage").append(panel);
   panel.ontoggle=()=>{
     if(!panel.open) {clear();$("private-feed-settings").open=false;}
