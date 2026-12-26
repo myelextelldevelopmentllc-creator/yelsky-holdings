@@ -890,6 +890,143 @@ function serviceTradeCSV(study) {
       r.earlier?.exportsSource,r.earlier?.importsSource,...cells(r.earlier),r.revision])];
 }
 
+// Read-only country flows. Each model keeps the denominator printed for its
+// own direction, product, period, currency basis and release. The private
+// partner ledger and reviewed company relationships are never inputs.
+const publicTradeScopes=[
+  ["goods","All goods · Census"],
+  ["motor","Motor vehicles and parts · Census"],
+  ["service","Historical services · BEA"]
+];
+
+async function reviewedTradeNetwork(raw,asOf) {
+  if(!serviceDay(asOf)) throw Error("Check the report cutoff.");
+  const book={asOf,withheld:[]};
+  for(const [kind,title] of publicTradeScopes) {
+    if(raw[kind]===undefined) continue;
+    try {
+      if(kind==="goods") {
+        const data=structuredClone(raw.goods);
+        if(asOf<data?.release || !censusGoodsRows(data,asOf,"2026","oct"))
+          throw Error("Check the Census edition.");
+        // The two annual grids include individually rounded values and timing
+        // adjustments. A sum of the named rows cannot validate these cells.
+        const ordered=x=>Array.isArray(x)?x.map(ordered):x && typeof x==="object"?
+          Object.fromEntries(Object.keys(x).sort().map(k=>[k,ordered(x[k])])):x;
+        const text=JSON.stringify(ordered(data));
+        const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text)));
+        if(Array.from(hash,n=>n.toString(16).padStart(2,"0")).join("")!==
+            "d8b8d884c0ac8b7b5ab458741b3b0c4c4699aa99116d9d9fda627fb03442bc8b")
+          throw Error("Check the Census tables and source.");
+        book.goods=data;
+      } else if(kind==="service") book.service=await reviewedServiceReleases(raw.service,asOf);
+      else if(asOf>="2026-03-12" || raw.motor?.editions)
+        book.motor=await reviewedMotorTrade(raw.motor,asOf);
+    } catch {
+      book.withheld.push(title);
+    }
+  }
+  return book;
+}
+
+function tradeNetworkEditions(book,through) {
+  const choices=[];
+  if(book.goods) choices.push({kind:"goods",published:book.goods.release+"T08:30-05:00",
+    label:book.goods.edition,products:["All goods"],periods:["2026-10","2026 YTD 10","2025-10","2025 YTD 10"]});
+  for(const r of book.motor?.editions.slice().reverse()||[]) {
+    const m=Number(r.month.slice(5));
+    const periods=[r.month,new Date(Date.UTC(2026,m-1,0)).toISOString().slice(0,7)];
+    if(m>1) periods.push("2026 YTD "+r.month.slice(5));
+    choices.push({kind:"motor",published:r.published,label:r.month+" report",month:r.month,
+      products:motorClasses,periods});
+  }
+  for(const r of book.service||[]) {
+    // Only the direct joint table has country, service and matching World
+    // totals. Never join the national monthly and quarterly geographic tables.
+    const tables=r.tables.filter(t=>t.kind==="detail");
+    if(tables.length) choices.push({kind:"service",published:r.published,label:"Annual tables",
+      products:tables.map(t=>t.product),periods:tables[0].periods.slice().reverse()});
+  }
+  return availableServiceReleases(choices,book.asOf,through);
+}
+
+function tradeNetworkStudy(book,{through,kind,published,period,product,flow,query=""}) {
+  const edition=tradeNetworkEditions(book,through).find(e=>e.kind===kind && e.published===published);
+  if(!edition || !edition.periods.includes(period) || !edition.products.includes(product) ||
+     !["imports","exports"].includes(flow) || typeof query!=="string" || query.length>120)
+    throw Error("Choose a published trade table, period, product and direction.");
+  const asOf=book.asOf, year=period.slice(0,4), month=period.length===4?"12":period.slice(-2);
+  const start=year+"-"+(period.length===7?month:"01")+"-01";
+  const end=new Date(Date.UTC(Number(year),Number(month),0)).toISOString().slice(0,10);
+  const basis=direction=>kind==="service"?(direction==="imports"?"Services imports":"Services exports"):
+    direction==="imports"?"Imports · customs value":"Exports · F.A.S. including re-exports";
+  const precision=kind==="goods"?1:0;
+  const publisher=kind==="service"?"U.S. Bureau of Economic Analysis":"U.S. Census Bureau and BEA";
+  const scope=kind==="service"?"Direct annual table":"Unadjusted Census basis";
+  const scale=precision?10:1;
+  function directionData(direction) {
+    let issue,world,worldSource,items;
+    if(kind==="goods") {
+      const t=censusGoodsRows(book.goods,through.slice(0,10),year,period.includes("YTD")?"ytd":"oct");
+      issue=book.goods.edition+" · Exhibit "+t.exhibit;
+      world=t.world[direction];
+      worldSource=t.source+"#page="+t.world.page;
+      items=t.rows.map(r=>[r.name,"",r[direction],t.source+"#page="+r.page]);
+    } else if(kind==="motor") {
+      const t=motorFlows(book.motor,through.slice(0,10),edition.month,direction,
+        edition.products.indexOf(product),edition.periods.indexOf(period));
+      issue=t.issue.issue;
+      world=t.total;
+      worldSource=t.issue.source;
+      items=t.rows.map(r=>[r.name,r.partner,r.value,t.issue.source]);
+    } else {
+      const t=serviceTradeStudy(book.service,{asOf,through,kind:"detail",published,product,period,
+        series:"",view:"current"});
+      const total=t.rows.find(r=>r.role==="World total"),source=direction+"Source";
+      issue=total.issue+" · Table 2.2";
+      world=total[direction];
+      worldSource=total[source];
+      items=t.rows.filter(r=>r.role==="Named partner").map(r=>[r.name,"",r[direction],r[source],r.line]);
+    }
+    if(!Number.isFinite(world) || world<=0) throw Error("No verified World denominator.");
+    const rows=items.map(([name,code,reported,source,line])=>{
+      const value=Number.isFinite(reported)?reported:null;
+      const mark=value===null?(reported??"(-)"):"";
+      const confidence=mark==="(D)"?"Suppressed":mark==="(*)"?"Small amount":
+        mark==="(-)"?(precision?"Zero or below $50,000":"Zero or below $500,000"):
+        value===0?"Reported zero":"Published · rounded";
+      const weight=value===null?null:100*Math.round(value*scale)/Math.round(world*scale);
+      const [from,to]=direction==="imports"?[name,"United States"]:["United States",name];
+      return {name,code,line,from,to,value,mark,weight,source,confidence};
+    });
+    return {rows,world,worldSource,issue,basis:basis(direction),flow:direction};
+  }
+  const main=directionData(flow), other=directionData(flow==="imports"?"exports":"imports");
+  const opposite=new Map(other.rows.map(r=>[r.code||r.name,r]));
+  const match=query.trim().toLowerCase();
+  const rows=main.rows.filter(r=>r.name.toLowerCase().includes(match) ||
+    r.code.toLowerCase().includes(match)).map(r=>({...r,reverse:opposite.get(r.code||r.name)??null}));
+  rows.sort((a,b)=>(b.value??-1)-(a.value??-1) || a.name.localeCompare(b.name));
+  return {asOf,through,kind,published,period,product,flow,start,end,publisher,scope,precision,
+    issue:main.issue,basis:main.basis,world:main.world,worldSource:main.worldSource,
+    oppositeBasis:other.basis,oppositeWorld:other.world,oppositeSource:other.worldSource,
+    totalRows:main.rows.length,rows};
+}
+
+function tradeNetworkCSV(s) {
+  return [["Report before","Known through ET","US publisher","Issue","Published","Scope","Product","Period",
+    "Start","End","Unit","US flow","Partner","Partner code if supplied","From","To","Basis",
+    "Value","Source mark","World","Weight percent","Confidence","Value source","Source line","World source",
+    "Opposite US flow","Opposite US basis","Opposite value","Opposite mark","Opposite world","Opposite weight percent",
+    "Opposite confidence","Opposite value source","Opposite world source"],
+    ...s.rows.map(r=>[s.asOf,s.through,s.publisher,s.issue,s.published,s.scope,s.product,s.period,
+      s.start,s.end,"USD millions",s.flow,r.name,r.code,r.from,r.to,s.basis,r.value,r.mark,s.world,r.weight,
+      r.confidence,r.source,r.line,s.worldSource,s.flow==="imports"?"exports":"imports",
+      s.oppositeBasis,r.reverse?.value,r.reverse?.mark,
+      s.oppositeWorld,r.reverse?.weight,r.reverse?.confidence??"Outside named list",
+      r.reverse?.source,s.oppositeSource])];
+}
+
 // Country evidence only. Select one product edition, period and reporting basis per file.
 // FT900 Exhibit 18 has a different country set in each direction.
 // A dash represents zero OR less than half the published unit. Keep it
@@ -2781,6 +2918,267 @@ async function appendServiceReleases(host,raw,asOf) {
   if(section.open) draw("reset");
 }
 
+// Only the open graph owns a resize observer. Native controls supply the
+// keyboard-accessible names, direction, amounts and selected edge.
+function tradeNetworkGraph(host,study,amount,share,inspect) {
+  const positive=study.rows.filter(r=>r.weight>0), inbound=study.flow==="imports";
+  if(!positive.length) {
+    host.append(tn("p","No positive published weights to draw. See the ledger for reported zeros and marks.","val-note"));
+    inspect(study.rows[0]);
+    return;
+  }
+  const chart=tn("div"), partners=tn("div"), hub=tn("div"), routes=tn("div");
+  chart.setAttribute("role","group");
+  chart.setAttribute("aria-label",inbound?"Partners to United States":"United States to partners");
+  const outer="minmax(0,1.5fr)", inner="minmax(0,1fr)";
+  Object.assign(chart.style,{display:"grid",alignItems:"center",marginBlock:"12px",
+    gridTemplateColumns:(inbound?outer:inner)+" clamp(36px,18%,160px) "+(inbound?inner:outer)});
+  Object.assign(partners.style,{display:"grid",gap:"6px",minWidth:"0"});
+  Object.assign(hub.style,{padding:"8px 4px",border:"1px solid var(--accent)",borderRadius:"6px",
+    textAlign:"center",overflowWrap:"anywhere"});
+  hub.append(tn("strong","United States"),tn("br"),study.flow);
+  Object.assign(routes.style,{position:"relative",alignSelf:"stretch"});
+  chart.append(inbound?partners:hub,routes,inbound?hub:partners);
+  const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
+  svg.setAttribute("aria-hidden","true");
+  Object.assign(svg.style,{position:"absolute",inset:"0",width:"100%",height:"100%",pointerEvents:"none"});
+  routes.append(svg);
+  const controls=tn("div",undefined,"monitor-controls"), range=tn("p",undefined,"val-note");
+  range.setAttribute("aria-live","polite");
+  const size=6, previous=tb("Previous links",()=>show(first-size)), next=tb("Next links",()=>show(first+size));
+  controls.append(previous,next);
+  if(positive.length<=size) controls.style.display="none";
+  host.append(range,chart,controls);
+  let first=0, active, page=[];
+  function connect() {
+    const box=routes.getBoundingClientRect(), h=hub.getBoundingClientRect(), w=box.width;
+    if(!w || !box.height) return;
+    svg.setAttribute("viewBox","0 0 "+w+" "+box.height);
+    svg.replaceChildren();
+    for(const [i,r] of page.entries()) {
+      const node=partners.children[i].getBoundingClientRect();
+      const a=node.top+node.height/2-box.top, b=h.top+h.height*(i+1)/(page.length+1)-box.top;
+      const [start,end]=inbound?[a,b]:[b,a];
+      const path=document.createElementNS(ns,"path"), tip=document.createElementNS(ns,"polygon");
+      const color=r===active?"var(--text)":"var(--steel)";
+      path.setAttribute("fill","none");
+      path.setAttribute("stroke",color);
+      path.setAttribute("stroke-width",String(0.8+Math.sqrt(r.weight)));
+      path.setAttribute("d","M0 "+start+" C"+w*.48+" "+start+" "+w*.52+" "+end+" "+(w-6)+" "+end);
+      tip.setAttribute("fill",color);
+      tip.setAttribute("points",[(w-7)+","+(end-4),w+","+end,(w-7)+","+(end+4)].join(" "));
+      svg.append(path,tip);
+    }
+  }
+  function pick(row) {
+    active=row;
+    for(const [i,button] of Array.from(partners.children).entries()) {
+      button.setAttribute("aria-pressed",String(page[i]===row));
+      button.style.borderColor=page[i]===row?"var(--accent)":"";
+    }
+    connect();
+    inspect(row);
+  }
+  function show(offset,row) {
+    first=offset;
+    page=positive.slice(first,first+size);
+    previous.disabled=first===0;
+    next.disabled=first+size>=positive.length;
+    range.textContent="Positive links "+(first+1)+"–"+(first+page.length)+" of "+positive.length+
+      " · Width follows the square root of the World share. Choose a partner to see both US flows.";
+    partners.replaceChildren(...page.map(r=>{
+      const button=tb(r.name,()=>pick(r));
+      Object.assign(button.style,{display:"block",padding:"7px",whiteSpace:"normal",
+        overflowWrap:"anywhere",width:"100%",minWidth:"0",minHeight:"44px"});
+      button.append(tn("br"),tn("strong",share(r.weight))," · "+amount(r.value)+"m");
+      return button;
+    }));
+    pick(row??page[0]);
+  }
+  show(0);
+  const observer=new ResizeObserver(connect);
+  for(const node of [routes,partners,hub]) observer.observe(node);
+  return {disconnect:()=>observer.disconnect(),select(row) {
+    const index=positive.indexOf(row);
+    if(index<0 || page.includes(row)) pick(row);
+    else show(size*Math.floor(index/size),row);
+  }};
+}
+
+function appendPublishedTradeNetwork(host) {
+  const asOf=report.as_of;
+  if(!report.census_goods && !report.motor_trade && !report.service_releases?.length) return;
+  const section=tn("details"), controls=tn("div",undefined,"monitor-controls");
+  const state=tn("p","Reviewing US trade sources…","val-note"), output=tn("div");
+  section.id="published-trade-network";
+  state.setAttribute("role","status");
+  section.append(tn("summary","US trade network · follow a product by partner"),state);
+  host.append(section);
+  let book,observer,loading=false;
+  section.ontoggle=async()=>{
+    observer?.disconnect();
+    if(!section.open || loading) return;
+    if(!book) {
+      loading=true;
+      try {
+        book=await reviewedTradeNetwork({goods:report.census_goods,motor:report.motor_trade,
+          service:report.service_releases},asOf);
+      } catch(error) {
+        state.textContent=error.message;
+        return;
+      } finally { loading=false; }
+      setup();
+    }
+    if(section.open) draw(source.value?"open":"reset");
+  };
+  let time,source,issue,product,period,flow,query,download;
+  function options(input,items) {
+    input.replaceChildren(...items.map(([key,label])=>new Option(label,key)));
+  }
+  function setup() {
+    const field=(title,tag="select")=>{
+      const label=tn("label",title+" "),input=tn(tag);
+      input.setAttribute("aria-label",title);
+      label.append(input);
+      controls.append(label);
+      return input;
+    };
+    time=field("Network known through ET","input");
+    time.type="datetime-local";
+    time.value=time.max=asOf+"T00:00";
+    source=field("Trade source");
+    issue=field("Source issue");
+    product=field("Trade product");
+    period=field("Trade window");
+    flow=field("Direction of US trade");
+    query=field("Find a trade partner","input");
+    query.type="search";
+    query.maxLength=120;
+    download=tb("Export network CSV",()=>draw("export"));
+    controls.append(download,tb("Latest network",()=>{time.value=time.max;draw("reset");}));
+    time.oninput=()=>draw("reset");
+    source.onchange=()=>draw("source");
+    issue.onchange=()=>draw("issue");
+    product.onchange=period.onchange=flow.onchange=query.oninput=()=>draw("filter");
+    if(book.withheld.length) section.append(tn("p","Could not verify these tables. Withheld "+
+      book.withheld.join(", ")+". Reopen the original report over a secure connection.","val-note"));
+    section.insertBefore(controls,state);
+    section.append(output);
+  }
+  function link(title,url) {
+    const a=tn("a",title+" ↗");
+    a.href=url;
+    a.target="_blank";
+    a.rel="noopener noreferrer";
+    return a;
+  }
+  function render(study) {
+    const s=study, n=s.rows.length;
+    const amount=value=>value.toLocaleString("en-US",{minimumFractionDigits:s.precision,maximumFractionDigits:s.precision});
+    const price=r=>r.value===null?r.mark:amount(r.value);
+    const share=w=>w===null?"—":w>0 && w<.001?"<0.001%":w.toFixed(3)+"%";
+    const reverse=s.flow==="imports"?"exports":"imports";
+    state.textContent=n+" of "+s.totalRows+" named partners · "+s.publisher+" · "+s.issue+
+      " · Published "+s.published+(s.published.length===10?" · Release time unavailable":"");
+    const summary=tn("p");
+    summary.append(tn("strong",s.product+" · US "+s.flow+" · "+amount(s.world)+"m USD"),
+      " · ",link("World total",s.worldSource),tn("br"),s.start+" – "+s.end+" · "+s.scope+" · "+s.basis);
+    output.append(summary,tn("p","Weights divide by the published US total for the same direction, product and period. "+
+      "Filtering leaves this denominator unchanged. Figures are rounded. Country and territory flows provide no evidence of firm relationships.","val-note"));
+    const detail=s.kind==="service"?
+      "Annual country and service pairs only. The day-only issue enters the following day. (D) suppressed · (*) between zero and ±$500,000 · 0 reported zero.":
+      s.kind==="motor"?
+      "Motor products are part of all goods. Named partner lists differ by direction. World includes Other. (-) means zero or below $500,000.":
+      "All goods include motor products. Timing adjustments and rounding can separate World from named partners. (-) means zero or below $50,000.";
+    output.append(tn("p",detail+" Keep overlapping products, geographies and reporting windows separate. No import required.","val-note"));
+    if(!n) {
+      output.append(tn("p","No partner matches this search and direction."));
+      return;
+    }
+    const graph=tn("div"), focus=tn("div");
+    focus.setAttribute("aria-live","polite");
+    output.append(graph,focus);
+    function inspect(row) {
+      focus.replaceChildren();
+      const explain=(r,world,basis,source)=>{
+        const p=tn("p");
+        if(!r) p.append("US "+reverse+" · Outside named list. No partner amount or weight.");
+        else p.append(tn("strong",r.from+" → "+r.to)," · ",r.value===null?r.mark:
+          amount(r.value)+" / "+amount(world)+" = "+share(r.weight)," · "+r.confidence+" · ",
+          link(r.line?"Line "+r.line:"Partner",r.source));
+        p.append(" · "+basis+" · ",link("World "+amount(world)+"m USD",source));
+        return p;
+      };
+      focus.append(explain(row,s.world,s.basis,s.worldSource),
+        explain(row.reverse,s.oppositeWorld,s.oppositeBasis,s.oppositeSource));
+    }
+    observer=tradeNetworkGraph(graph,s,amount,share,inspect);
+    const ledger=terminalTable(["Partner","US "+s.flow+" · USD m","World share","Confidence","US "+reverse+" · USD m",
+      "Reverse share","Evidence"],s.rows.map(r=>{
+      const button=tb(r.name+(r.code?" · "+r.code:""),()=>{
+        if(observer) observer.select(r);
+        else inspect(r);
+        focus.scrollIntoView({block:"nearest"});
+      });
+      Object.assign(button.style,{whiteSpace:"normal",textAlign:"left"});
+      return [button,price(r),share(r.weight),r.confidence,r.reverse?price(r.reverse):"Outside named list",
+        r.reverse?share(r.reverse.weight):"—",link(r.line?"Line "+r.line:"Source",r.source)];
+    }));
+    ledger.style.maxHeight="28rem";
+    ledger.tabIndex=0;
+    ledger.setAttribute("role","region");
+    ledger.setAttribute("aria-label","Trade network ledger");
+    ledger.querySelector("table").classList.add("wdi-observations");
+    ledger.querySelectorAll("tbody td:first-child").forEach(cell=>cell.classList.add("wdi-description"));
+    output.append(tn("p","Both directions use US reports. A reverse flow is a separate transaction direction. "+
+      "A mirror report would require evidence from the other reporter. The CSV includes every matching ledger row.","val-note"),ledger);
+    download.disabled=false;
+  }
+  function draw(action) {
+    observer?.disconnect();
+    output.replaceChildren();
+    download.disabled=true;
+    const clear=()=>{for(const input of [source,issue,product,period,flow]) input.replaceChildren();};
+    try {
+      if(report.as_of!==asOf) throw Error("Reopen this report before reviewing trade.");
+      const through=time.value, editions=tradeNetworkEditions(book,through);
+      if(!editions.length) {
+        clear();
+        state.textContent="No eligible published trade network at this time.";
+        return;
+      }
+      const reset=action==="reset", select=reset || action==="source";
+      if(reset) {
+        options(source,publicTradeScopes.filter(([key])=>editions.some(e=>e.kind===key)));
+        options(flow,[["imports","Imports to US"],["exports","Exports from US"]]);
+      }
+      const kind=source.value, available=editions.filter(e=>e.kind===kind);
+      if(select) {
+        query.value="";
+        options(issue,available.map(e=>[e.published,e.published.slice(0,10)+" · "+e.label]));
+      }
+      const edition=available.find(e=>e.published===issue.value);
+      if(!edition) throw Error("Select an eligible trade issue.");
+      if(select || action==="issue") {
+        const prior=product.value;
+        options(product,edition.products.map(p=>[p,p]));
+        if(!select && edition.products.includes(prior)) product.value=prior;
+        options(period,edition.periods.map(p=>[p,p]));
+      }
+      const result=tradeNetworkStudy(book,{through,kind,published:issue.value,
+        product:product.value,period:period.value,flow:flow.value,query:query.value});
+      render(result);
+      if(action==="export" && result.rows.length) terminalCSV(tradeNetworkCSV(result),
+        "us-network-"+kind+"-"+result.flow+"-"+result.published.slice(0,10)+".csv");
+    } catch(error) {
+      observer?.disconnect();
+      output.replaceChildren();
+      clear();
+      state.textContent=error.message;
+    }
+  }
+}
+
 function initCountryEdges(anchor,countries,viewTotals) {
   const panel=tn("section",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="country-edges";
@@ -2894,6 +3292,7 @@ function initCountryEdges(anchor,countries,viewTotals) {
   file.addEventListener("change",()=>{if(local.hidden) toggle.click();});
   body.append(tb("View published trade totals",viewTotals),
     tn("p","Compare World Bank country totals or inspect the dated US partner tables. Mirror reports require separate evidence.","val-note"));
+  appendPublishedTradeNetwork(body);
   appendCensusGoodsRelease(body,report.census_goods,report.as_of);
   appendMotorTrade(body,report.motor_trade,report.as_of);
   appendServiceReleases(body,report.service_releases,report.as_of);
