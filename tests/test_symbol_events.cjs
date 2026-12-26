@@ -59,6 +59,9 @@ test("scheduled distributions stay separate from filed outcomes and exchange not
   assert.equal(merger.currency,"USD");
   assert.equal(merger.cik,merger.filer);
   assert.equal(notice.cash,null);
+  assert.equal(notice.suspended,"2023-08-18");
+  assert.equal(notice.scheduled,"2023-08-29");
+  assert.equal(notice.exhibit,"https://www.sec.gov/Archives/edgar/data/876661/000087666123000671/ruleprovisionnotice.htm");
   assert.equal(notice.cik,"0001790982");
   assert.equal(notice.filer,"0000876661");
   assert.equal(notice.index,"https://www.sec.gov/Archives/edgar/data/876661/000087666123000671/0000876661-23-000671-index.htm");
@@ -66,6 +69,10 @@ test("scheduled distributions stay separate from filed outcomes and exchange not
   assert.match(notice.detail,/effective date.*unknown/i);
   assert.equal(events({kind:"notice",filedBefore:"2023-08-18"}).length,0);
   assert.equal(events({kind:"notice",filedBefore:"2023-08-19"}).length,1);
+  const [header,row]=api.nyseIssuerCSV({asOf,through:"2023-08-18",filedBefore:"2023-08-19",kind:"notice"});
+  assert.equal(row[header.indexOf("Trading suspended")],"2023-08-18");
+  assert.equal(row[header.indexOf("Scheduled day")],"2023-08-29");
+  assert.equal(row[header.indexOf("Cash per eligible share")],null);
 });
 
 test("SEC archive binds filer, filing and primary document. Every dated boundary is independent",()=>{
