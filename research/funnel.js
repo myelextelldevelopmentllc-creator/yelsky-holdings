@@ -326,6 +326,12 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
     return r.value;
   }
   const together=(i,...keys)=>sameAnnualFiling(...keys.map(key=>lines[i]?.get(key)));
+  // An annual-sized flow may still overlap its opening balance or start late.
+  // Check both fiscal years independently for a change in returns or turnover.
+  const aligned=(i,...keys)=>!receipts[i+1] ||
+    keys.every(key=>adjacentFiscalStart(lines[i]?.get(key),receipts[i+1].period));
+  const comparable=(...keys)=>[0,1].every(i=>together(i,...keys) && aligned(i,...keys)) &&
+    keys.every(key=>lines[0].get(key).tag===lines[1].get(key).tag);
   const ratio=(a,b)=>finite(a)&&finite(b)&&b>0&&finite(a/b)?a/b:null;
   const diff=(a,b)=>finite(a)&&finite(b)?a-b:null;
   const mean=(a,b)=>finite(a)&&finite(b)&&a>0&&b>0?(a+b)/2:null;
@@ -343,23 +349,26 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
   const current=i=>liquid(i)?
     ratio(years[i].current_assets,years[i].current_liabilities):null;
   const wc=liquid(0)?diff(a.current_assets,a.current_liabilities):null;
-  const accruals=together(0,"net_income","operating_cash","assets")?
+  const accruals=together(0,"net_income","operating_cash","assets") && aligned(0,"net_income","operating_cash")?
     ratio(diff(a.net_income,a.operating_cash),assets):null;
-  const roa=ratio(a.net_income,b.assets);
+  const roa=i=>aligned(i,"net_income")?ratio(years[i].net_income,years[i+1].assets):null;
+  const debtRatio=i=>together(i,"assets","debt_noncurrent") && years[i].debt_noncurrent>=0?
+    ratio(years[i].debt_noncurrent,mean(years[i].assets,years[i+1].assets)):null;
   const flags=[
-    ["Positive ROA",compare(roa,0)],["Positive operating cash",compare(a.operating_cash,0)],
-    ["ROA improved",compare(roa,ratio(b.net_income,c.assets))],
+    ["Positive ROA",compare(roa(0),0)],["Positive operating cash",compare(a.operating_cash,0)],
+    ["ROA improved",compare(roa(0),roa(1))],
     ["Cash exceeds income",together(0,"operating_cash","net_income")?compare(a.operating_cash,a.net_income):null],
-    ["Lower noncurrent debt / average assets",together(0,"assets","debt_noncurrent") && together(1,"assets","debt_noncurrent")?
-      compare(ratio(b.debt_noncurrent,mean(b.assets,c.assets)),ratio(a.debt_noncurrent,assets)):null],
+    ["Lower noncurrent debt / average assets",compare(debtRatio(1),debtRatio(0))],
     ["Higher current ratio",compare(current(0),current(1))],
     ["No common equity issued",issued==="no"?true:issued==="yes"?false:null],
-    ["Gross margin improved",together(0,"gross_profit","revenue") && together(1,"gross_profit","revenue")?
+    ["Gross margin improved",comparable("gross_profit","revenue")?
       compare(ratio(a.gross_profit,a.revenue),ratio(b.gross_profit,b.revenue)):null],
-    ["Asset turnover improved",compare(ratio(a.revenue,b.assets),ratio(b.revenue,c.assets))]
+    ["Asset turnover improved",comparable("revenue")?compare(ratio(a.revenue,b.assets),ratio(b.revenue,c.assets)):null]
   ];
-  const coherentScore=[0,1].every(i=>together(i,"net_income","assets","debt_noncurrent","current_assets",
-    "current_liabilities","gross_profit","revenue",...(i?[]:["operating_cash"])));
+  const coherentScore=[0,1].every(i=>{
+    const flows=["net_income","gross_profit","revenue",...(i?[]:["operating_cash"])];
+    return aligned(i,...flows) && together(i,...flows,"assets","debt_noncurrent","current_assets","current_liabilities");
+  });
   const score=coherentScore && flags.every(([,v])=>v!==null)?flags.filter(([,v])=>v).length:null;
   const zParts=[ratio(wc,a.assets),ratio(a.retained_earnings,a.assets),ratio(a.operating_income,a.assets),
     market>0?ratio(market,a.liabilities):null,ratio(a.revenue,a.assets)];
@@ -430,6 +439,10 @@ function annualCashChecks(history,cutoff,cik) {
     }
     return {value,tag:proof.tag,accession:proof.accession,filed:proof.filed,prior,start};
   }
+  // This table can also run independently of the valuation scripts.
+  const follows=typeof adjacentFiscalStart==="function"?adjacentFiscalStart:
+    (line,end)=>line.start==null || Date.parse(line.start)-Date.parse(end)===86400000;
+  const aligned=(i,inputs)=>!years[i+1] || inputs.every(line=>follows(line,years[i+1].period_end));
   return metrics.map(([label,unit,keys,calc])=>{
     const cell=i=>{
       const inputs=keys.map(k=>read(i,k));
@@ -438,13 +451,15 @@ function annualCashChecks(history,cutoff,cik) {
         return {value:null,reason:"Different filings"};
       if(new Set(inputs.map(x=>x.start).filter(d=>d!=null)).size>1)
         return {value:null,reason:"Different fiscal starts"};
+      if(inputs.some(x=>x.prior) && !aligned(i,inputs))
+        return {value:null,reason:"Fiscal start differs from opening balance"};
       const value=calc(...inputs.map(x=>x.value));
       return Number.isFinite(value)?{value,inputs}:{value:null,reason:"Check denominator, sign or range"};
     };
     const now=cell(0), prior=cell(1);
     let reason=now.reason || (!years[1]?"No adjacent year":prior.reason);
     if(!reason && now.inputs.some((x,i)=>x.tag!==prior.inputs[i].tag)) reason="Tag changed";
-    if(!reason && now.inputs.some(x=>x.start && Date.parse(x.start)-Date.parse(years[1].period_end)!==86400000))
+    if(!reason && (!aligned(0,now.inputs) || !aligned(1,prior.inputs)))
       reason="Fiscal start differs";
     if(!reason && unit==="USD" && prior.value<=0) reason="Nonpositive prior base";
     const change=reason?null:unit==="USD"?100*(now.value/prior.value-1):now.value-prior.value;
@@ -537,7 +552,7 @@ function initAnnualDiagnostics() {
     output.append(tn("h3","Piotroski F-score · "+(result.score===null?"Incomplete":result.score+" / 9")+
       "   |   Altman Z proxy · "+(mfg?fmt(result.z):"Manufacturing only")),
       terminalTable(["Signal","Result"],result.flags.map(([label,v])=>[label,v===null?"Missing":v?"Yes":"No"])),
-      tn("p","Analyst inputs apply only to this fiscal year. ROA and F-score turnover use opening assets. Debt uses average assets. DuPont uses average assets and equity. Altman uses the public manufacturing weights with operating income as an EBIT proxy. A dash means missing data or an invalid denominator. Scores are screening aids.","val-note"));
+      tn("p","Analyst inputs apply only to this fiscal year. ROA and F-score turnover use opening assets. A reported fiscal start must follow the opening balance by one day. Noncurrent debt must be nonnegative in both years and uses average assets. DuPont uses average assets and equity. Altman uses the public manufacturing weights with operating income as an EBIT proxy. A dash indicates missing or incompatible inputs. Scores are screening aids.","val-note"));
   }
   async function fetchHistory() {
     const row=report.rows[Number(pick.value)];
