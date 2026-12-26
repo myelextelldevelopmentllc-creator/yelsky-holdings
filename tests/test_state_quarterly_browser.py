@@ -2,6 +2,7 @@
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import shutil
 from threading import Thread
 import unittest
 
@@ -30,14 +31,15 @@ class StateQuarterlyBrowser(unittest.TestCase):
         folder.mkdir()
         build_report(case.db, folder / "index.html", "2026-12-20", external_data=True)
         with sync_playwright() as pw:
-            if not Path(pw.chromium.executable_path).exists():
+            path = shutil.which("chromium") or pw.chromium.executable_path
+            if not Path(path).exists():
                 self.skipTest("requires Playwright Chromium")
             with ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(folder))) as server:
                 thread = Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 try:
-                    browser = pw.chromium.launch()
-                    for width in (390, 1280, 1440, 1920, 2560, 3440):
+                    browser = pw.chromium.launch(executable_path=path)
+                    for width in (320, 390, 1280, 1440, 1920, 2560, 3440):
                         with self.subTest(width=width):
                             self.check(browser, f"http://127.0.0.1:{server.server_port}/", width)
                     browser.close()
@@ -64,6 +66,15 @@ class StateQuarterlyBrowser(unittest.TestCase):
             expect(box.locator("tbody tr")).to_have_count(52)
             expect(box.locator("tbody tr").nth(1)).to_contain_text("New York")
             expect(box).to_contain_text("revision")
+            expect(box).not_to_contain_text("2026 Q3")
+            clock = box.get_by_label("Eastern time")
+            day = box.get_by_label("Regional releases through")
+            day.fill("2026-09-30")
+            clock.fill("08:29")
+            expect(box).not_to_contain_text("2026 Q2")
+            clock.fill("08:30")
+            expect(box).to_contain_text("2026 Q2")
+            expect(box).to_contain_text("retains +2.1%")
             area = box.get_by_label("State or DC")
             area.fill("ND")
             box.get_by_label("Regional measure").select_option("income")
@@ -71,7 +82,6 @@ class StateQuarterlyBrowser(unittest.TestCase):
             expect(box.locator("tbody tr").last).to_contain_text("-8.9")
             expect(box.locator("a").last).to_have_attribute(
                 "href", "https://www.bea.gov/sites/default/files/2026-09/gdp2q26-3rd.pdf#page=5")
-            day = box.get_by_label("Regional releases through")
             day.fill("2026-09-29")
             expect(box.locator("a")).to_have_count(2)
             expect(box).not_to_contain_text("2026 Q2")
