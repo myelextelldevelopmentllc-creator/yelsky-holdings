@@ -10,10 +10,11 @@ const prior=date=>new Date(Date.parse(date)-86400000).toISOString().slice(0,10);
 
 test("eligibility follows the cited edition, with a report ceiling and a complete source on each export",()=>{
   const current=tables();
-  assert.equal(current.length,12);
-  assert.equal(new Set(current.map(s=>s.topic)).size,3);
-  assert.equal(new Set(current.map(s=>s.id)).size,12);
-  assert.equal(current.flatMap(s=>s.rows).length,42);
+  assert.equal(current.length,17);
+  assert.equal(new Set(current.map(s=>s.topic)).size,4);
+  assert.equal(new Set(current.map(s=>s.id)).size,17);
+  assert.equal(current.flatMap(s=>s.rows).length,69);
+  assert.equal(current.filter(s=>s.topic!=="Block trading").flatMap(s=>s.rows).length,42);
   for(const study of current) {
     const csv=exportRows(study.id,report,report);
     assert.equal(csv.length,study.rows.length+1);
@@ -73,6 +74,62 @@ test("the two SEC DERA studies keep volume units, methods and internal disagreem
   assert.deepEqual(cells("participants"),[[3,35,32.34,894,355],[5,45.41,44.84,1154,365],
     [10,66.58,65.35,1186,337],[20,84.81,84.95,1320,360]]);
   assert.match(table("participants").note,/255 broker-dealers/);
+});
+
+test("block studies have different publication cutoffs, security samples and bases",()=>{
+  const blocks=date=>Array.from(tables(date)).filter(s=>s.topic==="Block trading");
+  assert.equal(blocks("2013-10-31").length,0);
+  for(const day of ["2013-11-01","2014-03-19"]) {
+    const early=blocks(day);
+    assert.deepEqual(early.map(s=>s.id),["atsBlocks","blockVenues"]);
+    assert.ok(early.every(s=>s.period.includes("6,680") && s.rows[0].issued==="2013-10"));
+    assert.doesNotMatch(JSON.stringify(early),/6,684|30\.92|otc-trading-white-paper/);
+    assert.throws(()=>exportRows("blockTrades",day,report,500));
+  }
+  const later=blocks("2014-03-20").filter(s=>s.rows[0].issued==="2014-03-20");
+  assert.deepEqual(later.map(s=>s.id),["blockTrades","tradeBands","nonOrders"]);
+  assert.ok(later.every(s=>s.rows[0].available==="2014-03-20" && s.period.includes("6,684")));
+  assert.deepEqual(cells("atsBlocks"),[["Blocks · 10,000+ shares",0.33,0.10],["Odd lots",1.16,6.30]]);
+  assert.deepEqual(cells("blockVenues"),[["10,000+",0.02,0.06,0.08,0.10,20.60,1.57],
+    ["5,000–9,999",0.07,0.11,0.18,0.22,3.29,0.40],["100",33.63,63.77,67.17,71.23,75.14,65]]);
+  assert.match(table("blockVenues").note,/14 dark venues.*above 1%/);
+  assert.match(table("atsBlocks").note,/including odd lots/);
+  assert.match(table("nonOrders").note,/at least one fill/);
+  const orders=cells("nonOrders");
+  assert.deepEqual(orders.map(r=>r[1]),[20.80,30.81,3.34,10.98,6.14,3.43,9.50,11.19,1.80,2.00]);
+  assert.deepEqual(orders.map(r=>r[2]),[17.36,51.13,2.42,10.78,4.98,2.68,5.69,4.30,0.40,0.27]);
+  assert.deepEqual(orders.slice(1).map(r=>r[0]),cells("tradeBands").map(r=>r[0]));
+  assert.equal(orders[0][0],"Under 100");
+});
+
+test("within-group trade percentages use complete bands and preserve the source's rounded comparison",()=>{
+  const raw=cells("tradeBands");
+  assert.deepEqual(raw.map(r=>r[0]),["100","101–199","200–299","300–399","400–499","500–999",
+    "1,000–4,999","5,000–9,999","10,000+"]);
+  assert.deepEqual(raw.map(r=>r[1]),[71.21,2.36,12.01,4.86,2.67,4.48,2.20,0.14,0.07]);
+  assert.deepEqual(raw.map(r=>r[2]),[69.58,0.73,13.09,5.77,2.86,5.13,2.58,0.16,0.10]);
+  assert.deepEqual(raw.map(r=>r[3]),[38.90,4.22,13.87,7.75,4.34,12,14.13,2.27,2.53]);
+  assert.match(table("tradeBands").note,/excluded odd lots/);
+  assert.match(table("tradeBands").note,/combine smaller executions/);
+  const frequency=(minimum)=>read(report,report,minimum).find(s=>s.id==="blockTrades");
+  assert.deepEqual([...frequency().thresholds],[500,1000,5000,10000]);
+  const grouped=[[500,[6.89,7.97,30.93],[null,7.97,30.92]],[1000,[2.41,2.84,18.93],[null,null,null]],
+    [5000,[0.21,0.26,4.8],[null,null,null]],[10000,[0.07,0.10,2.53],[null,0.1,2.53]]];
+  for(const [i,[minimum,expected,text]] of grouped.entries()) {
+    const study=frequency(minimum),csv=exportRows("blockTrades",report,report,minimum);
+    for(const [j,{cells:values}] of study.rows.entries()) {
+      assert.deepEqual([...values],[["Exchanges","Dark ATS","Non-ATS OTC"][j],minimum,expected[j],text[j],
+        text[j]===null?"Table only":text[j]===expected[j]?"Matches":"Review rounding",
+        raw.slice(5+i).map(r=>r[0]).join(" + ")]);
+      assert.deepEqual([...csv[j+1].slice(4,10)],[...values]);
+      assert.ok(csv[j+1].at(-3).endsWith("#page=16"));
+    }
+  }
+  assert.deepEqual(exportRows("blockTrades",report,report),exportRows("blockTrades",report,report,10000));
+  for(const invalid of ["500",[],null,0,100,499,501,5000.01,9999,10001,Infinity,NaN]) {
+    assert.throws(()=>frequency(invalid));
+    assert.throws(()=>exportRows("blockTrades",report,report,invalid));
+  }
 });
 
 test("quoted OTC stocks are separate from listed off-exchange stocks and issuer notices are never backdated",()=>{

@@ -2,7 +2,7 @@
 
 ## SEC studies and issuer notices
 
-Open **Monitor → Delayed market activity → SEC studies and issuer notices**. Choose **Evidence through**, **Market topic** and **Evidence table**. No file or account is needed. The December 25, 2026 edition offers 12 tables with 42 rows from the public sources below. Earlier cutoffs show only eligible studies and filings. The report date is the upper limit.
+Open **Monitor → Delayed market activity → SEC studies and issuer notices**. Choose **Evidence through**, **Market topic** and **Evidence table**. No file or account is needed. The December 25, 2026 edition offers 17 tables with 69 rows from the public sources below. Earlier cutoffs show only eligible studies and filings. The report date is the upper limit.
 
 **Export SEC table** saves the selected rows with their original references, coverage, units, issue or filing date, first eligible date and calculation notes. The screen rounds calculated percentages to two decimals. The CSV retains the computed value. The panel makes no provider requests. Source links open originals on the SEC website when selected.
 
@@ -11,6 +11,25 @@ Open **Monitor → Delayed market activity → SEC studies and issuer notices**.
 * [SEC staff memorandum 4-913](https://www.sec.gov/files/2026_TM_Overnight_Trading_Roundtable_Memo_090926.pdf#page=9), September 10, 2026, pp. 3–6, 9, 14, 17 and 21. The August 2026 overnight session runs from 8 pm the preceding evening to 4 am Eastern, by execution time. Volume covers all venues. The two hourly percentages use only alternative trading system (ATS) activity. The top 100 stocks are selected separately for each session. The panel uses the staff's written findings and makes no estimate of an individual venue's volume.
 * [SEC DERA non-ATS study](https://www.sec.gov/dera/staff-papers/white-papers/otc-trading-white-paper-03-2014.pdf#page=7), [March 20, 2014](https://www.sec.gov/about/divisions-offices/division-economic-risk-analysis/staff-papers-analyses/20mar14_tuttle_otc-trading-description), Tables 1 and 3. For May 7–11, 2012, ATS volume represented 12.04% of all listed share volume. Dividing the rounded ATS estimate of 4.19 billion by the off-exchange total of 10.72 billion gives about 39.09% of off-exchange shares. Published dollar amounts round independently. The participant groups overlap and cannot establish a firm-level Herfindahl index.
 * [SEC DERA ATS study](https://www.sec.gov/divisions/riskfin/whitepapers/alternative-trading-systems-10-2013.pdf#page=8), October 2013, pp. 7–8. This month-dated issue enters November 1. The same week covers 26 identified venues in this study. Table 3 reports 48.16% of shares for the top five and 76.27% of dollars for the top ten. The text says 47.07% and 76.72% respectively. The panel retains both readings. Orders and aggregate fills use the paper's own sample and definitions.
+
+### Block trading · YEL-EQUITY-042
+
+In **Block trading → Trade frequency by minimum size**, the default threshold is 10,000 shares, the block definition in these studies. The comparison covers May 7–11, 2012. Each percentage divides the number of qualifying trades by the total number of trades in the **same venue group** after excluding odd lots. These figures cannot establish a venue's share of all blocks or the number of shares traded in blocks.
+
+| Minimum shares per trade | Exchanges | Dark ATS | Non-ATS OTC |
+| --- | ---: | ---: | ---: |
+| 10,000 | 0.07% | 0.10% | 2.53% |
+| 5,000 | 0.21% | 0.26% | 4.80% |
+| 1,000 | 2.41% | 2.84% | 18.93% |
+| 500 | 6.89% | 7.97% | 30.93% |
+
+The lower thresholds give context. Each result sums complete size bands from [SEC DERA, March 20, 2014, Appendix B, Table 7](https://www.sec.gov/dera/staff-papers/white-papers/otc-trading-white-paper-03-2014.pdf#page=16). For 500 or more non-ATS shares, the four rounded percentages add to 30.93% while [page 11](https://www.sec.gov/dera/staff-papers/white-papers/otc-trading-white-paper-03-2014.pdf#page=11) says 30.92%. Both values appear on screen and in the CSV. A blank text comparison means the panel has only the table calculation for that cell. See **Trades by size band** to check the inputs.
+
+The 2014 paper studies 6,684 NMS stocks. It separates individual fills for the trade-size comparison and excludes electronic communication networks where possible. Some large customer trades could combine many smaller broker executions. Table 6 uses a separate sample of non-ATS orders with at least one fill. It groups fills by order and includes odd lots. An order for 10,000 shares can receive fewer shares in aggregate.
+
+The [October 2013 ATS paper](https://www.sec.gov/divisions/riskfin/whitepapers/alternative-trading-systems-10-2013.pdf#page=9), first eligible November 1, covers 6,680 NMS stocks and 26 identified venues. Figure 1 compares shares of the order and aggregate fill counts, including odd lots. [Table 4](https://www.sec.gov/divisions/riskfin/whitepapers/alternative-trading-systems-10-2013.pdf#page=11) compares 14 dark venues that each accounted for more than 1% of ATS dollar volume. For the largest size band the median venue has 0.08% of its trades in blocks and the maximum is 20.60%. The table describes trade sizes, while the surrounding prose also refers to orders. Preserve this distinction when comparing sources.
+
+These are selected historical staff findings. The panel neither retrieves FINRA data nor estimates absolute block counts, volume or individual executions from rounded percentages. The optional private tool below remains separate for permitted matched counts.
 
 ### OTC equities · YEL-EQUITY-041
 
