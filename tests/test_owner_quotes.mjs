@@ -37,7 +37,7 @@ const stats=(path,token="",site=origin)=>service.fetch(new Request("https://exam
   {headers:{Origin:site,Authorization:"Bearer "+token}}),env);
 const stage="https://yelsky-graphite.myel-extelldevelopmentllc.workers.dev";
 assert.equal((await stats("series")).status,503);
-env.SOURCE_REPORT=JSON.stringify({checked:new Date().toISOString(),sources:{EIA:"series",FMP:"check"},
+env.SOURCE_REPORT=JSON.stringify({checked:"2026-03-01T00:00:00Z",sources:{EIA:"series",FMP:"check"},
   series:{power:[["2026-01",14.123]],wti:[["2026-01-02",72.25]],other:"private",gdp:[["2026Q1",1,"hidden"]],
     CPI:[["bad",2]],payroll:[["2026-01","123"]]}});
 const pub=await stats("series","",stage);
