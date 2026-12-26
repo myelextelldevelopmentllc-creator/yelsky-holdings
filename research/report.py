@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import os
 import re
 import uuid
@@ -448,12 +449,146 @@ def _sec_cash_view(metrics, trailing, as_of=None):
     return view, trailing, omit
 
 
+def _sec_sales_observations(db, cik, as_of, periods):
+    """Read each issuer once using the (cik, tag, filed_date) index."""
+    tags = (*TAGS["revenue"], *TAGS["operating_income"], *TAGS["net_income"])
+    ends = {p["period_end"]: {} for p in periods}
+    income, rejected = set(), set()
+    query = (
+        "SELECT tag, start_date, end_date, filed_date, accession, form, value_json "
+        "FROM financial_facts WHERE cik=? AND taxonomy='us-gaap' AND unit='USD' "
+        f"AND tag IN ({','.join('?' for _ in tags)}) AND filed_date<? "
+        f"AND end_date IN ({','.join('?' for _ in ends)}) AND form IN ('10-K','10-K/A')"
+    )
+    for row in db.execute(query, (cik, *tags, as_of, *ends)):
+        tag, start, end, filed, accession, form, raw = row
+        if tag not in TAGS["revenue"]:
+            income.add((tag, start, end, filed, accession, form))
+            continue
+        try:
+            first, last, known = map(date.fromisoformat, (start, end, filed))
+            if ((start, end, filed) != (first.isoformat(), last.isoformat(), known.isoformat())
+                    or last > known or not _sec_accession(accession)
+                    or not 330 <= (last - first).days <= 380):
+                continue
+        except (TypeError, ValueError):
+            continue
+        try:
+            amount = json.loads(raw)
+            if type(amount) not in (int, float) or not math.isfinite(amount):
+                raise ValueError("Invalid sales amount")
+        except (TypeError, ValueError, OverflowError):
+            rejected.add((tag, end, filed, accession))
+            continue
+        # Frame labels can repeat a fact. A difference in scope, dates or value matters.
+        key = (filed, accession, tag, form, start, amount)
+        ends[end][key] = dict(cik=cik, taxonomy="us-gaap", unit="USD", tag=tag, start=start,
+                              end=end, filed=filed, accession=accession, form=form, value=amount)
+    observations = {end: [facts[k] for k in sorted(facts, reverse=True)] for end, facts in ends.items()}
+    return observations, income, rejected
+
+
+def _sec_sales_view(db, cik, as_of, periods):
+    """Resolve competing scopes only along a corroborated comparative statement."""
+    if not periods or not any("revenue" in p["values"] for p in periods):
+        return periods
+    observations, income, rejected = _sec_sales_observations(db, cik, as_of, periods)
+
+    def edition(line):
+        return line["accession"], line["filed"], line["form"]
+
+    def corroborated(period, facts, newer, first):
+        # Only an unambiguous current Revenues line can start the chain.
+        # Use the same filing and duration as both income lines throughout.
+        latest = [f for f in facts if f["filed"] == facts[0]["filed"]]
+        revenues = [f for f in latest if f["tag"] == "Revenues"]
+        if (len(revenues) != 1 or len({edition(f) for f in latest}) != 1
+                or (first and len(latest) != 1)):
+            return None
+        candidate = revenues[0]
+        stamp = tuple(candidate[key] for key in ("start", "end", "filed", "accession", "form"))
+        if any((tag, *stamp) not in income for tag in ("OperatingIncomeLoss", "NetIncomeLoss")):
+            return None
+        year = {**period, "evidence": {**period["evidence"], "revenue": candidate}}
+        if (not _sec_annual_inputs(period, ("revenue",), as_of, {"cik": cik})
+                or not _sec_annual_inputs(year, ("revenue", "operating_income", "net_income"),
+                                          as_of, {"cik": cik})):
+            return None
+        if first:
+            return candidate
+        # A recast with different amounts or intervals cannot independently
+        # establish that competing tags describe the same statement scope.
+        if len({(f["value"], f["start"]) for f in facts if f["tag"] == "Revenues"}) > 1:
+            return None
+        if (not newer or newer["filed"] < candidate["filed"]
+                or (date.fromisoformat(newer["start"]) - date.fromisoformat(candidate["end"])).days != 1):
+            return None
+        # The older edition must also show the already proved adjacent column.
+        # This prevents switching to an unrelated vintage or crossing a recast.
+        overlap = [f for f in observations[newer["end"]]
+                   if f["tag"] == candidate["tag"] and edition(f) == edition(candidate)]
+        if (len(overlap) != 1 or overlap[0]["start"] != newer["start"]
+                or overlap[0]["value"] != newer["value"]):
+            return None
+        return candidate
+
+    output, newer, editions = [], None, set()
+    for index, period in enumerate(periods):
+        facts = observations[period["period_end"]]
+        selected = period["evidence"].get("revenue")
+        if not facts or not selected:
+            newer = None
+            output.append(period)
+            continue
+        different = (len({f["tag"] for f in facts}) > 1
+                     and len({(f["start"], f["value"]) for f in facts}) > 1)
+        # A contradictory duplicate cannot become a signed statement total.
+        duplicate = (len({(f["accession"], f["tag"]) for f in facts}) != len(facts)
+                     or any((f["tag"], f["end"], f["filed"], f["accession"]) in rejected for f in facts))
+        # A missing comparative total cannot turn an earlier, different tag
+        # into the sales line for an otherwise superseding statement.
+        superseded = (selected["tag"] != "Revenues" and any(
+            selected["filed"] < filed and
+            all(period["evidence"].get(k, {}).get("accession") == accession
+                for k in ("operating_income", "net_income"))
+            for accession, filed in editions))
+        newer = (None if duplicate or (index == 0 and different)
+                 else corroborated(period, facts, newer, index == 0))
+        if newer:
+            editions.add((newer["accession"], newer["filed"]))
+        if not different and not duplicate and not superseded:
+            output.append(period)
+            continue
+        values, evidence, starts = (dict(period[k]) for k in ("values", "evidence", "period_starts"))
+        if newer:
+            values["revenue"] = newer["value"]
+            evidence["revenue"] = {k: newer[k] for k in ("tag", "filed", "accession")}
+            starts["revenue"] = newer["start"]
+        else:
+            values.pop("revenue", None)
+            evidence.pop("revenue", None)
+            starts.pop("revenue", None)
+        review = {"status": "aligned" if newer else "withheld",
+                  "reason": "comparative_edition" if newer else "unresolved_scope",
+                  "observations": facts}
+        output.append({**period, "values": values, "evidence": evidence,
+                       "period_starts": starts, "revenue_review": review})
+    return output
+
+
 def _sec_annual_view(db, cik, as_of, metrics, trailing):
     """Use the same retained fiscal dates for screening and publication."""
     periods = with_period_starts(db, cik, metrics["history"], as_of)
+    periods = _sec_sales_view(db, cik, as_of, periods)
     current_starts = periods[0]["period_starts"] if periods else {}
     retained = {**metrics, "cik": _sec_receipt_cik({"cik": cik}, metrics),
                 "history": periods, "period_starts": current_starts}
+    if periods and "revenue_review" in periods[0]:
+        retained.update(values=periods[0]["values"], evidence=periods[0]["evidence"])
+        if retained["values"].get("revenue") is None:
+            retained["missing"] = [*metrics["missing"], "revenue"]
+    if len(periods) > 1 and "revenue_review" in periods[1]:
+        retained["prior"] = periods[1]["values"]
     view, trailing, omit = _sec_cash_view(retained, trailing, as_of)
     omit.update(_sec_comparison_omissions(view, as_of))
     return view, trailing, omit
@@ -491,7 +626,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     rows = db.execute(query, params).fetchall()
     # Prefer the latest reproducible percentile run for each lens at this exact
     # cutoff and listing snapshot. Old V1 heuristics remain visible if no run exists.
-    from .screening import classify_business, recent_event_filings
+    from .screening import calculate_factors, classify_business, recent_event_filings
     from .model import _assumptions
     from .sector_models import model_spec
     saved = {}
@@ -570,6 +705,10 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                         signals[field] = None
         for name in saved:
             screens.setdefault(name, {"score": None, "reason": "screen_not_run", "signals": {}})
+        # An older run may still contain a segment-based value. Keep its score
+        # and rank but never offer that stale component to scenario reweighting.
+        check_sales = saved and any(p.get("revenue_review") for p in metrics.get("history", []))
+        current_factors = calculate_factors(metrics) if check_sales else {}
         for name, recorded in saved.items():
             outcome = recorded.get((listing["ticker"], listing["exchange"]))
             if outcome is None:
@@ -579,6 +718,11 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             components = json.loads(outcome["components_json"])
             for factor in omit_components:
                 components.pop(factor, None)
+            if check_sales:
+                for factor in ("revenue_growth_1y", "revenue_cagr_3y", "revenue_cagr_5y",
+                               "operating_margin_stability"):
+                    if factor in components and components[factor].get("value") != current_factors.get(factor):
+                        components.pop(factor)
             screens[name].update({"score": outcome["score"],
                                   "reason": outcome["exclusion_reason"] or "screened",
                                   "rank": outcome["rank"], "peer_cohort": outcome["peer_cohort"],
@@ -620,6 +764,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                         "market_cap_date": cap_date, "screens": screens})
         if issuer_mode and financial_histories[cik]:
             results[-1]["period_starts"] = financial_histories[cik][0].get("period_starts", {})
+            if "revenue_review" in financial_histories[cik][0]:
+                results[-1]["revenue_review"] = financial_histories[cik][0]["revenue_review"]
     output.parent.mkdir(parents=True, exist_ok=True)
     strategy_names = list(dict.fromkeys([*screen_configs, *unavailable_strategies]))
     score_method = {name: ("percentile" if name in saved else "v1_heuristic")
