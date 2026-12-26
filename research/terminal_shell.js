@@ -744,8 +744,9 @@ function initTerminalShell() {
   }
   const help=tn("p","","val-note"), feedback=tn("p","","val-note");
   help.id="shell-command-help";
-  const instructions="? GP · ? bond yield · CIK 320193 FA · TICKER@EXCHANGE GP · @related · @pins · @recent · @saved";
-  help.textContent=instructions+(report.sec_issuers?" · FX EUR/USD · SERIES DGS10 · WDI JPN · PORT Rotterdam · AIRPORT JFK":"");
+  const instructions="? GP · ? bond yield · CIK 320193 FA · TICKER@EXCHANGE GP · @related · @pins · @recent · @saved"+
+    (report.sec_issuers?" · FX EUR/USD · SERIES DGS10 · WDI JPN · PORT Rotterdam · AIRPORT JFK":"");
+  help.textContent=instructions;
   feedback.id="shell-command-status";
   feedback.setAttribute("role","status");
   feedback.setAttribute("aria-atomic","true");
