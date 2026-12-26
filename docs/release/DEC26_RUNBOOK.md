@@ -12,7 +12,7 @@ Use [feature evidence](DEC26_FEATURE_EVIDENCE.csv) for one row per permanent ID.
 | [Extensions](DEC26_EXTENSIONS.csv) | 654 rows across 17 approved maps | Check the actual primary and related IDs. These rows add obligations to the underlying features. |
 | [Sources](DEC26_SOURCE_EVIDENCE.csv) | 224 registered sources plus alternative-source mappings | Check endpoint and field-specific rights, terms, expiration and budget. Owner diagnostics stay private. |
 | [Blockers](DEC26_BLOCKERS.csv) | One route, limitation and next step per ID | Standard 218, provider review 243, service access 20, security review 30, visual review 15 and deferred access 2. These are review routes, not failure counts. |
-| [PR audit](DEC26_PR_HISTORY.csv) | 327 PRs at baseline | 292 merged with ancestry on main, 10 closed unmerged and 25 open. Match the head and path history before replacing any implementation. This evidence-only update is outside the baseline. |
+| [PR audit](DEC26_PR_HISTORY.csv) | 328 PRs through #329 | 292 merged with ancestry on main, 10 closed unmerged and 26 open including the ledger itself at its prior revision. Match the head and path history before replacing any implementation. This evidence-only update is outside the baseline. |
 
 ## Code and authorized inputs
 
@@ -21,6 +21,17 @@ Use [feature evidence](DEC26_FEATURE_EVIDENCE.csv) for one row per permanent ID.
 - The archived verified site 17860068200 has SHA-256 3e2b91f9166df393ddd1cd72fc4981682ae231f15badea8fb1accb3139192b16. The Dec 25 snapshot ef9e15bdc4956ffe110902e1a16c15936619fc7898cbc3fbdf1df49232f4bc74 has 4,464 SEC issuers, 5,804 ticker associations, filings through Dec 23, absent market prices and unavailable news. The archive is retained for private tests only. Reconstructing its UI exactly before changing the renderer permits comparison against the unchanged observations. Such comparisons do not test a new import or make an artifact eligible for promotion.
 - The source build artifact 17859968064 was 363,749,971 bytes, beyond the connector transfer ceiling. Expiry was scheduled Dec 26 at 16:47:11 UTC. Prefer an existing authorized successful scheduled run. Check actual retention and SHA before relying on any artifact. Neither 50502685787 nor 50520974719 nor 50521417680 establishes availability now.
 - No extra Actions runs, storage purchases, credential changes or deletions. The December 24 upload failure and the December 25 successful scheduled upload do not establish current free capacity. Let ephemeral previews age out. Check both artifact storage and free compute before triggering PR checks or a build. Keep the signed-off rights boundary for every artifact.
+
+## Combined review at 08:38 UTC
+
+[9e1bfa9388357c9286627c5780e541b41a6ad0a1](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/9e1bfa9388357c9286627c5780e541b41a6ad0a1) is the frozen engineering candidate. Ten of 528 requirements have independent acceptance. Zero of 528 are production verified on this revision. All rollout gates remain closed.
+
+- QA accepted YEL-TERMINAL-024, 025, 030 and 037 through 043 on the scope identified per row. The review used 79 checksum-verified supporting files. YEL-TERMINAL-046 has partial evidence. A short TAIEX history cannot prove a full 52-week high and low.
+- The 518 remaining requirements include P0 35, P1 176, P2 299 and P3 8. Of 654 extension rows, 116 have independent findings on this commit. One has verified local behavior, 20 have partial evidence and 95 lack verification of their full requirements. Scope restrictions stay attached to the extension.
+- Registry, source and wheel builds, 65 audit tests, 282 JavaScript test files, all 17 filing-link checks and the agency check passed. The source archive digest is 346955ab317a03c4feaaa708948eb32fb7c43c84a40be799e5ad4ed8548a47d9 and wheel digest is 16cb8355a066507786ca8a8cbd6b505f7d9a388a053d2316ddd50de3e32a8ef5 (SHA-256). Neither is a deployable site artifact.
+- Python discovery ran 1,006 tests in 1,991.688 s. 1,005 passed, zero skipped. The trade-direction test errored at six widths. Its revised importer selection passed all seven widths in 24.367 s on e384623c3252082250fb8760662889bfa1ef8927 only. Browser regression continues. Financials stopped when its WDI importer selector matched three panels. Dashboard, OpenFIGI, Terminal, Connected and Sources passed. Retain failures until the exact integrated revision passes.
+- In a separate seven-width historical Chromium check the independent reviewer verified 5,819 directory keys, 28 changes, 30 disclosure joins and 40 events from 27 documents. The check covered 89 links and 84 downloads. Historical directory changes do not imply new listings or delistings. Keep conflicting identities and publication precision separate.
+- Hold comparative results involving mixed 3M presentation columns, CHE segment revenue and missing or inconsistent historical cash-flow components until cross-surface checks pass. Later topic-branch fixes do not count on this commit.
 
 ## First combined review
 
