@@ -6,15 +6,19 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 
-def fixture(route):
+def fixture(route, *, conflicting=False):
     response = route.fetch()
     data = response.json()
     for row in data["rows"]:
         if row["ticker"] != "AAPL":
             continue
-        row["evidence"]["assets"]["accession"] = "0000320193-26-000001"
+        # The report fixture already uses accession 000001 for shares
+        # filed Nov 1. Reuse it only for the explicit conflict control.
         row["period_end"] = "2026-06-30"
-        row["evidence"]["assets"]["filed"] = "2026-07-29"
+        annual = dict(cik=row["cik"], end=row["period_end"], taxonomy="us-gaap",
+                      currency="USD", unit="USD", form="10-K", filed="2026-07-29",
+                      accession="0000320193-26-000001" if conflicting else "0000320193-26-990001")
+        row["evidence"] = {"assets": dict(annual, tag="Assets", value=row["metrics"]["assets"])}
         receipt = dict(filed="2026-10-28", accession="0000320193-26-000002")
         fact = dict(key="assets", basis="point_in_time", value=125, unit="USD", tag="Assets",
                     start=None, end="2026-09-30", **receipt)
@@ -25,7 +29,7 @@ def fixture(route):
             ("cash", "CashAndCashEquivalentsAtCarryingValue", 20, 22),
         ):
             row["metrics"][key] = previous
-            row["evidence"][key] = dict(tag=tag, filed="2026-07-29", accession="0000320193-26-000001")
+            row["evidence"][key] = dict(annual, tag=tag, value=previous)
             balances.append(dict(fact, key=key, tag=tag, value=current))
         row["quarterly_filing"] = dict(status="available", form="10-Q", period_end=fact["end"],
                                        facts=balances, **receipt)
@@ -92,6 +96,15 @@ def check_filing_digest(browser, url, archive=False):
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         select("AAPL" if archive else "MSFT")
         expect(panel).not_to_contain_text(acc)
+        if not archive:
+            chunks = url+"index-data/chunk-*.json"
+            p.unroute(chunks)
+            p.route(chunks, lambda route: fixture(route, conflicting=True))
+            p.reload(wait_until="domcontentloaded")
+            expect(p.locator("#monitor-body button").first).to_be_visible(timeout=90000)
+            select("AAPL")
+            expect(panel.locator("summary")).to_contain_text("0 comparable")
+            expect(panel.locator('a[href*="0000320193-26-000001"]')).to_have_count(0)
         assert not errors, errors
         print(width, "archive" if archive else "fixture", "filing digest, liquidity, flags, receipt, cutoff and switch passed")
         p.close()
