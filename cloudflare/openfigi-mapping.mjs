@@ -188,6 +188,13 @@ export async function mapOpenFigi(request, env, {
     const status=["daily_budget_exhausted","account_budget_held"].includes(reason)?429:503;
     return respond({error:reason},status);
   }
+  const dispatchAt=now();
+  if (!validAccountPolicy(policy,dispatchAt) || dispatchAt<reservedAt) {
+    // The budget slot was spent but no provider request left the Worker.
+    try { await settleProviderAttempt(env.RESEARCH_DB,receipt); }
+    catch { return respond({error:"Shared provider hold unavailable"},503); }
+    return respond({error:"Unavailable at handoff"},503);
+  }
   let upstream;
   try {
     upstream=await fetcher(ENDPOINT,{
@@ -201,7 +208,7 @@ export async function mapOpenFigi(request, env, {
   }
   try {
     const receivedAt=now();
-    if (!(receivedAt instanceof Date) || !Number.isFinite(receivedAt.valueOf()) || receivedAt<reservedAt)
+    if (!(receivedAt instanceof Date) || !Number.isFinite(receivedAt.valueOf()) || receivedAt<dispatchAt)
       throw new Error("invalid_response_time");
     if (!upstream || upstream.status===429 || (upstream.status===503 && upstream.headers.has("retry-after")) ||
         upstream.headers.get("ratelimit-remaining")==="0") {
@@ -222,7 +229,7 @@ export async function mapOpenFigi(request, env, {
     const payload=JSON.parse(await readBounded(upstream,policy.max_bytes));
     const results=normalizeResponse(payload,jobs.length);
     const retrievedAt=now();
-    if (!validAccountPolicy(policy,retrievedAt) || retrievedAt<reservedAt)
+    if (!validAccountPolicy(policy,retrievedAt) || retrievedAt<dispatchAt)
       return respond({error:"Unavailable at the response time"},503);
     return respond({source:"OpenFIGI",policy_id:policy.policy_id,request_hash:requestHash,
       retrieved_at:retrievedAt.toISOString(),results});
