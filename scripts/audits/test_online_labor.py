@@ -14,8 +14,9 @@ from scripts.publish_sources import validate
 @mock.patch.object(feed, "TODAY", date(2026, 12, 19))
 class OnlineLabor(TestCase):
     def setUp(self):
-        self.rows = [{"seriesID":name, "data":[{"period":"M10","year":"2026","value":"0"}]}
-                     for name in feed.LABOR]
+        self.rows = [{"seriesID":name, "data":[{"period":"M10", "year":"2026",
+                      "value":"1" if metric in ("CPI", "PPI", "cityPower") else "0"}]}
+                     for name, metric in feed.LABOR.items()]
 
     def run_sample(self):
         body = {"status":"REQUEST_SUCCEEDED","Results":{"series":self.rows}}
@@ -59,20 +60,12 @@ class OnlineLabor(TestCase):
                   "sources":{name:"check" for name in [*feed.KEYS,"AISStream","GFW"]},
                   "series":entries}
         report["sources"]["BLS"]="series"
-        # Fill remaining space with existing observations until compaction is necessary.
-        for name in ["FRED","BEA","Census"]:
-            for metric in feed.PUBLIC[name]:
-                if len(json.dumps(report,separators=(",",":")))>4800:
-                    break
-                entries[metric]=entries["payroll"]
-            if len(json.dumps(report,separators=(",",":")))>4800:
-                break
-        for name in ["BEA","Census"]:
-            if all(k in entries for k in feed.PUBLIC[name]):
-                report["sources"][name]="series"
-            else:
-                for key in feed.PUBLIC[name]:
-                    entries.pop(key,None)
+        # Enough daily observations to require truncation of older JOLTS points.
+        for metric in ("wti", "brent"):
+            entries[metric] = [[month + "-01", value] for month, value in entries["payroll"]]
+        self.assertGreater(len(json.dumps(report, separators=(",", ":"))), 4800)
+        with self.assertRaisesRegex(ValueError, "Report size exceeded"):
+            validate(report)
         packed = feed.encode_report(report)
         self.assertLessEqual(len(packed),4800)
         out=json.loads(packed)
