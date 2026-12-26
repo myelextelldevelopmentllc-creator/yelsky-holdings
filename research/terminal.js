@@ -969,9 +969,9 @@ function epsEditions(raw,cik,before,through=before) {
   return visible.reverse();
 }
 
-function mountEpsEditions(host,row) {
+function mountEpsEditions(host,row,before=report.as_of) {
   const raw=report.eps_disclosures;
-  if(!Array.isArray(raw) || !raw.some(r=>r?.cik===row.cik)) return;
+  if(!Array.isArray(raw) || !raw.some(r=>r?.cik===row.cik && terminalFilingDay(r.filed) && r.filed<before)) return;
   const box=tn("section",undefined,"health-section"),panel=tn("details"),bar=tn("div",undefined,"scan-grid");
   const date=tn("input"),edition=tn("select"),out=tn("div"),note=tn("p","","val-note");
   box.id="eps-disclosures";
@@ -981,7 +981,8 @@ function mountEpsEditions(host,row) {
   host.append(box);
   const input=tn("label","Notes filed through"),which=tn("label","Reporting period");
   date.type="date";
-  date.value=date.max=new Date(Date.parse(report.as_of)-86400000).toISOString().slice(0,10);
+  const lastDay=new Date(Date.parse(before)-86400000).toISOString().slice(0,10);
+  date.value=date.max=lastDay;
   input.append(date); which.append(edition); bar.append(input,which);
   const num=n=>n.toLocaleString("en-US"),pct=n=>(n>0?"+":"")+n.toFixed(2)+"%";
   let rows=[];
@@ -1023,8 +1024,8 @@ function mountEpsEditions(host,row) {
     out.replaceChildren();
     rows=[];
     try {
-      if(!date.value || date.value>date.max) throw Error("Choose a date through "+date.max+".");
-      rows=epsEditions(raw,row.cik,report.as_of,date.value);
+      if(!date.value || date.value>lastDay) throw Error("Choose a date through "+lastDay+".");
+      rows=epsEditions(raw,row.cik,before,date.value);
       for(const r of rows) edition.add(new Option("FY"+r.fy+" Q"+r.quarter+" · "+r.period,r.period));
       edition.disabled=!rows.length;
       note.textContent=rows.length?row.ticker+" · Selected original 10-Q editions. Check EDGAR for subsequent amendments.":
@@ -1037,29 +1038,66 @@ function mountEpsEditions(host,row) {
   refresh();
 }
 
+// The filing clock narrows the retained SEC snapshot. It cannot recover
+// earlier quarters, quotes or share observations from a newer receipt.
+function terminalFilingView(row,before) {
+  const sec=!!report.sec_issuers;
+  if (!terminalFilingDay(before) || !terminalFilingDay(report.as_of) || before>report.as_of)
+    return null;
+  const available=day=>!sec || day<before;
+  const quarter=eligibleQuarter(row);
+  const checked=sec && typeof modelFiling==="function";
+  const filing=quarter && available(quarter.filed) && (!sec ||
+    (quarter.end===undefined || quarter.end===quarter.period_end) &&
+    (quarter.currency===undefined || quarter.currency==="USD") &&
+    Number(quarter.accession.slice(0,10))>0 && Number(quarter.accession.slice(-6))>0)
+    ? (checked?modelFiling(row):quarter) : null;
+  const eligible=cap=>shareReceiptMatches(row,cap) && eligibleShares(cap) && available(cap.shares_filed) &&
+    (!sec || cap.accession==null || Number(cap.accession.slice(0,10))>0 && Number(cap.accession.slice(-6))>0);
+  const basis=row.market_cap_provenance;
+  const estimated=basis?.estimated===true && eligible(basis);
+  const reported=!estimated && eligible(row.reported_shares);
+  const cap=reported?row.reported_shares:eligible(basis)?basis:null;
+  const estimate=estimated && terminalFilingDay(basis.price_date) && basis.price_date<before ? datedTerminalCap(row) : null;
+  // Some legacy SEC extracts identify the issuer only in the filing
+  // index. Require an exact issuer and accession URL, plus validation
+  // of the supplied observations before handing off the EPS pair.
+  let identified=filing;
+  if (checked && filing && filing.cik===undefined && filing.excluded_count===0 &&
+      quarterSource(row,quarter)===filing.source_url && filing.source_url)
+    identified={...filing,cik:row.cik};
+  return {filing,cap,reported,estimate,bridge:quarterlyShareBridge(identified,row)};
+}
+
+// Preserve the annual panel and its own controls while the linked clock
+// updates the surrounding share and quarterly sections for this issuer.
+const filingAccountOwners=new WeakMap();
 function renderTerminalFiling() {
   const host = $("terminal-filing");
+  const existing=host.querySelector?.("#issuer-accounts");
   host.replaceChildren();
   const row = terminalState.selected;
   if (!row) { host.append(tn("p", "Select a company above to inspect its filing facts.")); return; }
-  const quarter = eligibleQuarter(row);
-  const filing = report.sec_issuers && quarter && typeof modelFiling==="function"
-    ? modelFiling(row) || {} : quarter || {};
+  const before=report.sec_issuers && typeof activeTerminalFilingCutoff==="function" ?
+    activeTerminalFilingCutoff() ?? report.as_of : report.as_of;
+  const view=terminalFilingView(row,before);
   host.append(tn("h2", row.ticker + " · latest eligible 10-Q facts"));
-  const basis=row.market_cap_provenance;
-  const reported = (basis?.estimated!==true || !shareReceiptMatches(row,basis) || !eligibleShares(basis))
-    && row.reported_shares;
-  const cap = reported || basis || {};
+  if (!view) {
+    host.append(tn("p","Choose a valid filing cutoff within this snapshot."));
+    return;
+  }
+  if (report.sec_issuers) host.append(tn("p","Filed before "+before+
+    ". Only retained share and quarterly receipts are available. Earlier versions are not reconstructed.","val-note"));
+  const {cap,reported,estimate,filing,bridge}=view;
   const share = tn("section", undefined, "health-section");
   share.append(tn("h3", reported ? "SEC reported shares · issuer level" : "Share-count evidence used for estimated market cap"));
-  if (!shareReceiptMatches(row,cap) || !eligibleShares(cap)) {
+  if (!cap) {
     share.append(tn("p", "No share-count evidence is available at this cutoff."));
   } else if (reported || cap.estimated===true) {
     share.append(line("Reported outstanding common shares", fmt(cap.shares)),
       line("Observed / filed", (cap.shares_date || "Unavailable") + " / " + (cap.shares_filed || "Unavailable")),
       line("Filing accession", cap.accession || "Unavailable"));
     if (!reported) {
-      const estimate=datedTerminalCap(row);
       if(estimate!==null) share.append(
         line("Split factor to price date", String(cap.split_adjustment) + "×"),
         line("Dated unadjusted close", "$" + row.market_price.close+" · "+cap.price_date),
@@ -1077,13 +1115,16 @@ function renderTerminalFiling() {
   } else share.append(tn("p", "No SEC-based share estimate was used for this company's published market cap."));
   share.append(tn("p", "Outstanding shares are a point-in-time count. Diluted weighted-average shares are a different measure for EPS and are not a verified current diluted valuation denominator.", "val-note"));
   host.append(share);
-  if (report.sec_issuers && row.history_path) host.append(issuerAccountsPanel(row));
-  mountEpsEditions(host,row);
-  if (filing.status !== "available") { host.append(tn("p", filing.reason || "No eligible 10-Q facts are available in this snapshot.")); return; }
+  if (report.sec_issuers && row.history_path) {
+    const accounts=existing && filingAccountOwners.get(existing)===row ? existing : issuerAccountsPanel(row);
+    filingAccountOwners.set(accounts,row);
+    host.append(accounts);
+  }
+  mountEpsEditions(host,row,before);
+  if (filing?.status !== "available") { host.append(tn("p", "No eligible 10-Q facts are available at this cutoff.")); return; }
   host.append(line("Form / accession", filing.form + " · " + filing.accession),
     line("Filed / period ended", filing.filed + " / " + (filing.period_end || "Unavailable")),
     tn("p", "Source: SEC companyfacts and submissions archives. Facts were eligible after the filing date. This view contains selected standardized XBRL facts, not the entire filing text, notes, MD&A or risk disclosures.", "val-note"));
-  const bridge=quarterlyShareBridge(filing,row);
   if (bridge) {
     const block=tn("section",undefined,"health-section");
     block.id="eps-share-bridge";
