@@ -426,7 +426,7 @@ function guardScreenPresentation(row,before) {
   if (at<0 || at>=sales.length) return;
   function basis(key) {
     const receipt=row.evidence?.[key];
-    const edition=receipt && spec.editions[receipt.accession];
+    const edition=presentationEdition(spec,receipt?.accession);
     if (!edition || receipt.filed>=before || !matchesPresentationColumn(spec,row.period_end,key,
       receipt,row.metrics[key],row.period_starts?.[key]??receipt.start)) return null;
     return edition[2];
@@ -4621,8 +4621,13 @@ function presentationColumnDay(spec,period,key) {
   return null;
 }
 
+function presentationEdition(spec,accession) {
+  return typeof accession==="string" && Object.hasOwn(spec.editions,accession)
+    ? spec.editions[accession] : null;
+}
+
 function matchesPresentationColumn(spec,period,key,receipt,value,start) {
-  const edition=spec.editions[receipt.accession];
+  const edition=presentationEdition(spec,receipt?.accession);
   if (!edition || !Object.hasOwn(spec.amounts,key)) return true;
   const [filed,last,basis]=edition,year=Number(period.slice(0,4));
   const millions=spec.amounts[key][basis][year-spec.first[basis]];
@@ -4644,7 +4649,7 @@ function mixedAnnualScope(spec,period,line,before) {
       !terminalFilingDay(line.filed) || !terminalFilingDay(before) || line.filed>=before) return null;
   const accession=spec.revision, filed=spec.editions[accession][0];
   if (filed>=before) return null;
-  const edition=spec.editions[line.accession];
+  const edition=presentationEdition(spec,line.accession);
   const verified=edition && matchesPresentationColumn(spec,period,line.key,line,line.value,line.start);
   // An earlier date alone does not establish an original presentation.
   if (verified && edition[2]===0) return null;
