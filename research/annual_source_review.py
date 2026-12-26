@@ -65,11 +65,15 @@ def _observations(db, cik, as_of, periods):
     from .sec_fact_versions import disputed_inputs
     conflicts = disputed_inputs(db, cik, as_of)
     duration = {tag for field in ANNUAL for tag in TAGS[field]}
+    selected_days = {(r["tag"], p["period_end"]): (r["filed"], r["accession"])
+                     for p in periods for r in p["evidence"].values()}
+    disputed_amendments = set()
     for tag, end, accession, start, filed, form, raw, digest, url, stamp in db.execute(
         query, [cik, as_of, *tags, *ends]
     ):
         key = (tag, end, accession)
-        if key not in selected:
+        retained = selected_days.get((tag, end))
+        if retained is None:
             continue
         try:
             last = _day(end)
@@ -80,6 +84,13 @@ def _observations(db, cik, as_of, periods):
                     continue  # A quarter or YTD for the same end is a different duration.
             elif start:
                 continue
+            if key not in selected:
+                # A nonnumeric projection of a conflicting later amendment
+                # must not silently restore the superseded earlier value.
+                if form == "10-K/A" and filed >= retained[0] and (
+                        (tag, "USD", start, end, accession) in conflicts or raw == "null"):
+                    disputed_amendments.add((tag, end, retained[1]))
+                continue
             if (tag, "USD", start, end, accession) in conflicts:
                 facts[key].add(None)
             amount = json.loads(raw)
@@ -89,6 +100,8 @@ def _observations(db, cik, as_of, periods):
             origins[key].add((digest, url, stamp))
         except (TypeError, ValueError, OverflowError):
             facts[key].add(None)
+    for key in disputed_amendments:
+        facts[key].add(None)
     return facts, origins
 
 
