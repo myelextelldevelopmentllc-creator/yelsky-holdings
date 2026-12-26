@@ -36,3 +36,32 @@ A company can show continuing sales alongside consolidated earnings and cash. In
 The panel preserves supported standalone cash flows. For example, 3M reported $1,819 million in operating cash and $1,181 million in PP&E payments for 2024. The difference is $638 million. The report does not attribute this entire cash flow to continuing operations.
 
 The numerical tests in tests/test_score_scope.cjs use an explicitly assumed market value to exercise the proxy. tests/browser_score_scope.py checks the dated archive, issuer changes, keyboard navigation and comparison on seven widths. tests/test_diagnostic_listing_access.cjs verifies page completeness and identity selection.
+
+## Comparing earnings after 3M changed its pension accounting
+
+In **Scan → Annual diagnostics**, search for **MMM** or **0000066740**, load the annual facts and choose **2021-12-31**. The [2021 10-K](https://www.sec.gov/Archives/edgar/data/66740/000006674022000010/0000066740-22-000010-index.htm) was filed on February 9, 2022. Its annual revision first qualifies for an exclusive cutoff of February 10. [Note 1](https://www.sec.gov/Archives/edgar/data/66740/000006674022000010/R11.htm) explains the retrospective change in how 3M measured fixed income plan assets. The change affected net income. Operating income and operating cash stayed the same.
+
+The following amounts are in USD millions. Net income is attributable to 3M. The opening asset for 2020 is the December 31, 2019 total. The F-score divides earnings by opening assets. Accruals and the DuPont calculation use averages.
+
+| Measure | 2021 | 2020 adjusted | 2020 original |
+| --- | ---: | ---: | ---: |
+| Net income | 5,921 | 5,449 | 5,384 |
+| Operating cash | 7,454 | 8,113 | 8,113 |
+| Opening assets | 47,344 | 44,659 | 44,659 |
+| Closing assets | 47,072 | 47,344 | 47,344 |
+| Operating cash / net income | 1.25891× | 1.48890× | 1.50687× |
+| Accruals / average assets | −3.24733% | −5.79112% | −5.93242% |
+| Free cash flow | 5,851 | 6,612 | 6,612 |
+
+With complete matched statements, return on opening assets rose from 12.20135% to 12.50634%. Cash conversion fell by 0.22999× and accruals increased by 2.54378 percentage points. Using the original 2020 column alongside the revised 2021 presentation would produce different changes. In that case the panel keeps the eligible individual readings, withholds the ROA improvement flag and dependent F-score, and leaves the conversion and accrual changes blank. The dated note identifies the reason. Each year's cash and earnings still require matching receipts. Free cash flow fell by 11.50938% on either basis.
+
+The December 25 archive contains revised earnings for 2020. Its oldest 3M fiscal year ends in 2020. It lacks the 2019 opening asset, and selected cash and balance sheet facts come from different filings. It supports the cash conversion comparison. It cannot establish the full accrual comparison or ROA improvement. The browser test first checks that archive. It then uses the original and revised SEC columns in memory, including the earlier opening asset, and restores the archive before changing issuers. The market equity entered during this test is an assumed USD 100 billion for the Altman calculation. The reviewed income statements have no separate gross profit line. Only a synthetic unit test supplies that input to isolate the last missing F-score flag.
+
+### Primary evidence and limits
+
+- [FY2020 filed February 4, 2021](https://www.sec.gov/Archives/edgar/data/66740/000155837021000737/0001558370-21-000737-index.htm) supplies the original [income](https://www.sec.gov/Archives/edgar/data/66740/000155837021000737/R2.htm), [balance](https://www.sec.gov/Archives/edgar/data/66740/000155837021000737/R4.htm), [equity](https://www.sec.gov/Archives/edgar/data/66740/000155837021000737/R6.htm) and [cash flow](https://www.sec.gov/Archives/edgar/data/66740/000155837021000737/R9.htm) columns.
+- The FY2021 [income statement](https://www.sec.gov/Archives/edgar/data/66740/000006674022000010/R3.htm), [balance sheet](https://www.sec.gov/Archives/edgar/data/66740/000006674022000010/R5.htm), [equity statement](https://www.sec.gov/Archives/edgar/data/66740/000006674022000010/R7.htm) and [cash flows](https://www.sec.gov/Archives/edgar/data/66740/000006674022000010/R10.htm) provide the later presentation.
+- For 2018, the [FY2021 filing](https://www.sec.gov/Archives/edgar/data/66740/000006674022000010/mmm-20211231.htm) shows opening retained earnings of 40,684 against the previous 40,636. Note 1 separately describes a reduction of 5 at January 1, 2019. The stated opening change does not reconcile. The adjustment to 2019 income of −53 and the difference of +48 in the opening balances yield −5 at the **end** of 2019. The diagnostics review makes no assumption about an adjusted 2018 opening balance.
+- The [annual presentation review](PENSION_PRESENTATION.md) documents the earlier and later 10-K columns. An unfamiliar amended filing needs its own check before a change spanning these years can be used. The separate 2024 discontinued operations restriction continues to apply to its own years and measures.
+
+Run `node --test tests/test_pension_diagnostics.cjs` and `python3 tests/browser_pension_diagnostics.py http://127.0.0.1:8765/` with the December 25 archive on loopback and the current application scripts. These checks cover YEL-CORE-007, YEL-CORE-008, YEL-CORE-012, YEL-TERMINAL-018, YEL-TERMINAL-019, YEL-TERMINAL-020, YEL-TERMINAL-021, YEL-TERMINAL-022, YEL-TERMINAL-030 and YEL-TERMINAL-031.
