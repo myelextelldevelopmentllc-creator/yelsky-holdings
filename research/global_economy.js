@@ -744,6 +744,152 @@ function customsComparison(rows, first, last, filters) {
   return {list,complete,before:complete?before:null,after:complete?after:null};
 }
 
+// US services. FT900 adjusts by geography or by service, independently.
+// Only the older International Services table reports the joint breakdown.
+const serviceViews={
+  partner:["Countries and areas","Exhibit 20b","By country and area"],
+  category:["National service categories","Exhibits 3 and 4","By service"],
+  detail:["Historical services by partner","Table 2.2","Annual only"]
+};
+
+// Only checksums and release days live in the UI. The build omits future
+// editions, including their links, observations and revised historical values.
+const serviceReceipts=[
+  ["2019-10-15","c4c0cfb61edd29df79d11236d77e4ca18c9bff3fd9ef22fbd0ed05f18edd2ed1"],
+  ["2026-03-12","697ce37bd704fb897962693b7347210f92a041df39d59dac47d6d6440dbad8fc"],
+  ["2026-04-02","7a138be03c64ebb326c0582ccd0220dba206db98b4ed0ae0522857c7608070c3"],
+  ["2026-05-05","1e00b5fb57161feb08374c894f30f8dd6d34a193ee8012ae0f14e95b998ed995"],
+  ["2026-06-09","631f6e190e04c30abe6b6e4dddd873398406a060930f6713ca5e226de859c98e"],
+  ["2026-07-07","019aa8fb38b4bdd2d479bd676a38a100b12a96ac902d2d4e45d3147f0f7130ff"],
+  ["2026-08-04","6f6525d09e023b2e7e0201830463827e0de1d25e77336a2ec54af378d1a5bd19"],
+  ["2026-09-03","567dcf729040f9cb47e06ed08be517b051dffb5b89b8c94224fa8766770f4652"],
+  ["2026-10-06","114049554bdd0b9e6784a2db20056479259756b492db42881b5849ae22983ac5"],
+  ["2026-11-04","1e5b75c7220d9d3d5ea73fb965f6c7c69455b4dff5ce57398bcb3440ca089726"],
+  ["2026-12-08","01d7f6100f2543ea73083b2a90365174eae9f09b8a1825c51b1c176f392f259b"]
+];
+
+function serviceDay(day) {
+  return typeof day==="string" && /^[1-9]\d{3}-\d\d-\d\d$/.test(day) &&
+    Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10)===day;
+}
+
+async function reviewedServiceReleases(raw,asOf) {
+  const invalid=()=>{throw Error("Check the reviewed US service releases and their publication dates.");};
+  const expected=serviceReceipts.filter(([day])=>day<asOf);
+  if(!serviceDay(asOf) || !Array.isArray(raw) || raw.length!==expected.length) invalid();
+  const book=structuredClone(raw);
+  const ordered=x=>Array.isArray(x)?x.map(ordered):x && typeof x==="object"?
+    Object.fromEntries(Object.keys(x).sort().map(k=>[k,ordered(x[k])])):x;
+  // Bind each full matrix to its headers, suppression codes and source.
+  for(const [i,edition] of book.entries()) {
+    if(edition?.published?.slice(0,10)!==expected[i][0]) invalid();
+    const bytes=new TextEncoder().encode(JSON.stringify(ordered(edition)));
+    const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+    if(Array.from(hash,n=>n.toString(16).padStart(2,"0")).join("")!==expected[i][1]) invalid();
+  }
+  return book;
+}
+
+function availableServiceReleases(book,asOf,through) {
+  if(!serviceDay(asOf) || typeof through!=="string" || !serviceDay(through.slice(0,10)) ||
+     !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d$/.test(through) || through>asOf+"T00:00")
+    throw Error("Choose an Eastern time through the report cutoff at midnight.");
+  // During the spring transition there is no 02:xx Eastern wall time.
+  if(through.slice(11,13)==="02") {
+    const clock=new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",hour:"2-digit",hourCycle:"h23"});
+    if(!["-04:00","-05:00"].some(zone=>clock.format(Date.parse(through+zone))==="02"))
+      throw Error("Choose an existing Eastern time outside the daylight saving gap.");
+  }
+  // At midnight, date-only publications from the previous day become eligible.
+  // Release days themselves stay strictly before the report's calendar date.
+  return book.filter(({published:p})=>p.slice(0,10)<asOf &&
+    (p.length===10?p<through.slice(0,10):p.slice(0,16)<=through));
+}
+
+function serviceCadence(period) {
+  return period.includes("YTD")?"Year to date":period.includes(" Q")?"Quarter":
+    period.includes("-")?"Month":"Year";
+}
+
+function serviceDifference(current,prior) {
+  return Number.isSafeInteger(current) && Number.isSafeInteger(prior)?current-prior:null;
+}
+
+function serviceTradeStudy(book,selection) {
+  const {asOf,through,kind,published,product,period,series,view}=selection;
+  const editions=availableServiceReleases(book,asOf,through);
+  const blocks=editions.filter(e=>e.published<=published).map(issue=>({
+    issue,table:issue.tables.find(t=>t.kind===kind && t.product===product)
+  })).filter(b=>b.table);
+  const selected=blocks.at(-1);
+  if(!selected || selected.issue.published!==published || !selected.table.periods.includes(period) ||
+     !["current","history","revisions"].includes(view) || (view!=="current" && !series) ||
+     (series!=="" && !selected.table.rows.some(r=>r.name===series)))
+    throw Error("Choose an available service trade edition, period and series.");
+  const cadence=serviceCadence(period);
+  const periods=table=>table.periods.filter(p=>serviceCadence(p)===cadence);
+  function point({issue,table},name,p) {
+    const i=table.periods.indexOf(p);
+    const row=table.rows.find(r=>r.name===name);
+    if(i<0 || !row) return null;
+    const exports=row.exports[i], imports=row.imports[i];
+    const net=serviceDifference(exports,imports);
+    const balance=row.balances?row.balances[i]:net;
+    const role=kind==="category"?(name==="Total services"?"National total":"Service category"):
+      name==="All countries"?"World total":name==="All other countries"?"Residual":
+      ["CAFTA-DR","South/Central America","European Union"].includes(name)?"Area":"Named partner";
+    const pages=table.pages;
+    const link=page=>issue.source+"#page="+page;
+    const exportsSource=link(row.line>57?pages[1]:pages[0]);
+    return {name,role,period:p,issue:issue.issue,published:issue.published,line:row.line,
+      service:kind==="category"?name:product,partner:kind==="category"?"All countries":name,
+      exportsSource,importsSource:kind==="category"?link(pages[1]):exportsSource,
+      exports,imports,balance,net,rounding:row.balances?serviceDifference(balance,net):null,
+      flagged:table.revised.includes(p)};
+  }
+  function record(block,name,p) {
+    const now=point(block,name,p), sequence=periods(block.table);
+    const k=sequence.indexOf(p);
+    const last=k>0?point(block,name,sequence[k-1]):null;
+    // Find the previous publication for this exact observation. Never join
+    // different adjustments, products, country definitions or YTD windows.
+    const prior=blocks.slice(0,blocks.indexOf(block)).reverse().find(b=>b.table.periods.includes(p));
+    const earlier=prior?point(prior,name,p):null;
+    return {...now,last,earlier,change:serviceDifference(now.balance,last?.balance),
+      revision:serviceDifference(now.balance,earlier?.balance)};
+  }
+  let rows;
+  if(view==="history") rows=periods(selected.table).filter(p=>p<=period).map(p=>record(selected,series,p));
+  else if(view==="revisions") rows=blocks.filter(b=>b.table.periods.includes(period))
+    .map(b=>record(b,series,period));
+  else rows=selected.table.rows.filter(r=>!series || r.name===series).map(r=>record(selected,r.name,period));
+  return {asOf,through,kind,published,period,view,cadence,rows,
+    publisher:kind==="detail"?"U.S. Bureau of Economic Analysis":"US Census Bureau and U.S. Bureau of Economic Analysis",
+    adjustment:cadence==="Year"?"Annual":serviceViews[kind][2]+" · seasonally adjusted",
+    balanceBasis:kind==="partner"?"Published":"Calculated from rounded exports less imports"};
+}
+
+function serviceTradeCSV(study) {
+  const s=study;
+  const amounts=["exports","imports","balance"];
+  const cells=r=>amounts.flatMap(key=>{
+    const value=r?.[key];
+    return [Number.isSafeInteger(value)?value:null,typeof value==="string"?value:null];
+  });
+  const heads=prefix=>amounts.flatMap(a=>[prefix+a,prefix+a+"_mark"]);
+  return [["report_before","public_through_et","view","selected_release","selected_period",
+    "publisher","exhibit","issue","published","exports_source","imports_source","line","reporter","scope",
+    "partner","service","period","frequency","adjustment","unit","revised_flag","balance_basis",
+    ...heads(""),"exports_less_imports","printed_less_calculated","previous_period",...heads("previous_"),
+    "balance_change","earlier_issue","earlier_publication","earlier_exports_source","earlier_imports_source",
+    ...heads("earlier_"),"balance_revision"],
+    ...s.rows.map(r=>[s.asOf,s.through,s.view,s.published,s.period,s.publisher,serviceViews[s.kind][1],
+      r.issue,r.published,r.exportsSource,r.importsSource,r.line,"USA",r.role,r.partner,r.service,
+      r.period,s.cadence,s.adjustment,"USD millions",r.flagged?"(R)":"",s.balanceBasis,...cells(r),
+      r.net,r.rounding,r.last?.period,...cells(r.last),r.change,r.earlier?.issue,r.earlier?.published,
+      r.earlier?.exportsSource,r.earlier?.importsSource,...cells(r.earlier),r.revision])];
+}
+
 // Country evidence only. Select one product edition, period and reporting basis per file.
 // FT900 Exhibit 18 has a different country set in each direction.
 // A dash represents zero OR less than half the published unit. Keep it
@@ -2488,6 +2634,153 @@ async function appendMotorTrade(host,raw,asOf) {
   state.replaceWith(section);
 }
 
+async function appendServiceReleases(host,raw,asOf) {
+  if(raw===undefined) return;
+  const section=tn("details"), controls=tn("div",undefined,"monitor-controls");
+  const state=tn("p","Checking US service trade releases…","val-note"), output=tn("div");
+  section.id="service-releases";
+  state.setAttribute("role","status");
+  section.append(tn("summary","US services trade · partners, categories and revisions"),controls,state,output);
+  host.append(section);
+  let book;
+  try {
+    book=await reviewedServiceReleases(raw,asOf);
+  } catch {
+    state.textContent="Services withheld. Could not verify the release dates, observations and sources. Use a secure connection and reload.";
+    return;
+  }
+  function field(title,tag="select") {
+    const label=tn("label",title+" "), input=tn(tag);
+    input.setAttribute("aria-label",title);
+    label.append(input);
+    controls.append(label);
+    return input;
+  }
+  function options(input,items) {
+    input.replaceChildren(...items.map(([key,label])=>new Option(label,key)));
+  }
+  const time=field("Services known through ET","input"), type=field("Breakdown"), edition=field("Publication");
+  const product=field("Historical service"), period=field("Service period"), series=field("Review row");
+  const view=field("Service view");
+  time.type="datetime-local";
+  time.max=time.value=asOf+"T00:00";
+  const exportButton=tb("Export services CSV",()=>draw("export"));
+  controls.append(exportButton,tb("Latest services",()=>{
+    time.value=time.max;
+    draw("reset");
+  }));
+  const amount=n=>Number.isSafeInteger(n)?n.toLocaleString("en-US"):n??"—";
+  function evidence(row) {
+    const cell=tn("div");
+    const both=row.exportsSource===row.importsSource;
+    for(const [label,url] of both?[["Source",row.exportsSource]]:
+        [["Exports",row.exportsSource],["Imports",row.importsSource]]) {
+      const link=tn("a",label+" ↗");
+      link.href=url;
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      cell.append(link," ");
+    }
+    if(row.line) cell.append("Line "+row.line);
+    return cell;
+  }
+  function clear() {
+    for(const input of [type,edition,product,period,series,view]) input.replaceChildren();
+    product.parentElement.hidden=true;
+    view.disabled=true;
+  }
+  function draw(action) {
+    const reset=action==="reset";
+    const pick=action==="type" || reset;
+    const next=action==="edition" || pick;
+    const focus=action==="product" || next;
+    output.replaceChildren();
+    exportButton.disabled=true;
+    try {
+      if(report.as_of!==asOf) throw Error("Reopen this report before reviewing services.");
+      const through=time.value, eligible=availableServiceReleases(book,asOf,through);
+      if(!eligible.length) {
+        clear();
+        state.textContent="No service trade release is available by this time.";
+        return;
+      }
+      if(reset) options(type,Object.entries(serviceViews)
+        .filter(([key])=>eligible.some(e=>e.tables.some(t=>t.kind===key)))
+        .map(([key,[label]])=>[key,label]));
+      const kind=type.value, editions=eligible.filter(e=>e.tables.some(t=>t.kind===kind));
+      if(pick) options(edition,editions.slice().reverse().map(e=>[e.published,
+        e.published.slice(0,10)+(e.month?" · "+e.month+" report":" · Annual tables")]));
+      const issue=editions.find(e=>e.published===edition.value);
+      if(!issue) throw Error("Select an eligible service publication.");
+      const tables=issue.tables.filter(t=>t.kind===kind);
+      if(next) options(product,tables.map(t=>[t.product,t.product]));
+      product.parentElement.hidden=kind!=="detail";
+      const table=tables.find(t=>t.product===product.value);
+      if(!table) throw Error("Select an available service.");
+      if(focus) {
+        const previous=[period.value,series.value,view.value];
+        const list=table.periods.slice().reverse();
+        if(kind==="partner") list.sort((a,b)=>Number(b.includes(" Q"))-Number(a.includes(" Q")));
+        options(period,list.map(p=>[p,p+(table.revised.includes(p)?" (R)":"")]));
+        options(series,[["","All rows"],...table.rows.map(r=>[r.name,r.name])]);
+        options(view,[["current","Selected period"],["history","Period history"],["revisions","Edition history"]]);
+        if(action==="product") [period.value,series.value,view.value]=previous;
+      }
+      view.disabled=!series.value;
+      if(view.disabled && action==="series") view.value="current";
+      const study=serviceTradeStudy(book,{asOf,through,kind,published:edition.value,
+        product:product.value,period:period.value,series:series.value,view:view.value});
+      const printed=kind==="partner";
+      state.textContent=study.rows.length+(study.rows.length===1?" row":" rows")+" · USA · USD millions · "+
+        study.adjustment+" · "+study.publisher+" · "+issue.issue+" · "+serviceViews[kind][1]+" · "+
+        issue.published+(issue.month?"":" · Release time unavailable");
+      const scope=kind==="detail"?
+        "Historical country and service pairs directly reported under the classifications of this edition. All countries and 72 named partners. Date-only publications enter the next day.":
+        printed?"Total services for 23 named partners, a residual and overlapping areas. Quarterly updates omit unchanged reprints. Separate seasonal adjustment means country figures need not add to national totals.":
+        "US totals and 11 service categories across all partners. Category totals are independently rounded and adjusted. Travel covers all purposes. YTD uses January through the indicated month.";
+      output.append(tn("p",scope+" No import required. Select a row to examine periods or earlier editions through the selection.","val-note"));
+      const rows=study.rows.map(r=>{
+        const title=tn("div");
+        title.append(tn("strong",r.name),tn("br"),r.role);
+        const publication=tn("div",r.published.slice(0,10));
+        publication.append(tn("br"),evidence(r));
+        const previous=tn("div",amount(r.change));
+        if(r.last) previous.append(tn("br"),"vs "+r.last.period);
+        const revision=tn("div",amount(r.revision));
+        if(r.earlier) revision.append(tn("br"),"vs "+r.earlier.published.slice(0,10),evidence(r.earlier));
+        return [title,r.period+(r.flagged?" (R)":""),amount(r.exports),amount(r.imports),amount(r.balance),
+          ...(printed?[amount(r.rounding)]:[]),previous,revision,publication];
+      });
+      const grid=terminalTable([kind==="category"?"Service":"Partner", "Period","US exports","US imports",
+        printed?"Published balance":"Calculated balance",...(printed?["Rounding gap"]:[]),
+        "Balance change","Balance revision","Published"],rows);
+      grid.tabIndex=0;
+      grid.setAttribute("role","region");
+      grid.setAttribute("aria-label","US services evidence");
+      // Reuse the economy table's local scrolling and unsplit numeric cells.
+      grid.querySelector("table").classList.add("wdi-observations");
+      grid.querySelectorAll("tbody td:first-child").forEach(cell=>cell.classList.add("wdi-description"));
+      output.append(grid,tn("p",printed?
+        "Rounding gap = published balance − (rounded exports − rounded imports). n.a. means unavailable. Areas overlap and cannot be added.":
+        "Calculated balances subtract rounded imports from rounded exports. Totals come from the source. n.i.e. means not included elsewhere.","val-note"));
+      if(kind==="detail") output.append(tn("p","(D) suppressed · (*) between zero and ±$500,000 · 0 reported zero. No net is calculated from a marked value.","val-note"));
+      output.append(tn("p","Change compares the preceding period in this edition. Revision compares the same period with its previous available edition. (R) is a printed revision flag. — means no valid comparison. Separate tables cannot identify a country’s share of a national category.","val-note"));
+      exportButton.disabled=false;
+      if(action==="export") terminalCSV(serviceTradeCSV(study),"us-services-"+kind+"-"+edition.value.slice(0,10)+".csv");
+    } catch(error) {
+      clear();
+      output.replaceChildren();
+      exportButton.disabled=true;
+      state.textContent=error.message;
+    }
+  }
+  time.oninput=()=>draw("reset");
+  for(const [input,event] of [[type,"type"],[edition,"edition"],[product,"product"],[period,"period"],
+      [series,"series"],[view,"view"]]) input.onchange=()=>draw(event);
+  section.ontoggle=()=>{if(section.open) draw(!type.options.length?"reset":"open");};
+  if(section.open) draw("reset");
+}
+
 function initCountryEdges(anchor,countries,viewTotals) {
   const panel=tn("section",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="country-edges";
@@ -2603,6 +2896,7 @@ function initCountryEdges(anchor,countries,viewTotals) {
     tn("p","Compare World Bank country totals or inspect the dated US partner tables. Mirror reports require separate evidence.","val-note"));
   appendCensusGoodsRelease(body,report.census_goods,report.as_of);
   appendMotorTrade(body,report.motor_trade,report.as_of);
+  appendServiceReleases(body,report.service_releases,report.as_of);
   body.append(toggle,local);
   anchor.after(panel);
 }
