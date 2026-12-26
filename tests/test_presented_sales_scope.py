@@ -73,6 +73,54 @@ class ScopeTest(unittest.TestCase):
         self.assertNotIn("revenue_growth", differences)
         self.assertIn("operating_income_growth", differences)
 
+    def test_known_accession_rejects_changed_dates_ends_and_fiscal_starts(self):
+        first = column(2023, "2024-02-07", "24-000016", 32681, -9128, -6995)
+        second = column(2022, "2024-02-07", "24-000016", 34229, 6539, 5777)
+        expected = {"operating_income_growth", "revenue_growth_1y", "net_income_growth"}
+        for field, wrong in (("filed", "2024-02-08"), ("filed", "2024-01-01"),
+                             ("form", "10-K/A"), ("start", "2022-01-02")):
+            changed = deepcopy(second)
+            for receipt in changed["evidence"].values():
+                receipt[field] = wrong
+            with self.subTest(field=field, wrong=wrong):
+                self.assertTrue(expected <= _sec_comparison_omissions(
+                    dict(cik=CIK, history=[first, changed]), "2024-02-09"))
+        attributed = deepcopy(first)
+        for receipt in attributed["evidence"].values():
+            receipt.update(accession="0000066740-26-000014", filed="2026-02-03")
+        bad = _sec_comparison_omissions(dict(cik=CIK, history=[attributed, second]), AS_OF)
+        self.assertTrue({"operating_income_growth", "revenue_growth_1y"} <= bad)
+        self.assertNotIn("net_income_growth", bad)
+        # Both periods have genuine values. Neither was knowable through the
+        # 2024 annual filing if that filing date has been moved into January.
+        wrong = [column(*a) for a in ANNUALS[2:4]]
+        for year in wrong:
+            for receipt in year["evidence"].values():
+                receipt.update(accession="0000066740-25-000006", filed="2025-01-01")
+        changes = {}
+        self.assertTrue(expected <= _sec_comparison_omissions(
+            dict(cik=CIK, history=wrong), "2025-02-04", changes=changes))
+        self.assertEqual(changes, {})
+
+    def test_endpoint_and_amendment_amounts_stay_specific_to_their_line(self):
+        years = [column(*entry) for entry in ANNUALS]
+        for i in (0, 1, 2, 3, 4, 5):
+            history = deepcopy(years[max(i-1, 0):max(i-1, 0)+2])
+            history[int(i > 0)]["values"]["revenue"] = 123_000_000
+            result = _sec_comparison_omissions(dict(cik=CIK, history=history), AS_OF)
+            self.assertIn("revenue_growth_1y", result)
+            self.assertNotIn("net_income_growth", result)
+        amended = [column(2023, "2025-07-02", "25-999001", 123, -10689, -6995),
+                   column(2022, "2025-07-02", "25-999001", 26161, 4369, 5777)]
+        result = _sec_comparison_omissions(dict(cik=CIK, history=amended), AS_OF)
+        self.assertIn("revenue_growth", result)
+        self.assertNotIn("operating_income_growth", result)
+        years[1]["values"]["net_income"] += 1
+        result = _sec_comparison_omissions(dict(cik=CIK, history=years), AS_OF)
+        self.assertIn("net_income_growth", result)
+        self.assertNotIn("revenue_growth_1y", result)
+        self.assertNotIn("operating_income_growth", result)
+
     def test_saved_and_fresh_percentiles_csv_and_retained_receipts(self):
         db = connect(":memory:")
         self.addCleanup(db.close)
