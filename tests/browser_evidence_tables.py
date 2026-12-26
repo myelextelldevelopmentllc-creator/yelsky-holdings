@@ -1,4 +1,4 @@
-"""Desktop extraction from a loopback report. --archive uses the Dec 19 SEC snapshot."""
+"""Loopback SEC table and download checks for the generated fixture or a December archive."""
 import csv
 import shutil
 import sys
@@ -13,21 +13,39 @@ if urlsplit(url).hostname != "127.0.0.1":
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
-    for width in (1280,1440,1920,2560,3440):
-        page = browser.new_page(viewport={"width":width,"height":960},service_workers="block")
-        page.set_default_timeout(40000)
-        errors = []
-        page.on("pageerror",lambda e: errors.append(str(e)))
-        page.route("**/*",lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
-        page.goto(url+"#brain",wait_until="domcontentloaded")
-        box = page.locator("#evidence-tables")
-        box.locator("summary").click(timeout=120000)
-        query = box.get_by_label("Tickers or CIKs")
-        rows = box.locator("tbody tr")
-        save = box.get_by_text("Export SEC table",exact=True)
-        period = box.get_by_label("Reporting basis")
+    page = browser.new_page(viewport={"width":1280,"height":960},service_workers="block")
+    page.set_default_timeout(40000)
+    errors = []
+    page.on("pageerror",lambda e: errors.append(str(e)))
+    page.route("**/*",lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
+    page.goto(url+"#brain",wait_until="domcontentloaded")
+    box = page.locator("#evidence-tables")
+    box.locator("summary").click(timeout=180000)
+    query = box.get_by_label("Tickers or CIKs")
+    rows = box.locator("tbody tr")
+    save = box.get_by_text("Export SEC table",exact=True)
+    period = box.get_by_label("Reporting basis")
+    date = box.get_by_label("Table filed before")
+    for width in (1280,1440,1920,2560,3440,390,320):
+        page.set_viewport_size({"width":width,"height":960})
+        # Reuse the loaded archive and exercise selection after resizing.
+        if width!=1280:
+            date.fill(date.get_attribute("max"))
+            period.select_option("all")
+            box.get_by_text("Clear fields",exact=True).click()
+            for field in ("Revenue","Net income","Assets"):
+                box.get_by_label(field,exact=True).check()
         query.fill("AAPL, 320193, MSFT")
         expect(rows).to_have_count(10)
+        if archive and width==1280:
+            with page.expect_download() as download:
+                save.click()
+            with open(download.value.path(),encoding="utf-8-sig",newline="") as stream:
+                all_rows = list(csv.DictReader(stream))
+            assert len(all_rows)==16
+            assert len({(r["cik"],r["key"],r["basis"]) for r in all_rows})==16
+            assert {r["cik"] for r in all_rows}=={"0000320193","0000789019"}
+            assert all(r["start"]=="" for r in all_rows if r["basis"] in ("point_in_time","year_end"))
         box.get_by_text("Next rows",exact=True).click()
         expect(rows).to_have_count(6)
         box.get_by_text("Clear fields",exact=True).click()
@@ -43,7 +61,6 @@ with sync_playwright() as pw:
             expect(rows.last.locator("a")).to_have_attribute("href",index)
             if width==1440 and "--capture" in sys.argv:
                 box.screenshot(path=sys.argv[sys.argv.index("--capture")+1])
-            date = box.get_by_label("Table filed before")
             date.fill("2026-10-28")
             expect(rows.last).to_contain_text("No eligible receipt")
             expect(rows.last.locator("a")).to_have_count(0)
@@ -57,6 +74,7 @@ with sync_playwright() as pw:
                 records = list(csv.DictReader(stream))
             assert len(records)==4
             assert records[2]["url"]==index and records[2]["value"]=="92279000000"
+            assert records[2]["start"]=="2026-07-01" and records[2]["end"]=="2026-09-30"
             assert records[3]["unit"]=="shares" and records[3]["value"]=="7426000000"
             assert all(r["filed_before"]=="2026-10-29" and len(r["snapshot_id"])==64 for r in records)
             period.select_option("year_to_date")
@@ -69,11 +87,30 @@ with sync_playwright() as pw:
             date.fill("2026-11-04")
             expect(rows.first).to_contain_text("478,834,000,000")
         else:
-            # The generated annual fixture has non-SEC accession labels and no Q records.
+            # No quarterly source. The synthetic annual filing carries a valid
+            # SEC-shaped receipt and becomes eligible on the following day.
+            expect(rows.first).to_contain_text("No eligible receipt")
+            expect(save).to_be_disabled()
             period.select_option("annual")
+            date.fill("2026-11-01")
             expect(rows.first).to_contain_text("No eligible receipt")
             expect(save).to_be_disabled()
             expect(box.locator("a")).to_have_count(0)
+            date.fill("2026-11-02")
+            index = "https://www.sec.gov/Archives/edgar/data/320193/000032019326900001/0000320193-26-900001-index.htm"
+            expect(rows.first.locator("a")).to_have_attribute("href",index)
+            expect(rows.first).to_contain_text("2025-10-01")
+            expect(rows.last).to_contain_text("No eligible receipt")
+            with page.expect_download() as download:
+                save.click()
+            with open(download.value.path(),encoding="utf-8-sig",newline="") as stream:
+                records = list(csv.DictReader(stream))
+            assert len(records)==2
+            assert records[0]["value"]=="120" and records[0]["url"]==index
+            assert records[0]["start"]=="2025-10-01" and records[0]["end"]=="2026-09-30"
+            assert records[0]["filed"]=="2026-11-01" and records[0]["filed_before"]=="2026-11-02"
+            assert all(records[1][k]=="" for k in ("tag","start","end","filed","accession","url","value"))
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         query.fill("MSFT")
         expect(rows).to_have_count(1)
         expect(rows.first).not_to_contain_text("AAPL")
@@ -84,5 +121,5 @@ with sync_playwright() as pw:
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         assert not errors,errors
         print(width,"archive" if archive else "fixture","selection, cutoff, provenance and isolation passed",flush=True)
-        page.close()
+    page.close()
     browser.close()
