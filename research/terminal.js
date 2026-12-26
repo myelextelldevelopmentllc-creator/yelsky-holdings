@@ -229,6 +229,230 @@ function withholdScreenInputs(row,factors) {
     }
   }
 }
+
+// Chemed discloses VITAS and Roto-Rooter separately. The archive selects
+// the former for some periods. The independent consolidated amount comes
+// from the same 10-K's R2, never from adding the segments. See ISSUER_REVENUE_SCOPE.md.
+function issuerRevenueCatalogue(cik) {
+  if (!(typeof cik==="string" || Number.isSafeInteger(cik)) || !/^\d{1,10}$/.test(cik) ||
+      String(cik).padStart(10,"0")!=="0000019584") return null;
+  return {
+    cik:"0000019584",
+    // Accession, filing day, EDGAR acceptance in New York and latest fiscal year.
+    editions:{
+      "0001562762-23-000057":["2023-02-27","10:14:48",2022],
+      "0001562762-24-000045":["2024-02-29","09:41:07",2023],
+      "0001562762-25-000038":["2025-02-28","09:01:12",2024],
+      "0001562762-26-000020":["2026-02-27","09:36:24",2025]
+    },
+    // USD thousands. VITAS, Roto-Rooter, consolidated sales, operating income.
+    columns:{
+      2020:[1334667,744916,2079583,389680],
+      2021:[1261246,878015,2139261,343038],
+      2022:[1201564,933399,2134963,343496],
+      2023:[1315065,949352,2264417,340569],
+      2024:[1530978,900309,2431287,366493],
+      2025:[1630101,899877,2529978,338246]
+    }
+  };
+}
+
+// null denotes a year outside the review. A rejected receipt is distinct
+// from a legitimate segment observation retained for inspection only.
+function issuerRevenueReceipt(spec,year,before) {
+  const end=year?.period_end, source=year?.evidence?.revenue;
+  const period=typeof end==="string"?Number(end.slice(0,4)):NaN;
+  const accession=source?.accession;
+  const edition=typeof accession==="string" && Object.hasOwn(spec.editions,accession)?spec.editions[accession]:null;
+  if (!edition && !Object.hasOwn(spec.columns,period)) return null;
+  const rejected={eligible:false};
+  const amount=year?.values?.revenue, start=year?.period_starts?.revenue;
+  const sameIssuer=id=>id===undefined || (typeof id==="string" || Number.isSafeInteger(id)) &&
+    /^\d{1,10}$/.test(id) && String(id).padStart(10,"0")===spec.cik;
+  if (!source || !sameIssuer(year.cik) || !sameIssuer(source.cik) ||
+      !terminalFilingDay(before) || !terminalFilingDay(end) || end!==period+"-12-31" ||
+      !terminalFilingDay(source.filed) || source.filed<end || source.filed>=before ||
+      !Number.isSafeInteger(amount) || Object.hasOwn(year.annual_exclusions||{},"revenue") ||
+      typeof accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(accession) ||
+      !Number(accession.slice(0,10)) || !Number(accession.slice(-6)) ||
+      start!==undefined && start!==period+"-01-01" ||
+      source.start!==undefined && source.start!==period+"-01-01" ||
+      source.end!==undefined && source.end!==end ||
+      source.currency!==undefined && source.currency!=="USD" ||
+      source.unit!==undefined && source.unit!=="USD" ||
+      source.taxonomy!==undefined && source.taxonomy!=="us-gaap" ||
+      source.form!==undefined && !["10-K","10-K/A"].includes(source.form)) return rejected;
+  if (edition && (edition[0]!==source.filed || period>edition[2] || period<edition[2]-2 ||
+      source.form!==undefined && source.form!=="10-K")) return rejected;
+  const bound=Object.hasOwn(source,"value") ||
+    ["cik","end","currency","unit","taxonomy","form"].every(field=>Object.hasOwn(source,field));
+  if (bound && (source.value!==amount || source.cik===undefined || source.end!==end ||
+      source.start!==period+"-01-01" || source.form===undefined || source.taxonomy!=="us-gaap" ||
+      source.currency!=="USD" || source.unit!=="USD")) return rejected;
+  if (year.revenue_review?.status==="withheld" ||
+      Array.isArray(year.revenue_review?.observations) && year.revenue_review.observations.some(o=>
+        o?.accession===accession && o.tag===source.tag && o.end===end &&
+        (o.value!==amount || o.filed!==source.filed || o.start!==period+"-01-01"))) return rejected;
+  const [vitas,roto,total]=spec.columns[period].map(amount=>amount*1000);
+  const eligible=source.tag==="Revenues" && amount===total;
+  const base="https://www.sec.gov/Archives/edgar/data/19584/"+accession.replaceAll("-","")+"/";
+  const index=base+accession+"-index.html";
+  if (source.source_url!==undefined && ![index,index.slice(0,-1)].includes(source.source_url)) return rejected;
+  if (!edition) {
+    // An independently bound later statement can repeat a known total.
+    // It cannot be labeled as one of the four manually reviewed filings.
+    const confirmed=Object.values(spec.editions).some(([filed,,latest])=>
+      filed<=source.filed && period<=latest && period>=latest-2);
+    return {eligible:bound && confirmed && eligible};
+  }
+  const segment=source.tag==="RevenueFromContractWithCustomerExcludingAssessedTax" && amount===vitas;
+  if ((!eligible && !segment) || vitas+roto!==total) return rejected;
+  const [filed,time,latest]=edition;
+  return {eligible,observation:{cik:spec.cik,end,start:start??source.start??null,amount,tag:source.tag,
+    scope:eligible?"Consolidated":"VITAS only",vitas,roto,total,accession,filed,
+    accepted:filed+"T"+time+"-05:00",index,statement:base+"R2.htm",segments:base+"che-"+latest+"1231x10k.htm"}};
+}
+
+function issuerRevenueEligible(cik,year,before) {
+  const spec=issuerRevenueCatalogue(cik);
+  return !spec || issuerRevenueReceipt(spec,year,before)?.eligible!==false;
+}
+
+function issuerRevenueHistory(cik,history,before) {
+  const spec=issuerRevenueCatalogue(cik);
+  if (!spec) return history;
+  return history.map(year=>{
+    if (year.values?.revenue==null) return year;
+    const result=issuerRevenueReceipt(spec,year,before);
+    if (!result || result.eligible) return year;
+    return {...year,values:{...year.values,revenue:null},annual_exclusions:{
+      ...year.annual_exclusions,revenue:result.observation?"segment_only":"unverified_issuer_revenue"}};
+  });
+}
+
+// The summary arrives before the history. Reconcile its supplied signals
+// against the dated filing columns, never manufacture a missing signal or
+// replace a saved score with a newly calculated percentile.
+function guardIssuerRevenue(row,before) {
+  const spec=issuerRevenueCatalogue(row.cik);
+  if (!spec || !row.metrics) return;
+  const check=issuerRevenueReceipt(spec,{...row,values:row.metrics},before);
+  if (!check) return;
+  const end=typeof row.period_end==="string"?Number(row.period_end.slice(0,4)):NaN;
+  const series=[];
+  if (check.eligible) for (let year=end;year>=end-5;year--) {
+    if (!Object.values(spec.editions).some(([filed,,last])=>filed<before && year<=last && year>=last-2)) break;
+    const [,,revenue,income]=spec.columns[year];
+    series.push({revenue,margin:income/revenue});
+  }
+  const rates=series.slice(1).map((prior,i)=>series[i].revenue/prior.revenue-1);
+  const cagr=n=>{
+    if (!series[n]) return null;
+    const years=(Date.parse(end+"-12-31")-Date.parse((end-n)+"-12-31"))/86400000/365.25;
+    return (series[0].revenue/series[n].revenue)**(1/years)-1;
+  };
+  const margins=series.slice(0,5).map(r=>r.margin);
+  const mean=margins.length?margins.reduce((s,m)=>s+m,0)/margins.length:null;
+  const expected={
+    revenue_growth:rates[0],revenue_growth_1y:rates[0],
+    revenue_cagr_3y:cagr(3),revenue_cagr_5y:cagr(5),
+    revenue_growth_consistency:rates.length>=3?rates.filter(n=>n>0).length/rates.length:null,
+    operating_margin_change:margins.length>=2?margins[0]-margins[1]:null,
+    operating_margin_stability:margins.length>=3?
+      -Math.sqrt(margins.reduce((s,m)=>s+(m-mean)**2,0)/margins.length):null
+  };
+  const same=(value,number)=>Number.isFinite(value) && Number.isFinite(number) && Math.abs(value-number)<1e-12;
+  const affected=new Set(), stale=[];
+  const saved=globalThis.originalScreens?.get(row);
+  const screens=[...Object.values(row.screens||{}),...Object.values(saved||{})];
+  if (!check.eligible) {
+    for (const key of ["gross_margin","operating_margin","net_margin","fcf_margin","ebitda_margin",
+      "capex_intensity","ev_sales","asset_turnover"]) affected.add(key);
+  }
+  for (const [key,number] of Object.entries(expected)) {
+    const selected=row.selection?.values?.[key];
+    if (selected!=null && !same(selected,number)) affected.add(key);
+    for (const screen of screens) {
+      const component=screen?.components?.[key],signal=screen?.signals?.[key];
+      if ((component!=null && !same(component.value,number)) || (signal!=null && !same(signal,number)))
+        affected.add(key);
+    }
+  }
+  if (affected.size) {
+    for (const [name,screen] of Object.entries(row.screens||{})) {
+      if (screen && [...affected].some(k=>[screen,saved?.[name]].some(s=>
+        s?.components?.[k]!=null || s?.signals?.[k]!=null))) stale.push(name);
+    }
+    withholdScreenInputs(row,[...affected]);
+    for (const name of stale) Object.assign(row.screens[name],{score:null,rank:null,reason:"unsupported_issuer_revenue"});
+    // The workbench captured a separate copy before the receipt guards.
+    // Desk scans and their exports read that map instead of row.screens.
+    // Replace only affected views, preserving the input objects and run IDs.
+    if (saved && stale.length) {
+      const visible={...saved};
+      for (const name of stale) visible[name]={...row.screens[name]};
+      globalThis.originalScreens.set(row,visible);
+    }
+  }
+  const inputs=row.model?.defaults;
+  if (inputs) {
+    const defaults={...inputs};
+    if (inputs.revenue_growth!=null && !same(inputs.revenue_growth,Math.max(-.2,Math.min(.2,rates[0]))))
+      defaults.revenue_growth=null;
+    if (!check.eligible) for (const k of ["operating_margin","ebitda_margin","capex_ratio","da_ratio"])
+      if (Object.hasOwn(inputs,k)) defaults[k]=null;
+    row.model={...row.model,defaults};
+  }
+  return stale;
+}
+
+// Headline coverage was drawn when the chunks arrived. Recount only
+// changed strategies, with the same denominator as the initial display.
+function updateIssuerRevenueCounts(changed) {
+  if (!changed.size || typeof document==="undefined") return;
+  for (const key of changed) {
+    const count=report.rows.filter(r=>Number.isFinite(r.screens?.[key]?.score)).length;
+    if (["quality","growth","value"].includes(key)) {
+      const rate=percent(count/report.rows.length);
+      $(key).textContent=fmt(count);
+      $(key+"-pct").textContent=rate+" of candidates";
+      $(key+"-track").style.setProperty("--progress",rate);
+    }
+    for (const button of document.querySelectorAll("#strategy-grid [data-strategy]")) {
+      if (button.dataset.strategy===key && !button.disabled)
+        button.querySelector(".count").textContent=fmt(count);
+    }
+  }
+}
+
+function reviewedIssuerRevenue(cik,history,before) {
+  const spec=issuerRevenueCatalogue(cik);
+  if (!spec || !Array.isArray(history) || !terminalFilingDay(report.as_of) ||
+      !terminalFilingDay(before) || before>report.as_of) return [];
+  const bad=filingDateConflicts(history,publishedFilingDays), rows=new Map();
+  for (const year of history) {
+    const end=year?.period_end;
+    if (rows.has(end)) {
+      rows.set(end,null);
+      continue;
+    }
+    const receipt=issuerRevenueReceipt(spec,year,before)?.observation;
+    rows.set(end,receipt && !bad.has(receipt.accession)?receipt:null);
+  }
+  return [...rows.values()].filter(Boolean).sort((a,b)=>b.end.localeCompare(a.end));
+}
+
+function issuerRevenueCSV(rows,before) {
+  const fields=rows.map(o=>({cik:o.cik??null,period_end:o.end,values:{revenue:o.amount},
+    evidence:{revenue:{tag:o.tag,accession:o.accession,filed:o.filed,start:o.start??undefined}}}));
+  const checked=reviewedIssuerRevenue(rows[0]?.cik,fields,before);
+  return [["Issuer CIK","Fiscal end","Retained start","Retained tag","Retained USD","Scope",
+    "VITAS USD","Roto-Rooter USD","Consolidated USD","Consolidated tag","Form","Filed","Accepted",
+    "Accession","Index","Consolidated statement","Segment source","Filed before","Snapshot cutoff","Snapshot ID"],
+    ...checked.map(o=>[o.cik,o.end,o.start??"",o.tag,o.amount,o.scope,o.vitas,o.roto,o.total,
+      "Revenues","10-K",o.filed,o.accepted,o.accession,o.index,o.statement,o.segments,before,
+      report.as_of,report.snapshot_id])];
+}
 // A new percentile scenario may use a saved component only if its raw value
 // still agrees with the same issuer's consecutive annual cash observations.
 // A missing older period truncates proof. It never shortens the denominator.
@@ -329,8 +553,10 @@ function guardAnnualCash(row) {
 // Run once after all chunks load, before Scan, Brain or Graphite renders.
 if (typeof report !== "undefined" && report?.sec_issuers && Array.isArray(report.rows)) {
   const bad=filingDateConflicts(report.rows,undefined,publishedFilingDays);
+  const changes=new Set();
   report.rows.forEach(row => {
     guardFilingDates(row,bad);
+    guardIssuerRevenue(row,report.as_of)?.forEach(name=>changes.add(name));
     guardAnnualCash(row);
     guardScanCash(row);
     // The monitor, its CSV, scan, chart and research brief share these rows.
@@ -341,6 +567,7 @@ if (typeof report !== "undefined" && report?.sec_issuers && Array.isArray(report
     else if (cap.filing_url && !shareFilingIndex(row,cap))
       row.reported_shares={...cap,filing_url:null};
   });
+  updateIssuerRevenueCounts(changes);
 }
 
 const terminalState = {
@@ -4402,7 +4629,8 @@ function salesComparisons(cik,history,before) {
     const match=o=>selected?.accession===o.accession && selected.filed===o.filed &&
       selected.tag===o.tag && o.tag==="Revenues" && year.values?.revenue===o.value &&
       year.period_starts?.revenue===o.start && (selected.start==null || selected.start===o.start);
-    const aligned=complete && review.status==="aligned" && review.reason==="comparative_edition" &&
+    const aligned=complete && issuerRevenueEligible(cik,year,before) &&
+      review.status==="aligned" && review.reason==="comparative_edition" &&
       items.filter(match).length===1 && items.filter(o=>o.tag==="Revenues" &&
         o.accession===selected.accession).length===1;
     const withheld=complete && review.status==="withheld" && review.reason==="unresolved_scope" &&
@@ -4469,7 +4697,10 @@ function issuerAccounts(row, packet, before) {
       if (b.ttm && b.year===years[0].period) ttm=b;
     } catch { /* The annual snapshot and interim evidence need not overlap. */ }
   }
-  return {row,years,ttm,eps,sales:salesComparisons(row.cik,history,before)};
+  const original=originalAnnualPackets.get(packet);
+  return {row,years,ttm,eps,sales:salesComparisons(row.cik,history,before),
+    issuerRevenue:reviewedIssuerRevenue(row.cik,
+      original?consistentFilingHistory(row,original.history):history,before)};
 }
 
 // Decompose the reported return using matched SEC receipts, never a quote
@@ -4715,7 +4946,7 @@ async function verifiedAnnualHistory(row) {
   const packet=await issuerAccountHistory(row);
   if(!report.snapshot_id || packet?.snapshot_id!==report.snapshot_id || packet.as_of!==report.as_of ||
       !annualPacketOwner(row,packet)) throw Error("History does not match this issuer and snapshot.");
-  const history=consistentFilingHistory(row,packet.history);
+  const history=issuerRevenueHistory(row.cik,consistentFilingHistory(row,packet.history),report.as_of);
   if (history===packet.history) return packet;
   const view={...packet,history};
   originalAnnualPackets.set(view,packet);
@@ -4775,9 +5006,27 @@ function issuerAccountsPanel(row) {
   }
   function salesEvidence(accounts) {
     for (const account of accounts) {
+      const cutoff=before.value;
+      const columns=account.issuerRevenue;
+      if (columns.length) {
+        const review=tn("details",undefined,"issuer-revenue");
+        review.append(tn("summary",heading(account)+" · Issuer and segment revenue · "+columns.length+" fiscal years"),
+          tn("p","The consolidated statement reports total service revenues and sales. A VITAS receipt covers "+
+            "only that segment. Its value is excluded from issuer comparisons. This table shows the filing's "+
+            "separate figures in USD and leaves the archive unchanged.","val-note"),
+          tb("Export issuer revenue review",()=>terminalCSV(issuerRevenueCSV(columns,cutoff),
+            "issuer-revenue-"+account.row.cik+"-"+cutoff+".csv")),
+          terminalTable(["Fiscal end","Retained scope","Retained USD","VITAS","Roto-Rooter","Consolidated","Sources"],
+            columns.map(o=>{
+              const links=tn("div");
+              links.append(documentLink("10-K · "+o.filed,o.index)," · ",
+                documentLink("Statement",o.statement)," · ",documentLink("Segments",o.segments));
+              return [o.end,o.scope,number(o.amount),number(o.vitas),number(o.roto),number(o.total),links];
+            })));
+        output.append(review);
+      }
       const list=account.sales;
       if (!list.length) continue;
-      const cutoff=before.value;
       const details=tn("details",undefined,"sales-comparisons");
       details.append(tn("summary",heading(account)+" · Revenue scope · "+list.length+" observations"),
         tn("p","US GAAP · USD · SEC Companyfacts. Distinct concepts can describe a business segment or "+
