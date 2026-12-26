@@ -25,8 +25,9 @@ def check(browser, origin, width):
     try:
         page.goto(origin, wait_until="domcontentloaded")
         page.wait_for_function("window.yelskyReportReady === true", timeout=60000)
-        # Exactly one listing loses each of four scores in this archive.
-        for strategy, count in [("quality", "770"), ("growth", "2,059"), ("quantitative", "1,348"),
+        # CHE loses all four, MMM also loses Quality and Quantitative.
+        # These weights use periods on opposite sides of the restatement.
+        for strategy, count in [("quality", "769"), ("growth", "2,059"), ("quantitative", "1,347"),
                                 ("turnaround", "1,379"), ("event_driven", "5,213")]:
             expect(page.locator(f"#strategy-grid [data-strategy={strategy}] .count")).to_have_text(count)
             if strategy in ("quality", "growth"):

@@ -330,6 +330,26 @@ function issuerRevenueHistory(cik,history,before) {
   });
 }
 
+// Only replace the view of a disputed saved result. Keep the reported amounts,
+// original component objects, run IDs and source scores of other strategies.
+// The workbench snapshots a second map before the receipt checks run.
+function withholdComparedFactors(row,affected,reason) {
+  const stale=[],saved=globalThis.originalScreens?.get(row);
+  if (!affected.size) return stale;
+  for (const [name,screen] of Object.entries(row.screens||{})) {
+    if (screen && [...affected].some(k=>[screen,saved?.[name]].some(s=>
+      s?.components?.[k]!=null || s?.signals?.[k]!=null))) stale.push(name);
+  }
+  withholdScreenInputs(row,[...affected]);
+  for (const name of stale) Object.assign(row.screens[name],{score:null,rank:null,reason});
+  if (saved && stale.length) {
+    const visible={...saved};
+    for (const name of stale) visible[name]={...row.screens[name]};
+    globalThis.originalScreens.set(row,visible);
+  }
+  return stale;
+}
+
 // The summary arrives before the history. Reconcile its supplied signals
 // against the dated filing columns, never manufacture a missing signal or
 // replace a saved score with a newly calculated percentile.
@@ -362,7 +382,7 @@ function guardIssuerRevenue(row,before) {
       -Math.sqrt(margins.reduce((s,m)=>s+(m-mean)**2,0)/margins.length):null
   };
   const same=(value,number)=>Number.isFinite(value) && Number.isFinite(number) && Math.abs(value-number)<1e-12;
-  const affected=new Set(), stale=[];
+  const affected=new Set();
   const saved=globalThis.originalScreens?.get(row);
   const screens=[...Object.values(row.screens||{}),...Object.values(saved||{})];
   if (!check.eligible) {
@@ -378,22 +398,7 @@ function guardIssuerRevenue(row,before) {
         affected.add(key);
     }
   }
-  if (affected.size) {
-    for (const [name,screen] of Object.entries(row.screens||{})) {
-      if (screen && [...affected].some(k=>[screen,saved?.[name]].some(s=>
-        s?.components?.[k]!=null || s?.signals?.[k]!=null))) stale.push(name);
-    }
-    withholdScreenInputs(row,[...affected]);
-    for (const name of stale) Object.assign(row.screens[name],{score:null,rank:null,reason:"unsupported_issuer_revenue"});
-    // The workbench captured a separate copy before the receipt guards.
-    // Desk scans and their exports read that map instead of row.screens.
-    // Replace only affected views, preserving the input objects and run IDs.
-    if (saved && stale.length) {
-      const visible={...saved};
-      for (const name of stale) visible[name]={...row.screens[name]};
-      globalThis.originalScreens.set(row,visible);
-    }
-  }
+  const stale=withholdComparedFactors(row,affected,"unsupported_issuer_revenue");
   const inputs=row.model?.defaults;
   if (inputs) {
     const defaults={...inputs};
@@ -403,6 +408,57 @@ function guardIssuerRevenue(row,before) {
       if (Object.hasOwn(inputs,k)) defaults[k]=null;
     row.model={...row.model,defaults};
   }
+  return stale;
+}
+
+// A legacy summary carries six-year signals but omits the annual filing
+// columns. Never use an original and a recast column in the same window.
+// Read the dated 10-K figures only to validate supplied signals. Do not fill
+// missing scores, infer a new vintage or change the frozen run in storage.
+function guardScreenPresentation(row,before) {
+  const spec=annualPresentationColumns(row.cik);
+  if (!spec || !row.metrics || !terminalFilingDay(before)) return;
+  const revised=spec.editions[spec.revision][0];
+  if (before<=revised || !terminalFilingDay(row.period_end)) return;
+  const year=Number(row.period_end.slice(0,4));
+  const first=spec.first[1],sales=spec.amounts.revenue[1],income=spec.amounts.operating_income[1];
+  const at=year-first;
+  if (at<0 || at>=sales.length) return;
+  function basis(key) {
+    const receipt=row.evidence?.[key];
+    const edition=receipt && spec.editions[receipt.accession];
+    if (!edition || receipt.filed>=before || !matchesPresentationColumn(spec,row.period_end,key,
+      receipt,row.metrics[key],row.period_starts?.[key]??receipt.start)) return null;
+    return edition[2];
+  }
+  const revenue=basis("revenue"),operating=basis("operating_income");
+  // Matched pre-spin observations remain on their original basis.
+  if (revenue===0 && operating===0) return;
+  const affected=new Set(["revenue_cagr_5y","revenue_growth_consistency","operating_margin_stability"]);
+  const views=[...Object.values(row.screens||{}),...Object.values(globalThis.originalScreens?.get(row)||{})];
+  function check(key,expected) {
+    const inputs=[row.selection?.values?.[key], ...views.flatMap(s=>[s?.components?.[key]?.value,s?.signals?.[key]])];
+    if (!Number.isFinite(expected) || inputs.some(v=>v!=null &&
+        (!Number.isFinite(v) || Math.abs(v-expected)>1e-12))) affected.add(key);
+  }
+  if (revenue!==0) {
+    const annual=revenue===1 && at>0 ? sales[at]/sales[at-1]-1 : null;
+    check("revenue_growth_1y",annual);
+    check("revenue_growth",annual);
+    const elapsed=(Date.UTC(year,11,31)-Date.UTC(year-3,11,31))/86400000/365.25;
+    check("revenue_cagr_3y",revenue===1 && at>=3 ? (sales[at]/sales[at-3])**(1/elapsed)-1 : null);
+    const inputs=row.model?.defaults;
+    if (inputs?.revenue_growth!=null && (!Number.isFinite(annual) || !Number.isFinite(inputs.revenue_growth) ||
+        Math.abs(inputs.revenue_growth-Math.max(-.2,Math.min(.2,annual)))>1e-12))
+      row.model={...row.model,defaults:{...inputs,revenue_growth:null}};
+  }
+  const margin=revenue===1 && operating===1;
+  check("operating_margin_change",margin && at>0 ?
+    income[at]/sales[at]-income[at-1]/sales[at-1] : null);
+  if(!margin) affected.add("operating_margin");
+  const stale=withholdComparedFactors(row,affected,"changed_statement_scope");
+  if(row.selection) row.selection={...row.selection,notes:{...row.selection.notes,
+    statement_scope:"3M · Comparisons require the same reporting scope. Long windows crossing the Solventum separation are withheld. See the 10-K filed "+revised+" · Note 2."}};
   return stale;
 }
 
@@ -557,6 +613,7 @@ if (typeof report !== "undefined" && report?.sec_issuers && Array.isArray(report
   report.rows.forEach(row => {
     guardFilingDates(row,bad);
     guardIssuerRevenue(row,report.as_of)?.forEach(name=>changes.add(name));
+    guardScreenPresentation(row,report.as_of)?.forEach(name=>changes.add(name));
     guardAnnualCash(row);
     guardScanCash(row);
     // The monitor, its CSV, scan, chart and research brief share these rows.
@@ -4586,10 +4643,12 @@ function mixedAnnualScope(spec,period,line,before) {
       !["revenue","operating_income"].includes(line?.key) || !Number.isFinite(line.value) ||
       !terminalFilingDay(line.filed) || !terminalFilingDay(before) || line.filed>=before) return null;
   const accession=spec.revision, filed=spec.editions[accession][0];
-  if (filed>=before || line.filed<filed) return null;
+  if (filed>=before) return null;
   const edition=spec.editions[line.accession];
-  const recast=edition?.[2]===1 &&
-    matchesPresentationColumn(spec,period,line.key,line,line.value,line.start);
+  const verified=edition && matchesPresentationColumn(spec,period,line.key,line,line.value,line.start);
+  // An earlier date alone does not establish an original presentation.
+  if (verified && edition[2]===0) return null;
+  const recast=verified && edition[2]===1;
   const source="https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/R12.htm";
   return {filed,accession,source,reason:recast?
     "Continuing and consolidated operations":"Unverified reporting scope"};
