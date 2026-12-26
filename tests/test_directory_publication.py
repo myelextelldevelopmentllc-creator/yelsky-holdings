@@ -43,6 +43,9 @@ class PublicDirectory(unittest.TestCase):
     def test_reference_matches_full_previously_published_population(self):
         receipt = self.view()
         self.assertEqual(receipt["fields_sha256"], REFERENCE_DIGEST)
+        self.assertEqual(receipt["source_commit"], "07119672daf2c5ab6790446a2f717b5438494ffd")
+        self.assertEqual(receipt["retrieved_at"], "2026-12-19T15:07:06.876145+00:00")
+        self.assertNotEqual(receipt["build_commit"], receipt["source_commit"])
         self.assertEqual(directory_digest(receipt["rows"]), REFERENCE_DIGEST)
         self.assertEqual(len(receipt["rows"]), 5819)
         self.assertEqual(len({x[2] for x in receipt["rows"]}), 4471)
