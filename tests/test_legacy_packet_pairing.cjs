@@ -51,3 +51,13 @@ test("one intact shared observation survives unrelated gaps, with no downgrade f
     assert.equal(api(data).annualPacketOwner(bad,data),false);
   }
 });
+test("a deliberate revision comparison can identify an archived issuer by a prior filed observation",()=>{
+  const previous=packet(), apiFor=api(previous);
+  const issuer={...row,history:previous.history};
+  const revised=packet();
+  revised.history.unshift({period_end:"2026-09-30",values:{},evidence:{}});
+  assert.equal(apiFor.annualPacketOwner(issuer,revised),false);
+  assert.equal(apiFor.annualPacketOwner(issuer,revised,{comparison:true}),true);
+  revised.history[1].values.revenue=1;
+  assert.equal(apiFor.annualPacketOwner(issuer,revised,{comparison:true}),false);
+});
