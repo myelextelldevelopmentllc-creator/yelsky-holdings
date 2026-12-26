@@ -2430,43 +2430,84 @@ function evidenceFields() {
 }
 
 function evidenceTables(snapshot, input, before, basis, keys) {
-  if (!snapshot?.sec_issuers || !Array.isArray(snapshot.rows) || typeof snapshot.snapshot_id!=="string" ||
+  if (!Number.isSafeInteger(snapshot?.sec_issuers) || snapshot.sec_issuers<1 ||
+      !Array.isArray(snapshot.rows) || typeof snapshot.snapshot_id!=="string" ||
       !/^[a-f0-9]{64}$/.test(snapshot.snapshot_id)) throw Error("A published SEC snapshot is required.");
   if (!publicFilingDay(before) || !publicFilingDay(snapshot.as_of) || before>snapshot.as_of)
     throw Error("Use a filing cutoff no later than "+snapshot.as_of+".");
   const periods = ["annual","three_months","year_to_date","point_in_time"];
   if (basis!=="all" && !periods.includes(basis)) throw Error("Choose a reporting basis.");
+  if (!Array.isArray(keys)) throw Error("Choose one or more distinct fields.");
   const fields = evidenceFields().filter(f=>keys.includes(f.key));
   if (!fields.length || fields.length!==keys.length) throw Error("Choose one or more distinct fields.");
+  if (typeof input!=="string" || input.length>300) throw Error("Enter up to 300 characters.");
   const requests = input.trim().toUpperCase().split(/[\s,]+/).filter(Boolean);
   if (!requests.length || requests.length>20) throw Error("Enter 1–20 exact tickers or CIKs.");
-  const companies = new Map();
+  const canonical = id => (typeof id==="string" || Number.isSafeInteger(id)) &&
+    /^\d{1,10}$/.test(id) && Number(id)>0 ? String(id).padStart(10,"0") : null;
+  const companies = new Map(), byIssuer = new Map(), byTicker = new Map();
+  for (const row of snapshot.rows) {
+    const cik = canonical(row?.cik);
+    if (!byIssuer.has(cik)) byIssuer.set(cik,[]);
+    byIssuer.get(cik).push(row);
+    if (!byTicker.has(row?.ticker)) byTicker.set(row?.ticker,new Set());
+    byTicker.get(row?.ticker).add(cik);
+  }
   for (const code of requests) {
-    const byCIK = /^\d{1,10}$/.test(code);
-    const ids = new Set(snapshot.rows.filter(r=>byCIK ? r.cik===code.padStart(10,"0") : r.ticker===code).map(r=>r.cik));
-    if (!ids.size) throw Error("No published match for "+code+". Check the ticker or CIK.");
-    if (ids.size!==1) throw Error("Multiple issuers match "+code+". Specify the CIK.");
-    const [cik] = ids;
-    if (typeof cik!=="string" || !/^\d{10}$/.test(cik) || !Number(cik)) throw Error("Invalid issuer identity.");
-    if (!companies.has(cik)) companies.set(cik,snapshot.rows.filter(r=>r.cik===cik));
+    const ids = byTicker.get(code);
+    const numeric = /^\d+$/.test(code);
+    if (!numeric && ids?.size>1) throw Error("Multiple issuers match "+code+". Specify the CIK.");
+    const cik = numeric ? canonical(code) : ids?.values().next().value;
+    if (cik===null) throw Error("Invalid issuer identity.");
+    const listings = byIssuer.get(cik);
+    if (!listings) throw Error("No published match for "+code+". Check the ticker or CIK.");
+    if (listings.some(r=>typeof r.ticker!=="string" || !/^[A-Z0-9][A-Z0-9._-]*$/.test(r.ticker)))
+      throw Error("Invalid listing identity.");
+    companies.set(cik,listings);
   }
 
   function extract(row, field, period) {
     const annual = period==="annual", q = row.quarterly_filing;
     const {key,tags,family} = field;
+    const cik = canonical(row.cik);
+    const belongs = record => record && (record.cik===undefined || canonical(record.cik)===cik) &&
+      (record.ticker===undefined || record.ticker===row.ticker) &&
+      (record.symbol===undefined || record.symbol===row.ticker) &&
+      (record.exchange===undefined || record.exchange===row.exchange) &&
+      (record.taxonomy===undefined || record.taxonomy==="us-gaap") &&
+      (record.currency===undefined || record.currency==="USD");
     let fact, value, start = null, end, form;
     if (annual) {
       fact = row.evidence?.[key];
       value = row.metrics?.[key];
       end = row.period_end;
-      form = "10-K or 10-K/A";
+      if (!belongs(fact) || (fact.key!==undefined && fact.key!==key) ||
+          (fact.value!==undefined && fact.value!==value) ||
+          (fact.basis!==undefined && fact.basis!==(family==="balance"?"year_end":"annual")) ||
+          (fact.form!==undefined && !["10-K","10-K/A"].includes(fact.form)) ||
+          (fact.unit!==undefined && fact.unit!=="USD")) return null;
+      form = fact.form ?? "10-K or 10-K/A";
+      const starts = row.period_starts;
+      if (starts!==undefined && (!starts || typeof starts!=="object" || Array.isArray(starts))) return null;
+      if (family==="balance") {
+        if (fact.start!=null || starts?.[key]!=null) return null;
+      } else if (starts!==undefined || fact.start!==undefined) {
+        // A legacy report can omit all start metadata. A declared start
+        // must describe this line and agree with any date on the receipt.
+        start = fact.start===undefined ? starts?.[key] : fact.start;
+        if (!publicFilingDay(start) || (starts?.[key]!==undefined && starts[key]!==start)) return null;
+      }
     } else {
       if (q?.status!=="available" || !["10-Q","10-Q/A"].includes(q.form) ||
-          (q.cik!=null && q.cik!==row.cik) || !Array.isArray(q.facts)) return null;
+          !belongs(q) || (q.end!==undefined && q.end!==q.period_end) || !Array.isArray(q.facts) ||
+          (q.excluded_facts!==undefined && (!Array.isArray(q.excluded_facts) ||
+            q.excluded_facts.some(f=>f?.key===key && f.basis===period &&
+              f.reason==="conflicting_observations")))) return null;
       const matches = q.facts.filter(f=>f?.key===key && f.basis===period);
       if (matches.length!==1) return null;
       [fact] = matches;
-      if (fact.accession!==q.accession || fact.filed!==q.filed || fact.end!==q.period_end ||
+      if (!belongs(fact) || (fact.form!==undefined && fact.form!==q.form) ||
+          fact.accession!==q.accession || fact.filed!==q.filed || fact.end!==q.period_end ||
           fact.unit!==(family==="shares" ? "shares" : "USD")) return null;
       value = fact.value;
       end = fact.end;
@@ -2476,22 +2517,24 @@ function evidenceTables(snapshot, input, before, basis, keys) {
       } else {
         start = fact.start;
         if (!publicFilingDay(start)) return null;
-        // Mirror filing_view's elapsed-day bands. Never substitute YTD for a quarter.
-        const days = (Date.parse(end)-Date.parse(start))/86400000;
-        if (period==="three_months" ? days<65 || days>105 : days<106 || days>310) return null;
       }
     }
-    const url = publishedIndex(row.cik,fact?.accession,fact?.filed,before);
+    const url = publishedIndex(cik,fact.accession,fact.filed,before);
     if (!url || !publicFilingDay(end) || fact.filed<end || !tags.includes(fact.tag) ||
         !Number.isFinite(value) || Math.abs(value)>Number.MAX_SAFE_INTEGER ||
         (family==="shares" && (!Number.isSafeInteger(value) || value<=0)) ||
-        (fact.cik!=null && fact.cik!==row.cik) || (fact.taxonomy!=null && fact.taxonomy!=="us-gaap") ||
-        (fact.currency!=null && (family==="shares" || fact.currency!=="USD")) ||
-        (fact.end!=null && fact.end!==end) ||
+        (family==="shares" && fact.currency!==undefined) ||
+        (fact.end!==undefined && fact.end!==end) ||
         (fact.source_url!=null && fact.source_url!==url && fact.source_url!==url+"l") ||
-        (annual && fact.form!=null && !["10-K","10-K/A"].includes(fact.form)) ||
-        (annual && fact.unit!=null && fact.unit!=="USD") ||
         (!annual && q.source_url!=null && q.source_url!==url && q.source_url!==url+"l")) return null;
+    if (start) {
+      // Use the same inclusive duration bands as the statement reader.
+      const days = 1+(Date.parse(end)-Date.parse(start))/86400000;
+      if ((annual && (days<350 || days>380)) ||
+          (period==="three_months" && (days<75 || days>105)) ||
+          (period==="year_to_date" && !((days>=165 && days<=205) || (days>=255 && days<=285))))
+        return null;
+    }
     return {value,form,start,end,tag:fact.tag,filed:fact.filed,accession:fact.accession,url};
   }
 
@@ -2619,7 +2662,7 @@ function mountEvidenceTables() {
     tb("Clear fields",()=>{for (const box of boxes) box.checked = false; update();}),prev,next,save);
   panel.append(tn("p","SEC EDGAR · latest published annual facts and selected 10-Q or 10-Q/A facts per issuer. "+
     "Only supported field and period combinations appear. Earlier cutoffs withhold later filings without reconstructing prior versions. "+
-    "Annual start dates and exact annual form variants are unavailable. Weighted shares differ from outstanding shares. "+
+    "Earlier reports can lack annual start dates or the exact annual form. Weighted shares differ from outstanding shares. "+
     "This table reads the public snapshot without using your private library.","val-note"),controls,checks,actions,status,output);
   update();
 }

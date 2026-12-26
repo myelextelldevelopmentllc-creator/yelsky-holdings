@@ -71,3 +71,78 @@ test("reject mismatched filing, tag, taxonomy, unit, duration or duplicated quar
   for(const change of [{unit:"EUR"},{form:"10-Q"},{end:"2025-12-30"},{source_url:"https://example.invalid/"},{tag:"RevenueFake"},{filed:"2025-11-01"},{accession:"invalid"}])
     assert.equal(read({evidence:{revenue:{...proof,...change}}},["revenue"],"annual")[0].value,undefined);
 });
+
+test("annual flows bind a retained or direct start, balance sheets remain instant",()=>{
+  const annual = (fact,extra={})=>read({evidence:{revenue:fact},...extra},["revenue"],"annual")[0];
+  const starts = {period_starts:{revenue:"2025-01-01"}};
+  assert.equal(annual(proof).start,null); // older snapshot without starts
+  assert.equal(annual(proof,starts).start,"2025-01-01");
+  assert.equal(annual({...proof,start:"2025-01-01",form:"10-K/A"}).form,"10-K/A");
+  assert.equal(annual({...proof,start:"2025-01-01"}).start,"2025-01-01");
+  for (const start of ["2024-12-17","2025-01-16"])
+    assert.equal(annual({...proof,start}).value,156);
+  for (const start of ["2024-12-16","2025-01-17","2025-02-29","2025-10-01","",null,[]])
+    assert.equal(annual({...proof,start}).value,undefined);
+  for (const period_starts of [[],null,"bad",{},{revenue:"2025-10-01"},{revenue:"2025-02-29"}])
+    assert.equal(annual(proof,{period_starts}).value,undefined);
+  assert.equal(annual({...proof,start:"2025-01-02"},starts).value,undefined);
+  const balance={metrics:{assets:150},evidence:{assets:{...proof,tag:"Assets"}}};
+  assert.equal(read(balance,["assets"],"annual")[0].value,150);
+  assert.equal(read({...balance,period_starts:{assets:"2025-01-01"}},["assets"],"annual")[0].value,undefined);
+  balance.evidence.assets.start="2025-01-01";
+  assert.equal(read(balance,["assets"],"annual")[0].value,undefined);
+});
+
+test("quarter and year-to-date durations are inclusive and cannot be interchanged",()=>{
+  const length = (basis,days)=>{
+    const start = new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
+    return read({quarterly_filing:{...row.quarterly_filing,facts:[{...q,basis,start}]}},["revenue"],basis)[0];
+  };
+  for (const [basis,valid,invalid] of [
+    ["three_months",[75,91,105],[66,74,106,165,273]],
+    ["year_to_date",[165,182,205,255,273,285],[105,107,164,206,254,286,310]]]) {
+    for (const days of valid) assert.equal(length(basis,days).value,0,basis+" "+days);
+    for (const days of invalid) {
+      const result=length(basis,days);
+      for (const field of ["value","start","end","accession","filed","url"])
+        assert.equal(result[field],undefined,basis+" "+days+" "+field);
+    }
+  }
+});
+
+test("issuer numbers agree across receipts, fields, forms and listings",()=>{
+  const quarter=(fact,filing={})=>read({quarterly_filing:{...row.quarterly_filing,...filing,facts:[fact]}})[0];
+  assert.equal(quarter({...q,cik:2},{cik:"2"}).value,0);
+  assert.equal(read({evidence:{revenue:{...proof,cik:2}}},["revenue"],"annual")[0].value,156);
+  for (const patch of [{cik:3},{cik:true},{cik:null},{ticker:"WRONG"},{symbol:"WRONG"},{exchange:"N"},
+      {taxonomy:"ifrs-full"},{currency:"EUR"},{end:"2026-09-29"}]) {
+    assert.equal(quarter(q,patch).value,undefined);
+    assert.equal(quarter({...q,...patch}).value,undefined);
+    assert.equal(read({evidence:{revenue:{...proof,...patch}}},["revenue"],"annual")[0].value,undefined);
+  }
+  for (const patch of [{form:"10-K"},{form:"10-Q"},{source_url:index.replace("/2/","/3/")}])
+    assert.equal(quarter({...q,...patch}).value,undefined);
+  for (const patch of [{key:"assets"},{value:155},{basis:"three_months"},{accession:"0000000000-26-000000"}])
+    assert.equal(read({evidence:{revenue:{...proof,...patch}}},["revenue"],"annual")[0].value,undefined);
+  const conflict={excluded_facts:[{key:q.key,basis:q.basis,reason:"conflicting_observations"}]};
+  assert.equal(quarter(q,conflict).value,undefined);
+  const first={...row,period_starts:{revenue:"2025-01-01"}};
+  const second={...row,ticker:"SYN.B",period_starts:{revenue:"2025-01-02"}};
+  const results=extract({...snapshot,rows:[first,second]},"SYN 2 SYN.B",snapshot.as_of,"annual",["revenue"]);
+  assert.equal(results.length,1);
+  assert.equal(results[0].status,"Listing conflict");
+  assert.equal(results[0].url,undefined);
+});
+
+test("bounded exact selection rejects forged or duplicate controls",()=>{
+  for (const malformed of [null,[],42,"",Array(21).fill("SYN").join(" "),"0","0000000000"])
+    assert.throws(()=>extract(snapshot,malformed,snapshot.as_of,"all",["revenue"]));
+  for(const sec_issuers of [-1,true,"1",1.5]) assert.throws(()=>readSnapshot({...snapshot,sec_issuers}));
+  function readSnapshot(s){return extract(s,"SYN",s.as_of,"annual",["revenue"]);}
+  for(const ticker of ["=SYN","SYN\nBAD","SYN,ERR",""]){
+    assert.throws(()=>extract({...snapshot,rows:[{...row,ticker}]},"2",snapshot.as_of,"all",["revenue"]));
+  }
+  const numeric = readSnapshot({...snapshot,rows:[{...row,cik:2}]});
+  assert.equal(numeric[0].cik,cik);
+  assert.equal(numeric[0].value,156);
+});
