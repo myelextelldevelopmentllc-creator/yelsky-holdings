@@ -34,10 +34,11 @@ export function electricity(data,now=new Date()) {
        typeof r.period!=="string" || !/^20\d\d-(0[1-9]|1[0-2])$/.test(r.period) ||
        r.period>latest || seen.has(r.period)) throw Error();
     seen.add(r.period);
-    if(r.price==null||r.price==="") continue;
+    if(!Object.hasOwn(r,"price")) throw Error();
+    if(r.price===null||r.price==="") continue;
     if(r["price-units"]!=="cents per kilowatthour"||
        (typeof r.price!=="number" && typeof r.price!=="string")||
-       !/^[0-9]{1,3}(?:\.\d+)?$/.test(String(r.price))||Number(r.price)<=0) throw Error();
+       !/^[0-9]{1,3}(?:\.\d+)?$/.test(String(r.price))||Number(r.price)<=0||Number(r.price)>=1000) throw Error();
     rows.set(r.period,Number(r.price));
   }
   const sorted=[...rows].sort(([a],[b])=>a.localeCompare(b)).slice(-6);
@@ -72,21 +73,48 @@ export function trade(data) {
   }
   return found===true;
 }
+// JSON.parse keeps only the final value for a repeated member. Validate JSON
+// syntax first, then walk string tokens in the same bounded response so escaped
+// aliases and duplicate keys are caught before either agency inspects a value.
+function agencyDocument(text) {
+  const data=JSON.parse(text), stack=[];
+  for(let i=0;i<text.length;i++) {
+    const ch=text[i];
+    if(ch==="{" || ch==="[") {
+      if(stack.length>=32) throw Error();
+      stack.push(ch==="{"?new Set():null);
+    } else if(ch==="}" || ch==="]") {
+      stack.pop();
+    } else if(ch==='"') {
+      const start=i;
+      for(i++;i<text.length && text[i]!=='"';i++) if(text[i]==="\\") i++;
+      let after=i+1;
+      while(after<text.length && /\s/.test(text[after])) after++;
+      if(text[after]!==":") continue;
+      const name=JSON.parse(text.slice(start,i+1)), record=stack.at(-1);
+      if(record.has(name)) throw Error();
+      record.add(name);
+    }
+  }
+  return data;
+}
+
 async function read(url,headers,parse) {
   try {
     const response=await fetch(url,{headers:{"Accept":"application/json",...headers},
       redirect:"manual",cache:"no-store",signal:AbortSignal.timeout(30000)});
     if(!response.ok) return {status:String(response.status)};
     if(!response.body) return {status:"schema"};
-    const stream=response.body.getReader(), decoder=new TextDecoder();
+    const stream=response.body.getReader(), decoder=new TextDecoder("utf-8",{fatal:true});
     let size=0,text="";
     while(true) {
       const {done,value}=await stream.read();
       if(done) break;
       if((size+=value.length)>262144) {await stream.cancel();return {status:"schema"};}
-      text+=decoder.decode(value,{stream:true});
+      try {text+=decoder.decode(value,{stream:true});}
+      catch {await stream.cancel();return {status:"schema"};}
     }
-    try {return parse(JSON.parse(text+decoder.decode()));}
+    try {return parse(agencyDocument(text+decoder.decode()));}
     catch {return {status:"schema"};}
   } catch {return {status:"network"};}
 }
