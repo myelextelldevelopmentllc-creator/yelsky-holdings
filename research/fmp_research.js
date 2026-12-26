@@ -1636,26 +1636,69 @@ function filingDocument(index,file) {
   return index.slice(0,index.lastIndexOf("/")+1)+file;
 }
 
-// Closed set of transcribed original forms. Do not attach their comparative
-// columns to an earlier filing, or silently replace them with later XBRL facts.
+// The reviewed terms belong to the exact original forms in annual_disclosures.
+// Never create an annual table from an issuer identifier or a history alone.
+// Years are newest first. Keep both the units and tax benefit signs as filed.
+function annualNoteOriginals() {
+  return [
+    {cik:"0000789019",accession:"0001193125-26-323660",filed:"2026-07-29",accepted:"2026-07-29 16:08:01",
+      document:"msft-20260630.htm",ends:["2026-06-30","2025-06-30","2024-06-30","2023-06-30"],
+      sales:[331839,281724,245122],expense:[12405,11974,10734],benefit:[2089,2027,1826],note:17,
+      awards:"Nonvested stock awards",unit:"million shares",counts:[82,41,-35,-10,78],
+      grantValues:[347.44,471,342.98,384.57,409.94],unrecognized:24.8,years:3,
+      vesting:"Stock awards generally vest over four or five years. Grants already include one million performance stock units covering target awards and above-target adjustments.",
+      due:[9250,0,2001,0,500,34385],face:[46136,49206],current:[9227,2999],
+      carrying:[40294,43151],noncurrent:[31067,40152],fairValue:[36.5,40.4],
+      adjustments:[["Discount and issuance costs",-1081,-1155],["Hedge fair value adjustment",-11,-36],
+        ["Premium on debt exchange",-4750,-4864]],
+      scope:"Long-term debt maturities including the current portion.",
+      terms:"Senior unsecured obligations. Interest is due twice a year, or annually on euro debt."},
+    {cik:"0000320193",accession:"0000320193-26-000026",filed:"2026-11-03",accepted:"2026-11-03 08:05:15",
+      document:"aapl-20260926.htm",ends:["2026-09-26","2025-09-27","2024-09-28","2023-09-30"],
+      sales:[478834,416161,391035],expense:[13789,12863,11688],benefit:[-3917,-3602,-3350],note:12,
+      awards:"Restricted stock units",unit:"thousand RSUs",counts:[151574,75538,-73529,-11178,142405],
+      grantValues:[189.75,260.81,185.44,215.25,227.67],unrecognized:24.1,years:2.6,
+      vesting:"Under the 2022 plan, RSUs generally vest over four years of service and settle one share per unit. The company withholds shares for taxes on most vested units.",
+      due:[9991,9300,5175,4956,3750,45506],face:[78678,91281],current:[9906,12350],
+      carrying:[78114,90678],noncurrent:[68208,78328],fairValue:[64,80.4],
+      adjustments:[["Net premium, discount and issuance costs",-277,-309],["Hedge fair value adjustment",-287,-294]],
+      scope:"Term debt principal at fiscal year end.",
+      terms:"Senior unsecured notes pay interest in arrears. Fixed rates range from 0.500% to 4.850%. Excludes commercial paper."}
+  ];
+}
+
+function annualNoteCutoff(before) {
+  if(!publicFilingDay(before)) return false;
+  return typeof report==="undefined" || publicFilingDay(report?.as_of) && before<=report.as_of;
+}
+
+function annualNoteStart(source,i) {
+  return new Date(Date.parse(source.ends[i+1])+86400000).toISOString().slice(0,10);
+}
+
 function annualDisclosure(tables,cik,before) {
-  const forms={
-    "0000789019":["0001193125-26-323660","2026-07-29","2026-06-30","msft-20260630.htm"],
-    "0000320193":["0000320193-26-000026","2026-11-03","2026-09-26","aapl-20260926.htm"]
-  };
-  if(!Array.isArray(tables) || !Object.hasOwn(forms,cik)) return null;
+  const source=annualNoteOriginals().find(d=>d.cik===cik);
+  if(!source || !Array.isArray(tables) || !annualNoteCutoff(before)) return null;
   const matches=tables.filter(d=>d?.cik===cik);
   if(matches.length!==1) return null;
-  const d=matches[0], [accession,filed,end,document]=forms[cik];
+  const d=matches[0], {accession,filed,document}=source;
   const url=publishedIndex(cik,d.accession,d.filed,before);
   if(!url || d.form!=="10-K" || d.unit!=="USD millions" || d.accession!==accession ||
-     d.filed!==filed || d.end!==end || d.document!==document) return null;
-  const series=(v,n)=>Array.isArray(v) && v.length===n && v.every(x=>Number.isSafeInteger(x) && x>=0);
+     d.filed!==filed || d.end!==source.ends[0] || d.document!==document ||
+     (d.currency!==undefined && d.currency!=="USD") ||
+     (d.start!==undefined && d.start!==annualNoteStart(source,0)) ||
+     (d.accepted!==undefined && d.accepted!==source.accepted) ||
+     annualNoteConflicts({annual_notes:[d]}).size) return null;
+  const series=(v,n)=>Array.isArray(v) && v.length===n && [...v].every(x=>Number.isSafeInteger(x) && x>=0);
   const note=s=>Number.isSafeInteger(s?.note) && s.note>0 && s.note<100;
-  if(!series(d.sales,3) || d.sales.includes(0) || !note(d.compensation) ||
-     !series(d.compensation.expense,3) || !note(d.debt) || !series(d.debt.principal,6) ||
-     !Number.isSafeInteger(d.debt.total) || d.debt.principal.reduce((s,x)=>s+x,0)!==d.debt.total ||
-     typeof d.debt.scope!=="string") return null;
+  const same=(values,original)=>series(values,original.length) && original.every((v,i)=>values[i]===v);
+  if(!same(d.sales,source.sales) || d.compensation?.note!==source.note ||
+     !same(d.compensation.expense,source.expense) || d.debt?.note!==10 ||
+     !same(d.debt.principal,source.due) || d.debt.total!==source.face[0] ||
+     d.debt.principal.reduce((s,x)=>s+x,0)!==d.debt.total || d.debt.scope!==source.scope ||
+     source.counts.slice(0,4).reduce((s,x)=>s+x,0)!==source.counts[4] ||
+     source.carrying.some((v,i)=>v!==source.current[i]+source.noncurrent[i] ||
+       v!==source.adjustments.reduce((s,row)=>s+row[i+1],source.face[i]))) return null;
   for(const cut of [d.segments,d.geography,d.products]) {
     if(!note(cut) || typeof cut.scope!=="string" || !cut.rows || typeof cut.rows!=="object" ||
        Array.isArray(cut.rows) || !Object.keys(cut.rows).every(k=>k.trim().length && k.length<120)) return null;
@@ -1663,37 +1706,180 @@ function annualDisclosure(tables,cik,before) {
     if(!amounts.every(x=>series(x,3)) ||
        d.sales.some((total,i)=>amounts.reduce((s,x)=>s+x[i],0)!==total)) return null;
   }
-  return {...d,url,primary:filingDocument(url,document)};
+  return {...d,url,primary:filingDocument(url,document),source};
+}
+
+// Reconcile every claim before the selected-date or period filter. A later
+// date or another form for an accession cannot revive a backdated copy.
+function annualNoteConflicts(row) {
+  const records=row.annual_notes, bad=typeof filingDateConflicts==="function"?
+    filingDateConflicts([row,{evidence:records}],typeof publishedFilingDays==="undefined"?undefined:publishedFilingDays):
+    new Set();
+  const forms=new Map(),days=new Map();
+  function check(item) {
+    const id=item?.accession;
+    if(typeof id!=="string") return;
+    if(item.form!=null) {
+      if(forms.has(id) && forms.get(id)!==item.form) bad.add(id);
+      forms.set(id,item.form);
+    }
+    for(const key of ["filed","filingDate","filing_date","filedDate","filed_date","sharesFiled","shares_filed"]){
+      const day=item[key];
+      if(day==null) continue;
+      if(!publicFilingDay(day) || days.has(id) && days.get(id)!==day) bad.add(id);
+      days.set(id,day);
+    }
+  }
+  for(const r of records){
+    check(r);
+    if(typeof r?.accession==="string" && (!publicFilingDay(r.filed) || !["10-K","10-K/A"].includes(r.form)))
+      bad.add(r.accession);
+  }
+  // Include form declarations and support the standalone filing reader.
+  const group=o=>Object.values(o||{}).forEach(r=>Array.isArray(r)?r.forEach(check):check(r));
+  for(const h of [row,...(row.history||[])]){
+    for(const g of [h?.evidence,h?.other_observations,h?.conflicting_observations,
+      h?.comparative_facts,h?.revenue_review?.observations]) group(g);
+  }
+  const q=row.quarterly_filing;
+  for(const receipt of [q,row.reported_shares,row.market_cap_provenance])check(receipt);
+  for(const g of [q?.facts,q?.other_observations,q?.comparative_facts,q?.excluded_facts,
+    row.event_evidence,row.trailing?.evidence,row.cash_basis?.periods]) group(g);
+  return bad;
 }
 
 function annualNoteFacts(row,before) {
-  if(!Array.isArray(row.annual_notes) || !Array.isArray(row.history)) return [];
-  const periods=new Set(row.history.map(h=>h?.period_end));
-  const groups=new Map(),editions=new Map(),ambiguous=new Set();
+  if(!annualNoteCutoff(before) || typeof row?.cik!=="string" || !Array.isArray(row.annual_notes) ||
+     !Array.isArray(row.history) || row.history.length>30) return [];
+  const periods=new Map(),groups=new Map(),originals=annualNoteOriginals();
+  const bad=annualNoteConflicts(row);
+  for(const year of row.history){
+    const end=year?.period_end;
+    if(!publicFilingDay(end)) continue;
+    periods.set(end,!periods.has(end) && filingIssuerMatches(year.cik,row.cik)?year:null);
+  }
   for(const item of row.annual_notes) {
-    if(item?.cik!==row.cik || item.unit!=="USD" || item.taxonomy!=="us-gaap" ||
-       !["10-K","10-K/A"].includes(item.form)) continue;
+    if(item?.cik!==row.cik || bad.has(item.accession)) continue;
     const {end,accession,filed,start,principal,expense}=item;
-    const url=publishedIndex(row.cik,accession,filed,before);
-    if(!url || !periods.has(end) || !publicFilingDay(end) || end>filed) continue;
-    const key=accession+"/"+end,edition=filed+"/"+item.form;
-    if(editions.has(accession) && editions.get(accession)!==edition) ambiguous.add(accession);
-    editions.set(accession,edition);
+    const url=publishedIndex(row.cik,accession,filed,before),year=periods.get(end);
+    if(!url || !year || end>filed) continue;
+    const key=accession+"/"+end;
     if(groups.has(key)) {groups.set(key,null);continue;}
+    groups.set(key,null);
+    if(item.unit!=="USD" || item.taxonomy!=="us-gaap" ||
+       (item.currency!==undefined && item.currency!=="USD")) continue;
+    // A separate amendment for the reviewed fiscal year cannot precede
+    // its original. Earlier years keep their own, independent filing days.
+    if(originals.some(r=>r.cik===row.cik && r.ends[0]===end && filed<r.filed)) continue;
+    const source=originals.find(r=>r.accession===accession),column=source?.ends.indexOf(end);
+    if(source && (source.cik!==row.cik || source.filed!==filed || item.form!=="10-K" ||
+       (item.document!==undefined && item.document!==source.document) ||
+       (item.accepted!==undefined && item.accepted!==source.accepted) || column<0 || column>=3)) continue;
     const value=x=>Number.isFinite(x) && Math.abs(x)<=Number.MAX_SAFE_INTEGER;
     const days=publicFilingDay(start)?1+(Date.parse(end)-Date.parse(start))/86400000:0;
-    const comp=value(expense) && days>=350 && days<=380;
+    // Only use the submitted expense start. An opening balance or the
+    // source form can corroborate that date, never supply a missing one.
+    const previous=[...periods.keys()].filter(t=>t<end).sort().at(-1);
+    const gap=(Date.parse(end)-Date.parse(previous))/86400000;
+    const comp=value(expense) && days>=350 && days<=380 &&
+      (!(gap>=350 && gap<=380) || Date.parse(start)-Date.parse(previous)===86400000) &&
+      ["revenue","net_income","operating_cash","operating_income"].every(k=>
+        [year.period_starts?.[k],year.evidence?.[k]?.start].every(d=>d==null || d===start)) &&
+      (!source || start===annualNoteStart(source,column) && expense===source.expense[column]*1e6);
     const debt=Array.isArray(principal) && principal.length===6 && principal.some(value) &&
-      principal.every(x=>x===null || value(x) && x>=0);
-    groups.set(key,comp || debt ? {end,accession,filed,url,form:item.form,
-      start:comp?start:null,expense:comp?expense:null,principal:debt?principal:null} : null);
+      [...principal].every((x,i)=>x===null || value(x) && x>=0 &&
+        (!source || column===0 && x===source.due[i]*1e6));
+    const total=debt && principal.every(value)?principal.reduce((s,x)=>s+x,0):null;
+    if(comp || debt) groups.set(key,{end,accession,filed,url,form:item.form,
+      start:comp?start:null,expense:comp?expense:null,principal:debt?[...principal]:null,
+      total:value(total)?total:null});
   }
-  return [...groups.values()].filter(r=>r && !ambiguous.has(r.accession))
+  const facts=[...groups.values()].filter(Boolean)
     .sort((a,b)=>b.filed.localeCompare(a.filed) || b.end.localeCompare(a.end) ||
       a.accession.localeCompare(b.accession));
+  // Compare overlapping observations, never null with zero or two different
+  // duration starts. Distinct originals and amendments stay visible together.
+  const amounts=new Map();
+  function track(id,x) {
+    if(!amounts.has(id)) amounts.set(id,new Set());
+    amounts.get(id).add(x);
+  }
+  for(const r of facts){
+    if(r.expense!=null) track(r.end+"/"+r.start,r.expense);
+    r.principal?.forEach((v,i)=>{if(v!==null) track(r.end+"/"+i,v);});
+  }
+  return facts.map(r=>({...r,
+    expenseDiffers:r.expense!=null && amounts.get(r.end+"/"+r.start).size>1,
+    principalDiffers:!!r.principal?.some((v,i)=>v!==null && amounts.get(r.end+"/"+i).size>1)}));
 }
 
-function mountAnnualNotes(host,table,facts,link) {
+// Express each derived number once for both the panel and its CSV. Principal
+// due, carrying value, estimated fair value and award quantities have distinct
+// bases. Do not use one to populate another.
+function annualNoteMeasures(table) {
+  const s=table.source;
+  const compensation=s.expense.map((amount,i)=>[annualNoteStart(s,i),s.ends[i],amount,s.benefit[i],
+    amount-Math.abs(s.benefit[i])]);
+  const movements=["Opening balance","Granted","Vested","Forfeited","Closing balance"]
+    .map((label,i)=>[label,s.counts[i],s.grantValues[i]]);
+  const debt=[["Principal",...s.face],...s.adjustments,["Carrying amount",...s.carrying],
+    ["Current portion",...s.current],["Noncurrent portion",...s.noncurrent]];
+  return {compensation,movements,debt,gap:s.due[0]-s.current[0]};
+}
+
+function annualNoteCSV(row,tables,before,snapshot) {
+  if(!annualNoteCutoff(snapshot) || !publicFilingDay(before) || before>snapshot) return [];
+  const table=annualDisclosure(tables,row?.cik,before),facts=annualNoteFacts(row,before);
+  if(!table && !facts.length) return [];
+  const rows=[["Issuer CIK","Report as of","Filed before","Source","Form","Accession","Filed",
+    "Accepted per SEC index","Start","End or instant","Measure","Units","Value","Basis or terms",
+    "Primary document","Filing index"]];
+  function put(record,source,start,end,label,unit,value,basis="Reported"){
+    rows.push([row.cik,snapshot,before,source,record.form,record.accession,record.filed,
+      record.source?.accepted||"",start||"",end,label,unit,value,basis,record.primary||"",record.url]);
+  }
+  if(table){
+    const s=table.source, {compensation,movements,debt,gap}=annualNoteMeasures(table);
+    const stock="10-K Note "+s.note, debtNote="10-K Note 10", usd="USD millions";
+    for(const [start,end,expense,benefit,net] of compensation){
+      put(table,stock,start,end,"Share-based expense",usd,expense);
+      put(table,stock,start,end,"Income tax benefit",usd,benefit,"Reported sign");
+      put(table,stock,start,end,"Expense less benefit",usd,net,"Calculated as expense less the absolute benefit");
+    }
+    for(const [label,count,fair] of movements){
+      const start=label==="Opening balance" || label==="Closing balance"?"":annualNoteStart(s,0);
+      const end=label==="Opening balance"?s.ends[1]:table.end;
+      put(table,stock,start,end,s.awards+" · "+label,s.unit,count,s.vesting);
+      put(table,stock,start,end,label+" · weighted-average grant-date fair value","USD per award",fair);
+    }
+    put(table,stock,"",table.end,"Unrecognized compensation cost","USD billions",s.unrecognized,s.awards);
+    put(table,stock,"",table.end,"Expected recognition period","years",s.years,"Reported weighted average");
+    for(let i=0;i<2;i++){
+      for(const [label,...amounts] of debt)
+        put(table,debtNote,"",s.ends[i],label,usd,amounts[i],label==="Current portion"?
+          "Current amount shown as a positive balance":s.scope);
+      put(table,debtNote,"",s.ends[i],"Estimated fair value","USD billions",s.fairValue[i],"Level 2");
+    }
+    const first=Number(table.end.slice(0,4))+1;
+    s.due.forEach((n,i)=>put(table,debtNote,"",table.end,"Principal due · "+(i===5?"Thereafter":"FY "+(first+i)),usd,n,s.terms));
+    put(table,debtNote,"",table.end,"Next fiscal year principal less current carrying amount",usd,gap,"Calculated difference");
+  }
+  for(const r of facts){
+    const repeated="Different amounts across filings. Check each source";
+    if(r.expense!=null) put(r,"SEC Companyfacts",r.start,r.end,"ShareBasedCompensation","USD",r.expense,
+      r.expenseDiffers?repeated:"Reported");
+    if(r.principal){
+      const names=["Next 12 months","Year 2","Year 3","Year 4","Year 5","After year 5"];
+      r.principal.forEach((amount,i)=>put(r,"SEC Companyfacts","",r.end,"Principal · "+names[i],
+        "USD",amount,amount===null?"Missing":r.principalDiffers?repeated:"Reported"));
+      put(r,"SEC Companyfacts","",r.end,"Total principal","USD",r.total,
+        r.total===null?"Total withheld":"Calculated from six amounts in this filing");
+    }
+  }
+  return rows;
+}
+
+function mountAnnualNotes(host,table,facts,link,context) {
   if(!table && !facts.length) return;
   const panel=valElement("details"),control=valElement("select"),output=valElement("div");
   panel.id="annual-filing-notes";
@@ -1706,17 +1892,34 @@ function mountAnnualNotes(host,table,facts,link) {
     control.add(new Option(name,name));
     draw.set(name,render);
   }
+  if(context){
+    const {row,tables,before,snapshot}=context;
+    const count=new Set(facts.map(r=>r.accession)).size;
+    const status=valElement("p","Filed before "+before+" · report as of "+snapshot+" · "+
+      (table?"One original report":"No original note table")+" · "+count+" Companyfacts filing"+
+      (count===1?"":"s")+". The sources can repeat a figure. Do not add them together.","val-note");
+    const download=valElement("button","Download debt and compensation CSV","btn secondary");
+    download.type="button";
+    control.style.maxWidth=download.style.maxWidth="100%";
+    download.style.whiteSpace="normal";
+    download.onclick=()=>{
+      const rows=annualNoteCSV(row,tables,before,snapshot);
+      if(rows.length) terminalCSV(rows,"sec-annual-notes-"+row.cik+"-before-"+before+".csv");
+    };
+    panel.append(status,download);
+  }
   if(table) {
-    const year=Number(table.end.slice(0,4));
+    const year=Number(table.end.slice(0,4)),s=table.source;
+    const {compensation,movements,debt:carrying,gap}=annualNoteMeasures(table);
     function source(section) {
       const line=valElement("p","Historical 10-K · fiscal year ended "+table.end+
-        " · filed "+table.filed+" · USD millions · ","val-note");
+        " · filed "+table.filed+" · accepted "+s.accepted+" per SEC index · USD millions unless stated · ","val-note");
       line.append(link("Note "+section.note+" in 10-K ↗",table.primary)," · ",link(table.accession,table.url));
       output.append(line,valElement("p","Original filing. Check subsequent amendments separately. "+
         (section.scope||""),"val-note"));
     }
     function trends(section,rows,title) {
-      source(section);
+      if(section!==table.compensation) source(section);
       const series=(name,values)=>[name,...values.map(fmt),fmt(values[0]-values[1]),percent(values[0],table.sales[0])];
       const lines=Object.entries(rows).map(([name,values])=>series(name,values));
       if(section!==table.compensation) lines.push(series("Consolidated revenue",table.sales));
@@ -1725,9 +1928,32 @@ function mountAnnualNotes(host,table,facts,link) {
     }
     for(const [title,section] of [["Reportable segments",table.segments],["Geographic revenue",table.geography],
       ["Products and services",table.products]]) add(title,()=>trends(section,section.rows,title));
-    add("Stock compensation",()=>trends(table.compensation,{"Share-based expense":table.compensation.expense},"Expense"));
+    add("Stock compensation",()=>{
+      source(table.compensation);
+      output.append(valElement("h4","Expense and income tax benefit"),
+        terminalTable(["From","Through","Expense","Benefit as filed","Expense less benefit"],
+          compensation.map(([start,end,...values])=>[start,end,...values.map(fmt)])),
+        valElement("p","The last column subtracts the magnitude of the reported benefit once. "+
+          "This calculation does not measure cash tax savings.","val-note"),
+        valElement("h4",s.awards+" · "+annualNoteStart(s,0)+" through "+s.ends[0]),
+        terminalTable(["Activity",s.unit,"Weighted-average grant-date fair value · USD"],
+          movements.map(([label,count,fair])=>[label,fmt(count),fair.toFixed(2)])),
+        valElement("p",s.vesting+" Opening plus grants less vesting and forfeitures reconciles to "+
+          fmt(s.counts[4])+" "+s.unit+". These movements do not determine dilution.","val-note"),
+        valElement("p","Unrecognized cost at "+table.end+" was USD "+s.unrecognized+
+          " billion. Management expected recognition over a weighted average of "+s.years+" years.","val-note"));
+      trends(table.compensation,{"Share-based expense":table.compensation.expense},"Expense");
+    });
     add("Debt maturities",()=>{
       source(table.debt);
+      output.append(valElement("h4","From principal to carrying amount"),
+        terminalTable(["USD millions",s.ends[0],s.ends[1]],carrying.map(([label,...values])=>[label,...values.map(fmt)])),
+        valElement("p","Principal plus signed adjustments equals the carrying amount. Current and noncurrent portions "+
+          "are positive balances. The issuer estimated Level 2 fair value at USD "+s.fairValue[0].toFixed(1)+
+          " billion and USD "+s.fairValue[1].toFixed(1)+" billion, respectively.","val-note"),
+        valElement("h4","Principal due at "+table.end),
+        valElement("p",s.terms+" Next fiscal year principal less the current carrying amount is USD "+
+          fmt(gap)+" million. The schedule excludes future interest.","val-note"));
       const rows=table.debt.principal.map((x,i)=>[i===5?"Thereafter":"FY "+(year+i+1),fmt(x),percent(x,table.debt.total)]);
       rows.push(["Total principal",fmt(table.debt.total),percent(table.debt.total,table.debt.total)]);
       output.append(terminalTable(["Maturity","Principal · USD millions","Share of principal"],rows));
@@ -1735,15 +1961,19 @@ function mountAnnualNotes(host,table,facts,link) {
   }
   const receipt=r=>link(r.form+" · "+r.accession,r.url);
   const expense=facts.filter(r=>r.expense!==null),debt=facts.filter(r=>r.principal);
+  const review=differs=>differs?"Amounts differ · compare filings":"—";
   if(expense.length) add("Stock compensation by filing",()=>{
-    output.append(valElement("p","SEC Companyfacts · ShareBasedCompensation · USD. Comparative periods can recur across filings.","val-note"),
-      terminalTable(["Filed","From","Through","Expense · USD","SEC index"],
-        expense.map(r=>[r.filed,r.start,r.end,fmt(r.expense),receipt(r)])));
+    output.append(valElement("p","SEC Companyfacts · ShareBasedCompensation · USD. Compare the same fiscal dates. "+
+      "An amendment or changed value alone does not establish a restatement.","val-note"),
+      terminalTable(["Filed","From","Through","Expense · USD","SEC index","Review"],
+        expense.map(r=>[r.filed,r.start,r.end,fmt(r.expense),receipt(r),review(r.expenseDiffers)])));
   });
   if(debt.length) add("Principal by filing",()=>{
-    output.append(valElement("p","SEC Companyfacts · long-term principal due from each period end · USD. Missing buckets remain unknown. Each row uses one filing.","val-note"),
-      terminalTable(["Filed","As of","Next 12 mo","Year 2","Year 3","Year 4","Year 5","After year 5","SEC index"],
-        debt.map(r=>[r.filed,r.end,...r.principal.map(fmt),receipt(r)])));
+    output.append(valElement("p","SEC Companyfacts · long-term principal due from each period end · USD. "+
+      "A total needs all six amounts in one filing. Changes compare overlapping buckets only and do not establish a restatement.","val-note"),
+      terminalTable(["Filed","As of","Next 12 mo","Year 2","Year 3","Year 4","Year 5","After year 5","SEC index","Coverage","Total","Review"],
+        debt.map(r=>[r.filed,r.end,...r.principal.map(fmt),receipt(r),r.principal.filter(Number.isFinite).length+" / 6",
+          fmt(r.total),review(r.principalDiffers)])));
   });
   control.onchange=()=>{output.replaceChildren();draw.get(control.value)();};
   control.onchange();
@@ -1973,7 +2203,7 @@ function mountPublicFilings(host,row,cutoff) {
     workforce.append(valElement("summary","Workforce disclosures · SEC Item 2.05"),scope,filings);
     workforce.open=allWorkforce || workforceFilings(cik,through).length>0 || workforceHistory(cik,through).length>0;
     showWorkforce();
-    mountAnnualNotes(timeline,annual,notes,link);
+    mountAnnualNotes(timeline,annual,notes,link,{row,tables:report.annual_disclosures,before:through,snapshot:cutoff});
     if(segments) mountSegmentResults(timeline,segments);
     else timeline.append(valElement("p","Segment results withheld. Check the source, period and consolidated totals.","val-alert"));
     timeline.append(workforce);
