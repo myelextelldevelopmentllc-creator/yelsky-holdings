@@ -179,7 +179,10 @@ class TransportReceiptBrowser(unittest.TestCase):
         stamp = 1798000000000
         identifier = "MMSI 230001234"
         first, second = (26, 27) if width == 1440 else (27, 26)
-        sequence = [(0, 25), (60, first), (60, second), (30, 28), (240, 29), None, (2280, 30)]
+        mixed = [(2340, 31.5, 0), (2400, 32, 0)]
+        sequence = [[(0, 25, 0)], [(60, first, 0)], [(60, second, 0)], [(30, 28, 0)],
+                    [(240, 29, 0)], None, [(2280, 30, 0)], [(2340, 31, 0)],
+                    mixed if width == 390 else mixed[::-1], [], [(2400, 32, 5)], [(2580, 32.5, 0)]]
 
         def intercept(route):
             url = route.request.url
@@ -193,10 +196,11 @@ class TransportReceiptBrowser(unittest.TestCase):
             if sequence[n] is None:
                 return route.fulfill(status=429, headers={**headers, "Retry-After": "1980",
                                       "Access-Control-Expose-Headers": "Retry-After"})
-            second_seen, longitude = sequence[n]
-            point = {"id": identifier, "lon": longitude, "lat": 60, "time": stamp+second_seen*1000}
+            points = [{"id": identifier, "lon": lon, "lat": 60, "time": stamp+seen*1000, "knots": speed}
+                      for seen, lon, speed in sequence[n]]
+            retrieved = stamp+(n*60 if n < 6 else 2280+(n-6)*60)*1000
             return route.fulfill(headers=headers, json={"kind": "vessels", "interval": 60,
-                                 "retrieved": stamp+(n*60 if n < 6 else 2280)*1000, "rows": [point]})
+                                 "retrieved": retrieved, "rows": points})
 
         def advance(second_now, by_seconds, request=True):
             page.evaluate("t => { Date.now = () => t; }", stamp+second_now*1000)
@@ -242,6 +246,31 @@ class TransportReceiptBrowser(unittest.TestCase):
             expect(panel).to_contain_text("30.0000° E")
             expect(panel.locator("details tbody tr")).to_have_count(0)
             self.assertEqual(calls, [endpoint]*7)
+            # A later observation in the same response must not mask a
+            # contradiction with a previously plotted point.
+            advance(2340, 60)
+            expect(panel).to_contain_text("31.0000° E")
+            advance(2400, 60)
+            expect(panel.locator("[role=status]")).to_contain_text("Conflicting historical points withheld (1)")
+            expect(panel).to_contain_text("32.0000° E")
+            expect(panel).to_contain_text("0 kn")
+            expect(panel.locator("svg circle")).to_have_count(1)
+            panel.get_by_text("Observed positions · UTC", exact=True).click()
+            expect(panel.locator("details tbody tr td:nth-child(3)")).to_have_text(["30.0000", "32.0000"])
+            path = panel.locator('svg path[stroke="var(--gold)"]').get_attribute("d")
+            self.assertEqual(path, "M210 30 M212 30")
+            # After a missing packet, the same observation with changed
+            # speed must still be withheld, including from the next trail.
+            advance(2460, 60)
+            expect(panel.locator("svg circle, tbody tr")).to_have_count(0)
+            advance(2520, 60)
+            expect(panel.locator("[role=status]")).to_contain_text("conflicting reports (1)")
+            expect(panel.locator("svg circle, tbody tr")).to_have_count(0)
+            advance(2580, 60)
+            expect(panel).to_contain_text("32.5000° E")
+            panel.get_by_text("Observed positions · UTC", exact=True).click()
+            expect(panel.locator("details tbody tr td:nth-child(3)")).to_have_text(["30.0000", "32.5000"])
+            self.assertEqual(calls, [endpoint]*12)
             self.assertFalse(errors, errors)
         finally:
             page.close()
