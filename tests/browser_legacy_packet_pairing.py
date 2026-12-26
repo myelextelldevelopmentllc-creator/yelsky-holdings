@@ -1,0 +1,80 @@
+"""Swap unedited annual responses under the wrong URL. --archive-dec25 uses real legacy data."""
+from io import BytesIO
+import re
+import shutil
+import sys
+from urllib.parse import urlsplit
+
+from openpyxl import load_workbook
+from playwright.sync_api import expect, sync_playwright
+
+url = sys.argv[1].rstrip("/") + "/"
+if urlsplit(url).hostname != "127.0.0.1":
+    raise SystemExit("Run on loopback only.")
+archive = "--archive-dec25" in sys.argv
+companies = {
+    "MSFT": ("0000789019", "2026-06-30", 331839),
+    "AAPL": ("0000320193", "2026-09-26" if archive else "2026-09-30", 478834 if archive else 0.000120),
+}
+
+
+def substitute(route):
+    name = route.request.url
+    if not wrong:
+        route.continue_()
+        return
+    target = name.removeprefix(url+"index-financials/").removesuffix(".json")
+    other = next(cik for cik, _, _ in companies.values() if cik != target)
+    reply = route.fetch(url=url+"index-financials/"+other+".json", max_redirects=0)
+    assert reply.ok
+    exchanged.append((target, other))
+    route.fulfill(response=reply)
+
+
+def choose(ticker):
+    page.get_by_label("Find company for financial model").fill(ticker)
+    model = page.get_by_label("Select company for financial model")
+    issuer = model.locator("option").filter(has_text=re.compile("^"+ticker+" · ")).first
+    model.select_option(value=issuer.get_attribute("value"))
+
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+    for width in (1440, 320, 390, 1280, 1920, 2560, 3440):
+        page = browser.new_page(viewport={"width": width, "height": 980}, service_workers="block")
+        exchanged, errors, wrong = [], [], True
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
+        for cik, _, _ in companies.values():
+            page.route(url+"index-financials/"+cik+".json", substitute)
+        page.goto(url+"#models", wait_until="domcontentloaded")
+        try_names = ["MSFT", "AAPL"] if archive else ["AAPL"]
+        studio = page.locator("#valuation-studio")
+        for name in try_names:
+            cik, end, amount = companies[name]
+            choose(name)
+            expect(studio).to_contain_text("Showing the latest embedded annual figures only", timeout=30000)
+            assert any(cik == a and a != b for a, b in exchanged)
+            page.get_by_role("tab", name="Historical statements", exact=True).click()
+            income = page.locator("table.val-table").filter(has=page.get_by_text("Income statement", exact=True))
+            expect(income.locator("th")).to_have_count(2)
+            expect(income.locator("th").last).to_have_text(end)
+            with page.expect_download() as download:
+                page.get_by_role("button", name="Download formatted Excel (.xlsx)", exact=True).click()
+            book = load_workbook(BytesIO(download.value.path().read_bytes()), data_only=True)
+            assert book["Income statement"]["B7"].value == amount
+            source = [row for row in book["Sources and notes"].values if row[0] == "revenue"]
+            assert len(source) == 1 and source[0][1] == end
+            assert source[0][5].startswith(f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/")
+        wrong = False
+        if not archive:
+            choose("MSFT")
+        choose(try_names[0])
+        page.get_by_role("tab", name="Historical statements", exact=True).click()
+        expect(studio).not_to_contain_text("Showing the latest embedded annual figures only")
+        expect(income.locator("th")).to_have_count(6)
+        expect(income.locator("th").last).to_have_text(companies[try_names[0]][1])
+        assert not errors, errors
+        print(width, try_names, "wrong responses rejected, summary preserved, good history recovered", flush=True)
+        page.close()
+    browser.close()
