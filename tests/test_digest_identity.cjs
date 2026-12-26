@@ -60,3 +60,76 @@ test("interim receipt cannot substitute a different legal party, source or form"
     assert.equal(row.delta,null);
   }
 });
+
+test("issuer, symbol, currency and competing balance controls leave valid unrelated periods intact",()=>{
+  for (const patch of [
+    q=>q.ticker="AAPL", q=>q.symbol="AAPL", q=>q.currency="EUR",
+    q=>q.annual_exclusions={assets:"withdrawn"},
+    q=>q.excluded_facts=[{key:"assets",reason:"conflicting_observations"}],
+    q=>q.other_observations=[{...fact,value:1}], q=>q.comparative_facts=[{...fact,value:1}],
+    q=>q.facts[0].symbol="AAPL", q=>delete q.facts[0].key,
+    q=>q.other_observations={assets:fact}
+  ]){
+    const result=check(r=>{r.ticker="MSFT";patch(r.quarterly_filing);});
+    assert.equal(result.interim,null,String(patch));
+    assert.equal(result.delta,null);
+    assert.equal(result.annual.value,annual.value);
+  }
+  assert.equal(check(r=>{r.ticker="MSFT";r.evidence.assets.ticker="AAPL";}).annual,null);
+  assert.equal(check(r=>{delete r.evidence.assets.value;r.metrics.assets=1;}).annual,null);
+  for(const patch of [
+    q=>q.other_observations=[{...fact,end:"2025-09-30",value:1}],
+    q=>q.excluded_facts=[{key:"assets",reason:"after_report_date"}],
+    q=>q.facts[0].symbol=q.ticker="MSFT",
+    q=>q.form=q.facts[0].form="10-Q/A"
+  ]){
+    assert.equal(check(r=>{r.ticker="MSFT";patch(r.quarterly_filing);}).delta,21027000000);
+  }
+});
+test("one accession cannot describe an original and amendment at the same time",()=>{
+  const r=record();
+  for(const [key,tag,current,last] of [
+    ["current_assets","AssetsCurrent",110,100],["current_liabilities","LiabilitiesCurrent",50,45]
+  ]){
+    r.metrics[key]=last;
+    r.evidence[key]={...annual,key,tag,value:last};
+    r.quarterly_filing.facts.push({...fact,key,tag,value:current});
+  }
+  const read=()=>digest(r,snapshot,snapshot.as_of,20);
+  assert.equal(read().liquidity[2].delta,5);
+  r.evidence.current_assets.form="10-K/A";
+  assert.ok(read().liquidity.every(x=>x.delta===null));
+  assert.equal(read().matched,0);
+  for(const proof of Object.values(r.evidence))proof.form="10-K/A";
+  assert.equal(read().liquidity[2].delta,5);
+  r.quarterly_filing.facts[1].form="10-Q/A";
+  assert.equal(read().matched,0);
+});
+test("a legacy issuer packet must corroborate the historical balance, date and receipt",()=>{
+  const r=record();
+  r.history_path="index-financials/"+cik+".json";
+  r.quarterly_filing.cik=cik;
+  r.evidence.assets={tag:annual.tag,filed:annual.filed,accession:annual.accession};
+  const history={period_end:annual.end,values:{...r.metrics},evidence:structuredClone(r.evidence)};
+  const doc={snapshot_id:snapshot.snapshot_id,as_of:snapshot.as_of,history:[history]};
+  const go=(p,s=snapshot)=>digest(r,s,s.as_of,20,p).rows[0];
+  assert.equal(go().annual,null);
+  assert.equal(go(doc).delta,21027000000);
+  for(const patch of [
+    p=>p.snapshot_id="another report", p=>p.cik="0000320193",p=>p.as_of="2026-12-24",
+    p=>p.history.push(history), p=>p.history[0].values.assets=1, p=>p.history[0].evidence.assets.filed=quarter.filed,
+    p=>p.history[0].evidence.assets.accession="0000320193-26-000026",
+    p=>p.history[0].evidence.assets.cik="0000320193",p=>p.history[0].evidence.assets.tag="Liabilities",
+    p=>p.history[0].annual_exclusions={assets:"excluded"}
+  ]){
+    const p=structuredClone(doc);
+    patch(p);
+    assert.equal(go(p).annual,null,String(patch));
+  }
+  assert.equal(go(doc,{...snapshot,financial_history_root:"index-financials"}).annual,null);
+  delete r.quarterly_filing.cik;
+  assert.equal(go(doc).interim,null);
+  r.evidence.assets.accession="0000320193-26-000026";
+  r.metrics.assets=404548000000;
+  assert.equal(go(doc).annual,null);
+});

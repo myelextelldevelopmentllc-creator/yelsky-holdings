@@ -917,7 +917,7 @@ setInterval(enforceBrainEligibility, 30_000);
 
 // Compare only dated balances already in the public report. The annual extract
 // can contain multiple accessions, so keep every receipt attached to its value.
-function brainFilingDigest(row, snapshot, before, threshold) {
+function brainFilingDigest(row, snapshot, before, threshold, packet) {
   const cik = row?.cik;
   if (!snapshot?.sec_issuers || !snapshot.snapshot_id || typeof cik !== "string" ||
       !/^\d{10}$/.test(cik) || !Number(cik)) throw Error("Choose a published SEC issuer.");
@@ -937,17 +937,55 @@ function brainFilingDigest(row, snapshot, before, threshold) {
     ["retained_earnings", "RetainedEarningsAccumulatedDeficit", "Retained earnings / deficit"]
   ];
   const q = row.quarterly_filing;
+  const identify=record=>record && typeof record==="object" && !Array.isArray(record) &&
+    (record.cik===undefined || record.cik===cik) &&
+    ["ticker","symbol"].every(key=>record[key]===undefined ||
+      typeof row.ticker==="string" && record[key]===row.ticker) &&
+    (record.currency===undefined || record.currency==="USD");
+  const excluded=(entry,key)=>Object.hasOwn(entry.annual_exclusions||{},key) ||
+    (entry.excluded_facts||[]).some(x=>x?.key===key && x.reason!=="after_report_date");
   const interim = q?.status === "available" && ["10-Q", "10-Q/A"].includes(q.form) &&
-    Array.isArray(q.facts) && (q.cik == null || q.cik === cik);
+    identify(q) && Array.isArray(q.facts) && (q.cik===cik || typeof q.source_url==="string" || !row.history_path) &&
+    ["excluded_facts","other_observations","comparative_facts"].every(k=>q[k]===undefined || Array.isArray(q[k]));
+  const seen=new Map(), ambiguous=new Set();
+  for (const proof of [...Object.values(row.evidence||{}), q,
+      ...["facts","comparative_facts","other_observations","excluded_facts"].flatMap(k=>
+        Array.isArray(q?.[k])?q[k]:[])]) {
+    if (!proof?.accession || proof.form===undefined) continue;
+    if (seen.has(proof.accession) && seen.get(proof.accession)!==proof.form)
+      ambiguous.add(proof.accession);
+    seen.set(proof.accession,proof.form);
+  }
+  // Unbound historical receipts require the issuer-specific companion
+  // packet. An accession prefix identifies the filer, not necessarily
+  // the registrant. Joint filings make prefix matching unreliable.
+  const years = packet && packet.as_of===snapshot.as_of && packet.snapshot_id===snapshot.snapshot_id &&
+    (packet.cik===undefined || packet.cik===cik) && Array.isArray(packet.history) ?
+    packet.history.filter(y=>y?.period_end===row.period_end) : [];
+  function supported(key, proof, amount) {
+    if (!row.history_path && snapshot.financial_history_root===undefined) return true;
+    if (snapshot.financial_history_root!==undefined || years.length!==1) return false;
+    const year=years[0], other=year.evidence?.[key];
+    return identify(year) && identify(other) && year.values?.[key]===amount &&
+      !Object.hasOwn(year.annual_exclusions||{},key) && !Object.hasOwn(year.period_starts||{},key) &&
+      ["tag","accession","filed"].every(k=>other[k]===proof[k]) &&
+      (other.value===undefined || other.value===amount) && (other.end===undefined || other.end===row.period_end) &&
+      other.start==null && (other.unit===undefined || other.unit==="USD") &&
+      (other.taxonomy===undefined || other.taxonomy==="us-gaap") &&
+      (other.form===undefined || ["10-K","10-K/A"].includes(other.form) &&
+        (proof.form===undefined || proof.form===other.form));
+  }
   // Never combine an eligible numeric value with another period's source.
   // The archived summaries used tag, accession and date only. Once a
   // producer binds a value, require the whole annual identity to agree.
   const conflicts = typeof filingDateConflicts === "function" ? filingDateConflicts([row]) : null;
-  function receipt(proof, value, period, tag, annual) {
+  function receipt(proof, value, period, tag, annual, key) {
     const url = publishedIndex(cik, proof?.accession, proof?.filed, before);
     if (!url || !publicFilingDay(period) || proof.filed < period || proof.tag !== tag ||
         !Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER ||
-        conflicts?.has(proof.accession) || proof.start != null ||
+        !identify(proof) || ambiguous.has(proof.accession) || conflicts?.has(proof.accession) ||
+        proof.start != null || (proof.key!==undefined && proof.key!==key) ||
+        (proof.period_end!==undefined && proof.period_end!==period) ||
         (proof.basis !== undefined && proof.basis !== "point_in_time") ||
         (proof.end !== undefined && proof.end !== period) ||
         (proof.cik !== undefined && proof.cik !== cik) ||
@@ -956,27 +994,38 @@ function brainFilingDigest(row, snapshot, before, threshold) {
         (proof.currency !== undefined && proof.currency !== "USD") ||
         (proof.form !== undefined && (annual ? !["10-K","10-K/A"].includes(proof.form) : proof.form !== q.form)) ||
         (proof.source_url !== undefined && ![url,url+"l"].includes(proof.source_url))) return null;
-    if (annual && Object.hasOwn(proof,"value") && (
+    const bound=annual && (Object.hasOwn(proof,"value") ||
+      ["cik","end","currency","unit","taxonomy","form"].every(k=>Object.hasOwn(proof,k)));
+    if (annual && !bound && !supported(key,proof,value)) return null;
+    if (bound && (
         proof.value !== value || proof.end !== period || proof.cik !== cik ||
         proof.taxonomy !== "us-gaap" || proof.unit !== "USD" || proof.currency !== "USD" ||
         !["10-K","10-K/A"].includes(proof.form))) return null;
     return {period, value, url, filed:proof.filed, accession:proof.accession};
   }
   function quarter(key, tag) {
-    if (!interim) return null;
-    const rows = q.facts.filter(f => f?.key === key);
+    if (!interim || excluded(q,key)) return null;
+    const rows = q.facts.filter(f => f?.key === key || f?.tag === tag);
     if (rows.length !== 1) return null;
     const [f] = rows;
-    if (f.accession !== q.accession || f.filed !== q.filed || f.end !== q.period_end ||
+    if (f.key !== key || f.accession !== q.accession || f.filed !== q.filed || f.end !== q.period_end ||
         f.unit !== "USD" || f.basis !== "point_in_time" || f.start != null) return null;
-    const fact = receipt(f, f.value, f.end, tag, false);
+    // Earlier comparative balances are legitimate. A competing
+    // observation for this same period is not an eligible comparison.
+    for (const set of [q.other_observations, q.comparative_facts]) {
+      if (set?.some(r=>(r?.key===key || r?.tag===tag) && r?.end===f.end &&
+          (r.accession===undefined || r.accession===f.accession) &&
+          (!identify(r) || ["value","filed","tag","basis","unit","key"].some(k=>r[k]!==f[k]) ||
+           r.start!=null || r.form!==undefined && r.form!==q.form))) return null;
+    }
+    const fact = receipt(f, f.value, f.end, tag, false, key);
     if (!fact || (q.source_url != null && ![fact.url, fact.url+"l"].includes(q.source_url))) return null;
     return fact;
   }
   const rows = balances.map(([key, tag, name]) => {
     const annual = Object.hasOwn(row.annual_exclusions || {}, key) ||
       Object.hasOwn(row.period_starts || {}, key) ? null :
-      receipt(row.evidence?.[key], row.metrics?.[key], row.period_end, tag, true);
+      receipt(row.evidence?.[key], row.metrics?.[key], row.period_end, tag, true, key);
     const interim = quarter(key, tag);
     const line = {key, name, tag, annual, interim, delta:null, percent:null, flagged:false};
     if (!annual || !interim) return {...line, reason:"Missing receipt"};
@@ -1069,11 +1118,30 @@ function renderBrainFilingDigest(row) {
     box.append(tn("br"), link, tn("br"), "Filed "+r.filed);
     return box;
   }
+  const needsHistory = row.history_path && report.financial_history_root===undefined &&
+    Object.values(row.evidence||{}).some(r=>r && !Object.hasOwn(r,"value"));
+  let packet, loading=false, failed=false;
+  const retry=tn("button","Retry filing history");
+  retry.type="button";
+  retry.addEventListener("click",()=>{ failed=false; draw(); });
   function draw() {
     result.replaceChildren();
     summary.textContent = heading;
+    if (needsHistory && !packet) {
+      if (failed) {
+        status.textContent="Issuer history could not be verified. Comparison withheld.";
+        result.append(retry);
+        return;
+      }
+      status.textContent=panel.open?"Checking filing receipts…":"Open to check issuer filing history.";
+      if (!panel.open || loading) return;
+      loading=true;
+      verifiedAnnualHistory(row).then(data=>{ packet=data; },()=>{ failed=true; })
+        .finally(()=>{ loading=false; if(panel.isConnected) draw(); });
+      return;
+    }
     let data;
-    try { data = brainFilingDigest(row, report, date.value, Number(limit.value)); }
+    try { data = brainFilingDigest(row, report, date.value, Number(limit.value),packet); }
     catch (e) { status.textContent = e.message; return; }
     summary.textContent += " · " + data.matched + " comparable · " + data.flags + " flagged";
     status.textContent = data.matched ? "Of "+data.matched+" comparable balances, "+data.rises+" rose, "+
@@ -1119,7 +1187,9 @@ function renderBrainFilingDigest(row) {
     result.append(table);
   }
   controls.addEventListener("input",draw);
+  panel.addEventListener("toggle",()=>{ if(panel.open && needsHistory && !packet) draw(); });
   panel.append(summary, controls, status, tn("p",
+    (needsHistory?"Historical filing summaries checked against issuer history when available. ":"")+
     "SEC EDGAR · published 10-K and 10-Q balances, including amendments. Changes run from earlier to later, up to 310 days apart. Review flags mark sign reversals or moves at or above the threshold from a positive base. Dashes indicate unavailable comparisons. This check covers selected XBRL facts only.","val-note"), result);
   if (previous) previous.replaceWith(panel);
   else $("brain-status").after(panel);

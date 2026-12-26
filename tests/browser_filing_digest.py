@@ -31,7 +31,7 @@ def fixture(route, *, conflicting=False):
             row["metrics"][key] = previous
             row["evidence"][key] = dict(annual, tag=tag, value=previous)
             balances.append(dict(fact, key=key, tag=tag, value=current))
-        row["quarterly_filing"] = dict(status="available", form="10-Q", period_end=fact["end"],
+        row["quarterly_filing"] = dict(status="available", form="10-Q", cik=row["cik"], period_end=fact["end"],
                                        facts=balances, **receipt)
     route.fulfill(response=response, json=data)
 
@@ -39,7 +39,7 @@ def fixture(route, *, conflicting=False):
 def check_filing_digest(browser, url, archive=False):
     if urlsplit(url).hostname != "127.0.0.1":
         raise SystemExit("Supply a loopback report")
-    for width in (1280, 1440, 1920, 2560, 3440):
+    for width in (1280, 1440, 1920, 2560, 3440, 320, 390):
         p = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
         p.set_default_timeout(30000)
         errors = []
@@ -59,7 +59,23 @@ def check_filing_digest(browser, url, archive=False):
             expect(panel.locator("summary")).to_contain_text(ticker)
 
         select("MSFT" if archive else "AAPL")
+        if archive and width == 1440:
+            history = url+"index-financials/0000789019.json"
+
+            def mismatched(route):
+                response = route.fetch()
+                document = response.json()
+                document["snapshot_id"] = "other-edition"
+                route.fulfill(response=response, json=document)
+
+            p.route(history, mismatched)
         panel.locator("summary").click()
+        if archive and width == 1440:
+            retry = panel.get_by_role("button", name="Retry filing history")
+            expect(retry).to_be_visible(timeout=30000)
+            expect(panel.locator("a")).to_have_count(0)
+            p.unroute(history)
+            retry.click()
         p.locator("#brain-thesis").fill("PRIVATE CHECK")
         expect(panel).not_to_contain_text("PRIVATE CHECK")
         expect(panel).to_contain_text("10 comparable" if archive else "4 comparable")
