@@ -18,6 +18,7 @@ from .service_releases import published_service_releases
 from .crude_trade import published_crude_trade
 from .state_releases import published_state_releases
 from .taiwan_trade import published_taiwan_trade
+from .uk_trade import published_uk_trade
 from .metrics import TAGS, annual_metrics
 from .indicators import selection_indicators
 from .model_checks import accounting_checks
@@ -978,6 +979,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         data["crude_trade"] = published_crude_trade(as_of)
         data["state_releases"] = published_state_releases(as_of)
         data["taiwan_trade"] = published_taiwan_trade(as_of)
+        data["uk_trade"] = published_uk_trade(as_of)
         data["service_releases"] = published_service_releases(as_of)
         # Oct 2025 is a comparison printed in the Dec 2026 issue, not an earlier vintage.
         if as_of >= "2026-12-08":
@@ -1024,7 +1026,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     template = template.replace("/*TERMINAL_CODE*/", (Path(__file__).parent / "terminal.js").read_text(encoding="utf-8"))
     template = template.replace("/*TERMINAL_SHELL_CODE*/", (Path(__file__).parent / "terminal_shell.js").read_text(encoding="utf-8"))
     graphite = "\n".join((Path(__file__).parent / script).read_text(encoding="utf-8")
-                         for script in ("graphite_plots.js", "graphite.js", "connected.js", "vault.js", "uk_screen.js", "indicators.js", "economic_accounts.js", "release_analysis.js", "nass_yields.js"))
+                         for script in ("graphite_plots.js", "graphite.js", "connected.js", "vault.js", "uk_screen.js", "uk_trade.js", "indicators.js", "economic_accounts.js", "release_analysis.js", "nass_yields.js"))
     atlas = (Path(__file__).parent / "atlas_data.json").read_text(encoding="utf-8")
     template = template.replace("/*GRAPHITE_CODE*/", graphite.replace("/*ATLAS_DATA*/null", atlas))
     template = template.replace("/*INTERFACE_CODE*/", (Path(__file__).parent / "interface.js").read_text(encoding="utf-8"))
