@@ -4348,6 +4348,31 @@ function matchesPresentationColumn(spec,period,key,receipt,value,start) {
     Number.isFinite(millions) && value===millions*1e6;
 }
 
+// 3M Note 2 identifies discontinued net income and PP&E payments and
+// states that consolidated cash flows were not separated. In these three
+// columns sales and operating income exclude the discontinued business.
+// A later 10-K/A is not itself proof of how the issuer treated those lines.
+function mixedAnnualScope(spec,period,line,before) {
+  if (spec?.kind!=="3m" || !["2022-12-31","2023-12-31","2024-12-31"].includes(period) ||
+      !["revenue","operating_income"].includes(line?.key) || !Number.isFinite(line.value) ||
+      !terminalFilingDay(line.filed) || !terminalFilingDay(before) || line.filed>=before) return null;
+  const accession=spec.revision, filed=spec.editions[accession][0];
+  if (filed>=before || line.filed<filed) return null;
+  const edition=spec.editions[line.accession];
+  const recast=edition?.[2]===1 &&
+    matchesPresentationColumn(spec,period,line.key,line,line.value,line.start);
+  const source="https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/R12.htm";
+  return {filed,accession,source,reason:recast?
+    "Continuing and consolidated operations":"Unverified reporting scope"};
+}
+
+function mixedScopeNote(scope) {
+  const note=tn("p","3M reports continuing sales and operating income separately. Cash flows and net income "+
+    "include discontinued operations in the affected years. Ratios combining those scopes are withheld. ","val-note");
+  note.append(documentLink("Discontinued operations · filed "+scope.filed,scope.source));
+  return note;
+}
+
 // Called by the USD annual filing reader, with an exclusive public cutoff.
 // Derive the affected years from the checked same-period reconciliation.
 // Never send a future edition to an earlier comparison or factor view.
@@ -4751,6 +4776,12 @@ function issuerReturnDrivers(years) {
     const prior=years[i+1],period=year.period;
     const missing=reason=>({period,reason,inputs:[]});
     if(!prior || prior.period!==year.prior) return missing("No comparable opening year");
+    if(year.mixedScope) {
+      // ROA and ROE can still be computed directly from independently
+      // matched consolidated amounts. This is not a DuPont attribution.
+      const direct=name=>year.calculations.find(c=>c.name===name)?.value??null;
+      return {...missing(year.mixedScope.reason),roa:direct("ROA"),roe:direct("ROE")};
+    }
     const inputs=[];
     for(const y of [year,prior]) {
       const keys=y===year?["net_income","revenue","assets","equity"]:["assets","equity"];
@@ -4870,7 +4901,11 @@ function issuerCashConversion(years) {
   ];
   function cell(y,fields,calculate) {
     if(!y) return {reason:"No adjacent fiscal year"};
-    const inputs=fields.split(" ").map(key=>y.lines.find(line=>line.key===key));
+    const keys=fields.split(" ");
+    if(y.fcfConflict && keys.includes("operating_cash") && keys.includes("capex"))
+      return {reason:"Stored free cash flow conflicts with its inputs or was excluded"};
+    if(y.mixedScope && keys.includes("revenue")) return {reason:y.mixedScope.reason};
+    const inputs=keys.map(key=>y.lines.find(line=>line.key===key));
     if(inputs.some(r=>!r?.url || !Number.isFinite(r.value) || r.comparable===false))
       return {reason:"Missing SEC input"};
     if(!sameAnnualFiling(...inputs)) return {reason:"Different filings or duration starts"};
@@ -4883,6 +4918,8 @@ function issuerCashConversion(years) {
     const rows=measures.map(([label,unit,fields,calculate])=>{
       const now=cell(y,fields,calculate), previous=cell(prior,fields,calculate);
       let reason=now.reason || previous.reason;
+      if(!reason && fields.split(" ").some(key=>y.presentation?.fields.includes(key)))
+        reason="Reporting scope changed";
       if(!reason && now.inputs.some((r,j)=>r.tag!==previous.inputs[j].tag)) reason="Tag changed";
       if(!reason && now.inputs.some(r=>r.start && Date.parse(r.start)-Date.parse(prior.period)!==86400000))
         reason="Fiscal start differs";
@@ -5163,6 +5200,10 @@ function issuerAccountsPanel(row) {
     for(const a of accounts) {
       output.append(tn("h3",heading(a)));
       const history=issuerReturnDrivers(a.years);
+      const mixed=a.years.find(y=>y.mixedScope);
+      if(mixed) output.append(mixedScopeNote(mixed.mixedScope),
+        tn("p","Where decomposition is withheld, eligible ROA and ROE use net income divided directly "+
+          "by mean assets and mean equity. See Ratios for calculation inputs.","val-note"));
       if(!history.length) {
         output.append(tn("p","No eligible annual filings."));
         continue;
@@ -5207,6 +5248,8 @@ function issuerAccountsPanel(row) {
     for(const a of accounts) {
       output.append(tn("h3",heading(a)));
       const years=issuerCashConversion(a.years);
+      const mixed=a.years.find(y=>y.mixedScope);
+      if(mixed) output.append(mixedScopeNote(mixed.mixedScope));
       if(!years.length) output.append(tn("p","No eligible annual filings."));
       for(const [i,y] of years.entries()) {
         const period=tn("details");

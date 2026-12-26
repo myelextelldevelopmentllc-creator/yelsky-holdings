@@ -197,10 +197,10 @@ test("the two retained archive receipts still cross scope when SEC revenue tag a
   close(now[0].margin,4369/26161*100);
 });
 
-test("preserve both within-year common-size cells and withhold their cross-scope difference",()=>{
+test("preserve continuing common-size cells and withhold their cross-scope difference",()=>{
   const years=compare([year(2022,2024),year(2021,2023)]);
   const mix=api.statementMix(years,0);
-  for(const name of ["revenue","operating_income","net_income"]){
+  for(const name of ["revenue","operating_income"]){
     const r=mix.series.find(x=>x.key===name);
     assert.equal(r.change,null);
     assert.equal(r.reason,"Reporting scope changed");
@@ -210,6 +210,14 @@ test("preserve both within-year common-size cells and withhold their cross-scope
     assert.equal(exported[0][8],r.reason);
     assert.equal(exported[1][8],"");
   }
+  // The FY2022 comparative excludes Solventum sales but its reported
+  // net income includes $1,764m from discontinued operations (Note 2).
+  const net=mix.series.find(r=>r.key==="net_income");
+  assert.equal(net.change,null);
+  assert.equal(net.cells[0].amount.value,5777e6);
+  assert.equal(net.cells[0].percent,null);
+  assert.equal(net.cells[0].reason,"Continuing and consolidated operations");
+  close(net.cells[1].percent,5921/35355*100);
 });
 
 test("both pre-separation and continuing annual comparisons remain valid across different publications",()=>{
