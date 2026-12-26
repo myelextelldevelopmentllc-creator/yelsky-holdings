@@ -4756,8 +4756,17 @@ function issuerAccounts(row, packet, before) {
   }
   let ttm=null, eps=null;
   const q=row.quarterly_filing;
-  if (q?.filed<before) eps=quarterlyShareBridge(q,row);
-  if (years.length && q?.filed<before && filingIdentity(row,q) && row.trailing?.status==="available") {
+  // The panel has its own date. Reuse the Filing panel's validated
+  // issuer and SEC index proof without adding an inferred CIK to the
+  // stored 10-Q or taking its dates from another panel.
+  const bad=filingDateConflicts([row,...packet.history],publishedFilingDays);
+  const visible=q?.filed<before && !bad.has(q.accession);
+  const view=visible && report.sec_issuers?terminalFilingView(row,before):null;
+  if (visible) eps=report.sec_issuers?view?.bridge??null:quarterlyShareBridge(q,row);
+  if (years.length && visible && (!report.sec_issuers || view?.filing) &&
+      filingIdentity(row,q) && row.trailing?.status==="available" &&
+      !Object.values(row.trailing.evidence||{}).some(list=>Array.isArray(list) &&
+        list.some(item=>bad.has(item?.accession)))) {
     try {
       const b=periodBridge({...row,history},before);
       if (b.ttm && b.year===years[0].period) ttm=b;
@@ -4767,6 +4776,27 @@ function issuerAccounts(row, packet, before) {
   return {row,years,ttm,eps,sales:salesComparisons(row.cik,history,before),
     issuerRevenue:reviewedIssuerRevenue(row.cik,
       original?consistentFilingHistory(row,original.history):history,before)};
+}
+
+function issuerAccountComparison(entries,before) {
+  if(!terminalFilingDay(before) || !terminalFilingDay(report.as_of) || before>report.as_of)
+    throw Error("Enter a filing cutoff no later than "+report.as_of+".");
+  if(!report.snapshot_id || !entries.every(({issuer,packet})=>packet?.snapshot_id===report.snapshot_id &&
+      packet.as_of===report.as_of && annualPacketOwner(issuer,packet)))
+    throw Error("Issuer history does not match this publication.");
+  // Reconcile all claims before dropping a peer. A conflict can belong
+  // to a joint filing. Never retry either issuer with the original packet.
+  const group=comparedFilings(entries), accounts=[], omitted=[];
+  for(const {issuer,packet} of group.entries) {
+    if(group.held && !annualPacketOwner(issuer,packet)) {
+      // Some legacy packets lose every confirming receipt for the
+      // latest period. No other period can establish the missing owner.
+      omitted.push(issuer.ticker+" · "+issuer.cik);
+      continue;
+    }
+    accounts.push(issuerAccounts(issuer,packet,before));
+  }
+  return {accounts,omitted,held:group.held};
 }
 
 // Decompose the reported return using matched SEC receipts, never a quote
@@ -5312,12 +5342,12 @@ function issuerAccountsPanel(row) {
     if (!primary) return;
     try {
       const selected=[primary,peer].filter(Boolean);
-      if (!selected.every(({issuer,packet})=>annualPacketOwner(issuer,packet)))
-        throw Error("Issuer history does not match this publication.");
-      const group=comparedFilings(selected);
-      const accounts=group.entries.map(({issuer,packet})=>issuerAccounts(issuer,packet,before.value));
-      status.textContent=accounts.map(a=>heading(a)+" · "+a.years.length+" eligible fiscal ends").join("   |   ")+
-        (group.held?" · Conflicting SEC dates. Affected filing figures withheld.":"");
+      const {accounts,omitted,held}=issuerAccountComparison(selected,before.value);
+      const notices=accounts.map(a=>heading(a)+" · "+a.years.length+" eligible fiscal ends");
+      if(held) notices.push("Conflicting SEC dates. Affected filing figures withheld.");
+      for(const id of omitted) notices.push(id+" withheld. No independent issuer match remains.");
+      status.textContent=notices.join("   |   ");
+      if(!accounts.length) return;
       if (view.value==="ROE drivers") drivers(accounts);
       else if (view.value==="Long-term debt") leverage(accounts);
       else if (view.value==="TTM and EPS") interim(accounts);
