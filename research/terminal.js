@@ -3486,6 +3486,256 @@ function mountCapitalStructure(panel) {
   };
 }
 
+// Ellomay 20-F, R3 (consolidated position) and R9 (Note 3). Keep the
+// original EUR, convenience USD and comparative EUR columns in thousands.
+// Each representative rate has a dollar numerator and a one-euro denominator.
+function statementFxCatalogue() {
+  const common = {
+    cik:"0000946394", issuer:"Ellomay Capital Ltd.", form:"20-F", standard:"IFRS",
+    section:"Consolidated statements of financial position", scale:1000,
+    base:"EUR", quote:"USD", kind:"reference_fixing", units:"quote_per_base",
+    recorded:"2026-12-26T07:27:29Z"
+  };
+  const lines = [
+    ["CashAndCashEquivalents", "Cash and cash equivalents"],
+    ["CurrentRestrictedCashAndCashEquivalents", "Restricted cash"],
+    ["CurrentAssets", "Total current assets"],
+    ["NoncurrentAssets", "Total non-current assets"],
+    ["Assets", "Total assets"],
+    ["CurrentLiabilities", "Total current liabilities"],
+    ["NoncurrentLiabilities", "Total non-current liabilities"],
+    ["Liabilities", "Total liabilities"],
+    ["EquityAttributableToOwnersOfParent", "Total equity attributed to shareholders of the Company"],
+    ["NoncontrollingInterests", "Non-Controlling Interest"],
+    ["Equity", "Total equity"],
+    ["EquityAndLiabilities", "Total liabilities and equity"]
+  ];
+  return [
+    {...common, accession:"0001213900-25-037643", document:"ea0238513-20f_ellomay.htm",
+      filed:"2025-04-30", accepted:"2025-04-30T16:20:22-04:00", end:"2024-12-31",
+      fixing:"2024-12-31", rate:"1.041", note:"Note 3 · Presentation Currency",
+      lines:lines.map(([tag, label]) => [tag, tag==="CurrentAssets" ? "Total Current assests" :
+        tag==="NoncurrentLiabilities" ? "Total Non-current liabilities" : label]),
+      amounts:[
+        [41134,42819,51127], [656,683,810], [62848,65422,93776], [614409,639578,519076],
+        [677257,705000,612852], [86675,90227,88661], [461297,480193,399092],
+        [547972,570420,487753], [118622,123480,114995], [10663,11100,10104],
+        [129285,134580,125099], [677257,705000,612852]
+      ]},
+    {...common, accession:"0001213900-26-050533", document:"ea0286054-20f_ellomay.htm",
+      filed:"2026-05-01", accepted:"2026-04-30T19:32:38-04:00", end:"2025-12-31",
+      fixing:"2025-12-31", rate:"1.174", note:"Note 3 · Convenience Translation", lines,
+      amounts:[
+        [87614,102871,41134], [656,770,656], [114196,134082,62848], [729319,856322,614409],
+        [843515,990404,677257], [92016,108039,86675], [586359,688467,461297],
+        [678375,796506,547972], [140588,165071,118622], [24552,28827,10663],
+        [165140,193898,129285], [843515,990404,677257]
+      ]}
+  ];
+}
+
+// Products use integral euro cents and thousandths of a USD per EUR. Keep all
+// five product decimals. No quote inversion, substitute date or rounding.
+function statementFxProduct(amount, rate) {
+  if (typeof amount !== "string" || !/^-?(0|[1-9]\d{0,14})(\.\d{1,2})?$/.test(amount))
+    throw Error("Enter euros with up to 15 whole digits and two decimals, without separators.");
+  if (typeof rate !== "string" || !/^[1-9]\d{0,3}\.\d{3}$/.test(rate))
+    throw Error("Check the published precision of the dollar rate.");
+  const [whole, part = ""] = amount.split(".");
+  const cents = BigInt(whole + part.padEnd(2, "0"));
+  if (cents === 0n && amount.startsWith("-")) throw Error("Enter zero without a minus sign.");
+  const result = cents * BigInt(rate.replace(".", ""));
+  const digits = (result < 0n ? -result : result).toString().padStart(6, "0");
+  return (result < 0n ? "-" : "") + digits.slice(0, -5) + "." + digits.slice(-5);
+}
+
+function statementFxReview(records, before, through,
+    {knownThrough = null, fixing = "", base = "EUR", quote = "USD", kind = "reference_fixing"} = {}) {
+  const day = d => terminalFilingDay(d) && d >= "1900-01-01";
+  if (!day(before) || !day(through) || through >= before || (knownThrough !== null && !day(knownThrough)) ||
+      (fixing !== "" && !day(fixing))) throw Error("Check filing, recording and fixing dates.");
+  if (base !== "EUR" || quote !== "USD" || kind !== "reference_fixing")
+    throw Error("Only the issuer’s direct USD per EUR reference rate is available.");
+  const editions = checkedPublicRecords(records, before, through, {
+    "0001213900-25-037643":["2025-04-30", 0x013b4afd],
+    "0001213900-26-050533":["2026-05-01", 0x9b245721]
+  });
+  const results = [];
+  let prior;
+  for (const r of editions) {
+    if (knownThrough !== null && knownThrough < r.recorded.slice(0, 10)) continue;
+    if (r.base !== base || r.quote !== quote || r.kind !== kind || r.fixing !== r.end ||
+        r.scale !== 1000 || r.amounts.length !== r.lines.length)
+      throw Error("Check the unit and exact year-end fixing.");
+    const fields = new Map();
+    const rows = r.lines.map(([tag, label], index) => {
+      const [eur, usd, comparative] = r.amounts[index];
+      if (![eur, usd, comparative].every(Number.isSafeInteger) || fields.has(tag))
+        throw Error("Check the statement amount and IFRS tag.");
+      const native = BigInt(eur) * 1000n;
+      const product = statementFxProduct(native.toString(), r.rate);
+      // The source columns are whole thousands and the rate has three places.
+      // Their product in USD units must therefore be an exact integer.
+      if (!product.endsWith(".00000")) throw Error("Check the translation scale.");
+      const calculated = BigInt(product.split(".")[0]);
+      const difference = BigInt(usd) * 1000n - calculated;
+      if (![calculated, difference].every(v => Number.isSafeInteger(Number(v))))
+        throw Error("Statement amount exceeds exact export limits.");
+      const row = {tag:"ifrs-full:" + tag, label, eur, usd, comparative,
+        calculated:Number(calculated), difference:Number(difference)};
+      if (prior && prior.get(tag)?.eur !== comparative)
+        throw Error("Review the prior EUR column against the preceding statement.");
+      fields.set(tag, row);
+      return row;
+    });
+    for (const key of ["eur", "usd", "comparative"]) {
+      const v = tag => fields.get(tag)[key];
+      if (v("CurrentAssets") + v("NoncurrentAssets") !== v("Assets") ||
+          v("CurrentLiabilities") + v("NoncurrentLiabilities") !== v("Liabilities") ||
+          v("NoncontrollingInterests") + v("EquityAttributableToOwnersOfParent") !== v("Equity") ||
+          v("Liabilities") + v("Equity") !== v("EquityAndLiabilities") ||
+          v("EquityAndLiabilities") !== v("Assets"))
+        throw Error("The consolidated statement totals do not reconcile.");
+    }
+    prior = fields;
+    if (fixing && fixing !== r.fixing) continue;
+    const root = r.source.slice(0, r.source.lastIndexOf("/") + 1);
+    const {amounts, lines, ...receipt} = r;
+    results.push({...receipt, rows, statement:root+"R3.htm", policy:root+"R9.htm",
+      comparativeEnd:(Number(r.end.slice(0, 4)) - 1) + "-12-31", before, through, knownThrough});
+  }
+  return results.reverse();
+}
+
+function statementFxCSV(r) {
+  return [["Issuer","CIK","Form","Standard","Statement","Period end","Statement label","IFRS QName",
+    "EUR thousands","USD thousands as presented","Calculated USD","Presented less calculated USD",
+    "Comparative end","Comparative EUR thousands","Rate","Base","Quote","Units","Rate type","Fixing date",
+    "Policy","Filed","EDGAR accepted","Recorded UTC","Accession","SEC index","Original filing","Statement link",
+    "Rate note","Report before","Public through","Recorded through"],
+    ...r.rows.map(row => [r.issuer,r.cik,r.form,r.standard,r.section,r.end,row.label,row.tag,
+      row.eur,row.usd,row.calculated,row.difference,r.comparativeEnd,row.comparative,r.rate,r.base,
+      r.quote,r.units,r.kind,r.fixing,r.note,r.filed,r.accepted,r.recorded,r.accession,r.index,r.source,
+      r.statement,r.policy,r.before,r.through,r.knownThrough])];
+}
+
+function mountStatementFx(panel) {
+  const box = tn("details", undefined, "health-section");
+  box.id = "statement-fx";
+  box.append(tn("summary", "Balance sheet translation · Ellomay Capital · EUR to USD"));
+  panel.append(box);
+  const before = report.as_of, records = statementFxCatalogue();
+  const through = tn("input"), clock = tn("select"), known = tn("input"), fixing = tn("select");
+  const amount = tn("input"), result = tn("output"), controls = tn("div", undefined, "monitor-controls");
+  const status = tn("p", "", "val-note"), evidence = tn("div"), calculator = tn("div", undefined, "monitor-controls");
+  const save = tb("Export statement check", () => draw(true));
+  const label = (name, control) => {
+    const node = tn("label", name + " ");
+    control.setAttribute("aria-label", name);
+    node.append(control);
+    return node;
+  };
+  status.setAttribute("role", "status");
+  through.type = known.type = "date";
+  if (terminalFilingDay(before))
+    through.value = through.max = new Date(Date.parse(before) - 86400000).toISOString().slice(0, 10);
+  clock.add(new Option("Public record", "public"));
+  clock.add(new Option("Known to this catalogue", "known"));
+  known.value = records[0].recorded.slice(0, 10);
+  const knownLabel = label("Recorded through", known);
+  controls.append(label("Public through", through), label("Availability", clock), knownLabel,
+    label("Statement fixing", fixing), save);
+  amount.type = "text";
+  amount.autocomplete = "off";
+  amount.placeholder = "Exact EUR, e.g. 125.50";
+  const clearAmount = () => {
+    amount.value = "";
+    result.textContent = "";
+  };
+  calculator.append(label("Local EUR amount", amount), tb("Clear amount", clearAmount), result);
+  box.append(tn("p", "Reproduce the issuer’s convenience translation in two consolidated IFRS balance sheets. " +
+      "A positive difference means the filing shows more dollars than the displayed rate produces. " +
+      "Amounts and rates have limited precision. A difference alone cannot establish an error or a more precise rate.", "val-note"),
+    controls, status, calculator, evidence);
+
+  function read() {
+    if (report.as_of !== before || !["public", "known"].includes(clock.value))
+      throw Error("Check the report and availability mode.");
+    return statementFxReview(records, before, through.value,
+      {knownThrough:clock.value === "known" ? known.value : null});
+  }
+  function draw(download = false) {
+    const choice = fixing.value;
+    knownLabel.hidden = clock.value !== "known";
+    evidence.replaceChildren();
+    if (!download) clearAmount();
+    save.disabled = fixing.disabled = calculator.hidden = true;
+    fixing.replaceChildren(new Option("Latest eligible filing", ""));
+    let editions;
+    try {
+      editions = read();
+    } catch (error) {
+      clearAmount();
+      status.textContent = error.message;
+      return;
+    }
+    if (!editions.length) {
+      clearAmount();
+      status.textContent = "No eligible filing and matching year-end rate under these cutoffs.";
+      return;
+    }
+    fixing.disabled = false;
+    for (const r of editions) fixing.add(new Option(r.fixing, r.fixing));
+    const r = choice ? editions.find(x => x.fixing === choice) : editions[0];
+    if (!r) {
+      clearAmount();
+      fixing.selectedIndex = -1;
+      status.textContent = "That exact fixing is unavailable. Choose another statement.";
+      return;
+    }
+    fixing.value = choice;
+    status.textContent = r.end + " · 1 EUR = " + r.rate + " USD · " + r.form + " filed " +
+      r.filed + " · EDGAR accepted " + r.accepted + " · recorded " + r.recorded;
+    const links = tn("p", "CIK " + r.cik + " · ");
+    links.append(documentLink(r.accession, r.index), " · ", documentLink("Original filing", r.source),
+      " · ", documentLink("Consolidated position", r.statement), " · ", documentLink(r.note, r.policy));
+    const n = value => value.toLocaleString("en-US");
+    const table = terminalTable(["Statement line", "EUR thousands", "Filed USD thousands",
+        "Calculated USD", "Filed less calculated USD", "Prior EUR thousands", "IFRS tag"],
+      r.rows.map(row => [row.label, n(row.eur), n(row.usd), n(row.calculated),
+        n(row.difference), n(row.comparative), row.tag]));
+    table.tabIndex = 0;
+    table.setAttribute("role", "region");
+    table.setAttribute("aria-label", "IFRS balance sheet translation");
+    evidence.append(tn("p", "The calculator uses the displayed reference rate. Your entry stays in this tab and is excluded from the export. " +
+        "This rate does not establish a tradable quote or payment amount.", "val-note"), links,
+      tn("p", "Filed amounts use thousands. Calculated amounts and differences use whole US dollars. " +
+        "The " + r.comparativeEnd + " comparative stays in euros. Assets equal liabilities plus equity in all three columns.", "val-note"), table);
+    calculator.hidden = save.disabled = false;
+    if (download) {
+      amount.oninput();
+      terminalCSV(statementFxCSV(r), "ellomay-fx-" + r.fixing + ".csv");
+    }
+  }
+  amount.oninput = () => {
+    result.textContent = "";
+    if (!amount.value) return;
+    try {
+      const available = read();
+      const row = fixing.value ? available.find(r => r.fixing === fixing.value) : available[0];
+      if (!row || fixing.selectedIndex < 0) throw Error("Choose an available statement.");
+      result.textContent = statementFxProduct(amount.value, row.rate) + " USD";
+    } catch (error) {
+      result.textContent = error.message;
+    }
+  };
+  through.oninput = known.oninput = clock.onchange = fixing.onchange = () => draw();
+  box.ontoggle = () => { if (box.open) draw(); else clearAmount(); };
+  window.addEventListener("pagehide", clearAmount);
+  new MutationObserver(() => { if (panel.hidden) clearAmount(); })
+    .observe(panel, {attributes:true, attributeFilter:["hidden"]});
+}
+
 // Each tuple is a separate observation from the issuer's consolidated annual
 // statement. Comparatives are available with this accession, never retroactively.
 // Amounts are exactly as displayed in currency millions. See STATEMENT_EDITIONS.md.
@@ -3736,6 +3986,7 @@ function initDisclosurePairs() {
   panel.append(local);
   $("view-identity").append(panel);
   mountAnnualSales($("view-identity"));
+  mountStatementFx($("view-identity"));
 }
 
 // Inspect the SEC annual extract already selected by metrics.py. Field names
