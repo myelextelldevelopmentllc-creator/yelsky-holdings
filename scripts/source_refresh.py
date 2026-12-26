@@ -56,12 +56,22 @@ HOUSEHOLDS = {"B01003_001E":"population", "B19013_001E":"income", "B25077_001E":
 FRED = {"DCOILWTICO":"wti", "DCOILBRENTEU":"brent", "DHHNGSP":"gas",
         "DGS3MO":"t3m", "DGS2":"t2y", "DGS10":"t10y", "DGS30":"t30y",
         "DFF":"fedFunds", "M2SL":"m2"}
+DAILY_RATES = {"t3m", "t2y", "t10y", "t30y", "fedFunds"}
 PUBLIC = {"FRED": tuple(FRED.values()), "BLS": tuple(LABOR.values()), "BEA": ("gdp",),
           "EIA": ("power",), "Census": tuple(HOUSEHOLDS.values()), "DONKI": ("cme",)}
 MONTH = r"20[0-9]{2}-(?:0[1-9]|1[012])"
 MAX_REPORT_SIZE = 4800
 # Publication date of the 2020–2024 five-year ACS, also used in indicators.js.
 ACS_RELEASE = date(2026, 1, 29)
+
+
+# The FRED diagnostic records these exception types without echoing provider values.
+class DailyRateScaleError(ValueError):
+    """Outside the signed H.15 reference-rate range supported by the dashboard."""
+
+
+class DailyPrecisionError(ValueError):
+    """Daily spot prices use whole cents and rates use whole basis points."""
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -120,8 +130,15 @@ def validate_series(metric, rows, as_of):
         elif metric in PUBLIC["FRED"] or metric == "cme":
             if not re.fullmatch(MONTH + r"-[0-9]{2}", period) or date.fromisoformat(period) > as_of:
                 raise ValueError("Invalid daily observation")
-            if metric == "cme" and (period == as_of.isoformat() or value < 0 or not float(value).is_integer()):
-                raise ValueError("Invalid DONKI count")
+            if metric == "cme":
+                if period == as_of.isoformat() or value < 0 or not float(value).is_integer():
+                    raise ValueError("Invalid DONKI count")
+            else:
+                # Match checkedDailySeries in indicators.js. No change threshold or price floor.
+                if metric in DAILY_RATES and abs(value) > 100:
+                    raise DailyRateScaleError("Daily rate outside the supported range of -100% to 100%")
+                if round(value * 100) / 100 != value:
+                    raise DailyPrecisionError("Expected whole basis points or cents")
         else:
             raise ValueError("Unknown public metric")
     if metric == "power" and as_of - date.fromisoformat(previous + "-01") > timedelta(days=370):
