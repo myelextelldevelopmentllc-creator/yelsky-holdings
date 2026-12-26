@@ -12,14 +12,13 @@ function tn(tag,text="") {
   return {tag,text,children:[],value:"",append(...xs){this.children.push(...xs);},
     replaceChildren(...xs){this.children=xs;this.value="";},setAttribute(k,v){this[k]=v;}};
 }
-const start=indicators.indexOf("const monthlyPower=");
-const table=Function(indicators.slice(start,indicators.indexOf(";",start)+1)+"return monthlyPower;")();
 const part=(src,a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)+1));
 const api=Function("document","Event","tn",indicators+
   part(connected,"function connectedLink(","function marketPanel(")+
   part(shell,"function mountPublishedInspector(","function inspectorDock(")+
   ";return {enter:publicSeriesEntry,publish:publishSeriesEvidence,snapshot:publicSeriesSnapshot,"+
-  "mount:mountPublishedInspector,catalog:publicSeriesCatalog};")(document,Event,tn);
+  "mount:mountPublishedInspector,catalog:publicSeriesCatalog,issue:residentialIssue};")(document,Event,tn);
+const table=api.issue("2026-12-20");
 const checked="2025-04-17T01:15:00Z";
 const raw={gdp:[["2025Q1",1.2]],wti:[["2025-04-15",75.25]],openings:[["2025-01",100]],
   t10y:[["2025-02-30",99]],gas:[["2025-04-18",45]],power:[["2099-99",37]],unknown:[["2025-02",9]]};

@@ -1,5 +1,4 @@
 """Verify real published indicators or simulate owner/stale/error states locally."""
-from datetime import datetime, timezone, timedelta
 import shutil
 import sys
 from playwright.sync_api import sync_playwright, expect
@@ -7,7 +6,7 @@ from playwright.sync_api import sync_playwright, expect
 url = sys.argv[1].rstrip("/")+"/"
 online = url.startswith("https:")
 host = "https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev/"
-stamp = (datetime.now(timezone.utc)-timedelta(days=2)).isoformat()
+stamp = "2026-12-17T00:00:00Z"
 
 
 def fixture(route):
@@ -43,6 +42,9 @@ def check(browser,width):
     errors=[]
     page.on("pageerror",lambda err:errors.append(err.name))
     if not online:
+        newer = width == 390
+        page.clock.set_fixed_time("2026-12-24T00:00:00Z" if newer else "2026-12-19T00:00:00Z")
+        page.route("**/*",lambda r:r.continue_() if r.request.url.startswith(url) else r.abort())
         page.route(host+"**",fixture)
     page.goto(url+"#storage",wait_until="domcontentloaded",timeout=90000)
     panel = page.locator("#provider-status")
@@ -145,12 +147,12 @@ def check(browser,width):
         select.select_option(label="All indicators")
         expect(area).to_contain_text("refresh overdue")
         table=area.locator('[data-reference="power"]')
-        expect(table.locator("strong")).to_have_text("18.17")
-        expect(table).to_contain_text("2026-11-24")
-        expect(table).to_contain_text("2026-09")
+        expect(table.locator("strong")).to_have_text("18.64" if newer else "18.17")
+        expect(table).to_contain_text("2026-12-22" if newer else "2026-11-24")
+        expect(table).to_contain_text("2026-10" if newer else "2026-09")
         expect(table.locator("a")).to_have_attribute("href","https://www.eia.gov/electricity/monthly/epm_table_grapher.php?t=epmt_5_03")
         table.locator("summary").click()
-        expect(table).to_contain_text("2026-04")
+        expect(table).to_contain_text("2026-05" if newer else "2026-04")
         expect(area).to_contain_text("Unavailable in this refresh")
         expect(area.locator('[data-series="payroll"] strong')).to_have_text("0")
         area.locator('[data-series="gdp"] summary').click()
