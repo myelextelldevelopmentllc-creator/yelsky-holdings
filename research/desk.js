@@ -1913,7 +1913,7 @@ function mountDisclosedSupply(after) {
     inspect(visible[0]);
   }
   panel.append(tn("summary","USDC supply · Circle filings"),controls,note,output,
-    tn("p","Circulation is issued USDC outstanding. On-platform balances are included. Minted less redeemed "+
+    tn("p","Circle includes its own USDC and on-platform balances in circulation. It excludes allowed but unissued tokens, access-denied tokens and pending burns. Minted less redeemed "+
       "covers Circle Mint fiat activity over the stated quarter or year. Comparative columns use the same filing. "+
       "Rounded figures can leave a residual. No chain allocation, bridge balances, trading price or live supply.","val-note"));
   through.oninput=frequency.onchange=show;
