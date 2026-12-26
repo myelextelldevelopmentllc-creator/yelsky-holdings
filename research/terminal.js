@@ -2662,33 +2662,101 @@ function documentLink(label,url) {
   return a;
 }
 
+// Independent of private imports. Only the reviewed public edition is eligible.
+// Each receipt is bound to its filing date and a CRC-32 of its sorted JSON
+// fields (UTF-16LE). This catches data drift, including switched exhibit
+// anchors and small amounts. It does not authenticate an external filing.
+const publicOfferEdition={
+  "0001144204-04-022861":["2004-12-28",0xe7c0cf85],
+  "0001144204-07-015238":["2007-03-29",0x3fcc1641],
+  "0001193125-23-186293":["2023-07-13",0x73c26a7b],
+  "0001193125-23-188884":["2023-07-18",0x0aa60312],
+  "0001193125-23-200603":["2023-08-01",0x78f09ac1],
+  "0001193125-23-208193":["2023-08-10",0xca7fcd2e],
+  "0001193125-23-210739":["2023-08-11",0x8f20e92a],
+  "0001193125-23-231944":["2023-09-11",0xd1d0823f],
+  "0001193125-23-250727":["2023-10-04",0xeb409c79],
+  "0001193125-24-028514":["2024-02-08",0x70020f1d],
+  "0001193125-24-043457":["2024-02-23",0x48ad52b6],
+  "0000950170-24-032826":["2024-03-18",0xeddd5dc9],
+  "0000950170-24-032828":["2024-03-18",0x2435c46f]
+};
+const publicLanguageEdition={
+  "0001144204-17-023266":["2017-04-28",0xf9e8c515],
+  "0001571049-17-008361":["2017-10-30",0x7bf9ace7]
+};
+function checkedPublicRecords(records,before,through,edition) {
+  if(through===undefined) throw Error("Check the publication cutoff.");
+  const rows=filedRecords(records,before,through);
+  const seen=new Set();
+  for(const r of records) {
+    if(typeof r.accession!=="string" || !Object.hasOwn(edition,r.accession) || seen.has(r.accession) ||
+        r.filed!==edition[r.accession][0]) throw Error("Check SEC accession and filing date.");
+    seen.add(r.accession);
+    if(r.filed>=before || r.filed>through) continue;
+    const data=JSON.stringify(r,Object.keys(r).sort());
+    if(data.length>16000) throw Error("Check SEC record length.");
+    let crc=0xffffffff;
+    for(let i=0;i<data.length;i++) {
+      crc^=data.charCodeAt(i);
+      for(let j=0;j<16;j++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+    }
+    if(((crc^0xffffffff)>>>0)!==edition[r.accession][1]) throw Error("Check the SEC source edition.");
+  }
+  for(const [id,[filed]] of Object.entries(edition))
+    if(filed<before && filed<=through && !seen.has(id)) throw Error("Incomplete SEC source edition.");
+  return rows;
+}
+
 const publicOfferSubjects={
-  sigilon:{kind:"Tender",title:"Sigilon Therapeutics · Eli Lilly",ids:["0000059478","0001821323"]},
-  sequans:{kind:"Tender",title:"Sequans Communications · Renesas",ids:["0001774474","0001383395"]},
-  tenaya:{kind:"Public placement",title:"Tenaya Therapeutics",ids:["0001858848"]},
-  gvi:{kind:"Private placement",title:"GVI Security Solutions",ids:["0001021444"]}
+  sigilon:{kind:"Tender",title:"Sigilon Therapeutics · Eli Lilly",issuer:"Sigilon Therapeutics, Inc.",
+    issuerCIK:"0001821323",bidder:"Shenandoah Acquisition Corporation",parent:"Eli Lilly and Company",parentCIK:"0000059478"},
+  sequans:{kind:"Tender",title:"Sequans Communications · Renesas",issuer:"Sequans Communications S.A.",
+    issuerCIK:"0001383395",bidder:"Renesas Electronics Europe GmbH",parent:"Renesas Electronics Corporation",parentCIK:"0001774474"},
+  tenaya:{kind:"Public placement",title:"Tenaya Therapeutics",issuer:"Tenaya Therapeutics, Inc.",issuerCIK:"0001858848"},
+  gvi:{kind:"Private placement",title:"GVI Security Solutions",issuer:"GVI Security Solutions, Inc.",issuerCIK:"0001021444"}
 };
 
 function publicOfferReview(records,before,through,deal) {
   const check=ok=>{if(!ok) throw Error("Check the offer, proceeds and source receipts.");};
   check(typeof deal==="string" && Object.hasOwn(publicOfferSubjects,deal));
-  const subject=publicOfferSubjects[deal];
-  const rows=filedRecords(records,before,through).filter(item=>{
+  const subject={...publicOfferSubjects[deal]};
+  const rows=checkedPublicRecords(records,before,through,publicOfferEdition).filter(item=>{
     check(Object.hasOwn(publicOfferSubjects,item.deal));
     return item.deal===deal;
   });
-  const text=s=>typeof s==="string" && s.trim() && s.length<=800;
+  const text=s=>typeof s==="string" && s.trim() && s.length<=800 && !/[\x00-\x1f]/.test(s);
   const money=v=>Number.isSafeInteger(v) && v>=0;
+  const dayOrMonth=s=>typeof s==="string" && /^\d{4}-\d\d(-\d\d)?$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,s.length)===s;
   let estimated=null,net=null,gross=null,uses=[],accounted=null,remainder=null;
   for(const r of rows) {
-    check(subject.ids.includes(r.cik) && text(r.step) && text(r.description));
+    check(text(r.step) && text(r.description) && text(r.date_basis));
+    check(r.event_date===null || dayOrMonth(r.event_date) && r.event_date<=r.filed);
+    const byParent=subject.bidder && r.form!=="8-K";
+    check(r.cik===(byParent?subject.parentCIK:subject.issuerCIK));
+    r.filer=byParent?subject.parent:subject.issuer;
+    r.role=byParent?"Bidder parent":subject.bidder?"Target":"Issuer";
     if(subject.kind==="Tender") {
       check(["SC TO-T","SC TO-T/A","8-K"].includes(r.form));
       check([r.reported_net,r.reported_gross,r.estimated_net,r.uses].every(v=>v==null));
+      if(r.price_ads!=null) check(Number.isSafeInteger(r.shares_per_ads) && r.shares_per_ads>0 &&
+        Math.round(Number(r.price_share)*10000)*r.shares_per_ads===Math.round(Number(r.price_ads)*10000));
       if(r.tendered!=null || r.tender_pct!=null)
         check(Number.isSafeInteger(r.tendered) && r.tendered>0 && Number.isFinite(r.tender_pct) &&
-          r.tender_pct>=0 && r.tender_pct<=100);
+          r.tender_pct>0 && r.tender_pct<=100 && money(r.already_owned) &&
+          r.combined_pct>=r.tender_pct && r.combined_pct<=100 && r.step==="Final result");
       continue;
+    }
+    if(r.offering_price!=null) {
+      // The prospectus quotes per-unit prices in thousandths of a dollar
+      // and the aggregate columns in whole dollars. Round only each total.
+      const mills=s=>Number(s.replace(".",""));
+      const quoted=r.shares*mills(r.price_share)+r.warrants*mills(r.price_warrant);
+      const fees=(r.shares+r.warrants)*mills(r.discount_per_unit);
+      check(money(quoted) && money(fees) && quoted>=fees && Math.round(quoted/1000)===r.offering_price &&
+        Math.round(fees/1000)===r.discounts && Math.round((quoted-fees)/1000)===r.before_expenses &&
+        r.estimated_net<=r.before_expenses);
     }
     // Two documents can confirm a single receipt. Conflicting amounts cannot
     // be resolved by summing them or silently choosing the latest report.
@@ -2701,14 +2769,19 @@ function publicOfferReview(records,before,through,deal) {
     if(r.uses!==undefined) {
       check(Array.isArray(r.uses) && r.uses.length>0 && r.uses.length<=40);
       const names=new Set();
+      r.uses=r.uses.map(item=>item.slice());
+      const priorUses=uses;
       uses=r.uses.map(item=>{
         check(Array.isArray(item) && item.length===3);
         const [name,planned,actual]=item;
         check(text(name) && !names.has(name) && (planned===null || money(planned)) &&
           (actual===null || money(actual)) && (planned!==null || actual!==null));
+        const prior=priorUses.find(u=>u.name===name);
+        if(prior) check(prior.planned===planned && (prior.actual===null || prior.actual===actual));
         names.add(name);
         return {name,planned,actual,delta:planned!==null && actual!==null?planned-actual:null};
       });
+      check(priorUses.every(u=>names.has(u.name)));
       const known=uses.filter(u=>u.actual!==null);
       accounted=known.length?known.reduce((n,u)=>n+u.actual,0):null;
       check(accounted===null || money(accounted) && (net===null || accounted<=net));
@@ -2717,6 +2790,75 @@ function publicOfferReview(records,before,through,deal) {
   }
   return {subject,rows,estimated,net,gross,variance:estimated!==null && net!==null?estimated-net:null,
     uses,accounted,remainder};
+}
+
+function offerSelection(records,before,through,deal,from="",step="") {
+  const view=publicOfferReview(records,before,through,deal);
+  if(from!=="" && (typeof from!=="string" || !/^\d{4}-\d\d-\d\d$/.test(from) ||
+      !Number.isFinite(Date.parse(from)) || new Date(from).toISOString().slice(0,10)!==from || from>through))
+    throw Error("Check the filing range.");
+  const inRange=view.rows.filter(r=>r.filed>=from);
+  return {...view,inRange,selected:inRange.filter(r=>step==="" || r.step===step)};
+}
+
+function publicOfferCSV(records,before,through,deal,from="",step="") {
+  const {subject:s,selected}=offerSelection(records,before,through,deal,from,step);
+  if(!selected.length) throw Error("Choose an eligible SEC event.");
+  return [["Report before","Filed from","Filed through","Type","Target or issuer","Target or issuer CIK",
+    "Purchaser","Purchaser parent","Parent CIK","Filer","Filer CIK","Role","Filed","Form","Event",
+    "Event date or month","Date basis","Expiry as stated","Holder withdrawal","Outcome as filed",
+    "USD per share","USD per ADS","Shares per ADS","Maximum contingent USD per right",
+    "Offered common shares","Pre-funded warrants","USD per warrant","Discount USD per unit",
+    "Shares tendered and not withdrawn","Tendered % outstanding","Already owned shares","Combined % outstanding",
+    "Description","Section","Accession","SEC document","SEC index"],
+    ...selected.map(r=>[before,from,through,s.kind,s.issuer,s.issuerCIK,s.bidder,s.parent,s.parentCIK,
+      r.filer,r.cik,r.role,r.filed,r.form,r.step,r.event_date,r.date_basis,r.expiry,r.withdrawal,r.outcome,
+      r.price_share,r.price_ads,r.shares_per_ads,r.cvr_max,r.shares,r.warrants,r.price_warrant,r.discount_per_unit,
+      r.tendered,r.tender_pct,r.already_owned,
+      r.combined_pct,r.description,r.section,r.accession,r.source,r.index])];
+}
+
+// Reconcile one placement across all eligible documents, independently of
+// the event display filter. A second confirmation is a citation, never cash.
+function publicProceedsCSV(records,before,through,deal) {
+  const view=publicOfferReview(records,before,through,deal);
+  const {subject:s,rows}=view;
+  if(!rows.length || s.bidder) throw Error("Choose an eligible placement.");
+  const lines=[["Report before","All filings through","Placement","Issuer","Issuer CIK","Measure","USD",
+    "Intended USD","Reported use USD","Intended less reported USD","Basis","Filed","Event dates or months",
+    "Forms","Sections","Accessions","SEC documents","SEC indexes"]];
+  function line(name,value,note,evidence,planned=null,actual=null,delta=null) {
+    const list=field=>evidence.map(r=>r[field]??"Unstated").join(" | ");
+    lines.push([before,through,s.kind,s.issuer,s.issuerCIK,name,value,planned,actual,delta,note,list("filed"),
+      list("event_date"),list("form"),list("section"),list("accession"),list("source"),list("index")]);
+  }
+  for(const [field,label,note] of [
+    ["offering_price","Offering price","Prospectus total before deductions"],
+    ["discounts","Underwriting discounts and commissions","Prospectus deduction"],
+    ["before_expenses","Before expenses","Offering price less underwriting amounts"],
+    ["reported_gross","Gross proceeds","Rounded amount at closing"],
+    ["estimated_net","Net estimate","Rounded prospectus estimate"],
+    ["reported_net","Net proceeds","One receipt at reported precision"],
+    ["reinvested","Bridge principal reinvested","Included in bridge repayment. Do not add again."]
+  ]) {
+    const evidence=rows.filter(r=>r[field]!=null);
+    if(evidence.length) line(label,evidence[0][field],note,evidence);
+  }
+  if(view.variance!==null) line("Estimate less reported",view.variance,"Rounded net amounts",rows);
+  for(const u of view.uses) line(u.name,null,"Blank means unknown. Payment dates may be unspecified.",
+    rows.filter(r=>r.uses?.some(([name])=>name===u.name)),u.planned,u.actual,u.delta);
+  if(view.accounted!==null) line("Itemized uses reported",view.accounted,"Known amounts counted once",rows);
+  if(view.remainder!==null) line("Net less itemized uses",view.remainder,
+    "Arithmetic remainder of rounded amounts. No inference about available cash.",rows);
+  return lines;
+}
+
+function disclosureTable(title,headers,rows) {
+  const table=terminalTable(headers,rows);
+  table.tabIndex=0;
+  table.setAttribute("role","region");
+  table.setAttribute("aria-label",title);
+  return table;
 }
 
 function mountPublicOffers(panel) {
@@ -2737,62 +2879,113 @@ function mountPublicOffers(panel) {
       wrapper.append(field);
       controls.append(wrapper);
     }
-    const records=report.offer_receipts;
-    for(const [key,subject] of Object.entries(publicOfferSubjects)) {
-      if(Array.isArray(records) && records.some(r=>r?.deal===key && r.filed<report.as_of))
-        pick.add(new Option(subject.kind+" · "+subject.title,key));
+    let preferred="";
+    const save=tb("Export SEC events",()=>download(false)), proceeds=tb("Export proceeds",()=>download(true));
+    controls.append(save,proceeds);
+    const invalid=()=>{
+      output.replaceChildren();
+      pick.replaceChildren();
+      kind.replaceChildren();
+      pick.disabled=kind.disabled=save.disabled=proceeds.disabled=true;
+      status.textContent="Offer records failed validation. Check the source package.";
+    };
+    function download(amounts) {
+      try {
+        if(!day.validity.valid || !start.validity.valid || start.value>day.value) return render();
+        const records=report.offer_receipts;
+        const data=amounts?publicProceedsCSV(records,report.as_of,day.value,pick.value):
+          publicOfferCSV(records,report.as_of,day.value,pick.value,start.value,kind.value);
+        terminalCSV(data,"sec-"+pick.value+(amounts?"-proceeds-":"-events-")+day.value+".csv");
+      } catch {invalid();}
     }
     const dollars=n=>n===null?"—":"$"+n.toLocaleString("en-US");
     function render() {
+      const records=report.offer_receipts;
       output.replaceChildren();
       status.textContent="";
       const previous=kind.value;
-      kind.replaceChildren(new Option("All events",""));
-      if(!pick.value) {status.textContent="No selected SEC transactions before "+report.as_of+".";return;}
+      pick.disabled=kind.disabled=save.disabled=proceeds.disabled=true;
+      pick.replaceChildren();
+      kind.replaceChildren();
+      proceeds.hidden=true;
+      if(!records?.length) {status.textContent="No selected SEC transactions before "+report.as_of+".";return;}
       if(!day.value || !day.validity.valid || !start.validity.valid || start.value>day.value) {
         status.textContent="Choose a valid filing range through "+report.as_of+".";
         return;
       }
       let result;
-      try {result=publicOfferReview(records,report.as_of,day.value,pick.value);}
-      catch {status.textContent="Offer records failed validation. Check the source package.";return;}
-      const {subject,rows}=result;
-      for(const step of new Set(rows.map(r=>r.step))) kind.add(new Option(step,step));
-      if(rows.some(r=>r.step===previous)) kind.value=previous;
-      const subset=rows.filter(r=>(!start.value || r.filed>=start.value) && (!kind.value || r.step===kind.value));
+      try {
+        const eligible=checkedPublicRecords(records,report.as_of,day.value,publicOfferEdition);
+        for(const [key,subject] of Object.entries(publicOfferSubjects))
+          if(eligible.some(r=>r.deal===key)) pick.add(new Option(subject.kind+" · "+subject.title,key));
+        pick.disabled=!pick.length;
+        if(preferred) pick.value=preferred;
+        if(!pick.value) {
+          status.textContent="No selected SEC transaction at this cutoff. Choose an eligible transaction or a later date.";
+          return;
+        }
+        preferred=pick.value;
+        result=offerSelection(records,report.as_of,day.value,pick.value,start.value);
+      } catch {invalid();return;}
+      const {subject,rows,inRange}=result;
+      kind.replaceChildren(new Option("All events",""));
+      for(const step of new Set(inRange.map(r=>r.step))) kind.add(new Option(step,step));
+      if(inRange.some(r=>r.step===previous)) kind.value=previous;
+      const subset=inRange.filter(r=>!kind.value || r.step===kind.value);
       status.textContent=subset.length+" of "+rows.length+" selected SEC records · filings before "+report.as_of+
         ". Dates use the filing date. Selected records may omit amendments.";
       if(!subset.length) return;
+      kind.disabled=save.disabled=false;
+      proceeds.hidden=proceeds.disabled=!!subject.bidder;
       const detail=tn("div");
+      detail.setAttribute("aria-live","polite");
       const show=r=>{
-        detail.replaceChildren(tn("h4",r.step+" · filed "+r.filed),tn("p",r.description),
-          documentLink(r.section,r.source),tn("span"," · CIK "+r.cik+" · "),
+        detail.replaceChildren(tn("h4",r.step+" · filed "+r.filed),
+          tn("p",r.date_basis+(r.event_date?" · "+r.event_date:"")+" · "+r.filer+" · "+r.role+" CIK "+r.cik),
+          tn("p",r.description),documentLink(r.section,r.source),tn("span"," · "),
           documentLink(r.accession,r.index));
+        if(r.expiry) detail.append(tn("p","Expiry · "+r.expiry));
+        if(r.withdrawal) detail.append(tn("p","Holder withdrawal · "+r.withdrawal));
+        if(r.outcome) detail.append(tn("p","Reported outcome · "+r.outcome));
+        if(r.shares_per_ads) detail.append(tn("p","Each ADS represents "+r.shares_per_ads+" ordinary shares."));
         if(r.tendered!=null) detail.append(tn("p",r.tendered.toLocaleString("en-US")+
           " shares tendered and not withdrawn · "+r.tender_pct.toFixed(2)+"% of outstanding shares."));
       };
-      output.append(terminalTable(["Filed","Form","Event","Evidence","Filing index"],subset.map(r=>[
-        r.filed,r.form,tb(r.step,()=>show(r)),documentLink(r.section,r.source),documentLink(r.accession,r.index)])),detail);
+      output.append(tn("p",subject.bidder?
+        "Target · "+subject.issuer+" · CIK "+subject.issuerCIK+". Purchaser · "+subject.bidder+
+        ". Parent · "+subject.parent+" · CIK "+subject.parentCIK+".":
+        "Issuer · "+subject.issuer+" · CIK "+subject.issuerCIK+"."),
+        disclosureTable("Selected SEC events",["Filed","Event date","Form","Event","Filer role","Evidence","Filing index"],subset.map(r=>[
+          r.filed,r.event_date??"See detail",r.form,tb(r.step,()=>show(r)),r.role,
+          documentLink(r.section,r.source),documentLink(r.accession,r.index)])),detail);
       show(subset.at(-1));
       if(subject.kind==="Tender") {
-        output.append(tn("p","Filer CIK "+subject.ids[0]+" · target CIK "+subject.ids[1]+
-          ". A holder’s withdrawal right is distinct from termination by a bidder.","val-note"));
+        output.append(tn("p","A holder’s withdrawal right is distinct from termination by a bidder. "+
+          "An acceptance for payment alone cannot establish a completed merger.","val-note"));
         return;
       }
       output.append(tn("h4","Proceeds through "+day.value+" · USD"),
-        tn("p","All eligible records through this date contribute to the reconciliation, regardless of the event filter. "+
-          "A dash means no comparable figure. Amounts reflect issuer rounding.","val-note"),
-        terminalTable(["Gross reported","Net estimate","Net reported","Estimate − reported"],
+        tn("p","The reconciliation and proceeds export use all filings through this date, including those outside "+
+          "the start date or event filter. A dash means no comparable figure. Amounts reflect issuer rounding.","val-note"));
+      const prospectus=rows.find(r=>r.offering_price!=null);
+      if(prospectus) output.append(tn("p","Prospectus · "+dollars(prospectus.offering_price)+" offering price less "+
+        dollars(prospectus.discounts)+" underwriting discounts and commissions = "+
+        dollars(prospectus.before_expenses)+" before expenses. The prospectus gives an estimate of net proceeds."));
+      const proof=tn("p","Reconciliation sources · ");
+      for(const r of rows) proof.append(documentLink(r.form+" · "+r.filed,r.source)," ");
+      output.append(proof,
+        disclosureTable("Placement proceeds in USD",["Gross reported","Net estimate","Net reported","Estimate − reported"],
           [[result.gross,result.estimated,result.net,result.variance].map(dollars)]));
-      if(result.uses.length) output.append(terminalTable(["Use","Intended","Reported use","Intended − reported"],
+      if(result.uses.length) output.append(disclosureTable("Itemized uses in USD",["Use","Intended","Reported use","Intended − reported"],
         result.uses.map(u=>[u.name,dollars(u.planned),dollars(u.actual),dollars(u.delta)])));
       output.append(tn("p","Itemized uses reported "+dollars(result.accounted)+
         " · Net less itemized uses "+dollars(result.remainder)+
         ". A remainder does not establish spending, unused cash or a current balance.","val-note"));
     }
-    pick.onchange=()=>{kind.value="";render();};
+    pick.onchange=()=>{preferred=pick.value;kind.value="";render();};
     start.oninput=day.oninput=kind.onchange=render;
-    group.append(controls,status,output);
+    group.append(tn("p","Selected SEC filings included with this report. No import required. "+
+      "Export SEC events follows the visible rows. Open an event to inspect its terms.","val-note"),controls,status,output);
     render();
   };
 }
@@ -2800,9 +2993,14 @@ function mountPublicOffers(panel) {
 function pairedFilingSections(records,before,through) {
   const text=(s,n)=>typeof s==="string" && s.trim() && s.length<=n && !/[\u0000-\u001f]/.test(s);
   const check=ok=>{if(!ok) throw Error("Check paired SEC exhibit, language and section anchors.");};
-  return filedRecords(records,before,through).map(item=>{
+  return checkedPublicRecords(records,before,through,publicLanguageEdition).map(item=>{
     check(item.pair==="issuer-filed" && text(item.issuer,120) && text(item.agreement,140) &&
       Array.isArray(item.anchors) && item.anchors.length>0 && item.anchors.length<=40);
+    for(const party of [item.party_a,item.party_b]) check(Array.isArray(party) && party.length===2 &&
+      party.every(name=>text(name,120)) && /[\u3400-\u9fff]/.test(party[0]) && /[a-z]/i.test(party[1]));
+    check(item.party_a[0]!==item.party_b[0] && item.party_a[1]!==item.party_b[1]);
+    check(item.opening_en<=item.filed && item.opening_zh<=item.filed &&
+      item.effective===(item.opening_zh===item.opening_en?item.opening_en:null));
     const seen=new Set();
     const target=passage=>item.source+"#:~:text="+encodeURIComponent(passage).replaceAll("-","%2D");
     const sections=item.anchors.map(row=>{
@@ -2813,8 +3011,22 @@ function pairedFilingSections(records,before,through) {
       seen.add(label);
       return {label,zh,en,note,original:target(zh),english:target(en)};
     });
-    return {...item,sections};
+    return {...item,party_a:[...item.party_a],party_b:[...item.party_b],anchors:item.anchors.map(a=>a.slice()),sections};
   });
+}
+
+function filingLanguageCSV(records,before,through,accession,label="") {
+  const r=pairedFilingSections(records,before,through).find(item=>item.accession===accession);
+  const clauses=r?.sections.filter(a=>label==="" || a.label===label);
+  if(!clauses?.length) throw Error("Choose a filed exhibit and eligible clause.");
+  return [["Report before","Exhibits filed through","Issuer","CIK","Filed","Form","Exhibit","Agreement",
+    "Party A Chinese","Party A English","Party B Chinese","Party B English",
+    "Chinese opening date or year","English opening date","Effective under clause 5.1 if dates agree",
+    "Source of English","Conflict language","Clause","Chinese anchor","English anchor",
+    "Chinese link","English link","Review note","Accession","SEC document","SEC index"],
+    ...clauses.map(a=>[before,through,r.issuer,r.cik,r.filed,r.form,r.section,r.agreement,
+      ...r.party_a,...r.party_b,r.opening_zh,r.opening_en,r.effective,"Issuer-filed English","Chinese",
+      a.label,a.zh,a.en,a.original,a.english,a.note,r.accession,r.source,r.index])];
 }
 
 function mountFilingLanguages(panel) {
@@ -2835,12 +3047,20 @@ function mountFilingLanguages(panel) {
       input.setAttribute("aria-label",title);
       controls.append(label);
     }
+    const save=tb("Export filed anchors",()=>{
+      try {
+        const table=filingLanguageCSV(report.filing_languages,report.as_of,date.value,pick.value,section.value);
+        terminalCSV(table,"sec-clauses-"+pick.value+"-"+date.value+".csv");
+      } catch {render();}
+    });
+    controls.append(save);
     function render() {
       const saved=pick.value,filter=section.value;
       output.replaceChildren();
       pick.replaceChildren();
       section.replaceChildren();
-      pick.disabled=section.disabled=true;
+      pick.disabled=section.disabled=save.disabled=true;
+      if(!report.filing_languages?.length) {status.textContent="No paired exhibits in this report.";return;}
       let records;
       try {records=pairedFilingSections(report.filing_languages,report.as_of,date.value);}
       catch {
@@ -2852,7 +3072,7 @@ function mountFilingLanguages(panel) {
       for(const r of records) pick.add(new Option(r.issuer+" · "+r.section,r.accession));
       if(records.some(r=>r.accession===saved)) pick.value=saved;
       const r=records[pick.selectedIndex];
-      pick.disabled=section.disabled=false;
+      pick.disabled=section.disabled=save.disabled=false;
       section.add(new Option("All clauses",""));
       for(const a of r.sections) section.add(new Option(a.label,a.label));
       if(r.accession===saved && r.sections.some(a=>a.label===filter)) section.value=filter;
@@ -2864,7 +3084,7 @@ function mountFilingLanguages(panel) {
         link.hreflang=lang;
         return link;
       };
-      const table=terminalTable(["Anchor","中文 · Original","English · Filed","Review note"],
+      const table=disclosureTable("Issuer-filed bilingual clauses",["Anchor","中文 · Original","English · Filed","Review note"],
         r.sections.filter(a=>!section.value || section.value===a.label).map(a=>[a.label,
           passage(a.zh,a.original,"zh-Hans"),passage(a.en,a.english,"en"),a.note]));
       for(const cell of table.querySelectorAll("th,td")) {
@@ -2872,13 +3092,24 @@ function mountFilingLanguages(panel) {
         cell.style.overflowWrap="anywhere";
         cell.style.textAlign="left";
       }
+      const party=(label,names)=>{
+        const p=tn("p",label+" · "), zh=tn("span",names[0]), en=tn("span",names[1]);
+        zh.lang="zh-Hans"; en.lang="en";
+        p.append(zh," · ",en);
+        return p;
+      };
       output.append(documentLink(r.agreement+" · "+r.section,r.source),tn("span"," · "),
-        documentLink(r.accession,r.index),table,
+        documentLink(r.accession,r.index),party("Party A",r.party_a),party("Party B",r.party_b),
+        tn("p",r.effective?"Opening dates agree. Section 5.1 gives effect on "+r.effective+".":
+          "Section 5.1 refers to the opening date. The Chinese text gives only "+r.opening_zh+
+          " and the English text gives "+r.opening_en+". Effective date withheld."),
+        tn("p","The exhibit gives Chinese priority if the versions conflict. Review notes are analyst summaries.","val-note"),table,
         tn("p","Select either phrase to open the same filed exhibit. If the browser cannot highlight it, use the section reference. "+
           "Review notes are separate from the source text. These selected clauses cannot establish later changes or current enforceability.","val-note"));
     }
     date.oninput=pick.onchange=section.onchange=render;
-    box.append(controls,status,output);
+    box.append(tn("p","Selected public SEC exhibits included with this report. No import required. "+
+      "Export filed anchors follows the selected exhibit and clause.","val-note"),controls,status,output);
     render();
   };
 }

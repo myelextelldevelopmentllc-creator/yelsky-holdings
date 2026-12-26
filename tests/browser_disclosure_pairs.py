@@ -1,4 +1,4 @@
-"""Desktop integration check against the local synthetic SEC report."""
+"""Private disclosure regression against a loopback SEC report."""
 import shutil
 import sys
 from urllib.parse import urlsplit
@@ -10,14 +10,15 @@ if urlsplit(url).hostname != "127.0.0.1":
     raise SystemExit("Run against the local Graphite fixture")
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
-    for width in (1440, 1280, 1920, 2560, 3440):
+    for width in (320, 390, 1280, 1440, 1920, 2560, 3440):
         page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
-        page.set_default_timeout(4500)
+        page.set_default_timeout(15000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
         import json
         page.goto(url+"#identity")
+        page.wait_for_function("window.yelskyReportReady === true", timeout=45000)
         panel = page.locator("#disclosure-pairs")
         panel.locator("summary").first.click()
         row = dict(published="2026-01-01",known="2026-01-03",source="Synthetic filing",issuer="Example",document="A",
@@ -43,6 +44,11 @@ with sync_playwright() as pw:
         expect(panel.locator("table")).to_have_count(0)
         panel.get_by_text("Clear disclosures").click()
         expect(panel.locator("option")).to_have_count(0)
+        expect(panel.locator("#public-offer-receipts table,#filed-language-review table")).to_have_count(0)
+        panel.locator("#filed-language-review > summary").click()
+        expect(panel.locator("#filed-language-review")).to_contain_text("Issuer-filed language versions")
+        expect(panel.locator("#filed-language-review")).not_to_contain_text("Synthetic filing")
+        expect(panel.locator("#filed-language-review")).not_to_contain_text("AI translation")
         assert not errors, errors
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         print(width, "passed")

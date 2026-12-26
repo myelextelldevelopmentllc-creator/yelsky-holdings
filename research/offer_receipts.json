@@ -8,7 +8,7 @@
     "filed": "2004-12-28",
     "step": "Private closing",
     "section": "Item 3.02 · Private placement",
-    "description": "GVI closed the placement on December 27, 2004. Approximate proceeds are in USD. It reported repaying the bridge notes, planned a revolving debt repayment and was obligated to repurchase shares. The stated balance was intended primarily for working capital, general purposes and acquisitions.",
+    "description": "GVI closed the placement on December 27, 2004. It repaid bridge notes, planned a revolving debt repayment and owed a share repurchase. Holders reinvested $600,000 of bridge principal in the placement. The balance was intended primarily for working capital, general purposes and acquisitions.",
     "reported_gross": 33900000,
     "reported_net": 31500000,
     "uses": [
@@ -27,7 +27,10 @@
         10000000,
         null
       ]
-    ]
+    ],
+    "event_date": "2004-12-27",
+    "date_basis": "Placement closed",
+    "reinvested": 600000
   },
   {
     "deal": "gvi",
@@ -38,7 +41,7 @@
     "filed": "2007-03-29",
     "step": "Uses confirmed",
     "section": "December 2004 Private Placement",
-    "description": "The annual filing confirms the bridge repayment, repayment under the receivables facility and share repurchase. Intended amounts come from the closing filing. The $1.15 million bridge repayment was already reported at closing. The itemized uses count it only once. Reported amounts are approximate.",
+    "description": "GVI confirms the original bridge repayment, the receivables facility repayment and the repurchase. It describes the balance as used primarily for working capital and general purposes without itemizing it. The $600,000 reinvestment forms part of the bridge principal.",
     "reported_gross": 33900000,
     "reported_net": 31500000,
     "uses": [
@@ -57,7 +60,10 @@
         10000000,
         10000000
       ]
-    ]
+    ],
+    "event_date": null,
+    "date_basis": "Annual confirmation · no individual payment dates",
+    "reinvested": 600000
   },
   {
     "deal": "sigilon",
@@ -67,8 +73,14 @@
     "form": "SC TO-T",
     "filed": "2023-07-13",
     "step": "Offer",
-    "section": "Exhibit (a)(1)(A) · Summary term sheet",
-    "description": "Shenandoah Acquisition Corporation, a subsidiary of Eli Lilly and Company, commenced the offer on July 13. Cash of $14.92 per Sigilon share plus one non-tradable contingent value right. Additional payments of up to $111.64 per right depend on milestones. Scheduled expiry one minute after 11:59 p.m. ET on August 9, 2023."
+    "section": "Exhibit (a)(1)(A) · Terms and withdrawal rights",
+    "description": "Shenandoah Acquisition Corporation, a subsidiary of Eli Lilly and Company, commenced the offer on July 13. Cash of $14.92 per Sigilon share plus one non-tradable contingent value right. Additional payments of up to $111.64 per right depend on milestones. Scheduled expiry one minute after 11:59 p.m. ET on August 9, 2023.",
+    "event_date": "2023-07-13",
+    "date_basis": "Commencement",
+    "price_share": "14.92",
+    "cvr_max": "111.64",
+    "expiry": "One minute past 11:59 p.m. ET on August 9, 2023 · initial schedule",
+    "withdrawal": "Holders could withdraw until expiry. If unaccepted within 60 days, withdrawal was also available after September 11, 2023 until acceptance."
   },
   {
     "deal": "sigilon",
@@ -79,7 +91,9 @@
     "filed": "2023-07-18",
     "step": "Amendment 1",
     "section": "Cover correction",
-    "description": "Corrected the cover-page security identifier following a one-for-thirteen reverse stock split. The amendment left other terms unchanged."
+    "description": "Corrected the cover-page security identifier following a one-for-thirteen reverse stock split. The amendment left other terms unchanged.",
+    "event_date": null,
+    "date_basis": "Cover correction · filing date only"
   },
   {
     "deal": "sigilon",
@@ -90,7 +104,9 @@
     "filed": "2023-08-01",
     "step": "Amendment 2",
     "section": "Section 16 · Legal matters",
-    "description": "Added disclosure about shareholder complaints. The filing restated the scheduled expiry and extension procedure."
+    "description": "Added disclosure about shareholder complaints. The filing restated the scheduled expiry and extension procedure.",
+    "event_date": null,
+    "date_basis": "Legal disclosure · filing date only"
   },
   {
     "deal": "sigilon",
@@ -103,7 +119,14 @@
     "section": "Amendment 3 · Items 1–9 and 11",
     "description": "Expired as scheduled without extension. The minimum condition was met and the purchaser accepted valid tenders for payment. Including 211,110 shares already owned by Lilly, the reported share was 76.61%. The filing only expected the merger at this point.",
     "tendered": 1718493,
-    "tender_pct": 68.23
+    "tender_pct": 68.23,
+    "event_date": null,
+    "date_basis": "Expiry stated in local time",
+    "already_owned": 211110,
+    "combined_pct": 76.61,
+    "expiry": "One minute past 11:59 p.m. ET on August 9, 2023 · no extension",
+    "withdrawal": "The holder withdrawal period expired with the offer.",
+    "outcome": "Tenders accepted for payment. Merger expected."
   },
   {
     "deal": "sigilon",
@@ -114,7 +137,10 @@
     "filed": "2023-08-11",
     "step": "Completion",
     "section": "Item 2.01 and introductory note",
-    "description": "Sigilon reported completion on August 11, 2023. Shenandoah merged into Sigilon, which became a wholly owned subsidiary of Lilly. Contingent payments remain separate from the cash offer."
+    "description": "Sigilon reported completion on August 11, 2023. Shenandoah merged into Sigilon, which became a wholly owned subsidiary of Lilly. Contingent payments remain separate from the cash offer.",
+    "event_date": "2023-08-11",
+    "date_basis": "Merger completed",
+    "outcome": "Merger completed. Sigilon survived as a Lilly subsidiary."
   },
   {
     "deal": "sequans",
@@ -125,7 +151,14 @@
     "filed": "2023-09-11",
     "step": "Offer",
     "section": "Exhibit (a)(1)(A) · Terms of the offer",
-    "description": "Renesas Electronics Europe GmbH offered $0.7575 per Sequans ordinary share or $3.03 per ADS from September 11, 2023. The initial expiry was one minute after 11:59 p.m. New York time on October 6, subject to changes."
+    "description": "Renesas Electronics Europe GmbH offered $0.7575 per Sequans ordinary share or $3.03 per ADS from September 11, 2023. The initial expiry was one minute after 11:59 p.m. New York time on October 6, subject to changes.",
+    "event_date": "2023-09-11",
+    "date_basis": "Commencement",
+    "price_share": "0.7575",
+    "price_ads": "3.03",
+    "shares_per_ads": 4,
+    "expiry": "One minute after 11:59 p.m. New York time on October 6, 2023 · initial schedule",
+    "withdrawal": "Holders could withdraw ordinary shares or ADSs before expiry."
   },
   {
     "deal": "sequans",
@@ -136,7 +169,10 @@
     "filed": "2023-10-04",
     "step": "Amendment 1",
     "section": "Minimum condition and withdrawal rights",
-    "description": "Revised the minimum-condition disclosure and described withdrawal rights for holders, including withdrawal before expiration. This did not terminate the bid."
+    "description": "Revised the minimum-condition disclosure and described withdrawal rights for holders, including withdrawal before expiration. This did not terminate the bid.",
+    "event_date": null,
+    "date_basis": "Revised terms · filing date only",
+    "withdrawal": "Before expiry. If unaccepted, holders could also withdraw after November 10, 2023 or after the subsequent offering period. See the amended terms."
   },
   {
     "deal": "tenaya",
@@ -148,7 +184,17 @@
     "step": "Estimated proceeds",
     "section": "Cover and Use of Proceeds",
     "description": "Registered offering of 8,888,890 shares at $4.50 and 2,222,271 pre-funded warrants at $4.499. Intended for development, working capital and general corporate purposes. Amount and timing by purpose were discretionary.",
-    "estimated_net": 46500000
+    "estimated_net": 46500000,
+    "event_date": "2024-02-07",
+    "date_basis": "Prospectus supplement dated",
+    "price_share": "4.500",
+    "price_warrant": "4.499",
+    "shares": 8888890,
+    "warrants": 2222271,
+    "offering_price": 49998002,
+    "discounts": 3000013,
+    "before_expenses": 46997989,
+    "discount_per_unit": "0.270"
   },
   {
     "deal": "sequans",
@@ -159,7 +205,10 @@
     "filed": "2024-02-23",
     "step": "Termination",
     "section": "Amendment 14 · Termination",
-    "description": "Renesas terminated the memorandum of understanding on February 22, 2024, terminating the tender offer. Amendments 2–13 are omitted from this selection. See the final filing for the intervening amendment dates."
+    "description": "Renesas terminated the memorandum of understanding on February 22, 2024, terminating the tender offer. Amendments 2–13 are omitted from this selection. See the final filing for the intervening amendment dates.",
+    "event_date": "2024-02-22",
+    "date_basis": "Parent terminated agreement",
+    "outcome": "Offer terminated by Renesas following termination of the memorandum."
   },
   {
     "deal": "tenaya",
@@ -170,8 +219,10 @@
     "filed": "2024-03-18",
     "step": "Completed offering",
     "section": "Exhibit 99.1 · Financing",
-    "description": "Issuer reported completion in February. The $46.5 million net figure is the same financing described in the annual filing.",
-    "reported_net": 46500000
+    "description": "Tenaya reported a February follow-on offering of common shares and pre-funded warrants. It reported $46.5 million net of discounts, commissions and other offering expenses.",
+    "reported_net": 46500000,
+    "event_date": "2024-02",
+    "date_basis": "Completion month only"
   },
   {
     "deal": "tenaya",
@@ -183,6 +234,8 @@
     "step": "Receipt confirmed",
     "section": "Financial statements · Liquidity",
     "description": "The annual filing confirms a February 12, 2024 closing and net proceeds of $46.5 million. The two March reports are corroborating records of one receipt. No itemized actual deployment is established here.",
-    "reported_net": 46500000
+    "reported_net": 46500000,
+    "event_date": "2024-02-12",
+    "date_basis": "Closing date confirmed"
   }
 ]
