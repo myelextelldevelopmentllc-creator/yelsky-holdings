@@ -12,6 +12,10 @@ archive = "--archive" in sys.argv
 cik = "0002111542" if archive else "0000320193"
 accession = "0001213900-26-129801" if archive else "0000320193-26-000005"
 filed = "2026-12-15" if archive else "2026-11-15"
+archive_counts = {
+    "2026-12-19": "229 issuers · 834 candidate filings",
+    "2026-12-25": "227 issuers · 815 candidate filings",
+}
 
 
 def fixture(route):
@@ -43,16 +47,32 @@ with sync_playwright() as pw:
         panel.locator("summary").click()
         expect(panel.locator('input[type="file"]')).to_have_count(0)
         status = panel.get_by_role("status")
+        before = panel.get_by_label("Action filings before")
+        field = panel.get_by_label("Review issuer")
+        inspect = panel.get_by_role("button", name=cik, exact=True)
         if archive:
-            expect(status).to_contain_text("229 issuers · 834 candidate filings")
+            edition = before.input_value()
+            if edition not in archive_counts or before.get_attribute("max") != edition:
+                raise AssertionError(f"Unverified restructuring archive cutoff {edition}")
+            expect(status).to_contain_text(archive_counts[edition])
             panel.get_by_text("Next candidates").click()
             expect(panel).to_contain_text("11–20")
-        field = panel.get_by_label("Review issuer")
+            if edition == "2026-12-25":
+                field.fill(str(int(cik)))
+                inspect.click()
+                expect(panel.locator("a")).to_have_attribute("href",
+                    "https://www.sec.gov/Archives/edgar/data/2111542/000121390026132502/0001213900-26-132502-index.htm")
+                expect(panel).to_contain_text("ea0307637-06.htm")
+                panel.get_by_label("Compare filing").select_option(value="0001213900-26-123321")
+                expect(panel).to_contain_text("29 calendar days apart")
+                # Return to the original pair without the December 22 and 23 filings.
+                before.fill("2026-12-16")
+                expect(panel.locator("a")).to_have_count(0)
         field.fill(str(int(cik)))
         panel.get_by_label("Evidence filter").select_option("amended")
         expect(status).to_contain_text("1 issuer ·")
-        inspect = panel.get_by_role("button", name=cik, exact=True)
         inspect.click()
+        expect(panel).not_to_contain_text("0001213900-26-132502")
         expected = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/{accession}-index.htm"
         expect(panel.locator("a")).to_have_attribute("href", expected)
         expect(panel.locator("a")).to_have_attribute("rel", "noopener noreferrer")
@@ -64,7 +84,6 @@ with sync_playwright() as pw:
         expect(panel).to_contain_text("21 calendar days apart")
         expect(panel).to_contain_text("completion are unconfirmed")
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-        before = panel.get_by_label("Action filings before")
         before.fill(filed)
         expect(panel.locator("a")).to_have_count(0)
         expect(status).to_contain_text("0 issuers")
