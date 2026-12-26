@@ -91,6 +91,24 @@ def exports(page, root, out):
     records = json.loads((root / "world-indicators.json").read_text())
     raw = {(r["countryiso3code"], r["indicator"]["id"], r["date"]): r["value"]
            for metadata, rows in records for r in rows if r["countryiso3code"] in countries}
+    # The cohort reader now displays both update dates and the WDI series
+    # on every line. Verify all thirty extra cells against the archived
+    # publisher metadata before measuring them at every viewport.
+    series_ids = {"NY.GDP.MKTP.KD.ZG", "FP.CPI.TOTL.ZG", "SL.UEM.TOTL.ZS",
+                  "SP.POP.TOTL", "BN.CAB.XOKA.GD.ZS"}
+    cohort = page.locator('#country-fundamentals table[aria-label="Annual WDI changes"]')
+    labels = cohort.locator("thead th").all_text_contents()
+    assert labels[-3:] == ["Start update", "End update", "WDI series"]
+    updates = {(r["countryiso3code"], r["indicator"]["id"], r["date"]): meta["lastupdated"]
+               for meta, items in records for r in items if r["countryiso3code"] in countries}
+    values = cohort.locator("tbody tr").evaluate_all("rs => rs.map(r => Array.from(r.cells,c=>c.textContent))")
+    expected = {(c, key) for c in countries for key in series_ids}
+    assert len(values) == len(expected) == 10
+    for row in values:
+        country, key = row[0], row[-1]
+        expected.remove((country, key))
+        assert row[-3:-1] == [updates[country, key, year] for year in labels[3:5]]
+    assert not expected
     comparison = download("#economy-profile-export")
     pairs = {(c, series) for c, series, year in raw}
     assert len(comparison) == len(pairs) == 20
@@ -154,7 +172,9 @@ def layouts(page, out):
             tables = root.evaluate(MEASURE)
             total = sum(t["numbers"] for t in tables)
             ids = sum(t["ids"] for t in tables)
-            assert (len(tables), total, ids) == (10, 942, 614), (width, tables)
+            changes, = (t for t in tables if t["name"] == "Annual WDI changes")
+            assert changes["ids"] == 10 * 4  # ISO3, two vintage dates, series
+            assert (len(tables), total, ids) == (10, 942, 614 + 30), (width, tables)
             broken = sum(t["broken"] for t in tables)
             label = "inspector" if docked else "standard"
             print(width, label, total, "numbers,", ids, "IDs and dates,", broken, "split or clipped", flush=True)
