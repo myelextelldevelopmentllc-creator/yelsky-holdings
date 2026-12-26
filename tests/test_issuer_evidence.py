@@ -1,10 +1,15 @@
 """Read-only audit of generated Graphite exports and independent SEC sources."""
+from copy import deepcopy
 import csv
+from datetime import date
 import json
 import unittest
 
 from research.report import build_report
-from scripts.audits.issuer_evidence import audit, evidence, index_url
+from scripts.audits.issuer_evidence import annual, audit, evidence, index_url
+
+
+AMENDMENT = "0000320193-26-000003"
 
 
 class IssuerEvidenceTests(unittest.TestCase):
@@ -16,6 +21,12 @@ class IssuerEvidenceTests(unittest.TestCase):
         self.addCleanup(case.tearDown)
         self.db = case.db
         self.parent = case.case.path
+        # Other suites use placeholders. Give this isolated SEC report
+        # distinct synthetic annual receipts, including its later amendment.
+        self.db.executemany("UPDATE financial_facts SET accession=? WHERE accession=?", [
+            ("0000320193-25-000002", "accession-2025"),
+            ("0000320193-26-000002", "accession-2026"),
+            (AMENDMENT, "future-amendment")])
         self.db.execute("UPDATE listing_observations SET classification='sec_issuer'")
         self.site = self.build("2026-11-17")
         self.chunk = self.site / "index-data/chunk-0000.json"
@@ -65,13 +76,13 @@ class IssuerEvidenceTests(unittest.TestCase):
         self.assertEqual(revision["metric"], "revenue")
         self.assertEqual(revision["before"]["value"], 120)
         self.assertEqual(revision["after"]["value"], 999)
-        self.assertEqual(revision["after"]["accession"], "future-amendment")
+        self.assertEqual(revision["after"]["accession"], AMENDMENT)
         for invalid in (next_day, filing_day):
             with self.assertRaisesRegex(ValueError, "earlier cutoff"):
                 audit(filing_day, invalid)
 
     def test_repeated_value_with_different_source(self):
-        self.db.execute("UPDATE financial_facts SET value_json='120' WHERE accession='future-amendment'")
+        self.db.execute("UPDATE financial_facts SET value_json='120' WHERE accession=?", (AMENDMENT,))
         changes = audit(self.build("2026-12-02"), self.site)["comparison"]["changes"]
         self.assertEqual([item["kind"] for item in changes], ["source"])
 
@@ -91,6 +102,115 @@ class IssuerEvidenceTests(unittest.TestCase):
                     "Free cash flow")
         self.mutate(self.history, lambda h: h["history"][1]["evidence"].pop("capex"), "Missing annual")
 
+    def cash_packet(self):
+        row = json.loads(self.chunk.read_text())["rows"][0]
+        periods = json.loads(self.history.read_text())["history"]
+        # Apply mutations to both copies so the arithmetic audit must decide.
+        row.update(metrics=periods[0]["values"], evidence=periods[0]["evidence"],
+                   period_starts=periods[0]["period_starts"])
+        return row, periods, date(2026, 11, 17)
+
+    def test_valid_pairs_need_a_finite_cash_result_even_in_legacy_history(self):
+        for legacy in (False, True):
+            for index in (0, 1):
+                packet = self.cash_packet()
+                row, periods, _ = packet
+                if legacy:
+                    row.pop("period_starts")
+                    for period in periods:
+                        period.pop("period_starts")
+                self.assertEqual(len(annual(*packet)), 14)
+                values = periods[index]["values"]
+                for wrong in (None, False, 0, "16", float("inf")):
+                    with self.subTest(legacy=legacy, year=index, wrong=wrong):
+                        values["free_cash_flow"] = wrong
+                        with self.assertRaises(ValueError):
+                            annual(*packet)
+                values.pop("free_cash_flow")
+                with self.assertRaisesRegex(ValueError, "Missing free cash flow"):
+                    annual(*packet)
+
+    def test_signed_payment_and_different_receipts_require_explicit_withholding(self):
+        for change in ("signed", "receipt", "filing_date", "start", "short", "unproved"):
+            for index in (0, 1):
+                with self.subTest(change=change, year=index):
+                    packet = self.cash_packet()
+                    p = packet[1][index]
+                    amounts = p["values"]
+                    if change == "signed":
+                        amounts["capex"] *= -1
+                    elif change == "receipt":
+                        p["evidence"]["capex"]["accession"] = "0000320193-26-000034"
+                    elif change == "filing_date":
+                        p["evidence"]["capex"]["filed"] = f"{2026-index}-11-02"
+                    elif change == "start":
+                        p["period_starts"]["capex"] = f"{2025-index}-10-02"
+                    elif change == "short":
+                        for field in ("operating_cash", "capex"):
+                            p["period_starts"][field] = f"{2025-index}-11-01"
+                    else:
+                        p["period_starts"].pop("capex")
+                    amounts["free_cash_flow"] = None
+                    self.assertEqual(len(annual(*packet)), 14)
+                    amounts["free_cash_flow"] = amounts["operating_cash"] - amounts["capex"]
+                    with self.assertRaisesRegex(ValueError, "Free cash flow"):
+                        annual(*packet)
+
+    def test_real_publisher_withholds_signed_amount_without_hiding_the_observation(self):
+        self.db.execute("UPDATE financial_facts SET value_json='-6' WHERE tag=? AND end_date=?",
+                        ("PaymentsToAcquirePropertyPlantAndEquipment", "2026-09-30"))
+        site = self.build("2026-11-18")
+        exported = json.loads((site / "index-data/chunk-0000.json").read_text())["rows"][0]
+        self.assertIsNone(exported["metrics"]["free_cash_flow"])
+        self.assertEqual(exported["metrics"]["capex"], -6)
+        self.assertEqual(audit(site)["annual_facts"], 14)
+        with (site / "index.csv").open() as stream:
+            self.assertEqual(next(csv.DictReader(stream))["free_cash_flow_usd"], "")
+
+    def test_malformed_receipts_remain_invalid_when_the_derived_amount_is_blank(self):
+        for patch in ({"accession": "broken"}, {"accession": "0000000000-26-000000"},
+                      {"cik": "0000789019"}, {"unit": "EUR"}, {"form": "10-Q"},
+                      {"start": "2025-02-29"}, {"end": "2026-09-29"}):
+            for amount in (16, None):
+                with self.subTest(patch=patch, amount=amount):
+                    packet = self.cash_packet()
+                    p = packet[1][0]
+                    p["evidence"]["capex"].update(patch)
+                    p["values"]["free_cash_flow"] = amount
+                    with self.assertRaises(ValueError):
+                        annual(*packet)
+        packet = self.cash_packet()
+        packet[0]["period_starts"] = deepcopy(packet[0]["period_starts"])
+        packet[0]["period_starts"].pop("capex")
+        with self.assertRaises(ValueError):
+            annual(*packet)
+        self.mutate(self.history, lambda h: h.update(cik="0000789019"), "History issuer")
+
+    def test_zero_outlay_and_negative_operating_cash_still_support_a_result(self):
+        packet = self.cash_packet()
+        period = packet[1][0]
+        period.update(cik=320193)
+        period["evidence"]["operating_cash"].update(cik="320193")
+        period["values"].update(operating_cash=-7, capex=0, free_cash_flow=-7)
+        self.assertEqual(len(annual(*packet)), 14)
+        period["values"]["free_cash_flow"] = None
+        with self.assertRaisesRegex(ValueError, "Free cash flow"):
+            annual(*packet)
+
+    def test_legacy_annual_packet_cannot_publish_signed_or_mixed_fcf(self):
+        for outlay, receipt in ((-6, "0000320193-26-000002"), (6, "0000320193-26-000004")):
+            packet = self.cash_packet()
+            row, periods, _ = packet
+            row.pop("period_starts")
+            for period in periods:
+                period.pop("period_starts")
+            row["metrics"].update(capex=outlay, free_cash_flow=22-outlay)
+            row["evidence"]["capex"]["accession"] = receipt
+            with self.assertRaisesRegex(ValueError, "Free cash flow"):
+                annual(*packet)
+            row["metrics"]["free_cash_flow"] = None
+            self.assertEqual(len(annual(*packet)), 14)
+
     def test_ineligible_event_and_trailing_facts(self):
         self.mutate(self.chunk, lambda c: c["rows"][0].update(
             event_evidence=[{"filing_date": "2026-11-17"}]), "Event outside")
@@ -99,7 +219,6 @@ class IssuerEvidenceTests(unittest.TestCase):
             "evidence": {"current": [{"filed": "2026-10-12"}, {"filed": "2026-11-18"}]}}), "Ineligible")
 
     def test_quarter_and_shares_are_independent(self):
-        from datetime import date
         row = json.loads(self.chunk.read_text())["rows"][0]
         cutoff = date(2026, 11, 17)
         accession = "0000320193-26-000099"
