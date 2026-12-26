@@ -43,7 +43,7 @@ class SignedOutlayExport(unittest.TestCase):
                        "OperatingIncomeLoss": 367_500_000 if sah else 10,
                        "RevenueFromContractWithCustomerExcludingAssessedTax": 15_153_600_000 if sah else 100}
             period = dict(start="2025-01-01", end="2025-12-31", filed="2026-02-23", form="10-K",
-                          accn="0001628280-26-010570" if sah else "fixture-" + ticker)
+                          accn="0001628280-26-010570" if sah else cik + "-26-000001")
             tags = {tag: {"units": {"USD": [dict(period, val=value)]}}
                     for tag, value in amounts.items() if value is not None}
             if ticker == "GAIN":
@@ -150,8 +150,10 @@ class SignedOutlayExport(unittest.TestCase):
         for tag, prior, current in [("NetCashProvidedByUsedInOperatingActivities", 10, 20),
                                     ("PaymentsToAcquirePropertyPlantAndEquipment", 2, 5)]:
             facts["facts"]["us-gaap"][tag] = {"units": {"USD": [
-                dict(start="2025-01-01", end="2025-06-30", filed="2025-08-01", form="10-Q", accn="q1", val=prior),
-                dict(start="2026-01-01", end="2026-06-30", filed="2026-08-01", form="10-Q", accn="q2", val=current)]}}
+                dict(start="2025-01-01", end="2025-06-30", filed="2025-08-01", form="10-Q",
+                     accn=cik + "-25-000001", val=prior),
+                dict(start="2026-01-01", end="2026-06-30", filed="2026-08-01", form="10-Q",
+                     accn=cik + "-26-000002", val=current)]}}
         import_companyfacts(self.db, facts, meta(facts))
         raw = trailing_metrics(self.db, cik, "2026-12-19")
         self.assertEqual(raw["free_cash_flow"], 5)
