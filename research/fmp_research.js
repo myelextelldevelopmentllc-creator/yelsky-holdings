@@ -1676,7 +1676,7 @@ function annualNoteStart(source,i) {
   return new Date(Date.parse(source.ends[i+1])+86400000).toISOString().slice(0,10);
 }
 
-function annualDisclosure(tables,cik,before) {
+function annualDisclosure(tables,cik,before,row={}) {
   const source=annualNoteOriginals().find(d=>d.cik===cik);
   if(!source || !Array.isArray(tables) || !annualNoteCutoff(before)) return null;
   const matches=tables.filter(d=>d?.cik===cik);
@@ -1688,7 +1688,7 @@ function annualDisclosure(tables,cik,before) {
      (d.currency!==undefined && d.currency!=="USD") ||
      (d.start!==undefined && d.start!==annualNoteStart(source,0)) ||
      (d.accepted!==undefined && d.accepted!==source.accepted) ||
-     annualNoteConflicts({annual_notes:[d]}).size) return null;
+     annualNoteConflicts(row,tables).has(accession)) return null;
   const series=(v,n)=>Array.isArray(v) && v.length===n && [...v].every(x=>Number.isSafeInteger(x) && x>=0);
   const note=s=>Number.isSafeInteger(s?.note) && s.note>0 && s.note<100;
   const same=(values,original)=>series(values,original.length) && original.every((v,i)=>values[i]===v);
@@ -1711,8 +1711,12 @@ function annualDisclosure(tables,cik,before) {
 
 // Reconcile every claim before the selected-date or period filter. A later
 // date or another form for an accession cannot revive a backdated copy.
-function annualNoteConflicts(row) {
-  const records=row.annual_notes, bad=typeof filingDateConflicts==="function"?
+function annualNoteConflicts(row,tables) {
+  // One filing day per accession across joint filers, originals and
+  // supplementary rows. An unrelated conflict must not hide a valid form.
+  const records=[...(Array.isArray(row?.annual_notes)?row.annual_notes:[]),
+    ...(Array.isArray(tables)?tables:[])];
+  const bad=typeof filingDateConflicts==="function"?
     filingDateConflicts([row,{evidence:records}],typeof publishedFilingDays==="undefined"?undefined:publishedFilingDays):
     new Set();
   const forms=new Map(),days=new Map();
@@ -1737,7 +1741,7 @@ function annualNoteConflicts(row) {
   }
   // Include form declarations and support the standalone filing reader.
   const group=o=>Object.values(o||{}).forEach(r=>Array.isArray(r)?r.forEach(check):check(r));
-  for(const h of [row,...(row.history||[])]){
+  for(const h of [row,...(Array.isArray(row.history)?row.history:[])]){
     for(const g of [h?.evidence,h?.other_observations,h?.conflicting_observations,
       h?.comparative_facts,h?.revenue_review?.observations]) group(g);
   }
@@ -1748,11 +1752,11 @@ function annualNoteConflicts(row) {
   return bad;
 }
 
-function annualNoteFacts(row,before) {
+function annualNoteFacts(row,before,tables) {
   if(!annualNoteCutoff(before) || typeof row?.cik!=="string" || !Array.isArray(row.annual_notes) ||
      !Array.isArray(row.history) || row.history.length>30) return [];
   const periods=new Map(),groups=new Map(),originals=annualNoteOriginals();
-  const bad=annualNoteConflicts(row);
+  const bad=annualNoteConflicts(row,tables);
   for(const year of row.history){
     const end=year?.period_end;
     if(!publicFilingDay(end)) continue;
@@ -1829,7 +1833,7 @@ function annualNoteMeasures(table) {
 
 function annualNoteCSV(row,tables,before,snapshot) {
   if(!annualNoteCutoff(snapshot) || !publicFilingDay(before) || before>snapshot) return [];
-  const table=annualDisclosure(tables,row?.cik,before),facts=annualNoteFacts(row,before);
+  const table=annualDisclosure(tables,row?.cik,before,row),facts=annualNoteFacts(row,before,tables);
   if(!table && !facts.length) return [];
   const rows=[["Issuer CIK","Report as of","Filed before","Source","Form","Accession","Filed",
     "Accepted per SEC index","Start","End or instant","Measure","Units","Value","Basis or terms",
@@ -2139,7 +2143,8 @@ function mountPublicFilings(host,row,cutoff) {
       if(!indexes.has(accession)) indexes.set(accession,{form,accession,filed,url,periods:new Set()});
       if(period) indexes.get(accession).periods.add(period);
     }
-    const annual=annualDisclosure(report.annual_disclosures,cik,through),notes=annualNoteFacts(row,through);
+    const annual=annualDisclosure(report.annual_disclosures,cik,through,row),
+      notes=annualNoteFacts(row,through,report.annual_disclosures);
     if(annual) include(annual.form,annual.accession,annual.filed,annual.end);
     for(const r of notes) include(r.form,r.accession,r.filed,r.end);
     const interim=row.quarterly_filing;

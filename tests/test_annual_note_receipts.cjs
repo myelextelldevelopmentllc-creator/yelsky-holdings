@@ -238,3 +238,30 @@ test("No annual table or export inferred from issuer history, and no mixed or fu
     assert.deepEqual(row,original);
   }
 });
+
+test("Annual tables, statement receipts and CSV quarantine conflicting claims across the full packet",()=>{
+  for(const c of companies)for(const reader of readers) {
+    const first=data.find(x=>x.cik===c.cik), other=data.find(x=>x.cik!==c.cik);
+    const row=packet(c), stamp=report.as_of;
+    for(const extra of [{filed:"2026-12-26"},{filed:"2026-01-01"},{filingDate:"2026-11-20"},{form:"10-K/A"}]){
+      const copy={...other,accession:c.accession,filed:c.filed,...extra};
+      for(const pair of [[first,copy],[copy,first]]){
+        assert.equal(reader.annualDisclosure(pair,c.cik,stamp),null);
+        assert.equal(reader.annualNoteCSV(row,pair,stamp,stamp).length,0);
+      }
+      const mixed=packet(c);
+      mixed.annual_notes.push({...mixed.annual_notes[0],...extra});
+      assert.equal(reader.annualNoteCSV(mixed,data,stamp,stamp).length,0);
+    }
+    const unrelated={...other,filingDate:"2026-01-01"};
+    assert.deepEqual(reader.annualNoteCSV(row,[first,unrelated],stamp,stamp),
+      reader.annualNoteCSV(row,data,stamp,stamp));
+    const badHistory=packet(c);
+    badHistory.history[0].evidence.operating_cash.filed="2026-12-26";
+    assert.equal(reader.annualNoteCSV(badHistory,data,stamp,stamp).length,0);
+    const change=amended(row,1);
+    const dated=reader.annualNoteCSV({...row,annual_notes:[...row.annual_notes,change]},
+      [first,{...other,accession:c.accession,filed:"2026-12-26"}],stamp,stamp).slice(1);
+    assert.ok(dated.length>0 && dated.every(fields=>fields[5]===change.accession));
+  }
+});

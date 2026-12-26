@@ -67,6 +67,15 @@ def publish(folder):
         build_report(db, folder / "index.html", DAY, external_data=True)
     finally:
         db.close()
+    # Only the local control carries a second issuer's contradictory date.
+    html = (folder / "index.html").read_text()
+    line = next(x for x in html.splitlines() if x.startswith("const report="))
+    report = json.loads(line.partition("=")[2].rstrip(";"))
+    tables = report["annual_disclosures"]
+    for original in list(tables):
+        tables.append(dict(original, cik="0000000031", filed="2026-12-26"))
+    payload = json.dumps(report, ensure_ascii=True).replace("<", r"\u003c")
+    (folder / "conflict.html").write_text(html.replace(line, "const report=" + payload + ";", 1))
     for record in published_tables(DAY):
         packet = json.loads((folder / "index-financials" / (record["cik"] + ".json")).read_text())
         notes = packet["annual_notes"]
@@ -75,7 +84,7 @@ def publish(folder):
         assert notes[0]["principal"] == [x * 1_000_000 for x in record["debt"]["principal"]]
 
 
-def check(browser, origin, width, archive=False):
+def check(browser, origin, width, archive=False, conflict=False):
     if urlsplit(origin).hostname != "127.0.0.1" or urlsplit(origin).scheme != "http" or not origin.endswith("/"):
         raise ValueError("Supply a loopback URL")
     page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
@@ -101,7 +110,7 @@ def check(browser, origin, width, archive=False):
     if not archive:
         page.route(origin + "index-financials/" + MSFT + ".json", changed)
     try:
-        page.goto(origin + "#models", wait_until="domcontentloaded")
+        page.goto(origin + ("conflict.html" if conflict else "") + "#models", wait_until="domcontentloaded")
         page.wait_for_function("window.yelskyReportReady === true", timeout=90000)
         desk = page.locator("#public-filing-desk")
         before = desk.get_by_label("Filed before")
@@ -136,6 +145,15 @@ def check(browser, origin, width, archive=False):
             expect(panel).to_have_count(0)
             first = following(record["filed"])
             before.fill(first)
+            if conflict:
+                expect(panel).to_have_count(0)
+                expect(export).to_have_count(0)
+                if ms:
+                    before.fill("2026-08-06")
+                    panel.locator("summary").click()
+                    rows = download(cik, "2026-08-06")
+                    assert {r["Accession"] for r in rows} == {"0000000031-26-000001"}
+                continue
             panel.locator("summary").click()
             choose.select_option("Stock compensation")
             expect(panel).to_contain_text("16:08:01" if ms else "08:05:15")
@@ -177,7 +195,9 @@ def check(browser, origin, width, archive=False):
                 before.fill("2026-07-29")
                 expect(panel).to_have_count(0)
         assert not errors, errors
-        print(width, "no inferred annual tables" if archive else "published notes, amendments and CSV passed", flush=True)
+        print(width, "no inferred annual tables" if archive else
+              "isolated disputed original and retained amendment" if conflict else
+              "published notes, amendments and CSV passed", flush=True)
     finally:
         page.close()
 
@@ -200,6 +220,8 @@ if __name__ == "__main__":
                     chrome = pw.chromium.launch(executable_path=shutil.which("chromium") or pw.chromium.executable_path)
                     for target in WIDTHS:
                         check(chrome, f"http://127.0.0.1:{server.server_port}/", target)
+                        if target in (320, 1440):
+                            check(chrome, f"http://127.0.0.1:{server.server_port}/", target, conflict=True)
                         if len(sys.argv) > 1:
                             check(chrome, sys.argv[1].rstrip("/") + "/", target, archive=True)
                     chrome.close()
