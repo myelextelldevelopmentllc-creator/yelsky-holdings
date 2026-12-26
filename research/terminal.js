@@ -75,6 +75,66 @@ function withholdScreenInputs(row,factors) {
     }
   }
 }
+// A new percentile scenario may use a saved component only if its raw value
+// still agrees with the same issuer's consecutive annual cash observations.
+// A missing older period truncates proof. It never shortens the denominator.
+function scanCashFactors(row,cutoff) {
+  const blank={fcf_consistency:null,fcf_growth_1y:null};
+  const basis=row.cash_basis;
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().slice(0,10)===s;
+  const amount=n=>Number.isFinite(n) && Math.abs(n)<=Number.MAX_SAFE_INTEGER;
+  if (!basis || !day(cutoff) || basis.cik!==row.cik || typeof row.cik!=="string" ||
+      !/^\d{10}$/.test(row.cik) || !Number(row.cik) ||
+      !Number.isInteger(basis.count) || basis.count<2 || basis.count>5 ||
+      !Array.isArray(basis.periods) || basis.periods.length>basis.count) return blank;
+  const flows=[];
+  let newer=null;
+  for (const r of basis.periods) {
+    if (!day(r?.start) || !day(r.end) || !day(r.filed) || r.end>r.filed || r.filed>=cutoff ||
+        Object.keys(r).some(k=>!["start","end","filed","accession","cash","payment"].includes(k)) ||
+        typeof r.accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(r.accession) ||
+        !Number(r.accession.slice(0,10)) || !Number(r.accession.slice(-6)) ||
+        !amount(r.cash) || !amount(r.payment) || r.payment<0 || !amount(r.cash-r.payment)) break;
+    const days=(Date.parse(r.end)-Date.parse(r.start))/86400000+1;
+    if (days<350 || days>380 || (newer && Date.parse(newer.start)-Date.parse(r.end)!==86400000)) break;
+    if (!newer) {
+      if (r.end!==row.period_end || r.cash!==row.metrics?.operating_cash || r.payment!==row.metrics?.capex ||
+          r.cash-r.payment!==row.metrics?.free_cash_flow) break;
+      for (const [key,tag] of [["operating_cash","NetCashProvidedByUsedInOperatingActivities"],
+                              ["capex","PaymentsToAcquirePropertyPlantAndEquipment"]]) {
+        const receipt=row.evidence?.[key];
+        if (receipt?.tag!==tag || receipt.filed!==r.filed || receipt.accession!==r.accession ||
+            row.period_starts?.[key]!==r.start || (receipt.start!=null && receipt.start!==r.start)) return blank;
+      }
+    }
+    if (flows.length===1 && row.prior_end!==r.end) break;
+    flows.push(r.cash-r.payment);
+    newer=r;
+  }
+  const growth=flows[1]>0?flows[0]/flows[1]-1:null;
+  return {
+    fcf_consistency:flows.length===basis.count && flows.length>=3?flows.filter(x=>x>0).length/flows.length:null,
+    fcf_growth_1y:Number.isFinite(growth)?growth:null
+  };
+}
+
+function guardScanCash(row) {
+  const screens=Object.values(row.screens||{});
+  const factors=["fcf_consistency","fcf_growth_1y"];
+  const hasWeights=screens.some(s=>factors.some(k=>s?.components?.[k]?.percentile!=null));
+  if (report.financial_history_root===undefined && !row.cash_basis && !row.evidence?.operating_cash && !hasWeights) return;
+  const proof=scanCashFactors(row,report.as_of);
+  const omit=factors.filter(k=>{
+    const expected=proof[k], shown=row.selection?.values?.[k];
+    if (expected===null) return true;
+    if (shown!=null && shown!==expected) return true;
+    return screens.some(s=>(s?.components?.[k]!=null && s.components[k].value!==expected) ||
+      (s?.signals?.[k]!=null && s.signals[k]!==expected));
+  });
+  if (omit.length) withholdScreenInputs(row,omit);
+}
+
 function guardAnnualCash(row) {
   if (row.trailing?.status==="available" && typeof matchedCashReceipts==="function" &&
       !matchedCashReceipts(row,report.as_of)) {
@@ -116,6 +176,7 @@ function guardAnnualCash(row) {
 if (typeof report !== "undefined" && report?.sec_issuers && Array.isArray(report.rows))
   report.rows.forEach(row => {
     guardAnnualCash(row);
+    guardScanCash(row);
     // The monitor, its CSV, scan, chart and research brief share these rows.
     // Drop contradictory evidence before it reaches any of those consumers.
     const cap=row.reported_shares;
