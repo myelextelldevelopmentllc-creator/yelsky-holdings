@@ -5,9 +5,9 @@ const start=source.indexOf("function transportRows");
 const end=source.indexOf("function paint",start);
 assert(start>=0 && end>start);
 const retry=source.slice(source.indexOf("function flightRetryDeadline("),source.indexOf("function initTraffic("));
-const {transportRows:rows,safeUtc,normalizeTransportReceipt:receipt,updateVesselTrails:update,trafficFailure:failure}=
+const {transportRows:rows,safeUtc,normalizeTransportReceipt:receipt,updateVesselTrails:update,pruneVesselTrails:prune,trafficFailure:failure}=
   Function(retry+source.slice(start,end)+
-    ";return {transportRows,safeUtc,normalizeTransportReceipt,updateVesselTrails,trafficFailure};")();
+    ";return {transportRows,safeUtc,normalizeTransportReceipt,updateVesselTrails,pruneVesselTrails,trafficFailure};")();
 
 // Run the Worker extractors, without network calls, to check the exact wire format.
 const worker=fs.readFileSync("cloudflare/connected.mjs","utf8");
@@ -158,4 +158,65 @@ update(trail,[],now+1800000);
 assert.equal(trail.get(base.id).length,1);
 update(trail,[],now+2160000);
 assert.equal(trail.size,0);
+const position=(seconds,lon,patch={})=>({...base,time:now+seconds*1000,lon,...patch});
+function session(){
+  const history=new Map();
+  let prior=[];
+  function poll(seconds,...values){
+    const retrieved=now+seconds*1000;
+    const result=receipt("vessels",{...packet("vessels"),rows:values,retrieved},retrieved);
+    result.rows=update(history,result.rows,retrieved,result,prior);
+    prior=result.rows;
+    return result;
+  }
+  return {history,poll,points:()=>history.get(base.id)||[]};
+}
+for (const [a,b] of [[26,27],[27,26]]) {
+  const {history,poll,points}=session();
+  assert.equal(poll(0,position(0,25)).rows.length,1);
+  assert.equal(poll(60,position(60,a)).rows[0].lon,a);
+  const tie=poll(120,position(60,b));
+  assert.equal(tie.conflicts,1);
+  assert.equal(tie.rows.length,0);
+  assert.deepEqual(points()[1],{time:now+60000,conflict:true});
+  const older=poll(180,position(30,28));
+  assert.equal(older.older,1);
+  assert.equal(older.rows.length,0);
+  assert.equal(poll(240,position(240,29)).rows[0].lon,29);
+  assert.deepEqual(points().map(p=>p.lon),[25,28,undefined,29]);
+  assert.equal(poll(300,position(60,a)).rows.length,0);
+  assert.equal(prune(history,now+1800000),now+1830000);
+  assert.equal(prune(history,now+1860000),now+2040000);
+  assert.deepEqual(points().map(p=>p.lon),[29]);
+  assert.equal(prune(history,now+2040000),Infinity);
+  assert.equal(history.size,0);
+}
+for(const patch of [{knots:15},{course:0},{ship:{...ship,name:"RIVAL"}}]){
+  const {poll,points}=session();
+  poll(0,base);
+  assert.equal(poll(60,position(0,25,patch)).rows.length,0);
+  poll(120);
+  assert.equal(poll(180,base).rows.length,0);
+  assert.equal(points()[0].conflict,true);
+  assert.equal(poll(240,position(240,27)).rows.length,1);
+}
+{
+  const {poll,points}=session();
+  poll(0,base);
+  const newer=position(0,25,{ship:{...ship,updated:now+50000,destination:"OTHER"}});
+  assert.equal(poll(60,newer).rows[0].ship.destination,"OTHER");
+  assert.equal(points().length,1);
+  assert.deepEqual(Object.keys(points()[0]).sort(),["lat","lon","time"]);
+  assert.equal(poll(120,base,position(0,26)).rows.length,0);
+  assert.equal(poll(180,base).rows.length,0);
+  assert.deepEqual(points(),[{time:now,conflict:true}]);
+}
+{
+  const {poll,points}=session();
+  for(let s=0;s<65;s++)poll(s,position(s,25));
+  assert.equal(points().length,31);
+  assert.equal(points()[0].time,now+34000);
+  assert.equal(poll(65,position(1,26)).rows.length,0);
+  assert.equal(points()[0].time,now+34000);
+}
 console.log("Transport Worker wire format, freshness, speed, vessel particulars and observed history passed.");
