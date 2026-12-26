@@ -40,7 +40,8 @@ function registerDocument(text) {
 }
 
 // Official links are binding evidence only. Never follow or forward a supplied URL.
-function checkLinks(links,expected,charges) {
+function checkLinks(links,expected,isCharge=false) {
+  let linkedId;
   if(links==null) return;
   for(const item of (Array.isArray(links)?links:[links])) {
     if(!isObject(item)) throw Error();
@@ -49,14 +50,44 @@ function checkLinks(links,expected,charges) {
       const value=item[key];
       if(typeof value!=="string") throw Error();
       const path=value.startsWith(root+"/")?value.slice(root.length):value;
-      if(charges && key==="self") {
+      if(isCharge && key==="self") {
         const prefix=expected+"/charges/";
-        if(!path.startsWith(prefix) || !/^[A-Za-z0-9_-]{1,128}$/.test(path.slice(prefix.length)) ||
-            charges.has(path)) throw Error();
-        charges.add(path);
+        if(linkedId!==undefined || !path.startsWith(prefix)) throw Error();
+        linkedId=path.slice(prefix.length);
+        if(!chargeId.test(linkedId)) throw Error();
       } else if(path!==expected+(key==="charges"?"/charges":"")) throw Error();
     }
   }
+  return linkedId;
+}
+const chargeId=/^[A-Za-z0-9_-]{1,128}$/;
+function checkCharge(r,value,seen) {
+  if(!isObject(r) || (r.company_number!=null && r.company_number!==value)) throw Error();
+  const linkedId=checkLinks(r.links,"/company/"+value,true);
+  if(Object.hasOwn(r,"id") && (typeof r.id!=="string" || !chargeId.test(r.id) ||
+     (linkedId!==undefined && r.id!==linkedId))) throw Error();
+  const remember=key=>{
+    if(seen.has(key)) throw Error();
+    seen.add(key);
+  };
+  if(r.id || linkedId) remember("id:"+(r.id||linkedId));
+  if(r.charge_number!=null) {
+    if(!Number.isSafeInteger(r.charge_number) || r.charge_number<=0) throw Error();
+    remember("number:"+r.charge_number);
+  }
+  if(r.charge_code!=null) {
+    if(typeof r.charge_code!=="string") throw Error();
+    const code=r.charge_code.replaceAll(" ","").toUpperCase();
+    if(/^[A-Z0-9]{8}\d{4}$/.test(code) && !code.startsWith(value)) throw Error();
+    if(code) remember("code:"+code);
+  }
+}
+function listItems(data,key,allowEmpty=false) {
+  const total=data[key];
+  if(total!==undefined && (!Number.isSafeInteger(total) || total<0)) throw Error();
+  const items=allowEmpty && total===0 && data.items===undefined ? [] : data.items;
+  if(!Array.isArray(items) || (total!==undefined && (items.length>total || (total>0 && !items.length)))) throw Error();
+  return items;
 }
 function company(r) {
   const id=r.company_number, name=field(r.title||r.company_name,200);
@@ -75,7 +106,7 @@ export async function ukRegistry(req,env,headers,reject) {
   if(search?!/^[\p{L}\p{N} &.,'’()\-]{2,80}$/u.test(value):
     !["profile","charges"].includes(query.action)||!number.test(value)) return reject(400);
   const path=search?"/search/companies?items_per_page=10&q="+encodeURIComponent(value):
-    "/company/"+value+(query.action==="charges"?"/charges?items_per_page=20":"");
+    "/company/"+value+(query.action==="charges"?"/charges":"");
   try {
     const res=await fetch(root+path,{
       headers:{Authorization:"Basic "+btoa(env.COMPANIES_HOUSE_API_KEY+":"),
@@ -87,8 +118,7 @@ export async function ukRegistry(req,env,headers,reject) {
     if(!search && data.company_number!=null && data.company_number!==value) throw Error();
     const out={checked:Date.now()};
     if(search) {
-      if(!Array.isArray(data.items)) throw Error();
-      out.matches=data.items.slice(0,10).map(company);
+      out.matches=listItems(data,"total_results",true).slice(0,10).map(company);
       if(new Set(out.matches.map(c=>c.id)).size!==out.matches.length) throw Error();
     } else if(query.action==="profile") {
       out.profile=company(data);
@@ -109,19 +139,11 @@ export async function ukRegistry(req,env,headers,reject) {
         nextConfirmation:date(statement?.next_due),confirmationOverdue:flag(statement?.overdue),
         dissolved:date(data.date_of_cessation)});
     } else {
-      if(!Number.isSafeInteger(data.total_count)||data.total_count<0||!Array.isArray(data.items)||
-        data.items.length>data.total_count||data.total_count>0&&!data.items.length) throw Error();
-      const seenLinks=new Set();
+      const items=listItems(data,"total_count"), seen=new Set();
       out.id=value;
-      out.total=data.total_count;
-      out.charges=data.items.slice(0,20).map(r=>{
-        if(!isObject(r) || (r.company_number!=null && r.company_number!==value)) throw Error();
-        checkLinks(r.links,"/company/"+value,seenLinks);
-        if(r.charge_code!=null) {
-          if(typeof r.charge_code!=="string") throw Error();
-          const code=r.charge_code.replaceAll(" ","").toUpperCase();
-          if(/^[A-Z0-9]{8}\d{4}$/.test(code) && !code.startsWith(value)) throw Error();
-        }
+      out.total=data.total_count??null;
+      out.charges=items.slice(0,20).map(r=>{
+        checkCharge(r,value,seen);
         const details=Array.isArray(r.particulars)?r.particulars:[r.particulars];
         const flag=key=>details.some(item=>item?.[key]===true)?true:
           details.length&&details.every(item=>item?.[key]===false)?false:null;

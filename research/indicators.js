@@ -1346,13 +1346,14 @@ function initUkRegister() {
           (checkedData.evidence.partial?" · Partial profile":"");
         detail.append(tn("h3",c.name),row("Registration number",c.id),row("Company status",c.status),
           row("Legal form",c.type),row("Jurisdiction",c.jurisdiction),row("Incorporated",c.formed),
-          row("SIC codes",c.sic.join(", ")),row("Last accounts made up to",c.accountsTo||c.lastAccounts));
+          row("SIC codes",c.sic.join(", ")));
         const asOf=checkedData.asOf;
         const deadlines=UKScreen.deadlines(c,asOf);
         const end=c.accountsTo||c.lastAccounts;
         const conflict=(c.accountsTo && c.lastAccounts && c.accountsTo!==c.lastAccounts) ||
           (end && (end>asOf || (c.accountsFrom && c.accountsFrom>end)));
-        detail.append(tn("h3","Accounts coverage · "+c.id),
+        detail.append(row("Last accounts made up to",conflict?"Conflicting dates · check register":end),
+          tn("h3","Accounts coverage · "+c.id),
           row("Reported period",conflict?"Conflicting dates · check register":end?(c.accountsFrom||"Start unavailable")+" – "+end:"Unavailable"),
           row("Accounts type",c.accountsType),
           tn("p","Companies House profile checked "+asOf+" UK. Period dates describe coverage only. Verify filing dates and statement values in the accounts. No market valuation is supplied.","val-note"));
@@ -1371,7 +1372,8 @@ function initUkRegister() {
           connectedLink("Filing history ↗",UKScreen.officialLink(c.id,"filing-history")));
       } else {
         if(data.id!==value) throw Error();
-        message.textContent=value+" · "+checkedData.charges.length+" of "+data.total+" charges shown"+stamp+
+        message.textContent=value+" · "+checkedData.charges.length+
+          (checkedData.total===null?" charges shown · total unknown":" of "+checkedData.total+" charges shown")+stamp+
           " · response "+checkedData.evidence.age;
         detail.append(tb("Company profile",()=>request("profile",value))," · ",
           connectedLink("All charges ↗",checkedData.officialUrl),
@@ -1518,8 +1520,8 @@ function mountForecastReview(host) {
 
 // Review only the returned company-level slice. Filtering does not trigger another request.
 function chargeReview(data,base) {
-  if (!Number.isSafeInteger(data.total) || data.total<0 || !Array.isArray(data.charges) ||
-      data.charges.length>Math.min(20,data.total) || (data.total && !data.charges.length)) throw Error();
+  if ((data.total!==null && (!Number.isSafeInteger(data.total) || data.total<0)) || !Array.isArray(data.charges) ||
+      data.charges.length>Math.min(20,data.total??20) || (data.total && !data.charges.length)) throw Error();
   const area=tn("section"), controls=tn("div",undefined,"monitor-controls"), output=tn("div");
   area.id="uk-charge-review";
   const status=tn("p",undefined,"val-note"), scope=tn("select"), kind=tn("select");
@@ -1550,8 +1552,9 @@ function chargeReview(data,base) {
     next.disabled=(page+1)*step>=count;
     const offset=page*step;
     status.textContent=(count?"Showing "+(offset+1)+"–"+Math.min(offset+step,count)+" of "+count+" matching":
-      "No matching charges in this response")+" · "+list.length+" returned of "+data.total+" registered"+
-      ((data.evidence?.partial || list.length<data.total)?" · Partial coverage. See the register for remaining entries.":"");
+      "No matching charges in this response")+" · "+list.length+
+      (data.total===null?" returned · total unknown":" returned of "+data.total+" registered")+
+      ((data.total===null || data.evidence?.partial || list.length<data.total)?" · Partial coverage. See the register for remaining entries.":"");
     output.replaceChildren();
     if (!count) return;
     const lines=visible.slice(offset,offset+step).map(r=>{
