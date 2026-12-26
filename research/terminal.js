@@ -2985,6 +2985,165 @@ function mountCapitalStructure(panel) {
   };
 }
 
+// Each tuple is a separate observation from the issuer's consolidated annual
+// statement. Comparatives are available with this accession, never retroactively.
+// Amounts are exactly as displayed in currency millions. See STATEMENT_EDITIONS.md.
+const annualSalesCatalogue=Object.freeze([
+  // CIK, accession, accepted (New York offset), fiscal year, R table, values newest first.
+  ["0000924613","0000924613-24-000013","2024-02-29T11:48:06-05:00",2023,3,[22258,24911,22202]],
+  ["0000924613","0000924613-25-000008","2025-03-13T13:24:32-04:00",2024,3,[19220,21138,23761]],
+  ["0000924613","0001628280-26-015034","2026-03-05T10:19:13-05:00",2025,3,[19889,19220,21138]],
+  ["0001000184","0001104659-26-020058","2026-02-26T07:01:22-05:00",2025,2,[36800,34176,31207]],
+  ["0000789019","0001193125-26-323660","2026-07-29T16:08:01-04:00",2026,2,[331839,281724,245122]],
+].map(item=>{Object.freeze(item[5]);return Object.freeze(item);}));
+const annualSalesRecorded="2026-12-26T04:35:52Z";
+function annualSalesScope(cik) {
+  // These are three distinct source concepts. Mapping is limited to these
+  // statements and dates, not a canonical rule for the general ledger.
+  switch(cik) {
+    case "0000924613": return {issuer:"Nokia Corporation",form:"20-F",standard:"IFRS",currency:"EUR",
+      start:"01-01",end:"12-31",label:"Net sales",tag:"ifrs-full:RevenueFromContractsWithCustomers",
+      document:year=>"nok-"+year+"1231.htm"};
+    case "0001000184": return {issuer:"SAP SE",form:"20-F",standard:"IFRS",currency:"EUR",
+      start:"01-01",end:"12-31",label:"Total revenue",tag:"ifrs-full:Revenue",
+      document:year=>"sap-"+year+"1231x20f.htm"};
+    case "0000789019": return {issuer:"Microsoft Corporation",form:"10-K",standard:"US GAAP",currency:"USD",
+      start:"07-01",end:"06-30",label:"Revenue",tag:"us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+      document:year=>"msft-"+year+"0630.htm"};
+    default: throw Error("Select a covered annual statement issuer.");
+  }
+}
+function annualSalesEditions(before,through,{cik="",knownThrough=null,latest=false}={}) {
+  if (!terminalFilingDay(before) || !terminalFilingDay(through) || through>=before)
+    throw Error("Choose a publication date before the report cutoff.");
+  if (typeof latest!=="boolean") throw Error("Choose a filing history mode.");
+  if (cik!=="") annualSalesScope(cik);
+  if (knownThrough!==null && !terminalFilingDay(knownThrough))
+    throw Error("Choose a valid research knowledge date.");
+  const editions=annualSalesCatalogue.map(([id,accession,accepted,year,table,amounts])=>{
+    const scope=annualSalesScope(id);
+    return {cik:id,accession,accepted,filed:accepted.slice(0,10),year,table,amounts,
+      section:scope.label,form:scope.form,document:scope.document(year)};
+  });
+  const available=filedRecords(editions,before,through);
+  if (knownThrough!==null && knownThrough<annualSalesRecorded.slice(0,10)) return [];
+  const rows=[],last=new Map();
+  for(const item of available) {
+    if (cik && item.cik!==cik) continue;
+    const s=annualSalesScope(item.cik);
+    const statement=item.source.slice(0,item.source.lastIndexOf("/")+1)+"R"+item.table+".htm";
+    for (const [i,amount] of item.amounts.entries()) {
+      const period=item.year-i, end=period+"-"+s.end;
+      const start=(period-(s.start==="01-01"?0:1))+"-"+s.start;
+      const key=[item.cik,s.tag,s.currency,start,end].join("/");
+      const previous=last.get(key);
+      const row={cik:item.cik,issuer:s.issuer,standard:s.standard,currency:s.currency,
+        label:s.label,tag:s.tag,period,start,end,amount,unit:"millions",edition:item.year,
+        kind:i===0?"Current year":"Comparative",filed:item.filed,accepted:item.accepted,
+        recorded:annualSalesRecorded,accession:item.accession,form:item.form,index:item.index,
+        source:item.source,statement,prior:previous?.amount??null,priorAccession:previous?.accession??null,
+        change:previous?amount-previous.amount:null};
+      rows.push(row);
+      last.set(key,row);
+    }
+  }
+  return (latest?[...last.values()]:rows).sort((a,b)=>a.issuer.localeCompare(b.issuer) ||
+    b.end.localeCompare(a.end) || b.accepted.localeCompare(a.accepted));
+}
+function annualSalesExport(rows,before,through,knownThrough) {
+  return [["Issuer","CIK","Standard","Form","Statement line","XBRL QName","Period start","Period end",
+    "Annual edition","Column","Reported amount","Currency","Unit","Prior edition amount","Change vs prior edition",
+    "Prior accession","Filed","EDGAR accepted","Recorded UTC","Accession","SEC index","Statement","Original filing",
+    "Snapshot before","Public through","Recorded through","Mapping"],
+    ...rows.map(x=>[x.issuer,x.cik,x.standard,x.form,x.label,x.tag,x.start,x.end,x.edition,x.kind,x.amount,
+      x.currency,x.unit,x.prior,x.change,x.priorAccession,x.filed,x.accepted,x.recorded,x.accession,
+      x.index,x.statement,x.source,before,through,knownThrough,"annual-sales-review-v1"])];
+}
+function mountAnnualSales(panel) {
+  const box=tn("details",undefined,"health-section");
+  box.id="statement-editions";
+  box.append(tn("summary","Annual revenue · IFRS and US GAAP filing history"));
+  panel.append(box);
+  box.ontoggle=()=>{
+    if (!box.open || box.childElementCount>1) return;
+    const controls=tn("div",undefined,"monitor-controls"),summary=tn("p","","val-note"),out=tn("div");
+    summary.setAttribute("role","status");
+    const issuer=tn("select"),edition=tn("select"),through=tn("input"),clock=tn("select"),known=tn("input");
+    const before=report.as_of;
+    through.type=known.type="date";
+    if (terminalFilingDay(before))
+      through.value=through.max=new Date(Date.parse(before)-86400000).toISOString().slice(0,10);
+    known.value=annualSalesRecorded.slice(0,10);
+    issuer.add(new Option("All covered issuers",""));
+    for (const id of new Set(annualSalesCatalogue.map(x=>x[0]))) issuer.add(new Option(annualSalesScope(id).issuer,id));
+    clock.add(new Option("Public record","public"));
+    clock.add(new Option("Known to this catalogue","known"));
+    edition.add(new Option("Every filing","all"));
+    edition.add(new Option("Most recent per period","latest"));
+    let knownLabel;
+    for (const [label,field] of [["Statement issuer",issuer],["Filing history",edition],["Public through",through],
+        ["Availability",clock],["Recorded through",known]]) {
+      const l=tn("label",label+" ");
+      field.setAttribute("aria-label",label);
+      l.append(field); controls.append(l);
+      if(field===known) knownLabel=l;
+    }
+    const save=tb("Export filing history",()=>{});
+    controls.append(save);
+    box.append(controls,summary,out);
+    function paint() {
+      const knowledge=clock.value==="known"?known.value:null;
+      knownLabel.hidden=knowledge===null;
+      out.replaceChildren(); save.disabled=true;save.onclick=null;
+      let rows;
+      try {
+        rows=annualSalesEditions(before,through.value,{cik:issuer.value,latest:edition.value==="latest",knownThrough:knowledge});
+      } catch (e) {summary.textContent=e.message;return;}
+      if (!rows.length) {
+        summary.textContent="No matching statement was available under these dates. Catalogue recorded "+annualSalesRecorded+".";
+        return;
+      }
+      const count=new Set(rows.map(x=>x.accession)).size;
+      summary.textContent=count+" filings represented · "+rows.length+" annual observations · recorded "+annualSalesRecorded+
+        ". Selected consolidated statements only. Published through "+through.value+
+        ". Original currency millions. Changes compare the same period across filings."+
+        (knowledge===null?" Public record reconstructed from the specified filings.":" Catalogue entries through "+knowledge+".");
+      const csv=annualSalesExport(rows,before,through.value,knowledge);
+      save.disabled=false;
+      save.onclick=()=>terminalCSV(csv,"yelsky-statement-editions-"+through.value+".csv");
+      const n=value=>value==null?"—":value.toLocaleString("en-US");
+      const table=terminalTable(["Issuer · basis","Fiscal end","Reported","Unit","Previous","Change",
+        "Edition","Filed","SEC source","Prior filing"],rows.map(r=>[r.issuer+" · "+r.standard,r.end,n(r.amount),r.currency+" m",n(r.prior),
+          r.change>0?"+"+n(r.change):n(r.change),r.edition+" · "+r.kind,r.filed,documentLink(r.label,r.statement),
+          r.priorAccession?documentLink(r.priorAccession,"https://www.sec.gov/Archives/edgar/data/"+Number(r.cik)+"/"+
+            r.priorAccession.replaceAll("-","")+"/"+r.priorAccession+"-index.htm"):"—"]));
+      table.tabIndex=0;
+      table.setAttribute("aria-label","Reported annual sales by filing edition");
+      out.append(table);
+      for (const [accession,r] of new Map(rows.map(x=>[x.accession,x]))) {
+        const file=tn("details");
+        file.append(tn("summary",r.issuer+" · "+r.form+" · "+r.filed+" · "+r.label),
+          tn("p","CIK "+r.cik+" · "+r.tag+" · "+r.standard+" · accepted "+r.accepted+
+            ". Amounts are those reported for each fiscal period in this filing."),
+          documentLink(accession,r.index),document.createTextNode(" · "),documentLink("Original filing",r.source));
+        out.append(file);
+      }
+      if (rows.some(r=>r.accession==="0000924613-25-000008")) {
+        const receipt=rows.find(r=>r.accession==="0000924613-25-000008");
+        const notes=receipt.statement.replace("R3.htm","R50.htm");
+        const note=tn("p","Nokia re-presented 2023 net sales after separating Submarine Networks. "+
+          "The 2024 edition excludes EUR 1,120 million of 2023 discontinued sales. ","val-note");
+        note.append(documentLink("Discontinued operations",notes));out.append(note);
+      }
+      if (rows.some(r=>r.cik==="0001000184"))
+        out.append(tn("p","SAP presents Qualtrics separately. These totals exclude discontinued operations and do not use pro forma acquisition revenue.","val-note"));
+      out.append(tn("p","No FX conversion or adjustment for acquisitions. Annual periods and recognition policies differ. A revised comparative alone does not imply an accounting error.","val-note"));
+    }
+    issuer.onchange=edition.onchange=clock.onchange=through.oninput=known.oninput=paint;
+    paint();
+  };
+}
+
 function initDisclosurePairs() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="disclosure-pairs";
@@ -3075,6 +3234,7 @@ function initDisclosurePairs() {
     controls,help,status,result);
   panel.append(local);
   $("view-identity").append(panel);
+  mountAnnualSales($("view-identity"));
 }
 
 // Inspect the SEC annual extract already selected by metrics.py. Field names
