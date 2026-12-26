@@ -40,6 +40,9 @@ const aggregateTools=(()=>{
     const laborGroup=tn("select"), laborLabel=tn("label","BLS industry ");
     laborGroup.setAttribute("aria-label","BLS industry");
     laborLabel.append(laborGroup);
+    const region=tn("select"),regionLabel=tn("label","BLS region ");
+    region.setAttribute("aria-label","BLS region");
+    regionLabel.append(region);
     let packet,token=0,offset=0,study,archive=false,historyOpen=false;
     const historyButton=tb("Release history",()=>{
       historyOpen=!historyOpen;
@@ -128,15 +131,19 @@ const aggregateTools=(()=>{
       citations.hidden=true;
       guide.textContent=options[mode.value];
       const labor=archive && mode.value==="JOLTS revisions";
-      laborLabel.hidden=!labor;
+      laborLabel.hidden=regionLabel.hidden=!labor;
+      if(!labor && bls) {
+        region.value=laborRegions[0];
+        laborGroup.disabled=false;
+      }
       bls?.clear(labor);
       if (!packet && !labor) return;
       try {
         check(date.validity.valid && day(date.value) && date.value<=report.as_of,"Choose a valid cutoff.");
         if (labor) {
           guide.textContent="US JOLTS · Selected BLS releases at 10 a.m. ET. Set the date and Eastern time to review the available estimates. "+
-            "Government includes federal, state and local employers. Layoffs include discharges. Other means other separations.";
-          study=publishedLaborReleases(laborGroup.value,date.value,bls.clock.value);
+            "National industry groups overlap. Regions cover total nonfarm only. Layoffs include discharges. Other means other separations.";
+          study=publishedLaborReleases(laborGroup.value,date.value,bls.clock.value,region.value);
           draw();
           return;
         }
@@ -219,9 +226,20 @@ const aggregateTools=(()=>{
     const actions=tn("div",undefined,"monitor-controls");
     actions.append(published);
     if (id==="release-analysis") {
+      for (const area of laborRegions) region.add(new Option(area,area));
+      let nationalIndustry=laborGroups[0];
+      region.onchange=()=>{
+        const national=region.value===laborRegions[0];
+        if(!laborGroup.disabled) nationalIndustry=laborGroup.value;
+        laborGroup.value=national?nationalIndustry:laborGroups[0];
+        laborGroup.disabled=!national;
+        query.value="";
+        update();
+      };
       for (const group of laborGroups) laborGroup.add(new Option(group,group));
       laborGroup.onchange=()=>{query.value="";update();};
       form.insertBefore(laborLabel,form.children[1]);
+      form.insertBefore(regionLabel,laborLabel);
       form.insertBefore(bls.timeLabel,query.parentElement);
       form.append(bls.reset);
       actions.append(tb("BLS release comparisons",()=>showArchive("JOLTS revisions")),
@@ -300,11 +318,13 @@ function laborSeriesPanel(refresh,redraw,restore) {
     detail.style.overflowWrap="anywhere";
     const values=s.points.filter(p=>p.value!==null);
     const fmt=n=>s.scale==="percent"?n.toFixed(1)+"%":n.toLocaleString("en-US");
-    const label="United States · "+s.group+" · "+s.measure+" · "+s.scale;
+    const label=(s.members?"United States · "+s.region:"United States")+" · "+s.group+" · "+s.measure+" · "+s.scale;
     title.append(tn("strong",label),tn("br"),
       "BLS JOLTS · Monthly · Seasonally adjusted · Latest eligible estimates through "+s.known+" ET");
     plot.append(title,tn("p",s.basis+(measure.value?"":" With all measures selected the chart uses the first matching measure."),
       "val-note"));
+    if(s.members) plot.append(tn("p",s.region+" · "+s.members+". BLS regional definitions, footnote 3.","val-note"));
+    else plot.append(tn("p","Government includes federal, state and local employers. Manufacturing includes durable and nondurable goods. Use the published totals.","val-note"));
     const marks=new Map();
     if(values.length) {
       const lo=Math.min(...values.map(p=>p.value)),hi=Math.max(...values.map(p=>p.value));
@@ -361,7 +381,8 @@ function laborSeriesPanel(refresh,redraw,restore) {
     const jump=tb("Show BLS row",()=>change(selected,true));
     buttons.append(choose,jump,tb("Export BLS series",()=>terminalCSV(laborSeriesCSV(s),
       "jolts-"+s.measure.toLowerCase()+"-"+s.scale+"-"+s.known.slice(0,10)+".csv")));
-    plot.append(buttons,detail);
+    const comparison=tn("div");
+    plot.append(buttons,detail,comparison);
     let selected=s.points.find(p=>p.month===chosen)??values.at(-1)??s.points.at(-1);
     function source(r) {
       const a=tn("a",r.edition+" · "+r.issuedAt+" ↗");
@@ -385,6 +406,27 @@ function laborSeriesPanel(refresh,redraw,restore) {
           (p.revision>0?"+":"")+(s.scale==="percent"?p.revision.toFixed(1):p.revision.toLocaleString("en-US"))+
           (s.scale==="percent"?" percentage points":" thousand")+" · ",source(p.first));
         else if(p.first) detail.append(tn("br"),"First estimate unavailable · ",source(p.first));
+      }
+      comparison.replaceChildren();
+      if(p.comparison) {
+        const list=tn("div");
+        list.setAttribute("role","list");
+        list.setAttribute("aria-label","BLS regional estimates");
+        Object.assign(list.style,{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,10rem),1fr))",
+          marginBlock:"6px",gap:"6px"});
+        for(const r of p.comparison.areas) {
+          const item=tn("div");
+          item.setAttribute("role","listitem");
+          Object.assign(item.style,{padding:"6px",border:"1px solid "+(r.region===s.region?"var(--accent)":"var(--border)")});
+          item.append(tn("strong",r.region),tn("br"),r.level.toLocaleString("en-US")+" thousand · "+r.rate.toFixed(1)+"%");
+          list.append(item);
+        }
+        const diff=p.comparison.difference;
+        comparison.append(tn("strong","Total nonfarm · "+s.measure+" · "+p.month),list,
+          tn("p","Sum of regional levels less published US total "+(diff>0?"+":"")+diff+" thousand. "+
+            "Rounding can cause a difference. Rates have separate denominators.","val-note"),
+          tb("Export BLS regions",()=>terminalCSV(laborRegionsCSV(s,p),
+            "jolts-regions-"+s.measure.toLowerCase()+"-"+p.month+".csv")));
       }
       change(p,false);
     }
