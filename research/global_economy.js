@@ -899,6 +899,14 @@ const publicTradeScopes=[
   ["service","Historical services · BEA"]
 ];
 
+async function publicTradeDigest(record) {
+  const ordered=x=>Array.isArray(x)?x.map(ordered):x && typeof x==="object"?
+    Object.fromEntries(Object.keys(x).sort().map(k=>[k,ordered(x[k])])):x;
+  const text=JSON.stringify(ordered(record));
+  const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text)));
+  return Array.from(hash,n=>n.toString(16).padStart(2,"0")).join("");
+}
+
 async function reviewedTradeNetwork(raw,asOf) {
   if(!serviceDay(asOf)) throw Error("Check the report cutoff.");
   const book={asOf,withheld:[]};
@@ -911,11 +919,7 @@ async function reviewedTradeNetwork(raw,asOf) {
           throw Error("Check the Census edition.");
         // The two annual grids include individually rounded values and timing
         // adjustments. A sum of the named rows cannot validate these cells.
-        const ordered=x=>Array.isArray(x)?x.map(ordered):x && typeof x==="object"?
-          Object.fromEntries(Object.keys(x).sort().map(k=>[k,ordered(x[k])])):x;
-        const text=JSON.stringify(ordered(data));
-        const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text)));
-        if(Array.from(hash,n=>n.toString(16).padStart(2,"0")).join("")!==
+        if(await publicTradeDigest(data)!==
             "d8b8d884c0ac8b7b5ab458741b3b0c4c4699aa99116d9d9fda627fb03442bc8b")
           throw Error("Check the Census tables and source.");
         book.goods=data;
@@ -1025,6 +1029,89 @@ function tradeNetworkCSV(s) {
       s.oppositeBasis,r.reverse?.value,r.reverse?.mark,
       s.oppositeWorld,r.reverse?.weight,r.reverse?.confidence??"Outside named list",
       r.reverse?.source,s.oppositeSource])];
+}
+
+// US crude imports only. A country can supply different shares of quantity,
+// customs value and CIF value. Never borrow a denominator across columns.
+const crudeMeasures=[
+  ["barrels","Quantity","thousand barrels"],
+  ["customs","Customs value","USD thousands"],
+  ["cif","CIF value","USD thousands"]
+];
+const crudeReceipts=[
+  ["2026-03-12","7216f9a016496406e652824c3085cf361c847dd3aa55f3daa5af94df480e5ea7"],
+  ["2026-04-02","afab8d4288b7b9ef6743eee478a1fe50ecf3034212176c4bfa636189cdfa4901"],
+  ["2026-05-05","deabf8dfe0f72c9ac5fc7b6d6a43a562506e3231b7a52f70a199a0ddd4cb395e"],
+  ["2026-06-09","1228e42e2e7e1610cac99b43fab260a539e41a51f102d312fed3e8db20128a23"],
+  ["2026-07-07","0416ed067bee6626dd095c0874a0c693d320f8ecdfdae150fa6c01667f577b2b"],
+  ["2026-08-04","b7374e023f22051de2bd409dfea6cc0209f86915cf4d499f1a0e0116e3471d30"],
+  ["2026-09-03","894fc1052ba9b20f8727aaf4313da7595a2fdcdd6abd70168da813637bf587c2"],
+  ["2026-10-06","a77cfab9dd9917b0643d3e3fb406a85c0b19abfbe7ab722d86735423e6f57793"],
+  ["2026-11-04","ea931a235df1fdd146e66e124eeca52fc0ab8b23b7724388bd45509106bbbe14"],
+  ["2026-12-08","d82fd57ed164ac95645f92e9f6b0ffab938a240b88ff79e860a82f507a4712fb"]
+];
+
+async function reviewedCrudeTrade(raw,asOf) {
+  const expected=crudeReceipts.filter(([day])=>day<asOf);
+  const invalid=()=>{throw Error("Could not verify the published crude import tables and source pages.");};
+  if(!serviceDay(asOf) || !Array.isArray(raw) || raw.length!==expected.length) invalid();
+  const book=structuredClone(raw);
+  for(const [i,issue] of book.entries()) {
+    if(issue?.published?.slice(0,10)!==expected[i][0] ||
+       await publicTradeDigest(issue)!==expected[i][1]) invalid();
+  }
+  return book;
+}
+
+function crudeImportStudy(book,selection) {
+  const {asOf,through,published,period,measure,role="",query=""}=selection;
+  const edition=availableServiceReleases(book,asOf,through).find(r=>r.published===published);
+  const i=edition?.periods.indexOf(period);
+  if(!edition || i<0 || !crudeMeasures.some(([key])=>measure===key) ||
+     !["","Country","Area","Residual","US total"].includes(role) || typeof query!=="string" || query.length>120)
+    throw Error("Choose a published crude trade issue, period, measure and geography.");
+  const [world,...details]=edition.rows;
+  const columns=crudeMeasures.map(([key,label,unit])=>{
+    const total=world[key][i];
+    if(!Number.isSafeInteger(total) || total<=0) throw Error("No verified US import denominator.");
+    const countries=details.filter(r=>r.role==="Country");
+    const stated=countries.map(r=>r[key][i]).filter(Number.isSafeInteger);
+    const sum=stated.reduce((a,b)=>a+b,0);
+    return {key,label,unit,total,sum,share:stated.length?100*sum/total:null,
+      named:countries.length,quantified:stated.length};
+  });
+  const active=columns.find(column=>column.key===measure);
+  const match=query.trim().toLowerCase();
+  const rows=edition.rows.filter(r=>(!role || r.role===role) &&
+    (r.name.toLowerCase().includes(match) || r.area.toLowerCase().includes(match))).map(r=>{
+      const cells=columns.map(c=>{
+        const printed=r[c.key][i],value=Number.isSafeInteger(printed)?printed:null;
+        return {key:c.key,value,mark:value===null?printed:"",weight:value===null?null:100*value/c.total};
+      });
+      const {value,weight}=cells.find(cell=>cell.key===measure);
+      const country=r.role==="Country";
+      return {name:r.name,area:r.area,role:r.role,cells,value,weight,
+        from:country?r.name:"",to:country?"United States":"",
+        confidence:value===null?"Zero or below half the displayed unit":"Published · rounded"};
+    });
+  const year=period.slice(0,4),month=period.slice(-2);
+  return {asOf,through,published,period,measure,role,columns,active,rows,issue:edition.issue,source:edition.source,
+    start:year+"-"+(period.includes("YTD")?"01":month)+"-01",
+    end:new Date(Date.UTC(Number(year),Number(month),0)).toISOString().slice(0,10)};
+}
+
+function crudeImportCSV(study) {
+  const s=study;
+  return [["Report before","Known through ET","Published","US publisher","Issue","Exhibit","US flow","Product",
+    "Period","Start","End","Basis","Area","Row","Role","From","To","Chart measure","Chart confidence",
+    "Denominator","Coverage basis","Source",
+    ...s.columns.flatMap(({label})=>["Unit","Value","Mark","US total","Weight percent","Named countries",
+      "Quantified countries","Named sum","Named coverage percent"].map(key=>label+" · "+key))],
+    ...s.rows.map(r=>[s.asOf,s.through,s.published,"US Census Bureau and BEA",s.issue,"17a","Imports","Crude oil",
+      s.period,s.start,s.end,"Unadjusted Census basis",r.area,r.name,r.role,r.from,r.to,s.active.label,r.confidence,
+      "Total US crude imports by measure","All quantified named countries before filters",s.source,
+      ...s.columns.flatMap((c,i)=>[c.unit,r.cells[i].value,r.cells[i].mark,c.total,r.cells[i].weight,
+        c.named,c.quantified,c.sum,c.share])])];
 }
 
 // Country evidence only. Select one product edition, period and reporting basis per file.
@@ -2985,12 +3072,13 @@ function tradeNetworkGraph(host,study,amount,share,inspect) {
     previous.disabled=first===0;
     next.disabled=first+size>=positive.length;
     range.textContent="Positive links "+(first+1)+"–"+(first+page.length)+" of "+positive.length+
-      " · Width follows the square root of the World share. Choose a partner to see both US flows.";
+      " · Width follows the square root of the World share. "+
+      (study.graphHint??"Choose a partner to see both US flows.");
     partners.replaceChildren(...page.map(r=>{
       const button=tb(r.name,()=>pick(r));
       Object.assign(button.style,{display:"block",padding:"7px",whiteSpace:"normal",
         overflowWrap:"anywhere",width:"100%",minWidth:"0",minHeight:"44px"});
-      button.append(tn("br"),tn("strong",share(r.weight))," · "+amount(r.value)+"m");
+      button.append(tn("br"),tn("strong",share(r.weight))," · "+amount(r.value)+(study.unitSuffix??"m"));
       return button;
     }));
     pick(row??page[0]);
@@ -3179,6 +3267,155 @@ function appendPublishedTradeNetwork(host) {
   }
 }
 
+function appendCrudeImports(host,raw,asOf) {
+  if(raw===undefined || (Array.isArray(raw) && !raw.length && asOf<="2026-03-12")) return;
+  const section=tn("details"), controls=tn("div",undefined,"monitor-controls");
+  const state=tn("p","Reviewing crude import sources…","val-note"), output=tn("div");
+  section.id="published-crude-imports";
+  state.setAttribute("role","status");
+  section.append(tn("summary","US crude oil imports · supplier shares by volume and value"),state);
+  host.append(section);
+  let book,observer,loading=false;
+  section.ontoggle=async()=>{
+    observer?.disconnect();
+    if(!section.open || loading) return;
+    if(!book) {
+      loading=true;
+      try {
+        book=await reviewedCrudeTrade(raw,asOf);
+      } catch {
+        state.textContent="Crude trade withheld. Verify the original Exhibit 17a editions in a secure report.";
+        return;
+      } finally { loading=false; }
+      section.insertBefore(controls,state);
+      section.append(output);
+    }
+    if(section.open) draw(issue.value?"open":"reset");
+  };
+  function field(title,tag="select") {
+    const label=tn("label",title+" "),input=tn(tag);
+    input.setAttribute("aria-label",title);
+    label.append(input);
+    controls.append(label);
+    return input;
+  }
+  const time=field("Crude known through ET","input"), issue=field("Crude issue"), period=field("Crude period");
+  const measure=field("Crude chart measure"), role=field("Crude geography"), query=field("Find a crude supplier or area","input");
+  time.type="datetime-local";
+  time.value=time.max=asOf+"T00:00";
+  query.type="search";
+  query.maxLength=120;
+  const download=tb("Export crude CSV",()=>draw("export"));
+  controls.append(download,tb("Latest crude imports",()=>{time.value=time.max;draw("reset");}));
+  time.oninput=()=>draw("reset");
+  issue.onchange=()=>draw("issue");
+  period.onchange=measure.onchange=role.onchange=query.oninput=()=>draw("filter");
+  const amount=value=>value.toLocaleString("en-US");
+  const share=w=>w===null?"—":w>0 && w<.001?"<0.001%":w.toFixed(3)+"%";
+  function panelTable(title,heads,rows) {
+    const grid=terminalTable(heads,rows);
+    grid.tabIndex=0;
+    grid.setAttribute("role","region");
+    grid.setAttribute("aria-label",title);
+    grid.querySelector("table").classList.add("wdi-observations");
+    grid.querySelectorAll("tbody td:first-child").forEach(cell=>cell.classList.add("wdi-description"));
+    output.append(grid);
+    return grid;
+  }
+  function render(s) {
+    const n=s.rows.length;
+    state.textContent=n+" of 31 source rows · "+s.start+" – "+s.end+" · US Census Bureau and BEA · "+
+      s.issue+" · Published "+s.published;
+    const headline=tn("p"), link=tn("a","Exhibit 17a · p. "+s.source.split("#page=")[1]+" ↗");
+    link.href=s.source;
+    link.target="_blank";
+    link.rel="noopener noreferrer";
+    headline.append(tn("strong","US crude oil imports · "+s.active.label+" · "+
+      amount(s.active.total)+" "+s.active.unit)," · ",link);
+    output.append(headline,tn("p","Unadjusted Census basis. Each percentage divides by total US crude imports "+
+      "for that measure in the selected period and edition. Coverage sums only quantified named countries before filters. "+
+      "It measures their share of imports. Domestic consumption and company exposure are outside this table.","val-note"));
+    panelTable("US crude import coverage",["Measure","Unit","US total","Countries quantified","Named sum","Coverage"],
+      s.columns.map(c=>[c.label,c.unit,amount(c.total),c.quantified+" of "+c.named,amount(c.sum),share(c.share)]));
+    output.append(tn("p","CIF includes cost, insurance and freight. Values are rounded. (-) means zero or below "+
+      "500 barrels or $500, according to the unit. A mark receives no calculated weight. Areas overlap countries. "+
+      "Each Other row belongs to its printed area. All Other Countries is a separate residual.","val-note"));
+    if(!n) {
+      output.append(tn("p","No published row matches these filters."));
+      return;
+    }
+    const graph=tn("div"), focus=tn("p"), countries=s.rows.filter(r=>r.role==="Country")
+      .sort((a,b)=>(b.value??-1)-(a.value??-1) || a.name.localeCompare(b.name));
+    focus.setAttribute("aria-live","polite");
+    output.append(graph,focus);
+    function inspect(r) {
+      const x=r.value===null?"(-) · No weight":amount(r.value)+" / "+amount(s.active.total)+" = "+share(r.weight);
+      focus.replaceChildren(tn("strong",r.name+" → United States")," · "+s.active.label+" · "+
+        s.active.unit+" · "+x+" · "+r.confidence);
+    }
+    if(countries.length) observer=tradeNetworkGraph(graph,{rows:countries,flow:"imports",
+      graphHint:"Choose a supplier to see its import weight.",unitSuffix:" "+s.active.unit},amount,share,inspect);
+    else graph.append(tn("p","Only named suppliers have country links. Totals and residuals stay in the ledger.","val-note"));
+    const grid=panelTable("Crude import ledger",["Geography",
+      ...s.columns.flatMap(c=>[c.label+" · "+c.unit,"% of "+c.label.toLowerCase()])],s.rows.map(r=>{
+      const title=tn("div");
+      if(r.role==="Country") {
+        const button=tb(r.name,()=>{
+          if(observer) observer.select(r);
+          else inspect(r);
+          focus.scrollIntoView({block:"nearest"});
+        });
+        button.style.whiteSpace="normal";
+        title.append(button);
+      } else title.append(tn("strong",r.name));
+      title.append(tn("br"),r.role+(r.area && r.area!==r.name?" · "+r.area:""));
+      return [title,...r.cells.flatMap(cell=>[cell.value===null?cell.mark:amount(cell.value),share(cell.weight)])];
+    }));
+    grid.style.maxHeight="28rem";
+    output.append(tn("p","The CSV includes all matching rows and all three measures with their denominators, "+
+      "country coverage and original source. Filters preserve the totals. The release does not identify specific firms, "+
+      "shipments or reverse exports. No import file required.","val-note"));
+    download.disabled=false;
+  }
+  function draw(action) {
+    observer?.disconnect();
+    observer=null;
+    output.replaceChildren();
+    download.disabled=true;
+    const clear=()=>{for(const input of [issue,period,measure,role]) input.replaceChildren();};
+    try {
+      if(report.as_of!==asOf) throw Error("Reopen this report before reviewing crude trade.");
+      const through=time.value, eligible=availableServiceReleases(book,asOf,through);
+      if(!eligible.length) {
+        clear();
+        state.textContent="No crude import release is available by this time.";
+        return;
+      }
+      if(action==="reset") {
+        query.value="";
+        issue.replaceChildren(...eligible.slice().reverse().map(r=>
+          new Option(r.published.slice(0,10)+" · "+r.month+" report",r.published)));
+        measure.replaceChildren(...crudeMeasures.map(([key,label])=>new Option(label,key)));
+        role.replaceChildren(new Option("All reported rows",""),new Option("Named suppliers","Country"),
+          new Option("Area totals","Area"),new Option("Residuals","Residual"),new Option("US total","US total"));
+      }
+      const edition=eligible.find(r=>r.published===issue.value);
+      if(!edition) throw Error("Select an eligible crude publication.");
+      if(action==="issue" || action==="reset") period.replaceChildren(...edition.periods.map(p=>new Option(p,p)));
+      const s=crudeImportStudy(book,{asOf,through,published:issue.value,period:period.value,
+        measure:measure.value,role:role.value,query:query.value});
+      render(s);
+      if(action==="export" && s.rows.length) terminalCSV(crudeImportCSV(s),
+        "us-crude-imports-"+s.published.slice(0,10)+".csv");
+    } catch(error) {
+      observer?.disconnect();
+      output.replaceChildren();
+      clear();
+      state.textContent=error.message;
+    }
+  }
+}
+
 function initCountryEdges(anchor,countries,viewTotals) {
   const panel=tn("section",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="country-edges";
@@ -3293,6 +3530,7 @@ function initCountryEdges(anchor,countries,viewTotals) {
   body.append(tb("View published trade totals",viewTotals),
     tn("p","Compare World Bank country totals or inspect the dated US partner tables. Mirror reports require separate evidence.","val-note"));
   appendPublishedTradeNetwork(body);
+  appendCrudeImports(body,report.crude_trade,report.as_of);
   appendCensusGoodsRelease(body,report.census_goods,report.as_of);
   appendMotorTrade(body,report.motor_trade,report.as_of);
   appendServiceReleases(body,report.service_releases,report.as_of);
