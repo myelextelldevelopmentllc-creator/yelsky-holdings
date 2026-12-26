@@ -572,7 +572,11 @@ function guardScanCash(row) {
 function guardAnnualCash(row) {
   if (row.trailing?.status==="available" && typeof matchedCashReceipts==="function" &&
       !matchedCashReceipts(row,report.as_of)) {
-    row.trailing={...row.trailing,status:"unavailable",reason:"incompatible_trailing_cash",free_cash_flow:null};
+    const t=row.trailing;
+    const scope=typeof trailingEntityChange==="function" &&
+      trailingEntityChange(row,t.annual_end,t.period_end,report.as_of);
+    row.trailing={...t,status:"unavailable",reason:scope?.reason||"incompatible_trailing_cash",
+      operating_cash:null,capex:null,free_cash_flow:null};
   }
   if (Array.isArray(row.history)) row.history = terminalAnnualHistory(row.history,row.cik);
   const original=row.metrics;
@@ -5048,7 +5052,7 @@ function issuerAccounts(row, packet, before) {
     if (!Number.isFinite(payment) || payment<0)
       year.calculations.find(c=>c.name==="Free cash flow").value=null;
   }
-  let ttm=null, eps=null;
+  let ttm=null, eps=null, trailingScope=null;
   const q=row.quarterly_filing;
   // The panel has its own date. Reuse the Filing panel's validated
   // issuer and SEC index proof without adding an inferred CIK to the
@@ -5058,16 +5062,19 @@ function issuerAccounts(row, packet, before) {
   const view=visible && report.sec_issuers?terminalFilingView(row,before):null;
   if (visible) eps=report.sec_issuers?view?.bridge??null:quarterlyShareBridge(q,row);
   if (years.length && visible && (!report.sec_issuers || view?.filing) &&
-      filingIdentity(row,q) && row.trailing?.status==="available" &&
-      !Object.values(row.trailing.evidence||{}).some(list=>Array.isArray(list) &&
+      filingIdentity(row,q) && !Object.values(row.trailing?.evidence||{}).some(list=>Array.isArray(list) &&
         list.some(item=>bad.has(item?.accession)))) {
-    try {
-      const b=periodBridge({...row,history},before);
-      if (b.ttm && b.year===years[0].period) ttm=b;
-    } catch { /* The annual snapshot and interim evidence need not overlap. */ }
+    if (typeof trailingEntityChange==="function")
+      trailingScope=trailingEntityChange(row,years[0].period,q.period_end,before);
+    if (!trailingScope && row.trailing?.status==="available") {
+      try {
+        const b=periodBridge({...row,history},before);
+        if (b.ttm && b.year===years[0].period) ttm=b;
+      } catch { /* The annual snapshot and interim evidence need not overlap. */ }
+    }
   }
   const original=originalAnnualPackets.get(packet);
-  return {row,years,ttm,eps,sales:salesComparisons(row.cik,history,before),
+  return {row,years,ttm,eps,trailingScope,sales:salesComparisons(row.cik,history,before),
     issuerRevenue:reviewedIssuerRevenue(row.cik,
       original?consistentFilingHistory(row,original.history):history,before)};
 }
@@ -5620,7 +5627,8 @@ function issuerAccountsPanel(row) {
                 {...l,tag:a.row.trailing.evidence[l.role][l.key==="capex"?1:0].tag}])]
               .map(([date,key,r])=>[date,key,r.tag,filedLink(r,r.filed+" · "+r.accession+" ↗")])));
         output.append(sources);
-      } else output.append(tn("p","No reconciled trailing cash flow at this cutoff."));
+      } else if (a.trailingScope?.note) output.append(trailingScopeNote(a.trailingScope));
+      else output.append(tn("p","No reconciled trailing cash flow at this cutoff."));
       if (e) {
         const url="https://www.sec.gov/Archives/edgar/data/"+Number(a.row.cik)+"/"+
           q.accession.replaceAll("-","")+"/"+q.accession+"-index.htm";
