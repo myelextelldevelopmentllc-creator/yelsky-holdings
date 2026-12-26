@@ -38,7 +38,8 @@ def fixture(route):
 
 
 def check(browser,width):
-    page = browser.new_page(viewport={"width":width,"height":910})
+    context = browser.new_context(viewport={"width":width,"height":910})
+    page = context.new_page()
     errors=[]
     page.on("pageerror",lambda err:errors.append(err.name))
     if not online:
@@ -97,6 +98,56 @@ def check(browser,width):
         inspect.click()
         expect(panel).to_contain_text("2 of 3")
         expect(panel).to_contain_text("HTTP 403")
+        expect(panel).to_contain_text("No durations recorded")
+        headers={"Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"Authorization"}
+        record={"checked":stamp,
+                "sources":{"EIA":"403","BLS":"series","SEC":"sample","OpenAI":"metadata","WTO":"429"},
+                "issues":{"EIA":"gateway"},"elapsed_ms":{"BLS":0,"WTO":711,"EIA":190},
+                "coverage":{"EIA":[0,1],"BLS":[18,18]}}
+        receipt=record
+
+        def status(route):
+            if route.request.method=="OPTIONS":
+                return route.fulfill(status=204,headers=headers)
+            assert route.request.headers["authorization"]=="Bearer "+"a"*64
+            route.fulfill(json=receipt,headers=headers)
+
+        page.route(host+"availability",status)
+        inspect.click()
+        expect(panel).to_contain_text("3 of 5")
+        expect(panel).to_contain_text("Gateway response")
+        expect(panel).to_contain_text("Credential status unconfirmed")
+        expect(panel).to_contain_text("18/18 public fields · 0 ms")
+        expect(panel).to_contain_text("Rate limited at last check · 711 ms")
+        expect(panel).to_contain_text("refresh overdue")
+        scope=panel.get_by_role("combobox",name="Show checks")
+        for name,count in (("coverage",2),("review",2),("sample",1),("metadata",1),("all",5)):
+            scope.select_option(name)
+            expect(panel.locator(".source-line")).to_have_count(count)
+            expect(panel).to_contain_text(str(count)+" shown")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        for change in ({"sources":{"private-body":"check"}},{"checked":"2026-02-31T00:00:00Z"},
+                       {"elapsed_ms":{"WTO":True}},{"coverage":{"BLS":[2,1]}},{"issues":{"WTO":"private-body"}},
+                       {"checked":"2099-01-01T00:00:00Z"},{"sources":{"SEC":["sample"]}}):
+            receipt={**record,**change}
+            inspect.click()
+            expect(panel).to_contain_text("Provider report unavailable")
+            expect(panel.locator(".source-line")).to_have_count(0)
+            expect(panel).not_to_contain_text("private-body")
+            expect(scope).not_to_be_visible()
+        receipt=record
+        inspect.click()
+        expect(panel).to_contain_text("3 of 5")
+        peer=page.context.new_page()
+        peer.route("**/*", lambda r:r.continue_() if r.request.url.startswith(url) else r.abort())
+        peer.goto(url+"#storage",wait_until="domcontentloaded")
+        peer.evaluate("localStorage.removeItem('yelsky.quote.device')")
+        expect(panel.locator(".source-line")).to_have_count(0)
+        expect(panel).not_to_contain_text("Gateway response")
+        expect(scope).not_to_be_visible()
+        peer.close()
+        page.unroute(host+"availability",status)
+        page.evaluate("localStorage.setItem('yelsky.quote.device','a'.repeat(64))")
         page.evaluate("location.hash='identity'")
         uk=page.locator("#uk-register")
         query=uk.locator("#uk-query")
@@ -205,7 +256,7 @@ def check(browser,width):
         print(width,"Nine desktop commands reached the corresponding public research panel",flush=True)
     assert not errors,errors
     print(width,rows,"official series, Macro navigation and provider privacy passed",flush=True)
-    page.close()
+    context.close()
 
 
 with sync_playwright() as p:
