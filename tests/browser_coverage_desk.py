@@ -12,14 +12,17 @@ if urlsplit(url).hostname != "127.0.0.1":
 archive = "--archive" in sys.argv
 
 
-def synthetic(route):
+def synthetic(route, *, mismatch=False):
     response = route.fetch()
     data = response.json()
     for row in data["rows"]:
         if row["ticker"] == "AAPL":
             row["metrics"].update(operating_cash=100, capex=-5, free_cash_flow=105)
             for key in ("capex", "operating_cash"):
-                row["evidence"][key]["accession"] = "0000320193-26-000111"
+                proof = row["evidence"][key]
+                proof["accession"] = "0000320193-26-000111"
+                if not mismatch:
+                    proof["value"] = row["metrics"][key]
     route.fulfill(response=response, json=data)
 
 
@@ -97,6 +100,21 @@ with sync_playwright() as pw:
         rows.get_by_role("button",name=ticker,exact=True).click()
         expect(page.locator("#terminal-selected")).to_contain_text(ticker)
         expect(page.locator("#terminal-filing")).to_be_visible()
+        if not archive:
+            # Do not classify an altered amount as a reported negative.
+            chunks = url+"index-data/chunk-*.json"
+            page.unroute(chunks)
+            page.route(chunks, lambda route: synthetic(route, mismatch=True))
+            page.goto(url+"#desk", wait_until="domcontentloaded")
+            page.reload(wait_until="domcontentloaded")
+            expect(page.locator("#monitor-body button").first).to_be_visible(timeout=90000)
+            page.locator("#monitor-search").fill(ticker)
+            page.locator("#monitor-sort").select_option("free_cash_flow")
+            expect(cell).to_have_text("—")
+            reason = cell.get_attribute("title") or ""
+            assert "Invalid value" in reason and "Negative PP&E payment" not in reason, reason
+            monitor = download(page, page.locator("#monitor-export"))
+            assert next(r for r in monitor if r["ticker"] == ticker)["free_cash_flow_usd"] == ""
         assert not errors, errors
         print(width, "archive" if archive else "fixture", "CIK coverage, outlay, citations, cutoff, exports and navigation passed")
         page.close()
