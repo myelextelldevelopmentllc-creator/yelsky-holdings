@@ -16,6 +16,27 @@ for(const change of [{ReportingEconomyCode:""},{ReportingEconomyCode:false},{Rep
   {Year:2024},{Year:"2023.0"},{Value:true},{Value:"Infinity"},{Value:0},{Value:[123]}])
   assert.ok(!trade([{...record,...change}]));
 assert.throws(()=>trade(Array(6).fill(record)));
+const monthly={frequency:"monthly",dateFormat:"YYYY-MM",data:[row]};
+assert.deepEqual(electricity({response:monthly},now),[["2026-08",17.55]]);
+for(const bad of [
+  {response:monthly,error:"not authorized"},{response:monthly,errors:["error"]},
+  ...[{error:false},{frequency:"annual"},{dateFormat:"YYYY"},{frequency:null},
+      {data:Array.from({length:9},(_,i)=>({...row,period:"2026-0"+(i+1)}))}]
+    .map(change=>({response:{...monthly,...change}})),
+  data({...row,period:["2026-08"]}),data({...row,price:["17.55"]}),
+  data({...row,price:{}}),data({...row,price:" "}),data({...row,error:"private"}),
+  data(row,null),data(row,[]),data({...row,period:"2025-09"})
+]) assert.throws(()=>electricity(bad,now));
+const series=Array.from({length:8},(_,i)=>({...row,period:"2026-0"+(8-i),price:10+i}));
+assert.deepEqual(electricity(data(...series),now),series.slice(0,6).reverse().map(r=>[r.period,r.price]));
+for(const bad of [
+  {error:"gateway",Dataset:[record]},{errors:["invalid"],Dataset:[record]},
+  [record,{...record,error:"private"}],[record,null],[record,[]],
+  [{...record,indicatorCode:"other"}],[{...record,year:2024}],
+  [{...record,reportingEconomyCode:"840"}],[{...record,value:0}]
+]) assert.throws(()=>trade(bad));
+assert.ok(trade([{...record,indicatorCode:record.IndicatorCode,year:record.Year}]));
+assert.ok(trade([{...record,Year:2022},record]));
 const job={token,expires:Date.now()+90000,eia:"powerKey",wto:"tradeKey"};
 const check=(access,vars=job,path="/refresh")=>service.fetch(new Request("https://example.org"+path,
   {method:"POST",headers:{Authorization:"Bearer "+access}}),{AGENCY_JOB:JSON.stringify(vars)});
@@ -24,11 +45,16 @@ globalThis.fetch=async (url,init)=>{
   calls++;
   assert.equal(init.redirect,"manual");
   if(url.host==="api.eia.gov") {
-    assert.equal(url.searchParams.get("api_key"),job.eia);
+    assert.equal(url.pathname,"/v2/electricity/retail-sales/data/");
+    assert.deepEqual(Object.fromEntries(url.searchParams),{
+      api_key:job.eia,frequency:"monthly","data[0]":"price","facets[stateid][]":"US",
+      "facets[sectorid][]":"RES","sort[0][column]":"period","sort[0][direction]":"desc",length:"8"
+    });
     assert.equal(init.headers["Ocp-Apim-Subscription-Key"],undefined);
     return Response.json(data({...row,period:new Date().toISOString().slice(0,7)}));
   }
   assert.equal(url.host,"api.wto.org");
+  assert.equal(url.pathname,"/timeseries/v1/data");
   assert.equal(init.headers["Ocp-Apim-Subscription-Key"],job.wto);
   assert.equal(url.href.includes(job.wto),false);
   assert.deepEqual(Object.fromEntries(url.searchParams),{i:"ITS_MTV_AX",r:"000",ps:"2023",
@@ -53,4 +79,17 @@ globalThis.fetch=async url=>url.host==="api.eia.gov"?
 assert.deepEqual(await (await check(token)).json(),{EIA:{status:"schema"},WTO:{status:"check"}});
 globalThis.fetch=async()=>new Response("private details",{status:500});
 assert.deepEqual(await (await check(token)).json(),{EIA:{status:"500"},WTO:{status:"500"}});
+for(const response of [
+  ()=>Response.json({error:"DO NOT RELAY",Dataset:[record],response:monthly}),
+  ()=>new Response(null,{status:204}),
+  ()=>Response.json({response:monthly,Dataset:[record],extra:"x".repeat(262144)}),
+  ()=>new Response("not JSON")
+]) {
+  globalThis.fetch=async()=>response();
+  const reply=await check(token);
+  assert.equal(reply.headers.get("Cache-Control"),"no-store");
+  assert.deepEqual(await reply.json(),{EIA:{status:"schema"},WTO:{status:"schema"}});
+}
+globalThis.fetch=async()=>{throw Error("DO NOT RELAY");};
+assert.deepEqual(await (await check(token)).json(),{EIA:{status:"network"},WTO:{status:"network"}});
 console.log("Agency authorization, fixed destinations, date and unit selection, trade identity and redaction passed");
