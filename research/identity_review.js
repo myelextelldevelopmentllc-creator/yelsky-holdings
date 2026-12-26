@@ -141,6 +141,7 @@ function renderIdentityReview() {
   if (report.sec_issuers) {
     mountEntityCrosswalk($("listing-audit"));
     mountListingComparison($("entity-crosswalk"));
+    mountNyseIssuerEvents($("listing-comparison"));
   }
   populateIdentityIssuerSelect();
   document.getElementById("identity-import").addEventListener("change", async (event) => {
@@ -991,4 +992,218 @@ function mountListingComparison(anchor) {
     controls,status,provenance,output);
   anchor.after(panel);
   clear();
+}
+
+// A CIK can survive a legal succession, and a ticker can move to another
+// registrant. These local keys identify the parties in the cited events only.
+// Never use them for adjusting prices, filling intervals, or promoting a match.
+function nyseIssuerEvents({asOf, filedBefore, through, knownThrough,
+                           query="", kind="all"}) {
+  if (![asOf,filedBefore,through].every(listingDay) || filedBefore>asOf || through>asOf)
+    throw Error("Use valid event and filing dates within the report cutoff.");
+  if (knownThrough!==undefined && !listingDay(knownThrough))
+    throw Error("Set the last day included in the research catalogue.");
+  if (!["all","plan","symbol","succession","distribution","merger","notice"].includes(kind))
+    throw Error("Choose a supported event type.");
+  if (typeof query!=="string" || query.length>40)
+    throw Error("Use an exact NYSE symbol or issuer CIK.");
+  const search=query.trim().toUpperCase();
+  const numeric=/^\d{1,10}$/.test(search) && Number(search)>0;
+  if (search && !numeric && !/^[A-Z]{1,5}$/.test(search))
+    throw Error("Use an exact NYSE symbol or issuer CIK.");
+  const recorded="2026-12-26";
+  if (knownThrough!==undefined && recorded>knownThrough) return [];
+
+  const parent="0000004281", alcoa="0001675149", arconic="0001790982", exchange="0000876661";
+  // Filer, filing date, accepted (Eastern), accession, primary document,
+  // supplementary evidence. Retain dates separately when acceptance is earlier.
+  const filings={
+    plan16:[parent,"2016-10-05","2016-10-05 17:29:02","0001193125-16-731663","d249430d8k.htm","d249430dex991.htm"],
+    parent16:[parent,"2016-11-01","2016-11-01 16:53:02","0001193125-16-755445","d273759d8k.htm","d273759dex991.htm"],
+    child16:[alcoa,"2016-11-01","2016-11-01 16:49:03","0001193125-16-755437","d281837d8k.htm","d281837dex991.htm"],
+    annual17:[parent,"2018-02-26","2018-02-23 17:34:24","0000004281-18-000042","form10k.htm",null,"10-K"],
+    plan20:[parent,"2020-02-06","2020-02-06 16:39:10","0001104659-20-011945","tm206942d1_8k.htm","tm206942d1_ex99-1.htm"],
+    child20:[arconic,"2020-04-03","2020-04-03 16:31:58","0001104659-20-043138","tm2014707d1_8k.htm","tm2014707d1_ex99-2.htm"],
+    parent20:[parent,"2020-04-06","2020-04-06 17:21:13","0001104659-20-043824","tm2015094d1_8k.htm","tm2015094d1_ex99-3.htm"],
+    annual20:[parent,"2021-02-16","2021-02-16 16:44:06","0000004281-21-000049","arnc-20201231.htm",null,"10-K"],
+    close:[arconic,"2023-08-18","2023-08-18 09:03:44","0001140361-23-040367","brhc20057664_8k.htm"],
+    notice:[exchange,"2023-08-18","2023-08-18 09:35:40","0000876661-23-000671","primary_doc.xml",null,"25-NSE"]
+  };
+  const parties={
+    "parent-pa":[parent,"Pennsylvania"],
+    "successor-de":[parent,"Delaware"],
+    "alcoa-de":[alcoa,"Delaware"],
+    "arconic-de":[arconic,"Delaware"]
+  };
+  const rows=[];
+  function add(id,source,event,party,name,symbol,type,title,section,detail,terms={}) {
+    const [filer,filed,acceptedET,accession,document,attachment,form="8-K"]=filings[source];
+    const [cik,jurisdiction]=parties[party];
+    if (filed>=filedBefore || event>through ||
+        (kind!=="all" && kind!==type) ||
+        (search && (numeric ? cik!==search.padStart(10,"0") : symbol!==search))) return;
+    const root="https://www.sec.gov/Archives/edgar/data/"+Number(filer)+"/"+accession.replaceAll("-","")+"/";
+    rows.push({id,venue:"NYSE",symbol,party,instrument:party+"-common",cik,name,jurisdiction,
+      event,type,title,section,detail,scheduled:null,record:null,basis:null,received:null,held:null,
+      cash:null,currency:null,...terms,filer,filed,acceptedET,recorded,accession,form,
+      index:root+accession+"-index.htm",primary:root+document,exhibit:attachment?root+attachment:null});
+  }
+  add("old-aa","plan16","2016-09-29","parent-pa","Alcoa Inc.","AA","plan",
+    "Separation announced","Exhibit 99.1",
+    "AA identifies the parent. The proposed distribution ratio depends on a reverse split vote. No final ratio applied.",
+    {scheduled:"2016-11-01"});
+  add("rename","parent16","2016-10-31","parent-pa","Arconic Inc.",null,"symbol",
+    "Legal name change","Item 5.03",
+    "Alcoa Inc. became Arconic Inc. at 11:59 p.m. The trading symbol change is a separate observation.");
+  add("new-aa","child16","2016-11-01","alcoa-de","Alcoa Corporation","AA","distribution",
+    "AA reassigned","Exhibit 99.1",
+    "Newly independent issuer. Holders received one share for three parent shares and kept their parent shares.",
+    {record:"2016-10-20",basis:"Spin-off",received:1,held:3});
+  add("arconic-pa","parent16","2016-11-01","parent-pa","Arconic Inc.","ARNC","symbol",
+    "Parent starts as ARNC","Exhibit 99.1",
+    "Shareholders retained their parent stock. AA now refers to a separate corporation.");
+  add("arconic-de","annual17","2017-12-31","successor-de","Arconic Inc.","ARNC","succession",
+    "Successor issuer","Background · Arconic Inc. Reincorporation",
+    "The Pennsylvania corporation ceased to exist. Each common share converted to one Delaware successor share. ARNC continued without interruption.",
+    {basis:"Conversion",received:1,held:1});
+  add("plan-arnc","plan20","2020-02-06","successor-de","Arconic Inc.","ARNC","plan",
+    "Further separation announced","Exhibit 99.1",
+    "The parent plans to use HWM and a new issuer intends to list as ARNC. Completion remains unconfirmed in this announcement.",
+    {scheduled:"2020-04-01"});
+  add("new-arnc","child20","2020-04-01","arconic-de","Arconic Corporation","ARNC","distribution",
+    "ARNC reassigned","Cover and Exhibit 99.2",
+    "Newly independent issuer. Holders received one new common share per four shares of the former Arconic Inc.",
+    {record:"2020-03-19",basis:"Spin-off",received:1,held:4});
+  add("howmet","parent20","2020-04-01","successor-de","Howmet Aerospace Inc.","HWM","symbol",
+    "Parent changes to HWM","Cover and Exhibit 99.3",
+    "The continuing issuer is the former Arconic Inc. The ARNC shares distributed to holders have a different issuer.");
+  add("annual-confirmation","annual20","2020-04-01","successor-de","Howmet Aerospace Inc.","HWM","symbol",
+    "Annual confirmation","Items 1 and 5",
+    "The annual report identifies the earlier ARNC listing and distinguishes HWM from the separate ARNC company.");
+  add("merger","close","2023-08-18","arconic-de","Arconic Corporation","ARNC","merger",
+    "Acquisition closed","Introductory note and Item 3.01",
+    "Arconic survived as a subsidiary of Arsenal AIC Parent LLC. Eligible shares converted to cash rights, subject to exclusions. The issuer requested suspension and removal.",
+    {cash:30,currency:"USD",basis:"Cash right per eligible share"});
+  add("notice","notice","2023-08-18","arconic-de","Arconic Corporation","ARNC","notice",
+    "Removal notice","NYSE · Form 25-NSE",
+    "NYSE filed the removal notice for the common stock. Last trading day and legal delisting effective date remain unknown.");
+  return rows;
+}
+
+function nyseIssuerCSV(options) {
+  return [["Venue","Symbol","Class","Company","Issuer CIK","Jurisdiction","Party key","Instrument key",
+    "Event day","Event","Event type","Scheduled day","Record date","Basis","Received","Per shares held",
+    "Cash per eligible share","Currency","Evidence","Filer CIK","Form","Section","Accession","Filing date",
+    "Accepted ET","SEC index","Source","Exhibit","Catalogue date","Event through","Filed before",
+    "Recorded through","Report cutoff","Limit"],
+    ...nyseIssuerEvents(options).map(r=>[r.venue,r.symbol,"Common stock",r.name,r.cik,r.jurisdiction,
+      r.party,r.instrument,r.event,r.title,r.type,r.scheduled,r.record,r.basis,r.received,r.held,r.cash,r.currency,
+      r.detail,r.filer,r.form,r.section,r.accession,r.filed,r.acceptedET,r.index,r.primary,r.exhibit,r.recorded,
+      options.through,options.filedBefore,options.knownThrough??null,options.asOf,
+      "Selected filings. Local party and instrument keys only. No continuous listing or price history."])];
+}
+
+function mountNyseIssuerEvents(anchor) {
+  const panel=tn("details",undefined,"health-section");
+  panel.id="nyse-symbol-events";
+  panel.append(tn("summary","NYSE symbol history · spin-offs and legal succession"));
+  anchor.after(panel);
+  panel.ontoggle=()=>{
+    if (!panel.open || panel.childElementCount>1) return;
+    const controls=tn("div",undefined,"monitor-controls");
+    const query=tn("input"),kind=tn("select"),through=tn("input"),filed=tn("input"),
+      track=tn("input"),known=tn("input"),status=tn("p",undefined,"val-note"),output=tn("div");
+    status.setAttribute("role","status");
+    query.type="search";
+    query.placeholder="All events";
+    query.maxLength=40;
+    for (const [key,label] of [["all","All events"],["plan","Announcements"],["symbol","Names and symbols"],
+      ["distribution","Spin-offs"],["succession","Legal succession"],["merger","Acquisition"],["notice","Removal notice"]])
+      kind.add(new Option(label,key));
+    filed.type=through.type=known.type="date";
+    through.max=filed.max=report.as_of;
+    track.type="checkbox";
+    const labels=[];
+    for (const [title,input] of [["Symbol or issuer CIK",query],["Event type",kind],["Events through",through],
+      ["Filed before",filed],["Limit by catalogue date",track],["Recorded through",known]]) {
+      const label=tn("label",title+" ");
+      label.append(input);
+      labels.push(label);
+      controls.append(label);
+      input.oninput=()=>paint();
+    }
+    function options() {
+      return {asOf:report.as_of,through:through.value,filedBefore:filed.value,
+        knownThrough:track.checked?known.value:undefined,query:query.value,kind:kind.value};
+    }
+    function reset() {
+      query.value="";
+      kind.value="all";
+      through.value=filed.value=report.as_of;
+      track.checked=false;
+      known.value="2026-12-26";
+      paint();
+    }
+    const download=tb("Export events CSV",()=>paint(true));
+    function paint(save=false) {
+      output.replaceChildren();
+      download.disabled=true;
+      labels.at(-1).hidden=known.disabled=!track.checked;
+      try {
+        const args=options(),rows=nyseIssuerEvents(args);
+        if(!rows.length) {
+          status.textContent=track.checked && known.value<"2026-12-26"
+            ?"This catalogue was first recorded on 2026-12-26."
+            :"No matching evidence in these filings. Listing status remains unknown.";
+          return;
+        }
+        const distinct=new Set(rows.map(r=>r.party)).size,filers=new Set(rows.map(r=>r.cik)).size;
+        status.textContent=rows.length+" observations · "+distinct+" legal parties · "+filers+
+          " issuer CIKs · SEC EDGAR · recorded 2026-12-26";
+        const detail=tn("div");
+        detail.setAttribute("aria-live","polite");
+        function inspect(r) {
+          const refs=tn("div",undefined,"monitor-controls");
+          refs.append(documentLink("SEC index · "+r.accession,r.index),documentLink(r.form,r.primary));
+          if (r.exhibit) refs.append(documentLink("Exhibit",r.exhibit));
+          detail.replaceChildren(tn("h4",r.event+" · "+r.title+" · "+r.name),
+            tn("p",r.detail),tn("p",r.jurisdiction+" · issuer CIK "+r.cik+
+              " · local common stock key "+r.instrument,"val-note"),
+            tn("p",r.section+" · filer CIK "+r.filer+" · accepted "+r.acceptedET+
+              " ET · filed "+r.filed,"val-note"),refs);
+        }
+        const buttons=[];
+        const table=disclosureTable("Dated NYSE common stock events",
+          ["Event day","Symbol","Issuer","Issuer CIK","Legal party","Event evidence","Terms","Filed"],
+          rows.map(r=>{
+            const b=tb(r.title,()=>{
+              buttons.forEach(other=>other.setAttribute("aria-pressed",String(other===b)));
+              inspect(r);
+            });
+            b.setAttribute("aria-pressed","false");
+            buttons.push(b);
+            const terms=r.scheduled?"Planned "+r.scheduled:r.received
+              ?r.received+" per "+r.held+(r.record?" · record "+r.record:" · converted")
+              :r.cash?r.currency+" "+r.cash.toFixed(2)+" per eligible share":null;
+            return [r.event,r.symbol,r.name,r.cik,r.party,b,terms,r.filed];
+          }));
+        output.append(detail,table);
+        // Do not reroute the workspace or change the selected security.
+        buttons[0].setAttribute("aria-pressed","true");
+        inspect(rows[0]);
+        download.disabled=false;
+        if(save) terminalCSV(nyseIssuerCSV(args),"nyse-events-before-"+args.filedBefore+".csv");
+      } catch(error) {
+        output.replaceChildren();
+        download.disabled=true;
+        status.textContent=error.message;
+      }
+    }
+    controls.append(download,tb("Reset events",reset));
+    panel.append(tn("p","Selected SEC filings for AA, ARNC and HWM. Search exact symbols or an issuer CIK. "+
+      "Select an event to inspect the documents. Party keys apply only to this history. "+
+      "These observations do not establish continuous listings, prices or screen eligibility.","val-note"),
+      controls,status,output);
+    reset();
+  };
 }
