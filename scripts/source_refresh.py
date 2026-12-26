@@ -2,6 +2,7 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 import json
 import math
 import os
@@ -57,6 +58,7 @@ FRED = {"DCOILWTICO":"wti", "DCOILBRENTEU":"brent", "DHHNGSP":"gas",
         "DGS3MO":"t3m", "DGS2":"t2y", "DGS10":"t10y", "DGS30":"t30y",
         "DFF":"fedFunds", "M2SL":"m2"}
 DAILY_RATES = {"t3m", "t2y", "t10y", "t30y", "fedFunds"}
+DAILY_FRED = set(FRED.values()) - {"m2"}
 PUBLIC = {"FRED": tuple(FRED.values()), "BLS": tuple(LABOR.values()), "BEA": ("gdp",),
           "EIA": ("power",), "Census": tuple(HOUSEHOLDS.values()), "DONKI": ("cme",)}
 MONTH = r"20[0-9]{2}-(?:0[1-9]|1[012])"
@@ -72,6 +74,20 @@ class DailyRateScaleError(ValueError):
 
 class DailyPrecisionError(ValueError):
     """Daily spot prices use whole cents and rates use whole basis points."""
+
+
+def check_daily_amount(metric, text):
+    """Use the original decimal spelling before a float can round or underflow."""
+    try:
+        amount = Decimal(text)
+    except InvalidOperation:
+        raise ValueError("Invalid numeric text") from None
+    if not amount.is_finite() or not -10**12 <= amount <= 10**12:
+        raise ValueError("Invalid numeric value")
+    if metric in DAILY_RATES and not -100 <= amount <= 100:
+        raise DailyRateScaleError("Daily rate outside the supported range of -100% to 100%")
+    if amount != amount.quantize(Decimal("0.01")):
+        raise DailyPrecisionError("Expected whole basis points or cents")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -135,10 +151,7 @@ def validate_series(metric, rows, as_of):
                     raise ValueError("Invalid DONKI count")
             else:
                 # Match checkedDailySeries in indicators.js. No change threshold or price floor.
-                if metric in DAILY_RATES and abs(value) > 100:
-                    raise DailyRateScaleError("Daily rate outside the supported range of -100% to 100%")
-                if round(value * 100) / 100 != value:
-                    raise DailyPrecisionError("Expected whole basis points or cents")
+                check_daily_amount(metric, str(value))
         else:
             raise ValueError("Unknown public metric")
     if metric == "power" and as_of - date.fromisoformat(previous + "-01") > timedelta(days=370):
@@ -160,7 +173,10 @@ def sample(points, pattern=MONTH, *, metric=None):
                 raise ValueError("Invalid numeric text")
             if "," in raw and not re.fullmatch(r"[+-]?[0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]+)?", raw):
                 raise ValueError("Invalid thousands grouping")
-        value = float(str(raw).replace(",", ""))
+        text = str(raw).replace(",", "")
+        if metric in DAILY_FRED and isinstance(raw, str):
+            check_daily_amount(metric, text)
+        value = float(text)
         if not math.isfinite(value) or abs(value) > 1e12:
             raise ValueError("Invalid numeric value")
         series[period] = value
