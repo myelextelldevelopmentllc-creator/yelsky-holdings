@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPRedirectHandler, Request
@@ -63,6 +64,7 @@ PUBLIC = {"FRED": tuple(FRED.values()), "BLS": tuple(LABOR.values()), "BEA": ("g
           "EIA": ("power",), "Census": tuple(HOUSEHOLDS.values()), "DONKI": ("cme",)}
 MONTH = r"20[0-9]{2}-(?:0[1-9]|1[012])"
 MAX_REPORT_SIZE = 4800
+MAX_PROBE_MS = 600_000
 # Publication date of the 2020–2024 five-year ACS, also used in indicators.js.
 ACS_RELEASE = date(2026, 1, 29)
 
@@ -405,7 +407,7 @@ def audit(batch, name, key, other):
     return "metadata" if name in META else "sample"
 
 
-def run(name):
+def run(name, *, diagnostics=None):
     keys = [os.environ.get(k,"").strip() for k in KEYS[name].split()]
     if not all(keys):
         return "absent", {}
@@ -432,6 +434,8 @@ def run(name):
                 else "gateway page" if b"<html" in raw or b"<!doctype html" in raw
                 else "rate limited" if err.code == 429 else "unspecified")
         print("HTTP diagnostic",name,err.code,kind,flush=True)
+        if diagnostics is not None and kind in ("key rejected", "gateway page"):
+            diagnostics[name] = "rejected" if kind == "key rejected" else "gateway"
         return str(err.code), {}
     except (ValueError, TypeError, LookupError, AttributeError) as err:
         print("Unexpected schema", name, type(err).__name__, flush=True)
@@ -440,17 +444,36 @@ def run(name):
         return "network", {}
 
 
+def measure(name):
+    # Time the existing check, including validation and any subprocess. Do
+    # not probe again for telemetry or represent this as network latency.
+    diagnostics = {}
+    start = time.monotonic_ns()
+    status, values = run(name, diagnostics=diagnostics)
+    duration = (time.monotonic_ns() - start) // 1_000_000
+    if status == "absent" or not 0 <= duration <= MAX_PROBE_MS:
+        duration = None
+    return status, values, duration, diagnostics
+
+
 def refresh(recovery=False):
     sources = {"AISStream":"retiring", "GFW":"rights"}
     series = {}
+    timings, issues = {}, {}
     names = ("BLS","EIA","EPO","tiingo","WTO","UKstream","Census") if recovery else KEYS
     with ThreadPoolExecutor(max_workers=5) as pool:
-        for name, (status, values) in zip(names, pool.map(run, names)):
+        for name, (status, values, elapsed, result) in zip(names, pool.map(measure, names)):
             print("Source", name, status, flush=True)
             sources[name] = status
+            timings[name] = elapsed
+            issues.update(result)
             series.update(values)
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    return {"checked":stamp, "sources":sources, "series":series}
+    report = {"checked":stamp, "sources":sources, "series":series,
+              "elapsed_ms":[timings.get(key) for key in sorted(sources)]}
+    if issues:
+        report["issues"] = issues
+    return report
 
 
 def encode_report(data):
@@ -458,9 +481,15 @@ def encode_report(data):
     # observations. Never drop a field silently to fit the Worker binding.
     for depth in range(6, 0, -1):
         series = {k: v[-depth:] if k in JOLTS.values() else v for k, v in data["series"].items()}
-        output = json.dumps({**data, "series": series}, separators=(",", ":"), allow_nan=False)
-        if len(output) <= MAX_REPORT_SIZE:
-            return output
+        candidate = {**data, "series": series}
+        # Optional diagnostics never displace a public observation. Prefer
+        # specific HTTP evidence to timings when the binding is nearly full.
+        for remove in (None, "elapsed_ms", "issues"):
+            if remove is not None:
+                candidate.pop(remove, None)
+            output = json.dumps(candidate, separators=(",", ":"), allow_nan=False)
+            if len(output) <= MAX_REPORT_SIZE:
+                return output
     raise ValueError("Report size exceeded")
 
 

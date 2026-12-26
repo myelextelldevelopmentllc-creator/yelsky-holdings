@@ -7,14 +7,14 @@ import re
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
-from scripts.source_refresh import KEYS, MAX_REPORT_SIZE, PUBLIC, NoRedirect, validate_series
+from scripts.source_refresh import KEYS, MAX_PROBE_MS, MAX_REPORT_SIZE, PUBLIC, NoRedirect, validate_series
 
 SITE = "https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev"
 SERVICE = "https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev"
 
 
 def validate(data):
-    if (not isinstance(data, dict) or set(data) != {"series", "checked", "sources"}
+    if (not isinstance(data, dict) or set(data) - {"elapsed_ms", "issues"} != {"series", "checked", "sources"}
             or not isinstance(data["sources"], dict) or not isinstance(data["series"], dict)
             or set(data["sources"]) != set(KEYS) | {"AISStream", "GFW"}):
         raise ValueError("Incomplete provider report")
@@ -37,6 +37,21 @@ def validate(data):
                 or not re.fullmatch(r"[345][0-9]{2}|series|metadata|sample|limited|rights|retiring|mapping|"
                                     r"auth|absent|check|network|schema", status)):
             raise ValueError("Unknown status")
+    if "elapsed_ms" in data:
+        elapsed = data["elapsed_ms"]
+        if not isinstance(elapsed, list) or len(elapsed) != len(data["sources"]):
+            raise ValueError("Invalid check timing vector")
+        for name, duration in zip(sorted(data["sources"]), elapsed):
+            if duration is None:
+                continue
+            if (type(duration) is not int or not 0 <= duration <= MAX_PROBE_MS
+                    or name in {"AISStream", "GFW"} or data["sources"][name] in {"absent", "rights", "retiring"}):
+                raise ValueError("Invalid check duration")
+    issues = data.get("issues", {})
+    if not isinstance(issues, dict) or any(
+            key not in KEYS or not re.fullmatch(r"[345][0-9]{2}", data["sources"][key])
+            or value not in ("gateway", "rejected") for key, value in issues.items()):
+        raise ValueError("Invalid HTTP evidence")
     for metric, rows in data["series"].items():
         if not isinstance(rows, (list, tuple)) or len(rows) > 6:
             raise ValueError("Invalid period count")
