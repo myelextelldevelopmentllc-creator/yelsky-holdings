@@ -193,7 +193,7 @@ def test_atlas_and_risk(page):
     page.locator("#atlas-place").select_option("CAN")
     expect(page.locator("#atlas-detail")).to_contain_text("Canada")
     page.locator("#atlas-macro").click()
-    page.locator("#global-economy summary").click()
+    page.locator("#global-economy details:has(#economy-import) > summary").click()
     page.locator("#economy-rights").check()
     rows = [{"countryiso3code": code, "country":{"value": code}, "date":"2025",
              "value":value, "indicator":{"id":"NY.GDP.MKTP.KD.ZG"}}
