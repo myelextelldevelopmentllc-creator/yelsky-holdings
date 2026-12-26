@@ -14,25 +14,51 @@ const metrics=["CPI","payroll","unemployment","gdp","power","population","income
   "separations","otherSeparations","openingsRate","hiresRate","separationsRate","quitsRate",
   "layoffsRate","otherSeparationsRate",
   "cityPower","wti","brent","gas","t3m","t2y","t10y","t30y","fedFunds","m2"];
-const laborSeries = new Set(["openings","hires","separations","quits","layoffs","otherSeparations",
-  "openingsRate","hiresRate","separationsRate","quitsRate","layoffsRate","otherSeparationsRate"]);
+const acsFields=new Set(["population","income","home","rent","units"]);
+const dailyRates=new Set(["t3m","t2y","t10y","t30y","fedFunds"]);
+const energyPrices=new Set(["wti","brent","gas"]);
+const positiveMonthly=new Set(["CPI","PPI","m2","power","cityPower"]);
+
+// Mirrors scripts/source_refresh.validate_series. Treat a damaged series as
+// one unit so a gap cannot turn two observations into adjacent periods.
+function publishable(id,rows,day) {
+  if(!Array.isArray(rows)||!rows.length||rows.length>6) return false;
+  if((acsFields.has(id)||id==="cme") && rows.length!==1) return false;
+  let previous="";
+  for(const row of rows) {
+    if(!Array.isArray(row)||row.length!==2) return false;
+    const [period,value]=row;
+    if(typeof period!=="string"||period<=previous||!Number.isFinite(value)||Math.abs(value)>1e12) return false;
+    previous=period;
+    if(acsFields.has(id)) {
+      if(period!=="2024"||day<"2026-01-29"||!Number.isSafeInteger(value)||value<=0) return false;
+    } else if(id==="gdp") {
+      const quarter=day.slice(0,4)+"Q"+Math.ceil(Number(day.slice(5,7))/3);
+      if(!/^20\d\dQ[1-4]$/.test(period)||period>=quarter) return false;
+    } else if(dailyRates.has(id)||energyPrices.has(id)||id==="cme") {
+      if(!/^20\d\d-\d\d-\d\d$/.test(period)||period>day||!Number.isFinite(Date.parse(period))||
+         !new Date(period).toISOString().startsWith(period)) return false;
+      if(id==="cme") {
+        if(period===day||!Number.isSafeInteger(value)||value<0) return false;
+      } else if((dailyRates.has(id)&&Math.abs(value)>100)||Math.round(value*100)/100!==value) return false;
+    } else if(!/^20\d\d-(?:0[1-9]|1[012])$/.test(period)||period>=day.slice(0,7)||
+        value<0||(positiveMonthly.has(id)&&value===0)||
+        ((id==="unemployment"||id==="openingsRate")&&value>100)||(id==="power"&&value>=1000)) return false;
+  }
+  return id!=="power"||Date.parse(day)-Date.parse(previous+"-01")<=370*86400000;
+}
 function report(env,headers,privateView=false) {
   try {
     const {checked,series,sources}=JSON.parse(env.SOURCE_REPORT);
-    const asOf=Date.parse(checked);
-    if(!Number.isFinite(asOf)||asOf>Date.now()+60000) throw Error();
+    if(typeof checked!=="string"||
+       !/^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|\+00:00)$/.test(checked)) throw Error();
+    const asOf=Date.parse(checked),day=checked.slice(0,10);
+    if(!Number.isFinite(asOf)||asOf>Date.now()+60000||!new Date(asOf).toISOString().startsWith(day)) throw Error();
     if(privateView) return Response.json({checked,sources},{headers});
+    if(!series||typeof series!=="object"||Array.isArray(series)) throw Error();
     const published={};
     for(const id of metrics) {
-      const rows=series[id];
-      if(!Array.isArray(rows)||!rows.length||rows.length>6) continue;
-      if(!rows.every(row=>Array.isArray(row)&&row.length===2&&typeof row[0]==="string"&&
-        /^20\d{2}(?:Q[1-4]|-(?:0[1-9]|1[012])(?:-\d\d)?)?$/.test(row[0])&&
-        Number.isFinite(row[1])&&Math.abs(row[1])<=1e12)) continue;
-      if(laborSeries.has(id) && !rows.every(([period,value],i)=>
-        /^20\d\d-(?:0[1-9]|1[012])$/.test(period) && period<new Date(asOf).toISOString().slice(0,7) &&
-        (!i || rows[i-1][0]<period) && value>=0 && (id!=="openingsRate" || value<=100))) continue;
-      published[id]=rows;
+      if(Object.hasOwn(series,id)&&publishable(id,series[id],day)) published[id]=series[id];
     }
     return Response.json({checked:new Date(asOf).toISOString(),series:published},{headers});
   } catch {return new Response(null,{status:503,headers});}
