@@ -1416,7 +1416,7 @@ function publishedAnnualFacts(history,cik,cutoff) {
     if(!filingIssuerMatches(h.cik,cik)) throw Error("Annual issuer mismatch.");
     for(const [key,receipt] of Object.entries(h.evidence||{})) {
       const value=h.values?.[key];
-      if(bad?.has(receipt?.accession)) continue;
+      if(bad?.has(receipt?.accession) || Object.hasOwn(h.annual_exclusions||{},key)) continue;
       const url=publishedIndex(cik,receipt?.accession,receipt?.filed,cutoff);
       if(!url || receipt.filed<end || !/^[a-z][a-z_]{0,64}$/.test(key) ||
           typeof receipt.tag!=="string" || !/^[A-Za-z][A-Za-z0-9]{0,199}$/.test(receipt.tag) ||
@@ -1427,7 +1427,8 @@ function publishedAnnualFacts(history,cik,cutoff) {
       const start=receipt.start===undefined?retained:receipt.start;
       if(retained!==undefined && start!==retained) throw Error("Conflicting annual receipt dates.");
       const duration=start===undefined ? null : 1+(Date.parse(end)-Date.parse(start))/86400000;
-      if(!filingIssuerMatches(receipt.cik,cik) || !Object.hasOwn(issuerAccountTags,key) ||
+      if((Object.hasOwn(receipt,"value") && receipt.value!==value) ||
+         !filingIssuerMatches(receipt.cik,cik) || !Object.hasOwn(issuerAccountTags,key) ||
          !issuerAccountTags[key].includes(receipt.tag) ||
          receipt.end!==undefined && receipt.end!==end ||
          receipt.form!==undefined && !["10-K","10-K/A"].includes(receipt.form) ||

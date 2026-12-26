@@ -132,3 +132,17 @@ test("comparison reconciles both older packets before rewind and restores the or
   // Co-filers can legitimately share an accession and a filing day.
   assert.equal(a.comparedFilings([left,right]).held,false);
 });
+
+test("the published comparison rejects contradictory amounts and suppresses excluded observations",()=>{
+  const r=issuer(), h=history(r), a=inspect(r);
+  for(const bad of [null,1,String(h.values.revenue)]) {
+    h.evidence.revenue.value=bad;
+    assert.throws(()=>a.publishedAnnualFacts([h],cik,"2026-12-25"),/Inconsistent annual receipt/);
+  }
+  h.evidence.revenue.value=h.values.revenue;
+  assert.equal(a.publishedAnnualFacts([h],cik,"2026-12-25").size,2);
+  h.annual_exclusions={revenue:"conflicting_annual_observations"};
+  const facts=a.publishedAnnualFacts([h],cik,"2026-12-25");
+  assert.equal(facts.size,1);
+  assert.equal(facts.get(period+"/assets").value,758376000000);
+});

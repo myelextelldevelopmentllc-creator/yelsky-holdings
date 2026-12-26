@@ -108,9 +108,24 @@ class FilingVintages(unittest.TestCase):
                 crossed["history"][0]["evidence"]["revenue"]["cik"] = "0000789019"
                 return route.fulfill(json=crossed)
             if len(calls) == 8:
+                disagreement = json.loads(json.dumps(later))
+                disagreement["history"][0]["evidence"]["revenue"]["value"] = 1
+                return route.fulfill(json=disagreement)
+            if len(calls) in (9, 10):
                 legacy = json.loads(json.dumps(later))
                 for item in legacy["history"]:
-                    item.pop("period_starts", None)
+                    starts = item.pop("period_starts", {})
+                    # Older receipts only carried tag, accession and filing day.
+                    # First exercise the current per-line start on its own.
+                    if len(calls) == 9:
+                        for key, start in starts.items():
+                            item["evidence"][key].setdefault("start", start)
+                            self.assertEqual(item["evidence"][key]["start"], start)
+                    else:
+                        item["evidence"] = {
+                            key: {k: fact[k] for k in ("tag", "accession", "filed")}
+                            for key, fact in item["evidence"].items()
+                        }
                 return route.fulfill(json=legacy)
             return route.fulfill(json=later)
 
@@ -146,11 +161,14 @@ class FilingVintages(unittest.TestCase):
         expect(panel.locator('a[href*="' + AMENDMENT + '"]')).to_have_count(0)
         expect(panel).not_to_contain_text("4.6188%")
         before.fill("2025-05-21")
-        for _ in range(4):
+        for _ in range(5):
             with page.expect_response(origin + HISTORY):
                 compare.click()
             expect(panel).to_contain_text("unavailable or invalid")
             expect(panel).not_to_contain_text("Effect of filing changes")
+        compare.click()
+        expect(panel).to_contain_text("-1,883,400")
+        expect(panel).to_contain_text("4.6188%")
         compare.click()
         expect(panel).to_contain_text("Period start unavailable")
         expect(panel).to_contain_text("109,325,742")
