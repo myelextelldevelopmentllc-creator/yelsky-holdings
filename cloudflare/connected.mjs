@@ -144,7 +144,8 @@ const makeAddress=(${fleetAddress.toString()});
 
 export function flightArea(url) {
   const q=url.searchParams;
-  if (!q.has("lat") && !q.has("lon")) return null;
+  if (!q.size) return null;
+  if (q.size!==2 || !q.has("lat") || !q.has("lon")) throw Error("Invalid coordinates");
   const coord=(name,max)=>{
     const raw=q.get(name);
     if (!/^-?\d{1,3}(?:\.\d{1,6})?$/.test(raw)||Math.abs(+raw)>max) throw Error("Invalid coordinate");
@@ -159,36 +160,72 @@ const sources = {
   flights:{ttl:200,url:(_,area)=>area?`https://api.adsb.lol/v2/lat/${area.lat}/lon/${area.lon}/dist/150`:"https://api.adsb.lol/v2/lat/60/lon/25/dist/100"},
   trains:{ttl:60,url:()=>"https://rata.digitraffic.fi/api/v1/train-locations/latest/"}
 };
+function transportId(value,pattern) {
+  return (typeof value==="string" || Number.isSafeInteger(value)) && pattern.test(String(value));
+}
+function trainTimestamp(value) {
+  if (typeof value!=="string" ||
+      !/^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return NaN;
+  const time=Date.parse(value),day=value.slice(0,10);
+  return Number.isFinite(time) && new Date(day).toISOString().startsWith(day)?time:NaN;
+}
+function recentPosition(time,now) {
+  return Number.isSafeInteger(time) && time>=1e12 && time<=now+5000 && now-time<300000;
+}
+function positionRecords(kind,data,now) {
+  if (!Number.isSafeInteger(now) || !Object.hasOwn(sources,kind)) return null;
+  const records=kind==="flights"?data?.ac??data?.aircraft:data?.features??data;
+  if (!Array.isArray(records) || records.length>15000) return null;
+  if (kind==="flights") {
+    if (!Number.isFinite(data.now)) return null;
+    const at=data.now>=1e12?data.now:data.now*1000;
+    if (!recentPosition(Math.round(at),now)) return null;
+  }
+  return records;
+}
 export function positions(kind,data,now,area=null) {
-  const rows = new Map();
+  const records=positionRecords(kind,data,now);
+  if (!records) return [];
+  const rows=new Map(), conflicts=new Set();
+  const circle=kind==="flights"?(area||{lat:60,lon:25,range:100}):null;
   const add = (id,time,lon,lat,extra={}) => {
-    if (!Number.isFinite(time) || time>now+5000 || now-time>=300000 ||
-        !Number.isFinite(lon) || !Number.isFinite(lat) ||
+    if (!recentPosition(time,now) || !Number.isFinite(lon) || !Number.isFinite(lat) ||
         Math.abs(lon)>180 || Math.abs(lat)>90 ||
-        (!area && (lon<region.west || lon>region.east || lat<region.south || lat>region.north)) ||
-        rows.get(id)?.time>=time) return;
-    if(area) {
+        (!area && (lon<region.west || lon>region.east || lat<region.south || lat>region.north))) return;
+    if(circle) {
       const rad=Math.PI/180;
-      const chord=Math.sin((lat-area.lat)*rad/2)**2+Math.cos(lat*rad)*Math.cos(area.lat*rad)*Math.sin((lon-area.lon)*rad/2)**2;
-      if(chord>Math.sin(area.range/3440/2)**2) return;
+      const chord=Math.sin((lat-circle.lat)*rad/2)**2+Math.cos(lat*rad)*Math.cos(circle.lat*rad)*Math.sin((lon-circle.lon)*rad/2)**2;
+      if(chord>Math.sin(circle.range/3440/2)**2) return;
     }
+    const prior=rows.get(id);
+    if(prior && prior.time>=time) {
+      if(prior.time===time && (prior.lon!==lon || prior.lat!==lat)) conflicts.add(id);
+      return;
+    }
+    conflicts.delete(id);
     rows.set(id,{id,time,lon,lat,...extra});
   };
   if (kind==="flights") {
-    const at = data.now>1e12 ? data.now : data.now*1000;
-    for (const a of data.ac || data.aircraft || []) {
-      const id = String(a.flight||"").trim();
-      if (!/^[A-Z]{3}\d[A-Z0-9]{0,4}$/.test(id) || (a.dbFlags&1) ||
+    const at=data.now>=1e12?data.now:data.now*1000;
+    for (const a of records) {
+      if(typeof a?.flight!=="string") continue;
+      const id=a.flight.trim();
+      if (!/^[A-Z]{3}\d[A-Z0-9]{0,4}$/.test(id) ||
+          (a.dbFlags!==undefined && (!Number.isSafeInteger(a.dbFlags) || a.dbFlags<0 || (a.dbFlags&1))) ||
           !Number.isFinite(a.seen_pos) || a.seen_pos<0) continue;
       add(id,Math.round(at-1000*a.seen_pos),a.lon,a.lat);
     }
-  } else for (const row of data.features || data) {
-    const [lon,lat] = row.geometry?.coordinates || row.location?.coordinates || [];
+  } else for (const row of records) {
+    const point=row?.geometry??row?.location;
+    if (!Array.isArray(point?.coordinates) || (point.type!==undefined && point.type!=="Point")) continue;
+    const [lon,lat]=point.coordinates;
     if (kind==="trains") {
-      if (/^\d{1,6}$/.test(row.trainNumber)) add("Train "+row.trainNumber,Date.parse(row.timestamp),lon,lat);
+      if (transportId(row.trainNumber,/^\d{1,6}$/))
+        add("Train "+row.trainNumber,trainTimestamp(row.timestamp),lon,lat);
     } else {
       const p = row.properties || {}, id = p.mmsi ?? row.mmsi ?? row.id;
-      if (/^[2-7]\d{8}$/.test(id)) {
+      if (transportId(id,/^[2-7]\d{8}$/)) {
+        if(row.mmsi!=null && (!transportId(row.mmsi,/^[2-7]\d{8}$/) || String(id)!==String(row.mmsi))) continue;
         const extra={};
         if(Number.isFinite(p.sog)&&p.sog>=0&&p.sog<102.3) extra.knots=p.sog;
         if(Number.isFinite(p.cog)&&p.cog>=0&&p.cog<360) extra.course=p.cog;
@@ -196,20 +233,27 @@ export function positions(kind,data,now,area=null) {
       }
     }
   }
-  return [...rows.values()].sort((a,b)=>b.time-a.time).slice(0,1000);
+  return [...rows.values()].filter(r=>!conflicts.has(r.id)).sort((a,b)=>b.time-a.time).slice(0,1000);
 }
 
 // Fintraffic supplies a separate daily window of self-reported AIS particulars.
 // ETA is the AIS month/day/hour/minute bit field. It has no year.
 export function vesselIndex(data,now) {
-  const index=new Map();
+  const index=new Map(),conflicts=new Set();
+  if (!Array.isArray(data) || data.length>=15000 || !Number.isSafeInteger(now)) return index;
   const clean=(value,max)=>typeof value==="string" && /^[ -~]+$/.test(value) ?
     value.slice(0,max).replace(/[@ ]+$/,"").trim() : "";
   for(const r of data) {
-    if(!/^[2-7]\d{8}$/.test(r?.mmsi)||!Number.isSafeInteger(r.timestamp)||r.timestamp>now+5000||
-      now-r.timestamp>86400000||index.get(String(r.mmsi))?.updated>=r.timestamp) continue;
+    if(!transportId(r?.mmsi,/^[2-7]\d{8}$/)||!Number.isSafeInteger(r.timestamp)||r.timestamp>now+5000||
+      now-r.timestamp>86400000) continue;
+    const id=String(r.mmsi),prior=index.get(id);
+    if(prior?.updated>r.timestamp) continue;
     const item={updated:r.timestamp,name:clean(r.name,20),destination:clean(r.destination,20),call:clean(r.callSign,7)};
-    if(/^[1-9]\d{6}$/.test(r.imo)) item.imo=String(r.imo);
+    if(transportId(r.imo,/^[1-9]\d{6}$/)) {
+      const imo=String(r.imo);
+      const sum=[...imo.slice(0,6)].reduce((total,digit,i)=>total+Number(digit)*(7-i),0);
+      if(sum%10===Number(imo[6])) item.imo=imo;
+    }
     if(Number.isInteger(r.draught)&&r.draught>0&&r.draught<=255) item.draught=r.draught/10;
     if(Number.isInteger(r.shipType)&&r.shipType>0&&r.shipType<100) item.type=r.shipType;
     if(Number.isInteger(r.eta)&&r.eta>0&&r.eta<1048576) {
@@ -219,8 +263,14 @@ export function vesselIndex(data,now) {
         item.eta=two(month)+"-"+two(day)+" "+two(hour)+":"+two(minute);
       }
     }
-    index.set(String(r.mmsi),item);
+    if(prior?.updated===item.updated) {
+      if(JSON.stringify(prior)!==JSON.stringify(item)) conflicts.add(id);
+      continue;
+    }
+    conflicts.delete(id);
+    index.set(id,item);
   }
+  for(const id of conflicts) index.delete(id);
   return index;
 }
 // Provider waits are relative to response receipt, not request start.
@@ -239,26 +289,76 @@ export function trafficRetryUntil(raw,minimumSeconds,received=Date.now()) {
   return Math.max(until,received+minimumSeconds*1000);
 }
 
+// Enforce the limit on decoded bytes even when a compressed or chunked
+// response omits its length. Keep the deadline active through the last byte.
+async function transportJson(res,signal,limit) {
+  const length=res.headers.get("Content-Length");
+  if(!res.body || (length!==null && (!/^\d+$/.test(length) || Number(length)>limit))) {
+    res.body?.cancel().catch(()=>{});
+    throw new RangeError("Invalid transport body");
+  }
+  const reader=res.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
+  const cancel=()=>reader.cancel().catch(()=>{});
+  signal.addEventListener("abort",cancel,{once:true});
+  let size=0,text="";
+  try {
+    while(true) {
+      if(signal.aborted) throw signal.reason;
+      const {done,value}=await reader.read();
+      if(signal.aborted) throw signal.reason;
+      if(done) break;
+      if((size+=value.byteLength)>limit) throw new RangeError("Transport body too large");
+      text+=decoder.decode(value,{stream:true});
+    }
+    return JSON.parse(text+decoder.decode());
+  } catch(error) {
+    cancel();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort",cancel);
+    reader.releaseLock();
+  }
+}
+
+function transportWait(res,minimum) {
+  const retry=res.headers.get("Retry-After");
+  return res.status===429 || (res.status===503 && retry!==null) ?
+    trafficRetryUntil(retry,minimum):0;
+}
+
 export class GraphiteStore {
   constructor(ctx) { this.db=ctx.storage; }
   async vesselDetails() {
-    // Keep this join outside the durable position cache. A detail outage must
-    // never suppress, delay indefinitely or change the clock on a position.
+    // Persist only the next permitted check. Voyage particulars stay in memory
+    // and a cold start during a wait can still serve the independent positions.
     const now=Date.now();
     if(this.detailUntil>now) return this.details;
     this.detailUntil=now+300000;
     this.details=(async()=>{
       try {
+        const held=await this.db.transaction(async txn=>{
+          const until=await txn.get("detailUntil");
+          if(until>now) return until;
+          await txn.put("detailUntil",now+300000);
+          return 0;
+        });
+        if(held) {this.detailUntil=held;return new Map();}
+        const signal=AbortSignal.timeout(6500);
         const res=await fetch("https://meri.digitraffic.fi/api/ais/v1/vessels?from="+(now-86400000),
           {headers:{"Digitraffic-User":"Yelsky/Graphite 1.0","Accept-Encoding":"gzip",
             "User-Agent":"YELSKY-Site-Health/1.0","Accept":"application/json"},
-            redirect:"manual",signal:AbortSignal.timeout(6500)});
-        if(res.status===429) this.detailUntil=trafficRetryUntil(res.headers.get("Retry-After"),900);
-        if(!res.ok) return new Map();
-        const data=await res.json();
-        if(Array.isArray(data)&&data.length<15000) return vesselIndex(data,Date.now());
-      } catch {}
-      return new Map();
+            redirect:"manual",signal});
+        if(res.status!==200) {
+          res.body?.cancel().catch(()=>{});
+          const wait=transportWait(res,res.status===429?900:300);
+          if(wait) {
+            this.detailUntil=Math.max(this.detailUntil,wait);
+            await this.db.put("detailUntil",this.detailUntil);
+          }
+          return new Map();
+        }
+        return vesselIndex(await transportJson(res,signal,8*1024*1024),Date.now());
+      } catch {return new Map();}
     })();
     return this.details;
   }
@@ -268,71 +368,107 @@ export class GraphiteStore {
     if(!this.pending.has(key)) this.pending.set(key,this.refresh(kind,area,key).finally(()=>this.pending.delete(key)));
     return this.pending.get(key);
   }
+  async reserveFlight(key,cache,now,area) {
+    // Charge before the single upstream attempt, including timeouts. The daily
+    // count and provider wait cover all centers, including the default region.
+    return this.db.transaction(async txn=>{
+      const budget=await txn.get("flightBudget")||{reset:0,used:0};
+      const nextDay=(Math.floor(now/86400000)+1)*86400000;
+      if(!Number.isSafeInteger(budget.reset) || !Number.isSafeInteger(budget.used) || budget.used<0)
+        return {status:"flight-quota",until:nextDay};
+      if(budget.reset<=now) {budget.reset=nextDay;budget.used=0;}
+      if(budget.used>=480 || budget.until>now) {
+        const daily=budget.used>=480?budget.reset:0;
+        return {status:daily?"flight-quota":budget.holdStatus||"flight-quota",
+          until:Math.max(budget.until||0,daily)};
+      }
+      // A payload can be displaced before its minimum interval expires.
+      // Retain the rounded center deadline only, pruning it on the next reservation.
+      const recent=Object.fromEntries(Object.entries(budget.recent||{}).filter(([,until])=>until>now));
+      if(recent[key]) return {status:"pending",until:recent[key]};
+      recent[key]=cache.until;
+      budget.recent=recent;
+      budget.used++;
+      if(area) {
+        cache.slot="slot"+budget.used%48;
+        cache.reservation=budget.reset+"/"+budget.used;
+        const old=await txn.get(cache.slot);
+        if(old && old!==key) {
+          const previous=await txn.get(old);
+          // Another slot may already own a newer result for this center.
+          if(!previous?.slot || previous.slot===cache.slot) await txn.delete(old);
+        }
+        await txn.put(cache.slot,key);
+      }
+      await txn.put("flightBudget",budget);
+      await txn.put(key,{...cache});
+      return null;
+    });
+  }
   async refresh(kind,area,key) {
-    const now = Date.now(), source=sources[kind];
-    const prior = await this.db.get(key);
-    if (prior?.until>now && prior.status) {
-      if (kind==="flights" && !prior.payload) {
+    const now=Date.now(), source=sources[kind];
+    const prior=await this.db.get(key);
+    if(prior?.until>now && prior.status) {
+      if(kind==="flights" && !prior.payload) {
         const budget=await this.db.get("flightBudget");
-        if (budget?.until>prior.until) return {...prior,until:budget.until};
+        const until=Math.max(budget?.until||0,budget?.used>=480?budget.reset:0);
+        if(until>prior.until) return {...prior,until};
       }
       return prior;
     }
-    if (kind==="flights") {
-      // One global flight object. All regions share the anonymous daily allowance.
-      const allowed=await this.db.transaction(async txn=>{
-        const budget=await txn.get("flightBudget")||{reset:0,used:0};
-        if (budget.until>now) return false;
-        if (budget.reset<=now) {
-          budget.reset=(Math.floor(now/86400000)+1)*86400000;
-          budget.used=0;
-        }
-        if(budget.used>=480) return false;
-        budget.used++;
-        if(area) {
-          const slot="slot"+budget.used%48;
-          const old=await txn.get(slot);
-          if(old && old!==key) await txn.delete(old);
-          await txn.put(slot,key);
-        }
-        await txn.put("flightBudget",budget);
-        return true;
+    const cache={until:now+source.ttl*1000,payload:null,status:"pending"};
+    if(kind==="flights") {
+      const held=await this.reserveFlight(key,cache,now,area);
+      if(held) return held;
+    } else {
+      const held=await this.db.transaction(async txn=>{
+        const prior=await txn.get("hold:"+kind);
+        if(prior?.until>now) return prior;
+        await txn.put("hold:"+kind,{status:"pending",until:cache.until});
+        await txn.put(key,{...cache});
+        return null;
       });
-      if(!allowed) {
-        const budget=await this.db.get("flightBudget");
-        return {status:"flight-quota",until:Math.max(budget?.until||0,budget?.used>=480?budget.reset:0)};
-      }
+      if(held) return held;
     }
-    const cache = {until:now+source.ttl*1000,payload:null,status:"pending"};
-    await this.db.put(key,cache);
+    const signal=AbortSignal.timeout(15000);
     try {
-      const timer = new AbortController();
-      const abort=setTimeout(()=>timer.abort(),15000);
-      const res=await fetch(source.url(now,area),{redirect:"manual",signal:timer.signal,
+      const res=await fetch(source.url(now,area),{redirect:"manual",signal,
         headers:{"Digitraffic-User":"Yelsky/Graphite 1.0","User-Agent":"YELSKY-Site-Health/1.0",
           "Accept-Encoding":"gzip","Accept":"application/json","Cache-Control":"no-cache"}});
-      clearTimeout(abort);
       cache.status="http-"+res.status;
-      if(res.status===429) {
-        cache.until=trafficRetryUntil(res.headers.get("Retry-After"),source.ttl);
-      }
-      if(kind==="flights" && res.status===429) await this.db.transaction(async txn=>{
-        const budget=await txn.get("flightBudget");
-        // Concurrent centers can finish out of order. A shorter response
-        // must not replace the longer hold already persisted by a peer.
-        cache.until=Math.max(cache.until,budget?.until||0);
-        await txn.put("flightBudget",{...budget,until:cache.until});
-      });
-      if (res.ok) {
-        const dataset=await res.json();
-        const rows=positions(kind,dataset,Date.now(),area);
+      if(res.status!==200) {
+        res.body?.cancel().catch(()=>{});
+        const wait=transportWait(res,source.ttl);
+        if(wait) {
+          cache.until=wait;
+          if(kind==="flights") {
+            await this.db.transaction(async txn=>{
+              const budget=await txn.get("flightBudget");
+              // Other centers can finish in either order. Never shorten a hold.
+              if(budget.until>wait) cache.until=budget.until;
+              else await txn.put("flightBudget",{...budget,until:wait,
+                holdStatus:res.status===429?"flight-quota":"http-503"});
+            });
+          } else await this.db.put("hold:"+kind,{status:cache.status,until:wait});
+        }
+      } else {
+        const dataset=await transportJson(res,signal,4*1024*1024),retrieved=Date.now();
+        if(!positionRecords(kind,dataset,retrieved)) throw new RangeError("Invalid position records");
+        const rows=positions(kind,dataset,retrieved,area);
         cache.status=rows.length?"ok":"no-recent-data";
-        if(rows.length || (area && Array.isArray(dataset.ac))) cache.payload={kind,rows,region:area||region,retrieved:Date.now(),interval:source.ttl};
+        if(rows.length || (area && Array.isArray(dataset.ac)))
+          cache.payload={kind,rows,region:area||region,retrieved,interval:source.ttl};
       }
     } catch(error) {
-      cache.status=error.name==="SyntaxError"?"invalid-json":error.name==="AbortError"?"timeout":"feed-error";
+      cache.status=signal.aborted || ["AbortError","TimeoutError"].includes(error?.name)?"timeout":
+        error instanceof SyntaxError?"invalid-json":error instanceof RangeError?"invalid-receipt":"feed-error";
     }
-    await this.db.put(key,cache);
+    if(area) {
+      // A slow response cannot recreate a displaced cache entry.
+      await this.db.transaction(async txn=>{
+        if((await txn.get(key))?.reservation===cache.reservation) await txn.put(key,cache);
+      });
+    } else await this.db.put(key,cache);
     return cache;
   }
   async fetch(req) {
@@ -341,17 +477,20 @@ export class GraphiteStore {
       let area;
       try {area=kind==="flights"?flightArea(new URL(req.url)):null;}
       catch {return response(400);}
-      const [data,details]=await Promise.all([this.traffic(kind,area),kind==="vessels"?this.vesselDetails():null]);
-      if(details && data.payload) {
-        const rows=data.payload.rows.map(r=>{
-          const ship=details.get(r.id.slice(5));
-          return ship && Date.now()-ship.updated<=86400000 ? {...r,ship} : r;
-        });
-        return Response.json({...data.payload,rows});
+      const data=await this.traffic(kind,area);
+      if(!data.payload) {
+        const seconds=Math.ceil((data.until-Date.now())/1000);
+        return new Response(null,{status:503,headers:{"X-Feed-Status":data.status,
+          ...(seconds>0?{"Retry-After":String(seconds)}:{})}});
       }
-      return data.payload ? Response.json(data.payload) :
-        new Response(null,{status:503,headers:{"X-Feed-Status":data.status,
-          ...((data.until>Date.now())?{"Retry-After":String(Math.ceil((data.until-Date.now())/1000))}:{})}});
+      const details=kind==="vessels"?await this.vesselDetails():null;
+      const now=Date.now();
+      // Recheck age on cache hits and after the optional particulars lookup.
+      const rows=data.payload.rows.filter(r=>recentPosition(r.time,now)).map(r=>{
+        const ship=details?.get(r.id.slice(5));
+        return ship && now-ship.updated<=86400000 && ship.updated<=now+5000 ? {...r,ship} : r;
+      });
+      return Response.json({...data.payload,rows});
     }
     // A random bearer selects a single vault. Neither the pairing key nor plaintext
     // is sent here. The object ID is derived by the front Worker, never by clients.
