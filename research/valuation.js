@@ -889,7 +889,7 @@ function debtDirectory(rows,at,query="") {
     Number.isFinite(Date.parse(d)) && new Date(d).toISOString().replace(".000","")===d;
   const money=x=>Number.isSafeInteger(x) && x>=0;
   check(stamp(at) && Array.isArray(rows) && rows.length && rows.length<=3000,"Supply a valid UTC cutoff and 1–3,000 entries.");
-  const groups=new Map(), terms=new Map();
+  const groups=new Map(), terms=new Set(), issuers=new Map(), matches=new Set();
   for(const r of rows) {
     check(stamp(r?.known),"Use UTC timestamps with seconds and Z.");
     if(r.known>at) continue;
@@ -911,14 +911,19 @@ function debtDirectory(rows,at,query="") {
       prior=v; seen.add(v.version);
     }
     const r=prior;
+    // Search affects visibility only. Check identity across all selected versions,
+    // including events and auctions whose bond terms have not yet been supplied.
+    check(!issuers.has(r.instrument) || issuers.get(r.instrument)===r.issuer,"Resolve issuer mismatch.");
+    issuers.set(r.instrument,r.issuer);
     if(r.type==="Bond") {
       check(!terms.has(r.instrument) && text(r.currency) && /^[A-Z]{3}$/.test(r.currency) && text(r.seniority) &&
         day(r.issue) && day(r.maturity) && r.issue<r.maturity &&
         (r.couponPct===null || Number.isFinite(r.couponPct) && r.couponPct>=0 && r.couponPct<=100),
         "Check unique bond terms, coupon %, currency and dates.");
-      terms.set(r.instrument,r.issuer);
+      terms.add(r.instrument);
     }
-    if(![r.id,r.instrument,r.issuer,r.type,r.category,r.seniority,r.currency].some(s=>text(s)&&s.toLowerCase().includes(q))) continue;
+    const fields=[r.id,r.instrument,r.issuer,r.type,r.category,r.seniority,r.currency];
+    if(fields.some(s=>text(s) && s.toLowerCase().includes(q))) matches.add(r.id);
     const common=[r.id,r.instrument,r.issuer];
     history.push(...versions.map(v=>[v.id,v.version,v.replaces,v.known,v.source]));
     if(r.type==="Bond") {
@@ -948,8 +953,8 @@ function debtDirectory(rows,at,query="") {
       auctions.push([...identity,r.results,r.tendered,r.accepted,r.tendered/r.accepted,r.highYieldPct,...(alloc??[null,null,null])]);
     }
   }
-  for(const row of [...events,...auctions]) check(!terms.has(row[1]) || terms.get(row[1])===row[2],"Resolve issuer mismatch.");
-  return {bonds,events,auctions,history};
+  const visible=entries=>entries.filter(([id])=>matches.has(id));
+  return {bonds:visible(bonds),events:visible(events),auctions:visible(auctions),history:visible(history)};
 }
 
 // TreasuryDirect original fixed-principal auction results. USD amounts are
