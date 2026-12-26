@@ -1,12 +1,17 @@
 """Check private trade evidence alongside independently dated public releases."""
+from argparse import ArgumentParser
 import json
 import shutil
-import sys
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-url = sys.argv[1].rstrip("/") + "/"
+parser = ArgumentParser(description=__doc__)
+parser.add_argument("url")
+parser.add_argument("screenshot", nargs="?")
+parser.add_argument("--pre-archive", action="store_true", help="Expect a legacy build without public services.")
+args = parser.parse_args()
+url = args.url.rstrip("/") + "/"
 if urlsplit(url).hostname != "127.0.0.1":
     raise SystemExit("Run against the local Graphite fixture")
 with sync_playwright() as pw:
@@ -33,7 +38,7 @@ with sync_playwright() as pw:
         release = panel.get_by_label("Services known through ET", exact=True)
         # Older generator versions omit the optional release packet entirely.
         # A present but corrupt packet must fail the control check.
-        has_book = page.evaluate("report.service_releases !== undefined")
+        has_book = not args.pre_archive
         if has_book:
             expect(release).to_have_count(1, timeout=30000)
             original = release.input_value()
@@ -47,9 +52,9 @@ with sync_playwright() as pw:
         expect(local).to_contain_text("70%")
         expect(local.locator("svg text")).to_have_count(3)
         expect(local.locator("table")).to_have_count(2)
-        if width == 1440 and len(sys.argv) > 2:
+        if width == 1440 and args.screenshot:
             panel.evaluate("node => node.scrollIntoView({block:'center'})")
-            panel.screenshot(path=sys.argv[2])
+            panel.screenshot(path=args.screenshot)
         time.fill("2026-01-02")
         expect(local.locator("tbody tr")).to_have_count(1)
         expect(local).not_to_contain_text("MEX")
