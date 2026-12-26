@@ -302,40 +302,86 @@
     return {items,counts,baseline,beforeSize:left.size,afterSize:right.size};
   }
 
-  // Public CCtCap notices are historical statements. Keep them out of the private
-  // review queue and never add modifications, ceilings and post-action balances.
+  // Keep CCtCap evidence independent of private contract decisions. Mission
+  // counts describe each carrier's scope at the notice, never a running sum.
+  const crewBases=["Maximum","Mission order","Certification","Intent","Modification","Terms","Orders","Price premium","Payment"];
   function crewNotices(through, ceiling, {carrier="", basis="", sole=false, authority=""}={}) {
     if(day(through)>day(ceiling)) throw new Error("Choose a date within the report.");
-    if(!["","SpaceX","Boeing"].includes(carrier) ||
-       !["","Maximum","Modification","Orders","Terms"].includes(basis) ||
+    if(!["","SpaceX","Boeing"].includes(carrier) || !["",...crewBases].includes(basis) ||
        !["","NASA","NASA OIG"].includes(authority) || typeof sole!=="boolean")
       throw new Error("Select a published contract scope.");
-    const award="https://www.nasa.gov/news-release/nasa-chooses-american-companies-to-transport-u-s-astronauts-to-international-space-station-2/";
-    const audit="https://oig.nasa.gov/wp-content/uploads/2026/06/final-report-ig-26-011-nasas-management-of-its-commercial-crew-program.pdf#page=10";
+    const nasa="https://www.nasa.gov/", release=nasa+"news-release/", blog=nasa+"blogs/commercialcrew/";
+    const audit="https://oig.nasa.gov/wp-content/uploads/2026/06/final-report-ig-26-011-nasas-management-of-its-commercial-crew-program.pdf";
+    const june=blog+"2022/06/01/nasa-to-purchase-additional-commercial-crew-missions/";
     const rows=[];
-    for(const [name,maximum,ordered] of [["Boeing","4.2 billion","3.7 billion"],["SpaceX","2.6 billion","4.9 billion"]]) {
-      rows.push({date:"2014-09-16",carrier:name,authority:"NASA",basis:"Maximum",value:maximum,total:null,
-        terms:"FAR firm fixed price. Certification required before regular ISS crew service.",sole:false,url:award});
-      rows.push({date:"2026-06-30",carrier:name,authority:"NASA OIG",basis:"Orders",value:ordered,total:null,
-        terms:"IG-26-011, Fig. 1. Contract value based on issued task orders through April 2026, rounded.",sole:false,url:audit});
+    function add(date,carrier,basis,reference,url,terms,details={}) {
+      rows.push({date,published:date,carrier,basis,reference,url,terms,authority:"NASA",sole:false,
+        value:null,total:null,ordered:null,options:null,...details});
     }
-    rows.push({date:"2022-08-31",carrier:"SpaceX",authority:"NASA",basis:"Modification",
-      value:"1,436,438,446",total:"4,927,306,350",sole:true,
-      terms:"Crew 10–14, five missions with cargo and recovery. Firm fixed price, IDIQ through 2030.",
-      url:"https://www.nasa.gov/humans-in-space/nasa-awards-spacex-more-crew-flights-to-space-station/"},
-      {date:"2025-11-24",carrier:"Boeing",authority:"NASA",basis:"Terms",value:null,total:null,sole:false,
-      terms:"Four missions ordered and two options. Up to three crew rotations subject to Starliner certification and a successful uncrewed cargo mission.",
-      url:"https://www.nasa.gov/blogs/commercialcrew/2025/11/24/nasa-boeing-modify-commercial-crew-contract/"},
-      {date:"2026-09-18",carrier:"SpaceX",authority:"NASA",basis:"Modification",value:"946 million",total:"5.92 billion",sole:true,
-      terms:"Crew 15–17, three missions with cargo and recovery. Firm fixed price, IDIQ through 2030. Rounded amounts.",
-      url:"https://www.nasa.gov/missions/station/commercial-crew/nasa-awards-spacex-three-crew-flights-to-space-station/"});
+    for(const [name,maximum,ordered] of [["Boeing","4.2 billion","3.7 billion"],["SpaceX","2.6 billion","4.9 billion"]]) {
+      add("2014-09-16",name,"Maximum","14-256",
+        release+"nasa-chooses-american-companies-to-transport-u-s-astronauts-to-international-space-station-2/",
+        "Potential firm fixed-price ceiling. At least one crewed test and two to six ISS rotations after certification.",
+        {value:maximum});
+      // Spaceport names the issue month only. Avoid claiming a publication day.
+      add("2017-03-01",name,"Mission order","Spaceport · Feb 2017, PDF p. 9",
+        nasa+"wp-content/uploads/2015/05/spm_feb_2017_2.pdf#page=9",
+        "Four additional rotations after certification. No payment with the awards. Issue month only, shown from March 1.",
+        {published:"2017-02",ordered:6});
+      add("2026-06-30",name,"Orders","IG-26-011 · Fig. 1",audit+"#page=10",
+        "Contract value of issued task orders through April 2026, rounded. Includes earlier changes.",
+        {authority:"NASA OIG",value:ordered});
+    }
+    add("2015-05-27","Boeing","Mission order","15-105",
+      release+"commercial-crew-milestones-met-partners-on-track-for-missions-in-2017/",
+      "First rotation ordered before certification. Flight sequence remained open.",{ordered:1});
+    add("2015-11-20","SpaceX","Mission order","15-224",
+      release+"nasa-orders-spacex-crew-mission-to-international-space-station/",
+      "First SpaceX rotation ordered before certification. Second of four guaranteed orders across both carriers.",{ordered:1});
+    add("2015-12-18","Boeing","Mission order","15-240",
+      release+"nasa-orders-second-boeing-crew-mission-to-international-space-station/",
+      "Second Boeing rotation ordered. Third of four guaranteed orders across both carriers.",{ordered:2});
+    add("2016-07-29","SpaceX","Mission order","16-080",
+      release+"nasa-orders-second-spacex-crew-mission-to-international-space-station/",
+      "Final guaranteed order. Standard rotation up to four crew, about 220 lb cargo and up to 210 days as a lifeboat.",{ordered:2});
+    add("2019-11-14","Boeing","Price premium","IG-20-005 · PDF p. 30",
+      "https://oig.nasa.gov/docs/IG-20-005.pdf#page=30",
+      "Additional price agreed above the fixed prices for rotations three to six. Covers scheduling flexibility.",
+      {authority:"NASA OIG",value:"287.2 million"});
+    add("2020-11-10","SpaceX","Certification","Human rating",
+      blog+"2020/11/10/nasa-certifies-first-commercial-human-spaceflight-system/",
+      "NASA signed off on the crew transportation system ahead of Crew-1. No additional mission ordered here.");
+    add("2022-06-01","SpaceX","Modification","February award · retrospective",june,
+      "The June notice confirms the February 2022 award of Crew-7, Crew-8 and Crew-9. Firm fixed price, IDIQ.");
+    add("2022-06-01","SpaceX","Intent","June purchasing notice",june,
+      "Proposed sole-source change for five further crew flights. An award and price remained open.");
+    add("2022-08-31","SpaceX","Modification","Crew-10 to Crew-14",
+      nasa+"humans-in-space/nasa-awards-spacex-more-crew-flights-to-space-station/",
+      "Five missions with cargo, lifeboat and recovery. Firm fixed price, IDIQ through 2030.",
+      {value:"1,436,438,446",total:"4,927,306,350",sole:true,ordered:14});
+    add("2025-11-24","Boeing","Terms","Revised order",
+      blog+"2025/11/24/nasa-boeing-modify-commercial-crew-contract/",
+      "Four missions ordered and two options. Uncrewed Starliner-1 cargo and validation, then up to three crew rotations subject to certification and Starliner-1 success.",
+      {ordered:4,options:2});
+    add("2026-06-30","SpaceX","Payment","IG-26-011 · PDF p. 26",audit+"#page=26",
+      "OIG reports NASA paid this extra amount in total to accelerate two flights. No additional orders implied.",
+      {authority:"NASA OIG",value:"17 million"});
+    add("2026-09-18","SpaceX","Modification","Crew-15 to Crew-17",
+      nasa+"missions/station/commercial-crew/nasa-awards-spacex-three-crew-flights-to-space-station/",
+      "Three missions with cargo, lifeboat and recovery following May intent. Firm fixed price, IDIQ through 2030. Readiness dates in 2027 and 2028. Rounded amounts.",
+      {value:"946 million",total:"5.92 billion",sole:true,ordered:17});
     return rows.filter(r=>r.date<=through && (!carrier||r.carrier===carrier) && (!basis||r.basis===basis) &&
       (!authority||r.authority===authority) && (!sole||r.sole)).sort((a,b)=>b.date.localeCompare(a.date));
   }
-  function crewExport(rows) {
-    return [["Published","NASA CCtCap provider","Basis","Value (USD)","Post-change total (USD)","Sourcing","Terms at notice","Authority","Source"],
-      ...rows.map(r=>[r.date,r.carrier,r.basis,r.value??"Not stated",r.total??"Not stated",
-        r.sole?"Sole-source modification":"Unclassified",r.terms,r.authority,r.url])];
+  function crewSourcing(r) {
+    return r.sole?"Sole-source modification":r.basis==="Intent"?"Sole-source intent":"Unclassified";
+  }
+  function crewExport(rows,through) {
+    if(through!==undefined && rows.some(r=>day(r.date)>day(through))) throw new Error("Choose eligible notices.");
+    return [["Published","NASA CCtCap provider","Basis","Value (USD)","Post-change total (USD)","Sourcing",
+      "Terms at notice","Missions ordered at notice","Options at notice","Reference","Eligible from","Published through","Authority","Source"],
+      ...rows.map(r=>[r.published,r.carrier,r.basis,r.value??"Not stated",r.total??"Not stated",
+        crewSourcing(r),r.terms,r.ordered,r.options,r.reference,r.date,through??"",r.authority,r.url])];
   }
   function relationshipQueue(data) {
     if (!data || data.format!=="yelsky-disclosed-relationships-v1" ||
@@ -583,9 +629,9 @@
     through.value=through.max=report.as_of;
     const choose=(title,all,values)=>field(controls,title,[["",all],...values.map(x=>[x,x])]);
     const carrier=choose("Carrier ","All carriers",["Boeing","SpaceX"]);
-    const basis=choose("Value basis ","All bases",["Maximum","Modification","Orders","Terms"]);
+    const basis=choose("Value basis ","All bases",crewBases);
     const authority=choose("Source ","All sources",["NASA","NASA OIG"]);
-    const sourcing=field(controls,"Procurement ",[["","All notices"],["sole","Sole-source changes"]]);
+    const sourcing=field(controls,"Procurement ",[["","All notices"],["sole","Awarded sole-source changes"]]);
     const status=element("p",null,"val-note"), output=element("div");
     status.setAttribute("role","status");
     const current=()=>crewNotices(through.value,report.as_of,{carrier:carrier.value,basis:basis.value,
@@ -600,13 +646,15 @@
       try {
         const rows=current();
         status.textContent=rows.length+" contract records through "+through.value+
-          ". Historical selection. Each amount uses the precision in its notice. Totals overlap. Spending and program exclusivity cannot be inferred.";
+          ". Historical selection. Ordered missions can include cargo. Options are separate. Values overlap and retain source precision. Only payment records identify spending.";
         if(!rows.length) return;
-        const table=crewExport(rows);
-        output.append(terminalTable([...table[0].slice(0,-2),"Evidence"],rows.map((r,i)=>{
+        const table=crewExport(rows,through.value);
+        output.append(terminalTable(["Published","Carrier","Basis","Ordered at notice","USD","Terms","Evidence"],rows.map(r=>{
           const proof=element("span");
-          citation(proof,r.authority+" ↗",r.url);
-          return [...table[i+1].slice(0,-2),proof];
+          citation(proof,r.authority+" · "+r.reference+" ↗",r.url);
+          const scope=r.ordered===null?"—":r.ordered+(r.options===null?"":" + "+r.options+" options");
+          const amount=r.value===null?"Not stated":r.value+(r.total?" · Post-change total "+r.total:"");
+          return [r.published,r.carrier,r.basis+(r.sole?" · Sole source":""),scope,amount,r.terms,proof];
         })));
         save.disabled=false;
         return table;
