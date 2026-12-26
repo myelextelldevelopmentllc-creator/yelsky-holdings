@@ -68,17 +68,45 @@ function showPublicLabor(panel,series,checked,stamp) {
 const dailyRateKeys=["t3m","t2y","t10y","t30y","fedFunds"];
 const dailyEnergyKeys=["wti","brent","gas"];
 
-function checkedDailySeries(series,checked) {
-  const clean={...series}, through=new Date(checked).toISOString().slice(0,10);
+// H.15 yields and DFF are quoted in hundredths of a percentage point.
+// Use the same signed reference-rate range as publicBankCredit. The three
+// EIA spot assessments are dollars and cents, including negative settlements.
+function dailySeriesIssue(key,rows,through) {
+  if (!Array.isArray(rows) || !rows.length || rows.length>6) return "Expected one to six daily observations.";
+  const rate=dailyRateKeys.includes(key);
+  let previous="";
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length!==2 || !Number.isFinite(row[1])) return "Invalid daily observation.";
+    const [day,value]=row;
+    if (typeof day!=="string" || !/^20\d\d-\d\d-\d\d$/.test(day) || day>through || day<=previous ||
+        !Number.isFinite(Date.parse(day)) || !new Date(day).toISOString().startsWith(day))
+      return "Check observation dates, order and the receipt date.";
+    if (rate && Math.abs(value)>100) return "Outside the supported range of −100% to 100%.";
+    if (!rate && Math.abs(value)>1e12) return "Outside the supported price range.";
+    if (Math.round(value*100)/100!==value)
+      return rate?"Rate has fractions of a basis point.":"Price has fractions of a cent.";
+    previous=day;
+  }
+  return "";
+}
+
+function dailyReceipt(checked) {
+  if(typeof checked!=="string" ||
+     !/^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(checked) ||
+     !Number.isFinite(Date.parse(checked)) ||
+     !new Date(checked.slice(0,10)).toISOString().startsWith(checked.slice(0,10))) return null;
+  return new Date(checked);
+}
+
+function checkedDailySeries(series,checked,withheld={}) {
+  const clean={},stamp=dailyReceipt(checked);
+  if (!stamp || !series || typeof series!=="object" || Array.isArray(series)) return clean;
+  const through=stamp.toISOString().slice(0,10);
   for (const key of [...dailyRateKeys,...dailyEnergyKeys]) {
-    const rows=series[key];
-    if (!Array.isArray(rows) || !rows.length || rows.length>6 || !rows.every((r,i)=>{
-      if (!Array.isArray(r) || r.length!==2 || !Number.isFinite(r[1]) || Math.abs(r[1])>1e12) return false;
-      const date=r[0];
-      return typeof date==="string" && /^20\d\d-\d\d-\d\d$/.test(date) && date<=through &&
-        Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date) &&
-        (!i || date>rows[i-1][0]);
-    })) delete clean[key];
+    if (!Object.hasOwn(series,key)) continue;
+    const issue=dailySeriesIssue(key,series[key],through);
+    if (issue) withheld[key]=issue;
+    else clean[key]=series[key];
   }
   return clean;
 }
@@ -366,16 +394,32 @@ function showOfficialFx(panel,editions,through) {
   wrap.ontoggle=()=>{if (wrap.open && !source.options.length) refresh();};
 }
 
+// EIA Electric Power Monthly, Table 5.3, Residential column. Retain the source
+// vintage separately from the automated API check and from BLS city averages.
+const monthlyPowerIssues=[
+  {release:"2026-11-24",next:"2026-12-23",
+    points:[["2026-04",18.86],["2026-05",18.44],["2026-06",18.35],
+      ["2026-07",18.31],["2026-08",18.16],["2026-09",18.17]]},
+  {release:"2026-12-22",next:"2027-01-25",
+    points:[["2026-05",18.44],["2026-06",18.35],["2026-07",18.31],
+      ["2026-08",18.16],["2026-09",18.17],["2026-10",18.64]]}
+].map(issue=>({...issue,source:"https://www.eia.gov/electricity/monthly/epm_table_grapher.php?t=epmt_5_03"}));
+function residentialIssue(today) {
+  if(typeof today!=="string" || !/^20\d\d-\d\d-\d\d$/.test(today) ||
+     !Number.isFinite(Date.parse(today)) || !new Date(today).toISOString().startsWith(today)) return null;
+  return monthlyPowerIssues.findLast(issue=>issue.release<=today)??null;
+}
+
 // A release table is separately dated. Do not splice it into a refresh or
 // substitute the BLS city-average series for national residential prices.
-function residentialDisplay(rows,checked,today,table) {
+function residentialDisplay(rows,checked,today,table=residentialIssue(today)) {
   const time=Date.parse(checked);
   const through=Number.isFinite(time)?new Date(time).toISOString().slice(0,7):"";
   const eligible=Array.isArray(rows) && rows.length>0 && rows.length<=6 && rows.every((row,i)=>
     Array.isArray(row) && row.length===2 && typeof row[0]==="string" &&
-    /^20\d\d-(0[1-9]|1[0-2])$/.test(row[0]) && row[0]<=through && row[0]<=today.slice(0,7) &&
+    /^20\d\d-(0[1-9]|1[0-2])$/.test(row[0]) && row[0]<through && row[0]<today.slice(0,7) &&
     (!i || row[0]>rows[i-1][0]) && Number.isFinite(row[1]) && row[1]>0 && row[1]<1000);
-  if(today>=table.release && (!eligible || rows.at(-1)[0]<table.points.at(-1)[0]))
+  if(table && today>=table.release && (!eligible || rows.at(-1)[0]<table.points.at(-1)[0]))
     return {reference:true,rows:table.points};
   return {reference:false,rows:eligible?rows:[]};
 }
@@ -484,9 +528,7 @@ function acsAvailableOn(day) {
 function publicSeriesSnapshot(raw,checked,today,table,asOf=today) {
   const stamp=publicSeriesClock(checked);
   if(!stamp || !raw || typeof raw!=="object" || Array.isArray(raw)) throw Error("Invalid public report.");
-  const daily=checkedDailySeries(raw,checked);
-  const series={};
-  for(const key of [...dailyRateKeys,...dailyEnergyKeys]) if(daily[key]) series[key]=daily[key];
+  const withheld={},series=checkedDailySeries(raw,checked,withheld);
   for(const key of Object.keys(publicMacroUnits)) {
     const eligible=publicMacroWindow(key,raw[key],checked);
     if(eligible) series[key]=eligible.rows;
@@ -513,7 +555,7 @@ function publicSeriesSnapshot(raw,checked,today,table,asOf=today) {
   }
   const power=residentialDisplay(series.power,checked,today,table);
   if(power.reference) delete series.power;
-  return {series,power};
+  return {series,power,withheld};
 }
 
 // The inspector consumes only observations that actually passed the panel's checks.
@@ -558,11 +600,14 @@ function publicSeriesEntry(id,point,checked,table=null) {
       link:table.source,observation:point[0],value:point[1],release:table.release,next:table.next,
       method:"Residential column, published table. Preliminary historical reference."});
   }
-  if (!publicSeriesClock(checked)) return null;
+  const stamp=publicSeriesClock(checked);
+  if (!stamp) return null;
+  const daily=dailyRateKeys.includes(id)||dailyEnergyKeys.includes(id);
+  if (daily && dailySeriesIssue(id,[point],stamp.toISOString().slice(0,10))) return null;
   const method=id==="gdp"?"Annualized growth from the preceding quarter.":
     id==="cme"?"Count for the seven days ending on the observation date.":
     unit.includes("5-year")?"2020–2024 American Community Survey. Released "+acsFiveYearRelease+".":
-    dailyRateKeys.includes(id)||dailyEnergyKeys.includes(id)?"Last daily observation in this release.":
+    daily?"Last daily observation in this release.":
     "Last reported monthly observation in this release.";
   return Object.freeze({id,title,unit,source,link,observation:point[0],value:point[1],checked,method});
 }
@@ -586,14 +631,6 @@ function initSourceDesk() {
   initUkRegister();
   const metrics=publicSeriesCatalog;
   const evidence=[];
-  // EIA Electric Power Monthly, Table 5.3, Residential column. Retain the source
-  // vintage separately from the automated API check and from BLS city averages.
-  const monthlyPower={
-    release:"2026-11-24",next:"2026-12-23",
-    source:"https://www.eia.gov/electricity/monthly/epm_table_grapher.php?t=epmt_5_03",
-    points:[["2026-04",18.86],["2026-05",18.44],["2026-06",18.35],
-      ["2026-07",18.31],["2026-08",18.16],["2026-09",18.17]]
-  };
   const wrap=tn("section",undefined,"health-section"), grid=tn("div",undefined,"health-grid");
   wrap.id="official-series";
   const filter=tn("select");
@@ -624,7 +661,7 @@ function initSourceDesk() {
     const dates=keys.map(key=>new Map(grid.querySelector('[data-series="'+key+'"]')?series[key]:[]));
     const common=[...dates[0].keys()].filter(d=>dates.every(m=>m.has(d))).sort().at(-1);
     if(!common) return;
-    const values=dates.map(m=>m.get(common)), spread=Math.round((values[2]-values[1])*100);
+    const values=dates.map(m=>m.get(common)), spread=Math.round(values[2]*100)-Math.round(values[1]*100);
     curve.append(tn("span","US Treasury yield curve · "+common),tn("strong",(spread>0?"+":"")+spread+" bp"),
       tn("p","10-year minus 2-year yield"+(spread<0?" · inverted":"")));
     for(const [i,label] of ["3 months","2 years","10 years","30 years"].entries()) {
@@ -677,13 +714,13 @@ function initSourceDesk() {
     return new Date(time).toISOString().slice(0,16).replace("T"," ")+" UTC"+
       (Date.now()-time>36*3600000?" · refresh overdue":"");
   }
-  function addMetric(id,rows,reference,today,checked) {
+  function addMetric(id,rows,table,today,checked,issue) {
     const [title,unit,label,href]=metrics[id];
-    const observed=reference?monthlyPower.release+"T00:00:00Z":checked;
+    const observed=table?table.release+"T00:00:00Z":checked;
     const dated=publicMacroWindow(id,rows,observed);
     if(Object.hasOwn(publicMacroUnits,id) && !dated) rows=null;
     const card=tn("article",undefined,"health-card");
-    const link=reference?connectedLink("EIA · Table 5.3 ↗",monthlyPower.source):connectedLink(label+" ↗",href);
+    const link=table?connectedLink("EIA · Table 5.3 ↗",table.source):connectedLink(label+" ↗",href);
     card.dataset.metric=id;
     card.append(tn("span",title));
     if(Array.isArray(rows)&&rows.length&&rows.length<=6&&rows.every(row=>
@@ -691,12 +728,12 @@ function initSourceDesk() {
       const [period,value]=rows.at(-1);
       if (unit.includes("5-year"))
         card.append(tn("p","2020–2024 ACS · released "+acsFiveYearRelease,"val-note"));
-      const proof=publicSeriesEntry(id,rows.at(-1),checked,reference?monthlyPower:null);
+      const proof=publicSeriesEntry(id,rows.at(-1),checked,table);
       if(proof) evidence.push(proof);
-      if(reference) {
+      if(table) {
         card.dataset.reference="power";
-        card.append(tn("p","Published table · "+monthlyPower.release+" · preliminary · "+
-          (today>=monthlyPower.next?"historical reference · newer issue due":"next release scheduled "+monthlyPower.next)));
+        card.append(tn("p","Published table · "+table.release+" · preliminary · "+
+          (today>=table.next?"historical reference · newer issue due":"next release scheduled "+table.next)));
       } else card.dataset.series=id;
       card.append(tn("strong",number.format(value)),tn("p",period+" · "+unit,"metric-period"));
       if(rows.length>1) {
@@ -713,7 +750,7 @@ function initSourceDesk() {
         }
         card.append(history);
       }
-    } else card.append(tn("p","Unavailable in this refresh"));
+    } else card.append(tn("p",issue?"Withheld. "+issue:"Unavailable in this refresh"));
     card.append(link);
     grid.append(card);
     return card.dataset.series===id;
@@ -755,11 +792,12 @@ function initSourceDesk() {
       }
       const {checked,series:raw}=await res.json(), stamp=when(checked);
       const today=new Date().toISOString().slice(0,10);
-      const {series,power:choice}=publicSeriesSnapshot(raw,checked,today,monthlyPower,report.as_of??null);
-      const usePublishedTable=choice.reference;
+      const table=residentialIssue(today);
+      const {series,power:choice,withheld}=publicSeriesSnapshot(raw,checked,today,table,report.as_of??null);
       let count=0;
       for(const id of Object.keys(metrics)) {
-        if(addMetric(id,id==="power"?choice.rows:series[id],id==="power"&&usePublishedTable,today,checked)) count++;
+        const reference=id==="power" && choice.reference?table:null;
+        if(addMetric(id,id==="power"?choice.rows:series[id],reference,today,checked,withheld[id])) count++;
       }
       renderCurve(series);
       showDailySpreads(rates,series,true,stamp);
@@ -771,7 +809,7 @@ function initSourceDesk() {
       filter.hidden=false;
       filter.onchange();
       status.textContent=count+" of "+Object.keys(metrics).length+" automated series · checked "+stamp+
-        (usePublishedTable?". Residential electricity uses a separately dated EIA table":"")+
+        (choice.reference?". Residential electricity uses a separately dated EIA table":"")+
         ". SA means seasonally adjusted. Periods may differ. Revised values are excluded from dated equity screens.";
       if(typeof publicFeedReceipt==="function")
         publicFeedReceipt("series",http,count?"received":"empty",count,checked,null,Date.now()-started);
@@ -780,8 +818,9 @@ function initSourceDesk() {
       clearMetrics();
       status.textContent="Indicator refresh unavailable. "+(holdMessage()||"Try again later.");
       const today=new Date().toISOString().slice(0,10);
-      if(today>=monthlyPower.release) {
-        addMetric("power",monthlyPower.points,true,today);
+      const table=residentialIssue(today);
+      if(table) {
+        addMetric("power",table.points,table,today);
         grid.setAttribute("aria-label","EIA historical reference");
         status.textContent+=" Showing only the dated EIA residential table. No automated series loaded.";
       }
@@ -851,7 +890,8 @@ function initSourceDesk() {
         }
         const {checked,series:raw}=await published.json();
         if(request.signal.aborted) return;
-        const {series,power}=publicSeriesSnapshot(raw,checked,new Date().toISOString().slice(0,10),monthlyPower,report.as_of??null);
+        const today=new Date().toISOString().slice(0,10),table=residentialIssue(today);
+        const {series,power,withheld}=publicSeriesSnapshot(raw,checked,today,table,report.as_of??null);
         const visible={...metrics};
         const {byKey}=publicLaborSnapshot(series,checked);
         for (const [key,title,code] of publicLaborMeasures) {
@@ -874,7 +914,8 @@ function initSourceDesk() {
           publicFeedReceipt("series",publicHttp,count?"received":"empty",count,checked,null,Date.now()-publicStart);
         }
         info.textContent=lines.childElementCount+" published series · "+when(checked)+" · Public coverage only"+
-          (power.reference?" · Macro shows the separate EIA table released "+monthlyPower.release+".":"");
+          (power.reference?" · Macro shows the separate EIA table released "+table.release+".":"")+
+          (Object.keys(withheld).length?" · Check withheld daily series in Macro.":"");
         return;
       }
       const {checked,sources}=await res.json();
@@ -1267,9 +1308,8 @@ function chargeReview(data,base) {
 // H.15 constant maturities are reference yields. DFF is a separate overnight
 // rate and never contributes dates or points to the Treasury curve.
 function treasuryWindow(series,checked) {
-  if (typeof checked!=="string" || !/^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(checked) ||
-      !Number.isFinite(Date.parse(checked)) || new Date(checked.slice(0,10)).toISOString().slice(0,10)!==checked.slice(0,10))
-    return null;
+  const stamp=dailyReceipt(checked);
+  if(!stamp) return null;
   const data=checkedDailySeries(series,checked), dates=new Set();
   const points=[
     ["t3m","3M","DGS3MO"],["t2y","2Y","DGS2"],["t10y","10Y","DGS10"],
@@ -1277,16 +1317,13 @@ function treasuryWindow(series,checked) {
   ].map(([key,label,id])=>{
     const values=new Map();
     for (const [date,percent] of data[key]||[]) {
-      // The published series report hundredths of a percentage point. Do
-      // not manufacture a zero or round unsupported precision into a match.
-      const bp=Math.round(percent*100);
-      if (bp/100!==percent) continue;
-      values.set(date,bp);
+      // checkedDailySeries already required exact whole basis points.
+      values.set(date,Math.round(percent*100));
       if (key!=="fedFunds") dates.add(date);
     }
     return {label,id,url:"https://fred.stlouisfed.org/series/"+id,values};
   });
-  return {checked:new Date(checked).toISOString(),points,dates:[...dates].sort()};
+  return {checked:stamp.toISOString(),points,dates:[...dates].sort()};
 }
 
 function treasuryMoves(windowData,from,to) {

@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import shutil
 from threading import Thread
 import unittest
 
@@ -31,13 +32,16 @@ class LinkedSeriesBrowser(unittest.TestCase):
         folder.mkdir()
         build_report(case.db, folder / "index.html", "2026-11-17", external_data=True)
         with sync_playwright() as pw:
-            if not Path(pw.chromium.executable_path).exists():
-                self.skipTest("requires Playwright Chromium")
+            executable = pw.chromium.executable_path
+            if not Path(executable).exists():
+                executable = shutil.which("chromium")
+            if not executable:
+                self.skipTest("requires Chromium")
             with ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(folder))) as server:
                 thread = Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 try:
-                    browser = pw.chromium.launch()
+                    browser = pw.chromium.launch(executable_path=executable)
                     for width in (390, 1280, 1440, 1920, 2560, 3440):
                         with self.subTest(width=width):
                             self.check(browser, f"http://127.0.0.1:{server.server_port}/", width)
@@ -68,7 +72,8 @@ class LinkedSeriesBrowser(unittest.TestCase):
                 return route.fulfill(status=503, headers={"Access-Control-Allow-Origin": "*"})
             return route.fulfill(json=response, headers={"Access-Control-Allow-Origin": "*"})
 
-        page.clock.set_fixed_time(datetime(2026, 12, 20, 12, tzinfo=timezone.utc))
+        newer = width in (390, 3440)
+        page.clock.set_fixed_time(datetime(2026, 12, 22 if newer else 20, 12, tzinfo=timezone.utc))
         page.route("**/*", intercept)
         try:
             page.goto(origin + "#desk")
@@ -99,7 +104,8 @@ class LinkedSeriesBrowser(unittest.TestCase):
             expect(page.locator("#official-series")).to_contain_text("Indicator refresh unavailable")
             expect(select.locator("option")).to_have_count(1)
             expect(box).to_contain_text("Table 5.3")
-            expect(box).to_contain_text("2026-11-24")
+            expect(box).to_contain_text("2026-12-22" if newer else "2026-11-24")
+            expect(box).to_contain_text("18.64" if newer else "18.17")
             for old in ("75.25", "2025-04-17", "Checked", "2099-99", "2025-02-30"):
                 expect(box).not_to_contain_text(old)
             self.assertEqual(calls, [endpoint, endpoint])
