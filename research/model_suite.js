@@ -858,7 +858,12 @@ function disclosedLifecycle(before, through, cik = "") {
     if (published >= before || published > through || (filter && entity.cik !== filter)) return;
     const exchange = form === "25-NSE";
     const directory = "https://www.sec.gov/Archives/edgar/data/" + Number(entity.cik) + "/";
-    const root = directory + accession.replaceAll("-", "") + "/";
+    // Exchange notices are filed by Nasdaq for the issuer. Keep the
+    // issuer directory as separate evidence of publication, and use the
+    // observed filer path for the actual notice and filing index.
+    const filerCik = exchange ? "0001354457" : entity.cik;
+    const root = "https://www.sec.gov/Archives/edgar/data/" + Number(filerCik) + "/" +
+      accession.replaceAll("-", "") + "/";
     const index = root + accession + "-index.htm";
     // Directory modification stamps corroborate public availability only.
     // A Form 25 signature and a directory stamp cannot supply a filing timestamp.
@@ -869,7 +874,7 @@ function disclosedLifecycle(before, through, cik = "") {
         form, published, filed:exchange ? null : published,
         accepted:time ? published + " " + time : null,
         accession, document, source:root + document, index, verification, date_source,
-        filer_cik:exchange ? "0001354457" : entity.cik,
+        filer_cik:filerCik,
         filer:exchange ? "Nasdaq Stock Market LLC" : entity.issuer});
     }
   }
