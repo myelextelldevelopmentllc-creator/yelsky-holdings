@@ -54,7 +54,12 @@ for i in range(36):
  r['market_cap_date']='2026-11-13' if r['market_price'] else None
  r['market_cap_provenance']={'estimated':True,'source':'SEC reported shares × dated close (estimate)','shares':10000000,'shares_date':'2026-10-20','shares_filed':'2026-11-01','price_date':'2026-11-13','split_adjustment':1,'split_source':'Synthetic split fixture','filing_url':'https://www.sec.gov/Archives/edgar/data/9000000001/900000000126000001/9000000001-26-000001-index.html'} if r['market_price'] else None
  r['category']='operating'
- r['quarterly_filing']={'status':'available','form':'10-Q','filed':'2026-11-01','period_end':'2026-09-30','accession':'9000000001-26-000001','source_url':'https://www.sec.gov/Archives/edgar/data/9000000001/900000000126000001/9000000001-26-000001-index.html','facts':[{'key':'diluted_weighted_average_shares','basis':'three_months','value':11000000,'unit':'shares','start':'2026-07-01','end':'2026-09-30','tag':'WeightedAverageNumberOfDilutedSharesOutstanding'}]}
+ accession=r['cik']+'-26-000001'
+ r['quarterly_filing']={'status':'available','form':'10-Q','filed':'2026-11-01','period_end':'2026-09-30',
+  'accession':accession,'source_url':f"https://www.sec.gov/Archives/edgar/data/{r['cik']}/{accession.replace('-', '')}/{accession}-index.html",
+  'facts':[{'key':'diluted_weighted_average_shares','basis':'three_months','value':11000000,'unit':'shares',
+            'start':'2026-07-01','end':'2026-09-30','tag':'WeightedAverageNumberOfDilutedSharesOutstanding',
+            'filed':'2026-11-01','accession':accession}]}
  r['model']['defaults']['net_debt']=30000000;r['model']['defaults']['shares']=0
  for j,name in enumerate(config['strategies']):r['screens'][name]={'score':round(94.5-i*1.8-j*.4,1) if i%7!=0 else None,'reason':'screened' if i%7!=0 else 'insufficient_factor_coverage','signals':{},'rank':i+1,'peer_cohort':'SIC 73','components':{},'run_id':'demonstration-only'}
  history=copy.deepcopy(base_history)
