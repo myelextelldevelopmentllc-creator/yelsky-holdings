@@ -1972,6 +1972,485 @@ function mountBrokerIndustry(panel) {
   };
 }
 
+// Published single-class issuance is a primary-market flow. Keep each
+// notice, fiscal statement and monthly edition tied to its own evidence.
+function agencyIssuanceViews(through,asOf) {
+  const check=(ok,message)=>{if(!ok) throw Error(message);};
+  const day=s=>typeof s==="string" && /^[1-9]\d{3}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  check(day(through) && day(asOf) && through<=asOf,"Choose an evidence date within this report.");
+  const next=d=>new Date(Date.parse(d)+86400000).toISOString().slice(0,10);
+  const home="https://www.ginniemae.gov/",news=home+"newsroom/press-release/";
+  const portfolio=news+"ginnie-mae-mortgage-backed-securities-portfolio-";
+  const oig="https://www.hudoig.gov/",audit=oig+"reports-publications/oae-report/audit-government-national-mortgage-associations-fiscal-years-";
+  const gross="Total issuance",first="Ginnie Mae I total",second="Ginnie Mae II total",multi="I · Multifamily total";
+  const stock="MBS outstanding",net="Net portfolio growth",observed="2026-12-26";
+  const views=[];
+  function source(name,url,publication,clock,proof="") {
+    const firstSeen=publication?null:observed;
+    const available=clock?publication:next(publication||firstSeen);
+    return {name,url,publication,clock,proof,firstSeen,available};
+  }
+  const dollars={m:0,bn:3,tn:6};
+  function amount(key,printed,scale="bn",kind="Primary issuance",qualifier="Reported") {
+    if(printed===null) return {key,kind,printed:null,unit:null,millions:null,qualifier:"Absent in this source"};
+    const raw=String(printed),digits=dollars[scale];
+    const [whole,fraction=""]=raw.split(".");
+    check(/^\d+(?:\.\d+)?$/.test(raw) && fraction.length<=digits,"Check the stated amount and USD scale.");
+    // Shift decimal digits only. Preserve 2.440 and 20.40 as printed.
+    const millions=Number(whole+fraction.padEnd(digits,"0"));
+    check(Number.isSafeInteger(millions),"Check the amount in USD millions.");
+    return {key,kind,printed:raw,unit:"USD "+scale,millions,qualifier};
+  }
+  function checkFigure(fact,method,signed) {
+    fact.method=method;
+    fact.difference=signed;
+  }
+  function add(id,topic,title,reports) {
+    const rows=reports.filter(r=>r.source.available<=through);
+    if(!rows.length) return;
+    const fields=rows[0].facts.map(f=>f.key);
+    check(new Set(fields).size===fields.length && new Set(rows.map(r=>r.id)).size===rows.length &&
+      rows.every(r=>r.facts.length===fields.length && r.facts.every((f,i)=>f.key===fields[i])),
+      "Check the source rows and product labels.");
+    views.push({id,topic,title,fields,rows});
+  }
+
+  const release=source("Ginnie Mae · November 2026 notice",portfolio+"reached-307-trillion","2026-12-14","3:00 PM");
+  const august=source("Ginnie Mae · August 2026 notice",portfolio+"reached-301-trillion-august","2026-09-17","12:14 PM");
+  const november=source("Ginnie Mae · November 2023 notice",portfolio+"reaches-251-trillion","2023-12-08","10:30 AM");
+  const july=source("Ginnie Mae · July 2023 notice",portfolio+"reaches-2440-trillion-july","2023-08-07","12:00 PM");
+  function notice(period,record,total,i,ii,mf,growth,balance) {
+    const earlier=!i;
+    const facts=[amount(gross,total),amount(first,...(i||[null])),amount(second,ii||null),
+      amount(multi,...(mf||[null])),amount(net,growth||null,"bn","Net change"),
+      amount(stock,balance?.[0]??null,"tn","Portfolio balance",balance?.[1])];
+    const [combined,one,two]=facts;
+    let review="The notice gives only a total for this earlier month.";
+    if(!earlier && one.qualifier==="Reported") {
+      const difference=one.millions+two.millions-combined.millions;
+      checkFigure(combined,"Ginnie Mae I plus II less the stated total",difference);
+      review="Ginnie Mae I plus II less the stated total is "+difference+
+        " USD m. Independently rounded amounts can differ. Multifamily is included in I.";
+    } else if(!earlier) review="The I amount is a lower bound. A check against the total is unavailable.";
+    return {id:period,period,label:period,source:record,facts,review,
+      scope:earlier?"Retrospective amount in the July 2023 release. No separate issue date is inferred.":
+        "Selected monthly release. Gross issuance, net portfolio change and outstanding principal measure different quantities."};
+  }
+  const notices=[
+    notice("2026-11",release,"40",["1.86"],"38.13",["1.77"],"20.40",["3.07","More than"]),
+    notice("2026-08",august,"52.14",["2.17"],"49.97",["2.09"],"24.46",["3.01"]),
+    notice("2023-11",november,"31.7",["810","m","Primary issuance","More than"],"30.9",
+      ["660","m","Primary issuance","Approximately"],"18",["2.51"]),
+    notice("2023-07",july,"37.5",["900","m"],"36.6",["740","m","Primary issuance","Approximately"],"18",["2.440"]),
+    notice("2023-06",july,"39"),notice("2023-05",july,"34"),notice("2023-04",july,"33")
+  ];
+  const detailDay=next(observed);
+  const augNotice=notices.find(r=>r.period==="2026-08");
+  if(through>=detailDay) {
+    augNotice.review+=" The September and October table editions disagree with this notice.";
+    augNotice.related=[["table-2026-09",augNotice.id],["table-2026-10",augNotice.id]];
+  }
+  add("announcements","Monthly notices","Dated announcements",notices);
+
+  // OIG dates refer to publication of each audit report. The amounts are
+  // Ginnie Mae management's statements in those reports.
+  const annual=[
+    ["2026","2026-11-13","2027-FO-0002","2026-11/2027_fo_0002_508.pdf#page=10",audit+"2026","613.1","3","More than"],
+    ["2025","2025-12-18","2026-FO-0001","2025-12/2026-fo-0001_508.pdf#page=9",oig+"node/62725","526.4","2.8"],
+    ["2024","2024-11-13","2025-FO-0001","2024-11/2025-fo-0001.pdf#page=10",audit+"2024","423.4","2.64"]
+  ];
+  const fiscal=annual.map(([year,issued,report,path,proof,total,balance,qualifier])=>({
+    id:"audit-"+year,period:"FY "+year,label:"FY "+year+" · OIG report",
+    source:source("Ginnie Mae comments · HUD OIG "+report,oig+"sites/default/files/"+path,issued,null,proof),
+    facts:[amount(gross,total),amount(stock,balance,"tn","Portfolio balance",qualifier)],
+    review:"Ginnie Mae management supplied these figures in its response to the audit.",
+    scope:"Fiscal year ended September 30. Distinguish annual issuance from the portfolio balance."
+  }));
+  fiscal.unshift({
+    id:"annual-2026",period:"FY 2026",label:"FY 2026 · annual release",
+    source:source("Ginnie Mae · FY 2026 financial report announcement",
+      news+"ginnie-maes-fy26-annual-financial-report-global-investment-financed-more-15","2026-12-18","10:00 AM"),
+    facts:[amount(gross,"613.1"),amount(stock,"3.03","tn","Portfolio balance")],
+    review:"The annual release confirms the same issuance reported in November. The two sources cover the same fiscal year.",
+    scope:"Fiscal year ended September 30. Read the reported total directly. Do not add REMIC issuance."
+  });
+  if(through>=detailDay) {
+    const report=fiscal.find(r=>r.id==="audit-2025");
+    report.review+=" The budget note’s post-close issuance agrees with this total.";
+    report.related=[["adjustment","post-close"]];
+  }
+  add("fiscal","Fiscal disclosures","Annual reports",fiscal);
+
+  // Publication days are absent for the justification and both monthly
+  // tables. Their file paths and reference months are not publication proof.
+  if(through<detailDay) return views;
+  const adjustment=source("HUD · FY 2027 MBS budget justification · p. 26-2, note 1",
+    "https://www.hud.gov/sites/default/files/CFO/documents/2027_CJ_Program_GNMA.pdf#page=2",null,null,
+    "https://www.hud.gov/stat/cfo/cj-fy27");
+  const previous=amount("Issuance before adjustment","521.2","bn","Prior figure");
+  const adjusted=amount(gross,"526.4","bn","Revised issuance");
+  checkFigure(adjusted,"Post-close amount less prior issuance",adjusted.millions-previous.millions);
+  add("adjustment","Fiscal disclosures","FY 2025 adjustment",[{
+    id:"post-close",period:"FY 2025",label:"FY 2025 · post-close adjustment",source:adjustment,
+    related:[["fiscal","audit-2025"]],facts:[adjusted,previous,amount("Commitment authority sales","558.7","bn","Commitment sales")],
+    scope:"The FY 2027 budget describes FY 2025. The commitment amount is separate from securities issued.",
+    review:"Note 1 reports an adjustment after fiscal year-end. Issuance increased by 5,200 USD m. The actual adjustment day is unspecified."
+  }]);
+
+  // Table 1, USD millions. Twenty-four common rows agree cell for cell.
+  // Preserve the full 25-month window of each edition, including zeros.
+  const fields=["I · Single-family","I · Multifamily CL/CS","I · Multifamily PL","I · Multifamily RX",
+    "I · Multifamily PN","I · Multifamily LS","I · Multifamily LM",multi,first,
+    "II · SF multiple issuer","II · SF custom","II · ARM multiple issuer","II · ARM custom","II · FHA Secure",
+    "II · Jumbo","II · HMBS",second,gross];
+  const history=[
+    ["2026-10",107,398,0,0,2448,0,0,2846,2954,24487,12702,3046,2,3,652,419,41311,44265],
+    ["2026-09",72,426,0,0,1377,1,0,1804,1876,25205,16923,919,7,0,899,446,44399,46275],
+    ["2026-08",76,416,0,0,1399,0,0,1815,1891,26160,20292,2248,2,0,736,537,49975,51866],
+    ["2026-07",117,314,0,0,1046,1,0,1361,1478,27296,19238,3749,2,0,627,463,51375,52853],
+    ["2026-06",116,400,0,0,796,0,0,1196,1312,30295,19734,1493,11,0,487,456,52476,53788],
+    ["2026-05",104,341,0,0,1201,1,0,1543,1647,31101,18272,2630,0,0,497,500,53000,54647],
+    ["2026-04",108,441,0,0,1261,0,0,1702,1810,32862,18823,2591,9,0,536,525,55346,57156],
+    ["2026-03",90,349,0,0,954,0,0,1303,1393,26613,16554,632,0,0,288,438,44525,45918],
+    ["2026-02",85,286,0,0,559,1,0,846,931,22704,14065,969,0,0,299,431,38468,39399],
+    ["2026-01",105,383,0,0,549,5,0,937,1042,30214,17973,1958,0,2,319,534,51000,52042],
+    ["2025-12",81,357,0,0,2121,0,0,2478,2559,29352,18413,600,0,0,419,481,49265,51824],
+    ["2025-11",94,371,0,0,1566,0,0,1937,2031,30788,19437,1125,0,0,535,517,52402,54433],
+    ["2025-10",81,366,0,0,1307,0,0,1673,1754,26496,19337,1734,0,0,307,527,48401,50155],
+    ["2025-09",72,338,0,0,1193,3,0,1534,1606,22983,20204,329,12,0,412,491,44431,46037],
+    ["2025-08",75,345,0,0,1032,0,0,1377,1452,24157,19895,801,43,0,332,502,45730,47182],
+    ["2025-07",121,339,0,0,958,0,0,1297,1418,26096,18424,497,3,0,425,541,45986,47404],
+    ["2025-06",174,322,0,0,983,0,0,1305,1479,27434,17859,156,6,0,276,510,46241,47720],
+    ["2025-05",130,301,0,0,575,1,40,917,1047,28715,16594,156,3,0,301,544,46313,47360],
+    ["2025-04",121,238,0,0,790,0,0,1028,1149,23260,16322,142,4,0,494,535,40757,41906],
+    ["2025-03",101,250,0,0,1039,0,0,1289,1390,17610,13114,57,4,0,226,487,31498,32888],
+    ["2025-02",111,225,0,0,761,1,0,987,1098,19058,12673,55,0,0,285,470,32541,33639],
+    ["2025-01",151,234,0,0,543,13,0,790,941,23857,13677,131,0,0,241,589,38495,39436],
+    ["2024-12",111,325,0,0,815,1,0,1141,1252,28510,12374,71,0,0,245,575,41775,43027],
+    ["2024-11",104,257,0,0,518,1,0,776,880,36857,10717,71,0,0,314,583,48542,49422],
+    ["2024-10",88,231,0,0,700,1,0,932,1020,28814,14031,112,0,0,609,598,44164,45184],
+    ["2024-09",128,262,0,0,862,0,0,1124,1252,28942,13660,57,0,0,510,500,43669,44921]
+  ];
+  for(const [edition,path] of [["2026-10","2026-11/Oct26_ISS.pdf"],["2026-09","2026-10/Sep26_ISS.pdf"]]) {
+    const record=source("Ginnie Mae · "+edition+" Issuance Summary · Table 1",
+      home+"s3/sites/default/files/"+path+"#page=1",null,null);
+    const rows=history.filter(r=>r[0]<=edition).slice(0,25).map(([period,...values])=>{
+      check(values.length===fields.length && values.every(n=>Number.isSafeInteger(n) && n>=0),"Check monthly issuance.");
+      const facts=fields.map((field,i)=>amount(field,values[i],"m"));
+      for(const [start,end,method] of [
+        [1,7,"Six multifamily categories less reported multifamily total"],
+        [9,16,"Seven II components less reported II total"]
+      ]) checkFigure(facts[end],method,values.slice(start,end).reduce((a,b)=>a+b,0)-values[end]);
+      checkFigure(facts[8],"Single-family plus multifamily total less reported I total",values[0]+values[7]-values[8]);
+      checkFigure(facts[17],"Ginnie Mae I plus II less the stated total",values[8]+values[16]-values[17]);
+      const discrepancies=facts.filter(f=>f.difference);
+      let review=discrepancies.length?discrepancies.map(f=>f.method+" is "+f.difference+" USD m.").join(" "):
+        "The four checks on the published subtotals and total reconcile at the reported precision.";
+      if(period===augNotice.period) {
+        for(const fact of facts) {
+          const match=augNotice.facts.find(r=>r.key===fact.key);
+          if(match) fact.comparison={label:"Notice",source:augNotice.source,amount:match,difference:fact.millions-match.millions};
+        }
+        review+=" The table and the August notice disagree. The agency gives no explanation here. "+
+          "The last column subtracts the notice from this edition without assuming a correction.";
+      }
+      const related=period===augNotice.period?[["announcements",augNotice.id]]:[];
+      return {id:period,period,label:period,source:record,facts,review,related,
+        scope:"Single-class primary issuance. SF means single-family. ARM means adjustable-rate mortgage. "+
+          "Totals and components overlap. Each release window stands on its own."};
+    });
+    add("table-"+edition,"Monthly tables",edition+" · Table 1",rows);
+  }
+  // Page 2 reports calendar totals in USD billions and fiscal amounts
+  // in individual USD. The two editions share the full calendar years.
+  const calendar=[
+    "539.98","462.80","393.89","550.73","903.18","812.06","524.11","416.05",
+    "473.88","526.15","454.32","313.49","417.39","424.90","329.36","399.75",
+    "454.03","269.98","97.01","81.13","85.27","124.30","217.88","172.28",
+    "173.41","103.39","151.50","150.20","104.30","100.90","72.90","111.20",
+    "138.00","81.90","62.60","64.40","57.10","55.20","94.90","101.40",
+    "46.00","28.10","50.70","16.00","14.30","20.60"
+  ];
+  const amounts=[
+    ["2026",156413445936,137356729823,165590849436,150994066086,610355091281],
+    ["2025",137633181010,105962383735,136985520044,140623251077,521204335866],
+    ["2024",94198728706,91415731292,108396465151,125354496505,419365421654],
+    ["2023",104856037953,80658142763,106823741159,112215620940,404553542815],
+    ["2022",203586316471,167172698997,147505167198,131206051820,649470234486],
+    ["2021",234408837652,241778991406,239782936652,218038499448,934009265158],
+    ["2020",170880697152,165703092062,188518083655,223426514743,748528387612]
+  ];
+  const toMillions=n=>n/1000000;
+  function exact(key,usd,partial=false) {
+    if(usd==null) return amount(key,null);
+    check(Number.isSafeInteger(usd) && usd>=0,"Check the fiscal dollar figure.");
+    return {key,kind:"Primary issuance",printed:String(usd),unit:"USD",millions:toMillions(usd),
+      qualifier:partial?"Partial period":"Reported"};
+  }
+  for(const month of ["2026-10","2026-09"]) {
+    const october=month==="2026-10",monthly=views.find(v=>v.id==="table-"+month);
+    const page2=monthly.rows[0].source.url.replace("#page=1","#page=2");
+    const calendarSource=source("Ginnie Mae · "+month+" Issuance Summary · Table 2",page2,null,null);
+    const calendarRows=[october?"498.21":"453.94",...calendar].map((total,index)=>{
+      const year=String(2026-index),partial=index===0;
+      const label=partial?"Year to date · "+month:"CY "+year;
+      const fact=amount(gross,total,"bn","Primary issuance",partial?"Partial period":"Reported");
+      const matching=monthly.rows.filter(r=>r.period.startsWith(year+"-"));
+      const related=[];
+      let review="This edition has no complete set of monthly rows to check against this figure.";
+      if(matching.length===(partial?(october?10:9):12)) {
+        const sum=matching.reduce((n,r)=>n+r.facts.at(-1).millions,0);
+        checkFigure(fact,"Monthly totals less calendar figure",sum-fact.millions);
+        review="The "+matching.length+" matching months in Table 1 total "+sum.toLocaleString("en-US")+
+          " USD m. Compare at the published precision of each table.";
+        related.push([monthly.id,matching[0].id]);
+      }
+      return {id:year,period:label,label,source:calendarSource,facts:[fact],review,related,
+        scope:partial?"Year to date at the edition month. Excluded from full-year bars.":
+          "Completed calendar year. Fiscal disclosures use September year-ends."};
+    });
+    add("calendar-"+month,"Calendar years",month+" · Table 2",calendarRows);
+
+    const fiscalSource=source("Ginnie Mae · "+month+" Issuance Summary · Table 3",page2,null,null);
+    const quarterly=october?[["2027",44265032741,null,null,null,null],...amounts.slice(0,-1)]:amounts;
+    const fiscalRows=quarterly.map(([year,q1,q2,q3,q4,total])=>{
+      const partial=total===null,label="FY "+year+(partial?" · partial Q1":"");
+      const facts=[exact(gross,total),...[q1,q2,q3,q4].map((q,i)=>exact("Fiscal Q"+(i+1),q,partial))];
+      const related=[];
+      let review;
+      if(partial) {
+        review="The last column is labeled FY 2027 but the table title ends in FY 2026. "+
+          "Only the partial Q1 cell is present. The annual total and other quarters are absent.";
+      } else {
+        checkFigure(facts[0],"Four quarters less fiscal total",toMillions(q1+q2+q3+q4-total));
+        review="The four quarters reconcile to the printed grand total in whole dollars.";
+        if(october) review+=" The separate FY 2027 column extends beyond the caption and contains only partial Q1.";
+        const management=fiscal.find(r=>r.id==="audit-"+year);
+        if(management) {
+          const other=management.facts[0];
+          facts[0].comparison={label:"Management",source:management.source,amount:other,difference:toMillions(total-other.millions*1000000)};
+          review+=" The last column subtracts management’s rounded figure. This comparison alone cannot identify an adjustment.";
+          related.push(["fiscal",management.id]);
+          if(year==="2025") {
+            review+=" The table total rounds to the earlier amount in HUD’s budget note.";
+            related.push(["adjustment","post-close"]);
+          }
+        }
+      }
+      return {id:year,period:label,label,source:fiscalSource,facts,review,related,
+        scope:partial?"October edition. Partial fiscal quarter excluded from bars and arithmetic checks.":
+          "Fiscal year ended September 30. Values are in individual US dollars. Q1 runs from October through December."};
+    });
+    add("quarters-"+month,"Fiscal quarters",month+" · Table 3",fiscalRows);
+    for(const row of fiscal) {
+      const year=row.period.slice(-4);
+      if(october) row.review+=" Both Table 3 editions report a different total for this year.";
+      (row.related??=[]).push(["quarters-"+month,year]);
+    }
+  }
+  return views;
+}
+
+function agencyIssuanceSeries(view,reportID,field) {
+  const index=view?.fields.indexOf(field)??-1;
+  const selected=view?.rows.find(r=>r.id===reportID);
+  if(index<0 || !selected) throw Error("Choose a period and measure in this issuance release.");
+  const rows=view.rows.map(report=>{
+    const fact=report.facts[index];
+    return {report,fact,value:fact.qualifier==="Reported"?fact.millions:null};
+  });
+  const levels=rows.filter(r=>r.value!==null).map(r=>r.value);
+  const maximum=levels.length>1?Math.max(...levels):null;
+  return {view,field,index,selected,rows,maximum};
+}
+
+function agencyIssuanceCSV(through,asOf,id,reportID,field) {
+  const view=agencyIssuanceViews(through,asOf).find(v=>v.id===id);
+  const series=agencyIssuanceSeries(view,reportID,field);
+  return [["Report date","Evidence through","View","Edition","Period","Observation","Selected","Series",
+    "Measure","Type","Qualifier","Printed figure","Original unit","Reference USD m","Chart USD m","Chart maximum USD m",
+    "Check","Difference USD m","Source","Source day","Clock as printed","Time zone","First observed","Eligible from",
+    "Original","Publication evidence","Scope","Review","Other figure","Other unit","Other USD m","Table less other USD m",
+    "Other day","Other clock","Other time zone","Other eligible from","Other URL","Other source","Other publication evidence"],
+    ...series.rows.flatMap(({report,fact,value})=>report.facts.map(f=>{
+      const other=f.comparison,source=report.source;
+      return [asOf,through,view.topic,view.title,report.period,report.label,report===series.selected?"Yes":"No",field,
+        f.key,f.kind,f.qualifier,f.printed,f.unit,f.millions,f===fact && series.maximum!==null?value:null,series.maximum,
+        f.method??"",f.difference??null,source.name,source.publication,source.clock,source.clock?"Unspecified":"",
+        source.firstSeen,source.available,source.url,source.proof,report.scope,report.review,
+        other?.amount.printed,other?.amount.unit,other?.amount.millions,other?.difference,
+        other?.source.publication,other?.source.clock,other?.source.clock?"Unspecified":"",other?.source.available,
+        other?.source.url,other?.source.name,other?.source.proof];
+    }))];
+}
+
+function mountAgencyIssuance(panel) {
+  const box=tn("details",undefined,"health-section");
+  box.id="agency-issuance";
+  box.append(tn("summary","Agency MBS · Ginnie Mae issuance and outstanding balances"));
+  panel.append(box);
+  box.ontoggle=()=>{
+    if(!box.open || box.childElementCount>1) return;
+    const controls=tn("div",undefined,"monitor-controls"),status=tn("p",undefined,"val-note"),output=tn("div");
+    status.setAttribute("role","status");
+    function input(name,tag="select") {
+      const label=tn("label",name+" "),item=tn(tag);
+      item.setAttribute("aria-label",name);
+      label.append(item);
+      controls.append(label);
+      return item;
+    }
+    const date=input("Issuance evidence through","input"),topic=input("Issuance view"),
+      edition=input("Issuance edition"),period=input("Issuance observation"),field=input("Issuance measure");
+    date.type="date";
+    date.max=date.value=report.as_of;
+    const selectors=[topic,edition,period,field];
+    let study;
+    const save=tb("Export issuance",()=>{
+      const id=study?.view.id,record=period.value,key=field.value;
+      draw();
+      if(id && id===study?.view.id && record===period.value && key===field.value)
+        terminalCSV(agencyIssuanceCSV(date.value,report.as_of,id,record,key),
+          "agency-issuance-"+id+"-"+date.value+".csv");
+    });
+    controls.append(save,tb("Restore issuance defaults",()=>{
+      date.value=report.as_of;
+      selectors.forEach(s=>{s.value="";});
+      draw();
+    }));
+    const format=value=>value==null?"—":value.toLocaleString("en-US",{maximumFractionDigits:6});
+    const printed=f=>f.printed===null?"Absent in this source":
+      (f.qualifier==="Reported"?"":f.qualifier+" ")+f.printed+" "+f.unit;
+    function choose(control,choices,preferred) {
+      const old=control.value;
+      control.replaceChildren(...choices.map(([id,label])=>new Option(label,id)));
+      if(choices.some(([id])=>id===old)) control.value=old;
+      else if(preferred) control.value=preferred;
+      control.disabled=choices.length<2;
+    }
+    function table(label,headers,rows) {
+      const region=terminalTable(headers,rows);
+      region.setAttribute("role","region");
+      region.setAttribute("aria-label",label);
+      region.tabIndex=0;
+      return region;
+    }
+    function read(report,views) {
+      const src=report.source,comparison=report.facts.find(f=>f.comparison)?.comparison;
+      const title=tn("h4",report.label+" · "+src.name);
+      title.tabIndex=-1;
+      const stamp=src.publication?"Published "+src.publication+(src.clock?" · "+src.clock+" (time zone unspecified)":" · day only"):
+        "Publication day unknown · first observed "+src.firstSeen;
+      const reference=tn("p",stamp+" · eligible from "+src.available+" · ","val-note");
+      reference.append(documentLink("Original",src.url));
+      if(src.proof) reference.append(" · ",documentLink("Source record",src.proof));
+      const headers=["Measure","As printed","Reference USD m","Type","Check","Difference USD m"];
+      if(comparison) {
+        const other=comparison.source;
+        const clock=other.clock?" · "+other.clock+" (zone unspecified)":" · day only";
+        reference.append(" · ",documentLink(other.name+" · "+other.publication+clock,other.url),
+          " · eligible from "+other.available);
+        if(other.proof) reference.append(" · ",documentLink("Comparison record",other.proof));
+        const label=comparison.label;
+        headers.push(label+" figure",label+" USD m","Table less "+label.toLowerCase()+" USD m");
+      }
+      const details=table("Issuance details",headers,report.facts.map(f=>{
+        const scaled=(f.millions!==null && f.qualifier!=="Reported"?f.qualifier+" ":"")+format(f.millions);
+        const cells=[f.key,printed(f),scaled,f.kind,f.method||"—",format(f.difference)];
+        if(comparison) {
+          const c=f.comparison;
+          cells.push(c?printed(c.amount):"—",format(c?.amount.millions),format(c?.difference));
+        }
+        return cells;
+      }));
+      const selected=details.querySelectorAll("tbody tr")[study.index];
+      selected.setAttribute("aria-current","true");
+      selected.style.fontWeight="bold";
+      output.append(title,reference,tn("p",report.scope,"val-note"),tn("p",report.review,"val-note"));
+      if(report.related?.length) {
+        const links=tn("div",undefined,"monitor-controls");
+        for(const [id,row] of report.related) {
+          const other=views.find(v=>v.id===id);
+          if(!other?.rows.some(r=>r.id===row)) continue;
+          links.append(tb("Review "+other.title,()=>{
+            topic.value=other.topic;
+            draw(null,{id,row});
+            output.querySelector("h4").focus();
+          }));
+        }
+        output.append(links);
+      }
+      output.append(details);
+    }
+    function history() {
+      const {rows,maximum,field:key}=study;
+      const note=maximum===0?"All reported values are zero.":maximum===null?
+        "At least two reported points are needed for bars.":"Bars use zero to "+format(maximum)+" USD m.";
+      const list=table("Issuance history",["Observation",key+" · USD m","As printed","Eligible from"],rows.map(({report,fact,value})=>{
+        const open=tb(report.label,()=>{
+          period.value=report.id;
+          draw();
+          output.querySelector("h4").focus();
+        });
+        open.setAttribute("aria-label","Review "+report.label);
+        if(report===study.selected) open.setAttribute("aria-current","true");
+        const amount=tn("span",value===null?"—":format(value));
+        if(value!==null && maximum!==null) {
+          const track=tn("span"),bar=tn("span");
+          track.setAttribute("aria-hidden","true");
+          Object.assign(track.style,{display:"block",background:"var(--border)",minWidth:"6rem",marginTop:"4px"});
+          Object.assign(bar.style,{display:"block",height:"5px",background:"var(--accent)",
+            width:(maximum?value*100/maximum:0)+"%"});
+          track.append(bar);
+          amount.append(track);
+        }
+        return [open,amount,printed(fact),report.source.available];
+      }));
+      list.style.maxHeight="23rem";
+      output.append(tn("h4",key+" · selected releases"),tn("p",note+" Bars exclude bounds, estimates and partial periods. "+
+        "Select an observation to see its source and components.","val-note"),list);
+    }
+    function draw(event,related) {
+      const previous=study?.view.id;
+      study=null;
+      output.replaceChildren();
+      save.disabled=true;
+      let views;
+      try {views=agencyIssuanceViews(date.value,report.as_of);}
+      catch(error) {status.textContent=error.message;}
+      if(!views?.length) {
+        selectors.forEach(s=>choose(s,[]));
+        if(views) status.textContent="No selected issuance evidence was available by this date.";
+        return;
+      }
+      choose(topic,[...new Set(views.map(v=>v.topic))].map(t=>[t,t]));
+      const available=views.filter(v=>v.topic===topic.value);
+      choose(edition,available.map(v=>[v.id,v.title]));
+      edition.parentElement.hidden=available.length===1;
+      if(related) edition.value=related.id;
+      const view=available.find(v=>v.id===edition.value);
+      choose(period,view.rows.map(r=>[r.id,r.label]),view.id==="quarters-2026-10"?"2026":null);
+      if(related) period.value=related.row;
+      choose(field,view.fields.map(k=>[k,k]),"Total issuance");
+      study=agencyIssuanceSeries(view,period.value,field.value);
+      const changed=event?.target===date && previous && previous!==view.id;
+      status.textContent=(changed?"Previous edition unavailable by this cutoff. Showing ":"")+
+        view.title+" · "+view.rows.length+" observation"+(view.rows.length===1?"":"s")+" · evidence through "+date.value;
+      read(study.selected,views);
+      if(view.rows.length>1) history();
+      if([...output.querySelectorAll(".tablewrap")].some(t=>t.scrollWidth>t.clientWidth))
+        status.textContent+=" · Scroll the tables for all columns";
+      save.disabled=false;
+    }
+    date.oninput=topic.onchange=edition.onchange=period.onchange=field.onchange=draw;
+    box.append(tn("p","US primary issuance · Selected public reports. No trading volume, prices or live feed. "+
+      "Figures in millions preserve the printed qualifications. A dash means unavailable. "+
+      "The export includes every observation and measure in the selected edition.","val-note"),controls,status,output);
+    draw();
+  };
+}
+
 function initMarketActivity() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="market-activity";
@@ -2096,6 +2575,7 @@ function initMarketActivity() {
   mountSECMarketStudies(panel);
   mountBondActivity(panel);
   mountBrokerIndustry(panel);
+  mountAgencyIssuance(panel);
   const sources=tn("p",undefined,"val-note"),local=tn("details");
   sources.append(documentLink("FINRA · ATS and non-ATS definitions","https://www.finra.org/filing-reporting/otc-transparency"),
     tn("span"," · "),documentLink("FINRA · reported OTC transparency data","https://otctransparency.finra.org/otctransparency/AtsIssueData"),
