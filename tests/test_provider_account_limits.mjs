@@ -145,3 +145,13 @@ test("a zero-remaining response starts a shared hold without retrying a partial 
   assert.equal((await submit(120000)).status,200);
   assert.equal(calls,2);
 });
+test("mapping keeps uncertainty distinct from an absent identifier, requiring an actual instrument",()=>{
+  const rows=normalizeResponse([{warning:"Some results may be incomplete."},
+    {data:[{figi:"BBG000000001",compositeFIGI:null,shareClassFIGI:null}]},
+    {error:"No identifier found."}],3);
+  assert.deepEqual(rows[0],{index:0,status:"provider_warning",candidates:[]});
+  assert.deepEqual(rows[1],{index:1,status:"matched",candidates:[{figi:"BBG000000001"}]});
+  assert.deepEqual(rows[2],{index:2,status:"provider_error",candidates:[]});
+  for(const candidate of [{shareClassFIGI:"BBG000000001"},{figi:null,compositeFIGI:"BBG000000002"},
+    {figi:"BBG000000001",compositeFIGI:"bad"}]) assert.throws(()=>normalizeResponse([{data:[candidate]}],1));
+});

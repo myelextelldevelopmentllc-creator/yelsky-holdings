@@ -83,7 +83,8 @@ export function normalizeResponse(payload, jobCount) {
       if (Object.hasOwn(item,"data") || Object.hasOwn(item,"error") && Object.hasOwn(item,"warning"))
         throw new Error("invalid_provider_response");
       if (typeof item.error==="string" && item.error.trim()) return {index,status:"provider_error",candidates:[]};
-      if (typeof item.warning==="string" && item.warning.trim()) return {index,status:"no_match",candidates:[]};
+      if (typeof item.warning==="string" && item.warning.trim())
+        return {index,status:item.warning==="No identifier found."?"no_match":"provider_warning",candidates:[]};
       throw new Error("invalid_provider_response");
     }
     if (!Array.isArray(item.data) || item.data.length > 20)
@@ -93,13 +94,13 @@ export function normalizeResponse(payload, jobCount) {
         throw new Error("invalid_provider_response");
       const fields = {};
       for (const key of ["figi", "compositeFIGI", "shareClassFIGI"]) {
-        if (candidate[key] !== undefined) {
+        if (candidate[key] != null) {
           if (typeof candidate[key] !== "string" || !FIGI.test(candidate[key]))
             throw new Error("invalid_provider_response");
           fields[key] = candidate[key];
         }
       }
-      if (!fields.figi && !fields.compositeFIGI && !fields.shareClassFIGI)
+      if (!fields.figi)
         throw new Error("invalid_provider_response");
       return fields;
     });
