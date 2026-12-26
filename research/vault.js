@@ -47,19 +47,19 @@ function checkVaultTemplates(value) {
 // Merge named entries, not the entire list. Deleting the last template writes
 // an explicit [] in the shell. A missing key on a previously paired client
 // is not evidence of a deliberate deletion.
-function mergeWorkspaces(base,local,remote,choose) {
+function mergeWorkspaces(base,local,remote,choose,review=false) {
   if(base!==undefined&&(local===undefined||remote===undefined))
     throw new WorkspaceSyncError("A workspace list is missing. Restore it on a compatible device.");
-  if(local===base||local===remote) return {value:remote,conflicts:[]};
-  if(remote===base) return {value:local,conflicts:[]};
+  if((!review&&local===base)||local===remote) return {value:remote,conflicts:[]};
+  if(!review&&remote===base) return {value:local,conflicts:[]};
   const index=raw=>new Map(JSON.parse(raw??"[]").map(item=>[item.name,JSON.stringify(item)]));
   const before=index(base), here=index(local), there=index(remote);
   const entries=[],conflicts=[];
   for(const name of new Set([...there.keys(),...here.keys()])) {
     const old=before.get(name),a=here.get(name),b=there.get(name);
     let value=a;
-    if(a===old) value=b;
-    else if(b!==old&&a!==b) {
+    if(!review&&a===old) value=b;
+    else if((review||b!==old)&&a!==b) {
       if(!choose) conflicts.push(name);
       else if(choose(name)) value=b;
     }
@@ -69,18 +69,21 @@ function mergeWorkspaces(base,local,remote,choose) {
   return {value:JSON.stringify(entries),conflicts};
 }
 
-function mergeVault(base, local, remote, chooseWorkspace) {
+function mergeVault(base, local, remote, chooseWorkspace, review=false) {
   const merged=new Map(), conflicts=[];
   for (const key of new Set([...base.keys(),...local.keys(),...remote.keys()])) {
     const prior=base.get(key), here=local.get(key), there=remote.get(key);
     if(key===vaultTemplates) {
-      const result=mergeWorkspaces(prior,here,there,chooseWorkspace);
+      const result=mergeWorkspaces(prior,here,there,chooseWorkspace,review);
       merged.set(key,result.value);
       conflicts.push(...result.conflicts);
       continue;
     }
     let value=here;
-    if (here===prior) value=there;
+    // An interrupted commit may have succeeded. Even a return to the old
+    // value can be an intentional undo that needs the user's decision.
+    if (review && here!==there) conflicts.push(key);
+    else if (here===prior) value=there;
     else if (there!==prior && here!==there) {
       if (key==="yelsky.watchlist.v1" && here!==undefined && there!==undefined) {
         const sets=[prior??"[]",here,there].map(v=>{
@@ -206,9 +209,13 @@ function initVault() {
   function control(id,title,fn) {
     const b=tb(title,async()=>{
       if(busy) return;
+      const started=epoch;
       busy=true;controls();
-      try {await fn();}
-      catch(error){status.textContent=error.message||"Vault operation failed.";}
+      try {await fn(started);}
+      catch(error){
+        if(started===epoch || id==="lock" || id==="pause")
+          status.textContent=error.message||"Vault operation failed.";
+      }
       finally {busy=false;controls();}
     });
     b.id="vault-"+id;
@@ -241,8 +248,8 @@ function initVault() {
     }
     return records;
   }
-  async function send(pair,method,records) {
-    const version=pair.item?.revision||0;
+  async function send(pair,method,records,beforePut) {
+    const version=pair.item?.revision||0, started=epoch;
     let body;
     if(method==="PUT") {
       const plain=encoder.encode(JSON.stringify([...records]));
@@ -252,6 +259,8 @@ function initVault() {
       const sealed=new Uint8Array(12+encrypted.byteLength);
       sealed.set(iv);sealed.set(new Uint8Array(encrypted),12);
       body=encode(sealed);
+      if(started!==epoch) throw Error("Device pairing changed.");
+      if(beforePut) await beforePut({revision:version+1,box:body});
     }
     const result=await fetch(connectedHost+"vault",{method,body,credentials:"omit",cache:"no-store",redirect:"error",
       signal:AbortSignal.timeout(18000),headers:{Authorization:"Bearer "+pair.auth,"If-Match":'"'+version+'"'}});
@@ -268,8 +277,18 @@ function initVault() {
     if(!equal(before,local(pair))) return false;
     const affected=[...new Set([...before.keys(),...after.keys()])].filter(k=>before.get(k)!==after.get(k));
     const write=map=>{
-      for(const k of affected) if(!map.has(k)) localStorage.removeItem(k);
-      for(const k of affected) if(map.has(k)) localStorage.setItem(k,map.get(k));
+      // Release space before growing records, including when rolling back a
+      // partially completed restore that ran out of local storage.
+      const grow=[];
+      for(const k of affected) {
+        const current=localStorage.getItem(k), value=map.get(k);
+        if(!map.has(k)) localStorage.removeItem(k);
+        else if(current!==value) {
+          if(current!==null && value.length<=current.length) localStorage.setItem(k,value);
+          else grow.push(k);
+        }
+      }
+      for(const k of grow) localStorage.setItem(k,map.get(k));
     };
     try {write(after);} catch {
       write(before);
@@ -322,29 +341,54 @@ function initVault() {
         return;
       }
       const remote=await open(pair,item);
-      if(id===epoch) await run(pair,item,base,remote);
+      const pending=pair.pending;
+      const review=pair.reviewRequired || active?.reviewRequired || (pending &&
+        (item.revision>pending.revision || item.revision===pending.revision && item.box===pending.box));
+      if(id===epoch) await run(pair,item,base,remote,review);
     });
+  }
+  async function commitSnapshot(id,pair,item,here,merged,upload) {
+    // Journal the already sealed candidate before changing either copy. The
+    // last common snapshot remains intact through a lost reply or reload.
+    async function stage(candidate) {
+      try {
+        await device("write",{...pair,pending:candidate});
+      } catch(error) {
+        // No write has reached either copy. Keep an explicit review barrier
+        // if the device cannot reliably remember the interrupted operation.
+        if(id===epoch) active.reviewRequired=true;
+        try {await device("write",{...pair,reviewRequired:true});} catch { /* memory only */ }
+        throw error;
+      }
+      if(id!==epoch) throw Error("Device pairing changed.");
+    }
+    const incoming=!equal(here,merged);
+    if(!upload && incoming) await stage(item);
+    const next=upload?await send({...pair,item},"PUT",merged,stage):item;
+    if(id!==epoch) return;
+    if(incoming && !apply(pair,here,merged)) throw Error("Local changes detected. Review again.");
+    const changed=upload || incoming || pair.pending || pair.reviewRequired || pair.item.box!==next.box;
+    delete pair.pending;
+    delete pair.reviewRequired;
+    pair.item=next;
+    if(changed) await device("write",pair);
+    if(id===epoch) active=pair;
   }
   async function sync() {
     if(!active||paused) return;
     if(busy||document.hidden) return later(3000);
     const id=epoch;
     try {
-      await withSnapshot(id,async(pair,item,base,remote)=>{
-        const here=local(pair), {merged,conflicts}=mergeVault(base,here,remote);
+      await withSnapshot(id,async(pair,item,base,remote,review)=>{
+        const here=local(pair), {merged,conflicts}=mergeVault(base,here,remote,undefined,review);
         if (conflicts.length) {
           paused=true;
           status.textContent="Sync paused · "+conflicts.length+" conflicting records. Both versions kept. Review conflict to choose a version.";
           controls();return;
         }
-        // An interrupted write must not leave incoming edits in local storage
-        // against an older checkpoint. They would look like local edits on retry.
-        const next=equal(remote,merged)?item:await send({...pair,item},"PUT",merged);
-        if(id!==epoch || (!equal(here,merged) && !apply(pair,here,merged))) return;
-        pair.item=next;
-        if(next.box!==active.item.box) await device("write",pair);
-        active=pair;
-        status.textContent="Automatic sync on · version "+next.revision+" · checked "+new Date().toLocaleTimeString()+
+        await commitSnapshot(id,pair,item,here,merged,!equal(remote,merged));
+        if(id!==epoch) return;
+        status.textContent="Automatic sync on · version "+pair.item.revision+" · checked "+new Date().toLocaleTimeString()+
           ". Reopen active editors to load remote changes.";
       });
     } catch (error) {
@@ -368,25 +412,33 @@ function initVault() {
     code.value=encode(crypto.getRandomValues(new Uint8Array(64)));
     status.textContent="Save this code before saving a snapshot.";
   });
-  control("copy","Copy code",async()=>{
+  control("copy","Copy code",async id=>{
     if(!code.value) throw Error("Create or enter a code first.");
     await navigator.clipboard.writeText(code.value);
+    if(id!==epoch) return;
     status.textContent="Copied. Store securely, then clear your clipboard.";
   });
   code.oninput=()=>{clearChoice();controls();status.textContent="Restore a saved snapshot before updating it.";};
-  control("save","Save snapshot",async()=>{
+  control("save","Save snapshot",async id=>{
     const pair=manual||{...await credentials(),templates:includeTemplates}, records=local(pair);
     if(pair.templates&&pair.item&&!records.has(vaultTemplates)&&(await open(pair,pair.item)).has(vaultTemplates))
       throw new WorkspaceSyncError("Local workspaces missing. Restore before saving.");
+    if(id!==epoch) return;
     if(!records.size) throw Error("No eligible research in this browser.");
     if(!confirm("Save "+records.size+" encrypted records, replacing the current snapshot?")) return;
-    pair.item=await send(pair,"PUT",records);manual=pair;
+    const saved=await send(pair,"PUT",records);
+    if(id!==epoch) return;
+    pair.item=saved;manual=pair;
     status.textContent="Encrypted snapshot saved · version "+pair.item.revision+".";
   });
-  control("restore","Restore",async()=>{
+  control("restore","Restore",async id=>{
     const pair={...await credentials(),templates:includeTemplates};
+    if(id!==epoch) return;
     pair.item=await send(pair,"GET");
-    const records=await open(pair,pair.item),before=local(pair);
+    if(id!==epoch) return;
+    const records=await open(pair,pair.item);
+    if(id!==epoch) return;
+    const before=local(pair);
     if(records.has(vaultTemplates)) {
       const combined=mergeWorkspaces(undefined,before.get(vaultTemplates),records.get(vaultTemplates),chooseWorkspace);
       records.set(vaultTemplates,combined.value);
@@ -398,17 +450,24 @@ function initVault() {
     status.replaceChildren("Restored "+records.size+" records · version "+pair.item.revision+". ",
       tb("Reload research",()=>location.reload()));
   });
-  control("delete","Delete snapshot",async()=>{
+  control("delete","Delete snapshot",async id=>{
     if(!manual) throw Error("Restore this vault before deleting it.");
     if(!confirm("Permanently delete the encrypted snapshot? Local records will remain.")) return;
-    await send(manual,"DELETE");reset();
+    await send(manual,"DELETE");
+    if(id!==epoch) return;
+    reset();
     status.textContent="Remote snapshot deleted. Local records are unchanged.";
   });
-  control("auto","Enable automatic sync",async()=>{
+  control("auto","Enable automatic sync",async id=>{
     if(!manual) throw Error("Save or restore a snapshot first.");
     if(!navigator.locks||!window.indexedDB) throw Error("Automatic sync requires secure browser storage.");
     if(!confirm("Trust this device? It will remember vault access and sync all eligible records, including local additions and deletions, while Graphite is open. Lock to forget access.")) return;
-    await navigator.locks.request("yelsky-vault",()=>device("write",manual));
+    await navigator.locks.request("yelsky-vault",async()=>{
+      if(id!==epoch) return;
+      await device("write",manual);
+      if(id!==epoch) await device("erase");
+    });
+    if(id!==epoch) return;
     active=manual;reset();paused=false;epoch++;
     status.textContent="Automatic sync on · connecting…";
     channel?.postMessage("paired");later(100);
@@ -416,9 +475,9 @@ function initVault() {
   control("pause","Pause automatic sync",async()=>{
     if(!paused) return unpair();
     const id=epoch;
-    await withSnapshot(id,async(pair,item,base,remote)=>{
+    await withSnapshot(id,async(pair,item,base,remote,review)=>{
       const here=local(pair);
-      const {merged,conflicts}=mergeVault(base,here,remote,chooseWorkspace);
+      const {merged,conflicts}=mergeVault(base,here,remote,chooseWorkspace,review);
       for(const k of conflicts) {
         const text=k.replace(/^yelsky\./,"");
         if(confirm("Use the other device’s version of "+text+"? Cancel keeps this device’s version.")) {
@@ -427,12 +486,8 @@ function initVault() {
       }
       if(!confirm("Apply these choices to both devices? Cancel leaves sync paused.")) return;
       if(!equal(here,local(pair))) throw Error("Local changes detected. Review again.");
-      const saved=await send({...pair,item},"PUT",merged);
-      if(id!==epoch) return;
-      if(!apply(pair,here,merged)) throw Error("Local changes detected. Review again.");
-      pair.item=saved;
-      await device("write",pair);
-      if(id===epoch) {active=pair;paused=false;later(100);}
+      await commitSnapshot(id,pair,item,here,merged,true);
+      if(id===epoch) {paused=false;later(100);}
     });
   });
   control("lock","Lock",unpair);

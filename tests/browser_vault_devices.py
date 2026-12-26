@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+from time import monotonic
 import unittest
 from urllib.parse import urlsplit
 
@@ -46,6 +47,7 @@ class VaultDevices(unittest.TestCase):
     def setUp(self):
         self.down, self.lost_ack, self.cancel = set(), set(), set()
         self.calls, self.errors = [], []
+        self.defer = self.deferred = None
         self.worker = subprocess.Popen(
             ["node", "tests/test_vault_devices.cjs", "--fixture"],
             env={"PATH": os.environ["PATH"]}, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -79,7 +81,22 @@ class VaultDevices(unittest.TestCase):
         if req.method == "PUT" and device in self.lost_ack and packet["status"] == 200:
             self.lost_ack.remove(device)
             return route.abort("internetdisconnected")
+        if self.defer == (device, req.method):
+            self.defer = None
+            self.deferred = route, packet
+            return
         return route.fulfill(**packet)
+
+    def wait_for_reply(self, page):
+        deadline = monotonic() + 12
+        while self.deferred is None and monotonic() < deadline:
+            page.wait_for_timeout(50)
+        self.assertTrue(self.deferred is not None, "The Worker did not receive the deferred request")
+
+    def release_reply(self):
+        route, packet = self.deferred
+        self.deferred = None
+        route.fulfill(**packet)
 
     def device(self, number, width):
         context = self.browser.new_context(viewport={"width": width, "height": 900}, service_workers="block")
@@ -253,6 +270,102 @@ class VaultDevices(unittest.TestCase):
         self.wake(b, "version 5")
         self.assertEqual(self.read(a, DRAFT), "sent once")
         self.assertEqual(sum(method == "PUT" for _, method, _ in self.calls), 5)
+
+    def test_undo_after_lost_reply_survives_reload_and_review(self):
+        a, b = self.a, self.b
+        self.pair()
+        self.lost_ack.add(2)
+        self.edit(b, {NOTE:None})
+        self.wake(b, "Sync pending")
+        self.assertIn((2, "PUT", 200), self.calls)
+        self.edit(b, {NOTE:"begin"})
+        b.reload()
+        self.status(b, "Sync paused")
+        self.assertEqual(self.read(b, NOTE), "begin")
+        self.cancel.add("Use the other device")
+        self.click(b, "pause", "version 3")
+        self.wake(a, "version 3")
+        self.assertEqual(self.read(a, NOTE), "begin")
+
+    def test_undo_during_a_mixed_write_keeps_both_edits(self):
+        a, b = self.a, self.b
+        self.pair()
+        self.edit(a, {DRAFT:"incoming"})
+        self.wake(a, "version 2")
+        self.defer = (2, "PUT")
+        self.edit(b, {NOTE:None})
+        b.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        self.wait_for_reply(b)
+        self.edit(b, {NOTE:"begin"})
+        self.release_reply()
+        self.status(b, "Sync pending")
+        self.wake(b, "Sync paused")
+        self.assertEqual(self.read(b, NOTE), "begin")
+        self.cancel.add("Use the other device’s version of note.device?")
+        self.click(b, "pause", "version 4")
+        self.assertEqual(self.read(b, NOTE), "begin")
+        self.assertEqual(self.read(b, DRAFT), "incoming")
+
+    def test_device_checkpoint_abort_precedes_local_changes(self):
+        a, b = self.a, self.b
+        self.pair()
+        self.edit(a, {NOTE:None, DRAFT:"incoming"})
+        self.wake(a, "version 2")
+        b.evaluate("""() => {
+          const original=IDBObjectStore.prototype.put;
+          IDBObjectStore.prototype.put=function(record,key) {
+            const result=original.call(this,record,key);
+            if(this.name==="device" && key==="pair") {
+              IDBObjectStore.prototype.put=original;
+              this.transaction.abort();
+            }
+            return result;
+          };
+        }""")
+        self.wake(b, "Sync pending")
+        self.assertEqual(self.read(b, NOTE), "begin")
+        self.assertIsNone(self.read(b, DRAFT))
+        self.wake(b, "Sync paused")
+        self.assertEqual(self.read(b, NOTE), "begin")
+
+    def test_manual_restore_cancelled_by_lock_in_another_tab(self):
+        b = self.b
+        self.pair(automatic=False)
+        tab = b.context.new_page()
+        tab.goto(SITE+"#storage")
+        self.edit(b, {NOTE:"local update"})
+        self.defer = (2, "GET")
+        b.locator("#vault-restore").click()
+        self.wait_for_reply(b)
+        self.click(tab, "lock", "Automatic sync off")
+        self.status(b, "Locked on another tab")
+        self.release_reply()
+        expect(b.locator("#vault-lock")).to_be_enabled()
+        self.status(b, "Locked on another tab")
+        self.assertEqual(self.read(b, NOTE), "local update")
+
+    def test_quota_failure_rolls_back_every_changed_note(self):
+        a, b = self.a, self.b
+        self.pair(automatic=False)
+        keys = b.evaluate("""() => {
+          localStorage.setItem("fixture.filler","");
+          for(const letter of "abc") localStorage.setItem("yelsky.note.quota."+letter,"");
+          return Object.keys(localStorage).filter(k=>k.startsWith("yelsky.note.quota."));
+        }""")
+        original = ["x"*60000, "y"*100, "z"*100]
+        self.edit(b, dict(zip(keys, original)))
+        self.edit(a, dict(zip(keys, ["a"*100, "b"*50000, "c"*50000])))
+        self.click(a, "save", "version 2")
+        b.evaluate("""() => {
+          let size=0;
+          for(let step=2**22; step>=1024; step/=2) {
+            try { localStorage.setItem("fixture.filler","x".repeat(size+step)); size+=step; }
+            catch(error) { if(error.name!=="QuotaExceededError") throw error; }
+          }
+          localStorage.setItem("fixture.filler","x".repeat(size-4096));
+        }""")
+        self.click(b, "restore", "Previous records restored")
+        self.assertTrue(all(self.read(b, k)==v for k,v in zip(keys, original)))
 
     def test_recreated_snapshot_is_not_a_batch_of_local_deletions(self):
         a, b = self.a, self.b

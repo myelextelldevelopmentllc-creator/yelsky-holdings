@@ -54,6 +54,18 @@ if(process.argv[2]==="--fixture" && !process.stdin.isTTY && !process.stdout.isTT
       assert.equal(continues(previous,item),false);
   });
 
+  test("an uncertain commit cannot resolve an undo, including a workspace or watchlist",()=>{
+    const note="yelsky.note.undo", watch="yelsky.watchlist.v1", shelf="yelsky.shell.v1.templates";
+    const base=new Map([[note,"before"],[watch,'["first"]'],[shelf,'[{"name":"saved"}]']]);
+    const removed=new Map([[watch,"[]"],[shelf,"[]"]]);
+    assert.deepEqual(Object.fromEntries(mergeVault(base,base,removed).merged),Object.fromEntries(removed));
+    const result=mergeVault(base,base,removed,undefined,true);
+    assert.deepEqual([...result.conflicts],[note,watch,"saved"]);
+    assert.deepEqual(Object.fromEntries(result.merged),Object.fromEntries(base));
+    assert.equal(mergeVault(base,base,removed,()=>true,true).merged.get(shelf),"[]");
+    assert.deepEqual([...mergeVault(base,removed,removed,undefined,true).conflicts],[]);
+  });
+
   test("deleted notes and edited journals need review without discarding disjoint records",()=>{
     const note="yelsky.note.fixture", journal="yelsky.investment.1234";
     const base=new Map([[note,"start"],[journal,"original"]]);
