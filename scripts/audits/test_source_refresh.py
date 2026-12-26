@@ -71,7 +71,8 @@ class Sources(TestCase):
         from scripts.publish_sources import validate
         data = {"checked":r.datetime.now(r.timezone.utc).isoformat(),
                 "sources":{name:"check" for name in [*r.KEYS,"AISStream","GFW"]},
-                "series":{key:[["2025-01",0]] for key in r.PUBLIC["BLS"]}}
+                "series":{key:[["2025-01",1 if key in ("CPI","PPI","cityPower") else 0]]
+                          for key in r.PUBLIC["BLS"]}}
         data["sources"]["BLS"]="series"
         validate(data)
         with self.assertRaises(ValueError):
@@ -88,12 +89,13 @@ class Sources(TestCase):
         def observations(url,params):
             self.assertEqual(url,"https://api.stlouisfed.org/fred/series/observations")
             self.assertEqual(params["api_key"],"test")
-            return {"observations":[{"date":"2025-01-01","value":"-2.3"},{"date":"2025-01-02","value":"."}]}
+            value = "2.3" if params["series_id"] == "M2SL" else "-2.3"
+            return {"observations":[{"date":"2025-01-01","value":value},{"date":"2025-01-02","value":"."}]}
         with mock.patch.object(r,"fetch",side_effect=observations):
             status, data=r.run("FRED")
             self.assertEqual(status,"series")
             self.assertEqual(data["wti"],[("2025-01-01",-2.3)])
-            self.assertEqual(data["m2"],[("2025-01",-2.3)])
+            self.assertEqual(data["m2"],[("2025-01",2.3)])
         for bad in ("2025-02-29","2099-01-01"):
             with mock.patch.object(r,"fetch",return_value={"observations":[{"date":bad,"value":"1"}]}):
                 self.assertEqual(r.run("FRED"),("schema",{}))
@@ -135,13 +137,14 @@ class Sources(TestCase):
         with mock.patch.object(r, "fetch", return_value=[{"code": "ITS_MTV_AX"}]) as fetch:
             self.assertEqual(r.run("WTO"), ("metadata", {}))
             fetch.assert_called_once_with("https://api.wto.org/timeseries/v1/indicators",
-                {"i": "ITS_MTV_AX", "lang": "en"}, {"Ocp-Apim-Subscription-Key": "fixture-trade"})
+                {"i": "ITS_MTV_AX", "lang": "1"}, {"Ocp-Apim-Subscription-Key": "fixture-trade"})
             fetch.return_value = [{"code": "other"}]
             self.assertEqual(r.run("WTO"), ("check", {}))
 
     @mock.patch.dict(os.environ, {"EIA_API_KEY": "fixture-power", "WTO_API_KEY": "fixture-trade"}, clear=True)
     def test_agency_outages_leave_no_series_or_sensitive_error_text(self):
         for name, code, body, kind in (("EIA", 403, b"<html>gateway</html>", "gateway page"),
+                                       ("WTO", 400, b"bad parameter", "unspecified"),
                                        ("WTO", 500, b"service unavailable", "unspecified"),
                                        ("WTO", 401, b"invalid subscription key", "key rejected")):
             error = r.HTTPError("https://example.org/?key=fixture-power", code, "fixture-trade",
