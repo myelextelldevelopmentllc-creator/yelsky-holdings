@@ -587,9 +587,82 @@ function cropTrade(p,cutoff) {
 const laborGroups=["Total nonfarm","Total private","Government","Federal","State and local"];
 const laborMeasures=["Openings","Hires","Separations","Quits","Layoffs","Other"];
 
-function publishedLaborReleases(group,cutoff) {
+// Compare local Eastern wall times, independent of the viewer's browser zone.
+// Both occurrences of the repeated autumn hour precede 10 a.m. Use the
+// earlier occurrence for the exported timestamp. Reject spring clock gaps.
+function laborEasternStamp(day,clock) {
+  const {check}=aggregateTools;
+  check(aggregateTools.day(day) && typeof clock==="string" &&
+    /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock),"Choose a BLS date and Eastern hour and minute.");
+  const local=day+"T"+clock;
+  const time=new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",hourCycle:"h23",
+    hour:"2-digit",minute:"2-digit"});
+  const offset=["-04:00","-05:00"].find(z=>time.format(Date.parse(local+z))===clock);
+  check(offset,"Choose an existing Eastern time outside the daylight saving gap.");
+  return local+offset;
+}
+
+// The selected archive covers 2026. Include completed months without an
+// eligible issue. A missing month or filtered estimate must break the line.
+function laborSeries(study,{measure="",unit="level",start="",end="",history=false,term=""}={}) {
+  const {check}=aggregateTools;
+  const months=study.months;
+  check(months?.length && laborGroups.includes(study.group) && study.area==="US" &&
+    (measure==="" || laborMeasures.includes(measure)) && ["level","rate"].includes(unit) &&
+    typeof history==="boolean" && typeof term==="string","Check the BLS series selection.");
+  if(start==="") start=months[0];
+  if(end==="") end=months.at(-1);
+  check(months.includes(start) && months.includes(end) && start<=end,
+    "Choose a first and last completed month in chronological order.");
+  const view=history?study.historyView:study;
+  const search=term.toLowerCase().trim();
+  const rows=view.rows.filter(r=>r[0]>=start && r[0]<=end && (!measure || r[1]===measure) &&
+    r.some(v=>String(v??"").toLowerCase().includes(search)));
+  // In the all-measures table show its first matching measure. Never promote
+  // an older vintage when a search happens to match a preliminary row.
+  const plotted=measure || rows[0]?.[1] || laborMeasures[0];
+  const latest=new Map();
+  for(const row of study.rows) {
+    if(row[1]!==plotted || row[0]<start || row[0]>end) continue;
+    check(!latest.has(row[0]),"Duplicate latest BLS estimate.");
+    latest.set(row[0],row);
+  }
+  const rate=unit==="rate", column=rate?4:3;
+  const points=months.filter(month=>month>=start && month<=end).map(month=>{
+    const row=latest.get(month);
+    const gap=reason=>({month,reason,value:null});
+    if(!row) return gap("No eligible release in this archive");
+    const index=rows.findIndex(r=>r[0]===month && r[1]===plotted && r[9]===row[9]);
+    if(index<0) return gap("Latest estimate excluded by search");
+    const value=row[column];
+    if(value===null) return gap("Selected value unavailable");
+    const source=study.sources.get(row[9]), first=study.sources.get(row[10]);
+    check(Number.isFinite(value) && value>=0 && Number.isSafeInteger(rate?value*10:value) &&
+      source && source.issuedAt<=study.known && (!row[10] || first && first.issuedAt<source.issuedAt),
+      "Check BLS precision, release dates and source references.");
+    return {month,value,index,source,first,stage:row[2],table:row[11],
+      prior:row[column+4],revision:row[column+2]};
+  });
+  const scale=rate?"percent":"thousands", revisionUnit=rate?"percentage points":"thousands";
+  const basis=plotted==="Openings"?"Last business day stock. Rate denominator is employment plus openings.":
+    "Monthly flow. Rate denominator is employment.";
+  return {rows,points,start,end,measure:plotted,scale,revisionUnit,basis,
+    group:study.group,known:study.known,area:study.area};
+}
+
+function laborSeriesCSV(s) {
+  const format=v=>v==null?null:s.scale==="percent"?v.toFixed(1):v;
+  return [["Known through ET","Area","Group","Adjustment","Frequency","Start","End","Measure","Unit",
+    "Month","Value","Status","Issued ET","Release ID","BLS table","Source","First value","Revision",
+    "Revision unit","First issued ET","First release ID","First source","Basis"],
+    ...s.points.map(p=>[s.known,s.area,s.group,"SA","Monthly",s.start,s.end,s.measure,s.scale,p.month,
+      format(p.value),p.reason||p.stage,p.source?.issuedAt,p.source?.edition,p.table,p.source?.source,
+      format(p.prior),p.revision,s.revisionUnit,p.first?.issuedAt,p.first?.edition,p.first?.source,s.basis])];
+}
+
+function publishedLaborReleases(group,cutoff,clock="23:59") {
   const {check,day}=aggregateTools;
-  const index=laborGroups.indexOf(group);
+  const index=laborGroups.indexOf(group),known=laborEasternStamp(cutoff,clock);
   check(index>=0 && day(cutoff),"Choose a BLS group and valid cutoff.");
   const releases=[
     ["2026-03-13","USDL-26-0439",
@@ -719,10 +792,10 @@ function publishedLaborReleases(group,cutoff) {
   ];
   const rows=[],sources=new Map();
   for (const [issued,edition,...months] of releases) {
-    if (issued>cutoff) continue;
+    if (issued>cutoff || issued===cutoff && clock<"10:00") continue;
     const stamp=issued.slice(5,7)+issued.slice(8)+issued.slice(0,4);
     const source="https://www.bls.gov/news.release/archives/jolts_"+stamp+".htm";
-    sources.set(issued,{edition,source});
+    sources.set(issued,{edition,source,issuedAt:laborEasternStamp(issued,"10:00")});
     for (const [period,stage,...groups] of months) {
       const values=groups[index];
       check(groups.length===laborGroups.length && values.length===12 &&
@@ -732,7 +805,9 @@ function publishedLaborReleases(group,cutoff) {
       rows.push(row);
     }
   }
-  if (!rows.length) return {headers:[],rows:[],sources,note:"No archived BLS release was published by this date."};
+  if (!rows.length) return {headers:[],rows:[],sources,known,note:"No archived BLS release was published by this cutoff."};
+  const months=Array.from({length:12},(_,i)=>"2026-"+String(i+1).padStart(2,"0"))
+    .filter(month=>month<cutoff.slice(0,7));
   const study=laborVintages({rows,adjustment:"SA",definition:"US · "+group},cutoff,true);
   const headers=study.headers;
   const citation=issued=>{
@@ -740,10 +815,12 @@ function publishedLaborReleases(group,cutoff) {
     return [r?.edition??null,r?.source??null];
   };
   function csv(selected) {
-    return [["Known through","Area","Group","Adjustment",...headers,"Release ID","Source","First release ID","First source"],
-      ...selected.map(r=>[cutoff,"US",group,"SA",...r,...citation(r[9]),...citation(r[10])])];
+    return [["Known through","Area","Group","Adjustment",...headers,"Release ID","Source","First release ID","First source",
+      "Known through ET","Issued ET","First issued ET"],
+      ...selected.map(r=>[cutoff,"US",group,"SA",...r,...citation(r[9]),...citation(r[10]),
+        known,sources.get(r[9]).issuedAt,sources.get(r[10])?.issuedAt])];
   }
-  return {...study,sources,csv};
+  return {...study,sources,csv,months,known,area:"US",group};
 }
 
 // Preserve each released stock/flow series and its published rate independently.

@@ -45,6 +45,14 @@ const aggregateTools=(()=>{
       historyOpen=!historyOpen;
       query.value="";offset=0;draw();
     });
+    const bls=id==="release-analysis"?laborSeriesPanel(update,()=>{
+      offset=0;
+      draw();
+    },()=>{
+      date.value=report.as_of;
+      laborGroup.value=laborGroups[0];
+      showArchive("JOLTS revisions");
+    }):null;
     function draw() {
       table.replaceChildren();
       historyButton.hidden=!study?.historyView?.rows.length;
@@ -53,14 +61,19 @@ const aggregateTools=(()=>{
       if (!study) return;
       const view=historyOpen?study.historyView:study;
       const term=query.value.toLowerCase().trim();
-      const rows=view.rows.filter(r=>r.some(v=>String(v??"").toLowerCase().includes(term)));
-      status.textContent=[study.note,historyOpen?view.note:"",rows.length+" / "+view.rows.length+" rows","Known through "+date.value].filter(Boolean).join(" · ");
-      if (!rows.length) return;
       const labor=archive && mode.value==="JOLTS revisions";
-      if (labor) {
-        const data=study.csv(rows), name="jolts-"+(historyOpen?"history":"revisions")+"-"+date.value+".csv";
-        table.append(tb("Export BLS rows",()=>terminalCSV(data,name)));
+      let series;
+      if(labor && study.rows.length) {
+        try {
+          series=bls.select(study,term,historyOpen);
+        } catch(e) {
+          status.textContent=e.message;
+          return;
+        }
       }
+      const rows=series?.rows??view.rows.filter(r=>r.some(v=>String(v??"").toLowerCase().includes(term)));
+      status.textContent=[study.note,historyOpen?view.note:"",rows.length+" / "+view.rows.length+" rows",
+        "Known through "+(labor?study.known+" ET":date.value)].filter(Boolean).join(" · ");
       function cell(value,i) {
         if (labor && value!=null) {
           if ([4,6,8].includes(i)) return value.toFixed(1);
@@ -76,9 +89,38 @@ const aggregateTools=(()=>{
         }
         return fmt(value);
       }
-      table.append(terminalTable(view.headers,rows.slice(offset,offset+20).map(r=>r.map(cell))));
-      if (offset) table.append(tb("Previous rows",()=>{offset-=20;draw();}));
-      if (offset+20<rows.length) table.append(tb("Next rows",()=>{offset+=20;draw();}));
+      let active;
+      function renderRows(focus=false) {
+        table.replaceChildren();
+        if (!rows.length) return;
+        if (labor) {
+          const data=study.csv(rows), name="jolts-"+(historyOpen?"history":"revisions")+"-"+date.value+".csv";
+          table.append(tb("Export BLS rows",()=>terminalCSV(data,name)));
+        }
+        const grid=terminalTable(view.headers,rows.slice(offset,offset+20).map(r=>r.map(cell)));
+        table.append(grid);
+        if (offset) table.append(tb("Previous rows",()=>{offset-=20;renderRows();}));
+        if (offset+20<rows.length) table.append(tb("Next rows",()=>{offset+=20;renderRows();}));
+        if(series) {
+          grid.tabIndex=0;
+          grid.setAttribute("role","region");
+          grid.setAttribute("aria-label","BLS observations");
+          const current=grid.querySelectorAll("tbody tr")[active-offset];
+          if(current) {
+            current.setAttribute("aria-current","true");
+            current.tabIndex=-1;
+            current.style.outline="2px solid var(--accent)";
+            current.style.outlineOffset="-2px";
+            if(focus) current.focus();
+          }
+        }
+      }
+      if(series) bls.render(series,(point,focus)=>{
+        active=point.index;
+        offset=active===undefined?0:Math.floor(active/20)*20;
+        renderRows(focus);
+      });
+      else renderRows();
     }
     function update() {
       study=null;offset=0;status.textContent="";table.replaceChildren();historyButton.hidden=true;
@@ -87,13 +129,14 @@ const aggregateTools=(()=>{
       guide.textContent=options[mode.value];
       const labor=archive && mode.value==="JOLTS revisions";
       laborLabel.hidden=!labor;
+      bls?.clear(labor);
       if (!packet && !labor) return;
       try {
         check(date.validity.valid && day(date.value) && date.value<=report.as_of,"Choose a valid cutoff.");
         if (labor) {
-          guide.textContent="US JOLTS · Selected BLS releases at 10 a.m. ET. Known through includes that day. "+
+          guide.textContent="US JOLTS · Selected BLS releases at 10 a.m. ET. Set the date and Eastern time to review the available estimates. "+
             "Government includes federal, state and local employers. Layoffs include discharges. Other means other separations.";
-          study=publishedLaborReleases(laborGroup.value,date.value);
+          study=publishedLaborReleases(laborGroup.value,date.value,bls.clock.value);
           draw();
           return;
         }
@@ -179,6 +222,8 @@ const aggregateTools=(()=>{
       for (const group of laborGroups) laborGroup.add(new Option(group,group));
       laborGroup.onchange=()=>{query.value="";update();};
       form.insertBefore(laborLabel,form.children[1]);
+      form.insertBefore(bls.timeLabel,query.parentElement);
+      form.append(bls.reset);
       actions.append(tb("BLS release comparisons",()=>showArchive("JOLTS revisions")),
         tb("USDA wheat balance",()=>showArchive("Crop balance")),
         tb("USDA wheat sales",()=>showArchive("Export sales")),
@@ -189,11 +234,166 @@ const aggregateTools=(()=>{
     }
     panel.append(tn("summary",title),actions,
       tn("p","Published observations open without a file. Private extracts require release dates.","val-note"),
-      form,guide,local,status,citations,table);
+      form,guide,local,status,citations,...(bls?[bls.pane]:[]),table);
     $("global-economy").before(root);update();
   }
   return {text,day,number,check,fields,latest,mount};
 })();
+
+// Public BLS controls belong only to the archived releases. Private packets
+// and other analyses never pass through this chart or its download.
+function laborSeriesPanel(refresh,redraw,restore) {
+  const pane=tn("section"), controls=tn("div",undefined,"monitor-controls"), plot=tn("div");
+  pane.id="bls-series";
+  pane.setAttribute("aria-label","US JOLTS monthly series");
+  pane.style.minWidth="0";
+  const clock=tn("input"), timeLabel=tn("label","BLS time ET ");
+  clock.setAttribute("aria-label","BLS time ET");
+  timeLabel.append(clock);
+  clock.type="time";
+  clock.oninput=refresh;
+  function field(name) {
+    const label=tn("label",name+" "), select=tn("select");
+    select.setAttribute("aria-label",name);
+    label.append(select);
+    controls.append(label);
+    select.onchange=redraw;
+    return select;
+  }
+  const measure=field("BLS measure"),unit=field("BLS value");
+  const start=field("BLS first month"),end=field("BLS last month");
+  measure.append(new Option("All measures",""),...laborMeasures.map(m=>new Option(m,m)));
+  unit.append(new Option("Level · thousands","level"),new Option("Rate · percent","rate"));
+  const reset=tb("Restore BLS defaults",restore);
+  pane.append(controls,plot);
+  let chosen="";
+  function clear(active) {
+    timeLabel.hidden=reset.hidden=!active;
+    pane.hidden=true;
+    plot.replaceChildren();
+    if(!active) {
+      chosen="";
+      clock.value="23:59";
+      unit.value="level";
+      measure.value="";
+      start.replaceChildren();
+      end.replaceChildren();
+    }
+  }
+  function select(study,term,history) {
+    plot.replaceChildren();
+    pane.hidden=false;
+    const periods=study.months;
+    for(const control of [start,end]) {
+      const before=control.value;
+      const caption=control===start?"First · "+periods[0]:"Last · "+periods.at(-1);
+      control.replaceChildren(new Option(caption,""),...periods.map(m=>new Option(m,m)));
+      if(periods.includes(before)) control.value=before;
+    }
+    return laborSeries(study,{term,history,measure:measure.value,unit:unit.value,start:start.value,end:end.value});
+  }
+  function render(s,change) {
+    plot.replaceChildren();
+    const title=tn("p"),selector=tn("select"),buttons=tn("div",undefined,"monitor-controls");
+    const detail=tn("p"),axis=tn("div"),chart=tn("div");
+    detail.setAttribute("aria-live","polite");
+    detail.style.overflowWrap="anywhere";
+    const values=s.points.filter(p=>p.value!==null);
+    const fmt=n=>s.scale==="percent"?n.toFixed(1)+"%":n.toLocaleString("en-US");
+    const label="United States · "+s.group+" · "+s.measure+" · "+s.scale;
+    title.append(tn("strong",label),tn("br"),
+      "BLS JOLTS · Monthly · Seasonally adjusted · Latest eligible estimates through "+s.known+" ET");
+    plot.append(title,tn("p",s.basis+(measure.value?"":" With all measures selected the chart uses the first matching measure."),
+      "val-note"));
+    const marks=new Map();
+    if(values.length) {
+      const lo=Math.min(...values.map(p=>p.value)),hi=Math.max(...values.map(p=>p.value));
+      Object.assign(chart.style,{display:"grid",gridTemplateColumns:"max-content minmax(0,1fr)",columnGap:"6px"});
+      Object.assign(axis.style,{display:"flex",flexDirection:"column",alignItems:"end",height:"148px",
+        justifyContent:lo===hi?"center":"space-between",padding:"5px 0",boxSizing:"border-box"});
+      axis.append(tn("span",fmt(hi)));
+      if(hi!==lo) axis.append(tn("span",fmt(lo)));
+      const make=(tag,attrs={})=>{
+        const item=document.createElementNS("http://www.w3.org/2000/svg",tag);
+        for(const [key,value] of Object.entries(attrs)) item.setAttribute(key,value);
+        return item;
+      };
+      const svg=make("svg",{width:"100%",height:"172",role:"img","aria-label":label+" · "+s.start+" to "+s.end});
+      const x=i=>(s.points.length===1?50:5+90*i/(s.points.length-1))+"%";
+      const y=p=>lo===hi?74:134-120*(p.value-lo)/(hi-lo);
+      for(const h of lo===hi?[74]:[14,134])
+        svg.append(make("line",{x1:0,x2:"100%",y1:h,y2:h,stroke:"var(--border)"}));
+      for(const [i,p] of s.points.entries()) {
+        if(p.value===null) {
+          svg.append(make("line",{x1:x(i),x2:x(i),y1:14,y2:134,stroke:"var(--muted)",
+            "stroke-dasharray":"3 5","data-gap":p.month}));
+          continue;
+        }
+        const prev=s.points[i-1];
+        if(prev && prev.value!==null) svg.append(make("line",{x1:x(i-1),y1:y(prev),x2:x(i),y2:y(p),
+          stroke:"var(--accent)","stroke-width":2,"data-from":prev.month,"data-to":p.month}));
+        const dot=make("circle",{cx:x(i),cy:y(p),r:5,fill:"var(--accent)","data-month":p.month});
+        const tooltip=make("title");
+        tooltip.textContent=p.month+" · "+fmt(p.value)+" · "+p.stage+" · "+p.source.issuedAt;
+        dot.append(tooltip);
+        dot.style.cursor="pointer";
+        dot.onclick=()=>{chosen=selector.value=p.month;inspect(p);};
+        marks.set(p.month,dot);
+      }
+      svg.append(...marks.values());
+      for(const [month,pos,align] of s.start===s.end?[[s.start,"50%","middle"]]:
+        [[s.start,"0","start"],[s.end,"100%","end"]]) {
+        const tick=make("text",{x:pos,y:164,"text-anchor":align,"font-size":12,fill:"var(--text)"});
+        tick.textContent=month;
+        svg.append(tick);
+      }
+      chart.append(axis,svg);
+      plot.append(chart);
+    }
+    for(const reason of new Set(s.points.map(p=>p.reason).filter(Boolean))) {
+      const periods=s.points.filter(p=>p.reason===reason).map(p=>p.month);
+      plot.append(tn("p",periods.join(", ")+" · "+reason,"val-note"));
+    }
+    const choose=tn("label","BLS observation ");
+    selector.setAttribute("aria-label","BLS observation");
+    choose.append(selector);
+    selector.append(...s.points.map(p=>new Option(p.month+(p.reason?" · gap":""),p.month)));
+    const jump=tb("Show BLS row",()=>change(selected,true));
+    buttons.append(choose,jump,tb("Export BLS series",()=>terminalCSV(laborSeriesCSV(s),
+      "jolts-"+s.measure.toLowerCase()+"-"+s.scale+"-"+s.known.slice(0,10)+".csv")));
+    plot.append(buttons,detail);
+    let selected=s.points.find(p=>p.month===chosen)??values.at(-1)??s.points.at(-1);
+    function source(r) {
+      const a=tn("a",r.edition+" · "+r.issuedAt+" ↗");
+      a.href=r.source;
+      a.target="_blank";
+      a.rel="noopener noreferrer";
+      return a;
+    }
+    function inspect(p) {
+      selected=p;
+      for(const [month,dot] of marks) {
+        dot.setAttribute("r",p.month===month?7:5);
+        dot.setAttribute("fill",p.month===month?"var(--ink)":"var(--accent)");
+      }
+      jump.disabled=!!p.reason;
+      const current=p.reason??fmt(p.value)+(s.scale==="percent"?"":" thousand");
+      detail.replaceChildren(tn("strong",p.month+" · "+current));
+      if(!p.reason) {
+        detail.append(" · "+p.stage+" · "+p.table+" · ",source(p.source));
+        if(p.first && p.prior!=null && p.revision!=null) detail.append(tn("br"),"First "+fmt(p.prior)+" · Revision "+
+          (p.revision>0?"+":"")+(s.scale==="percent"?p.revision.toFixed(1):p.revision.toLocaleString("en-US"))+
+          (s.scale==="percent"?" percentage points":" thousand")+" · ",source(p.first));
+        else if(p.first) detail.append(tn("br"),"First estimate unavailable · ",source(p.first));
+      }
+      change(p,false);
+    }
+    selector.onchange=()=>{chosen=selector.value;inspect(s.points[selector.selectedIndex]);};
+    selector.value=selected.month;
+    inspect(selected);
+  }
+  return {pane,clock,timeLabel,select,render,clear,reset};
+}
 
 const accountsGuide={
   "Profit and income bridge":"USD millions. gdp, gdi, discrepancy, domestic, foreign, profits, iva, ccadj, adjusted. Use domestic and rest-of-world profits before adjustments.",
