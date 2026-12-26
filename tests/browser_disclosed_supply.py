@@ -23,6 +23,7 @@ with sync_playwright() as pw:
         panel.locator("summary").press("Enter")
         expect(panel.locator("input[type=file]")).to_have_count(0)
         expect(panel.get_by_role("status")).to_contain_text("USD millions")
+        expect(panel).to_contain_text("access-denied tokens and pending burns")
         body = panel.locator("tbody tr")
         expect(body).to_have_count(8)
         assert body.first.locator("td").all_text_contents() == [
