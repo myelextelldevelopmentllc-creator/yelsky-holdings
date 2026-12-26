@@ -580,11 +580,176 @@ function cropTrade(p,cutoff) {
       "Unexplained = change in outstanding − (net sales − shipped). No cargo inference."].join(" · ")};
 }
 
+// BLS JOLTS archived news releases, Tables 1–6, seasonally adjusted.
+// Release day and number, then month, stage and five separately published
+// rows in laborGroups order. Each row alternates level (000s) and rate (%)
+// in table order. Keep published totals even when rounded parts differ.
+const laborGroups=["Total nonfarm","Total private","Government","Federal","State and local"];
+const laborMeasures=["Openings","Hires","Separations","Quits","Layoffs","Other"];
+
+function publishedLaborReleases(group,cutoff) {
+  const {check,day}=aggregateTools;
+  const index=laborGroups.indexOf(group);
+  check(index>=0 && day(cutoff),"Choose a BLS group and valid cutoff.");
+  const releases=[
+    ["2026-03-13","USDL-26-0439",
+      ["2026-01","Preliminary",
+        [6946,4.2,5294,3.3,5105,3.2,3137,2.0,1631,1.0,337,0.2],
+        [6198,4.4,4976,3.7,4773,3.5,2955,2.2,1558,1.2,260,0.2],
+        [748,3.1,318,1.4,333,1.4,182,0.8,73,0.3,77,0.3],
+        [95,3.4,28,1.0,48,1.8,19,0.7,8,0.3,21,0.8],
+        [653,3.1,290,1.4,285,1.4,163,0.8,66,0.3,56,0.3]]],
+    ["2026-03-31","USDL-26-0579",
+      ["2026-02","Preliminary",
+        [6882,4.2,4849,3.1,4971,3.1,2974,1.9,1721,1.1,277,0.2],
+        [6181,4.4,4523,3.3,4657,3.4,2795,2.1,1653,1.2,210,0.2],
+        [701,2.9,326,1.4,315,1.3,179,0.8,69,0.3,67,0.3],
+        [89,3.2,25,0.9,31,1.2,14,0.5,3,0.1,14,0.5],
+        [612,2.9,301,1.5,283,1.4,165,0.8,66,0.3,53,0.3]],
+      ["2026-01","Revised",
+        [7240,4.4,5347,3.4,5144,3.2,3131,2.0,1660,1.0,352,0.2],
+        [6488,4.6,5026,3.7,4820,3.6,2952,2.2,1591,1.2,277,0.2],
+        [752,3.1,321,1.4,324,1.4,178,0.8,70,0.3,76,0.3],
+        [92,3.3,28,1.0,47,1.7,20,0.7,6,0.2,21,0.8],
+        [660,3.1,293,1.4,277,1.3,159,0.8,63,0.3,55,0.3]]],
+    ["2026-05-05","USDL-26-0683",
+      ["2026-03","Preliminary",
+        [6866,4.1,5554,3.5,5378,3.4,3171,2.0,1867,1.2,339,0.2],
+        [6143,4.3,5236,3.9,5065,3.7,2997,2.2,1794,1.3,274,0.2],
+        [723,3.0,318,1.4,312,1.3,174,0.7,73,0.3,65,0.3],
+        [76,2.8,19,0.7,35,1.3,17,0.6,6,0.2,12,0.5],
+        [647,3.0,298,1.4,278,1.3,158,0.8,67,0.3,53,0.3]],
+      ["2026-02","Revised",
+        [6922,4.2,4899,3.1,5022,3.2,3046,1.9,1714,1.1,263,0.2],
+        [6197,4.4,4567,3.4,4697,3.5,2867,2.1,1637,1.2,193,0.1],
+        [725,3.0,332,1.4,325,1.4,179,0.8,77,0.3,70,0.3],
+        [92,3.3,26,1.0,34,1.3,15,0.5,6,0.2,14,0.5],
+        [633,3.0,306,1.5,291,1.4,164,0.8,71,0.3,56,0.3]]],
+    ["2026-06-02","USDL-26-0783",
+      ["2026-04","Preliminary",
+        [7618,4.6,5116,3.2,4978,3.1,2977,1.9,1692,1.1,310,0.2],
+        [6841,4.8,4794,3.5,4652,3.4,2782,2.1,1617,1.2,253,0.2],
+        [777,3.2,322,1.4,326,1.4,195,0.8,74,0.3,57,0.2],
+        [95,3.4,23,0.9,32,1.2,15,0.6,6,0.2,12,0.5],
+        [682,3.2,299,1.4,294,1.4,180,0.9,69,0.3,45,0.2]],
+      ["2026-03","Revised",
+        [6887,4.2,5535,3.5,5377,3.4,3160,2.0,1884,1.2,333,0.2],
+        [6157,4.4,5217,3.9,5065,3.7,2986,2.2,1811,1.3,269,0.2],
+        [730,3.0,317,1.4,312,1.3,174,0.7,74,0.3,64,0.3],
+        [78,2.8,21,0.8,35,1.3,17,0.6,6,0.2,12,0.5],
+        [652,3.1,296,1.4,277,1.3,158,0.8,68,0.3,52,0.3]]],
+    ["2026-06-30","USDL-26-1123",
+      ["2026-05","Preliminary",
+        [7594,4.6,5170,3.3,5101,3.2,3065,1.9,1708,1.1,328,0.2],
+        [6794,4.8,4811,3.5,4777,3.5,2882,2.1,1623,1.2,272,0.2],
+        [800,3.3,359,1.5,324,1.4,183,0.8,85,0.4,57,0.2],
+        [83,3.0,36,1.3,34,1.3,19,0.7,5,0.2,10,0.4],
+        [717,3.3,323,1.6,290,1.4,164,0.8,80,0.4,47,0.2]],
+      ["2026-04","Revised",
+        [7585,4.6,5215,3.3,5038,3.2,3043,1.9,1667,1.0,328,0.2],
+        [6792,4.8,4888,3.6,4715,3.5,2845,2.1,1596,1.2,274,0.2],
+        [793,3.3,327,1.4,323,1.4,198,0.8,71,0.3,55,0.2],
+        [97,3.5,25,0.9,32,1.2,15,0.6,6,0.2,12,0.4],
+        [697,3.3,302,1.5,291,1.4,183,0.9,65,0.3,43,0.2]]],
+    ["2026-08-04","USDL-26-1289",
+      ["2026-06","Preliminary",
+        [7359,4.4,5348,3.4,5351,3.4,3232,2.0,1766,1.1,353,0.2],
+        [6536,4.6,5027,3.7,5022,3.7,3046,2.2,1681,1.2,294,0.2],
+        [823,3.4,322,1.4,329,1.4,186,0.8,85,0.4,59,0.3],
+        [139,4.9,28,1.0,28,1.0,12,0.5,6,0.2,10,0.4],
+        [684,3.2,294,1.4,301,1.5,174,0.8,79,0.4,49,0.2]],
+      ["2026-05","Revised",
+        [7537,4.5,5252,3.3,5260,3.3,3153,2.0,1761,1.1,346,0.2],
+        [6723,4.7,4909,3.6,4930,3.6,2969,2.2,1676,1.2,285,0.2],
+        [813,3.4,343,1.5,331,1.4,184,0.8,85,0.4,62,0.3],
+        [100,3.6,34,1.3,31,1.2,16,0.6,5,0.2,10,0.4],
+        [713,3.3,309,1.5,300,1.4,168,0.8,80,0.4,52,0.2]]],
+    ["2026-09-01","USDL-26-1432",
+      ["2026-07","Preliminary",
+        [7271,4.4,5054,3.2,5072,3.2,3056,1.9,1666,1.0,350,0.2],
+        [6461,4.5,4758,3.5,4731,3.5,2866,2.1,1582,1.2,283,0.2],
+        [810,3.4,296,1.3,341,1.5,190,0.8,84,0.4,67,0.3],
+        [108,3.9,26,1.0,31,1.1,14,0.5,7,0.2,10,0.4],
+        [702,3.3,270,1.3,311,1.5,176,0.9,78,0.4,57,0.3]],
+      ["2026-06","Revised",
+        [7182,4.3,5332,3.4,5337,3.4,3213,2.0,1785,1.1,340,0.2],
+        [6420,4.5,5016,3.7,5002,3.7,3022,2.2,1700,1.3,279,0.2],
+        [762,3.2,316,1.4,336,1.4,190,0.8,84,0.4,61,0.3],
+        [110,3.9,28,1.0,30,1.1,13,0.5,6,0.2,10,0.4],
+        [652,3.1,288,1.4,306,1.5,177,0.9,78,0.4,51,0.2]]],
+    ["2026-09-29","USDL-26-1547",
+      ["2026-08","Preliminary",
+        [7079,4.3,5192,3.3,5070,3.2,3066,1.9,1641,1.0,363,0.2],
+        [6348,4.5,4846,3.6,4761,3.5,2895,2.1,1567,1.2,300,0.2],
+        [731,3.0,346,1.5,309,1.3,172,0.7,74,0.3,63,0.3],
+        [113,4.0,26,1.0,32,1.2,15,0.5,7,0.2,10,0.4],
+        [618,2.9,320,1.6,277,1.3,157,0.8,67,0.3,53,0.3]],
+      ["2026-07","Revised",
+        [7335,4.4,5146,3.2,5128,3.2,3089,1.9,1702,1.1,337,0.2],
+        [6562,4.6,4847,3.6,4785,3.5,2893,2.1,1617,1.2,274,0.2],
+        [773,3.2,299,1.3,343,1.5,195,0.8,85,0.4,63,0.3],
+        [97,3.5,25,0.9,32,1.2,14,0.5,7,0.2,11,0.4],
+        [676,3.2,274,1.3,312,1.5,181,0.9,79,0.4,52,0.3]]],
+    ["2026-11-03","USDL-26-1630",
+      ["2026-09","Preliminary",
+        [7523,4.5,5402,3.4,5319,3.3,3365,2.1,1641,1.0,313,0.2],
+        [6644,4.7,5078,3.7,4997,3.7,3187,2.3,1559,1.1,250,0.2],
+        [880,3.6,324,1.4,322,1.4,178,0.8,82,0.4,62,0.3],
+        [104,3.7,28,1.0,31,1.1,16,0.6,5,0.2,10,0.4],
+        [776,3.6,297,1.4,292,1.4,162,0.8,78,0.4,52,0.3]],
+      ["2026-08","Revised",
+        [7190,4.3,5271,3.3,5175,3.3,3044,1.9,1768,1.1,363,0.2],
+        [6408,4.5,4923,3.6,4871,3.6,2876,2.1,1693,1.2,302,0.2],
+        [782,3.2,348,1.5,304,1.3,168,0.7,75,0.3,61,0.3],
+        [114,4.1,28,1.0,32,1.2,16,0.6,7,0.2,10,0.4],
+        [668,3.1,320,1.6,272,1.3,153,0.7,68,0.3,51,0.2]]],
+    ["2026-12-01","USDL-26-1744",
+      ["2026-10","Preliminary",
+        [7739,4.6,5365,3.4,5202,3.3,3300,2.1,1567,1.0,334,0.2],
+        [6875,4.8,5028,3.7,4853,3.6,3119,2.3,1467,1.1,267,0.2],
+        [864,3.6,338,1.4,349,1.5,181,0.8,100,0.4,67,0.3],
+        [125,4.5,31,1.1,31,1.2,15,0.6,5,0.2,11,0.4],
+        [739,3.5,307,1.5,317,1.5,166,0.8,95,0.5,56,0.3]],
+      ["2026-09","Revised",
+        [7525,4.5,5469,3.4,5400,3.4,3434,2.2,1657,1.0,308,0.2],
+        [6653,4.7,5156,3.8,5087,3.7,3267,2.4,1573,1.2,246,0.2],
+        [871,3.6,314,1.3,313,1.3,167,0.7,84,0.4,62,0.3],
+        [97,3.5,28,1.0,32,1.2,16,0.6,5,0.2,11,0.4],
+        [775,3.6,286,1.4,281,1.4,151,0.7,79,0.4,51,0.2]]]
+  ];
+  const rows=[],sources=new Map();
+  for (const [issued,edition,...months] of releases) {
+    if (issued>cutoff) continue;
+    const stamp=issued.slice(5,7)+issued.slice(8)+issued.slice(0,4);
+    const source="https://www.bls.gov/news.release/archives/jolts_"+stamp+".htm";
+    sources.set(issued,{edition,source});
+    for (const [period,stage,...groups] of months) {
+      const values=groups[index];
+      check(groups.length===laborGroups.length && values.length===12 &&
+        values.every((value,i)=>Number.isSafeInteger(i%2?value*10:value)),"Check BLS table precision.");
+      const row={period,stage,issued,known:issued,source,area:"US",category:group};
+      laborMeasures.forEach((measure,i)=>{row[measure]=values.slice(2*i,2*i+2);});
+      rows.push(row);
+    }
+  }
+  if (!rows.length) return {headers:[],rows:[],sources,note:"No archived BLS release was published by this date."};
+  const study=laborVintages({rows,adjustment:"SA",definition:"US · "+group},cutoff,true);
+  const headers=study.headers;
+  const citation=issued=>{
+    const r=sources.get(issued);
+    return [r?.edition??null,r?.source??null];
+  };
+  function csv(selected) {
+    return [["Known through","Area","Group","Adjustment",...headers,"Release ID","Source","First release ID","First source"],
+      ...selected.map(r=>[cutoff,"US",group,"SA",...r,...citation(r[9]),...citation(r[10])])];
+  }
+  return {...study,sources,csv};
+}
+
 // Preserve each released stock/flow series and its published rate independently.
 // The sum of rounded separation components can differ from the reported total.
-function laborVintages(packet,cutoff) {
+function laborVintages(packet,cutoff,published=false) {
   const {check,text,day,number}=aggregateTools;
-  const measures=["Openings","Hires","Separations","Quits","Layoffs","Other"];
   check(day(cutoff) && ["SA","NSA"].includes(packet.adjustment) && Array.isArray(packet.rows) &&
     packet.rows.length && packet.rows.length<=10000,"Supply SA or NSA and 1–10,000 labor releases.");
   const groups=new Map();
@@ -594,7 +759,7 @@ function laborVintages(packet,cutoff) {
     check(text(r.area) && text(r.category) && text(r.source) && text(r.period) && day(r.period+"-01") &&
       day(r.issued) && r.period<r.issued.slice(0,7) && r.issued<=r.known &&
       (r.adjustment===undefined || r.adjustment===packet.adjustment),"Check labor scope, completed month, adjustment and release.");
-    for(const m of measures) {
+    for(const m of laborMeasures) {
       const v=r[m];
       check(Array.isArray(v) && v.length===2 && v.every(n=>n===null || number(n) && n>=0) &&
         (m!=="Openings" || v[1]===null || v[1]<=100),"Supply "+m+" as [level in thousands, published percent] or use null for missing fields.");
@@ -605,19 +770,38 @@ function laborVintages(packet,cutoff) {
     versions.set(r.issued,r);
     groups.set(key,versions);
   }
-  const rows=[];
+  const rows=[],history=[];
   for(const group of groups.values()) {
     const versions=[...group.values()].sort((a,b)=>a.issued.localeCompare(b.issued));
     const now=versions.at(-1), first=versions[0];
     const diff=(m,k)=>now===first || first[m][k]===null || now[m][k]===null?null:
       Number((now[m][k]-first[m][k]).toFixed(8));
-    for(const m of measures) {
+    for(const [i,m] of laborMeasures.entries()) {
+      if (published) {
+        const line=(r,prior)=>[r.period,m,r.stage,...r[m],prior?diff(m,0):null,prior?diff(m,1):null,
+          prior?prior[m][0]:null,prior?prior[m][1]:null,r.issued,prior?.issued??null,"Table "+(i+1)];
+        const latest=line(now,now===first?null:first);
+        rows.push(latest);
+        history.push(latest);
+        if (now!==first) history.push(line(first,null));
+        continue;
+      }
       rows.push([now.period,now.area,now.category,m,now[m][0],now[m][1],diff(m,0),diff(m,1),
         now.issued,now.known,now.source,first===now?null:first.issued,first===now?null:first.known,
         first===now?null:first.source]);
     }
   }
   rows.sort((a,b)=>b[0].localeCompare(a[0]));
+  if (published) {
+    const headers=["Month","Measure","Status","Level (000s)","Rate %","Δ level (000s)","Δ rate (pp)",
+      "First level (000s)","First rate %","Issued","First issued","BLS table"];
+    history.sort((a,b)=>b[0].localeCompare(a[0]));
+    return {headers,rows,historyView:{headers,rows:history,note:"Preliminary and revised observations shown separately."},
+      note:"BLS JOLTS archive · "+packet.definition+" · Seasonally adjusted. "+
+        "Revisions compare each month’s first estimate with the next bulletin. A dash means no comparison. "+
+        "Openings are measured on the last business day. Hires and separations are monthly flows. "+
+        "Rates are published percentages. Changes are in thousands and percentage points (pp)."};
+  }
   return {headers:["Month","Area","Group","Measure","Level (000s)","Rate %","Δ level (000s)","Δ rate (pp)",
     "Issued","Known","Source","First issued","First known","First source"],rows,
     note:"JOLTS · "+packet.definition+" · "+packet.adjustment+

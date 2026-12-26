@@ -1,6 +1,35 @@
 # JOLTS release comparison
 
-YEL-MACRO-066 extends the Markets and banking aggregate reader under Macro. Select JOLTS revisions or load a matching local file. This complements the existing official series. The comparison does not refresh automatically.
+YEL-MACRO-066 is in **Macro → Markets, banking, sector exposure and physical activity**. Select **BLS release comparisons** or choose **JOLTS revisions** under Analysis. The published comparison opens without a file or a provider request.
+
+## Published releases
+
+The comparison uses the [BLS archive](https://www.bls.gov/bls/news-release/jolts.htm) for January through October 2026. Each bulletin was issued at 10 a.m. Eastern. **Known through** includes that day and cannot exceed the report date. Earlier cutoffs remove later amounts, revisions, references and links from the table and CSV.
+
+The selected US groups are total nonfarm, total private, government, federal, and state and local. They overlap. Government includes federal and state and local employers. Use the published totals to avoid double counting or rounding errors.
+
+Each row pairs the seasonally adjusted level in thousands with its published rate in percent. Openings are a stock on the last business day. Hires and separations are monthly flows. The openings rate uses employment plus openings in the denominator. The other rates use employment. Quits, layoffs and discharges, and other separations are components of total separations. In October, the components total 5,201 thousand after rounding. BLS reports total separations of 5,202 thousand.
+
+The **Issued** and **First issued** links open the relevant bulletin. Tables 1–6 correspond to openings, hires, total separations, quits, layoffs and discharges, and other separations. Each month starts with the preliminary estimate. The next bulletin supplies the revised estimate. The comparison stops there. Subsequent annual benchmarking can change historical values. A dash indicates no eligible comparison. A zero indicates no change at published precision.
+
+| Observation | Preliminary release | BLS release ID |
+|---|---|---|
+| January | [March 13](https://www.bls.gov/news.release/archives/jolts_03132026.htm) | USDL-26-0439 |
+| February | [March 31](https://www.bls.gov/news.release/archives/jolts_03312026.htm) | USDL-26-0579 |
+| March | [May 5](https://www.bls.gov/news.release/archives/jolts_05052026.htm) | USDL-26-0683 |
+| April | [June 2](https://www.bls.gov/news.release/archives/jolts_06022026.htm) | USDL-26-0783 |
+| May | [June 30](https://www.bls.gov/news.release/archives/jolts_06302026.htm) | USDL-26-1123 |
+| June | [August 4](https://www.bls.gov/news.release/archives/jolts_08042026.htm) | USDL-26-1289 |
+| July | [September 1](https://www.bls.gov/news.release/archives/jolts_09012026.htm) | USDL-26-1432 |
+| August | [September 29](https://www.bls.gov/news.release/archives/jolts_09292026.htm) | USDL-26-1547 |
+| September | [November 3](https://www.bls.gov/news.release/archives/jolts_11032026.htm) | USDL-26-1630 |
+| October | [December 1](https://www.bls.gov/news.release/archives/jolts_12012026.htm) | USDL-26-1744 |
+
+Through December 1 each group has 60 latest observations and 114 entries in **Release history**. October has only its preliminary release in this archive. **Find rows** searches the table, including release dates. **Export BLS rows** downloads all matching rows across pages in the selected view with group, cutoff, units, adjustment, bulletin IDs and links. The archive does not refresh automatically.
+
+## Optional private comparisons
+
+Open **Use a private research file** for authorized local extracts. Loading a file clears the BLS links and export. Reopening the public comparison clears the file. No private data is sent to BLS.
 
 Use analysis JOLTS revisions, a definition, adjustment SA or NSA, and rows. Each row needs area, category, period YYYY-MM, issued and known ISO dates, source, and Openings, Hires, Separations, Quits, Layoffs and Other. Each measure is a pair of level in thousands and published rate in percent, with null for either missing value. Separations means total separations. Layoffs includes discharges. Other means other separations. Do not sum rounded pieces to reconstruct a suppressed total. Use one consistent definition and adjustment per file.
 
@@ -19,12 +48,12 @@ BLS seasonally adjusted total nonfarm, September 2026. See Table A and Tables 4�
 | Layoffs and discharges | 1,641 | 1,657 | 0.0 |
 | Other separations | 313 | 308 | 0.0 |
 
-Run `node tests/test_labor_vintages.cjs` and `python3 tests/browser_labor_vintages.py http://127.0.0.1:PORT/` against a loopback browser_financials fixture. Optional second argument saves the [synthetic desktop capture](design/review/labor-vintages.png). Full automated series and vintage coverage, independent QA and release remain open.
+Run `node tests/test_labor_vintages.cjs` and `python3 tests/browser_labor_vintages.py http://127.0.0.1:PORT/` against the November 17 browser_financials fixture or the December 25 archive with this UI. The optional second argument saves the [synthetic desktop capture](design/review/labor-vintages.png).
 
-## Published observations without a file
+## Latest published series
 
 Use Macro → Official series or View published JOLTS in the comparison reader. The public series response also supplies the monthly labor table. No private browser grant, upload or additional provider request is required. Choose a month to compare with the immediately preceding calendar month. Levels are in thousands, rates in percent and changes in rates in percentage points. Empty cells indicate gaps. Published BLS rates are never derived from counts.
 
-The 19 December 2026 archived response contains four October levels. The expanded refresh can supply all six seasonally adjusted levels and their rates after Worker validation and publication. A single snapshot cannot establish earlier release vintages. Use the optional authorized comparison file for that analysis. Private data stays separate.
+The 19 December 2026 archived response contains four October levels. The expanded refresh can supply all six seasonally adjusted levels and their rates after Worker validation and publication. A single snapshot cannot establish earlier release vintages. Use **BLS release comparisons** for the dated archive or a separate authorized file for other releases.
 
 Run tests/browser_online_labor.py against a loopback fixture, optionally supplying the public checked/series JSON receipt as a second argument. The latter exercises the actual four-level snapshot without contacting providers.
