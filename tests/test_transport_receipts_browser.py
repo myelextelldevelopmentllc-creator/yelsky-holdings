@@ -45,6 +45,9 @@ class TransportReceiptBrowser(unittest.TestCase):
                     for width in (320, 390, 1280, 1440, 1920, 2560, 3440):
                         with self.subTest(width=width):
                             self.check(browser, f"http://127.0.0.1:{server.server_port}/", width)
+                    for width in (390, 1440):
+                        with self.subTest(refresh_width=width):
+                            self.check_refreshes(browser, f"http://127.0.0.1:{server.server_port}/", width)
                     browser.close()
                 finally:
                     server.shutdown()
@@ -162,6 +165,83 @@ class TransportReceiptBrowser(unittest.TestCase):
             self.assertEqual(calls, [endpoint] * 6 + [host+"trains", host+"flights"])
             panel.get_by_text("Stop", exact=True).click()
             expect(panel.locator("svg circle")).to_have_count(0)
+            self.assertFalse(errors, errors)
+        finally:
+            page.close()
+
+    def check_refreshes(self, browser, origin, width):
+        """One feed selection, two conflicting orders and a long provider hold."""
+        page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
+        page.set_default_timeout(15000)
+        errors, calls = [], []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        endpoint = "https://yelsky-connected.myel-extelldevelopmentllc.workers.dev/vessels"
+        stamp = 1798000000000
+        identifier = "MMSI 230001234"
+        first, second = (26, 27) if width == 1440 else (27, 26)
+        sequence = [(0, 25), (60, first), (60, second), (30, 28), (240, 29), None, (2280, 30)]
+
+        def intercept(route):
+            url = route.request.url
+            if url.startswith(origin):
+                return route.continue_()
+            if url != endpoint:
+                return route.abort()
+            n = len(calls)
+            calls.append(url)
+            headers = {"Access-Control-Allow-Origin": "*"}
+            if sequence[n] is None:
+                return route.fulfill(status=429, headers={**headers, "Retry-After": "1980",
+                                      "Access-Control-Expose-Headers": "Retry-After"})
+            second_seen, longitude = sequence[n]
+            point = {"id": identifier, "lon": longitude, "lat": 60, "time": stamp+second_seen*1000}
+            return route.fulfill(headers=headers, json={"kind": "vessels", "interval": 60,
+                                 "retrieved": stamp+(n*60 if n < 6 else 2280)*1000, "rows": [point]})
+
+        def advance(second_now, by_seconds, request=True):
+            page.evaluate("t => { Date.now = () => t; }", stamp+second_now*1000)
+            if request:
+                with page.expect_response(endpoint):
+                    page.clock.fast_forward(by_seconds*1000)
+            else:
+                page.clock.fast_forward(by_seconds*1000)
+
+        page.route("**/*", intercept)
+        page.clock.install()
+        try:
+            page.goto(origin+"#atlas")
+            page.evaluate("t => { Date.now = () => t; }", stamp)
+            panel = page.locator("#live-traffic")
+            panel.locator("summary").first.click()
+            panel.locator("#track-vessels").click()
+            panel.get_by_role("button", name=identifier, exact=True).click()
+            expect(panel).to_contain_text("1 observed point")
+            advance(60, 60)
+            expect(panel).to_contain_text("2 observed points")
+            expect(panel).to_contain_text(f"{first}.0000° E")
+            for second_now, reason in [(120, "conflicting reports (1)"), (180, "Older reports omitted")]:
+                advance(second_now, 60)
+                expect(panel.locator("[role=status]")).to_contain_text(reason)
+                expect(panel.locator("svg circle, tbody tr")).to_have_count(0)
+            advance(240, 60)
+            expect(panel).to_contain_text("3 observed points")
+            expect(panel).to_contain_text("29.0000° E")
+            expect(panel.locator("tbody tr:has(button) td").nth(2)).to_have_text("29.0000")
+            panel.get_by_text("Observed positions · UTC", exact=True).click()
+            expect(panel.locator("details tbody tr td:nth-child(3)")).to_have_text(
+                ["25.0000", "28.0000", "29.0000"])
+            path = panel.locator('svg path[stroke="var(--gold)"]').get_attribute("d")
+            self.assertEqual(path.count("M"), 2)
+            advance(300, 60)
+            expect(panel.locator("[role=status]")).to_contain_text("Retrying in 1980 seconds")
+            advance(2150, 1850, request=False)
+            expect(panel.locator("svg circle, tbody tr")).to_have_count(0)
+            self.assertEqual(calls, [endpoint]*6)
+            advance(2280, 130)
+            expect(panel).to_contain_text("1 observed point")
+            expect(panel).to_contain_text("30.0000° E")
+            expect(panel.locator("details tbody tr")).to_have_count(0)
+            self.assertEqual(calls, [endpoint]*7)
             self.assertFalse(errors, errors)
         finally:
             page.close()
