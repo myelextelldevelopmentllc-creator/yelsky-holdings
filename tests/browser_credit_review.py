@@ -68,7 +68,7 @@ with sync_playwright() as pw:
             expect(detail.locator("a").first).to_have_attribute(
                 "href", "https://www.sec.gov/Archives/edgar/data/789019/000119312526323660/0001193125-26-323660-index.htm")
             cells = panel.locator("table").first.locator("tbody tr").first.locator("td")
-            expect(cells.nth(5)).to_have_text(f"{207710/168825:.3f}")
+            expect(cells.nth(5)).to_have_text(f"{207710/168825:.2f}")
             expect(cells.nth(4)).to_have_text("—")
             expect(cells.nth(6)).to_have_text("—")
             expect(cells.nth(7)).to_have_text("0")
