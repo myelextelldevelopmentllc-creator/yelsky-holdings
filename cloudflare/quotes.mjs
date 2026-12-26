@@ -47,19 +47,62 @@ function publishable(id,rows,day) {
   }
   return id!=="power"||Date.parse(day)-Date.parse(previous+"-01")<=370*86400000;
 }
+// This is a separate, owner-only wire format. Never echo raw report fields,
+// even to an approved device. Keep these names in sync with source_refresh.
+const checkNames=new Set(("AISStream Alpaca Alpha BEA BLS CDS CDSE Census Comtrade CourtListener DART DONKI EDINET "+
+  "EIA EPO Earthdata Ember FINRA FIRMS FMP FRED Finnhub GFW GridStatus Massive NOAA OpenAI OpenAlex OpenFIGI "+
+  "SEC Twelve UK UKstream USGS USITC WTO cg cmc sam tiingo").split(" "));
+const publishers={
+  FRED:["wti","brent","gas","t3m","t2y","t10y","t30y","fedFunds","m2"],
+  BLS:["CPI","payroll","unemployment","openings","hires","quits","layoffs","separations","otherSeparations",
+    "openingsRate","hiresRate","separationsRate","quitsRate","layoffsRate","otherSeparationsRate","earnings","cityPower","PPI"],
+  BEA:["gdp"],EIA:["power"],Census:["population","income","home","rent","units"],DONKI:["cme"]
+};
+const checkStatus=/^(?:[345][0-9]{2}|series|metadata|sample|limited|rights|retiring|mapping|auth|absent|check|network|schema)$/;
+function ownerCheck(data,published) {
+  const {checked,sources,elapsed_ms:timings,issues={}}=data;
+  if(!sources||typeof sources!=="object"||Array.isArray(sources)||
+     !issues||typeof issues!=="object"||Array.isArray(issues)) throw Error();
+  const names=Object.keys(sources).sort();
+  if(!names.length||names.some(name=>!checkNames.has(name))||
+     Object.keys(issues).some(name=>!Object.hasOwn(sources,name))||
+     (timings!==undefined&&(!Array.isArray(timings)||timings.length!==names.length))) throw Error();
+  const out={checked,sources:{},elapsed_ms:{},issues:{},coverage:{}};
+  names.forEach((name,index)=>{
+    const state=sources[name],ms=timings?.[index];
+    if(typeof state!=="string"||!checkStatus.test(state)||
+       (state==="series"&&!Object.hasOwn(publishers,name))) throw Error();
+    out.sources[name]=state;
+    if(ms!=null) {
+      if(!Number.isSafeInteger(ms)||ms<0||ms>600000||["GFW","AISStream"].includes(name)||
+         ["absent","rights","retiring"].includes(state)) throw Error();
+      out.elapsed_ms[name]=ms;
+    }
+    if(Object.hasOwn(issues,name)) {
+      if(!/^[345]\d{2}$/.test(state)||["GFW","AISStream"].includes(name)||
+         !["gateway","rejected"].includes(issues[name])) throw Error();
+      out.issues[name]=issues[name];
+    }
+    if(Object.hasOwn(publishers,name)) {
+      const fields=publishers[name];
+      out.coverage[name]=[fields.filter(id=>Object.hasOwn(published,id)).length,fields.length];
+    }
+  });
+  return out;
+}
 function report(env,headers,privateView=false) {
   try {
-    const {checked,series,sources}=JSON.parse(env.SOURCE_REPORT);
+    const data=JSON.parse(env.SOURCE_REPORT),{checked,series}=data;
     if(typeof checked!=="string"||
-       !/^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|\+00:00)$/.test(checked)) throw Error();
+       !/^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(checked)) throw Error();
     const asOf=Date.parse(checked),day=checked.slice(0,10);
     if(!Number.isFinite(asOf)||asOf>Date.now()+60000||!new Date(asOf).toISOString().startsWith(day)) throw Error();
-    if(privateView) return Response.json({checked,sources},{headers});
     if(!series||typeof series!=="object"||Array.isArray(series)) throw Error();
     const published={};
     for(const id of metrics) {
       if(Object.hasOwn(series,id)&&publishable(id,series[id],day)) published[id]=series[id];
     }
+    if(privateView) return Response.json(ownerCheck(data,published),{headers});
     return Response.json({checked:new Date(asOf).toISOString(),series:published},{headers});
   } catch {return new Response(null,{status:503,headers});}
 }

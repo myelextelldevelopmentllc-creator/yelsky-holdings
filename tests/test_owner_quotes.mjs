@@ -54,6 +54,37 @@ assert.equal((await stats("series?token=bad")).status,400);
 assert.equal(count,1);
 console.log("Public indicator allowlist, malformed records, staging scope and owner-only diagnostics passed");
 
+// Reconstruct the private receipt from the compact sorted vector without
+// exposing unknown keys, raw exception data or the public values.
+const probe={checked:"2026-03-01T00:00:00Z",sources:{WTO:"400",BLS:"check",EIA:"403",GFW:"rights",FMP:"sample"},
+  elapsed_ms:[0,134,295,null,600000],issues:{EIA:"gateway"},other:"must-not-escape",
+  series:{CPI:[["2026-01",210]],power:[["2026-01","bad"]],unknown:"private"}};
+env.SOURCE_REPORT=JSON.stringify(probe);
+const response=await stats("availability",secret);
+assert.equal(response.status,200);
+assert.match(response.headers.get("cache-control"),/no-store/);
+assert.deepEqual(await response.json(),{checked:probe.checked,sources:probe.sources,issues:probe.issues,
+  elapsed_ms:{BLS:0,EIA:134,FMP:295,WTO:600000},coverage:{BLS:[1,18],EIA:[0,1]}});
+const safe={checked:"2026-03-01T00:00:00.000Z",series:{CPI:[["2026-01",210]]}};
+assert.deepEqual(await (await stats("series")).json(),safe);
+for(const invalid of [
+  {sources:null},{sources:["sample"]},{sources:{...probe.sources,providerUrl:"check"}},
+  {sources:{...probe.sources,constructor:"sample"}},{sources:{...probe.sources,["__proto__"]:"sample"}},
+  {sources:{...probe.sources,EIA:"private"}},{sources:{...probe.sources,FMP:"series"}},
+  {sources:{...probe.sources,FMP:["sample"]}},{elapsed_ms:{EIA:1}},{elapsed_ms:[1]},
+  {elapsed_ms:[0,601000,2,null,1]},{elapsed_ms:[0,1.5,2,null,1]},{elapsed_ms:[0,-1,2,null,1]},
+  {elapsed_ms:[0,1,2,3,4]},{elapsed_ms:[0,"1",2,null,1]},{elapsed_ms:[0,false,2,null,1]},
+  {issues:{EIA:"private"}},{issues:{unknown:"gateway"}},{issues:{BLS:"gateway"}},{issues:[]},
+]) {
+  env.SOURCE_REPORT=JSON.stringify({...probe,...invalid});
+  const denied=await stats("availability",secret);
+  assert.equal(denied.status,503);
+  assert.equal(await denied.text(),"");
+  assert.equal((await stats("availability")).status,401);
+  assert.deepEqual(await (await stats("series")).json(),safe);
+}
+console.log("Owner probe budget, optional timing, coverage, malformed data and anonymous isolation passed");
+
 let lookups=0;
 globalThis.fetch=async (url,init)=>{
   lookups++;
