@@ -21,20 +21,85 @@ function marketQuestionPassages(question, passages, limit = 8) {
   }
   return selected;
 }
+// Older reports retain their original evidence packet. Recheck the report
+// identity and public dates before displaying any numbers or publisher links.
+function marketQuestionEvidence(report) {
+  const packet=report?.market_evidence, cutoff=report?.as_of;
+  const day=value=>typeof value==="string" && value>="0001-01-01" && /^\d{4}-\d\d-\d\d$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
+  const unavailable={benchmarks:{},series:[],headlines:[],limits:["No matching dated market evidence for this report."]};
+  if(!day(cutoff) || packet?.version!==1 || packet.as_of!==cutoff ||
+      typeof report.snapshot_id!=="string" || !report.snapshot_id || packet.snapshot_id!==report.snapshot_id)
+    return unavailable;
+  const stamp=value=>{
+    if(typeof value!=="string" || !day(value.slice(0,10)) ||
+        !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value))
+      return null;
+    const instant=Date.parse(value);
+    if(!Number.isFinite(instant)) return null;
+    const utc=new Date(instant).toISOString();
+    if(!day(utc.slice(0,10))) return null;
+    // Date.parse drops microseconds. Keep the source fraction for comparisons.
+    const fraction=(value.match(/\.(\d+)/)?.[1]||"").padEnd(6,"0");
+    const text=utc.slice(0,19)+(fraction==="000000"?"":"."+fraction)+"Z";
+    return {text,date:utc.slice(0,10),ms:instant,micros:Number(fraction.slice(3))};
+  };
+  const status=(feed,claimed)=>typeof feed?.status==="string" && feed.status!=="available"?feed.status:
+    typeof claimed==="string"?claimed:"unavailable";
+  let macro_status=status(report.macro,packet.macro_status);
+  let news_status=status(report.news,packet.news_status);
+  const observed=stamp(packet.macro_retrieved_at_utc), received=stamp(report.news?.retrieved_at_utc);
+  if(macro_status==="available" && packet.macro_retrieved_at_utc!=null && (!observed || observed.date>cutoff))
+    macro_status="unavailable";
+  if(news_status==="available" && report.news?.retrieved_at_utc!=null) {
+    if(!received) news_status="unavailable";
+    else if(received.date>cutoff) news_status="after_cutoff";
+  }
+  const benchmarks={},series=[],headlines=[];
+  for(const code of ["SPY","QQQ","DIA","IWM"]) {
+    const quote=packet.benchmarks?.[code];
+    if(day(quote?.as_of) && quote.as_of<=cutoff && Number.isFinite(quote.close) && quote.close>0)
+      benchmarks[code]=quote;
+  }
+  const eligible=p=>day(p?.date) && p.date<=(observed?.date||cutoff) && Number.isFinite(p.value);
+  if(macro_status==="available" && Array.isArray(packet.series)) for(const item of packet.series.slice(0,12)) {
+    if(typeof item?.id!=="string" || !item.id.trim() || (item.status!=null && item.status!=="available") ||
+        !eligible(item.latest)) continue;
+    const window=["UNRATE","CPIAUCSL","FEDFUNDS","GDPC1"].includes(item.id)?90:30;
+    const comparison=eligible(item.comparison) &&
+      Date.parse(item.latest.date)-Date.parse(item.comparison.date)>=window*86400000?item.comparison:null;
+    series.push({...item,status:"available",comparison});
+  }
+  if(news_status==="available" && Array.isArray(packet.headlines)) for(const item of packet.headlines) {
+    const published=stamp(item?.published_at_utc);
+    if(!published || published.date>cutoff || typeof item.title!=="string" || !item.title.trim()) continue;
+    if(received) {
+      const age=(received.ms-published.ms)*1000+received.micros-published.micros;
+      if(age<0 || age>14*86400000000) continue;
+    }
+    headlines.push({...item,published_at_utc:published.text});
+    if(headlines.length===6) break;
+  }
+  const limits=Array.isArray(packet.limits)?packet.limits.filter(s=>typeof s==="string").map(s=>
+    /^(Only one dated close per broad-market ETF|Each covered ETF has one dated close|No dated ETF closes are available)/.test(s)?
+      "No verified multi-day index return or drawdown is available.":s):[];
+  return {as_of:cutoff,macro_status,news_status,benchmarks,series,headlines,limits};
+}
+
 function marketQuestionReview() {
   enforceBrainEligibility();
   const question = $('brain-market-question').value.trim();
   const host = $('brain-market-evidence'), status = $('brain-market-status');
   host.replaceChildren();
   if (!question) { status.textContent = 'Enter a market question first.'; return false; }
-  const packet = report.market_evidence || {};
+  const packet = marketQuestionEvidence(report);
   marketQuestionSources = marketQuestionPassages(question, brainPassages);
   status.textContent = 'Evidence review · snapshot ' + (packet.as_of || report.as_of) +
     ' · ' + marketQuestionSources.length + ' relevant Brain passages selected from ' +
     brainPassages.length + ' imported passages.';
   host.append(tn('h4', 'What the evidence can support'));
   if (/crash|sell.?off|bear market|recession/i.test(question))
-    host.append(tn('p', 'Insufficient evidence to decide whether a market crash is beginning. A single dated ETF close is not a trend. Review credit and economic changes below, then obtain verified multi-day index returns, breadth, volatility and current primary releases before making a stronger claim.', 'val-alert'));
+    host.append(tn('p', 'Insufficient evidence to decide whether a market crash is beginning. Assessing a trend requires verified multi-day index returns, breadth, volatility and current primary releases.', 'val-alert'));
   else host.append(tn('p', 'These are dated observations and historical research leads. Hosted AI is disabled; verify these observations against original sources.', 'val-note'));
   host.append(tn('p', 'Macro feed: ' + (packet.macro_status || 'unavailable') +
     ' · News feed: ' + (packet.news_status || 'unavailable') +
@@ -53,9 +118,9 @@ function marketQuestionReview() {
     if (!Number.isFinite(latest?.value)) continue;
     const change = Number.isFinite(comparison?.value) ?
       ' · prior ' + comparison.value + ' on ' + comparison.date : ' · comparison unavailable';
-    const line = tn('p', item.label + ': ' + latest.value + ' (' + item.units + ') on ' +
+    const line = tn('p', (item.label || item.id) + ' · ' + latest.value + ' (' + (item.units || 'units unavailable') + ') on ' +
       latest.date + change + ' · ' + item.status, 'val-note');
-    if (typeof item.source === 'string' && /^https:\/\/fred\.stlouisfed\.org\/series\//.test(item.source)) {
+    if (/^[A-Z0-9_]+$/.test(item.id) && item.source === 'https://fred.stlouisfed.org/series/' + item.id) {
       const link = tn('a', 'FRED source ↗'); link.href = item.source;
       link.target = '_blank'; link.rel = 'noopener noreferrer'; line.append(' ', link);
     }
