@@ -331,7 +331,8 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
   const aligned=(i,...keys)=>!receipts[i+1] ||
     keys.every(key=>adjacentFiscalStart(lines[i]?.get(key),receipts[i+1].period));
   const comparable=(...keys)=>[0,1].every(i=>together(i,...keys) && aligned(i,...keys)) &&
-    keys.every(key=>lines[0].get(key).tag===lines[1].get(key).tag);
+    keys.every(key=>lines[0].get(key).tag===lines[1].get(key).tag &&
+      !receipts[0].presentation?.fields.includes(key));
   const ratio=(a,b)=>finite(a)&&finite(b)&&b>0&&finite(a/b)?a/b:null;
   const diff=(a,b)=>finite(a)&&finite(b)?a-b:null;
   const mean=(a,b)=>finite(a)&&finite(b)&&a>0&&b>0?(a+b)/2:null;
@@ -374,10 +375,9 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
     market>0?ratio(market,a.liabilities):null,ratio(a.revenue,a.assets)];
   const z=manufacturing && together(0,"current_assets","current_liabilities","assets","retained_earnings",
     "operating_income","liabilities","revenue") && zParts.every(finite)?zParts.reduce((s,v,i)=>s+v*[1.2,1.4,3.3,.6,1][i],0):null;
-  // The adjacent cash table must not restore a fact rejected above.
-  const checked=periods.map((p,i)=>({...p,evidence:Object.fromEntries(
-    [...lines[i].keys()].map(key=>[key,p.evidence[key]]))}));
-  const cashChecks=annualCashChecks(checked,cutoff,cik);
+  // Use the same annual receipts as the score. Presentation breaks
+  // withhold changes, while each comparable year's amount remains visible.
+  const cashChecks=annualCashChecks(periods,cutoff,cik,receipts);
   return {period:periods[0].period_end,prior:periods[1]?.period_end,cashChecks,flags,score,z,evidence,
     driverReason:drivers.reason,values:[
     ["Current ratio",current(0)],["Working capital · USD",wc],
@@ -389,7 +389,7 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
 
 // Compare adjacent annual USD observations, retaining each filing receipt.
 // The published history contains the latest eligible version at report cutoff.
-function annualCashChecks(history,cutoff,cik) {
+function annualCashChecks(history,cutoff,cik,checked) {
   const valid=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
     Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
   if (!valid(cutoff) || typeof cik!=="string" || !/^\d{10}$/.test(cik) || !Number(cik) || !Array.isArray(history) ||
@@ -428,9 +428,16 @@ function annualCashChecks(history,cutoff,cik) {
       if(span<350 || span>380){ years.length=i;break; }
     }
   }
+  const receipts=checked ?? (typeof annualReceipts==="function" ?
+    annualReceipts({cik,history:years},cutoff) : null);
   function read(i,name){
     const prior=name==="prior_assets", key=prior?"assets":name;
-    const y=years[i+Number(prior)], proof=y?.evidence?.[key], value=y?.values?.[key];
+    const j=i+Number(prior), y=years[j], proof=y?.evidence?.[key], value=y?.values?.[key];
+    if(receipts) {
+      const r=receipts[j], line=r?.lines.find(l=>l.key===key);
+      if(!line?.url || r.period!==y?.period_end || line.value!==value ||
+          line.accession!==proof?.accession || line.filed!==proof?.filed) return null;
+    }
     if (!Number.isFinite(value) || !tags[key].includes(proof?.tag) || !valid(proof.filed) ||
         proof.filed<y.period_end || proof.filed>=cutoff || typeof proof.accession!=="string" ||
         !/^\d{10}-\d{2}-\d{6}$/.test(proof.accession) || !Number(proof.accession.slice(0,10)) ||
@@ -477,11 +484,17 @@ function annualCashChecks(history,cutoff,cik) {
       if(inputs.some(x=>x.prior) && !aligned(i,inputs))
         return {value:null,reason:"Fiscal start differs from opening balance"};
       const value=calc(...inputs.map(x=>x.value));
+      if(keys.includes("capex") && keys.includes("operating_cash") &&
+          (receipts?.[i]?.fcfConflict || Object.hasOwn(years[i].annual_exclusions||{},"free_cash_flow") ||
+           Object.hasOwn(years[i].values,"free_cash_flow") && years[i].values.free_cash_flow!==value))
+        return {value:null,reason:"Stored free cash flow conflicts with its inputs or was excluded"};
       return Number.isFinite(value)?{value,inputs}:{value:null,reason:"Check denominator, sign or range"};
     };
     const now=cell(0), prior=cell(1);
     let reason=now.reason || (!years[1]?"No adjacent year":prior.reason);
     if(!reason && wrongIssuer(years[2]) && prior.inputs.some(x=>x.start!=null)) reason="Issuer mismatch";
+    if(!reason && keys.some(key=>receipts?.[0]?.presentation?.fields.includes(key)))
+      reason="Reporting scope changed";
     if(!reason && now.inputs.some((x,i)=>x.tag!==prior.inputs[i].tag)) reason="Tag changed";
     if(!reason && (!aligned(0,now.inputs) || !aligned(1,prior.inputs)))
       reason="Fiscal start differs";
