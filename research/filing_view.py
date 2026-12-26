@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from .metrics import TAGS, ANNUAL
 
 
-def _comparative_flows(candidates, selected, filing, cik):
+def _comparative_flows(candidates, selected, filing, cik, excluded):
     """Keep a prior-year comparison only when this same 10-Q supplies both legs.
 
     The current-period fact index stays independent. A different version, tag,
@@ -32,8 +32,20 @@ def _comparative_flows(candidates, selected, filing, cik):
         # Equivalent repeated frames are harmless. Conflicting records are not.
         identity = (fact["start"], fact["end"], fact["value"], form, fact["filed"])
         group[identity] = (fact, form)
+    # A segment and the issuer total can both have a valid revenue QName.
+    # A matching tag on one leg does not resolve a disagreement on the other.
+    conflicts = set()
+    for basis in ("three_months", "year_to_date"):
+        alternatives = [group for (key, span, _), (_, group) in groups.items()
+                        if key == "revenue" and span == basis and group]
+        if (("revenue", basis) in selected and len(alternatives) > 1
+                and len({point for group in alternatives for point in group}) > 1):
+            conflicts.add(("revenue", basis))
+            excluded.append({"key": "revenue", "basis": basis, "reason": "conflicting_prior_revenue"})
     comparisons = []
     for (key, basis, _tag), (current, previous) in sorted(groups.items()):
+        if (key, basis) in conflicts:
+            continue
         if len(current) != 1 or len(previous) != 1:
             continue
         here, here_form = next(iter(current.values()))
@@ -152,6 +164,13 @@ def latest_quarterly_filing(db, cik: str, as_of: str) -> dict:
         rank = max(choices)
         best = choices[rank]
         key, basis = group
+        if key == "revenue" and len(choices) > 1:
+            # Distinct tags can represent one division and the entire issuer
+            # in the same submission. Do not substitute a preferred tag,
+            # an older comparative, or a larger amount for a scope decision.
+            if len({point for source in choices.values() for point in source}) > 1:
+                excluded.append({"key": key, "basis": basis, "reason": "conflicting_revenue_concepts"})
+                continue
         if len(best) != 1:
             excluded.append({"key": key, "basis": basis, "reason": "conflicting_observations"})
             continue
@@ -162,11 +181,12 @@ def latest_quarterly_filing(db, cik: str, as_of: str) -> dict:
             continue
         selected[group] = (rank, item)
 
+    comparative = _comparative_flows(candidates, selected, filing, cik, excluded)
     url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/{accession}-index.html"
     return {'status': 'available', 'form': filing['form'], 'accession': accession,
             'filed': filing['filing_date'], 'period_end': report_date,
             'source_url': url, 'primary_document': filing['primary_document'],
             'facts': [value[1] for _, value in sorted(selected.items())],
             'cik': cik, 'other_observations': other, 'excluded_facts': excluded,
-            'comparative_facts': _comparative_flows(candidates, selected, filing, cik),
+            'comparative_facts': comparative,
             'scope': 'Selected standardized XBRL facts; issuer-specific notes, MD&A, risk factors and complete filing text are not included.'}

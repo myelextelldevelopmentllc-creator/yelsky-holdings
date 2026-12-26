@@ -82,3 +82,45 @@ class InterimFactIdentity(unittest.TestCase):
                 finally:
                     self.db.execute("ROLLBACK TO v")
                     self.db.execute("RELEASE v")
+
+    def _other_sales(self, *, start="2026-01-01", end="2026-09-30", value=44,
+                     tag="RevenueFromContractWithCustomerExcludingAssessedTax", frame="second"):
+        from research.database import import_companyfacts
+        payload = {"cik": 320193, "facts": {"us-gaap": {tag: {"units": {"USD": [
+            {"val": value, "accn": self.acc, "form": "10-Q", "filed": "2026-11-10",
+             "start": start, "end": end, "frame": frame}]}}}}}
+        import_companyfacts(self.db, payload, test_filing_view.meta(payload))
+
+    def test_competing_sales_concepts_do_not_elect_a_segment(self):
+        self.case.add_comparison()
+        self._other_sales()
+        result = self.read()
+        self.assertEqual([(x["basis"], x["value"]) for x in result["facts"]
+                          if x["key"] == "revenue"], [("three_months", 20)])
+        self.assertEqual(result["comparative_facts"], [])
+        self.assertEqual(result["excluded_facts"], [
+            {"key": "revenue", "basis": "year_to_date", "reason": "conflicting_revenue_concepts"}])
+        self.assertIn("shares_outstanding", {x["key"] for x in result["facts"]})
+
+    def test_competing_prior_sales_exclude_comparison_without_removing_current(self):
+        self.case.add_comparison()
+        self._other_sales(start="2025-01-01", end="2025-09-30")
+        result = self.read()
+        self.assertEqual(result["comparative_facts"], [])
+        self.assertEqual(sorted(x["value"] for x in result["facts"] if x["key"] == "revenue"), [20, 60])
+        self.assertIn({"key": "revenue", "basis": "year_to_date", "reason": "conflicting_prior_revenue"},
+                      result["excluded_facts"])
+
+    def test_same_amount_different_boundary_is_ambiguous(self):
+        self._other_sales(start="2026-01-02", value=60, tag="SalesRevenueNet")
+        self.assertNotIn(("revenue", "year_to_date"), {(r["key"], r["basis"]) for r in self.read()["facts"]})
+
+    def test_same_sales_and_dates_are_one_observation_and_preserve_exact_tag_pair(self):
+        self._other_sales(value=60)
+        self._other_sales(start="2025-01-01", end="2025-09-30", value=42)
+        self.case.add_comparison()
+        result = self.read()
+        self.assertEqual(len(result["comparative_facts"]), 1)
+        current = next(r for r in result["facts"] if (r["key"], r["basis"]) == ("revenue", "year_to_date"))
+        self.assertEqual(current["tag"], result["comparative_facts"][0]["tag"])
+        self.assertEqual(result["excluded_facts"], [])
