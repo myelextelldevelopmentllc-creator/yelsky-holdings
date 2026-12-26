@@ -1,6 +1,6 @@
 """Dated, issuer-specific exclusions for changes in statement presentation.
 
-Evidence in docs/ANNUAL_SCOPE_TRANSITIONS.md. This policy only removes
+Evidence in docs/ANNUAL_SCOPE_TRANSITIONS.md and docs/DISCLOSED_BASES.md. This policy only removes
 comparisons. It never edits a reported amount or grants eligibility.
 """
 from __future__ import annotations
@@ -79,6 +79,77 @@ CHANGES = {
 }
 
 
+# FY2021 was the first reviewed annual edition showing 3M's revised
+# pension basis. Do not use its comparative figures at an earlier cutoff.
+_PENSION_RELEASE = "2022-02-09"
+_PENSION_10K = "0000066740-22-000010"
+_PENSION_COLUMNS = {
+    "0001558370-20-000581": ("2020-02-06", 0, {2019}),
+    "0001558370-21-000737": ("2021-02-04", 0, {2019, 2020}),
+    _PENSION_10K: (_PENSION_RELEASE, 1, {2019, 2020, 2021}),
+    "0000066740-23-000014": ("2023-02-08", 1, {2020, 2021}),
+    "0000066740-24-000016": ("2024-02-07", 1, {2021}),
+}
+_PENSION_LINES = {
+    "net_income": {2019: (4570, 4517), 2020: (5384, 5449), 2021: (None, 5921)},
+    "pretax_income": {2019: (5712, 5643), 2020: (6711, 6795), 2021: (None, 7204)},
+    "tax_expense": {2019: (1130, 1114), 2020: (1318, 1337), 2021: (None, 1285)},
+}
+
+
+def _pension_column(year, line, as_of):
+    period = year.get("period_end")
+    evidence, values = year.get("evidence"), year.get("values")
+    if not isinstance(evidence, dict) or not isinstance(values, dict):
+        return None
+    proof = evidence.get(line)
+    if (not isinstance(proof, dict) or not isinstance(period, str) or not period[:4].isascii()
+            or not period[:4].isdigit() or not isinstance(proof.get("accession"), str)):
+        return None
+    column = _PENSION_COLUMNS.get(proof["accession"])
+    if not column:
+        return None
+    filed, basis, spans = column
+    y = int(period[:4])
+    if (period != f"{y}-12-31" or y not in spans or proof.get("filed") != filed
+            or proof.get("form", "10-K") != "10-K" or (as_of and filed >= as_of)
+            or proof.get("start", f"{y}-01-01") != f"{y}-01-01" or proof.get("end", period) != period
+            or proof.get("taxonomy", "us-gaap") != "us-gaap" or proof.get("unit", "USD") != "USD"
+            or proof.get("currency", "USD") != "USD"):
+        return None
+    value = _PENSION_LINES[line][y][basis]
+    if value is None or values.get(line) != value * 1_000_000:
+        return None
+    return basis
+
+
+def _pension_change(years, as_of):
+    if len(years) < 2 or not as_of or as_of <= _PENSION_RELEASE:
+        return {}
+    newer, older = years[:2]
+    periods = [y.get("period_end") for y in (newer, older)]
+    if periods not in (["2021-12-31", "2020-12-31"], ["2020-12-31", "2019-12-31"]):
+        return {}
+    if not all(isinstance(y.get("evidence"), dict) for y in (newer, older)):
+        return {}
+    receipts = [y["evidence"].get("net_income") for y in (newer, older)]
+    if not all(isinstance(r, dict) and isinstance(r.get("accession"), str)
+               and isinstance(r.get("filed"), str) and r["filed"] < as_of for r in receipts):
+        return {}
+    current, prior = (_pension_column(y, "net_income", as_of) for y in (newer, older))
+    if current is not None and current == prior:
+        return {}
+    boundary = {
+        "reason": "changed_statement_scope", "line": "net_income",
+        "periods": periods, "accessions": [r["accession"] for r in receipts],
+        "source": _PENSION_10K, "filed": _PENSION_RELEASE,
+    }
+    blocked = {"net_income_growth": boundary}
+    if all("depreciation_amortization" in y["evidence"] for y in (newer, older)):
+        blocked["ffo_growth"] = dict(boundary)
+    return blocked
+
+
 def reviewed_statement_matches(cik, year, keys, start, as_of=None):
     """Check the actual period and values even before a later scope change.
 
@@ -87,6 +158,16 @@ def reviewed_statement_matches(cik, year, keys, start, as_of=None):
     """
     for change in CHANGES.get(cik, ()):
         for line in keys:
+            if (cik == "0000066740" and line in _PENSION_LINES
+                    and year.get("period_end") in ("2019-12-31", "2020-12-31", "2021-12-31")):
+                evidence = year.get("evidence")
+                receipt = evidence.get(line) if isinstance(evidence, dict) else None
+                if not isinstance(receipt, dict) or not isinstance(receipt.get("accession"), str):
+                    return False
+                if receipt["accession"] in _PENSION_COLUMNS and (
+                        _pension_column(year, line, as_of) is None
+                        or (start and start.isoformat() != year["period_end"][:4]+"-01-01")):
+                    return False
             if line not in ("revenue", "operating_income", "net_income"):
                 continue
             if not change.available(year["period_end"], as_of):
@@ -116,7 +197,7 @@ def presentation_exclusions(cik, years, as_of=None):
     misbound or malformed evidence is handled by the ordinary fiscal checks.
     """
     rules = CHANGES.get(cik, ())
-    result = {}
+    result = _pension_change(years, as_of) if cik == "0000066740" else {}
     for change in rules:
         if as_of is not None and change.filed >= as_of:
             continue

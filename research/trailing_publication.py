@@ -91,6 +91,41 @@ def _withhold(claim, reason, invalid=()):
             **{k: None for k in _FLOWS}, **{role + "_ytd_fcf": None for role in invalid}}
 
 
+# Trulieve's FY2025 statement has separate PP&E and software outlays.
+# The following quarterlies use a combined caption for both columns.
+# Values are reported in USD thousands, ordered current then comparable.
+_TRULIEVE_PAYMENTS = {
+    "2026-03-31": ("2026-05-07", "0001754195-26-000032", (55706, 13484), (51129, 20795)),
+    "2026-06-30": ("2026-08-07", "0001754195-26-000069", (108847, 34495), (137224, 36808)),
+    "2026-09-30": ("2026-11-05", "0001754195-26-000089", (183268, 63517), (213605, 53408)),
+}
+
+
+def _payment_scope(annual, bound, as_of):
+    ref = _TRULIEVE_PAYMENTS.get(bound["period_end"])
+    if annual["cik"] != "0001754195" or annual["period_end"] != "2025-12-31" or ref is None:
+        return bound
+    day, accession, current, prior = ref
+    # Never reveal a disclosure on its own filing day, or let a different
+    # comparative column supply a reclassified interim operating amount.
+    withheld = _withhold(bound, "incompatible_cash_receipts", ("current", "prior"))
+    if day >= as_of:
+        return withheld
+    for key, amount in zip(_LABELS, (272821000, 44193000)):
+        proof = annual["evidence"][key]
+        if (proof.get("accession") != "0001754195-26-000019" or proof.get("filed") != "2026-02-26"
+                or annual["values"][key] != amount):
+            return withheld
+    for role, values in (("current", current), ("prior", prior)):
+        for row, amount in zip(bound["evidence"][role], values):
+            if (row["accession"] != accession or row["filed"] != day or row["form"] != "10-Q"
+                    or row["value"] != amount * 1000):
+                return withheld
+    return {**withheld, "reason": "changed_payment_scope", "operating_cash": bound["operating_cash"],
+            "payment_scope": {"annual": "property_and_equipment", "interim": "combined_capital_expenditures",
+                              "filed": day, "accession": accession}}
+
+
 def published_trailing(db, cik, as_of, annual, claim):
     """Check dated endpoints, source values and reconciliation before delivery."""
     if claim.get("status") != "available":
@@ -138,6 +173,6 @@ def published_trailing(db, cik, as_of, annual, claim):
         if (computed["capex"] < 0 or not all(_number(claim[key]) and claim[key] == value
                                               for key, value in computed.items())):
             return _withhold(bound, "trailing_amount_mismatch")
-        return bound
+        return _payment_scope(annual, bound, as_of)
     except (KeyError, ValueError, TypeError, OverflowError, IndexError):
         return _withhold(claim, reject, both)
