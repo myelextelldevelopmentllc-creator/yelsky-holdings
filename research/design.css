@@ -3427,6 +3427,22 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 #economy-trend svg { display: block; max-width: 100%; height: auto; }
 #economy-trend details { min-width: 0; max-width: 100%; overflow-x: auto; }
 #global-economy :is(td, th) { overflow-wrap: anywhere; white-space: normal; }
+/* WDI data scrolls inside its pane. Digits, dates, ISO and series identifiers
+   stay whole. Long indicator and country names wrap at word boundaries. */
+#global-economy .wdi-observations { width: 100%; table-layout: auto; font-variant-numeric: tabular-nums; }
+#global-economy .wdi-observations :is(th, td) { overflow-wrap: normal; word-break: normal; }
+#global-economy .wdi-observations th { min-width: 6ch; text-wrap: balance; }
+#global-economy .wdi-observations td:not(.wdi-description) { white-space: nowrap; }
+#global-economy .wdi-observations td.wdi-description {
+  min-width: 13ch;
+  max-width: 34ch;
+  white-space: normal;
+  text-align: left;
+}
+#global-economy [tabindex="0"]:has(> .wdi-observations):focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
 @media (max-width: 600px) {
   #global-economy .filters, #global-economy .economy-profile-controls,
   #global-economy .economy-screen-criterion { grid-template-columns: minmax(0, 1fr); }

@@ -1260,13 +1260,33 @@ function initInternationalAccounts() {
   const indicatorLabel = id => indicators[id][0] + " (" + indicators[id][1] + ")";
   const observedIndex = (rows=records) => new Map(rows.map(r=>[JSON.stringify([r.code,r.id,r.period]),r]));
   const lookup = (index,code,id,period) => index.get(JSON.stringify([code,id,period]));
+  function mountObservationTable(host, table, title) {
+    table.classList.add("wdi-observations");
+    table.setAttribute("aria-label", title);
+    // Keep the existing scrollport, including the native details disclosure.
+    // A keyboard user can pan without moving focus into individual values.
+    if (host.tagName!=="DETAILS") {
+      host.tabIndex=0;
+      if (!host.hasAttribute("aria-label")) host.setAttribute("aria-label",title);
+      if (host.tagName==="DIV") host.setAttribute("role","group");
+    }
+    host.append(table);
+  }
   function appendTable(host, title, headers, rows) {
     const table = node("table"), head = node("thead"), hr = node("tr"), body = node("tbody");
-    table.setAttribute("aria-label",title);
     for (const title of headers) { const th=node("th",title); th.scope="col"; hr.append(th); }
     head.append(hr); table.append(head,body);
-    for (const values of rows) { const tr=node("tr"); for (const value of values) tr.append(node("td",String(value))); body.append(tr); }
-    host.append(table);
+    const descriptions=headers.map(label=>["Indicator","Unit","Economy","Status","Observation"].includes(label));
+    for (const values of rows) {
+      const tr=node("tr");
+      for (const [index,value] of values.entries()) {
+        const cell=node("td",String(value));
+        if (descriptions[index]) cell.className="wdi-description";
+        tr.append(cell);
+      }
+      body.append(tr);
+    }
+    mountObservationTable(host,table,title);
   }
   function importedCountries() {
     const map = new Map();
@@ -1665,7 +1685,6 @@ function initInternationalAccounts() {
       " shown · WDI source update " + selected[0].updated + " · " + unit +
       (published ? ". Latest revisions, separate from historical equity screens." : ". Coverage is limited to the selected files.");
     const table = node("table"), head = node("thead"), hr = node("tr"), body = node("tbody");
-    table.setAttribute("aria-label", "Annual economy comparison");
     for (const label of ["Economy","ISO code","Reported value (" + unit + ")","Year"]) {
       const th = node("th",label); th.scope = "col"; hr.append(th);
     }
@@ -1675,9 +1694,10 @@ function initInternationalAccounts() {
       const tr = node("tr");
       for (const value of [row.name,row.code,row.value === null ? "Not reported" : formatter.format(row.value),row.period])
         tr.append(node("td",value));
+      tr.cells[0].className="wdi-description";
       body.append(tr);
     }
-    results.append(table);
+    mountObservationTable(results,table,"Annual economy comparison");
     if (!visible.length) results.append(node("p","No loaded economies match this search."));
   }
   function clear() {
