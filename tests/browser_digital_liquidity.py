@@ -10,15 +10,16 @@ if urlsplit(url).hostname != "127.0.0.1":
     raise SystemExit("Run against the local Graphite fixture")
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
-    for width in (1440, 1280, 1920, 2560, 3440):
+    for width in (1440, 1280, 1920, 2560, 3440, 320, 390):
         page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
         page.set_default_timeout(4500)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
         import json
-        page.goto(url)
+        page.goto(url+"#desk", wait_until="domcontentloaded", timeout=30000)
         panel = page.locator("#market-activity")
+        expect(panel.locator("summary").first).to_be_visible(timeout=60000)
         panel.locator("summary").first.click()
 
         def load(data):

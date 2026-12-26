@@ -17,3 +17,7 @@ assert.throws(()=>calc("Dilution",[{...d,terms:null}]),/unlock/);
 const m={...a,asset:"Token",wrapped:false,capUSD:400};
 assert.equal(calc("Markets",[m,{...m,id:"B",asset:"Other"},{...m,id:"C",asset:"Wrapped",wrapped:true}])[0][4],5000);
 console.log("Native reconciliation, duplicate exposure, price and supply boundaries and wrapper exclusions passed.");
+assert.throws(()=>calc("Supply",[x,{...x,asset:"Other",known:"2025-03-03"}]),/Version changed/);
+assert.throws(()=>calc("Supply",[x,{...x,kind:"Bridged",known:"2025-03-03"}]),/Version changed/);
+assert.equal(calc("Supply",[x,{...x,known:"2025-03-03",published:"2025-02-10",circulating:299}])[0][5],299);
+assert.equal(calc("Supply",[x,{...x,known:"2025-03-03",published:"2025-02-10",circulating:299}],"2025-02-14")[0][5],300);
