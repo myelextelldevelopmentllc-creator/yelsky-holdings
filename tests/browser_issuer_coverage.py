@@ -64,17 +64,51 @@ def check(browser, url, width, height, out, before):
     chunk = page.request.get(chunk_url).json()
     row = chunk["rows"][0]
     row["metrics"]["revenue"] = 0
+    # First damage only the displayed amount. The dated, bound source
+    # still reports 120 so coverage must exclude the purported zero.
+    assert row["evidence"]["revenue"]["value"] == 120
+    page.route(chunk_url, lambda route: route.fulfill(json=chunk))
+    page.goto(url+"#data")
+    page.reload()
+    expect(rows.first).to_contain_text("4/5")
+    expect(rows.first).to_contain_text("Revenue")
+    expect(rows.first).not_to_contain_text("Operating income")
+    with page.expect_download() as damaged:
+        panel.get_by_text("Export coverage").click()
+    with open(damaged.value.path(), encoding="utf-8-sig") as stream:
+        report = list(csv.DictReader(stream))
+    assert report[0]["revenue"] == "unavailable" and report[0]["operating_income"] == "reported"
+
+    # One accession cannot have two filing dates. Even an otherwise
+    # eligible, source-bound zero from this accession must be withheld.
+    row["evidence"]["revenue"]["value"] = 0
     row["evidence"]["operating_income"]["filed"] = "2026-11-17"
+    page.reload()
+    expect(rows.first).to_contain_text("0/5")
+    with page.expect_download() as conflict:
+        panel.get_by_text("Export coverage").click()
+    with open(conflict.value.path(), encoding="utf-8-sig") as stream:
+        report = list(csv.DictReader(stream))
+    assert all(report[0][k] == "unavailable" for k in
+               ["revenue", "operating_income", "net_income", "operating_cash", "capex"])
+
+    # Only the later filing is excluded when its accession is distinct.
+    row["evidence"]["operating_income"]["accession"] = "0000320193-26-900099"
     row["reported_shares"]["filing_url"] = "https://example.invalid"
     row["quarterly_filing"] = dict(status="available", form="10-Q", accession="0000320193-26-000002",
                                     period_end="2026-09-30", filed="2026-11-12")
     chunk["rows"][1] = dict(row, ticker="SECOND")
-    page.route(chunk_url, lambda route: route.fulfill(json=chunk))
-    page.goto(url+"#data")
     page.reload()
     expect(rows).to_have_count(1)
     expect(rows.first).to_contain_text("4/5")
     expect(rows.first).to_contain_text("Operating income")
+    expect(rows.first).not_to_contain_text("Revenue")
+    with page.expect_download() as zero:
+        panel.get_by_text("Export coverage").click()
+    with open(zero.value.path(), encoding="utf-8-sig") as stream:
+        report = list(csv.DictReader(stream))
+    assert len(report) == 1 and report[0]["tickers"] == "AAPL, SECOND"
+    assert report[0]["revenue"] == "reported" and report[0]["operating_income"] == "unavailable"
     # Missing identity and no SEC source cannot establish this quarterly filing.
     expect(rows.first).not_to_contain_text("2026-11-12")
     for listing in chunk["rows"]:
@@ -114,7 +148,11 @@ def check(browser, url, width, height, out, before):
     hrefs=filing.locator("a").evaluate_all("links=>links.map(a=>a.href)")
     note="https://www.sec.gov/Archives/edgar/data/320193/000032019326000020/"
     assert set(hrefs)=={note+"aapl-20260627.htm",note+"0000320193-26-000020-index.htm"}
-    expect(filing).not_to_contain_text("2026-11-17")
+    # The panel now states its exclusive bound. No observation at that
+    # boundary or corresponding receipt can appear beneath the heading.
+    text = filing.inner_text()
+    assert text.count("Filed before 2026-11-17") == text.count("2026-11-17") == 1
+    assert "0000320193-26-000001" not in text and "0000320193-26-000002" not in text
     expect(page.locator("#monitor-body")).not_to_contain_text("2026-11-17")
     with page.expect_download() as download:
         page.locator("#monitor-export").evaluate("button => button.click()")
@@ -137,6 +175,6 @@ if __name__ == "__main__":
         out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
-        for size in [(1440,900),(390,900),(1280,800),(1920,1080),(2560,1440),(3440,1440)]:
+        for size in [(1440,900),(320,900),(390,900),(1280,800),(1920,1080),(2560,1440),(3440,1440)]:
             check(browser, url, *size, out, "--before" in sys.argv)
         browser.close()
