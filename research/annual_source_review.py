@@ -62,6 +62,8 @@ def _observations(db, cik, as_of, periods):
         f"AND f.tag IN ({','.join('?' for _ in tags)}) "
         f"AND f.end_date IN ({','.join('?' for _ in ends)})"
     )
+    from .sec_fact_versions import disputed_inputs
+    conflicts = disputed_inputs(db, cik, as_of)
     duration = {tag for field in ANNUAL for tag in TAGS[field]}
     for tag, end, accession, start, filed, form, raw, digest, url, stamp in db.execute(
         query, [cik, as_of, *tags, *ends]
@@ -78,6 +80,8 @@ def _observations(db, cik, as_of, periods):
                     continue  # A quarter or YTD for the same end is a different duration.
             elif start:
                 continue
+            if (tag, "USD", start, end, accession) in conflicts:
+                facts[key].add(None)
             amount = json.loads(raw)
             if type(amount) not in (float, int) or not math.isfinite(amount):
                 raise ValueError("Unusable annual amount")
