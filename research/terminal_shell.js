@@ -1023,8 +1023,11 @@ function initTerminalShell() {
       if (event.key === null || event.key === prefix + name) lists[name] = readList(name);
     if ($("shell-navigation").open) renderShelf();
   });
-  if (readPreference(prefix + "enabled", report.sec_issuers ? "true" : "false") === "true") enable(true, true);
-  else if (savedPublication(history.state))
+  // Restore both modes. Otherwise a Classic reload leaves the directory-only
+  // help visible and the launcher without a keyboard shortcut description.
+  const enabled=readPreference(prefix+"enabled",report.sec_issuers?"true":"false")==="true";
+  enable(enabled,true);
+  if (!enabled && savedPublication(history.state))
     navigateWorkspace(location.hash, false, savedPublication(history.state));
 }
 
