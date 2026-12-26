@@ -13,26 +13,32 @@ class PresentationChange:
     filed: str
     accession: str
     # USD millions in the original and continuing columns, respectively.
-    annual_amounts: dict[str, dict[str, tuple[int, int]]]
-    original: frozenset[str]
-    continuing: frozenset[str]
+    annual_amounts: dict[str, dict[str, tuple[int | None, int | None]]]
+    # Accession -> (filed, most recent annual column, presentation).
+    editions: dict[str, tuple[str, int, int]]
 
     def basis(self, year, line):
-        receipt = year["evidence"][line]
+        """0 for original, 1 for continuing or None for unsupported."""
         period = year["period_end"]
-        accession = receipt["accession"]
-        filed = receipt["filed"]
-        if period not in self.annual_amounts:
+        receipt = year["evidence"][line]
+        published = receipt["filed"]
+        column = self.editions.get(receipt["accession"])
+        if column:
+            filed, latest, _ = column
+            if (published != filed or period not in {f"{latest-i}-12-31" for i in range(3)}
+                    or receipt.get("form", "10-K") != "10-K"):
+                return None
+        elif period not in self.annual_amounts:
             return int(period > max(self.annual_amounts))
-        # The same original number can reappear in a later breakdown.
-        # A new accession or filing date alone does not prove the scope.
+        # A later filing may repeat a consolidated figure in a note.
+        # Only the identified statement and its actual column control.
         amount = year["values"][line]
         for basis, millions in enumerate(self.annual_amounts[period][line]):
-            if amount != millions * 1_000_000:
+            if millions is None or amount != millions * 1_000_000:
                 continue
-            if basis and (filed < self.filed or accession in self.original):
+            if basis and published < self.filed:
                 return None
-            if not basis and accession in self.continuing:
+            if column and basis != column[2]:
                 return None
             return basis
         return None
@@ -45,19 +51,54 @@ CHANGES = {
     "0000066740": (PresentationChange(
         "2025-02-05", "0000066740-25-000006",
         {
-            "2022-12-31": {"revenue": (34229, 26161), "operating_income": (6539, 4369)},
-            "2023-12-31": {"revenue": (32681, 24610), "operating_income": (-9128, -10689)},
+            "2020-12-31": {"net_income": (5449, 5449), "revenue": (32184, None), "operating_income": (7161, None)},
+            "2021-12-31": {"net_income": (5921, 5921), "revenue": (35355, None), "operating_income": (7369, None)},
+            "2022-12-31": {"net_income": (5777, 5777), "revenue": (34229, 26161), "operating_income": (6539, 4369)},
+            "2023-12-31": {"net_income": (-6995, -6995), "revenue": (32681, 24610), "operating_income": (-9128, -10689)},
+            "2024-12-31": {"net_income": (4173, 4173), "revenue": (None, 24575), "operating_income": (None, 4822)},
+            "2025-12-31": {"net_income": (3250, 3250), "revenue": (None, 24948), "operating_income": (None, 4629)},
         },
-        frozenset({"0000066740-23-000014", "0000066740-24-000016"}),
-        frozenset({"0000066740-25-000006", "0000066740-26-000014"}),
+        {
+            "0000066740-23-000014": ("2023-02-08", 2022, 0),
+            "0000066740-24-000016": ("2024-02-07", 2023, 0),
+            "0000066740-25-000006": ("2025-02-05", 2024, 1),
+            "0000066740-26-000014": ("2026-02-03", 2025, 1),
+        },
     ),),
 }
+
+
+def reviewed_statement_matches(cik, year, keys, start):
+    """Check the actual period and values even before a later scope change.
+
+    No early disclosure of a later filing. The known source can already
+    disprove a misdated receipt, a shifted fiscal year or a wrong amount.
+    """
+    for change in CHANGES.get(cik, ()):
+        for line in keys:
+            if line not in ("revenue", "operating_income", "net_income"):
+                continue
+            receipt = year["evidence"][line]
+            column = change.editions.get(receipt["accession"])
+            if not column:
+                continue
+            filed, end_year, _ = column
+            period = year["period_end"]
+            if (receipt["filed"] != filed or receipt.get("form", "10-K") != "10-K"
+                    or period not in {f"{end_year-i}-12-31" for i in range(3)}
+                    or (start and start.isoformat() != period[:4]+"-01-01")):
+                return False
+            if line in year.get("values", {}):
+                millions = change.annual_amounts[period][line][column[2]]
+                if millions is None or year["values"][line] != millions * 1_000_000:
+                    return False
+    return True
 
 
 def presentation_exclusions(cik, years, as_of=None):
     """Map blocked factors to the first point of disagreement in their window.
 
-    Use the two operands' filing vintages, even if the current report is
+    Use the two operands' amounts and filing vintages, even if the current report is
     much later. Two pre-change receipts can still be compared. Missing,
     misbound or malformed evidence is handled by the ordinary fiscal checks.
     """

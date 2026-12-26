@@ -10,7 +10,7 @@ import uuid
 from datetime import date
 from pathlib import Path
 
-from .comparability import presentation_exclusions
+from .comparability import presentation_exclusions, reviewed_statement_matches
 from .filing_notes import annual_notes, published_tables, with_period_starts
 from .motor_trade import published_motor_trade
 from .service_releases import published_service_releases
@@ -300,7 +300,10 @@ def _sec_annual_inputs(year, keys, as_of=None, owner=None):
     issuer = _sec_receipt_cik(owner or {}, year, *(evidence[key] for key in keys))
     if issuer is None or len(sources) != 1 or len(dates) != 1:
         return None
-    return dates.pop(), end, tags, issuer
+    start = dates.pop()
+    if not reviewed_statement_matches(issuer, year, keys, start):
+        return None
+    return start, end, tags, issuer
 
 
 def _sec_scan_cash_basis(cik, history, as_of):
