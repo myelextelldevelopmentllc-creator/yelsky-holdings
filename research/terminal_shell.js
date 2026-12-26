@@ -1386,6 +1386,13 @@ function linkedFilingDates(through,cutoff) {
   return {through,before:new Date(Date.parse(through)+86400000).toISOString().slice(0,10)};
 }
 
+// A date entered but not applied is not a publication cutoff. The
+// issuer panel and public directory read only the last successful link.
+let terminalFilingBefore=null;
+function activeTerminalFilingCutoff() {
+  return terminalFilingBefore;
+}
+
 function mountFilingClock(cutoff) {
   const panels=[
     ["filing-monitor",'input[aria-label="Through"]',"through","Filing monitor"],
@@ -1449,11 +1456,16 @@ function mountFilingClock(cutoff) {
     if (event.target.closest("button") && event.target.closest(roots))
       queueMicrotask(()=>{if (linked) sync();});
   }
+  function refreshFilingPanel() {
+    terminalFilingBefore=linked?.before??null;
+    if (typeof renderTerminalFiling==="function" && $("terminal-filing")) renderTerminalFiling();
+    sync();
+  }
   const clear=tb("Unlink and restore",()=>{
     observe.disconnect();
     document.removeEventListener("click",afterReset);
     linked=null;
-    sync();
+    refreshFilingPanel();
     dates.clear();
     clear.disabled=true;
     day.value=lastDay;
@@ -1468,7 +1480,7 @@ function mountFilingClock(cutoff) {
       return;
     }
     clear.disabled=false;
-    sync();
+    refreshFilingPanel();
     observe.observe(document.body,{subtree:true,childList:true});
     document.addEventListener("click",afterReset);
   });
