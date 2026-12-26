@@ -63,3 +63,20 @@ test("changing any selected current field requires a new publication, no silent 
     await assert.rejects(evaluate(data),/reconcile/);
   }
 });
+
+test("distinct local editions on one day remain distinguishable by recomputed public fields",async()=>{
+  const {identifyLocalDirectories}=vm.runInNewContext(source+";({identifyLocalDirectories})",{crypto:webcrypto,TextEncoder});
+  const first=await evaluate(report());
+  const reordered=structuredClone(first);
+  reordered.rows.reverse();
+  for(const side of ["earlier","later"]) reordered[side].fieldsSha256="invalid";
+  await identifyLocalDirectories(reordered);
+  for(const side of ["earlier","later"]) assert.equal(reordered[side].fieldsSha256,first[side].fieldsSha256);
+  // Keep the map hash, date and company identifier fixed.
+  reordered.rows.find(x=>x.ticker==="BOLD").earlier.name="Different publication";
+  await identifyLocalDirectories(reordered);
+  assert.notEqual(reordered.earlier.fieldsSha256,first.earlier.fieldsSha256);
+  assert.equal(reordered.later.fieldsSha256,first.later.fieldsSha256);
+  assert.equal(reordered.earlier.snapshotId,first.earlier.snapshotId);
+  assert.equal(reordered.earlier.asOf,first.earlier.asOf);
+});

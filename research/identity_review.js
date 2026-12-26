@@ -686,6 +686,26 @@ function compareListingSnapshots(earlier, later) {
     scope:"Same ticker and venue in two supplied SEC snapshots. Missing observations leave status unknown. No effective dates, delisting or instrument continuity inferred."};
 }
 
+// Multiple SEC publications can share a ticker map and a cutoff day.
+// Identify the observed fields, including both sides of a local comparison.
+// Nothing from a supplied crosswalk is trusted as a fingerprint or a URL.
+async function observedDirectoryDigest(rows) {
+  if(!globalThis.crypto?.subtle) return null;
+  const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(rows)));
+  return [...new Uint8Array(hash)].map(n=>n.toString(16).padStart(2,"0")).join("");
+}
+
+async function identifyLocalDirectories(result) {
+  const compare=(a,b)=>a<b?-1:a>b?1:0;
+  for(const side of ["earlier","later"]) {
+    const lines=result.rows.filter(row=>row[side]).map(row=>
+      [row.ticker,row.venue,row[side].cik,row[side].name,row[side].sic]);
+    lines.sort((a,b)=>compare(a[0],b[0]) || compare(a[1],b[1]));
+    result[side].fieldsSha256=await observedDirectoryDigest(lines);
+  }
+  return result;
+}
+
 // The pinned SEC directory is a public report projection, not a venue feed.
 // Bind both observations before rendering, including all unfiltered later rows.
 async function publishedListingComparison(snapshot) {
@@ -710,10 +730,6 @@ async function publishedListingComparison(snapshot) {
     check(["ticker","exchange","cik","name","sic"].every(k=>typeof row?.[k]==="string"));
     return [row.ticker,row.exchange,row.cik,row.name.trim(),row.sic.trim()||null];
   }).sort((a,b)=>compare(a[0],b[0]) || compare(a[1],b[1]))];
-  const digest=async rows=>{
-    const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(rows)));
-    return [...new Uint8Array(hash)].map(n=>n.toString(16).padStart(2,"0")).join("");
-  };
   const verified=sides.map((rows,i)=>{
     const selection=rows.map(line=>{
       check(Array.isArray(line) && line.length===5);
@@ -728,7 +744,7 @@ async function publishedListingComparison(snapshot) {
     check(result.complete && !result.collisions);
     return result;
   });
-  const [earlier,later]=await Promise.all(sides.map(digest));
+  const [earlier,later]=await Promise.all(sides.map(observedDirectoryDigest));
   check(earlier===expected && later===target.fields_sha256);
   const result=compareListingSnapshots(...verified);
   result.earlier.fieldsSha256=earlier;
@@ -741,6 +757,74 @@ async function publishedListingComparison(snapshot) {
   result.policy="sec_issuers_v1";
   result.method="https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data";
   return result;
+}
+
+// Match a filing only by the observed legal filer. A new symbol in an 8-K
+// cannot replace the ticker in an earlier or a later SEC directory.
+function directoryDisclosureIndex(comparison) {
+  if(comparison?.policy!=="sec_issuers_v1" || !comparison.source ||
+     !listingDay(comparison.later?.asOf) || typeof disclosedLifecycle!=="function") return [];
+  const before=comparison.later.asOf;
+  return disclosedLifecycle(before,before).filter(item=>{
+    const id=item?.cik, a=item?.accession;
+    if(typeof id!=="string" || identityCik(id)!==id || !listingDay(item.published) ||
+       item.published>=before || typeof a!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(a) ||
+       !Number(a.slice(0,10)) || !Number(a.slice(-6)) || typeof item.document!=="string" ||
+       !/^[a-zA-Z0-9_-]+\.(?:html?|xml)$/.test(item.document)) return false;
+    const dir="https://www.sec.gov/Archives/edgar/data/"+Number(id)+"/";
+    const root=dir+a.replaceAll("-","")+"/";
+    return item.source===root+item.document && item.index===root+a+"-index.htm" &&
+      [item.index,dir,root+a+".txt"].includes(item.date_source);
+  });
+}
+
+function selectedDirectoryDisclosures(records,selection) {
+  const keys=new Map();
+  for(const row of selection) for(const side of ["earlier","later"]) {
+    const cik=row[side]?.cik;
+    if(!cik) continue;
+    if(!keys.has(cik)) keys.set(cik,[]);
+    keys.get(cik).push({side,ticker:row.ticker,venue:row.venue});
+  }
+  return records.filter(r=>keys.has(r.cik)).map(r=>({...r,directory_observations:keys.get(r.cik)}));
+}
+
+function directoryDisclosurePanel(records,before) {
+  const host=identityEl("div");
+  host.id="directory-disclosures";
+  const items=identityEl("div"), context=identityEl("p",
+    "Selected SEC disclosures published before "+before+". Linked by issuer CIK only. "+
+    "A disclosed symbol does not change the directory or establish a trading interval.","val-note");
+  const disclosure=tb(records.length+" linked SEC observations",()=>{
+    items.hidden=!items.hidden;
+    disclosure.setAttribute("aria-expanded",String(!items.hidden));
+  });
+  disclosure.setAttribute("aria-expanded","false");
+  disclosure.setAttribute("aria-controls","directory-evidence");
+  items.id="directory-evidence";
+  items.hidden=true;
+  const link=(title,url)=>{
+    const anchor=identityEl("a",title);
+    anchor.href=url;
+    anchor.rel="noopener noreferrer";
+    anchor.target="_blank";
+    return anchor;
+  };
+  // A compact disclosure list preserves room for the directory on narrow screens.
+  for(const r of records) {
+    const item=identityEl("div",null,"val-note");
+    const info=identityEl("p",r.issuer+" · "+r.cik+(r.symbol?" · disclosed "+r.symbol:"")+
+      " · "+r.kind+" · "+r.status);
+    const dates=identityEl("p","Event "+(r.event_date||"unspecified")+" · published "+r.published+
+      " · filed "+(r.filed||"unverified")+" · accepted "+(r.accepted?r.accepted+" ET":"unverified"));
+    const refs=identityEl("p",r.filer+" · "+r.section+" · ");
+    refs.append(link(r.form+" "+r.accession,r.source)," · ",link("Filing index",r.index));
+    if(r.date_source!==r.index) refs.append(" · ",link(r.verification,r.date_source));
+    item.append(info,identityEl("p",r.description),dates,refs);
+    items.append(item);
+  }
+  host.append(disclosure,context,items);
+  return host;
 }
 
 function mountListingComparison(anchor) {
@@ -760,6 +844,7 @@ function mountListingComparison(anchor) {
   const status=identityEl("p",null,"val-note"), output=identityEl("div");
   status.setAttribute("role","status");
   let revision=0, comparison=null, matches=[], offset=0;
+  let records=[], related=[];
   const step=20;
   const provenance=identityEl("p","","val-note");
   const available=Boolean(report.directory_reference);
@@ -767,8 +852,10 @@ function mountListingComparison(anchor) {
   function sourceNote() {
     provenance.replaceChildren();
     if (!comparison) return;
+    const id=side=>comparison[side].fieldsSha256?.slice(0,12) || "unavailable";
+    const editions=" · SHA-256 of fields "+id("earlier")+" → "+id("later");
     if (!comparison.source) {
-      provenance.textContent="Local earlier directory · unverified input. This tab only.";
+      provenance.textContent="Local earlier directory · unverified input. This tab only."+editions;
       return;
     }
     const source=identityEl("a","SEC methodology");
@@ -776,13 +863,15 @@ function mountListingComparison(anchor) {
     source.target="_blank";
     source.rel="noopener noreferrer";
     provenance.append(comparison.source+" · ",source,
-      ". Counts describe this report’s covered issuers. A missing key can reflect eligibility or data changes.");
+      editions+". Counts describe this report’s covered issuers. A missing key can reflect eligibility or data changes.");
   }
   const previous=tb("Previous keys",()=>{offset-=step;draw();});
   const next=tb("Next keys",()=>{offset+=step;draw();});
   const download=tb("Export comparison JSON",()=>{
     if (!comparison || !matches.length) return;
-    saveDownload(JSON.stringify({...comparison,rows:matches,
+    const scope=comparison.source ? {issuer_disclosures:related,
+      disclosure_scope:"Selected SEC publications before the later cutoff. Joined on issuer CIK. No implied listing interval."} : {};
+    saveDownload(JSON.stringify({...comparison,...scope,rows:matches,
       selection:{view:filter.value,query:query.value.trim(),selected:matches.length,available:comparison.rows.length}}),
       "listing-comparison-"+comparison.earlier.asOf+"-"+comparison.later.asOf+".json","application/json");
   });
@@ -792,15 +881,17 @@ function mountListingComparison(anchor) {
     if (!comparison) return;
     const term=query.value.trim().toUpperCase(), cik=identityCik(term);
     const {earlier,later,rows}=comparison;
+    const symbolMatches=new Set(term && !cik?records.filter(r=>r.symbol===term).map(r=>r.cik):[]);
     matches=rows.filter(row=>{
       if (filter.value==="Changes only" && !row.changes.length) return false;
       if (filter.value!=="Changes only" && filter.value!=="All keys" &&
           !row.changes.some(label=>label.startsWith(filter.value))) return false;
       return !term || row.ticker===term || [row.earlier,row.later].some(item=>item &&
-        (cik?item.cik===cik:term.length>=3 && item.name.toUpperCase().includes(term)));
+        (cik?item.cik===cik:symbolMatches.has(item.cik) || term.length>=3 && item.name.toUpperCase().includes(term)));
     });
     status.textContent=earlier.asOf+" → "+later.asOf+" · "+rows.length+" venue and ticker keys · "+
       (matches.length?(offset+1)+"–"+Math.min(matches.length,offset+step)+" of "+matches.length+" matches":"No matching keys");
+    related=selectedDirectoryDisclosures(records,matches);
     if (!matches.length) return;
     previous.disabled=offset===0;
     next.disabled=offset+step>=matches.length;
@@ -814,13 +905,16 @@ function mountListingComparison(anchor) {
       link.title="View SEC filings for CIK "+item.cik;
       return [link,item.name || "Unavailable",item.sic];
     };
+    if(symbolMatches.size && matches.some(r=>r.ticker!==term))
+      output.append(identityEl("p","The search includes a symbol from a filing. Directory tickers are shown as published.","val-note"));
     output.append(terminalTable(["Ticker","Venue","Review","Earlier CIK","Earlier name","Earlier SIC",
       "Later CIK","Later name","Later SIC"],matches.slice(offset,offset+step).map(row=>
       [row.ticker,row.venue,row.changes.join(" · ") || "Same fields",...cells(row.earlier),...cells(row.later)])));
+    if(related.length) output.append(directoryDisclosurePanel(related,later.asOf));
   }
   function clear(keepFile=false){
     revision++;
-    comparison=null; matches=[]; offset=0;
+    comparison=null; matches=[]; records=[]; related=[]; offset=0;
     if (!keepFile) file.value="";
     query.value=""; filter.selectedIndex=0;
     filter.disabled=query.disabled=true;
@@ -836,6 +930,7 @@ function mountListingComparison(anchor) {
     try {
       const result=await publishedListingComparison(report);
       if (request!==revision) return;
+      records=directoryDisclosureIndex(result);
       comparison=result;
       filter.disabled=query.disabled=false;
       sourceNote();
@@ -855,7 +950,9 @@ function mountListingComparison(anchor) {
       if (input.size>4194304) throw Error("Choose a crosswalk up to 4 MiB.");
       const raw=await input.text();
       if (request!==revision) return;
-      comparison=compareListingSnapshots(JSON.parse(raw),entityCrosswalk(report));
+      const local=await identifyLocalDirectories(compareListingSnapshots(JSON.parse(raw),entityCrosswalk(report)));
+      if(request!==revision) return;
+      comparison=local;
       sourceNote();
       filter.disabled=query.disabled=false;
       draw();
@@ -882,7 +979,7 @@ function mountListingComparison(anchor) {
   controls.append(previous,next,download,tb("Clear comparison",()=>clear()));
   panel.append(identityEl("summary","Compare two SEC listing snapshots"),
     identityEl("p",(available?"Compare the included historical SEC directory with ":"No comparable earlier edition is bundled. An unfiltered earlier crosswalk can be compared with ")+
-      report.as_of+". Search either name or CIK. An absent row leaves its status unknown. No delisting or instrument identity is inferred.","val-note"),
+      report.as_of+". Search either name or CIK."+(available?" Selected disclosed symbols are also searchable.":"")+" An absent row leaves its status unknown. No delisting or instrument identity is inferred.","val-note"),
     controls,status,provenance,output);
   anchor.after(panel);
   clear();

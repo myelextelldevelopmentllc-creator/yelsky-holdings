@@ -125,6 +125,10 @@ def check(page, earlier, directories, screenshots):
     assert len(compared["rows"]) == 28
     assert compared["earlier"]["snapshotId"] == directories[0][0]["snapshot_id"]
     assert compared["later"]["snapshotId"] == directories[1][0]["snapshot_id"]
+    assert compared["earlier"]["fieldsSha256"] == "563ad8ee923136f6484399e5b1d8a9f7e398f3373ed97de80cb2d88dea92afbb"
+    assert compared["later"]["fieldsSha256"] == "f94127d7527cabb172364b84057055a580f2042cc16a14acf3eb063935a31930"
+    expect(panel).to_contain_text("563ad8ee9231")
+    expect(panel).to_contain_text("f94127d7527c")
     for label, count in [("Name changed", 10), ("SIC changed", 3), ("Only earlier", 15),
                          ("Only later", 0), ("CIK changed", 0)]:
         review.select_option(label)
