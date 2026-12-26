@@ -96,6 +96,13 @@ function mergeVault(base, local, remote, chooseWorkspace) {
   }
   return {merged,conflicts};
 }
+// Deletion resets the server counter. A different box at an already known
+// revision, or a rewind, cannot prove which local records should be removed.
+function continuesVaultSnapshot(previous,item) {
+  return Number.isSafeInteger(item?.revision) && item.revision>0 &&
+    (item.revision>previous.revision ||
+     item.revision===previous.revision && item.box===previous.box);
+}
 function initVault() {
   const panel=$("private-storage"), legacy=tn("details");
   legacy.append(tn("summary","Organization account · requires administrator setup"),...panel.childNodes);
@@ -192,7 +199,9 @@ function initVault() {
     code.disabled=show.disabled=busy||!!active;
     templates.checked=active?active.templates===true:includeTemplates;
     templates.disabled=busy||!!active||!code.value;
-    $("vault-pause").textContent=paused?"Review conflict":"Pause automatic sync";
+    const pause=$("vault-pause");
+    pause.textContent=active?.restoreRequired?"Restore required":paused?"Review conflict":"Pause automatic sync";
+    if(active?.restoreRequired) pause.disabled=true;
   }
   function control(id,title,fn) {
     const b=tb(title,async()=>{
@@ -246,6 +255,7 @@ function initVault() {
     }
     const result=await fetch(connectedHost+"vault",{method,body,credentials:"omit",cache:"no-store",redirect:"error",
       signal:AbortSignal.timeout(18000),headers:{Authorization:"Bearer "+pair.auth,"If-Match":'"'+version+'"'}});
+    if(result.status===404 && method==="GET" && pair.item) return null;
     if(result.status===404) throw Error("No snapshot for this code. Check the code or save on the first device.");
     if(result.status===409) throw Error("The vault changed. Restore and review the saved records before updating.");
     if(!result.ok) throw Error("Vault unavailable ("+result.status+").");
@@ -288,27 +298,49 @@ function initVault() {
     clearTimeout(timer);
     if(active&&!paused) timer=setTimeout(sync,ms);
   }
+  function requireRestore(pair) {
+    active=pair;paused=true;controls();
+    status.textContent="Sync paused · No snapshot matches this device’s saved history. Local records are unchanged. Lock, then restore with the code or create a new vault.";
+  }
+  // Conflict review and polling both use the latest device checkpoint under
+  // the same lock. Preserve a known interruption across tabs and reloads.
+  async function withSnapshot(id,run) {
+    await navigator.locks.request("yelsky-vault",async()=>{
+      const pair=await device("read");
+      if(!pair||id!==epoch||active?.auth!==pair.auth) return;
+      if(pair.restoreRequired) return requireRestore(pair);
+      const base=await open(pair,pair.item);
+      const item=await send(pair,"GET");
+      if(id!==epoch) return;
+      if(!continuesVaultSnapshot(pair.item,item)) {
+        pair.restoreRequired=true;
+        let saved=true;
+        try {await device("write",pair);} catch {saved=false;}
+        if(id!==epoch) return;
+        requireRestore(pair);
+        if(!saved) status.textContent+=" Unable to remember this pause. Lock before leaving this page.";
+        return;
+      }
+      const remote=await open(pair,item);
+      if(id===epoch) await run(pair,item,base,remote);
+    });
+  }
   async function sync() {
     if(!active||paused) return;
     if(busy||document.hidden) return later(3000);
     const id=epoch;
     try {
-      await navigator.locks.request("yelsky-vault",async()=>{
-        const pair=await device("read");
-        if(!pair||id!==epoch||active?.auth!==pair.auth) return;
-        const base=await open(pair,pair.item);
-        const item=await send(pair,"GET");
-        const remote=await open(pair,item);
-        if(id!==epoch) return;
+      await withSnapshot(id,async(pair,item,base,remote)=>{
         const here=local(pair), {merged,conflicts}=mergeVault(base,here,remote);
         if (conflicts.length) {
           paused=true;
           status.textContent="Sync paused · "+conflicts.length+" conflicting records. Both versions kept. Review conflict to choose a version.";
           controls();return;
         }
-        if(!equal(here,merged) && !apply(pair,here,merged)) return;
+        // An interrupted write must not leave incoming edits in local storage
+        // against an older checkpoint. They would look like local edits on retry.
         const next=equal(remote,merged)?item:await send({...pair,item},"PUT",merged);
-        if(id!==epoch) return;
+        if(id!==epoch || (!equal(here,merged) && !apply(pair,here,merged))) return;
         pair.item=next;
         if(next.box!==active.item.box) await device("write",pair);
         active=pair;
@@ -383,19 +415,25 @@ function initVault() {
   });
   control("pause","Pause automatic sync",async()=>{
     if(!paused) return unpair();
-    const pair=active, item=await send(pair,"GET"),remote=await open(pair,item),here=local(pair);
-    const {merged,conflicts}=mergeVault(await open(pair,pair.item),here,remote,chooseWorkspace);
-    for(const k of conflicts) {
-      const text=k.replace(/^yelsky\./,"");
-      if(confirm("Use the other device’s version of "+text+"? Cancel keeps this device’s version.")) {
-        if(remote.has(k)) merged.set(k,remote.get(k));else merged.delete(k);
+    const id=epoch;
+    await withSnapshot(id,async(pair,item,base,remote)=>{
+      const here=local(pair);
+      const {merged,conflicts}=mergeVault(base,here,remote,chooseWorkspace);
+      for(const k of conflicts) {
+        const text=k.replace(/^yelsky\./,"");
+        if(confirm("Use the other device’s version of "+text+"? Cancel keeps this device’s version.")) {
+          if(remote.has(k)) merged.set(k,remote.get(k));else merged.delete(k);
+        }
       }
-    }
-    if(!confirm("Apply these choices to both devices? Cancel leaves sync paused.")) return;
-    if(!equal(here,local(pair))) throw Error("Local changes detected. Review again.");
-    const saved=await send({...pair,item},"PUT",merged);
-    if(!apply(pair,here,merged)) throw Error("Local changes detected. Review again.");
-    await device("write",{...pair,item:saved});active={...pair,item:saved};paused=false;later(100);
+      if(!confirm("Apply these choices to both devices? Cancel leaves sync paused.")) return;
+      if(!equal(here,local(pair))) throw Error("Local changes detected. Review again.");
+      const saved=await send({...pair,item},"PUT",merged);
+      if(id!==epoch) return;
+      if(!apply(pair,here,merged)) throw Error("Local changes detected. Review again.");
+      pair.item=saved;
+      await device("write",pair);
+      if(id===epoch) {active=pair;paused=false;later(100);}
+    });
   });
   control("lock","Lock",unpair);
   async function resume() {
@@ -404,7 +442,9 @@ function initVault() {
     try {
       const pair=await device("read");
       if(id!==epoch||busy||manual||!pair) return;
-      active=pair;paused=false;reset();controls();
+      reset();
+      if(pair.restoreRequired) return requireRestore(pair);
+      active=pair;paused=false;controls();
       status.textContent="Automatic sync on · resuming…";later(100);
     } catch { /* Manual snapshot controls remain available. */ }
   }
