@@ -28,6 +28,12 @@ test("two symbols are reassigned but the intervening succession keeps both the s
   assert.notEqual(next.cik,split.cik);
   assert.equal(split.cik,"0001790982");
   assert.equal(howmet.symbol,"HWM");
+  const rename=pick(rows,"rename-howmet");
+  assert.equal(rename.event,"2020-03-31");
+  assert.equal(rename.symbol,null);
+  assert.equal(rename.party,howmet.party);
+  assert.equal(howmet.event,"2020-04-01");
+  assert.equal(pick(events({filedBefore:"2020-04-06"}),"rename-howmet"),undefined);
   assert.equal(pick(rows,"rename").event,"2016-10-31");
   assert.equal(first.event,"2016-11-01");
   assert.equal(next.event,"2017-12-31");
