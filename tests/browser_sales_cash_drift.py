@@ -64,7 +64,7 @@ with sync_playwright() as pw:
             expect(msft).not_to_contain_text("Free cash flow withheld for")
             points = msft.locator(".financial-trend circle")
             expect(points).to_have_count(5)
-            expect(points.last).to_have_attribute("aria-label", re.compile("2026-06-30: .*67[.]0B"))
+            expect(points.last).to_have_attribute("aria-label", "2026-06-30: $67B")
             select(key)
             expect(panel.locator(".financial-trend circle")).to_have_count(0)
         assert not errors, errors
