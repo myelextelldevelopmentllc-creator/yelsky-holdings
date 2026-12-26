@@ -8,7 +8,7 @@ async function read(action,data,status=200) {
   globalThis.fetch=async(url,options)=>{
     calls++;
     assert.equal(url,"https://api.company-information.service.gov.uk/company/"+value+
-      (action==="charges"?"/charges?items_per_page=20":""));
+      (action==="charges"?"/charges":""));
     assert.equal(options.redirect,"manual");
     assert.equal(options.cache,"no-store");
     return Response.json(data);
@@ -47,7 +47,7 @@ try {
     particulars:[{description:"REDACT",contains_fixed_charge:true,contains_floating_charge:false}],
     persons_entitled:[{name:"REDACT"}],status:"part-satisfied",charge_number:3};
   const {charges}=await read("charges",{total_count:23,items:[item,
-    {...item,classification:{type:"REDACT"},status:"REDACT",particulars:{contains_negative_pledge:true}},
+    {...item,charge_number:4,classification:{type:"REDACT"},status:"REDACT",particulars:{contains_negative_pledge:true}},
     ...Array(21).fill({})]});
   assert.equal(charges.length,20);
   assert.equal(charges[0].type,"nature-of-charge");

@@ -101,3 +101,41 @@ test("wrong media, repeated keys, non-scalar or malformed dates cannot turn into
   const link={self:"/company/"+id};
   await receipt("search",{items:[{...profile,links:link},{...profile,links:{self:"/company/00445790"},company_number:"00445790"}]});
 });
+
+test("empty search must agree with explicit totals when items are absent",async()=>{
+  const empty={kind:"search#companies",start_index:0,items_per_page:10,total_results:0};
+  assert.deepEqual((await receipt("search",empty)).matches,[]);
+  assert.deepEqual((await receipt("search",{items:[]})).matches,[]);
+  for (const bad of [{},{...empty,items:null},{...empty,items:[profile]},{total_results:1},
+    {items:[],total_results:1},{items:[profile],total_results:"1"},{items:[],total_results:-1}])
+    await receipt("search",bad,502);
+});
+
+test("conflicting, repeated or malformed charge references cannot be counted twice",async()=>{
+  const record={...charge,id:"aa",charge_number:1,charge_code:id+"0001",links:[{self:url+"aa"}]};
+  const second={...record,id:"bb",charge_number:2,charge_code:id+"0002",links:undefined};
+  const ok=await receipt("charges",{items:[record,second],total_count:2});
+  assert.equal(ok.charges.length,2);
+  assert.equal(ok.charges[0].id,undefined);
+  for(const rows of [[{...record,id:"bb"}],[{...record,id:["aa"]}],
+    [{...record,links:[{self:url+"aa"},{self:url+"bb"}]}],
+    [record,{...second,id:"aa"}],[{...record,id:undefined},{...second,id:"aa"}],
+    [record,{...second,charge_number:1}],[record,{...second,charge_code:"0024 3011 0001"}],
+    [{...record,links:undefined},{...second,id:"aa"}],[{...record,charge_number:0}]])
+    await receipt("charges",{items:rows,total_count:rows.length},502);
+});
+
+test("missing charge totals remain unknown and partial from the Worker through the UI",async()=>{
+  for(const items of [[],[charge]]) {
+    const packet=await receipt("charges",{items});
+    assert.equal(packet.total,null);
+    packet.checked=Date.parse("2026-12-26T12:00:00Z");
+    const reviewed=uk.chargesPacket(packet,id);
+    assert.equal(reviewed.evidence.partial,true);
+    assert.equal(reviewed.total,null);
+    assert.equal(reviewed.charges.length,items.length);
+    assert.throws(()=>uk.chargesPacket({...packet,total:undefined},id));
+  }
+  for(const total_count of [null,false,1.1,"1",-1])
+    await receipt("charges",{items:[charge],total_count},502);
+});

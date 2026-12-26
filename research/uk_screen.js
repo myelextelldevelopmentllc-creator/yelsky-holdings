@@ -204,8 +204,9 @@ const UKScreen = (() => {
   }
   function chargesPacket(data, expected) {
     const asOf=checkedStamp(data);
-    if (!registration(expected) || data.id!==expected || !Number.isSafeInteger(data.total) || data.total<0 ||
-        !Array.isArray(data.charges) || data.charges.length>Math.min(20,data.total) ||
+    if (!registration(expected) || data.id!==expected ||
+        (data.total!==null && (!Number.isSafeInteger(data.total) || data.total<0)) ||
+        !Array.isArray(data.charges) || data.charges.length>Math.min(20,data.total??20) ||
         (data.total>0 && !data.charges.length))
       throw Error("Register charges are unavailable.");
     const seen=new Set();
@@ -234,7 +235,7 @@ const UKScreen = (() => {
     if(!Number.isSafeInteger(data?.checked) || data.checked<=0 || data.checked>now+60000)
       return {age:"missing",partial:true};
     const partial=data.partial===true || data.complete===false ||
-      (Array.isArray(data.charges) && data.charges.length<data.total);
+      (Array.isArray(data.charges) && (data.total===null || data.charges.length<data.total));
     return {age:now-data.checked>=86400000?"at least 24 hours old":"within 24 hours",partial};
   }
 

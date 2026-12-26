@@ -33,6 +33,14 @@ def examine(browser, url, width, edition, captures):
             return route.fulfill(status=429, headers=headers)
         if mode == "denied":
             return route.fulfill(status=403, headers=headers)
+        if mode == "partial":
+            reply = {"checked": 1797292800000}
+            if data["action"] == "profile":
+                reply["profile"] = {"id": data["value"], "name": "Local response control", "type": "ltd",
+                                    "accountsTo": "2025-11-30", "lastAccounts": "2025-10-31"}
+            else:
+                reply.update(id=data["value"], total=None, charges=[{"number": 1, "status": "satisfied"}])
+            return route.fulfill(json=reply, headers=headers)
         # The negative control must never become the selected company.
         return route.fulfill(json={"checked": 1797292800000, "profile": {
             "id": "00445790", "name": "Contradictory profile", "type": "ltd",
@@ -123,10 +131,23 @@ def examine(browser, url, width, edition, captures):
     lookup.click()
     expect(host.get_by_role("link", name="08375332 · Profile ↗")).to_have_attribute("href", BASE+"08375332")
     expect(host).not_to_contain_text("Request limit reached")
+    mode = "partial"
+    lookup.click()
+    expect(host).to_contain_text("Conflicting dates")
+    expect(host).not_to_contain_text("2025-11-30")
+    expect(host).not_to_contain_text("2025-10-31")
+    host.get_by_role("button", name="Registered charges", exact=True).click()
+    charges = host.locator("#uk-charge-review")
+    expect(charges).to_contain_text("1 returned · total unknown")
+    expect(charges).to_contain_text("Partial coverage")
+    expect(charges).to_contain_text("Charge · 1")
+    expect(charges).not_to_contain_text("null")
     host.get_by_role("button", name="Clear search", exact=True).click()
+    expect(charges).to_have_count(0)
     expect(dated).to_have_count(0)
     expect(query).to_have_value("")
-    assert requests == [{"action": "profile", "value": "08375332"}]*3, requests
+    assert requests == [{"action": "profile", "value": "08375332"}]*4 + [
+        {"action": "charges", "value": "08375332"}], requests
     assert not errors, errors
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
     page.close()
