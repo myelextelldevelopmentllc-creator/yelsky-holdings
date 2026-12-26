@@ -1,0 +1,316 @@
+[
+  {
+    "published": "2026-12-21",
+    "title": "Trade and investment factsheets",
+    "reporter": "United Kingdom",
+    "publisher": "Department for Business, Innovation, Science and Trade",
+    "dataSource": "Office for National Statistics (ONS)",
+    "collection": "https://www.gov.uk/government/collections/trade-and-investment-factsheets",
+    "license": "Open Government Licence v3.0",
+    "terms": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+    "attribution": "© Crown copyright 2026. Contains public sector information licensed under the Open Government Licence v3.0.",
+    "limitations": "Only the ONS trade tables are used. Third-party material is excluded.",
+    "start": "2025-07-01",
+    "end": "2026-06-30",
+    "comparisonStart": "2024-07-01",
+    "comparisonEnd": "2025-06-30",
+    "basis": "Current GBP, non-seasonally adjusted",
+    "columns": [
+      "Category as printed",
+      "GBP amount",
+      "Scale",
+      "Bilateral share percent",
+      "Change from prior four quarters"
+    ],
+    "partners": [
+      {
+        "partner": "Germany",
+        "iso": "DEU",
+        "source": "https://assets.publishing.service.gov.uk/media/6b1a8d599155be4b7811ed51/germany-trade-and-investment-factsheet-2026-12-21.pdf",
+        "goods": {
+          "exports": [
+            ["71MI - Mechanical power generators (intermediate)", "5.0", "billion", "13.4", "an increase of 20.1%"],
+            ["792 - Aircraft", "4.0", "billion", "10.6", "an increase of 13.7%"],
+            ["54 - Medicinal & pharmaceutical products", "3.7", "billion", "9.9", "an increase of 11.3%"],
+            ["78M - Cars", "2.1", "billion", "5.7", "a decrease of 3.0%"],
+            ["68 - Non-ferrous metals", "2.1", "billion", "5.7", "an increase of 63.3%"]
+          ],
+          "imports": [
+            ["78M - Cars", "18.6", "billion", "24.3", "an increase of 1.3%"],
+            ["71MI - Mechanical power generators (intermediate)", "4.1", "billion", "5.4", "an increase of 7.0%"],
+            ["54 - Medicinal & pharmaceutical products", "3.4", "billion", "4.5", "an increase of 17.0%"],
+            ["78I - Road vehicles other than cars (intermediate)", "3.3", "billion", "4.3", "a decrease of 1.4%"],
+            ["74K - General industrial machinery (capital)", "2.7", "billion", "3.5", "an increase of 6.8%"]
+          ]
+        },
+        "services": {
+          "exports": [
+            ["Other Business Services", "11.3", "billion", "38.7", "an increase of 6.8%"],
+            ["Telecommunications, computer and information services", "5.3", "billion", "18.2", "an increase of 6.0%"],
+            ["Financial", "3.6", "billion", "12.2", "an increase of 0.1%"]
+          ],
+          "imports": [
+            ["Other Business Services", "6.5", "billion", "40.3", "an increase of 20.1%"],
+            ["Transportation", "1.7", "billion", "10.4", "an increase of 0.2%"],
+            ["Intellectual property", "1.6", "billion", "9.9", "*"]
+          ]
+        }
+      },
+      {
+        "partner": "Ireland",
+        "iso": "IRL",
+        "source": "https://assets.publishing.service.gov.uk/media/6b1a908632c9f5eec411ed31/ireland-trade-and-investment-factsheet-2026-12-21.pdf",
+        "goods": {
+          "exports": [
+            ["33R - Refined oil", "2.2", "billion", "8.8", "an increase of 23.7%"],
+            ["34 - Gas", "1.5", "billion", "6.1", "a decrease of 5.9%"],
+            ["54 - Medicinal & pharmaceutical products", "1.1", "billion", "4.5", "a decrease of 30.4%"],
+            ["04 - Cereals", "880.3", "million", "3.5", "an increase of 0.1%"],
+            ["89OC - Other manufactures (consumer)", "797.1", "million", "3.2", "an increase of 1.4%"]
+          ],
+          "imports": [
+            ["54 - Medicinal & pharmaceutical products", "2.5", "billion", "11.5", "an increase of 36.9%"],
+            ["75K - Office machinery (capital)", "2.2", "billion", "10.1", "an increase of > 100%"],
+            ["01 - Meat & meat preparations", "2.1", "billion", "9.6", "an increase of 4.3%"],
+            ["76K - Telecoms & sound equipment (capital)", "1.0", "billion", "4.8", "an increase of 48.6%"],
+            ["02 - Dairy products & eggs", "869.4", "million", "4.0", "a decrease of 9.6%"]
+          ]
+        },
+        "services": {
+          "exports": [
+            ["Other Business Services", "16.3", "billion", "55.0", "an increase of 1.0%"],
+            ["Financial", "6.0", "billion", "20.1", "an increase of 4.1%"],
+            ["Telecommunications, computer and information services", "2.4", "billion", "8.1", "an increase of 39.1%"]
+          ],
+          "imports": [
+            ["Other Business Services", "4.9", "billion", "36.2", "an increase of 7.8%"],
+            ["Transportation", "2.1", "billion", "15.8", "an increase of 10.3%"],
+            ["Travel", "1.7", "billion", "12.8", "an increase of 3.9%"]
+          ]
+        }
+      },
+      {
+        "partner": "Canada",
+        "iso": "CAN",
+        "source": "https://assets.publishing.service.gov.uk/media/6b1a8238aa474bcabefc4546/canada-trade-and-investment-factsheet-2026-12-21.pdf",
+        "goods": {
+          "exports": [
+            ["71MI - Mechanical power generators (intermediate)", "915.3", "million", "14.2", "a decrease of 4.4%"],
+            ["54 - Medicinal & pharmaceutical products", "848.0", "million", "13.2", "an increase of 0.3%"],
+            ["792 - Aircraft", "638.5", "million", "9.9", "an increase of 16.8%"],
+            ["78M - Cars", "606.5", "million", "9.4", "a decrease of 10.1%"],
+            ["33O - Crude oil", "358.8", "million", "5.6", "a decrease of 49.3%"]
+          ],
+          "imports": [
+            ["9PMG - Precious metals gold", "6.6", "billion", "55.0", "an increase of > 100%"],
+            ["33O - Crude oil", "1.3", "billion", "10.7", "an increase of > 100%"],
+            ["52 - Inorganic chemicals", "684.2", "million", "5.7", "an increase of 3.4%"],
+            ["71MI - Mechanical power generators (intermediate)", "389.7", "million", "3.3", "an increase of 22.0%"],
+            ["33R - Refined oil", "273.9", "million", "2.3", "an increase of > 100%"]
+          ]
+        },
+        "services": {
+          "exports": [
+            ["Financial", "3.4", "billion", "28.2", "an increase of 8.0%"],
+            ["Insurance and Pension", "2.4", "billion", "19.9", "an increase of 9.8%"],
+            ["Travel", "1.6", "billion", "13.1", "an increase of 7.1%"]
+          ],
+          "imports": [
+            ["Other Business Services", "2.1", "billion", "45.8", "an increase of 14.3%"],
+            ["Travel", "956", "million", "20.9", "an increase of 3.5%"],
+            ["Transportation", "379", "million", "8.3", "*"]
+          ]
+        }
+      },
+      {
+        "partner": "China",
+        "iso": "CHN",
+        "source": "https://assets.publishing.service.gov.uk/media/6b1a845a32c9f5eec411ed16/china-trade-and-investment-factsheet-2026-12-21.pdf",
+        "goods": {
+          "exports": [
+            ["33O - Crude oil", "4.0", "billion", "19.6", "an increase of 44.8%"],
+            ["78M - Cars", "3.2", "billion", "15.8", "a decrease of 21.0%"],
+            ["54 - Medicinal & pharmaceutical products", "1.8", "billion", "8.9", "a decrease of 17.3%"],
+            ["71MI - Mechanical power generators (intermediate)", "1.6", "billion", "8.1", "an increase of 48.1%"],
+            ["9PMG - Precious metals gold", "1.6", "billion", "7.7", "an increase of > 100%"]
+          ],
+          "imports": [
+            ["76K - Telecoms & sound equipment (capital)", "7.3", "billion", "10.4", "an increase of 8.3%"],
+            ["78M - Cars", "6.0", "billion", "8.5", "an increase of 70.9%"],
+            ["89OC - Other manufactures (consumer)", "5.4", "billion", "7.7", "a decrease of 3.7%"],
+            ["75K - Office machinery (capital)", "4.8", "billion", "6.9", "a decrease of 1.3%"],
+            ["77I - Miscellaneous electrical goods (intermediate)", "4.1", "billion", "5.8", "an increase of 0.8%"]
+          ]
+        },
+        "services": {
+          "exports": [
+            ["Travel", "7.7", "billion", "54.1", "an increase of 14.4%"],
+            ["Other Business Services", "1.6", "billion", "11.3", "an increase of 7.8%"],
+            ["Financial", "1.3", "billion", "9.4", "a decrease of 0.7%"]
+          ],
+          "imports": [
+            ["Other Business Services", "1.9", "billion", "49.4", "an increase of 19.3%"],
+            ["Transportation", "624", "million", "16.6", "an increase of 25.1%"],
+            ["Travel", "363", "million", "9.6", "an increase of 4.9%"]
+          ]
+        }
+      },
+      {
+        "partner": "Spain",
+        "iso": "ESP",
+        "source": "https://assets.publishing.service.gov.uk/media/6b1a977503ce23c9c0f8b365/spain-trade-and-investment-factsheet-2026-12-21.pdf",
+        "goods": {
+          "exports": [
+            ["78M - Cars", "1.3", "billion", "11.9", "an increase of 6.7%"],
+            ["71MI - Mechanical power generators (intermediate)", "1.1", "billion", "10.7", "an increase of 16.7%"],
+            ["52 - Inorganic chemicals", "640.0", "million", "6.1", "a decrease of 8.7%"],
+            ["33R - Refined oil", "510.2", "million", "4.8", "an increase of 28.5%"],
+            ["54 - Medicinal & pharmaceutical products", "488.6", "million", "4.6", "a decrease of 42.9%"]
+          ],
+          "imports": [
+            ["78M - Cars", "3.9", "billion", "17.2", "a decrease of 4.5%"],
+            ["05 - Vegetables & fruit", "2.4", "billion", "10.8", "an increase of 4.6%"],
+            ["54 - Medicinal & pharmaceutical products", "2.2", "billion", "9.8", "a decrease of 12.4%"],
+            ["71MI - Mechanical power generators (intermediate)", "1.4", "billion", "6.4", "an increase of 10.2%"],
+            ["78K - Road vehicles other than cars (capital)", "1.1", "billion", "5.1", "an increase of 14.4%"]
+          ]
+        },
+        "services": {
+          "exports": [
+            ["Transportation", "3.5", "billion", "30.1", "an increase of 13.0%"],
+            ["Other Business Services", "2.0", "billion", "17.6", "an increase of 3.0%"],
+            ["Financial", "1.7", "billion", "14.9", "an increase of 2.6%"]
+          ],
+          "imports": [
+            ["Travel", "14.7", "billion", "64.9", "an increase of 3.2%"],
+            ["Transportation", "3.7", "billion", "16.5", "an increase of 2.5%"],
+            ["Other Business Services", "2.3", "billion", "10.1", "an increase of 23.2%"]
+          ]
+        }
+      },
+      {
+        "partner": "South Africa",
+        "iso": "ZAF",
+        "source": "https://assets.publishing.service.gov.uk/media/6b1a973132c9f5eec411ed48/south-africa-trade-and-investment-factsheet-2026-12-21.pdf",
+        "goods": {
+          "exports": [
+            ["54 - Medicinal & pharmaceutical products", "244.3", "million", "13.1", "a decrease of 20.2%"],
+            ["78M - Cars", "186.8", "million", "10.0", "a decrease of 8.3%"],
+            ["33R - Refined oil", "130.6", "million", "7.0", "an increase of 30.5%"],
+            ["71MI - Mechanical power generators (intermediate)", "102.2", "million", "5.5", "an increase of 4.2%"],
+            ["72K - Specialised machinery (capital)", "95.9", "million", "5.1", "an increase of 60.8%"]
+          ],
+          "imports": [
+            ["9PMG - Precious metals gold", "1.9", "billion", "29.3", "an increase of 98.3%"],
+            ["68 - Non-ferrous metals", "1.5", "billion", "23.5", "an increase of 46.7%"],
+            ["28 - Metal ores & scrap", "822.5", "million", "12.9", "an increase of > 100%"],
+            ["05 - Vegetables & fruit", "757.5", "million", "11.9", "an increase of 7.2%"],
+            ["78M - Cars", "516.7", "million", "8.1", "a decrease of 29.3%"]
+          ]
+        },
+        "services": {
+          "exports": [
+            ["Financial", "562", "million", "16.5", "an increase of 18.8%"],
+            ["Other Business Services**", "490", "million", "14.4", "*"],
+            ["Travel", "476", "million", "14.0", "an increase of 8.2%"]
+          ],
+          "imports": [
+            ["Travel", "623", "million", "33.5", "an increase of 2.8%"],
+            ["Other Business Services", "621", "million", "33.4", "a decrease of 9.1%"],
+            ["Telecommunications, computer and information services**", "207", "million", "11.1", "*"]
+          ]
+        }
+      },
+      {
+        "partner": "South Korea",
+        "iso": "KOR",
+        "source": "https://assets.publishing.service.gov.uk/media/6b1a975532c9f5eec411ed4a/south-korea-trade-and-investment-factsheet-2026-12-21.pdf",
+        "goods": {
+          "exports": [
+            ["78M - Cars", "528.2", "million", "13.3", "a decrease of 10.2%"],
+            ["71MI - Mechanical power generators (intermediate)", "450.4", "million", "11.4", "a decrease of 31.0%"],
+            ["68 - Non-ferrous metals", "402.6", "million", "10.2", "an increase of 29.5%"],
+            ["54 - Medicinal & pharmaceutical products", "291.0", "million", "7.3", "an increase of 15.0%"],
+            ["87K - Scientific instruments (capital)", "234.0", "million", "5.9", "an increase of 12.0%"]
+          ],
+          "imports": [
+            ["78M - Cars", "2.1", "billion", "26.1", "an increase of 12.7%"],
+            ["793 - Ships", "1.7", "billion", "21.6", "an increase of > 100%"],
+            ["76K - Telecoms & sound equipment (capital)", "360.9", "million", "4.5", "an increase of 22.3%"],
+            ["67 - Iron & steel", "345.0", "million", "4.3", "a change of less than 0.05%"],
+            ["71MI - Mechanical power generators (intermediate)", "320.9", "million", "4.0", "a decrease of 3.7%"]
+          ]
+        },
+        "services": {
+          "exports": [
+            ["Other Business Services", "1.0", "billion", "26.1", "an increase of 0.7%"],
+            ["Financial", "965", "million", "24.8", "an increase of 0.6%"],
+            ["Transportation", "529", "million", "13.6", "an increase of 41.4%"]
+          ],
+          "imports": [
+            ["Other Business Services", "538", "million", "35.1", "an increase of 13.7%"],
+            ["Financial", "397", "million", "25.9", "*"],
+            ["Transportation", "303", "million", "19.8", "*"]
+          ]
+        }
+      },
+      {
+        "partner": "Brazil",
+        "iso": "BRA",
+        "source": "https://assets.publishing.service.gov.uk/media/6b1a867725203e1d16fc453b/brazil-trade-and-investment-factsheet-2026-12-21.pdf",
+        "goods": {
+          "exports": [
+            ["54 - Medicinal & pharmaceutical products", "1.8", "billion", "39.5", "a decrease of 3.8%"],
+            ["71MI - Mechanical power generators (intermediate)", "649.6", "million", "14.4", "an increase of 6.9%"],
+            ["74I - General industrial machinery (intermediate)", "178.8", "million", "4.0", "an increase of 16.5%"],
+            ["1 - Beverages & tobacco", "166.6", "million", "3.7", "a decrease of 6.3%"],
+            ["69 - Miscellaneous metal manufactures", "164.0", "million", "3.6", "a decrease of 16.3%"]
+          ],
+          "imports": [
+            ["1 - Beverages & tobacco", "570.4", "million", "16.2", "a decrease of 14.5%"],
+            ["01 - Meat & meat preparations", "479.3", "million", "13.6", "an increase of 24.8%"],
+            ["71MI - Mechanical power generators (intermediate)", "403.3", "million", "11.4", "an increase of 17.0%"],
+            ["07 - Coffee, tea, cocoa etc", "333.5", "million", "9.5", "an increase of 41.0%"],
+            ["05 - Vegetables & fruit", "263.0", "million", "7.5", "an increase of 11.2%"]
+          ]
+        },
+        "services": {
+          "exports": [
+            ["Financial", "936", "million", "30.1", "*"],
+            ["Other Business Services", "787", "million", "25.3", "a decrease of 41.4%"],
+            ["Travel**", "371", "million", "11.9", "*"]
+          ],
+          "imports": [
+            ["Other Business Services**", "506", "million", "35.0", "*"],
+            ["Travel", "370", "million", "25.6", "an increase of 2.8%"],
+            ["Financial", "220", "million", "15.2", "an increase of 15.2%"]
+          ]
+        }
+      },
+      {
+        "partner": "United Arab Emirates",
+        "iso": "ARE",
+        "source": "https://assets.publishing.service.gov.uk/media/6b1ab283aa474bcabefc45c0/uae-trade-and-investment-factsheet-2026-12-21.pdf",
+        "goods": {
+          "exports": [
+            ["71MI - Mechanical power generators (intermediate)", "1.8", "billion", "21.5", "an increase of 30.6%"],
+            ["54 - Medicinal & pharmaceutical products", "1.0", "billion", "12.0", "a decrease of 25.3%"],
+            ["78M - Cars", "710.6", "million", "8.4", "a decrease of 17.7%"],
+            ["76K - Telecoms & sound equipment (capital)", "477.3", "million", "5.6", "a decrease of 10.3%"],
+            ["74K - General industrial machinery (capital)", "344.9", "million", "4.1", "an increase of 4.8%"]
+          ],
+          "imports": [
+            ["33R - Refined oil", "1.1", "billion", "27.1", "a decrease of 17.4%"],
+            ["71MI - Mechanical power generators (intermediate)", "908.6", "million", "22.2", "an increase of 77.0%"],
+            ["897C - Jewellery", "652.7", "million", "16.0", "an increase of 21.6%"],
+            ["76K - Telecoms & sound equipment (capital)", "244.4", "million", "6.0", "a decrease of 2.3%"],
+            ["68 - Non-ferrous metals", "115.4", "million", "2.8", "a decrease of 7.1%"]
+          ]
+        },
+        "services": {
+          "unavailable": "Service types unavailable from UK sources for this period"
+        }
+      }
+    ]
+  }
+]

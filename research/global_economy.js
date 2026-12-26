@@ -3841,6 +3841,7 @@ function initCountryEdges(anchor,countries,viewTotals) {
   appendPublishedTradeNetwork(body);
   appendCrudeImports(body,report.crude_trade,report.as_of);
   appendTaiwanTrade(body,report.taiwan_trade,report.as_of);
+  if(typeof appendUKTrade==="function") appendUKTrade(body,report.uk_trade,report.as_of);
   appendCensusGoodsRelease(body,report.census_goods,report.as_of);
   appendMotorTrade(body,report.motor_trade,report.as_of);
   appendServiceReleases(body,report.service_releases,report.as_of);
