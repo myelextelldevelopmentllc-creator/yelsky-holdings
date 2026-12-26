@@ -5,9 +5,9 @@ const start=source.indexOf("function transportRows");
 const end=source.indexOf("function paint",start);
 assert(start>=0 && end>start);
 const retry=source.slice(source.indexOf("function flightRetryDeadline("),source.indexOf("function initTraffic("));
-const {transportRows:rows,safeUtc,normalizeTransportReceipt:receipt,updateVesselTrails:update,pruneVesselTrails:prune,trafficFailure:failure}=
+const {transportRows:rows,safeUtc,normalizeTransportReceipt:receipt,updateVesselTrails:update,pruneVesselTrails:prune,trafficFailure:failure,recentMotion}=
   Function(retry+source.slice(start,end)+
-    ";return {transportRows,safeUtc,normalizeTransportReceipt,updateVesselTrails,pruneVesselTrails,trafficFailure};")();
+    ";return {transportRows,safeUtc,normalizeTransportReceipt,updateVesselTrails,pruneVesselTrails,trafficFailure,recentMotion};")();
 
 // Run the Worker extractors, without network calls, to check the exact wire format.
 const worker=fs.readFileSync("cloudflare/connected.mjs","utf8");
@@ -218,5 +218,68 @@ for(const patch of [{knots:15},{course:0},{ship:{...ship,name:"RIVAL"}}]){
   assert.equal(points()[0].time,now+34000);
   assert.equal(poll(65,position(1,26)).rows.length,0);
   assert.equal(points()[0].time,now+34000);
+}
+// Older samples bundled with the newest report can rebut a plotted
+// observation, but cannot create a second history of unshown positions.
+for (const patch of [{lon:27},{lat:61},{knots:4},{course:0},{knots:undefined},
+  {ship:{...ship,name:"RIVAL"}}]) {
+  const earlier=position(60,26), disputed=position(60,26,patch), newest=position(120,29);
+  for (const mixed of [[disputed,newest],[newest,disputed],[earlier,disputed,newest],
+      [disputed,newest,earlier],[newest,disputed,earlier],[newest,earlier,disputed]]) {
+    const {poll,points}=session();
+    poll(0,position(0,25));
+    poll(60,earlier);
+    const receipt=poll(120,...mixed);
+    assert.deepEqual(receipt.rows.map(r=>r.lon),[29]);
+    assert.equal(receipt.conflicts,0);
+    assert.equal(receipt.trailConflicts,1);
+    assert.equal("historyChecks" in receipt,false);
+    assert.deepEqual(points().map(p=>p.lon),[25,undefined,29]);
+    assert.deepEqual(points()[1],{time:now+60000,conflict:true});
+    const replay=poll(180,newest,earlier,position(30,24));
+    assert.equal(replay.trailConflicts,undefined);
+    assert.deepEqual(points().map(p=>p.lon),[25,undefined,29]);
+  }
+}
+for (const patch of [{knots:4},{course:0},{course:undefined},{knots:undefined}]) {
+  const {poll,points}=session();
+  poll(0,base);
+  const first=points()[0];
+  assert.deepEqual(recentMotion.get(first),{knots:0,course:359.9});
+  poll(60);
+  poll(120);
+  const tie=poll(180,position(0,25,patch));
+  assert.equal(tie.conflicts,1);
+  assert.equal(tie.rows.length,0);
+  assert.equal(recentMotion.has(first),false);
+  assert.deepEqual(points(),[{time:now,conflict:true}]);
+}
+{
+  const {history,poll,points}=session();
+  poll(0,base);
+  poll(60);
+  const same=poll(120,base);
+  assert.equal(same.rows[0].knots,0);
+  const [first]=points();
+  assert.equal(prune(history,now+299999),now+300000);
+  assert.equal(recentMotion.has(first),true);
+  assert.equal(prune(history,now+300000),now+1800000);
+  assert.equal(recentMotion.has(first),false);
+  assert.deepEqual(points(),[{time:now,lon:25,lat:60}]);
+  assert.equal(poll(300,position(0,25,{knots:4})).rows.length,0);
+  assert.equal(points()[0].conflict,undefined);
+}
+{
+  const {poll,points}=session();
+  poll(0,base);
+  const newer=position(60,26);
+  // Ignore malformed historical claims and do not keep particulars.
+  const stable=poll(60,newer,position(0,NaN),position(0,25,{ship:{...ship,updated:now+50000,name:"FRESH"}}));
+  assert.equal(stable.trailConflicts,undefined);
+  assert.equal(JSON.stringify(stable).includes("FRESH"),false);
+  assert.deepEqual(points().map(p=>p.lon),[25,26]);
+  const late=poll(120,position(120,28),position(0,25,{course:34}));
+  assert.equal(late.trailConflicts,1);
+  assert.deepEqual(points().map(p=>p.lon),[undefined,26,28]);
 }
 console.log("Transport Worker wire format, freshness, speed, vessel particulars and observed history passed.");

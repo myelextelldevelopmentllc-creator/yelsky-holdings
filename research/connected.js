@@ -224,20 +224,19 @@ function initTraffic() {
       kind==="flights"?/^[A-Z]{3}\d[A-Z0-9]{0,4}$/:
       kind==="trains"?/^Train \d{1,6}$/:null;
     if (!pattern || !Array.isArray(rows) || !validTrafficTime(received)) return [];
-    const positions=new Map(), conflicts=new Set();
+    const samples=new Map(), latest=new Map();
     for (const row of rows.slice(0,1000)) {
       if (typeof row?.id!=="string" || !pattern.test(row.id) ||
           !validTrafficTime(row.time) || row.time>received+5000 || received-row.time>=300000 ||
           !Number.isFinite(row.lat) || Math.abs(row.lat)>90 ||
           !Number.isFinite(row.lon) || Math.abs(row.lon)>180) continue;
-      const {id,lat,lon,time}=row, prior=positions.get(id);
+      const {id,lat,lon,time}=row;
       // Cached positions also had to be current at provider retrieval.
       // The daily vessel particulars may have been fetched separately later.
       if (retrieved!==null && (time>retrieved+5000 || retrieved-time>=300000)) {
         if (issues) issues.timeErrors++;
         continue;
       }
-      if (prior && prior.time>time) continue;
       const clean={id,lat,lon,time};
       if (kind==="vessels") {
         if (Number.isFinite(row.knots) && row.knots>=0 && row.knots<102.3) clean.knots=row.knots;
@@ -245,21 +244,28 @@ function initTraffic() {
         const ship=vesselParticulars(row.ship,received);
         if (ship) clean.ship=ship;
       }
-      // Compare only normalized displayed fields, in fixed order. Repeated
-      // copies of either side of a tie cannot resolve a conflict.
-      if (prior?.time===time) {
-        if (JSON.stringify(prior)!==JSON.stringify(clean)) conflicts.add(id);
+      // Resolve ties at each timestamp before choosing the latest one.
+      // Delayed packets may also challenge a previously displayed point.
+      const key=id+"@"+time, prior=samples.get(key);
+      if (prior) {
+        if (JSON.stringify(prior.row)!==JSON.stringify(clean)) prior.conflict=true;
         continue;
       }
-      conflicts.delete(id);
-      positions.set(id,clean);
+      const sample={row:clean,conflict:false};
+      samples.set(key,sample);
+      if (!latest.has(id) || latest.get(id).row.time<time) latest.set(id,sample);
     }
-    if (issues) {
-      issues.conflicts=conflicts.size;
-      if (kind==="vessels" && conflicts.size)
-        issues.ties=[...conflicts].map(id=>({id,time:positions.get(id).time}));
+    if (issues && kind==="vessels") {
+      for (const sample of samples.values()) {
+        const {id,time}=sample.row;
+        if (latest.get(id)!==sample) (issues.historyChecks??=[]).push(sample);
+        else if (sample.conflict) (issues.ties??=[]).push({id,time});
+      }
     }
-    return [...positions.values()].filter(r=>!conflicts.has(r.id));
+    const positions=[];
+    for (const {row,conflict} of latest.values()) if (!conflict) positions.push(row);
+    if (issues) issues.conflicts=latest.size-positions.length;
+    return positions;
   }
   function vesselParticulars(ship, now) {
     if (!ship || typeof ship!=="object" || Array.isArray(ship) ||
@@ -304,11 +310,19 @@ function initTraffic() {
     const rows=transportRows(kind,result.rows,received,retrieved,issues);
     return {kind,rows,interval,retrieved,...issues};
   }
+  // Only speed and course need to survive a missed poll. Associate them
+  // with the in-memory point for its five-minute position lifetime.
+  const recentMotion=new WeakMap();
   function pruneVesselTrails(history, now) {
     let next=Infinity;
     for (const [id,points] of history) {
       const recent=now-points[0].time>=1800000 || points.at(-1).time>now+5000 ?
         points.filter(p=>now-p.time<1800000 && p.time<=now+5000) : points;
+      for (const point of points) {
+        if (!recentMotion.has(point)) continue;
+        if (now-point.time>=300000 || point.time>now+5000) recentMotion.delete(point);
+        else next=Math.min(next,point.time+300000);
+      }
       if (!recent.length) history.delete(id);
       else {
         if (recent!==points) history.set(id,recent);
@@ -331,27 +345,38 @@ function initTraffic() {
     const last=new Map(previous.map(r=>[r.id,r])), current=[];
     // Keep an unresolved time without either coordinate. A repeated copy
     // cannot restore it, even after a feed gap. Never store ship particulars.
-    function record(id,time,lon,lat,contested) {
-      const points=history.get(id)||[];
+    function record({id,time,lon,lat,knots,course,ship},contested,historyOnly=false) {
+      const points=history.get(id)||[], prior=last.get(id);
       const i=points.findIndex(p=>p.time===time), existing=points[i];
-      const conflict=contested || existing && (existing.conflict || existing.lon!==lon || existing.lat!==lat);
+      if (historyOnly && (!existing || existing.conflict)) return;
+      const motion=recentMotion.get(existing);
+      const conflict=contested || existing && (existing.conflict || existing.lon!==lon || existing.lat!==lat) ||
+        motion && (motion.knots!==knots || motion.course!==course) ||
+        prior?.time===time && ship && prior.ship?.updated===ship.updated && JSON.stringify(ship)!==JSON.stringify(prior.ship);
+      if (historyOnly && !conflict) return;
       const point=conflict?{time,conflict:true}:{time,lon,lat};
-      if (existing) points[i]=point;
-      else {
+      if (!conflict) recentMotion.set(point,{knots,course});
+      if (existing) {
+        recentMotion.delete(existing);
+        points[i]=point;
+      } else {
         points.push(point);
         points.sort((a,b)=>a.time-b.time);
-        if (points.length>31) points.shift();
+        if (points.length>31) recentMotion.delete(points.shift());
       }
       history.set(id,points);
       return conflict?"conflicts":points.at(-1).time>time?"older":null;
     }
-    for (const {id,time} of receipt.ties||[]) record(id,time,null,null,true);
+    for (const tie of receipt.ties||[]) record(tie,true);
     delete receipt.ties;
+    // Older rows bundled with a newer position are evidence against an
+    // existing timestamp only. Never append or retain this extra payload.
+    for (const {row,conflict} of receipt.historyChecks||[]) {
+      if (record(row,conflict,true)) receipt.trailConflicts=(receipt.trailConflicts||0)+1;
+    }
+    delete receipt.historyChecks;
     for (const row of rows) {
-      const {id,time,lon,lat,ship}=row, prior=last.get(id);
-      const tie=prior?.time===time && (prior.knots!==row.knots || prior.course!==row.course ||
-        ship && prior.ship?.updated===ship.updated && JSON.stringify(ship)!==JSON.stringify(prior.ship));
-      const issue=record(id,time,lon,lat,tie);
+      const issue=record(row,false);
       if (issue) receipt[issue]=(receipt[issue]||0)+1;
       else current.push(row);
     }
@@ -376,6 +401,7 @@ function initTraffic() {
     if (!data) return;
     const now=Date.now();
     const fresh=transportRows(selected,data.rows,now);
+    data.rows=fresh;
     const marineWindow=selected==="vessels"?windows[waters.selectedIndex]:null;
     const [label,west,east,south,north]=marineWindow||[];
     const visible=marineWindow?fresh.filter(r=>r.lon>=west&&r.lon<=east&&r.lat>=south&&r.lat<=north):fresh;
@@ -385,6 +411,7 @@ function initTraffic() {
     status.textContent=rows.length+" of "+fresh.length+" recent positions · "+feeds[selected]+
       " · retrieved "+(safeUtc(data.retrieved)||"unknown time")+" · refresh every "+data.interval+"s";
     if (data.conflicts) status.textContent+=" · IDs withheld for conflicting reports ("+data.conflicts+")";
+    if (data.trailConflicts) status.textContent+=" · Conflicting historical points withheld ("+data.trailConflicts+")";
     if (data.timeErrors) status.textContent+=" · Reports withheld for inconsistent times ("+data.timeErrors+")";
     if (data.older) status.textContent+=" · Older reports omitted from current positions ("+data.older+")";
     if(marineWindow) {
