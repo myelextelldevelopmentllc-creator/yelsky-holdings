@@ -396,7 +396,190 @@ const UKScreen = (() => {
     }
     return [...links.values()];
   }
+
+  // Company-only review of the public register. Preserve each printed PSC
+  // number independently of the profile number. No document text or people.
+  function corporateEvidence(through) {
+    const reviewed="2026-12-26";
+    if(!companyReviews(through).includes(reviewed)) return null;
+    return {reviewed,profiles:[
+      ["00445790","TESCO PLC","1947-11-27","Active"],
+      ["00243011","TESCO HOLDINGS LIMITED","1929-10-16","Active"],
+      ["00519500","TESCO STORES LIMITED","1953-05-09","Active"],
+      ["05145685","BOOKER GROUP LIMITED","2004-06-04","Active"],
+      ["14263834","TSFM LIMITED","2022-07-29","Active"],
+      ["14260962","RESOURCE INNOVATIONS GROUP LTD","2022-07-28","Dissolved","2024-12-31"],
+      ["02940027","CLAREPHARM LIMITED","1994-06-17","Active"],
+      ["03920939","MODERN PHARMA LIMITED","2000-02-07","Active"],
+      ["03921152","WESTBOURNE PHARMACY LIMITED","2000-02-08","Active"],
+      ["00928555","BOOTS UK LIMITED","1968-03-11","Active"],
+      ["04780736","TESCO MOBILE LIMITED","2003-05-29","Active"],
+      ["04780729","TESCO MOBILE COMMUNICATIONS LIMITED","2003-05-29","Active"],
+      ["04780734","TESCO MOBILE SERVICES LIMITED","2003-05-29","Active"],
+      ["04271548","O2 COMMUNICATIONS LIMITED","2001-08-16","Active"],
+      ["02604354","O2 HOLDINGS LIMITED","1991-04-23","Active"],
+      ["SC018375","THE SCOTTISH SPORTING CAR CLUB LIMITED","1935-03-21","Active"]
+    ],names:[
+      ["00445790","TESCO STORES (HOLDINGS) LIMITED","1947-11-27","1981-12-14"],
+      ["00445790","TESCO STORES (HOLDINGS) PUBLIC LIMITED COMPANY","1981-12-14","1983-08-25"],
+      ["00243011","HILLARDS PUBLIC LIMITED COMPANY","1929-10-16","1992-01-15"],
+      ["00519500","J. COLYER (FURNISHERS) LIMITED","1953-05-09","1987-03-02"],
+      ["05145685","BLUEHEATH HOLDINGS LIMITED","2004-06-04","2004-07-13"],
+      ["05145685","BLUEHEATH HOLDINGS PLC","2004-07-13","2007-06-01"],
+      ["05145685","BOOKER GROUP PLC","2007-06-01","2018-09-18"],
+      ["14263834","RESOURCE INSECTS LTD","2022-07-29","2023-12-20"],
+      ["03921152","CHEM1ST LIMITED","2000-02-08","2002-10-16"],
+      ["00928555","BOOTS THE CHEMISTS LIMITED","1968-03-11","2007-10-01"],
+      ["04780736","REYWAS NEWCO 3 LIMITED","2003-05-29","2003-06-27"],
+      ["04780736","TESCO MOBILE COMMUNICATIONS LIMITED","2003-06-27","2003-08-04"],
+      ["04780729","REYWAS NEWCO 1 LIMITED","2003-05-29","2003-12-04"],
+      ["04780734","REYWAS NEWCO 2 LIMITED","2003-05-29","2003-12-04"],
+      ["04271548","MMO2 LIMITED","2001-08-16","2001-09-12"],
+      ["04271548","O2 ASH LIMITED","2001-09-12","2008-11-10"],
+      ["02604354","BT THIRTY-EIGHT LIMITED","1991-04-23","1992-05-20"],
+      ["02604354","ADNOX 1 LIMITED","1992-05-20","1992-07-07"],
+      ["02604354","CELLNET GROUP LIMITED","1992-07-07","2001-03-30"],
+      ["02604354","BT WIRELESS LIMITED","2001-03-30","2001-09-03"],
+      ["02604354","O2 LIMITED","2001-09-03","2004-12-10"]
+    ],declarations:[
+      // Subject, PSC number and name as listed, status, notified, ceased, shares,
+      // votes, right to appoint or remove directors. Null = no such entry.
+      ["00243011","00445790","Tesco Plc","Active","2016-04-06",null,"≥75%","≥75%",true],
+      ["00519500","00243011","Tesco Holdings Limited","Active","2016-04-06",null,"≥75%","≥75%",true],
+      ["05145685","00243011","Tesco Holdings Limited","Active","2018-11-16",null,"≥75%","≥75%",null],
+      ["05145685","00445790","Tesco Plc","Ceased","2018-03-05","2018-11-16","≥75%","≥75%",true],
+      ["14263834","00519500","Tesco Stores Limited","Active","2023-09-26",null,"≥75%","≥75%",true],
+      ["14263834","14260962","Resource Innovations Group Ltd","Ceased","2022-07-29","2023-09-26","≥75%","≥75%",true],
+      ["02940027","03920939","Modern Pharma Limited","Active","2024-04-12",null,"≥75%","≥75%",null],
+      ["02940027","03921152","Westbourne Pharmacy Limited","Ceased","2021-03-02","2024-04-12","≥75%","≥75%",null],
+      ["02940027","00519500","Tesco Stores Limited","Ceased","2018-03-29","2021-03-02",">25% to ≤50%",">25% to ≤50%",null],
+      ["02940027","00928555","Boots Uk Limited","Ceased","2016-04-06","2021-03-02",">25% to ≤50%",">25% to ≤50%",null],
+      ["04780736","4780729","Tesco Mobile Communications Limited","Active","2016-04-06",null,">25% to ≤50%",null,null],
+      ["04780736","4780734","Tesco Mobile Services Limited","Active","2016-04-06",null,">25% to ≤50%",">25% to ≤50%",null],
+      ["04780736","04271548","O2 Communications Limited","Active","2016-04-06",null,null,">25% to ≤50%",null],
+      ["04780729","00445790","Tesco Plc","Active","2016-04-06",null,"≥75%","≥75%",true],
+      ["04780734","4780729","Tesco Mobile Communications Limited","Active","2016-04-06",null,"≥75%","≥75%",true],
+      ["04271548","2604354","O2 Holdings Limited","Active","2016-04-06",null,"≥75%","≥75%",true]
+    ],other:[
+      ["00445790","Exemption","2018-06-18"],
+      ["SC018375","Statement","2017-05-10"]
+    ],filings:[
+      // Company, party as indexed, filing type, date in description,
+      // filing date and the history page on which the entry was checked.
+      ["05145685","Tesco Plc","PSC02","2018-03-05","2018-03-06",3],
+      ["05145685","Tesco Plc","PSC07","2018-11-16","2018-11-29",2],
+      ["05145685","Tesco Holdings Limited","PSC02","2018-11-16","2018-11-29",2],
+      ["14263834","Resource Innovations Group Ltd","PSC07","2023-09-26","2023-09-28",2],
+      ["14263834","Tesco Stores Limited","PSC02","2023-09-26","2023-09-28",2],
+      ["14263834","Tesco Stores Limited","PSC05","2023-09-26","2023-10-04",2],
+      ["02940027","Tesco Stores Limited","PSC07","2021-03-02","2021-03-03",2],
+      ["02940027","Boots Uk Limited","PSC07","2021-03-02","2021-03-03",2],
+      ["02940027","Westbourne Pharmacy Limited","PSC02","2021-03-02","2021-03-03",2],
+      ["02940027","Westbourne Pharmacy Limited","PSC07","2024-04-12","2026-03-06",1],
+      ["02940027","Modern Pharma Limited","PSC02","2024-04-12","2026-03-06",1],
+      ["02940027","Modern Pharma Limited","PSC05","2026-03-19","2026-04-07",1]
+    ]};
+  }
+
+  function corporateRegister(evidence) {
+    if(!evidence) return null;
+    const {reviewed}=evidence;
+    const profiles=new Map(), relationships=[], other=[], filings=[];
+    const check=ok=>{if(!ok) throw Error("Check company numbers, dates and control records against Companies House.");};
+    const dated=d=>!!packetDate(d,reviewed);
+    const name=s=>safeText(s,150) && s.trim()===s && s.length>0;
+    const psc=id=>officialLink(id)+"/persons-with-significant-control";
+    check(reviewed==="2026-12-26" && companyReviews(reviewed).includes(reviewed));
+    for(const [id,label,formed,status,dissolved=null] of evidence.profiles) {
+      check(registration(id) && /^(?:\d{8}|SC\d{6})$/.test(id) && !profiles.has(id) &&
+        name(label) && dated(formed) && (status==="Active"?dissolved===null :
+          status==="Dissolved" && dated(dissolved) && dissolved>=formed));
+      profiles.set(id,{id,name:label,formed,status,dissolved,former:[],link:officialLink(id)});
+    }
+    for(const [id,label,start,end] of evidence.names) {
+      const company=profiles.get(id);
+      check(company && name(label) && dated(start) && dated(end) &&
+        start>=company.formed && start<end && end<=(company.dissolved||reviewed));
+      company.former.push({name:label,start,end});
+    }
+    for(const company of profiles.values()) {
+      let previous=company.formed;
+      for(const alias of company.former.sort((a,b)=>a.start.localeCompare(b.start))) {
+        check(alias.start===previous);
+        previous=alias.end;
+      }
+    }
+    const pairs=new Set(), subjects=new Set();
+    for(const [id,printed,party,status,notified,ceased,shares,votes,board] of evidence.declarations) {
+      // Only these three seven-digit numbers in the reviewed entries have
+      // independently checked UK profiles. Do not pad arbitrary inputs.
+      const holder=["4780729","4780734","2604354"].includes(printed)?"0"+printed:printed;
+      const subject=profiles.get(id), controller=profiles.get(holder), key=id+"/"+holder;
+      check(subject && controller && id!==holder && name(party) && party.toUpperCase()===controller.name &&
+        !pairs.has(key) && dated(notified) && notified>=subject.formed && notified>=controller.formed);
+      check(status==="Active"?ceased===null : status==="Ceased" && dated(ceased) && ceased>=notified);
+      for(const record of [subject,controller])
+        check(!record.dissolved || (ceased && ceased<=record.dissolved));
+      check([shares,votes].every(v=>[null,"≥75%",">25% to ≤50%"].includes(v)) &&
+        [true,null].includes(board) && (shares || votes || board));
+      pairs.add(key);
+      subjects.add(id);
+      relationships.push({subject,controller,printed,party,notified,ceased,shares,votes,board,
+        status,link:psc(id)});
+    }
+    for(const [id,kind,date] of evidence.other) {
+      const company=profiles.get(id);
+      check(company && !subjects.has(id) && dated(date) && date>=company.formed &&
+        ((kind==="Exemption" && id==="00445790") || (kind==="Statement" && id==="SC018375")));
+      subjects.add(id);
+      other.push({company,kind,date,link:psc(id)});
+    }
+    const seen=new Set();
+    for(const [id,party,form,event,filed,page] of evidence.filings) {
+      const key=[id,party,form,event].join("|");
+      check(name(party) && !seen.has(key) && dated(event) && dated(filed) && event<=filed &&
+        [1,2,3].includes(page) && ["PSC02","PSC05","PSC07"].includes(form));
+      // This is a consistency check against one identified company's PSC
+      // page. Never assign a controller number to a filing by its name alone.
+      const agrees=relationships.filter(r=>r.subject.id===id && r.party===party &&
+        (form==="PSC02"?r.notified===event : form==="PSC07"?r.ceased===event :
+          r.notified<=event && (!r.ceased || event<=r.ceased)));
+      check(agrees.length===1);
+      seen.add(key);
+      filings.push({id,party,form,event,filed,days:(Date.parse(filed)-Date.parse(event))/86400000,
+        link:officialLink(id,"filing-history")+(page===1?"":"?page="+page)});
+    }
+    filings.sort((a,b)=>b.filed.localeCompare(a.filed) || a.id.localeCompare(b.id) ||
+      a.form.localeCompare(b.form) || a.party.localeCompare(b.party) || a.event.localeCompare(b.event));
+    return {reviewed,profiles,relationships,other,filings};
+  }
+
+  function controlLinks(register,{query="",role="",status="",basis=""}={}) {
+    const term=query.trim().toUpperCase();
+    const profiles=[...register.profiles.values()].filter(c=>!term ||
+      [c.id,c.name,...c.former.map(a=>a.name)].some(s=>s.toUpperCase().includes(term)));
+    const match=new Set(profiles.map(c=>c.id));
+    const links=register.relationships.filter(r=>
+      ((!role || role==="subject") && match.has(r.subject.id) ||
+        (!role || role==="controller") && match.has(r.controller.id)) &&
+      (!status || r.status===status) &&
+      (!basis || (["shares","votes","board"].includes(basis) && r[basis])));
+    const other=register.other.filter(r=>match.has(r.company.id) && role!=="controller" &&
+      !status && (!basis || basis===r.kind));
+    return {profiles,links,other};
+  }
+
+  // Project the history index by filing day. Keep the current profile,
+  // control bands, cessation and later filings out of this view and search.
+  function controlFilings(register,through,query="") {
+    if(!packetDate(through,register.reviewed)) throw Error("Choose a filing date.");
+    const term=query.trim().toUpperCase();
+    return register.filings.filter(f=>f.filed<=through &&
+      [f.id,f.form,f.party].some(s=>s.toUpperCase().includes(term)));
+  }
+
   return {officialLink,evidenceState,registerEditions,publishedRegisters,companyReviews,reviewedCompanies,
+    corporateEvidence,corporateRegister,controlLinks,controlFilings,
     establishmentEvidence,establishmentLinks,fields,normalize,parse,filter,incomplete,events,
     deadlines,registerDate,searchPacket,profilePacket,chargesPacket};
 })();
@@ -475,6 +658,174 @@ function showUKEstablishments(host,through) {
   panel.append(tn("summary","Overseas companies and UK establishments"),note,controls,message,output);
   panel.ontoggle=()=>{if(panel.open) draw(); else clear();};
   host.append(panel);
+  return ()=>{panel.open=false;clear();};
+}
+
+function showUKCorporateControl(host,through) {
+  const evidence=UKScreen.corporateEvidence(through);
+  if(!evidence) return ()=>{};
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  panel.id="uk-corporate-control";
+  panel.append(tn("summary","UK corporate control · companies, former names and filings"));
+  host.append(panel);
+  let register;
+  try { register=UKScreen.corporateRegister(evidence); }
+  catch {
+    panel.append(tn("p","Corporate control records failed verification. Check Companies House.","val-note"));
+    return ()=>{panel.open=false;};
+  }
+  const note=tn("p",undefined,"val-note"), message=tn("p",undefined,"val-note"), output=tn("div");
+  message.setAttribute("role","status");
+  function field(caption,input) {
+    const label=tn("label",caption+" ");
+    input.setAttribute("aria-label",caption);
+    label.append(input);
+    controls.append(label);
+    return input;
+  }
+  function menu(label,options) {
+    const element=field(label,tn("select"));
+    for(const [value,text] of options) element.add(new Option(text,value));
+    return element;
+  }
+  const mode=menu("Control evidence",[["register","Corporate links"],["names","Company names"],["filings","Filing history"]]);
+  const query=field("Company or former name",tn("input"));
+  const role=menu("Match as",[["","Either end"],["controller","Controller"],["subject","Filing company"]]);
+  const status=menu("PSC status",[["","All"],["Active","Active"],["Ceased","Ceased"]]);
+  const basis=menu("Control type",[["","All"],["shares","Shares"],["votes","Voting rights"],
+    ["board","Director rights"],["Statement","Statement"],["Exemption","Exemption"]]);
+  const term=field("Company number, party or form",tn("input")), cutoff=field("Filed through",tn("input"));
+  for(const input of [query,term]) {
+    input.type="search";
+    input.maxLength=150;
+    input.autocomplete="off";
+  }
+  query.placeholder="Company number or name";
+  term.placeholder="Company number, party or PSC form";
+  cutoff.type="date";
+  cutoff.max=register.reviewed;
+  cutoff.required=true;
+  const credit=tn("p","Source · Companies House public register, reviewed "+register.reviewed+". Selected records may lag current filings. ","val-note");
+  credit.append(connectedLink("Register reuse terms ↗",
+    "https://www.gov.uk/government/publications/companies-house-accreditation-to-information-fair-traders-scheme/public-task-copyright-and-crown-copyright"),
+    " · ",connectedLink("OGL v3.0 for eligible government guidance ↗",
+    "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"));
+  function table(title,headers,cells) {
+    const wrap=terminalTable(headers,cells);
+    wrap.tabIndex=0;
+    wrap.setAttribute("role","region");
+    wrap.setAttribute("aria-label",title);
+    output.append(tn("h4",title),wrap);
+  }
+  function explore(company) {
+    const cell=tn("div");
+    const button=tb(company.name,()=>{
+      mode.value="register";
+      reset();
+      query.value=company.id;
+      draw();
+      query.focus();
+    });
+    button.setAttribute("aria-label","Explore "+company.id+" "+company.name);
+    button.style.whiteSpace="normal";
+    button.style.maxWidth="22ch";
+    cell.append(button,tn("br"),connectedLink(company.id+" ↗",company.link));
+    return cell;
+  }
+  function profileTable(profiles) {
+    if(!profiles.length) return;
+    table("Matching profiles at review",["Company","Formed","Profile status","Former names and registered periods"],
+      profiles.map(c=>{
+        const names=tn("div");
+        for(const a of c.former) names.append(tn("div",a.name+" · "+a.start+" – "+a.end));
+        return [explore(c),c.formed,c.status+(c.dissolved?" "+c.dissolved:""),c.former.length?names:null];
+      }));
+    if(query.value.trim() && profiles.length>1)
+      output.append(tn("p","Several profiles match. Use the company number to separate current and former names.","val-note"));
+  }
+  function names() {
+    const {profiles}=UKScreen.controlLinks(register,{query:query.value});
+    const previous=profiles.reduce((n,c)=>n+c.former.length,0);
+    note.textContent="Search any registered name or number in the selection. A former name can reappear on another company's profile. "+
+      "The date ranges follow the register. Choose a company name for its control records or its number for the source.";
+    message.textContent=profiles.length+" of "+register.profiles.size+" profiles · "+previous+
+      (previous===1?" former name.":" former names.");
+    profileTable(profiles);
+  }
+  function review() {
+    const {profiles,links,other}=UKScreen.controlLinks(register,
+      {query:query.value,role:role.value,status:status.value,basis:basis.value});
+    note.textContent="People with significant control (PSC) · corporate entries only. Choose a company name to follow its direct links. "+
+      "Numbers open the register. Percentages are separate declared bands. Do not add them or infer indirect ownership. "+
+      "A dash means no such entry here. Notifications and cessations are distinct from filing dates. Only selected filings have date evidence here.";
+    const ceased=links.filter(r=>r.ceased).length;
+    message.textContent=links.length+" of "+register.relationships.length+" corporate links · "+
+      (links.length-ceased)+" active · "+ceased+" ceased · Statements and exemptions "+other.length+".";
+    if(query.value.trim()) profileTable(profiles);
+    if(!links.length && !other.length) {
+      output.append(tn("p","No matching control records in this selection. This does not establish an absence of control."));
+      return;
+    }
+    if(links.length) {
+      table("Declared corporate links",["Controller","Filing company","PSC register","Shares","Voting rights",
+        "Appoint or remove directors","Notified on","Ceased on","PSC no. as printed"],
+        links.map(r=>[explore(r.controller),explore(r.subject),connectedLink(r.status+" ↗",r.link),
+          r.shares,r.votes,r.board?"Right reported":null,r.notified,r.ceased,r.printed]));
+      if(links.some(r=>r.printed!==r.controller.id))
+        output.append(tn("p","Some PSC entries omit a leading zero. The full profile numbers and legal names were checked separately.","val-note"));
+    }
+    if(other.length) table("Statements and exemptions",["Company","PSC register","Register date","Reported basis"],
+      other.map(r=>[explore(r.company),connectedLink(r.kind+" ↗",r.link),(r.kind==="Statement"?"Notified ":"From ")+r.date,
+        r.kind==="Statement"?"Active statement · company reports no known registrable person or relevant legal entity":
+          "Exempt · voting shares admitted to trading on a UK regulated market"]));
+    if(profiles.length===1 && register.filings.some(f=>f.id===profiles[0].id)) {
+      output.append(tb("Review filings for "+profiles[0].id,()=>{
+        mode.value="filings";
+        reset();
+        term.value=profiles[0].id;
+        draw();
+        term.focus();
+      }));
+    }
+  }
+  function history() {
+    note.textContent="Selected Companies House index entries through the filing day, inclusive. The gap counts calendar days "+
+      "from the event described to the filing. A change of details does not specify which fields changed. "+
+      "Current names, bands and statuses cannot establish the earlier position. Source pages may move or show later filings.";
+    if(!cutoff.validity.valid || !cutoff.value || cutoff.value>register.reviewed) {
+      message.textContent="Choose a filing day through "+register.reviewed+".";
+      return;
+    }
+    const rows=UKScreen.controlFilings(register,cutoff.value,term.value);
+    message.textContent=rows.length+(rows.length===1?" matching filing through ":" matching filings through ")+cutoff.value+".";
+    if(!rows.length) return;
+    const label={PSC02:"Notification",PSC05:"Change of details",PSC07:"Cessation"};
+    table("Filed control events",["Filing company no.","Party as indexed","Event","Event date","Filed","Days","History index"],
+      rows.map(r=>[r.id,r.party,label[r.form],r.event,r.filed,r.days,connectedLink(r.form+" ↗",r.link)]));
+  }
+  function draw() {
+    output.replaceChildren();
+    if(!panel.open) return;
+    const byDate=mode.value==="filings";
+    query.parentElement.hidden=byDate;
+    for(const el of [role,status,basis]) el.parentElement.hidden=mode.value!=="register";
+    for(const el of [term,cutoff]) el.parentElement.hidden=!byDate;
+    if(byDate) history();
+    else if(mode.value==="names") names();
+    else review();
+  }
+  function reset() {
+    query.value=role.value=status.value=basis.value=term.value="";
+    cutoff.value=register.reviewed;
+    note.textContent=message.textContent="";
+    output.replaceChildren();
+  }
+  function clear() {mode.value="register";reset();}
+  controls.append(tb("Reset control filters",()=>{reset();draw();}));
+  controls.oninput=event=>{if(event.target===mode) reset();draw();};
+  panel.append(credit,controls,note,message,output);
+  panel.ontoggle=()=>{if(panel.open) draw(); else clear();};
+  clear();
   return ()=>{panel.open=false;clear();};
 }
 
@@ -683,9 +1034,10 @@ function createUKScreen(base) {
     sources,scope,find,clearList,optional,note,filters,summary,context,results,pages,
     tn("p","Years are measured at each record’s snapshot date. A dash means unavailable or not applicable. Coverage is limited to the selected records.","val-note"));
   update();
-  // A separate panel keeps establishment records out of the private screen.
+  // Public control and establishment records never enter the private list.
   const sections=document.createDocumentFragment();
+  const clearControl=showUKCorporateControl(sections,report.as_of);
   const clearEstablishments=showUKEstablishments(sections,report.as_of);
   sections.append(panel);
-  return {panel:sections,add,clear:()=>{clear();clearEstablishments();}};
+  return {panel:sections,add,clear:()=>{clear();clearControl();clearEstablishments();}};
 }
