@@ -670,7 +670,10 @@ def _sec_annual_view(db, cik, as_of, metrics, trailing):
                         "operating_cash": None, "capex": None, "free_cash_flow": None}
     if len(periods) > 1:
         retained["prior"] = periods[1]["values"]
+    from .trailing_publication import published_trailing
+
     view, trailing, omit = _sec_cash_view(retained, trailing, as_of)
+    trailing = published_trailing(db, cik, as_of, view, trailing)
     changes = {}
     omit.update(_sec_comparison_omissions(view, as_of, changes=changes))
     if changes:
