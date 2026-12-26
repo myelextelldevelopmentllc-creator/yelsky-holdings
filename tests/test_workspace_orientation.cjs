@@ -53,11 +53,12 @@ function harness(enabled=true, sec=true) {
     block(ui,"function followWorkspaceHistory()","window.addEventListener(\"popstate\""),
     block(shell,"  function validTarget(","  function readList("),
     block(shell,"  function current()","  function nameOf("),
+    block(shell,"  let cancelLookup=","  function followReference("),
     block(shell,"  const publications=","  function addEntries("),
     block(shell,"  function sync(push)","  function changeGroup("),
     block(desk,"  const active={desk:","  new MutationObserver(()=>{search.open=false;contextState();"),
     "if(enabled) terminalShell={restore,changed};",
-    "({navigateWorkspace,visit,followWorkspaceHistory,current,contextState,savedPublication})"
+    "({navigateWorkspace,visit,followWorkspaceHistory,current,contextState,savedPublication,setLookup:fn=>{cancelLookup=fn}})"
   ].join("\n");
   const noop=()=>{};
   const api=vm.runInNewContext(code,{
@@ -124,7 +125,13 @@ for (const enabled of [true,false]) {
   assert.equal(n("load-series").clicks,1);
 }
 const h=harness();
+// Visit must clear a pending reference before continuing with a new command.
+// First run the real initializer and then simulate a reference still loading.
+h.command("MACRO");
+let cancelledAt;
+h.api.setLookup(()=>{cancelledAt=h.api.current().publication;h.api.setLookup(()=>{});});
 h.command("RATES");
+assert.equal(cancelledAt,"MACRO");
 assert.equal(h.node("group").value,"Rates and money");
 assert.equal(h.node("published-rates").open,true);
 assert.equal(h.node("view-name").textContent,"Economy · RATES");
