@@ -440,6 +440,17 @@ function annualCashChecks(history,cutoff,cik) {
         (proof.form!=null && !["10-K","10-K/A"].includes(proof.form)) ||
         (proof.end!=null && proof.end!==y.period_end) ||
         (proof.cik!=null && !matches(proof))) return null;
+    if(Object.hasOwn(y.annual_exclusions||{},key)) return null;
+    const instant=["current_assets","current_liabilities","assets"].includes(key);
+    // The standalone view may be used without the Models receipt reader.
+    // Preserve legacy lines but require a complete, agreeing bound receipt.
+    const bound=Object.hasOwn(proof,"value") ||
+      ["cik","end","currency","unit","taxonomy","form"].every(k=>Object.hasOwn(proof,k));
+    if(bound && (proof.value!==value || !matches(proof) || proof.end!==y.period_end ||
+        proof.currency!=="USD" || proof.unit!=="USD" || proof.taxonomy!=="us-gaap" ||
+        !["10-K","10-K/A"].includes(proof.form) ||
+        (instant ? Object.hasOwn(proof,"start") || Object.hasOwn(y.period_starts||{},key) :
+          !valid(proof.start) || y.period_starts!==undefined && y.period_starts?.[key]!==proof.start))) return null;
     const published=y.period_starts?.[key], start=proof.start??published;
     if(start!=null){
       if((published!=null && published!==start) || !valid(start) ||
