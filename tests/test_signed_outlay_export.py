@@ -98,7 +98,9 @@ class SignedOutlayExport(unittest.TestCase):
         self.assertEqual(history["values"]["capex"], -149_900_000)
         self.assertEqual(history["evidence"]["capex"], {
             "accession": "0001628280-26-010570", "filed": "2026-02-23",
-            "tag": "PaymentsToAcquirePropertyPlantAndEquipment"})
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment", "value": -149_900_000,
+            "cik": "0001043509", "taxonomy": "us-gaap", "unit": "USD", "currency": "USD",
+            "form": "10-K", "start": "2025-01-01", "end": "2025-12-31"})
 
         fresh = run_screens(self.db, config, "2026-12-19", self.root / "fresh.csv")["runs"][0]
         with open(fresh["output"], newline="", encoding="utf-8") as file:

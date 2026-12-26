@@ -139,17 +139,23 @@ class IssuerEvidenceTests(unittest.TestCase):
                     amounts = p["values"]
                     if change == "signed":
                         amounts["capex"] *= -1
+                        p["evidence"]["capex"]["value"] = amounts["capex"]
                     elif change == "receipt":
                         p["evidence"]["capex"]["accession"] = "0000320193-26-000034"
                     elif change == "filing_date":
                         p["evidence"]["capex"]["filed"] = f"{2026-index}-11-02"
                     elif change == "start":
                         p["period_starts"]["capex"] = f"{2025-index}-10-02"
+                        p["evidence"]["capex"]["start"] = p["period_starts"]["capex"]
                     elif change == "short":
                         for field in ("operating_cash", "capex"):
                             p["period_starts"][field] = f"{2025-index}-11-01"
+                            p["evidence"][field]["start"] = p["period_starts"][field]
                     else:
                         p["period_starts"].pop("capex")
+                        # Reproduce the legacy receipt with an unproved start.
+                        p["evidence"]["capex"].pop("start")
+                        p["evidence"]["capex"].pop("value")
                     amounts["free_cash_flow"] = None
                     self.assertEqual(len(annual(*packet)), 14)
                     amounts["free_cash_flow"] = amounts["operating_cash"] - amounts["capex"]
@@ -192,6 +198,8 @@ class IssuerEvidenceTests(unittest.TestCase):
         period.update(cik=320193)
         period["evidence"]["operating_cash"].update(cik="320193")
         period["values"].update(operating_cash=-7, capex=0, free_cash_flow=-7)
+        period["evidence"]["operating_cash"]["value"] = -7
+        period["evidence"]["capex"]["value"] = 0
         self.assertEqual(len(annual(*packet)), 14)
         period["values"]["free_cash_flow"] = None
         with self.assertRaisesRegex(ValueError, "Free cash flow"):
@@ -204,6 +212,9 @@ class IssuerEvidenceTests(unittest.TestCase):
             row.pop("period_starts")
             for period in periods:
                 period.pop("period_starts")
+                for proof in period["evidence"].values():
+                    for key in ("value", "start", "form", "end", "currency", "unit", "taxonomy", "cik"):
+                        proof.pop(key, None)
             row["metrics"].update(capex=outlay, free_cash_flow=22-outlay)
             row["evidence"]["capex"]["accession"] = receipt
             with self.assertRaisesRegex(ValueError, "Free cash flow"):

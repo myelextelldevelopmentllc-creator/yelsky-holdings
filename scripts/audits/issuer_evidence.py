@@ -6,13 +6,13 @@ evidence, not necessarily issuer restatements. No quotes or security types infer
 """
 import argparse
 import csv
-from datetime import date
+from datetime import date, datetime
 import json
 import math
 from pathlib import Path
 import re
 
-from research.metrics import TAGS
+from research.metrics import ANNUAL, TAGS
 from scripts.site_health import reject_constant, unique_object
 
 DECODER = json.JSONDecoder(object_pairs_hook=unique_object, parse_constant=reject_constant)
@@ -142,11 +142,47 @@ def _annual_cash(period):
                 "Free cash flow mismatch")
 
 
+def _annual_metadata(period, cik):
+    """Accept only dated public SEC metadata, never a private local source object."""
+    excluded = period.get("annual_exclusions", {})
+    require(isinstance(excluded, dict) and set(excluded) <= TAGS.keys()
+            and not set(excluded).intersection(period["values"])
+            and all(v in ("conflicting_annual_observations", "unproved_annual_observation")
+                    for v in excluded.values()), "Invalid annual exclusion")
+    members = period.get("annual_sources", [])
+    require(isinstance(members, list), "Invalid annual sources")
+    name = "CIK" + str(cik).zfill(10) + ".json"
+    urls = {
+        "member_extracted": "https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip#" + name,
+        "response_retrieved": "https://data.sec.gov/api/xbrl/companyfacts/" + name,
+    }
+    used = set()
+    for source in members:
+        require(isinstance(source, dict)
+                and set(source) == {"event", "recorded_at_utc", "url", "member_sha256", "fields"}
+                and isinstance(source["event"], str) and source["event"] in urls
+                and source["url"] == urls[source["event"]]
+                and isinstance(source["member_sha256"], str)
+                and re.fullmatch(r"[0-9a-f]{64}", source["member_sha256"]), "Invalid annual origin")
+        stamp = source["recorded_at_utc"]
+        require(isinstance(stamp, str) and stamp.endswith("+00:00")
+                and datetime.fromisoformat(stamp).isoformat() == stamp, "Invalid annual event time")
+        fields = source["fields"]
+        require(isinstance(fields, list) and fields and all(isinstance(k, str) for k in fields)
+                and sorted(set(fields)) == fields and used.isdisjoint(fields)
+                and all("value" in period["evidence"].get(k, {})
+                        and period["evidence"][k]["filed"] <= stamp[:10] for k in fields),
+                "Ambiguous annual attribution")
+        used.update(fields)
+
+
 def annual(row, history, cutoff):
     require((history[0]["period_end"] if history else None) == row["period_end"],
             "Annual period mismatch")
     current = history[0] if history else {"values": {}, "evidence": {}}
     require(current["evidence"] == row["evidence"], "Annual evidence mismatch")
+    for field in ("annual_exclusions", "annual_sources"):
+        require(current.get(field) == row.get(field), "Annual source selection mismatch")
     require(current.get("period_starts") == row.get("period_starts"), "Annual start mismatch")
     metrics = {k: v for k, v in row["metrics"].items() if k != "revenue_growth"}
     require(all(number(v) or (k == "free_cash_flow" and v is None) for k, v in metrics.items())
@@ -167,7 +203,25 @@ def annual(row, history, cutoff):
             require(number(values[key]) and proof["tag"] in TAGS.get(key, ())
                     and _annual_receipt(proof, row["cik"], end),
                     "Invalid annual fact")
+            if "value" in proof:
+                require(number(proof["value"]) and proof["value"] == values[key],
+                        "Annual source amount mismatch")
+                require(all(k in proof for k in ("cik", "end", "taxonomy", "unit", "currency", "form")),
+                        "Incomplete annual source")
+                if key in ANNUAL:
+                    start = proof.get("start")
+                    if start is not None:
+                        require(330 <= (day(end)-day(start)).days <= 380
+                                and period.get("period_starts", {}).get(key, start) == start,
+                                "Annual source interval mismatch")
+                    else:
+                        require(key not in period.get("period_starts", {}),
+                                "Missing annual source interval")
+                else:
+                    require("start" not in proof and key not in period.get("period_starts", {}),
+                            "Instant fact has a duration")
             records[row["cik"], end, key] = (values[key], proof["filed"], proof["accession"], proof["tag"])
+        _annual_metadata(period, row["cik"])
         _annual_cash(period)
     return records
 

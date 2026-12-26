@@ -614,15 +614,21 @@ def _sec_sales_view(db, cik, as_of, periods):
 def _sec_annual_view(db, cik, as_of, metrics, trailing):
     """Use the same retained fiscal dates for screening and publication."""
     periods = with_period_starts(db, cik, metrics["history"], as_of)
+    from .annual_source_review import bind_annual_observations
+
     periods = _sec_sales_view(db, cik, as_of, periods)
+    periods = bind_annual_observations(db, cik, as_of, periods)
     current_starts = periods[0]["period_starts"] if periods else {}
     retained = {**metrics, "cik": _sec_receipt_cik({"cik": cik}, metrics),
                 "history": periods, "period_starts": current_starts}
-    if periods and "revenue_review" in periods[0]:
+    if periods:
         retained.update(values=periods[0]["values"], evidence=periods[0]["evidence"])
-        if retained["values"].get("revenue") is None:
-            retained["missing"] = [*metrics["missing"], "revenue"]
-    if len(periods) > 1 and "revenue_review" in periods[1]:
+        retained["missing"] = [key for key in TAGS if key not in retained["values"]]
+        if ({"operating_cash", "capex"}.intersection(periods[0].get("annual_exclusions", {}))
+                and trailing.get("status") == "available"):
+            trailing = {**trailing, "status": "unavailable", "reason": "incompatible_cash_receipts",
+                        "operating_cash": None, "capex": None, "free_cash_flow": None}
+    if len(periods) > 1:
         retained["prior"] = periods[1]["values"]
     view, trailing, omit = _sec_cash_view(retained, trailing, as_of)
     omit.update(_sec_comparison_omissions(view, as_of))
@@ -743,7 +749,10 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         # An older run may still contain a segment-based value. Keep its score
         # and rank but never offer that stale component to scenario reweighting.
         check_sales = saved and any(p.get("revenue_review") for p in metrics.get("history", []))
-        current_factors = calculate_factors(metrics) if check_sales or (saved and issuer_mode) else {}
+        disputed = saved and issuer_mode and any(
+            "conflicting_annual_observations" in period.get("annual_exclusions", {}).values()
+            for period in metrics.get("history", []))
+        current_factors = calculate_factors(metrics, cap) if check_sales or (saved and issuer_mode) else {}
         for name, recorded in saved.items():
             outcome = recorded.get((listing["ticker"], listing["exchange"]))
             if outcome is None:
@@ -751,6 +760,15 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             # A recorded score and rank stay tied to the saved run. Its
             # unsupported components must not become fresh scenario inputs.
             components = json.loads(outcome["components_json"])
+            # A stored rank remains in the original run. Do not present it
+            # as an eligible current score when its basis is now disputed.
+            contested = set()
+            if disputed:
+                contested = {factor for factor, component in components.items()
+                             if factor in omit_components or current_factors.get(factor) is None
+                             or component.get("value") != current_factors[factor]}
+                for factor in contested:
+                    components.pop(factor)
             for factor in omit_components:
                 components.pop(factor, None)
             if issuer_mode:
@@ -768,6 +786,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                                   "rank": outcome["rank"], "peer_cohort": outcome["peer_cohort"],
                                   "components": components,
                                   "run_id": run_ids[name]})
+            if contested:
+                screens[name].update(score=None, rank=None, reason="conflicting_annual_observations")
         category = classify_business(listing["sic"] or "", listing["security_name"], metrics["values"].get("revenue"))
         model = {"reason": "Recent annual revenue, operating income and free cash flow are required"}
         values = dict(metrics["values"])
@@ -804,6 +824,9 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                         "market_cap_date": cap_date, "screens": screens})
         if issuer_mode and financial_histories[cik]:
             results[-1]["period_starts"] = financial_histories[cik][0].get("period_starts", {})
+            for key in ("annual_sources", "annual_exclusions"):
+                if key in financial_histories[cik][0]:
+                    results[-1][key] = financial_histories[cik][0][key]
             if (selection["values"].get("fcf_consistency") is not None or
                     any({"fcf_consistency", "fcf_growth_1y"}.intersection(screen.get("components") or {})
                         for screen in screens.values())):
