@@ -236,36 +236,57 @@ const UKScreen = (() => {
     return {age:now-data.checked>=86400000?"at least 24 hours old":"within 24 hours",partial};
   }
 
-  // Factual company-level observations only. Status is taken from the dated
-  // charges index, with filing history available for independent confirmation.
+  function registerEditions(through) {
+    try { packetDate(through); } catch { return []; }
+    return ["2026-12-20","2026-12-26"].filter(date=>date<=through);
+  }
+
+  // Observations of the public index. Neither the report date nor a blank
+  // satisfaction date determines status. Keep the earlier review reproducible.
   function publishedRegisters(through) {
-    const known="2026-12-20";
-    if(typeof through!=="string" || !/^\d{4}-\d\d-\d\d$/.test(through) ||
-       !Number.isFinite(Date.parse(through)) || new Date(through).toISOString().slice(0,10)!==through ||
-       through<known) return [];
+    const known=registerEditions(through).at(-1);
+    if(!known) return [];
+    const updated=known==="2026-12-26";
     const issuers=[
-      ["08375332","PINK SINK LTD","2013-01-25","68209","2026-03-31","2026-06-19",[
-        ["0837 5332 0006","2018-09-07","2018-09-14","2021-08-16","kb0OgyOJTgoDd38i2bFgA1zUqeI","Fixed · Negative pledge"],
-        ["0837 5332 0005","2014-12-18","2014-12-23","2021-08-16","roWCwFMYLM-7V13Il3vJfZ-WUHs","Fixed · Floating · All property · Negative pledge"],
-        ["0837 5332 0004","2014-12-18","2014-12-23","2021-08-16","_0G31uinE15OgymP97TdVX2hhss","Fixed · Floating · Negative pledge"],
-        ["0837 5332 0002","2014-04-15","2014-04-17","2021-08-16","gnE5u9XTvDFLRYGN3IL2LG2Z2MI","Floating · All property · Negative pledge"],
-        ["0837 5332 0003","2014-04-14","2014-04-17","2014-05-21","IJxPHyipGi6dkOEa1ZS7AgxWkMA","Floating · All property · Negative pledge"],
-        ["Legal charge","2013-03-04","2013-03-05","2021-08-16","DG0CvOD93EbeaUkwG2LYquzksuo","Legal charge"]
+      ["08375332","PINK SINK LTD","2013-01-25","68209","2026-03-31","2026-06-19",[0,6,0],[
+        ["0837 5332 0006","2018-09-07","2018-09-14","Satisfied","2021-08-16","kb0OgyOJTgoDd38i2bFgA1zUqeI",
+          "Fixed · Negative pledge","Ordinary shares"],
+        ["0837 5332 0005","2014-12-18","2014-12-23","Satisfied","2021-08-16","roWCwFMYLM-7V13Il3vJfZ-WUHs",
+          "Fixed · Floating · All property · Negative pledge","Freehold property"],
+        ["0837 5332 0004","2014-12-18","2014-12-23","Satisfied","2021-08-16","_0G31uinE15OgymP97TdVX2hhss",
+          "Fixed · Floating · Negative pledge","Freehold property"],
+        ["0837 5332 0002","2014-04-15","2014-04-17","Satisfied","2021-08-16","gnE5u9XTvDFLRYGN3IL2LG2Z2MI",
+          "Floating · All property · Negative pledge","Undertaking and assets"],
+        ["0837 5332 0003","2014-04-14","2014-04-17","Satisfied","2014-05-21","IJxPHyipGi6dkOEa1ZS7AgxWkMA",
+          "Floating · All property · Negative pledge","Undertaking and assets"],
+        ["Legal charge","2013-03-04","2013-03-05","Satisfied","2021-08-16","DG0CvOD93EbeaUkwG2LYquzksuo"]
       ]],
-      ["03070191","MOORLAND SITE SECURITY LIMITED","1995-06-20","82990","2026-01-31","2026-07-07",[
-        ["0307 0191 0002","2014-04-09","2014-04-29","2026-07-03","HFHVpoc-PG39ELpvzp1yBIZRY-Y","Fixed"],
-        ["Debenture","1997-04-14","1997-04-19","2026-07-03","nS09uNOAjatSEDi8fL_xL5yQf4U","Debenture"]
+      ["03070191","MOORLAND SITE SECURITY LIMITED","1995-06-20","82990","2026-01-31","2026-07-07",[0,2,0],[
+        ["0307 0191 0002","2014-04-09","2014-04-29","Satisfied","2026-07-03","HFHVpoc-PG39ELpvzp1yBIZRY-Y","Fixed"],
+        ["Debenture","1997-04-14","1997-04-19","Satisfied","2026-07-03","nS09uNOAjatSEDi8fL_xL5yQf4U",
+          updated?"Fixed · Floating":"","Undertaking and assets"]
       ]]
     ];
-    return issuers.map(([id,name,formed,sic,accounts,filed,items])=>({
-      id,name,formed,sic,accounts,filed,known,status:"Active",type:"Private limited company",
-      company:officialLink(id),history:officialLink(id,"filing-history"),register:officialLink(id,"charges"),
-      charges:items.map(([title,created,delivered,satisfied,key,provisions])=>({
-        title,created,delivered,satisfied,provisions,source:officialLink(id,"charges")+"/"+key
-      }))
-    }));
+    // The two 1981 records have index evidence only. Never invent a detail ID
+    // or assign them a date or property class from a different mortgage.
+    if(updated) issuers.push(["00243011","TESCO HOLDINGS LIMITED","1929-10-16","70100","2026-02-28","2026-10-26",[12,2,0],[
+      ["Charge","1981-08-07","1981-08-13","Outstanding",null],
+      ["Legal charge","1981-06-29","1981-07-17","Satisfied",null],
+      ["Mortgage","1977-01-12","1977-01-18","Satisfied","2005-06-18","kKyS4LY1x5UO6H0FxyFcgu_6sYg","","Freehold property"]
+    ]]);
+    return issuers.map(([id,name,formed,sic,accounts,filed,[outstanding,satisfied,partial],items])=>{
+      const register=officialLink(id,"charges");
+      const counts={Outstanding:outstanding,Satisfied:satisfied,"Part satisfied":partial};
+      const total=outstanding+satisfied+partial;
+      return {id,name,formed,sic,accounts,filed,known,total,counts,status:"Active",type:"Private limited company",
+        company:officialLink(id),history:officialLink(id,"filing-history"),register,
+        charges:items.map(([title,created,delivered,status,satisfied,key,provisions="",category=null])=>({
+          title,created,delivered,status,satisfied,provisions,collateral:updated?category:null,
+          source:key ? register+"/"+key : register
+        }))};
+    });
   }
-  return {officialLink,evidenceState,publishedRegisters,fields,normalize,parse,filter,incomplete,events,
+  return {officialLink,evidenceState,registerEditions,publishedRegisters,fields,normalize,parse,filter,incomplete,events,
     deadlines,registerDate,searchPacket,profilePacket,chargesPacket};
 })();
 
