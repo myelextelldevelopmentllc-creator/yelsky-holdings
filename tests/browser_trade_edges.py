@@ -31,9 +31,15 @@ with sync_playwright() as pw:
         local = panel.get_by_role("group", name="Private trade comparison", exact=True, include_hidden=True)
         time = local.get_by_label("Known through", exact=True)
         release = panel.get_by_label("Services known through ET", exact=True)
-        expect(release).to_have_count(1, timeout=30000)
-        original = release.input_value()
-        assert original and time.input_value() == original[:10]
+        # Older generator versions omit the optional release packet entirely.
+        # A present but corrupt packet must fail the control check.
+        has_book = page.evaluate("report.service_releases !== undefined")
+        if has_book:
+            expect(release).to_have_count(1, timeout=30000)
+            original = release.input_value()
+            assert original and time.input_value() == original[:10]
+        else:
+            expect(panel.locator("#service-releases")).to_have_count(0)
         local.get_by_label("Trade JSON", exact=True).set_input_files(
             {"name":"trade.json","mimeType":"application/json","buffer":json.dumps(batch).encode()})
         expect(local).to_contain_text("Partner HHI 5,800")
@@ -50,9 +56,12 @@ with sync_playwright() as pw:
         expect(local.locator("tbody")).not_to_contain_text("FOB")
         local.get_by_text("Clear trade", exact=True).click()
         expect(local.locator("table")).to_have_count(0)
-        expect(release).to_have_value(original)
+        if has_book:
+            expect(release).to_have_value(original)
+        else:
+            expect(release).to_have_count(0)
         assert not errors, errors
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        print(width, "passed")
+        print(width, "public and private" if has_book else "older private-only report", "passed")
         page.close()
     browser.close()
