@@ -137,6 +137,33 @@ function showDailySpreads(panel,series,rates,stamp) {
       ["Observation","WTI","Brent","Henry Hub","Brent − WTI"],rows));
 }
 
+// The build binds the full reviewed file with SHA-256. These synchronous
+// FNV-1a checks catch transcription changes after serialization in the desk,
+// risk and heatmap readers. They are not an authentication mechanism.
+const fxEditionChecks=[
+  ["H10","2026-12-21",399090912],
+  ["ECB","2026-12-18",2687444478],
+  ["H10","2026-12-14",1347274829],
+  ["H10","2026-12-07",3351512325],
+  ["H10","2026-11-30",526646242],
+  ["H10","2026-11-23",31048317],
+  ["H10","2026-11-16",1663399326],
+  ["H10","2026-11-09",2094160012],
+  ["H10","2026-11-02",2800987821],
+  ["H10","2026-10-26",3777621010],
+  ["H10","2026-10-19",3096696058],
+  ["H10","2026-10-13",1778824802],
+  ["H10","2026-10-05",690439900],
+  ["H10","2026-09-28",1535369114],
+  ["H10","2026-09-21",233225826]
+];
+function fxEditionCheck({source,release,anchor,inverted,link,dates,rates}) {
+  const raw=JSON.stringify([source,release,anchor,inverted,link,dates,rates]);
+  let hash=2166136261;
+  for(let i=0;i<raw.length;i++) hash=Math.imul(hash^raw.charCodeAt(i),16777619);
+  return hash>>>0;
+}
+
 // H.10 is released weekly. Its daily columns must stay behind the weekly
 // publication date. Preserve published precision, including trailing zeros.
 function officialFxBook(editions,through) {
@@ -145,6 +172,7 @@ function officialFxBook(editions,through) {
   const invalid=()=>{throw Error("The FX archive failed validation. Check dates, units and original values.");};
   if (!date(through) || !Array.isArray(editions) || editions.length>64) invalid();
   const seen=new Set(), book=[];
+  const needed=new Map(fxEditionChecks.filter(([,d])=>d<=through).map(([name,d,check])=>[name+d,check]));
   for (const entry of editions) {
     if (!entry || !date(entry.release)) invalid();
     if (entry.release>through) continue;
@@ -171,6 +199,11 @@ function officialFxBook(editions,through) {
             !(Number(amount)>0)) invalid();
       }
     }
+    if(fed && rates.some(row=>row.slice(1).some((v,i)=>
+      (v===null)!==["2026-10-12","2026-11-11","2026-11-26"].includes(dates[i]))))
+      throw Error("Incomplete H.10 archive. Missing currency leg or unexpected holiday value.");
+    if(fxEditionCheck(entry)!==needed.get(source+release)) invalid();
+    needed.delete(source+release);
     dates.forEach((observation,i)=>{
       const id=source+"-"+observation;
       if (!date(observation) || observation>release || seen.has(id) ||
@@ -184,6 +217,7 @@ function officialFxBook(editions,through) {
       book.push({id,name:fed?"Federal Reserve H.10":"European Central Bank",source,anchor,observation,release,link,rows});
     });
   }
+  if(needed.size) throw Error("Missing weekly release or ECB observation. Check missing FX editions.");
   return book.sort((a,b)=>b.observation.localeCompare(a.observation)||a.source.localeCompare(b.source));
 }
 
@@ -247,7 +281,7 @@ function fedFxStudyCSV(s) {
     ...s.rows.map(r=>[s.through,s.end,s.base,s.quote,s.period,r.date,r.release,r.rate,r.basis,r.expression,
       r.sma,r.ema,r.rsi,r["bb-lower"],r["bb-upper"],r.macd,r["macd-signal"],r["macd-histogram"],r.volatility,r.link])];
 }
-function showFedFxStudy(host,editions,cutoff,through,end,base,quote) {
+function showFedFxStudy(host,editions,cutoff,through,end,base,quote,stillSelected) {
   const panel=tn("details"),bar=tn("div",undefined,"monitor-controls"),label=tn("label","Window "),
     span=tn("input"),note=tn("p","","val-note"),body=tn("div");
   panel.id="fed-fx-studies";
@@ -256,12 +290,15 @@ function showFedFxStudy(host,editions,cutoff,through,end,base,quote) {
   label.append(span);
   let current=null;
   const save=tb("Export H.10 studies",()=>{
-    if(current) terminalCSV(fedFxStudyCSV(current),"h10-"+base+"-"+quote+"-"+end+".csv");
+    if(!stillSelected()) return;
+    if(!current || current.period!==span.valueAsNumber) {render();return;}
+    terminalCSV(fedFxStudyCSV(current),"h10-"+base+"-"+quote+"-"+end+".csv");
   });
   bar.append(label,save);
   const value=n=>Number.isFinite(n)?String(Number(n.toPrecision(9))):"—";
   function render(){
     body.replaceChildren();current=null;save.disabled=true;
+    if(!stillSelected()) return;
     try {
       const data=fedFxStudy(editions,cutoff,through,end,base,quote,span.valueAsNumber);
       note.textContent=quote+" per "+base+" · Historical H.10 rates through "+end+
@@ -286,6 +323,100 @@ function showFedFxStudy(host,editions,cutoff,through,end,base,quote) {
   host.append(panel);
 }
 
+const h10Source="Board of Governors of the Federal Reserve System";
+const fxRateText=r=>r.original??String(Number(r.value.toPrecision(10)));
+
+// Only a published H.10 direction may multiply an amount. Rates selected
+// through officialFxCross retain their original four-place decimal string.
+// Integer scaling avoids currency rounding and floating-point truncation.
+function h10Amount(entry,base,quote,amount) {
+  const rate=officialFxCross(entry,base,quote);
+  if(entry?.source!=="H10" || !rate?.original) return null;
+  if(typeof rate.original!=="string" || !/^(0|[1-9]\d{0,6})\.\d{4}$/.test(rate.original))
+    throw Error("Check H.10 source precision.");
+  if(typeof amount!=="string" || amount.length>100 || !/^-?\d+(?:\.\d+)?$/.test(amount))
+    throw Error("Enter a signed decimal amount of up to 100 characters without grouping or exponents.");
+  const places=4+(amount.split(".")[1]?.length??0);
+  const n=BigInt(amount.replace(".",""))*BigInt(rate.original.replace(".",""));
+  const digits=(n<0n?-n:n).toString().padStart(places+1,"0");
+  const fraction=digits.slice(-places).replace(/0+$/,"");
+  return (n<0n?"-":"")+digits.slice(0,-places)+(fraction?"."+fraction:"");
+}
+
+function h10HistoryCSV(history,through,base,quote) {
+  if(!history.length || base===quote || history.some(e=>e.source!=="H10" || e.release>through))
+    throw Error("Select dated H.10 observations through the release cutoff.");
+  const sourceQuote=(entry,code)=>{
+    if(code==="USD") return "USD anchor";
+    const r=entry.rows.find(item=>item.code===code);
+    return (r.value??"ND")+" "+r.numerator+" per "+r.denominator;
+  };
+  return [["Source","Release cutoff","Observation","Release","Revision","Rate basis","Base","Quote",
+    "Quote per base","Method","Input or expression","Base leg","Quote leg","Precision","Dated release"],
+    ...history.map(entry=>{
+      const rate=officialFxCross(entry,base,quote);
+      return [h10Source,through,entry.observation,entry.release,"H10:"+entry.release+":as-issued",
+        "New York noon buying rate",base,quote,rate?fxRateText(rate):"ND",rate?.kind??"No observation",
+        rate?.original??rate?.expression??"",sourceQuote(entry,base),sourceQuote(entry,quote),
+        !rate?"":rate.original?"Printed decimal":"Up to 10 significant digits",entry.link];
+    })];
+}
+
+function showH10Receipt(host,history,through,base,quote,stillSelected) {
+  const entry=history[0], rate=officialFxCross(entry,base,quote);
+  const actions=tn("div",undefined,"monitor-controls");
+  actions.append(tb("Export H.10 history",()=>{
+    if(stillSelected()) terminalCSV(h10HistoryCSV(history,through,base,quote),"h10-history-"+base+"-"+quote+"-"+entry.observation+".csv");
+  }));
+  host.append(tn("p","H.10 · New York noon buying rates. The original weekly release is dated to the day and may differ from later revisions. Calculated rates display up to 10 significant digits.","val-note"),actions);
+  if(!rate?.original) {
+    host.append(tn("p","Amount conversion requires the published H.10 direction on this date. Reciprocals and crosses are for comparison only.","val-note"));
+    return;
+  }
+  const readAt=new Date().toISOString();
+  const panel=tn("details"),form=tn("div",undefined,"monitor-controls");
+  const value=tn("input"),known=tn("input"),note=tn("p","","val-note");
+  const input=tn("label","Amount in "+base+" "),cutoff=tn("label","Known through UTC ");
+  value.type="text";value.autocomplete="off";value.placeholder="Signed decimal";
+  value.setAttribute("aria-label","H.10 original amount");
+  known.type="datetime-local";known.step="0.001";
+  known.value=readAt.slice(0,-1);known.setAttribute("aria-label","H.10 known through UTC");
+  input.append(value);cutoff.append(known);
+  note.setAttribute("aria-live","polite");
+  if(note.style) note.style.overflowWrap="anywhere";
+  let result=null;
+  const save=tb("Export H.10 conversion",()=>{
+    if(!stillSelected()) return;
+    if(!result || result.amount!==value.value || result.known!==known.valueAsNumber) {update();return;}
+    const [headers,row]=h10HistoryCSV([entry],through,base,quote);
+    // Prefix amounts with the currency so signed long decimals remain text.
+    terminalCSV([[...headers,"Local read UTC","Known through UTC","Original amount","Converted amount","Rounding"],
+      [...row,readAt,new Date(result.known).toISOString(),base+" "+result.amount,quote+" "+result.product,"None"]],
+      "h10-amount-"+base+"-"+quote+"-"+entry.observation+".csv");
+  });
+  function update() {
+    result=null;save.disabled=true;
+    if(!stillSelected()) return;
+    if(!Number.isFinite(known.valueAsNumber) || !known.validity.valid ||
+       known.valueAsNumber<Date.parse(readAt) || readAt.slice(0,10)<entry.release) {
+      note.textContent="No local receipt by this cutoff. The public release date alone cannot establish what this tab knew.";
+      return;
+    }
+    if(!value.value){note.textContent="Enter an amount to use this published direction.";return;}
+    try {
+      const product=h10Amount(entry,base,quote,value.value);
+      result={amount:value.value,known:known.valueAsNumber,product};
+      note.textContent=base+" "+result.amount+" × "+rate.original+" = "+quote+" "+product+" · No rounding.";
+      save.disabled=false;
+    } catch(error) {note.textContent=error.message;}
+  }
+  value.oninput=known.oninput=update;
+  form.append(input,cutoff,save);
+  panel.append(tn("summary","Convert a "+base+" amount to "+quote+" · published direction"),
+    tn("p","This tab read the selected observation at "+readAt+". The local cutoff applies only to this calculation. The amount stays in the tab unless you export it.","val-note"),form,note);
+  host.append(panel);update();
+}
+
 function showOfficialFx(panel,editions,through) {
   if (editions==null || (Array.isArray(editions) && !editions.length)) return;
   const wrap=tn("details"), controls=tn("div",undefined,"monitor-controls");
@@ -305,15 +436,21 @@ function showOfficialFx(panel,editions,through) {
   const output=tn("div"), status=tn("p","","val-note");
   output.id="official-fx-result";
   status.setAttribute("role","status");
-  let book=[];
+  let book=[],applied="";
   function render() {
+    if(day.value!==applied){refresh();return;}
     output.replaceChildren();
     status.textContent="";
     const entry=book.find(s=>s.id===source.value);
     if (!entry) return;
     const a=base.value,b=quote.value;
     const rate=officialFxCross(entry,a,b);
-    const value=r=>r.original??String(Number(r.value.toPrecision(10)));
+    const value=fxRateText,selected=applied;
+    const stillSelected=()=>{
+      if(day.value===selected && entry.id===source.value && a===base.value && b===quote.value) return true;
+      refresh();
+      return false;
+    };
     if (a===b) status.textContent="Choose two different currencies.";
     else if (!rate) status.textContent="No published rate for this pair and observation. No value carried forward.";
     else {
@@ -330,9 +467,11 @@ function showOfficialFx(panel,editions,through) {
       terminalTable(["Currency","Published value","Units"],
         entry.rows.map(r=>[r.code,r.value??"ND",r.numerator+" per "+r.denominator])));
     output.append(details);
-    if(entry.source==="H10" && a!==b)
-      showFedFxStudy(output,editions,through,day.value,entry.observation,a,b);
     const history=book.filter(x=>x.source===entry.source && x.observation<=entry.observation);
+    if(entry.source==="H10" && a!==b) {
+      showH10Receipt(output,history,selected,a,b,stillSelected);
+      showFedFxStudy(output,editions,through,selected,entry.observation,a,b,stillSelected);
+    }
     if (history.length>1 && a!==b) {
       const rows=history.map(x=>{
         const r=officialFxCross(x,a,b);
@@ -367,6 +506,7 @@ function showOfficialFx(panel,editions,through) {
   });
   controls.append(invert);
   function refresh() {
+    applied=day.value;
     const previous=source.value;
     source.replaceChildren();
     output.replaceChildren();
@@ -388,7 +528,7 @@ function showOfficialFx(panel,editions,through) {
   source.onchange=selectObservation;
   base.onchange=quote.onchange=render;
   wrap.append(tn("summary","FX reference history · Federal Reserve H.10 and ECB"),
-    tn("p","Board of Governors of the Federal Reserve System and European Central Bank. Historical reference values for information only. Do not use for trading.","val-note"),
+    tn("p","Board of Governors of the Federal Reserve System and European Central Bank. Historical reference values through the selected release day, inclusive. Do not use for trading.","val-note"),
     controls,status,output);
   panel.append(wrap);
   wrap.ontoggle=()=>{if (wrap.open && !source.options.length) refresh();};

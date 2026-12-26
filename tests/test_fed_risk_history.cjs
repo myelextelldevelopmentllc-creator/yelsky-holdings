@@ -1,7 +1,9 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
 const {read,analyse,receipts}=vm.runInNewContext(fs.readFileSync("research/indicators.js","utf8")+"\n"+
   fs.readFileSync("research/graphite.js","utf8")+";({read:publishedRiskHistory,analyse:portfolioHistory,receipts:riskPairReceipts})");
-const editions=JSON.parse(fs.readFileSync("research/fx_reference_editions.json","utf8"));
+const complete=JSON.parse(fs.readFileSync("research/fx_reference_editions.json","utf8"));
+// Preserve the original assertions for the exact historical report packet.
+const editions=complete.filter(e=>e.release<="2026-12-20");
 const cutoff="2026-12-20", last="2026-12-14";
 const pair=(a="EUR",b="JPY",date=last,source=editions)=>read(source,cutoff,date,a,b);
 const check=(value,target)=>assert.ok(Math.abs(value-target)<1e-10,value+" vs "+target);
@@ -52,3 +54,16 @@ quotes[1]="NaN";
 assert.throws(()=>pair("EUR","JPY",last,bad),/validation/);
 assert.equal(pair("EUR","JPY","2026-12-13",bad).rows.length,60);
 console.log("Paired H.10 return histories, original quotes, release gates, cash-free gap attribution and failures passed.");
+
+const extended=read(complete,"2026-12-25","2026-12-21","EUR","JPY");
+assert.equal(extended.rows.length,70);
+assert.equal(extended.rows.at(-1)[0],"2026-12-18");
+const extendedReport=analyse(extended.csv,"2026-12-25",0,extended.opening);
+assert.equal(extendedReport.data.length,66);
+check(extendedReport.compound,1.0693/1.1549-1);
+check(extendedReport.benchmarkReturn,154.42/161.67-1);
+assert.equal(receipts(extended,extendedReport).at(-1)[7],"161.6700 JPY/USD");
+const changed=structuredClone(complete);
+changed[0].rates[5][5]="1.0704";
+assert.throws(()=>read(changed,"2026-12-25","2026-12-21","EUR","JPY"),/validation/);
+assert.equal(read(changed,"2026-12-25","2026-12-20","EUR","JPY").rows.length,65);

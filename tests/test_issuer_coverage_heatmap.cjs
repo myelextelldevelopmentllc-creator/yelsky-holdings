@@ -129,3 +129,12 @@ through.value="2027-01-01";through.oninput();
 assert.equal(output.children.length,0);
 assert.equal(drill.children.length,0);
 console.log("Issuer-level SEC freshness and directionally dated H.10 matrix checks passed.");
+
+const nextWeek=matrix("2026-12-17","2026-12-18","2026-12-21");
+assert.equal(nextWeek.end.release,"2026-12-21");
+assert.equal(nextWeek.matrix[1][0].before,1.0713);
+assert.equal(nextWeek.matrix[1][0].after,1.0693);
+assert.throws(()=>matrix("2026-12-17","2026-12-18","2026-12-20"));
+const changedFx=structuredClone(editions);
+changedFx[0].rates[5][5]="1.0704";
+assert.throws(()=>fx(changedFx,"2026-12-21","2026-12-17","2026-12-18",codes),/validation/);
