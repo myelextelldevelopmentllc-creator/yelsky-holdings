@@ -26,3 +26,13 @@ Checks cover YEL-TERMINAL-018, 019, 020, 021, 024, 025 and 031 in `tests/test_an
 The score and cash table use the same eligible receipts as the annual statements. A documented change in the scope of operations can leave two valid amounts on incompatible bases. Keep the amounts in their respective columns and withhold the change, affected flags and composite score. For example, 3M separated discontinued operations in its [FY2024 reconciliation](https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/R12.htm). The February 5, 2025 publication must be available before its revised column is used. An operating segment cannot supply an issuer-wide denominator.
 
 Run `node --test tests/test_cash_score_evidence.cjs` to check stored results, mismatched sources and withheld comparisons. The source-receipt readers remain necessary to establish which historical columns were published and when.
+
+## Listing search and reporting scope
+
+Search by ticker, company name or CIK. Exact ticker or CIK matches come first. The selector shows the exchange and legal issuer for each listing. Use **More listings** or **Previous listings** to inspect every page of 100. Changing the page, issuer or search clears earlier results and assumptions.
+
+A company can show continuing sales alongside consolidated earnings and cash. In its [2024 financial statements](https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/R12.htm), 3M disclosed that cash flows include discontinued operations and presented income from those operations separately. Its recast sales for 2022 through 2024 exclude that business. Using the recast sales against assets including the business can distort turnover. The panel withholds the turnover signal and F-score when either compared year has this scope issue. The Altman proxy checks the current year's revenue and operating income against that year’s total assets and capital. A mixed prior year alone does not invalidate the current year's standalone proxy.
+
+The panel preserves supported standalone cash flows. For example, 3M reported $1,819 million in operating cash and $1,181 million in PP&E payments for 2024. The difference is $638 million. The report does not attribute this entire cash flow to continuing operations.
+
+The numerical tests in tests/test_score_scope.cjs use an explicitly assumed market value to exercise the proxy. tests/browser_score_scope.py checks the dated archive, issuer changes, keyboard navigation and comparison on seven widths. tests/test_diagnostic_listing_access.cjs verifies page completeness and identity selection.

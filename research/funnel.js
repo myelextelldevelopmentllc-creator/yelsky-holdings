@@ -355,6 +355,10 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
   const roa=i=>aligned(i,"net_income")?ratio(years[i].net_income,years[i+1].assets):null;
   const debtRatio=i=>together(i,"assets","debt_noncurrent") && years[i].debt_noncurrent>=0?
     ratio(years[i].debt_noncurrent,mean(years[i].assets,years[i+1].assets)):null;
+  // 3M separated historical sales and operating income from the
+  // discontinued business, but opening assets can still include it.
+  const turnoverScope=receipts[0]?.mixedScope || receipts[1]?.mixedScope;
+  const zScope=receipts[0]?.mixedScope || receipts[0]?.operatingScope;
   const flags=[
     ["Positive ROA",compare(roa(0),0)],["Positive operating cash",compare(a.operating_cash,0)],
     ["ROA improved",compare(roa(0),roa(1))],
@@ -364,7 +368,7 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
     ["No common equity issued",issued==="no"?true:issued==="yes"?false:null],
     ["Gross margin improved",comparable("gross_profit","revenue")?
       compare(ratio(a.gross_profit,a.revenue),ratio(b.gross_profit,b.revenue)):null],
-    ["Asset turnover improved",comparable("revenue")?compare(ratio(a.revenue,b.assets),ratio(b.revenue,c.assets)):null]
+    ["Asset turnover improved",!turnoverScope && comparable("revenue")?compare(ratio(a.revenue,b.assets),ratio(b.revenue,c.assets)):null]
   ];
   const coherentScore=[0,1].every(i=>{
     const flows=["net_income","gross_profit","revenue",...(i?[]:["operating_cash"])];
@@ -373,13 +377,13 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
   const score=coherentScore && flags.every(([,v])=>v!==null)?flags.filter(([,v])=>v).length:null;
   const zParts=[ratio(wc,a.assets),ratio(a.retained_earnings,a.assets),ratio(a.operating_income,a.assets),
     market>0?ratio(market,a.liabilities):null,ratio(a.revenue,a.assets)];
-  const z=manufacturing && together(0,"current_assets","current_liabilities","assets","retained_earnings",
+  const z=manufacturing && !zScope && together(0,"current_assets","current_liabilities","assets","retained_earnings",
     "operating_income","liabilities","revenue") && zParts.every(finite)?zParts.reduce((s,v,i)=>s+v*[1.2,1.4,3.3,.6,1][i],0):null;
   // Use the same annual receipts as the score. Presentation breaks
   // withhold changes, while each comparable year's amount remains visible.
   const cashChecks=annualCashChecks(periods,cutoff,cik,receipts);
   return {period:periods[0].period_end,prior:periods[1]?.period_end,cashChecks,flags,score,z,evidence,
-    driverReason:drivers.reason,values:[
+    driverReason:drivers.reason,turnoverScope,zScope,values:[
     ["Current ratio",current(0)],["Working capital · USD",wc],
     ["Operating income / interest",together(0,"operating_income","interest_expense")?
       ratio(a.operating_income,a.interest_expense):null],
@@ -505,6 +509,23 @@ function annualCashChecks(history,cutoff,cik,checked) {
   });
 }
 
+// The number of rendered options is bounded. Every matching listing is
+// reachable, including same-ticker listings on distinct exchanges.
+function diagnosticListingPage(rows,query,offset=0) {
+  const q=query.trim().toUpperCase(), exact=[], other=[];
+  const cik=/^\d{1,10}$/.test(q)?q.padStart(10,"0"):null;
+  rows.forEach((row,i)=>{
+    if(q && (row.ticker===q || (cik && row.cik===cik))) exact.push(i);
+    else if(!q || row.ticker.startsWith(q) || row.cik.includes(q) ||
+            row.name?.toUpperCase().includes(q)) other.push(i);
+  });
+  const matches=exact.concat(other), size=100;
+  if(!Number.isSafeInteger(offset) || offset<0 || offset%size ||
+     (offset!==0 && offset>=matches.length)) throw RangeError("Invalid listing page");
+  return {indexes:matches.slice(offset,offset+size),total:matches.length,
+    previous:offset===0?null:offset-size,next:offset+size<matches.length?offset+size:null};
+}
+
 function initAnnualDiagnostics() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="annual-diagnostics";
@@ -521,8 +542,19 @@ function initAnnualDiagnostics() {
     field.append(input);
     controls.append(field);
   }
-  add("Ticker or CIK ",query);
+  add("Ticker or CIK or name ",query);
   add("SEC issuer ",pick);
+  const paging=tn("div",undefined,"monitor-controls"), count=tn("span");
+  let page;
+  function move(offset) {
+    if(offset==null) return;
+    filter(offset);
+    pick.focus();
+  }
+  const prev=tb("Previous listings",()=>move(page.previous)), next=tb("More listings",()=>move(page.next));
+  count.setAttribute("role","status");
+  paging.append(prev,count,next);
+  controls.append(paging);
   const load=tb("Load annual facts",fetchHistory);
   controls.append(load);
   add("Issued common equity in FY? ",issue);
@@ -539,13 +571,18 @@ function initAnnualDiagnostics() {
     issue.disabled=cap.disabled=true;
     load.disabled=!pick.value;
   }
-  function filter() {
-    const q=query.value.trim().toUpperCase();
+  function filter(offset=0) {
+    page=diagnosticListingPage(report.rows,query.value,offset);
     pick.replaceChildren(new Option("Select an issuer",""));
-    report.rows.forEach((row,i)=>{
-      if (pick.length<=100 && (row.ticker.startsWith(q)||row.cik.includes(q)))
-        pick.add(new Option(row.ticker+" · "+row.cik+" · "+row.name,String(i)));
-    });
+    for(const i of page.indexes) {
+      const row=report.rows[i];
+      pick.add(new Option(row.ticker+" · "+row.exchange+" · "+row.cik+" · "+row.name,String(i)));
+    }
+    pick.disabled=!page.total;
+    prev.disabled=page.previous===null;
+    next.disabled=page.next===null;
+    prev.hidden=next.hidden=prev.disabled && next.disabled;
+    count.textContent=page.total?(offset+1)+"–"+(offset+page.indexes.length)+" of "+page.total+" listings":"No matching listings";
     reset();
   }
   function draw() {
@@ -562,6 +599,14 @@ function initAnnualDiagnostics() {
     output.append(tn("h3",row.ticker+" · Fiscal year ending "+result.period+" · SEC cutoff before "+report.as_of),
       terminalTable(result.values.map(v=>v[0]),[result.values.map(v=>fmt(v[1]))]),evidence);
     if(result.driverReason) output.append(tn("p","DuPont ROE withheld · "+result.driverReason,"val-note"));
+    const restricted=result.zScope || result.turnoverScope;
+    if(restricted) {
+      output.append(mixedScopeNote(restricted));
+      const held=[];
+      if(result.turnoverScope) held.push("Turnover comparison and F-score");
+      if(mfg && result.zScope) held.push("Altman Z proxy");
+      if(held.length) output.append(tn("p",held.join(" · ")+" withheld · "+restricted.reason,"val-note"));
+    }
     const checks=result.cashChecks;
     const table=terminalTable(["Annual measure","Unit",result.period,result.prior||"Prior",
         "Change","Review"],checks.map(r=>[r.label,r.unit,fmt(r.now.value),fmt(r.prior.value),
@@ -588,7 +633,8 @@ function initAnnualDiagnostics() {
     cap.disabled=!mfg;
     output.append(tn("h3","Piotroski F-score · "+(result.score===null?"Incomplete":result.score+" / 9")+
       "   |   Altman Z proxy · "+(mfg?fmt(result.z):"Manufacturing only")),
-      terminalTable(["Signal","Result"],result.flags.map(([label,v])=>[label,v===null?"Missing":v?"Yes":"No"])),
+      terminalTable(["Signal","Result"],result.flags.map(([label,v])=>[label,
+        v===null?(label==="Asset turnover improved" && result.turnoverScope?"Withheld":"Missing"):v?"Yes":"No"])),
       tn("p","Analyst inputs apply only to this fiscal year. ROA and F-score turnover use opening assets. A reported fiscal start must follow the opening balance by one day. Noncurrent debt must be nonnegative in both years and uses average assets. DuPont uses average assets and equity. Altman uses the public manufacturing weights with operating income as an EBIT proxy. A dash indicates missing or incompatible inputs. Scores are screening aids.","val-note"));
   }
   async function fetchHistory() {
@@ -612,13 +658,13 @@ function initAnnualDiagnostics() {
       if (revision===request) {reset();output.textContent="Matching annual facts unavailable.";}
     }
   }
-  query.oninput=filter;
+  query.oninput=()=>filter();
   pick.onchange=reset;
   period.onchange=()=>{issue.value=cap.value="";draw();};
   cap.oninput=issue.onchange=draw;
   filter();
   panel.append(tn("summary","Annual diagnostics · Liquidity, DuPont and financial strength"),
-    tn("p","Filter the first 100 matches. Ratios use decimals. Enter optional issuance and market value only from evidence available by the cutoff.","val-note"),
+    tn("p","Choose a listing and fiscal year. Ratios use decimals. Enter optional issuance and market value only from evidence available by the cutoff.","val-note"),
     controls,output);
   $("scan-form").before(panel);
 }
