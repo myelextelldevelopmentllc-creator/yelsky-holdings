@@ -1,7 +1,8 @@
 """Read-only provider checks. Only a fixed set of public observations leaves the runner."""
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 import json
 import math
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPRedirectHandler, Request
@@ -56,9 +58,38 @@ HOUSEHOLDS = {"B01003_001E":"population", "B19013_001E":"income", "B25077_001E":
 FRED = {"DCOILWTICO":"wti", "DCOILBRENTEU":"brent", "DHHNGSP":"gas",
         "DGS3MO":"t3m", "DGS2":"t2y", "DGS10":"t10y", "DGS30":"t30y",
         "DFF":"fedFunds", "M2SL":"m2"}
+DAILY_RATES = {"t3m", "t2y", "t10y", "t30y", "fedFunds"}
+DAILY_FRED = set(FRED.values()) - {"m2"}
 PUBLIC = {"FRED": tuple(FRED.values()), "BLS": tuple(LABOR.values()), "BEA": ("gdp",),
           "EIA": ("power",), "Census": tuple(HOUSEHOLDS.values()), "DONKI": ("cme",)}
-MONTH = r"20\d\d-(?:0[1-9]|1[012])"
+MONTH = r"20[0-9]{2}-(?:0[1-9]|1[012])"
+MAX_REPORT_SIZE = 4800
+MAX_PROBE_MS = 600_000
+# Publication date of the 2020–2024 five-year ACS, also used in indicators.js.
+ACS_RELEASE = date(2026, 1, 29)
+
+
+# The FRED diagnostic records these exception types without echoing provider values.
+class DailyRateScaleError(ValueError):
+    """Outside the signed H.15 reference-rate range supported by the dashboard."""
+
+
+class DailyPrecisionError(ValueError):
+    """Daily spot prices use whole cents and rates use whole basis points."""
+
+
+def check_daily_amount(metric, text):
+    """Use the original decimal spelling before a float can round or underflow."""
+    try:
+        amount = Decimal(text)
+    except InvalidOperation:
+        raise ValueError("Invalid numeric text") from None
+    if not amount.is_finite() or not -10**12 <= amount <= 10**12:
+        raise ValueError("Invalid numeric value")
+    if metric in DAILY_RATES and not -100 <= amount <= 100:
+        raise DailyRateScaleError("Daily rate outside the supported range of -100% to 100%")
+    if amount != amount.quantize(Decimal("0.01")):
+        raise DailyPrecisionError("Expected whole basis points or cents")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -66,7 +97,19 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _agency_pairs(items):
+    """Do not let a later duplicate JSON member silently replace an earlier value."""
+    record = {}
+    for key, value in items:
+        if key in record:
+            raise ValueError("Duplicate agency field")
+        record[key] = value
+    return record
+
+
 def fetch(url, params=None, headers=None, body=None, stream=False):
+    agency = url in ("https://api.eia.gov/v2/electricity/retail-sales/data/",
+                     "https://api.wto.org/timeseries/v1/indicators")
     if params:
         url += "?" + urlencode(params)
     h = {"User-Agent": "YelskyResearch/1.0", "Accept": "application/json", **(headers or {})}
@@ -82,41 +125,151 @@ def fetch(url, params=None, headers=None, body=None, stream=False):
         raw = response.read(2097153)
         if len(raw) > 2097152:
             raise ValueError()
-        return json.loads(raw)
+        return json.loads(raw, object_pairs_hook=_agency_pairs) if agency else json.loads(raw)
 
 
-def sample(points, pattern=MONTH):
+def validate_series(metric, rows, as_of):
+    """Check normalized observations against the UTC receipt date, without repairing a report."""
+    if not isinstance(rows, (list, tuple)) or not rows:
+        raise ValueError("Missing observations")
+    if (metric in PUBLIC["Census"] or metric == "cme") and len(rows) != 1:
+        raise ValueError("Expected a single observation")
+    previous = ""
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) != 2:
+            raise ValueError("Invalid observation shape")
+        period, value = row
+        if (not isinstance(period, str) or period <= previous or type(value) not in (int, float)
+                or not abs(value) <= 1e12):
+            raise ValueError("Invalid or unordered observation")
+        previous = period
+        if metric in PUBLIC["BLS"] or metric in ("m2", "power"):
+            if not re.fullmatch(MONTH, period) or period >= as_of.isoformat()[:7]:
+                raise ValueError("Expected a completed month")
+            if (value < 0 or (metric in ("CPI", "PPI", "m2", "cityPower", "power") and value == 0)
+                    or (metric in ("unemployment", "openingsRate") and value > 100)
+                    or (metric == "power" and value >= 1000)):
+                raise ValueError("Invalid monthly value")
+        elif metric == "gdp":
+            if (not re.fullmatch(r"20[0-9]{2}Q[1-4]", period)
+                    or period >= f"{as_of.year}Q{(as_of.month + 2) // 3}"):
+                raise ValueError("Expected a completed quarter")
+        elif metric in PUBLIC["Census"]:
+            if period != "2024" or as_of < ACS_RELEASE or value <= 0 or not float(value).is_integer():
+                raise ValueError("Invalid ACS observation")
+        elif metric in PUBLIC["FRED"] or metric == "cme":
+            if not re.fullmatch(MONTH + r"-[0-9]{2}", period) or date.fromisoformat(period) > as_of:
+                raise ValueError("Invalid daily observation")
+            if metric == "cme":
+                if period == as_of.isoformat() or value < 0 or not float(value).is_integer():
+                    raise ValueError("Invalid DONKI count")
+            else:
+                # Match checkedDailySeries in indicators.js. No change threshold or price floor.
+                check_daily_amount(metric, str(value))
+        else:
+            raise ValueError("Unknown public metric")
+    if metric == "power" and as_of - date.fromisoformat(previous + "-01") > timedelta(days=370):
+        raise ValueError("Stale EIA residential series")
+
+
+def sample(points, pattern=MONTH, *, metric=None):
+    """Sort provider rows and validate before truncating. The separate agency job uses plain months."""
     series = {}
     for period, raw in points:
-        if not re.fullmatch(pattern, period) or period > (f"{TODAY.year}Q{(TODAY.month+2)//3}" if "Q" in period else TODAY.isoformat()[:len(period)]):
-            raise ValueError()
-        if isinstance(raw, bool) or period in series:
-            raise ValueError()
-        value = float(str(raw).replace(",", ""))
+        if not isinstance(period, str) or period in series or type(raw) not in (int, float, str):
+            raise ValueError("Invalid provider observation")
+        if metric is None:
+            latest = f"{TODAY.year}Q{(TODAY.month + 2) // 3}" if "Q" in period else TODAY.isoformat()[:len(period)]
+            if not re.fullmatch(pattern, period) or period > latest:
+                raise ValueError("Invalid period")
+        if isinstance(raw, str):
+            if not raw.isascii() or "_" in raw:
+                raise ValueError("Invalid numeric text")
+            if "," in raw and not re.fullmatch(r"[+-]?[0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]+)?", raw):
+                raise ValueError("Invalid thousands grouping")
+        text = str(raw).replace(",", "")
+        if metric in DAILY_FRED and isinstance(raw, str):
+            check_daily_amount(metric, text)
+        value = float(text)
         if not math.isfinite(value) or abs(value) > 1e12:
-            raise ValueError()
+            raise ValueError("Invalid numeric value")
         series[period] = value
     if not series:
-        raise ValueError()
-    return sorted(series.items())[-6:]
+        raise ValueError("No observations")
+    rows = sorted(series.items())
+    if metric is not None:
+        validate_series(metric, rows, TODAY)
+    return rows[-6:]
+
+
+def labor_points(rows):
+    for row in rows:
+        # M13 is the annual average. Missing values are gaps, never zeroes.
+        if row["period"] == "M13" or row["value"] in ("-", "", None):
+            continue
+        if not re.fullmatch(r"M(?:0[1-9]|1[012])", row["period"]):
+            raise ValueError("Invalid BLS period")
+        yield row["year"] + "-" + row["period"][1:], row["value"]
+
+
+def _agency_record(row, *fields):
+    """Reject an embedded error or shadow field without echoing the payload."""
+    if not isinstance(row, dict):
+        raise ValueError("Expected an agency record")
+    expected = {key.lower(): key for key in fields}
+    for name in row:
+        if (not isinstance(name, str) or name.lower() in ("error", "errors")
+                or expected.get(name.lower(), name) != name):
+            raise ValueError("Unexpected agency field")
+    return row
 
 
 def residential_power(rows):
-    """Use the same US residential price and freshness bounds as the agency Worker."""
-    points = []
+    """Accept only national residential prices for unique, completed months."""
+    if not isinstance(rows, list) or len(rows) > 8:
+        raise ValueError("Unexpected EIA response size")
+    points, seen = [], set()
     for row in rows:
-        if row["stateid"] != "US" or row["sectorid"] != "RES" or row["price"] in (None, ""):
+        _agency_record(row, "stateid", "sectorid", "stateDescription", "sectorName",
+                       "period", "price", "price-units")
+        if not isinstance(row.get("stateid"), str) or not isinstance(row.get("sectorid"), str):
+            raise ValueError("Invalid EIA dimensions")
+        if row["stateid"] != "US" or row["sectorid"] != "RES":
+            continue
+        place = row.get("stateDescription", "US")
+        sector = row.get("sectorName", "residential")
+        period = row.get("period")
+        if (not isinstance(place, str)
+                or not re.fullmatch(r"(?:United States|U[.]?S[.]?(?: Total)?)", place, re.I | re.ASCII)
+                or not isinstance(sector, str) or sector.lower() != "residential"
+                or not isinstance(period, str) or not re.fullmatch(MONTH, period)
+                or period > TODAY.isoformat()[:7] or period in seen):
+            raise ValueError("Inconsistent EIA dimensions")
+        seen.add(period)
+        if row["price"] in (None, ""):
             continue
         price = str(row["price"])
-        if (row.get("price-units") != "cents per kilowatthour"
-                or not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]+)?", price) or float(price) <= 0):
+        if (row.get("price-units") != "cents per kilowatthour" or type(row["price"]) not in (str, int, float)
+                or not re.fullmatch(r"[0-9]{1,3}(?:[.][0-9]+)?", price) or float(price) <= 0):
             raise ValueError("Unexpected EIA residential price")
-        points.append((row["period"], price))
-    result = sample(points)
-    latest = datetime.strptime(result[-1][0], "%Y-%m").date()
-    if TODAY - latest > timedelta(days=370):
-        raise ValueError("Stale EIA residential series")
-    return result
+        points.append((period, price))
+    return sample(points, metric="power")
+
+
+def _trade_descriptor(data):
+    """Confirm one requested descriptor only. Metadata never populates trade values."""
+    if not isinstance(data, list):
+        raise ValueError("Unexpected WTO catalog")
+    found = False
+    for row in data:
+        _agency_record(row, "code")
+        if not isinstance(row.get("code"), str) or not row["code"]:
+            raise ValueError("Missing WTO indicator code")
+        if row["code"] == "ITS_MTV_AX":
+            if found:
+                raise ValueError("Ambiguous WTO descriptor")
+            found = True
+    return found
 
 
 def public(name, key):
@@ -141,16 +294,7 @@ def public(name, key):
                 raise ValueError()
             seen.add(key_id)
             try:
-                points = sample((r["year"]+"-"+r["period"][1:],r["value"])
-                    for r in item["data"] if re.fullmatch(r"M(0[1-9]|1[012])",r["period"])
-                    and r["value"] not in ("-", "", None))
-                if item["seriesID"].startswith("JTS") and any(
-                    month >= TODAY.isoformat()[:7] or value < 0 or
-                    (key_id == "openingsRate" and value > 100)
-                    for month, value in points
-                ):
-                    continue
-                values[key_id] = points
+                values[key_id] = sample(labor_points(item["data"]), metric=key_id)
             except (ValueError,TypeError,LookupError):
                 continue
         missing = sorted(set(LABOR.values()) - values.keys())
@@ -169,13 +313,13 @@ def public(name, key):
                 for r in rows:
                     if r["value"] == ".":
                         continue
-                    date = datetime.strptime(r["date"],"%Y-%m-%d").date()
-                    if date.isoformat()!=r["date"] or date>TODAY:
-                        raise ValueError()
-                    if metric=="m2" and date.day!=1:
-                        raise ValueError()
-                    points.append((date.isoformat()[:7 if metric=="m2" else 10],r["value"]))
-                values[metric] = sample(points, MONTH if metric=="m2" else MONTH+r"-[0-3]\d")
+                    period = r["date"]
+                    if metric == "m2":
+                        if not re.fullmatch(MONTH + "-01", period):
+                            raise ValueError("Invalid FRED month")
+                        period = period[:7]
+                    points.append((period, r["value"]))
+                values[metric] = sample(points, metric=metric)
             except Exception as err:
                 print("Unavailable FRED metric",metric,err.code if isinstance(err,HTTPError) else type(err).__name__)
                 if isinstance(err,HTTPError) and err.code in (401,403,429):
@@ -192,27 +336,33 @@ def public(name, key):
                   "Year": f"{year-1},{year}", "ResultFormat": "JSON"})
         rows = d["BEAAPI"]["Results"]["Data"]
         return {"gdp": sample(((r["TimePeriod"], r["DataValue"]) for r in rows
-                               if str(r["LineNumber"]) == "1"), r"20\d\dQ[1-4]")}
+                               if str(r["LineNumber"]) == "1"), metric="gdp")}
     if name == "EIA":
-        rows = fetch("https://api.eia.gov/v2/electricity/retail-sales/data/", {
+        result = fetch("https://api.eia.gov/v2/electricity/retail-sales/data/", {
             "api_key": key, "frequency": "monthly", "data[0]": "price", "facets[sectorid][]": "RES",
             "facets[stateid][]": "US", "sort[0][column]": "period", "sort[0][direction]": "desc",
-            "length": 8})["response"]["data"]
-        return {"power": residential_power(rows)}
+            "length": 8})
+        # https://www.eia.gov/opendata/documentation.php — monthly retail sales.
+        envelope = _agency_record(result, "response")
+        response = _agency_record(envelope["response"], "frequency", "dateFormat", "data")
+        if (response.get("frequency", "monthly") != "monthly"
+                or response.get("dateFormat", "YYYY-MM") != "YYYY-MM"):
+            raise ValueError("Unexpected EIA retail sales response")
+        return {"power": residential_power(response["data"])}
     if name == "Census":
         columns, row = fetch("https://api.census.gov/data/2024/acs/acs5",
                              {"key": key, "get": ",".join(HOUSEHOLDS), "for": "us:1"})
         if (columns != [*HOUSEHOLDS,"us"] or len(columns) != len(row)
                 or row[-1] != "1" or min(map(int,row[:-1])) <= 0):
             raise ValueError()
-        return {k: sample([("2024", v)], "2024") for k,v in zip(HOUSEHOLDS.values(),row[:-1])}
+        return {k: sample([("2024", v)], metric=k) for k,v in zip(HOUSEHOLDS.values(),row[:-1])}
     if name == "DONKI":
         end = TODAY-timedelta(days=1)
         events = fetch("https://api.nasa.gov/DONKI/CME", {"api_key": key,
                        "startDate": str(end-timedelta(days=6)), "endDate": str(end)})
         if not isinstance(events, list) or not all(r.get("activityID") for r in events):
             raise ValueError()
-        return {"cme": sample([(str(end),len(events))], MONTH+r"-\d\d")}
+        return {"cme": sample([(str(end),len(events))], metric="cme")}
     raise ValueError()
 
 
@@ -231,9 +381,10 @@ def provider(name, key, other=""):
                   headers={"Authorization":"Token "+key})
         return d.get("ticker") == "AAPL"
     if name == "WTO":
+        # Use the numeric English selector from the verified Timeseries v1 batch 1 probe.
         d = fetch("https://api.wto.org/timeseries/v1/indicators",
-                  {"i":"ITS_MTV_AX","lang":"en"}, {"Ocp-Apim-Subscription-Key":key})
-        return isinstance(d,list) and any(r.get("code")=="ITS_MTV_AX" for r in d)
+                  {"i":"ITS_MTV_AX","lang":"1"}, {"Ocp-Apim-Subscription-Key":key})
+        return _trade_descriptor(d)
     if name == "NOAA":
         return fetch("https://www.ncei.noaa.gov/cdo-web/api/v2/datasets", {"limit":1},
                      {"token":key})["results"][0]["id"]
@@ -315,7 +466,7 @@ def audit(batch, name, key, other):
     return "metadata" if name in META else "sample"
 
 
-def run(name):
+def run(name, *, diagnostics=None):
     keys = [os.environ.get(k,"").strip() for k in KEYS[name].split()]
     if not all(keys):
         return "absent", {}
@@ -342,6 +493,8 @@ def run(name):
                 else "gateway page" if b"<html" in raw or b"<!doctype html" in raw
                 else "rate limited" if err.code == 429 else "unspecified")
         print("HTTP diagnostic",name,err.code,kind,flush=True)
+        if diagnostics is not None and kind in ("key rejected", "gateway page"):
+            diagnostics[name] = "rejected" if kind == "key rejected" else "gateway"
         return str(err.code), {}
     except (ValueError, TypeError, LookupError, AttributeError) as err:
         print("Unexpected schema", name, type(err).__name__, flush=True)
@@ -350,17 +503,36 @@ def run(name):
         return "network", {}
 
 
+def measure(name):
+    # Time the existing check, including validation and any subprocess. Do
+    # not probe again for telemetry or represent this as network latency.
+    diagnostics = {}
+    start = time.monotonic_ns()
+    status, values = run(name, diagnostics=diagnostics)
+    duration = (time.monotonic_ns() - start) // 1_000_000
+    if status == "absent" or not 0 <= duration <= MAX_PROBE_MS:
+        duration = None
+    return status, values, duration, diagnostics
+
+
 def refresh(recovery=False):
     sources = {"AISStream":"retiring", "GFW":"rights"}
     series = {}
+    timings, issues = {}, {}
     names = ("BLS","EIA","EPO","tiingo","WTO","UKstream","Census") if recovery else KEYS
     with ThreadPoolExecutor(max_workers=5) as pool:
-        for name, (status, values) in zip(names, pool.map(run, names)):
+        for name, (status, values, elapsed, result) in zip(names, pool.map(measure, names)):
             print("Source", name, status, flush=True)
             sources[name] = status
+            timings[name] = elapsed
+            issues.update(result)
             series.update(values)
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    return {"checked":stamp, "sources":sources, "series":series}
+    report = {"checked":stamp, "sources":sources, "series":series,
+              "elapsed_ms":[timings.get(key) for key in sorted(sources)]}
+    if issues:
+        report["issues"] = issues
+    return report
 
 
 def encode_report(data):
@@ -368,9 +540,15 @@ def encode_report(data):
     # observations. Never drop a field silently to fit the Worker binding.
     for depth in range(6, 0, -1):
         series = {k: v[-depth:] if k in JOLTS.values() else v for k, v in data["series"].items()}
-        output = json.dumps({**data, "series": series}, separators=(",", ":"), allow_nan=False)
-        if len(output) <= 4800:
-            return output
+        candidate = {**data, "series": series}
+        # Optional diagnostics never displace a public observation. Prefer
+        # specific HTTP evidence to timings when the binding is nearly full.
+        for remove in (None, "elapsed_ms", "issues"):
+            if remove is not None:
+                candidate.pop(remove, None)
+            output = json.dumps(candidate, separators=(",", ":"), allow_nan=False)
+            if len(output) <= MAX_REPORT_SIZE:
+                return output
     raise ValueError("Report size exceeded")
 
 

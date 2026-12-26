@@ -7,33 +7,57 @@ import re
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
-from scripts.source_refresh import KEYS, PUBLIC, NoRedirect
+from scripts.source_refresh import KEYS, MAX_PROBE_MS, MAX_REPORT_SIZE, PUBLIC, NoRedirect, validate_series
 
 SITE = "https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev"
 SERVICE = "https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev"
 
 
 def validate(data):
-    if set(data) != {"series","checked","sources"} or set(data["sources"]) != set(KEYS) | {"AISStream","GFW"}:
+    if (not isinstance(data, dict) or set(data) - {"elapsed_ms", "issues"} != {"series", "checked", "sources"}
+            or not isinstance(data["sources"], dict) or not isinstance(data["series"], dict)
+            or set(data["sources"]) != set(KEYS) | {"AISStream", "GFW"}):
         raise ValueError("Incomplete provider report")
-    age = datetime.now(timezone.utc) - datetime.fromisoformat(data["checked"])
+    if not isinstance(data["checked"], str) or not re.fullmatch(
+            r"20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)", data["checked"], re.ASCII):
+        raise ValueError("Invalid UTC receipt time")
+    checked = datetime.fromisoformat(data["checked"])
+    age = datetime.now(timezone.utc) - checked
     if not 0 <= age.total_seconds() <= 1200:
         raise ValueError("Stale provider report")
-    expected = {metric for name, metrics in PUBLIC.items() if data["sources"][name]=="series" for metric in metrics}
-    for name in ("BLS","FRED"):
-        if data["sources"][name]=="check":
+    expected = {metric for name, metrics in PUBLIC.items() if data["sources"][name] == "series"
+                for metric in metrics}
+    for name in ("BLS", "FRED"):
+        if data["sources"][name] == "check":
             expected.update(set(PUBLIC[name]) & data["series"].keys())
-    if not {"CPI","payroll","unemployment"}.issubset(expected) or set(data["series"]) != expected:
+    if not {"CPI", "payroll", "unemployment"}.issubset(expected) or set(data["series"]) != expected:
         raise ValueError("Insufficient public coverage")
-    for status in data["sources"].values():
-        if not re.fullmatch(r"[345]\d\d|series|metadata|sample|limited|rights|retiring|mapping|auth|absent|check|network|schema",status):
+    for name, status in data["sources"].items():
+        if (not isinstance(status, str) or (status == "series" and name not in PUBLIC)
+                or not re.fullmatch(r"[345][0-9]{2}|series|metadata|sample|limited|rights|retiring|mapping|"
+                                    r"auth|absent|check|network|schema", status)):
             raise ValueError("Unknown status")
-    for rows in data["series"].values():
-        if not 1 <= len(rows) <= 6:
+    if "elapsed_ms" in data:
+        elapsed = data["elapsed_ms"]
+        if not isinstance(elapsed, list) or len(elapsed) != len(data["sources"]):
+            raise ValueError("Invalid check timing vector")
+        for name, duration in zip(sorted(data["sources"]), elapsed):
+            if duration is None:
+                continue
+            if (type(duration) is not int or not 0 <= duration <= MAX_PROBE_MS
+                    or name in {"AISStream", "GFW"} or data["sources"][name] in {"absent", "rights", "retiring"}):
+                raise ValueError("Invalid check duration")
+    issues = data.get("issues", {})
+    if not isinstance(issues, dict) or any(
+            key not in KEYS or not re.fullmatch(r"[345][0-9]{2}", data["sources"][key])
+            or value not in ("gateway", "rejected") for key, value in issues.items()):
+        raise ValueError("Invalid HTTP evidence")
+    for metric, rows in data["series"].items():
+        if not isinstance(rows, (list, tuple)) or len(rows) > 6:
             raise ValueError("Invalid period count")
-        for stamp, value in rows:
-            if not re.fullmatch(r"20\d\d(?:Q[1-4]|-\d\d(?:-\d\d)?)?",stamp) or type(value) not in (int,float) or not abs(value)<=1e12:
-                raise ValueError("Invalid public observation")
+        validate_series(metric, rows, checked.date())
+    if len(json.dumps(data, separators=(",", ":"), allow_nan=False)) > MAX_REPORT_SIZE:
+        raise ValueError("Report size exceeded")
 
 
 def publish():
