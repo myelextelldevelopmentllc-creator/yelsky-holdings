@@ -43,18 +43,22 @@ with sync_playwright() as pw:
             panel.locator(".trend-controls").get_by_text("Free cash flow").click()
             return panel
 
-        key, end, index = ("ABAT", "2023-06-30", 1) if archive else ("AAPL", "2025-09-30", 3)
+        key, end = ("ABAT", "2023-06-30") if archive else ("AAPL", "2025-09-30")
         panel = select(key)
         expect(panel).to_contain_text("Free cash flow withheld for " + end)
         expect(panel.locator(".financial-trend circle")).to_have_count(0)
         page.get_by_role("tab", name="Historical statements", exact=True).click()
-        expect(panel.locator("tr").filter(has_text="Free cash flow").locator("td").nth(index)).to_have_text("—")
+        cash = panel.locator("table").filter(has_text="Cash flow statement").first
+        expect(cash).to_be_visible()
+        index = cash.locator("th").all_text_contents().index(end)
+        expect(cash.locator("tr").filter(has_text="Free cash flow").locator("td").nth(index)).to_have_text("—")
         with page.expect_download(timeout=30000) as download:
             page.get_by_role("button", name="Download formatted Excel (.xlsx)", exact=True).click()
         book = load_workbook(BytesIO(download.value.path().read_bytes()), data_only=True)
         rows = {r[0]: r for r in book["Cash flow statement"].values}
-        assert rows["Free cash flow (CFO − capex)"][index+1] is None
-        assert rows["Capital expenditure (cash outlay)"][index+1] is not None
+        assert rows["USD in millions"][index] == end
+        assert rows["Free cash flow (CFO − capex)"][index] is None
+        assert rows["Capital expenditure (cash outlay)"][index] is not None
         if archive:
             msft = select("MSFT")
             expect(msft).not_to_contain_text("Free cash flow withheld for")
