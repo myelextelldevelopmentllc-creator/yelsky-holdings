@@ -61,3 +61,20 @@ test("local inputs, ticker reuse, bad links and lost readers cannot promote unob
     assert.equal(index.directoryDisclosureIndex(m(date)).length,0);
   }
 });
+
+test("Form 15 connects to the issuer only on publication and cannot imply an effective delisting",()=>{
+  const filings=d=>before(d,[removal]).filter(r=>r.form==="15-12G");
+  assert.equal(filings("2026-12-21").length,0);
+  const items=filings("2026-12-22");
+  assert.equal(items.length,1);
+  const r=items[0];
+  assert.equal(r.cik,"0001380106");
+  assert.equal(r.symbol,"");
+  assert.equal(r.published,"2026-12-21");
+  assert.equal(r.filed,null);
+  assert.equal(r.accepted,null);
+  assert.equal(r.kind,"Registration");
+  assert.equal(r.directory_observations[0].symbol,undefined);
+  assert.equal(r.directory_observations[0].ticker,"RPID");
+  assert.equal(r.source,"https://www.sec.gov/Archives/edgar/data/1380106/000119312526504224/d191311d1512g.htm");
+});
