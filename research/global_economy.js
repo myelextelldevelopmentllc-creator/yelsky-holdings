@@ -3830,6 +3830,8 @@ function initCountryEdges(anchor,countries,viewTotals) {
     tn("p","Weights divide by the documented total. HHI sums squared percentage shares only when observed values reconcile to a positive total. Confidence comes from the file. Timing, CIF/FOB, reexports and classification can explain discrepancies. No inference about evasion, firms or domestic consumption."));
   panel.append(disclosure("Trade dependencies · Partner weights and mirror reports",body),body);
   const local=tn("div"), toggle=disclosure("Optional private partner evidence",local);
+  local.setAttribute("role","group");
+  local.setAttribute("aria-label","Private trade comparison");
   local.append(
     tn("p","Open permitted local figures for one country, product, classification and period. Keep imports and exports separate.","val-note"),
     controls,disclosure("Trade file fields and calculation basis",help),help,status,host);
