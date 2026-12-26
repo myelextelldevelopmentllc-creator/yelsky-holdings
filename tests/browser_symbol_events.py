@@ -102,13 +102,18 @@ def verify(browser, url, width, captures):
     expect(detail).to_contain_text("filer CIK 0000876661")
     expect(detail.locator("a").first).to_have_attribute(
         "href", "https://www.sec.gov/Archives/edgar/data/876661/000087666123000671/0000876661-23-000671-index.htm")
-    expect(detail.locator("a")).to_have_count(2)
+    expect(detail.locator("a")).to_have_count(3)
+    expect(detail.locator("a").last).to_have_attribute(
+        "href", "https://www.sec.gov/Archives/edgar/data/876661/000087666123000671/ruleprovisionnotice.htm")
+    expect(detail).to_contain_text("confirmed suspension")
     for a in detail.locator("a").all():
         assert a.get_attribute("target") == "_blank"
         assert {"noopener", "noreferrer"} <= set(a.get_attribute("rel").split())
     rows_csv = save(6)
     assert [r["Cash per eligible share"] for r in rows_csv[-2:]] == ["30", ""]
     assert [r["Filer CIK"] for r in rows_csv[-2:]] == ["0001790982", "0000876661"]
+    assert rows_csv[-1]["Trading suspended"] == "2023-08-18"
+    assert rows_csv[-1]["Scheduled day"] == "2023-08-29"
     assert rows_csv[-1]["SEC index"] == detail.locator("a").first.get_attribute("href")
     query.fill("HWM")
     expect(rows).to_have_count(2)

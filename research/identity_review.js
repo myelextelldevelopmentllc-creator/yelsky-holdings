@@ -1027,7 +1027,7 @@ function nyseIssuerEvents({asOf, filedBefore, through, knownThrough,
     parent20:[parent,"2020-04-06","2020-04-06 17:21:13","0001104659-20-043824","tm2015094d1_8k.htm","tm2015094d1_ex99-3.htm"],
     annual20:[parent,"2021-02-16","2021-02-16 16:44:06","0000004281-21-000049","arnc-20201231.htm",null,"10-K"],
     close:[arconic,"2023-08-18","2023-08-18 09:03:44","0001140361-23-040367","brhc20057664_8k.htm"],
-    notice:[exchange,"2023-08-18","2023-08-18 09:35:40","0000876661-23-000671","primary_doc.xml",null,"25-NSE"]
+    notice:[exchange,"2023-08-18","2023-08-18 09:35:40","0000876661-23-000671","primary_doc.xml","ruleprovisionnotice.htm","25-NSE"]
   };
   const parties={
     "parent-pa":[parent,"Pennsylvania"],
@@ -1044,7 +1044,7 @@ function nyseIssuerEvents({asOf, filedBefore, through, knownThrough,
         (search && (numeric ? cik!==search.padStart(10,"0") : symbol!==search))) return;
     const root="https://www.sec.gov/Archives/edgar/data/"+Number(filer)+"/"+accession.replaceAll("-","")+"/";
     rows.push({id,venue:"NYSE",symbol,party,instrument:party+"-common",cik,name,jurisdiction,
-      event,type,title,section,detail,scheduled:null,record:null,basis:null,received:null,held:null,
+      event,type,title,section,detail,scheduled:null,suspended:null,record:null,basis:null,received:null,held:null,
       cash:null,currency:null,...terms,filer,filed,acceptedET,recorded,accession,form,
       index:root+accession+"-index.htm",primary:root+document,exhibit:attachment?root+attachment:null});
   }
@@ -1085,19 +1085,20 @@ function nyseIssuerEvents({asOf, filedBefore, through, knownThrough,
     "Arconic survived as a subsidiary of Arsenal AIC Parent LLC. Eligible shares converted to cash rights, subject to exclusions. The issuer requested suspension and removal.",
     {cash:30,currency:"USD",basis:"Cash right per eligible share"});
   add("notice","notice","2023-08-18","arconic-de","Arconic Corporation","ARNC","notice",
-    "Removal notice","NYSE · Form 25-NSE",
-    "NYSE filed the removal notice for the common stock. Last trading day and legal delisting effective date remain unknown.");
+    "Removal notice","NYSE · Exhibit 99.25",
+    "NYSE confirmed suspension on August 18 following the pre-open merger. It planned removal at the August 29 open. Last trading day and legal delisting effective date remain unknown.",
+    {suspended:"2023-08-18",scheduled:"2023-08-29"});
   return rows;
 }
 
 function nyseIssuerCSV(options) {
   return [["Venue","Symbol","Class","Company","Issuer CIK","Jurisdiction","Party key","Instrument key",
-    "Event day","Event","Event type","Scheduled day","Record date","Basis","Received","Per shares held",
+    "Event day","Event","Event type","Trading suspended","Scheduled day","Record date","Basis","Received","Per shares held",
     "Cash per eligible share","Currency","Evidence","Filer CIK","Form","Section","Accession","Filing date",
     "Accepted ET","SEC index","Source","Exhibit","Catalogue date","Event through","Filed before",
     "Recorded through","Report cutoff","Limit"],
     ...nyseIssuerEvents(options).map(r=>[r.venue,r.symbol,"Common stock",r.name,r.cik,r.jurisdiction,
-      r.party,r.instrument,r.event,r.title,r.type,r.scheduled,r.record,r.basis,r.received,r.held,r.cash,r.currency,
+      r.party,r.instrument,r.event,r.title,r.type,r.suspended,r.scheduled,r.record,r.basis,r.received,r.held,r.cash,r.currency,
       r.detail,r.filer,r.form,r.section,r.accession,r.filed,r.acceptedET,r.index,r.primary,r.exhibit,r.recorded,
       options.through,options.filedBefore,options.knownThrough??null,options.asOf,
       "Selected filings. Local party and instrument keys only. No continuous listing or price history."])];
@@ -1182,7 +1183,8 @@ function mountNyseIssuerEvents(anchor) {
             });
             b.setAttribute("aria-pressed","false");
             buttons.push(b);
-            const terms=r.scheduled?"Planned "+r.scheduled:r.received
+            const terms=r.suspended?"Suspended · removal planned "+r.scheduled
+              :r.scheduled?"Planned "+r.scheduled:r.received
               ?r.received+" per "+r.held+(r.record?" · record "+r.record:" · converted")
               :r.cash?r.currency+" "+r.cash.toFixed(2)+" per eligible share":null;
             return [r.event,r.symbol,r.name,r.cik,r.party,b,terms,r.filed];
