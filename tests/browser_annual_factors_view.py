@@ -19,15 +19,6 @@ with sync_playwright() as pw:
         errors = []
         p.on("pageerror", lambda e: errors.append(str(e)))
         p.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
-        if not archive:
-            def receipts(route):
-                response = route.fetch()
-                data = response.json()
-                for year in data["history"]:
-                    for r in year["evidence"].values():
-                        r["accession"] = "0000320193-26-000001"
-                route.fulfill(response=response, json=data)
-            p.route("**/index-financials/*.json", receipts)
         p.goto(url+"#models", wait_until="domcontentloaded")
         find = p.get_by_role("searchbox", name="Find company for financial model")
         find.fill("MSFT" if archive else "AAPL")

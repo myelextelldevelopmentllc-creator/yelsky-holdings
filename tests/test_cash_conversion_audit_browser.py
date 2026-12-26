@@ -22,9 +22,11 @@ class Quiet(SimpleHTTPRequestHandler):
 class CashConversionAuditBrowser(unittest.TestCase):
     @unittest.skipUnless(sync_playwright, "requires UI dependencies")
     def test_cash_conversion(self):
+        from browser_financials import chart_accessions
         from test_research import ResearchTests
         case = ResearchTests()
         case.setUp()
+        chart_accessions(case.db)
         self.addCleanup(case.tearDown)
         case.db.execute("UPDATE listing_observations SET classification='sec_issuer'")
         folder = case.path / "site"
@@ -54,15 +56,6 @@ class CashConversionAuditBrowser(unittest.TestCase):
         page.set_default_timeout(10000)
         page.route("**/*", lambda route: route.continue_()
                    if route.request.url.startswith(origin) else route.abort())
-        def fixture(route):
-            response = route.fetch()
-            packet = response.json()
-            for year in packet["history"]:
-                for receipt in year["evidence"].values():
-                    receipt["accession"] = "0000320193-26-000001"
-            route.fulfill(response=response, json=packet)
-
-        page.route(origin + "*-financials/*.json", fixture)
         try:
             page.goto(origin+"#terminal")
             page.wait_for_function("window.yelskyReportReady === true")

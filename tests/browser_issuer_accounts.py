@@ -26,15 +26,6 @@ with sync_playwright() as pw:
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
-        if not real:
-            def fixture(route):
-                response = route.fetch()
-                data = response.json()
-                for year in data["history"]:
-                    for r in year["evidence"].values():
-                        r["accession"] = "0000320193-26-000001"
-                route.fulfill(response=response, json=data)
-            page.route(url+"index-financials/*.json", fixture)
         page.goto(url, wait_until="domcontentloaded")
         search = page.locator("#monitor-search")
         search.fill("MSFT" if real else "AAPL")

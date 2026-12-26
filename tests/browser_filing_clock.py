@@ -17,15 +17,6 @@ with sync_playwright() as pw:
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
-        if not real:
-            def fixture(route):
-                response = route.fetch()
-                packet = response.json()
-                for year in packet["history"]:
-                    for receipt in year["evidence"].values():
-                        receipt["accession"] = "0000320193-26-000001"
-                route.fulfill(response=response, json=packet)
-            page.route(url+"index-financials/*.json", fixture)
         page.goto(url+"#news", wait_until="domcontentloaded")
         page.locator("#filing-monitor summary").first.wait_for(timeout=45000)
         page.locator("#graphite-functions").get_by_text("Monitor").click()
