@@ -161,6 +161,35 @@ class PublicSeriesIntegrity(TestCase):
         self.assertEqual(set(feed.PUBLIC["FRED"]) - rates.keys(), {"m2"})
         self.assertEqual(rates["wti"], [("2026-11-30", 1.25)])
 
+    def test_daily_precision_and_scale_match_cards_without_a_move_threshold(self):
+        day = "2026-11-30"
+        def response(url, params):
+            values = {"DGS10": "4.996", "DFF": "1000000000", "DHHNGSP": "1.001"}
+            code = params["series_id"]
+            if code == "M2SL":
+                return {"observations": [{"date": "2026-10-01", "value": "23000.1"}]}
+            return {"observations": [{"date": day, "value": values.get(code, "10.01")},
+                                     {"date": "2026-11-29", "value": "-0.01"}]}
+
+        with mock.patch.object(feed, "fetch", side_effect=response), redirect_stdout(io.StringIO()) as output:
+            rates = feed.public("FRED", "fixture")
+        self.assertEqual(set(feed.PUBLIC["FRED"]) - rates.keys(), {"t10y", "fedFunds", "gas"})
+        self.assertEqual(rates["t2y"], [("2026-11-29", -0.01), (day, 10.01)])
+        self.assertEqual(rates["wti"], rates["t2y"])
+        self.assertIn("t10y DailyPrecisionError", output.getvalue())
+        self.assertIn("fedFunds DailyRateScaleError", output.getvalue())
+        self.assertNotIn("4.996", output.getvalue())
+        for metric in feed.PUBLIC["FRED"]:
+            if metric == "m2":
+                continue
+            invalid = [4.996, -4.996]
+            if metric in feed.DAILY_RATES:
+                invalid += [1e9, -1e9]
+            for value in invalid:
+                rows = [[day, value]]
+                with self.subTest(metric=metric, value=value), self.assertRaises(ValueError):
+                    publisher.validate({**self.report, "series": {**self.report["series"], metric: rows}})
+
     def test_eia_metadata_must_match_the_national_monthly_price(self):
         row = {"stateid": "US", "sectorid": "RES", "period": "2026-10",
                "price": "18.49", "price-units": "cents per kilowatthour"}
