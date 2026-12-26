@@ -9,6 +9,7 @@ const copy = x => JSON.parse(JSON.stringify(x));
 
 test("two filings, public day and catalogue clock bound each selected comparison", () => {
   for (const [kind,prior,eligible,next] of [
+    ["3m","2025-02-04","2025-02-05","2025-02-06"],
     ["nokia","2025-03-12","2025-03-13","2025-03-14"],
     ["ellomay","2026-04-30","2026-05-01","2026-05-02"],
     ["currency","2026-04-30","2026-05-01","2026-05-02"]]) {
@@ -21,7 +22,8 @@ test("two filings, public day and catalogue clock bound each selected comparison
     assert.equal(at.now.filed,eligible);
     assert.ok(at.old.filed<eligible);
     assert.equal(at.kind,kind);
-    if (kind==="nokia") assert.doesNotMatch(JSON.stringify(at),/050533|037643|1\.174|015034/);
+    if (kind==="3m") assert.doesNotMatch(JSON.stringify(at),/0924613|0946394|1\.174|20-F|IFRS|EUR/);
+    else if (kind==="nokia") assert.doesNotMatch(JSON.stringify(at),/050533|037643|1\.174|015034|0066740/);
     else assert.equal(at.now.accepted,"2026-04-30T19:32:38-04:00");
     for (const d of ["","0000-02-01","2025-02-29","2026-05-01T11:11",null,[],0,true]) {
       assert.throws(() => read(kind,d));
@@ -74,6 +76,43 @@ test("Nokia uses continuing operations for both years and a distinct old-scope r
   assert.equal(s.old.policy,undefined);
 });
 
+test("3M retains Solventum comparatives separately from continuing USD net sales", () => {
+  const s=read("3m");
+  assert.deepEqual([s.now.cik,s.now.form,s.now.standard,s.now.tag,s.now.currency,s.now.scale],
+    ["0000066740","10-K","US GAAP","us-gaap:Revenues","USD",1000000]);
+  assert.equal(s.old.accepted,"2024-02-07T09:25:16-05:00");
+  assert.equal(s.now.accepted,"2025-02-05T09:57:15-05:00");
+  assert.equal(s.now.reconciliation,"https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/R12.htm");
+  assert.equal(s.old.reconciliation,undefined);
+  assert.deepEqual(copy(s.old.total),[32681,34229,35355]);
+  assert.deepEqual(copy(s.now.total),[24575,24610,26161]);
+  assert.deepEqual(copy(s.now.discontinued),[1987,8071,8068]);
+  assert.deepEqual(copy(s.rows.map(r=>[r.year,r.earlier,r.excluded,r.recast,r.prior,r.current,r.change,r.growth])),[
+    [2024,32681,8071,-8071,24610,24575,-35,-0.142219],
+    [2023,34229,8068,-8068,26161,24610,-1551,-5.928672]
+  ]);
+  for (const r of s.rows) {
+    assert.equal(r.earlier-r.excluded,r.prior);
+    assert.equal(r.current-r.prior,r.change);
+    assert.equal(r.growth,Number(((r.current/r.prior-1)*100).toFixed(6)));
+    assert.notEqual(r.growth,Number(((r.current/r.earlier-1)*100).toFixed(6)));
+  }
+  assert.equal(s.rows[0].prior,s.rows[1].current);
+  const records=api.records(), pair=records.filter(r=>r.cik==="0000066740");
+  for (const r of pair) for (const key of ["total","discontinued"]) {
+    if (!r[key]) continue;
+    for (const i of [0,1,2]) {
+      r[key][i]++;
+      assert.throws(()=>read("3m",through,{records}));
+      r[key][i]--;
+    }
+  }
+  // A balanced but false reclassification is still an altered filing.
+  pair[1].total[1]+=100;
+  pair[1].discontinued[1]-=100;
+  assert.throws(()=>read("3m",through,{records}));
+});
+
 test("all 12 currency reconciliations retain the signed contribution of displayed precision", () => {
   const s=read("currency");
   assert.equal(s.rows.length,12);
@@ -124,7 +163,7 @@ test("incomplete or contradictory original values do not survive a date or issue
 });
 
 test("every exported row retains the source pair, period, units, date scope and signed numeric cells", () => {
-  for (const kind of ["ellomay","nokia","currency"]) {
+  for (const kind of ["ellomay","nokia","3m","currency"]) {
     const s=read(kind,through,{knownThrough:recorded});
     const [header,...lines]=api.csv(s);
     assert.equal(new Set(header).size,header.length);
@@ -146,7 +185,12 @@ test("every exported row retains the source pair, period, units, date scope and 
         assert.equal(v["Current USD per EUR"],"1.174");
         assert.equal(v["Prior USD per EUR"],"1.041");
       } else {
+        assert.equal(v["XBRL QName"],s.now.tag??null);
+        assert.equal(v["Currency"],kind==="3m"?"USD":"EUR");
+        assert.equal(v["Scale"],kind==="ellomay"?1000:1000000);
         assert.equal(v["Prior start"],(row.year-1)+"-01-01");
+        assert.equal(v["Prior end"],(row.year-1)+"-12-31");
+        assert.equal(v.Start,row.year+"-01-01");
         assert.equal(v.End,row.year+"-12-31");
         assert.equal(v["Annual change"],row.change);
         assert.equal(v["Growth percent"],row.growth);
