@@ -82,6 +82,8 @@ assert.equal(select().ship.call,"TEST");
 assert.equal(select().ship.name,"EXAMPLE");
 assert.equal(select().ship.type,70);
 assert.equal(select().ship.destination,"TEST PORT");
+assert.equal(select({ship:{...ship,imo:"1234568"}}).ship.imo,undefined);
+assert.equal(select({ship:{...ship,imo:"1234568"}}).ship.name,"EXAMPLE");
 for(const bad of [{time:Math.floor(now/1000)},{lat:91},{lon:-181},{lat:"0"},{lon:NaN},{lat:Infinity},
    {time:now+5001},{time:now-300000},{time:now+.5},{id:""},{id:"ABC123"},{id:"MMSI 030123456"},
    {id:"MMSI 2301234567"},{id:["MMSI 230123456"]}]) assert.equal(select(bad),undefined);
@@ -105,6 +107,45 @@ assert.equal(rows("flights",[{...base,id:"ABC123"}],now)[0].ship,undefined);
 assert.equal(rows("vessels",[base,base],now).length,1);
 assert.equal(rows("vessels",[base,{...base,lon:26}],now).length,0);
 assert.equal(rows("vessels",[base,{...base,lon:26,time:now+1}],now)[0].lon,26);
+// A response can come from a cache. Validate its contents even when the
+// current Worker would not emit contradictory observations.
+const batch=(list,retrieved=now)=>receipt("vessels",{...packet("vessels"),rows:list,retrieved},now);
+for(const patch of [{knots:4},{course:0},{knots:undefined},{ship:undefined},
+  ...[{destination:"OTHER"},{name:"DIFFERENT"},{call:"NEW"},{imo:"1234568"},{updated:now-1},
+      {eta:"11-30 12:15"},{type:71},{draught:25}].map(change=>({ship:{...ship,...change}}))]) {
+  const other={...base,...patch}, newer={...base,time:now+1}, independent={...base,id:"MMSI 230123457"};
+  for(const pair of [[base,other],[other,base]]) {
+    const result=batch([...pair,base,independent]);
+    assert.deepEqual(result.rows.map(r=>r.id),[independent.id]);
+    assert.equal(result.conflicts,1);
+    for(const list of [[...pair,newer],[newer,...pair],[pair[0],newer,pair[1]]]) {
+      assert.equal(batch(list).rows[0].time,now+1);
+      assert.equal(batch(list).conflicts,0);
+    }
+  }
+}
+assert.equal(batch([base,{...base,ship:{...ship,name:"EXAMPLE@@@@"},extra:"ignored"}]).rows.length,1);
+for(const kind of ["flights","trains"]) {
+  const a=records[kind][0], b={...a,lat:a.lat+.01};
+  for(const pair of [[a,b],[b,a]]) {
+    const result=receipt(kind,{...packet(kind),rows:pair},now);
+    assert.equal(result.rows.length,0);
+    assert.equal(result.conflicts,1);
+  }
+  assert.equal(receipt(kind,{...packet(kind),rows:[a,{...a,ship,knots:7}]},now).rows.length,1);
+}
+const early={...base,id:"MMSI 230123457",time:now-60000};
+assert.equal(batch([base],now-5000).rows.length,1);
+assert.equal(batch([base],now-5001).rows.length,0);
+assert.equal(batch([base],now-86400000).rows.length,0);
+assert.equal(batch([{...base,time:now-299999}],now+1).rows.length,0);
+assert.equal(batch([base],"unknown").rows.length,1);
+const partial=batch([base,early],now-60000);
+assert.equal(partial.timeErrors,1);
+assert.equal(partial.rows.length,1);
+assert.equal(partial.rows[0].id,early.id);
+// Worker fetches the daily particulars separately after position retrieval.
+assert.equal(partial.rows[0].ship.updated,now);
 const trail=new Map();
 update(trail,[base],now);
 update(trail,[base],now);

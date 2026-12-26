@@ -218,7 +218,7 @@ function initTraffic() {
     selected="";
     for (const b of Object.values(buttons)) b.setAttribute("aria-pressed","false");
   }
-  function transportRows(kind, rows, received) {
+  function transportRows(kind, rows, received, retrieved=null, issues=null) {
     const pattern=kind==="vessels"?/^MMSI [2-7]\d{8}$/:
       kind==="flights"?/^[A-Z]{3}\d[A-Z0-9]{0,4}$/:
       kind==="trains"?/^Train \d{1,6}$/:null;
@@ -230,11 +230,13 @@ function initTraffic() {
           !Number.isFinite(row.lat) || Math.abs(row.lat)>90 ||
           !Number.isFinite(row.lon) || Math.abs(row.lon)>180) continue;
       const {id,lat,lon,time}=row, prior=positions.get(id);
-      if (prior && prior.time>=time) {
-        if (prior.time===time && (prior.lat!==lat || prior.lon!==lon)) conflicts.add(id);
+      // Cached positions also had to be current at provider retrieval.
+      // The daily vessel particulars may have been fetched separately later.
+      if (retrieved!==null && (time>retrieved+5000 || retrieved-time>=300000)) {
+        if (issues) issues.timeErrors++;
         continue;
       }
-      conflicts.delete(id);
+      if (prior && prior.time>time) continue;
       const clean={id,lat,lon,time};
       if (kind==="vessels") {
         if (Number.isFinite(row.knots) && row.knots>=0 && row.knots<102.3) clean.knots=row.knots;
@@ -242,8 +244,16 @@ function initTraffic() {
         const ship=vesselParticulars(row.ship,received);
         if (ship) clean.ship=ship;
       }
+      // Compare only normalized displayed fields, in fixed order. Repeated
+      // copies of either side of a tie cannot resolve a conflict.
+      if (prior?.time===time) {
+        if (JSON.stringify(prior)!==JSON.stringify(clean)) conflicts.add(id);
+        continue;
+      }
+      conflicts.delete(id);
       positions.set(id,clean);
     }
+    if (issues) issues.conflicts=conflicts.size;
     return [...positions.values()].filter(r=>!conflicts.has(r.id));
   }
   function vesselParticulars(ship, now) {
@@ -257,7 +267,10 @@ function initTraffic() {
         if (label) clean[key]=label;
       }
     }
-    if (typeof ship.imo==="string" && /^[1-9]\d{6}$/.test(ship.imo)) clean.imo=ship.imo;
+    if (typeof ship.imo==="string" && /^[1-9]\d{6}$/.test(ship.imo)) {
+      const sum=[...ship.imo.slice(0,6)].reduce((total,digit,i)=>total+Number(digit)*(7-i),0);
+      if (sum%10===Number(ship.imo[6])) clean.imo=ship.imo;
+    }
     if (Number.isInteger(ship.type) && ship.type>0 && ship.type<100) clean.type=ship.type;
     if (Number.isFinite(ship.draught) && ship.draught>0 && ship.draught<=25.5 &&
         Number.isInteger(ship.draught*10)) clean.draught=ship.draught;
@@ -282,7 +295,9 @@ function initTraffic() {
       ? result.interval : floor;
     const retrieved=validTrafficTime(result.retrieved) && result.retrieved<=received+5000 ?
       result.retrieved:null;
-    return {kind,rows:transportRows(kind,result.rows,received),interval,retrieved};
+    const issues={conflicts:0,timeErrors:0};
+    const rows=transportRows(kind,result.rows,received,retrieved,issues);
+    return {kind,rows,interval,retrieved,...issues};
   }
   function updateVesselTrails(history, rows, now) {
     // A feed gap is not evidence that the vessel disappeared. Keep only recent,
@@ -325,6 +340,8 @@ function initTraffic() {
     display.replaceChildren();
     status.textContent=rows.length+" of "+fresh.length+" recent positions · "+feeds[selected]+
       " · retrieved "+(safeUtc(data.retrieved)||"unknown time")+" · refresh every "+data.interval+"s";
+    if (data.conflicts) status.textContent+=" · IDs withheld for conflicting reports ("+data.conflicts+")";
+    if (data.timeErrors) status.textContent+=" · Reports withheld for inconsistent times ("+data.timeErrors+")";
     if(marineWindow) {
       status.textContent+=" · "+label+" · "+south+"–"+north+"° N, "+west+"–"+east+"° E · "+visible.length+" in window";
       if(rows.length) {
