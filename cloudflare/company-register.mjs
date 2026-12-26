@@ -3,17 +3,72 @@
 import {readBounded} from "./openfigi-mapping.mjs";
 const number=/^[A-Z0-9]{8}$/;
 const field=(s,max=100)=>typeof s==="string"&&!/[\x00-\x1f\x7f]/.test(s)?s.slice(0,max).trim():"";
-const date=s=>/^\d{4}-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().startsWith(s)?s:"";
+const root="https://api.company-information.service.gov.uk";
+const isObject=v=>v!==null && typeof v==="object" && !Array.isArray(v);
+function date(value) {
+  if(value==null || value==="") return "";
+  if(typeof value!=="string" || !/^\d{4}-\d\d-\d\d$/.test(value) ||
+      !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0,10)!==value)
+    throw Error();
+  return value;
+}
+
+// A JSON object may repeat a member, including escaped names. Check the same
+// bounded text before a later value can silently change the company or dates.
+function registerDocument(text) {
+  const data=JSON.parse(text), stack=[];
+  for(let i=0;i<text.length;i++) {
+    const ch=text[i];
+    if(ch==="{" || ch==="[") {
+      if(stack.length>=32) throw Error();
+      stack.push(ch==="{"?new Set():null);
+    } else if(ch==="}" || ch==="]") {
+      stack.pop();
+    } else if(ch==='"') {
+      const start=i;
+      for(i++;i<text.length && text[i]!=='"';i++) if(text[i]==="\\") i++;
+      let after=i+1;
+      while(after<text.length && /\s/.test(text[after])) after++;
+      if(text[after]!==":") continue;
+      const name=JSON.parse(text.slice(start,i+1)), record=stack.at(-1);
+      if(record.has(name)) throw Error();
+      record.add(name);
+    }
+  }
+  if (!isObject(data)) throw Error();
+  return data;
+}
+
+// Official links are binding evidence only. Never follow or forward a supplied URL.
+function checkLinks(links,expected,charges) {
+  if(links==null) return;
+  for(const item of (Array.isArray(links)?links:[links])) {
+    if(!isObject(item)) throw Error();
+    for(const key of ["self","charges"]) {
+      if(!Object.hasOwn(item,key)) continue;
+      const value=item[key];
+      if(typeof value!=="string") throw Error();
+      const path=value.startsWith(root+"/")?value.slice(root.length):value;
+      if(charges && key==="self") {
+        const prefix=expected+"/charges/";
+        if(!path.startsWith(prefix) || !/^[A-Za-z0-9_-]{1,128}$/.test(path.slice(prefix.length)) ||
+            charges.has(path)) throw Error();
+        charges.add(path);
+      } else if(path!==expected+(key==="charges"?"/charges":"")) throw Error();
+    }
+  }
+}
 function company(r) {
   const id=r.company_number, name=field(r.title||r.company_name,200);
   if(typeof id!=="string"||!number.test(id)||!name) throw Error();
+  checkLinks(r.links,"/company/"+id);
   return {id,name,status:field(r.company_status),formed:date(r.date_of_creation),type:field(r.company_type||r.type)};
 }
 export async function ukRegistry(req,env,headers,reject) {
   if(!env.COMPANIES_HOUSE_API_KEY) return reject(503);
   if(req.headers.get("Content-Type")!=="application/json") return reject(400);
   let query;
-  try {query=JSON.parse(await readBounded(req,512));} catch {return reject(400);}
+  try {query=registerDocument(await readBounded(req,512));} catch {return reject(400);}
   const search=query?.action==="search";
   const value=query?.value;
   if(typeof value!=="string"||value!==value.trim()) return reject(400);
@@ -22,19 +77,24 @@ export async function ukRegistry(req,env,headers,reject) {
   const path=search?"/search/companies?items_per_page=10&q="+encodeURIComponent(value):
     "/company/"+value+(query.action==="charges"?"/charges?items_per_page=20":"");
   try {
-    const res=await fetch("https://api.company-information.service.gov.uk"+path,{
+    const res=await fetch(root+path,{
       headers:{Authorization:"Basic "+btoa(env.COMPANIES_HOUSE_API_KEY+":"),
         Accept:"application/json","User-Agent":"YelskyResearch/1.0"},
       signal:AbortSignal.timeout(10000),redirect:"manual",cache:"no-store"});
     if(!res.ok) return reject([404,429].includes(res.status)?res.status:502);
-    const data=JSON.parse(await readBounded(res,512000));
+    if(!/^application\/json(?:\s*;|$)/i.test(res.headers.get("content-type")||"")) throw Error();
+    const data=registerDocument(await readBounded(res,512000));
+    if(!search && data.company_number!=null && data.company_number!==value) throw Error();
     const out={checked:Date.now()};
     if(search) {
+      if(!Array.isArray(data.items)) throw Error();
       out.matches=data.items.slice(0,10).map(company);
+      if(new Set(out.matches.map(c=>c.id)).size!==out.matches.length) throw Error();
     } else if(query.action==="profile") {
       out.profile=company(data);
       if(out.profile.id!==value) return reject(502);
       const a=data.accounts, next=a?.next_accounts, statement=data.confirmation_statement;
+      if([a,next,statement,a?.last_accounts].some(v=>v!=null && !isObject(v))) throw Error();
       const due=date(next?.due_on), legacy=date(a?.next_due);
       const flag=v=>typeof v==="boolean" ? v : null;
       const conflict=Boolean((due && legacy && due!==legacy) ||
@@ -51,9 +111,17 @@ export async function ukRegistry(req,env,headers,reject) {
     } else {
       if(!Number.isSafeInteger(data.total_count)||data.total_count<0||!Array.isArray(data.items)||
         data.items.length>data.total_count||data.total_count>0&&!data.items.length) throw Error();
+      const seenLinks=new Set();
       out.id=value;
       out.total=data.total_count;
       out.charges=data.items.slice(0,20).map(r=>{
+        if(!isObject(r) || (r.company_number!=null && r.company_number!==value)) throw Error();
+        checkLinks(r.links,"/company/"+value,seenLinks);
+        if(r.charge_code!=null) {
+          if(typeof r.charge_code!=="string") throw Error();
+          const code=r.charge_code.replaceAll(" ","").toUpperCase();
+          if(/^[A-Z0-9]{8}\d{4}$/.test(code) && !code.startsWith(value)) throw Error();
+        }
         const details=Array.isArray(r.particulars)?r.particulars:[r.particulars];
         const flag=key=>details.some(item=>item?.[key]===true)?true:
           details.length&&details.every(item=>item?.[key]===false)?false:null;
