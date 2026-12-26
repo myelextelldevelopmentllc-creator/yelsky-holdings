@@ -138,7 +138,10 @@ function renderIdentityReview() {
   if (!candidateSelect || candidateSelect.dataset.ready) return;
   candidateSelect.dataset.ready = "true";
   mountListingAudit(candidateSelect.closest(".identity-review"));
-  if (report.sec_issuers) mountEntityCrosswalk($("listing-audit"));
+  if (report.sec_issuers) {
+    mountEntityCrosswalk($("listing-audit"));
+    mountListingComparison($("entity-crosswalk"));
+  }
   populateIdentityIssuerSelect();
   document.getElementById("identity-import").addEventListener("change", async (event) => {
     const file = event.target.files?.[0];
@@ -202,6 +205,13 @@ function renderIdentityReview() {
   });
 }
 
+// Companyfacts can supply a number or a zero-padded string. Reject coercions
+// from unrelated JSON values, including arrays and booleans.
+function identityCik(value) {
+  if (typeof value !== "string" && !Number.isSafeInteger(value)) return null;
+  return /^\d{1,10}$/.test(value) && Number(value)>0 ? String(value).padStart(10,"0") : null;
+}
+
 // Rebuild flags from the visible prefix. Export-wide summaries can include future issuers.
 function listingPrefix(audit, day) {
   const requireField = ok => { if (!ok) throw Error("Invalid symbol audit. Check dates, snapshots and venue keys."); };
@@ -210,14 +220,15 @@ function listingPrefix(audit, day) {
       && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,19) === s.slice(0,19));
     return s.length === 20 ? s.slice(0,-1)+".000000Z" : s;
   }
-  const text = v => typeof v === "string" && !!v.trim() && v.length <= 256;
+  const text = v => typeof v === "string" && !!v.trim() && v.length <= 256 && !/[\x00-\x1f]/.test(v);
+  requireField(listingDay(day));
   const end = utc(day+"T23:59:59.999999Z"), cutoff = utc(audit.as_of);
   const f = audit.filters, seen = new Set(), snapshots = [];
   requireField(audit.instrument_resolution === "unresolved" && text(f?.ticker)
     && (f.exchange === null || text(f.exchange)) && Array.isArray(audit.slots)
     && audit.slot_count === audit.slots.length && Number.isInteger(audit.snapshot_count)
-    && audit.snapshot_count > 0 && audit.slot_count * audit.snapshot_count <= 5000);
-  const rows = [], flags = [];
+    && audit.snapshot_count > 0 && audit.snapshot_count <= 5000 && audit.slot_count * audit.snapshot_count <= 5000);
+  const observations = [], intervals = [], flags = [];
   for (const slot of audit.slots) {
     const key = JSON.stringify([slot.ticker, slot.exchange]);
     requireField(text(slot.ticker) && slot.ticker.toUpperCase() === f.ticker && text(slot.exchange)
@@ -225,48 +236,83 @@ function listingPrefix(audit, day) {
       && Array.isArray(slot.timeline) && slot.timeline.length === audit.snapshot_count);
     seen.add(key);
     const ids = new Set(), ciks = new Set(), names = new Set(), visible = [];
-    let last = "", gap = false, returned = false, unknown = false;
+    let last = "", gap = false, returned = false, unknown = false, lastCik = null, lastName = null;
     for (const [i, item] of slot.timeline.entries()) {
       const at = utc(item.observed_at), id = item.snapshot_id, obs = item.observation;
-      requireField(at >= last && at <= cutoff && text(id) && !ids.has(id));
+      requireField(at > last && at <= cutoff && text(id) && !ids.has(id));
       last = at;
       ids.add(id);
-      const signature = JSON.stringify([at,id,item.source_hashes?.nasdaq,item.source_hashes?.other,item.sec_snapshot_id]);
+      const hashes = item.source_hashes, sec = item.sec_snapshot_id;
+      requireField((hashes == null || [hashes.nasdaq,hashes.other].every(s=>s==="" || text(s))) &&
+        (sec == null || sec === "" || text(sec)));
+      const signature = JSON.stringify([at,id,hashes?.nasdaq,hashes?.other,sec]);
       if (seen.size === 1) snapshots.push(signature);
       else requireField(signature === snapshots[i]);
+      const cik = identityCik(obs?.cik);
       requireField(obs === null ? item.status === "not_observed" :
-        item.status === "present" && obs.snapshot_id === id && obs.ticker === slot.ticker
-        && obs.exchange === slot.exchange && text(obs.security_name) && (obs.cik === null || obs.cik === "" || (text(obs.cik) && /^\d{1,10}$/.test(obs.cik)))
+        obs && item.status === "present" && obs.snapshot_id === id && obs.ticker === slot.ticker
+        && obs.exchange === slot.exchange && text(obs.security_name) && (obs.cik === null || obs.cik === "" || cik)
         && text(obs.source_file));
       if (at > end) continue;
+      const review = [];
       if (obs) {
         names.add(obs.security_name);
-        if (obs.cik) ciks.add(obs.cik);
-        else unknown = true;
-        returned ||= gap;
-      } else if (names.size) gap = true;
-      visible.push([item.observed_at,slot.ticker,slot.exchange,obs ? "Observed" : "Gap",
-        obs?.security_name || "—",obs?.cik || "—",id,obs?.source_file || "—"]);
+        if (cik) ciks.add(cik);
+        else {unknown = true; review.push("Missing CIK");}
+        if (gap) {returned = true; review.push("Reappeared");}
+        if (lastCik && cik && lastCik !== cik) review.push("CIK changed · possible ticker reuse");
+        if (lastName && lastName !== obs.security_name) review.push("Name changed");
+        if (cik) lastCik = cik;
+        lastName = obs.security_name;
+        gap = false;
+      } else if (names.size) {
+        gap = true;
+        review.push("Not observed");
+      }
+      visible.push({observedAt:at, ticker:slot.ticker, venue:slot.exchange, status:item.status,
+        name:obs?.security_name ?? null, cik, snapshotId:id, sourceFile:obs?.source_file ?? null,
+        sourceHashes:hashes ? {nasdaq:hashes.nasdaq,other:hashes.other} : null,
+        secSnapshotId:sec || null, review});
     }
     if (!names.size) continue;
-    rows.push(...visible);
+    // These bounds are first and last sightings in consecutive snapshots.
+    // A gap or unknown CIK cannot establish an interval of issuer identity.
+    let run;
+    for (const row of visible) {
+      observations.push(row);
+      if (row.status !== "present") {run = null; continue;}
+      if (!run || !row.cik || run.cik !== row.cik || run.name !== row.name) {
+        run = {ticker:row.ticker, venue:row.venue, cik:row.cik, name:row.name,
+          firstObserved:row.observedAt, firstSnapshot:row.snapshotId, count:0, review:row.review};
+        intervals.push(run);
+      }
+      run.lastObserved = row.observedAt;
+      run.lastSnapshot = row.snapshotId;
+      run.count++;
+    }
     const reasons = [ciks.size>1 && "conflicting CIKs", names.size>1 && "name changed",
-      returned && "reappeared", unknown && "missing CIK", visible.at(-1)[3]==="Gap" && "latest gap"].filter(Boolean);
+      returned && "reappeared", unknown && "missing CIK", gap && "latest gap"].filter(Boolean);
     if (reasons.length) flags.push(slot.exchange+" · "+reasons.join(", "));
   }
-  return {rows, flags, through:cutoff < end ? audit.as_of : day+" UTC"};
+  const order = field => (a,b)=>a[field].localeCompare(b[field]) ||
+    a.venue.localeCompare(b.venue) || a.ticker.localeCompare(b.ticker);
+  observations.sort(order("observedAt"));
+  intervals.sort(order("firstObserved"));
+  const rows = observations.map(r=>[r.observedAt,r.ticker,r.venue,r.status==="present"?"Observed":"Gap",
+    r.name || "—",r.cik || "—",r.review.join(" · ") || "—",r.sourceFile || "—",r.snapshotId]);
+  return {rows, flags, observations, intervals, through:cutoff < end ? audit.as_of : day+" UTC"};
 }
 
 // Display an existing snapshot without assigning an instrument ID or inferring
 // listing continuity. A CIK may have several securities or trading venues.
 function siteDirectory(rows,term) {
   const key=term.trim().toUpperCase();
-  const cik=v=>/^\d{1,10}$/.test(v)&&Number(v)>0?String(v).padStart(10,"0"):null;
   if(!key) return [];
-  const id=cik(key);
-  return rows.filter(r=>r.ticker?.toUpperCase()===key || (id && cik(r.cik)===id) ||
-    (key.length>=3 && !id && r.name?.toUpperCase().includes(key)))
-    .map(r=>({ticker:r.ticker,exchange:r.exchange,name:r.name,cik:cik(r.cik),sic:r.sic}))
+  const id=identityCik(key);
+  return rows.filter(r=>typeof r?.ticker==="string" && (r.ticker.toUpperCase()===key ||
+    (id && identityCik(r.cik)===id) ||
+    (key.length>=3 && !id && typeof r.name==="string" && r.name.toUpperCase().includes(key))))
+    .map(r=>({ticker:r.ticker,exchange:r.exchange,name:r.name,cik:identityCik(r.cik),sic:r.sic}))
     .sort((a,b)=>Number(b.ticker===key)-Number(a.ticker===key)||
       String(a.ticker).localeCompare(String(b.ticker))||String(a.exchange).localeCompare(String(b.exchange)));
 }
@@ -310,24 +356,34 @@ function mountListingAudit(anchor) {
   const panel = identityEl("section",null,"health-section");
   panel.id = "listing-audit";
   const controls = identityEl("div",null,"monitor-controls");
-  const file = identityEl("input"), day = identityEl("input");
+  const file = identityEl("input"), day = identityEl("input"), mode = identityEl("select");
   file.type = "file";
   file.accept = ".json";
   day.type = "date";
   day.max = day.value = report.as_of;
+  mode.add(new Option("Individual observations","rows"));
+  mode.add(new Option("Consecutive sightings","intervals"));
   const status = identityEl("p"), output = identityEl("div",null,"table-wrap");
   status.setAttribute("role","status");
-  for (const [name,input] of [["Symbol audit JSON ",file],["Through UTC ",day]]) {
+  for (const [name,input] of [["Symbol audit JSON ",file],["Through UTC ",day],["Timeline view ",mode]]) {
     const label = identityEl("label",name);
+    input.setAttribute("aria-label",name.trim());
     label.append(input);
     controls.append(label);
   }
-  let audit = null, version = 0, offset = 0;
+  let audit = null, view = null, version = 0, offset = 0;
   const previous = tb("Previous",()=>{ offset-=20; draw(); });
   const next = tb("Next",()=>{ offset+=20; draw(); });
+  const download = tb("Export timeline JSON",()=>{
+    if (!view?.observations.length) return;
+    const {through,flags,observations,intervals} = view;
+    saveDownload(JSON.stringify({version:1,through,flags,observations,intervals,
+      instrumentResolution:"unresolved",scope:"Consecutive observations only. No effective dates or delisting inferred."}),
+      "listing-observations-"+day.value+".json","application/json");
+  });
   function draw() {
     output.replaceChildren();
-    previous.disabled = next.disabled = true;
+    previous.disabled = next.disabled = download.disabled = true;
     status.textContent = "";
     if (!audit) return;
     if (!day.value || !day.validity.valid) {
@@ -335,37 +391,40 @@ function mountListingAudit(anchor) {
       return;
     }
     try {
-      const {rows,flags,through} = listingPrefix(audit,day.value);
+      view ??= listingPrefix(audit,day.value);
+      const {flags,through} = view;
+      const grouped = mode.value==="intervals", rows = grouped ? view.intervals : view.rows;
       status.textContent = [through, rows.length ? (offset+1)+"–"+Math.min(offset+20,rows.length)+" of "+rows.length :
         "No observed venue by this cutoff", ...flags].join("  ·  ");
       if (!rows.length) return;
+      download.disabled = false;
       previous.disabled = offset === 0;
       next.disabled = offset+20 >= rows.length;
-      const table = identityEl("table"), head = table.createTHead().insertRow(), body = table.createTBody();
-      for (const label of ["Observed UTC","Ticker","Venue","Status","Security","CIK","Snapshot","Source"])
-        head.append(identityEl("th",label));
-      for (const values of rows.slice(offset,offset+20)) {
-        const tr = body.insertRow();
-        for (const value of values) tr.insertCell().textContent = value;
-      }
-      output.append(table);
+      const page = rows.slice(offset,offset+20);
+      output.append(grouped ? terminalTable(
+        ["First seen UTC","Last seen UTC","Ticker","Venue","CIK","Security","Observations","Review"],
+        page.map(r=>[r.firstObserved,r.lastObserved,r.ticker,r.venue,r.cik,r.name,r.count,r.review.join(" · ") || "—"])) :
+        terminalTable(["Observed UTC","Ticker","Venue","Status","Security","CIK","Review","Source","Snapshot"],page));
     } catch {
-      audit = null;
+      audit = view = null;
+      file.value = "";
+      previous.disabled = next.disabled = download.disabled = true;
       status.textContent = "Invalid symbol audit. Check cutoff, venue keys and snapshot consistency (5,000 observations maximum).";
     }
   }
-  function clear() {
+  function clear(keepFile=false) {
     version++;
-    audit = null;
+    audit = view = null;
     offset = 0;
-    file.value = "";
+    if (!keepFile) file.value = "";
     draw();
   }
-  controls.append(previous,next,tb("Clear audit",clear));
-  day.oninput = () => { offset=0; draw(); };
+  controls.append(previous,next,download,tb("Clear audit",()=>clear()));
+  day.oninput = () => { offset=0; view=null; draw(); };
+  mode.onchange = () => { offset=0; draw(); };
   file.onchange = async () => {
     const input = file.files[0];
-    clear();
+    clear(true);
     const request = version;
     if (!input) return;
     try {
@@ -376,13 +435,15 @@ function mountListingAudit(anchor) {
       audit = parsed;
       draw();
     } catch {
-      if (version === request) status.textContent = "Choose a valid symbol audit JSON file up to 4 MiB.";
+      if (version !== request) return;
+      clear();
+      status.textContent = "Choose a valid symbol audit JSON file up to 4 MiB.";
     }
   };
   mountSiteDirectory(panel);
   const history=identityEl("details");
   history.append(identityEl("summary","Optional listing history audit"),identityEl("p",
-    "Open a local yelsky-listing-history --audit-symbol export. Gaps do not establish delisting. Identity remains unresolved. Data stays in this tab.","val-note"),
+    "Open a local yelsky-listing-history --audit-symbol export. Consecutive sightings group a venue, ticker, CIK and name until a change or gap. Gaps do not establish delisting. The download contains both views through the chosen cutoff. Data stays in this tab.","val-note"),
     controls,status,output);
   panel.append(history);
   anchor.before(panel);
@@ -390,15 +451,19 @@ function mountListingAudit(anchor) {
 
 // Current SEC associations only. The CIK identifies a filer. Venue and ticker
 // are observations, never permanent instrument IDs or proof of class identity.
+function listingDay(day) {
+  return typeof day === "string" && /^\d{4}-\d\d-\d\d$/.test(day) &&
+    Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10) === day;
+}
+
 function entityCrosswalk(snapshot, filters = {}) {
   const {as_of:asOf, snapshot_id:snapshotId, rows} = snapshot;
   if (!Number.isInteger(snapshot.sec_issuers) || snapshot.sec_issuers < 1 || !Array.isArray(rows) ||
       typeof snapshotId !== "string" || !/^[a-f0-9]{64}$/.test(snapshotId) ||
-      typeof asOf !== "string" || !/^\d{4}-\d\d-\d\d$/.test(asOf) ||
-      !Number.isFinite(Date.parse(asOf)) || new Date(asOf).toISOString().slice(0,10) !== asOf)
+      !listingDay(asOf))
     throw Error("A dated SEC listing snapshot is required.");
   const {mode="all", field="any", identifier="", sic="", venue=""} = filters;
-  if (!["all","multiple","review","missing"].includes(mode) || !["any","cik","ticker","name"].includes(field) ||
+  if (!["all","multiple","venues","collisions","review","missing"].includes(mode) || !["any","cik","ticker","name"].includes(field) ||
       typeof identifier !== "string" || identifier.length > 100 ||
       typeof sic !== "string" || (sic && !/^\d{2,4}$/.test(sic)) ||
       typeof venue !== "string" || (venue && !/^[A-Z]{1,10}$/.test(venue)))
@@ -408,7 +473,7 @@ function entityCrosswalk(snapshot, filters = {}) {
   if (term && field === "cik" && !id) throw Error("Use a numeric CIK.");
   if (term && field === "name" && term.length < 3) throw Error("Use at least three characters of the registrant name.");
   if (id && (id.length !== 10 || !Number(id))) throw Error("Use a positive CIK of up to ten digits.");
-  const groups = new Map(), symbols = new Map(), names = new Map();
+  const groups = new Map(), symbols = new Map(), slots = new Map(), names = new Map();
   const clean = value => typeof value === "string" ? value.trim() : "";
   function associate(index, key, cik) {
     if (!key) return;
@@ -417,8 +482,8 @@ function entityCrosswalk(snapshot, filters = {}) {
   }
   let excluded = 0;
   for (const row of rows) {
-    const cik = row?.cik, ticker = row?.ticker, exchange = row?.exchange;
-    if (typeof cik !== "string" || !/^\d{10}$/.test(cik) || !Number(cik) ||
+    const cik = identityCik(row?.cik), ticker = row?.ticker, exchange = row?.exchange;
+    if (!cik ||
         typeof ticker !== "string" || !/^[A-Z][A-Z0-9.-]{0,14}$/.test(ticker) ||
         typeof exchange !== "string" || !/^[A-Z]{1,10}$/.test(exchange)) {
       excluded++;
@@ -429,20 +494,28 @@ function entityCrosswalk(snapshot, filters = {}) {
     if (!groups.has(cik)) groups.set(cik, []);
     groups.get(cik).push(listing);
     associate(symbols, ticker, cik);
+    associate(slots, ticker+":"+exchange, cik);
     associate(names, name.toUpperCase(), cik);
   }
   const issuers = [];
-  let selected = 0, related = 0;
+  let selected = 0, related = 0, multipleVenues = 0, collisions = 0;
   for (const [cik, listings] of groups) {
     const unique = new Set(listings.map(l => l.ticker + ":" + l.venue));
+    const venues = new Set(listings.map(l=>l.venue));
+    const shared = [...unique].some(key=>slots.get(key).size>1);
+    const repeated = unique.size !== listings.length;
+    if (venues.size>1) multipleVenues++;
+    if (shared || repeated) collisions++;
     const flags = [];
-    if (unique.size !== listings.length) flags.push("Repeated venue and ticker");
+    if (repeated) flags.push("Repeated venue and ticker");
+    if (shared) flags.push("Same venue and ticker under different CIKs");
     if (listings.some(l => symbols.get(l.ticker).size > 1)) flags.push("Ticker shared across CIKs");
     if (listings.some(l => names.get(l.name.toUpperCase())?.size > 1)) flags.push("Name shared across CIKs");
     if (new Set(listings.map(l => l.name.toUpperCase()).filter(Boolean)).size > 1) flags.push("Names differ");
     if (new Set(listings.map(l => l.sic).filter(Boolean)).size > 1) flags.push("SICs differ");
     if (listings.some(l => !l.name)) flags.push("Name unavailable");
-    if (mode === "multiple" && unique.size < 2 || mode === "review" && !flags.length) continue;
+    if (mode === "multiple" && unique.size < 2 || mode === "review" && !flags.length ||
+        mode === "venues" && venues.size < 2 || mode === "collisions" && !(shared || repeated)) continue;
     for (const listing of listings) {
       const match = !term || (id ? cik === id :
         (field !== "name" && listing.ticker === term) ||
@@ -462,7 +535,10 @@ function entityCrosswalk(snapshot, filters = {}) {
   issuers.sort((a,b) => b.distinctListings-a.distinctListings || a.cik.localeCompare(b.cik));
   return {version:1, asOf, snapshotId, source:"SEC ticker associations and issuer submissions",
     scope:"Current snapshot only. Additional rows share a CIK with a match. No security ID or continuity inferred.",
-    availableIssuers:groups.size, excluded, selected, related, issuers};
+    availableIssuers:groups.size, excluded, selected, related, multipleVenues, collisions,
+    complete:!excluded && groups.size === snapshot.sec_issuers && selected === rows.length &&
+      (snapshot.row_count == null || rows.length === snapshot.row_count),
+    issuers};
 }
 
 function mountEntityCrosswalk(anchor) {
@@ -482,6 +558,7 @@ function mountEntityCrosswalk(anchor) {
   for (const key of [...new Set(report.rows.map(r => r?.exchange))].sort())
     if (typeof key === "string" && /^[A-Z]{1,10}$/.test(key)) venue.add(new Option(key,key));
   for (const [value,label] of [["all","All issuers"],["multiple","Multiple listings"],
+      ["venues","Multiple venues"],["collisions","Repeated ticker and venue"],
       ["review","Review conflicts"],["missing","Missing SIC"]]) mode.add(new Option(label,value));
   for (const [text,field] of [["Issuer group",mode],["Match by",matchField],["Crosswalk search",term],["Venue code",venue],["SIC prefix",sic]]) {
     const label = identityEl("label",text+" ");
@@ -507,7 +584,8 @@ function mountEntityCrosswalk(anchor) {
     download.disabled = !list.length;
     status.textContent = data.asOf + " · " + data.issuers.length + " of " + data.availableIssuers +
       " CIKs · " + data.selected + " matched rows · " + data.related + " other rows under those CIKs · " +
-      data.excluded + " invalid identities skipped" + (list.length ?
+      data.excluded + " invalid identities skipped · " + data.multipleVenues +
+      " CIKs on multiple venues and " + data.collisions + " with repeated keys across the snapshot" + (list.length ?
         " · Groups " + (offset+1) + "–" + (offset+list.length) + " by listing count" : " · No matching issuers");
     if (!list.length) return;
     const rows = [];
@@ -554,4 +632,142 @@ function mountEntityCrosswalk(anchor) {
     status, results);
   anchor.after(panel);
   update();
+}
+
+// Accept only a complete earlier SEC crosswalk. Rebuild exact keys from the
+// observations, never from supplied flags, links or a selected page.
+function compareListingSnapshots(earlier, later) {
+  function index(data) {
+    const requireValid=valid=>{
+      if (!valid) throw Error("Choose an unfiltered SEC crosswalk with complete, unique listing keys.");
+    };
+    requireValid(data?.version===1 && data.source==="SEC ticker associations and issuer submissions" &&
+      listingDay(data.asOf) && typeof data.snapshotId==="string" && /^[a-f0-9]{64}$/.test(data.snapshotId) &&
+      (data.complete===undefined || data.complete===true) && data.excluded===0 && data.related===0 && Array.isArray(data.issuers) &&
+      data.issuers.length>0 && data.availableIssuers===data.issuers.length &&
+      Number.isSafeInteger(data.selected) && data.selected>=data.issuers.length);
+    const listings=new Map(), ids=new Set();
+    for (const issuer of data.issuers) {
+      const cik=identityCik(issuer?.cik);
+      requireValid(cik && !ids.has(cik) && Array.isArray(issuer.listings) && issuer.listings.length &&
+        issuer.distinctListings===issuer.listings.length);
+      ids.add(cik);
+      for (const item of issuer.listings) {
+        const {ticker,venue,name,sic}=item || {};
+        requireValid(item?.matched===true && typeof ticker==="string" && /^[A-Z][A-Z0-9.-]{0,14}$/.test(ticker) &&
+          typeof venue==="string" && /^[A-Z]{1,10}$/.test(venue) && typeof name==="string" &&
+          name.length<=256 && !/[\x00-\x1f]/.test(name) && (sic===null || typeof sic==="string" && /^\d{4}$/.test(sic)));
+        const key=ticker+":"+venue;
+        requireValid(!listings.has(key));
+        listings.set(key,{cik,name,sic});
+      }
+    }
+    requireValid(listings.size===data.selected);
+    return listings;
+  }
+  const before=index(earlier), after=index(later);
+  if (earlier.asOf>=later.asOf || earlier.snapshotId===later.snapshotId)
+    throw Error("Choose a distinct SEC crosswalk dated before "+later.asOf+".");
+  const rows=[];
+  for (const key of [...new Set([...before.keys(),...after.keys()])].sort()) {
+    const [ticker,venue]=key.split(":"), a=before.get(key) || null, b=after.get(key) || null;
+    const changes=[];
+    if (!a) changes.push("Only later");
+    else if (!b) changes.push("Only earlier");
+    else if (a.cik!==b.cik) changes.push("CIK changed · possible ticker reuse");
+    else {
+      if (a.name!==b.name) changes.push("Name changed");
+      if (a.sic!==b.sic) changes.push("SIC changed");
+    }
+    rows.push({ticker,venue,earlier:a,later:b,changes});
+  }
+  const stamp=({asOf,snapshotId})=>({asOf,snapshotId});
+  return {version:1,earlier:stamp(earlier),later:stamp(later),rows,
+    scope:"Same ticker and venue in two supplied SEC snapshots. Missing observations leave status unknown. No effective dates, delisting or instrument continuity inferred."};
+}
+
+function mountListingComparison(anchor) {
+  const panel=identityEl("details",null,"health-section"), controls=identityEl("div",null,"monitor-controls");
+  panel.id="listing-comparison";
+  const file=identityEl("input"), query=identityEl("input"), filter=identityEl("select");
+  file.type="file"; file.accept=".json";
+  query.type="search"; query.maxLength=100; query.placeholder="Ticker, CIK or name";
+  for (const label of ["Changes only","Name changed","SIC changed","CIK changed","Only earlier","Only later","All keys"])
+    filter.add(new Option(label,label));
+  for (const [text,input] of [["Earlier SEC crosswalk JSON ",file],["Review ",filter],["Search both dates ",query]]) {
+    const label=identityEl("label",text);
+    input.setAttribute("aria-label",text.trim());
+    label.append(input);
+    controls.append(label);
+  }
+  const status=identityEl("p",null,"val-note"), output=identityEl("div");
+  status.setAttribute("role","status");
+  let revision=0, comparison=null, matches=[], offset=0;
+  const step=20;
+  const previous=tb("Previous keys",()=>{offset-=step;draw();});
+  const next=tb("Next keys",()=>{offset+=step;draw();});
+  const download=tb("Export comparison JSON",()=>{
+    if (!comparison || !matches.length) return;
+    saveDownload(JSON.stringify({...comparison,rows:matches}),
+      "listing-comparison-"+comparison.earlier.asOf+"-"+comparison.later.asOf+".json","application/json");
+  });
+  function draw(){
+    output.replaceChildren();
+    previous.disabled=next.disabled=download.disabled=true;
+    if (!comparison) return;
+    const term=query.value.trim().toUpperCase(), cik=identityCik(term);
+    const {earlier,later,rows}=comparison;
+    matches=rows.filter(row=>{
+      if (filter.value==="Changes only" && !row.changes.length) return false;
+      if (filter.value!=="Changes only" && filter.value!=="All keys" &&
+          !row.changes.some(label=>label.startsWith(filter.value))) return false;
+      return !term || row.ticker===term || [row.earlier,row.later].some(item=>item &&
+        (cik?item.cik===cik:term.length>=3 && item.name.toUpperCase().includes(term)));
+    });
+    status.textContent=earlier.asOf+" → "+later.asOf+" · "+rows.length+" venue and ticker keys · "+
+      (matches.length?(offset+1)+"–"+Math.min(matches.length,offset+step)+" of "+matches.length+" matches":"No matching keys");
+    if (!matches.length) return;
+    previous.disabled=offset===0;
+    next.disabled=offset+step>=matches.length;
+    download.disabled=false;
+    const cells=item=>item?[item.cik,item.name || "Unavailable",item.sic]:["Not observed",null,null];
+    output.append(terminalTable(["Ticker","Venue","Review","Earlier CIK","Earlier name","Earlier SIC",
+      "Later CIK","Later name","Later SIC"],matches.slice(offset,offset+step).map(row=>
+      [row.ticker,row.venue,row.changes.join(" · ") || "Same fields",...cells(row.earlier),...cells(row.later)])));
+  }
+  function clear(keepFile=false){
+    revision++;
+    comparison=null; matches=[]; offset=0;
+    if (!keepFile) file.value="";
+    query.value=""; filter.selectedIndex=0;
+    filter.disabled=query.disabled=true;
+    status.textContent="";
+    draw();
+  }
+  filter.onchange=query.oninput=()=>{offset=0;draw();};
+  file.onchange=async()=>{
+    const input=file.files[0];
+    clear(true);
+    const request=revision;
+    if (!input) return;
+    try {
+      if (input.size>4194304) throw Error("Choose a crosswalk up to 4 MiB.");
+      const raw=await input.text();
+      if (request!==revision) return;
+      comparison=compareListingSnapshots(JSON.parse(raw),entityCrosswalk(report));
+      filter.disabled=query.disabled=false;
+      draw();
+    } catch(error) {
+      if (request!==revision) return;
+      clear();
+      status.textContent=error instanceof SyntaxError?"Invalid crosswalk JSON.":error.message;
+    }
+  };
+  controls.append(previous,next,download,tb("Clear comparison",()=>clear()));
+  panel.append(identityEl("summary","Compare two SEC listing snapshots"),
+    identityEl("p","Reset the crosswalk on an earlier report and export all groups. Open that JSON here to compare it with "+
+      report.as_of+". Search either name or CIK. An absent row leaves its status unknown. No delisting or instrument identity is inferred. The file stays in this tab.","val-note"),
+    controls,status,output);
+  anchor.after(panel);
+  clear();
 }
