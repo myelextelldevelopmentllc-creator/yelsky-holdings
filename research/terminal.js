@@ -79,6 +79,21 @@ function consistentFilingHistory(row,history) {
   return bad.size ? history.map(h=>withoutConflictingYear(h,bad)) : history;
 }
 
+// Late peer histories can disclose an accession absent from both summaries.
+// Reconcile the *whole* packets on each render. Never carry a peer's rejected
+// input into another selection, an independent chart or a later retry.
+function comparedFilings(entries) {
+  const claims=entries.flatMap(({issuer,packet})=>[issuer,...packet.history]);
+  const bad=filingDateConflicts(claims,publishedFilingDays);
+  if (!bad.size) return {entries,held:false};
+  return {held:true,entries:entries.map(({issuer,packet})=>{
+    const view={...issuer};
+    guardFilingDates(view,bad);
+    const history=packet.history.map(h=>withoutConflictingYear(h,bad));
+    return {issuer:view,packet:{...packet,history}};
+  })};
+}
+
 function guardFilingDates(row,bad) {
   if (!bad.size) return;
   const invalid=r=>bad.has(r?.accession);
@@ -466,6 +481,7 @@ function terminalSelect(row) {
   terminalState.selected = row;
   if (changed) {
     terminalState.history = terminalState.historyRow = null;
+    terminalState.chartReceipt=null;
     clearTerminalPeer();
     const ruleIssuer=$("terminal-alert-security");
     if (ruleIssuer) ruleIssuer.value=row?securityKey(row):"";
@@ -1178,6 +1194,20 @@ function renderTerminalSnapshot() {
       tn("p", item.published_at_utc + " · " + item.publisher, "val-note"));
   host.append(section);
 }
+function alignChartHistory() {
+  const primary=terminalState.chartReceipt, peer=terminalState.peerReceipt;
+  const view=comparedFilings([primary,peer].filter(Boolean));
+  terminalState.historyConflict=view.held;
+  if (primary) {
+    terminalState.history=terminalAnnualHistory(view.entries[0].packet.history,primary.issuer.cik);
+    terminalState.historyRow=primary.issuer;
+    refreshGraphitePlots();
+  }
+  terminalState.peerHistory=peer?terminalAnnualHistory(view.entries.at(-1).packet.history,peer.issuer.cik):null;
+  if (primary) terminalFinancialChart();
+  else if (terminalState.chartKind==="fundamental" && terminalState.chart) renderTerminalChart();
+}
+
 async function terminalLoadHistory(row) {
   const token = ++terminalState.request,
     status = $("terminal-chart-status");
@@ -1186,10 +1216,8 @@ async function terminalLoadHistory(row) {
   try {
     const data = await verifiedAnnualHistory(row);
     if (token !== terminalState.request) return;
-    terminalState.history = terminalAnnualHistory(data.history,row.cik);
-    terminalState.historyRow = row;
-    refreshGraphitePlots();
-    terminalFinancialChart();
+    terminalState.chartReceipt={issuer:row,packet:originalAnnualPackets.get(data)||data};
+    alignChartHistory();
   } catch (e) {
     if (token === terminalState.request) status.textContent = e.message;
   }
@@ -1380,6 +1408,8 @@ function renderTerminalChart() {
       host.append(
         tn("p", "No peer observations overlap this chart range.", "val-note"),
       );
+    if (terminalState.historyConflict && terminalState.chartKind==="fundamental")
+      host.append(tn("p","Conflicting filing dates. Affected annual observations are withheld.","val-note"));
     const inspect = tn("label", "Inspect observation"),
       slider = tn("input"),
       value = tn("output");
@@ -2125,6 +2155,8 @@ function renderTerminalIdeas() {
 function clearTerminalPeer() {
   terminalState.peerRequest++;
   terminalState.peerHistory=null;
+  terminalState.peerReceipt=null;
+  terminalState.historyConflict=false;
   terminalState.peerName="";
   const peer=$("terminal-chart-peer");
   if (peer) peer.value="";
@@ -2135,18 +2167,20 @@ async function changeTerminalPeer(e) {
   const token=++terminalState.peerRequest;
   const current=()=>token===terminalState.peerRequest && issuer===terminalState.selected && key===select.value;
   terminalState.peerHistory=null;
+  terminalState.peerReceipt=null;
+  terminalState.historyConflict=false;
   terminalState.peerName="";
-  // Remove the last curve immediately, including when the replacement fails.
-  if (terminalState.chartKind==="fundamental" && terminalState.chart) renderTerminalChart();
+  // Clearing the peer restores the primary receipts, even on a failed load.
+  alignChartHistory();
   if (!key) return;
   const row=report.rows.find(r=>securityKey(r)===key);
   try {
     if (!row) throw Error("Choose a peer from this report.");
     const data=await verifiedAnnualHistory(row);
     if (!current()) return;
-    terminalState.peerHistory=terminalAnnualHistory(data.history,row.cik);
+    terminalState.peerReceipt={issuer:row,packet:originalAnnualPackets.get(data)||data};
     terminalState.peerName=row.ticker;
-    if (terminalState.chartKind==="fundamental" && terminalState.chart) renderTerminalChart();
+    alignChartHistory();
   } catch (err) {
     if (!current()) return;
     clearTerminalPeer();
@@ -2166,6 +2200,7 @@ async function importTerminalChart(e) {
     const points=TerminalMath.csv(input);
     clearTerminalPeer();
     terminalState.history=terminalState.historyRow=null;
+    terminalState.chartReceipt=null;
     terminalState.chart=points;
     terminalState.chartName=file.name;
     terminalState.chartUnit=unit;
@@ -3758,11 +3793,18 @@ function annualHistoryPath(row) {
   return row.history_path===expected ? expected : null;
 }
 
+// Keep a private reference to unfiltered inputs only while an active
+// comparison needs it. Other consumers receive the checked projection.
+const originalAnnualPackets=new WeakMap();
 async function verifiedAnnualHistory(row) {
   const packet=await issuerAccountHistory(row);
   if(!report.snapshot_id || packet?.snapshot_id!==report.snapshot_id || packet.as_of!==report.as_of ||
       !annualPacketOwner(row,packet)) throw Error("History does not match this issuer and snapshot.");
-  return packet;
+  const history=consistentFilingHistory(row,packet.history);
+  if (history===packet.history) return packet;
+  const view={...packet,history};
+  originalAnnualPackets.set(view,packet);
+  return view;
 }
 
 async function issuerAccountHistory(row) {
@@ -3770,10 +3812,7 @@ async function issuerAccountHistory(row) {
     throw Error("No published annual history for this CIK.");
   const response=await fetch(row.history_path,{mode:"same-origin",redirect:"error",credentials:"omit"});
   if (!response.ok) throw Error("Annual history unavailable.");
-  const packet=await response.json();
-  if (!annualPacketOwner(row,packet)) return packet;
-  const history=consistentFilingHistory(row,packet.history);
-  return history===packet.history?packet:{...packet,history};
+  return response.json();
 }
 
 function issuerAccountsPanel(row) {
@@ -4024,8 +4063,13 @@ function issuerAccountsPanel(row) {
     output.replaceChildren();
     if (!primary) return;
     try {
-      const accounts=[primary,peer].filter(Boolean).map(({issuer,packet})=>issuerAccounts(issuer,packet,before.value));
-      status.textContent=accounts.map(a=>heading(a)+" · "+a.years.length+" eligible fiscal ends").join("   |   ");
+      const selected=[primary,peer].filter(Boolean);
+      if (!selected.every(({issuer,packet})=>annualPacketOwner(issuer,packet)))
+        throw Error("Issuer history does not match this publication.");
+      const group=comparedFilings(selected);
+      const accounts=group.entries.map(({issuer,packet})=>issuerAccounts(issuer,packet,before.value));
+      status.textContent=accounts.map(a=>heading(a)+" · "+a.years.length+" eligible fiscal ends").join("   |   ")+
+        (group.held?" · Conflicting SEC dates. Affected filing figures withheld.":"");
       if (view.value==="ROE drivers") drivers(accounts);
       else if (view.value==="Long-term debt") leverage(accounts);
       else if (view.value==="TTM and EPS") interim(accounts);

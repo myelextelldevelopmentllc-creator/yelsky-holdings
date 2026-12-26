@@ -63,7 +63,14 @@ with sync_playwright() as pw:
         role.select_option("quant")
         submit.click()
         expect(rows).to_have_count(1)
+        if archive:
+            # The annual operating margin predates the Oct 28 share filing.
+            expect(rows.first).to_contain_text("46.7808")
+            cutoff.fill("2026-07-29")
+            submit.click()
         expect(rows.first).to_contain_text("Missing or ineligible")
+        if archive:
+            cutoff.fill("2026-10-28")
         role.select_option("equity")
         submit.click()
         expect(rows).to_have_count(1)
