@@ -534,8 +534,9 @@ function initTerminalShell() {
     saveList("pins", [target, ...lists.pins]);
     renderShelf();
   }
+  const catalog=report.sec_issuers ? mountPublicFields(window.YelskySEC) : null;
   if (report.sec_issuers) {
-    mountFilingClock(report.as_of);
+    mountFilingClock(report.as_of, catalog.refresh);
     mountPublishedDates(report);
   }
   const showLab=report.sec_issuers ? mountEvidenceLab(window.YelskySEC) : null;
@@ -543,6 +544,7 @@ function initTerminalShell() {
     const host = $("shell-evidence");
     const row = byKey.get(layout.entities[slot("inspector")]);
     if (showLab) showLab(row?.cik);
+    catalog?.update(row?.cik);
     host.replaceChildren();
     if (!row) {
       host.append(tn("p", "Select a company, then inspect it or join its research link group."));
@@ -745,7 +747,7 @@ function initTerminalShell() {
   const help=tn("p","","val-note"), feedback=tn("p","","val-note");
   help.id="shell-command-help";
   const instructions="? GP · ? bond yield · CIK 320193 FA · TICKER@EXCHANGE GP · @related · @pins · @recent · @saved"+
-    (report.sec_issuers?" · SEC accession · FX EUR/USD · SERIES DGS10 · WDI JPN · PORT Rotterdam · AIRPORT JFK":"");
+    (report.sec_issuers?" · FLDS sales · SEC accession · FX EUR/USD · SERIES DGS10 · WDI JPN · PORT Rotterdam · AIRPORT JFK":"");
   help.textContent=instructions;
   feedback.id="shell-command-status";
   feedback.setAttribute("role","status");
@@ -774,6 +776,7 @@ function initTerminalShell() {
       ($("economy-country-a")?.options.length && !graphiteGeography?.current().published);
   }
   const directoryContext={
+    fields:text=>publicFieldResults(window.YelskySEC,text),
     rates() {
       const day=$("official-fx-cutoff")?.value??report.as_of;
       return day&&day<=report.as_of&&report.fx_reference?officialFxBook(report.fx_reference,day):[];
@@ -791,6 +794,16 @@ function initTerminalShell() {
   };
   let cancelLookup=()=>{};
   function followReference(item) {
+    if(item.kind==="field") {
+      cancelLookup();
+      if(!catalog || !window.YelskySEC.metrics.includes(item.metric)) return;
+      if(!layout.open && !layout.entities[slot("inspector")])
+        layout.entities[slot("inspector")]=selection();
+      layout.open=true;
+      sync(false);
+      catalog.open(item.metric);
+      return;
+    }
     if(item.kind==="filing") {
       // The user may have changed the linked cutoff since opening this list.
       // Never redirect a stale result to a different issuer or receipt.
@@ -1010,7 +1023,12 @@ function initTerminalShell() {
           (code==="MACRO" && "macro economy".includes(term)) || term==="macro "+word;
         if(match) option(code+" · "+label,{route:"desk",tab:null,publication:code},undefined,commandGuide(code,report));
       }
-      if (guide) panelResults(term,false);
+      if (guide) {
+        panelResults(term,false);
+        if(catalog && (term==="flds" || term==="field catalog"))
+          option("FLDS · SEC field catalog",{resource:{kind:"field",metric:"revenue"}},undefined,
+            "Enter FLDS with a metric, alias or SEC tag to inspect a field.");
+      }
       if(term && !guide) {
         const words=term.split(/\s+/);
         const fn=words.length>1 && functions.find(f=>
@@ -1232,11 +1250,66 @@ function publishedSEC(snapshot) {
   };
   const balances=new Set(["assets","liabilities","equity","current_assets","current_liabilities","cash","retained_earnings"]);
   const metrics=Object.freeze(Object.keys(tags));
+  // Same field IDs and tag allowlist as inspect(). No new issuer data is
+  // collected. Units are those in the existing public companyfacts contract.
+  const dictionary={
+    revenue:["Revenue",["sales","turnover"],"Recognized net sales or contract revenue. Check the reported tag before comparing periods."],
+    operating_income:["Operating income",["operating profit","income from operations"],"Operating profit or loss as reported, before non-operating items."],
+    net_income:["Net income",["net earnings","profit or loss"],"Net income or loss attributed to the parent. Distinguish this from consolidated income including outside interests."],
+    operating_cash:["Operating cash flow",["CFO","OCF","cash from operations"],"Net cash provided by or used in operating activities."],
+    capex:["PP&E payments",["capital expenditures","plant and equipment"],"Payments tagged as property, plant and equipment. Check the statement for combined software or other expenditures."],
+    assets:["Total assets",["asset balance"],"Carrying value of all reported assets at fiscal year end."],
+    liabilities:["Total liabilities",["liability balance"],"Reported obligations at fiscal year end, including non-debt liabilities."],
+    equity:["Stockholders’ equity",["book equity","shareholders equity"],"Reported stockholders’ equity or deficit, excluding noncontrolling interests."],
+    current_assets:["Current assets",["short term assets"],"Assets classified as current by the issuer."],
+    current_liabilities:["Current liabilities",["short term liabilities"],"Liabilities classified as current by the issuer."],
+    cash:["Cash and equivalents",["cash balance","cash equivalents"],"Cash and cash equivalents at carrying value. Restricted cash and investments are separate concepts."],
+    interest_expense:["Interest expense",["interest costs"],"Interest expense for the fiscal period. Check whether the tag is restricted to non-operating expense."],
+    gross_profit:["Gross profit",["gross income"],"Reported gross profit before operating expenses. This field is a dollar amount."],
+    cost_of_revenue:["Cost of revenue",["cost of sales","COGS"],"Reported costs of revenue or of goods and services sold. Review issuer classifications."],
+    retained_earnings:["Retained earnings",["accumulated deficit"],"Earnings retained in the business or the accumulated deficit at year end."]
+  };
+  function describe(metric) {
+    if(!metrics.includes(metric)) throw new RangeError("Unsupported annual metric.");
+    const [name,aliases,definition]=dictionary[metric];
+    return {schema:"yelsky.sec.field.v1",id:"sec.annual."+metric,metric,name,aliases:[...aliases],definition,
+      tags:[...tags[metric]],basis:balances.has(metric)?"instant":"annual",taxonomy:"us-gaap",
+      type:"number",unit:"USD",currency:"USD",scale:1,source:"SEC EDGAR companyfacts",
+      access:"Public snapshot facts only. Check original source terms for reuse.",
+      scope:"One retained annual period per issuer. No historical reconstruction."};
+  }
+  function fieldDate(before) {
+    if(!day(before) || before<"1900-01-01" || before>cutoff)
+      throw new RangeError("Choose a date within the report cutoff.");
+  }
+  function restrict(result,before) {
+    return result.fact && result.fact.filed>=before ? {status:"outside",fact:null} : result;
+  }
+  function inspectAt(cik,metric,before=cutoff) {
+    fieldDate(before);
+    return restrict(inspect(cik,metric),before);
+  }
+  function coverage(metric,before=cutoff) {
+    const definition=describe(metric);
+    fieldDate(before);
+    const counts={available:0,missing:0,invalid:0,conflict:0,outside:0};
+    let unknownStarts=0, firstEnd=null, lastEnd=null;
+    for(const key of keys) {
+      const {status,fact}=restrict(inspect(key,metric),before);
+      counts[status]++;
+      if(!fact) continue;
+      if(fact.basis==="annual" && !fact.start) unknownStarts++;
+      if(!firstEnd || fact.period<firstEnd) firstEnd=fact.period;
+      if(!lastEnd || fact.period>lastEnd) lastEnd=fact.period;
+    }
+    return {schema:"yelsky.sec.coverage.v1",id:definition.id,cutoffExclusive:before,snapshotBefore:cutoff,
+      total:keys.length,invalidIdentifiers,counts,unknownStarts,firstEnd,lastEnd};
+  }
   function one(row,cik,metric) {
     const period=row.period_end, value=row.metrics?.[metric], proof=row.evidence?.[metric];
     if(value==null || proof==null) return {status:"missing",fact:null};
     const invalid={status:"invalid",fact:null};
-    if (!Number.isFinite(value) || !day(period) || !day(proof.filed) || !tags[metric].includes(proof.tag) ||
+    if (!Number.isFinite(value) || Math.abs(value)>Number.MAX_SAFE_INTEGER || !day(period) || !day(proof.filed) || !tags[metric].includes(proof.tag) ||
         period>proof.filed || proof.filed>=cutoff || !proof || typeof proof!=="object" || Array.isArray(proof) ||
         typeof proof.accession!=="string" || !/^\d{10}-\d{2}-\d{6}$/.test(proof.accession) ||
         !Number(proof.accession.slice(0,10)) || !Number(proof.accession.slice(-6))) return invalid;
@@ -1285,7 +1358,7 @@ function publishedSEC(snapshot) {
         throw new RangeError("Use a nonnegative integer offset and a limit of 1–100.");
       return keys.slice(offset,offset+limit);
     },
-    inspect,
+    inspect,inspectAt,describe,coverage,
     annual(cik,metric) {return inspect(cik,metric).fact;}
   });
 }
@@ -1338,6 +1411,13 @@ function accessionDirectory(rows,accession,before) {
 // separate. All lookups use public references in memory. Typing never fetches.
 function publishedDirectory(input,context,offset=0) {
   const term=input.trim().toLowerCase();
+  const field=/^flds(?:\s+(.+))?$/.exec(term);
+  if(field && !/^flds (?:(?:us )?equity (?:gp|fa|des|chart)|us equity|gp|fa|des|chart|check|brain|comp|journal|alert|news)$/.test(term)) {
+    if(!Number.isSafeInteger(offset)||offset<0) throw new RangeError("Invalid resource offset.");
+    const rows=context.fields(field[1]??"");
+    return {kind:"field",rows:rows.slice(offset,offset+40),count:rows.length,
+      empty:"No matching annual SEC field. Try FLDS sales, FLDS CFO or FLDS AssetsCurrent."};
+  }
   const prefix=/^(?:sec|acc|accession)\s+(.+)$/.exec(term);
   const match=/^(\d{10})(?:-(\d{2})-|(\d{2}))(\d{6})$/.exec(prefix?prefix[1]:term);
   if(match || (prefix && /^\d/.test(prefix[1]))) {
@@ -1467,7 +1547,7 @@ function activeTerminalFilingCutoff() {
   return terminalFilingBefore;
 }
 
-function mountFilingClock(cutoff) {
+function mountFilingClock(cutoff, refreshFields) {
   const panels=[
     ["filing-monitor",'input[aria-label="Through"]',"through","Filing monitor"],
     ["issuer-accounts",'input[type="date"]',"before","Annual accounts"],
@@ -1532,6 +1612,7 @@ function mountFilingClock(cutoff) {
   }
   function refreshFilingPanel() {
     terminalFilingBefore=linked?.before??null;
+    refreshFields?.();
     if (typeof renderTerminalFiling==="function" && $("terminal-filing")) renderTerminalFiling();
     sync();
   }
@@ -1662,6 +1743,121 @@ function mountPublishedDates(data) {
     tn("p","Apply links the checked archives and restores unchecked panels. BEA uses 23:59 Eastern. "+
       "The filter covers retained releases only. SEC filings, Risk inputs and other tabs stay independent.","val-note"));
   $("shell-evidence").before(hub);
+}
+
+// The catalog reads detached SEC receipts. Keep it independent of the saved
+// four-choice observation lens so pre-existing vault layouts remain usable.
+function publicFieldResults(api,query) {
+  const clean=value=>value.trim().toLowerCase().replace(/[_\s-]+/g," ");
+  const term=clean(query), terms=term.split(" ");
+  const rows=[];
+  for(const metric of api.metrics) {
+    const field=api.describe(metric);
+    const labels=[field.id,metric,field.name,...field.aliases,...field.tags].map(clean);
+    if(!terms.every(t=>labels.some(label=>label.includes(t)))) continue;
+    rows.push({kind:"field",metric,exact:labels.includes(term),
+      label:field.name+" · "+field.id+" · USD · "+(field.basis==="annual"?"annual flow":"year end")});
+  }
+  return rows.some(r=>r.exact)?rows.filter(r=>r.exact):rows;
+}
+
+function fieldExport(api,cik,metric,before) {
+  const field=api.describe(metric);
+  const {fact}=api.inspectAt(cik,metric,before);
+  if(!fact) return null;
+  // Values and identifiers come from the validated receipt only. Never use
+  // a company label, free-text command or other private field as a CSV cell.
+  return [
+    ["Field ID","Dictionary","Issuer","Value","Unit","Currency","Scale","Basis","Start","Period end",
+     "Filed","Before (exclusive)","Snapshot before (exclusive)","Form","Taxonomy","Tag","Accession",
+     "Filing index","Source","Classification","Scope","Reuse"],
+    [field.id,field.schema,"CIK "+fact.cik,fact.value,field.unit,field.currency,field.scale,fact.basis,
+     fact.start,fact.period,fact.filed,before,api.cutoffExclusive,fact.form,field.taxonomy,fact.tag,
+     fact.accession,fact.index,field.source,"Reported",field.scope,field.access]
+  ];
+}
+
+function mountPublicFields(api) {
+  const panel=tn("details"), label=tn("label","Public field"), picker=tn("select");
+  const output=tn("div"), coverage=tn("p",undefined,"val-note");
+  const selector=tn("summary","SEC field catalog · FLDS");
+  panel.id="shell-sec-fields";
+  picker.setAttribute("aria-label","Public SEC field");
+  for(const metric of api.metrics) picker.add(new Option(api.describe(metric).name,metric));
+  label.append(picker);
+  output.setAttribute("role","status");
+  coverage.setAttribute("role","status");
+  panel.append(selector,label,output,coverage);
+  $("shell-metric").closest("label").before(panel);
+  let cik=null, summary=null;
+  const before=()=>activeTerminalFilingCutoff()??api.cutoffExclusive;
+  function show() {
+    output.replaceChildren();
+    coverage.replaceChildren();
+    if(!panel.open) return;
+    const metric=picker.value, cutoff=before(), field=api.describe(metric);
+    const note=text=>tn("p",text,"val-note");
+    output.append(tn("strong",field.id),note(field.name+" · USD × 1 · "+(field.basis==="instant"?"year end":"annual flow")),
+      tn("p",field.definition),note(field.source+" · US GAAP · filed before "+cutoff));
+    if(cik) {
+      const {status,fact}=api.inspectAt(cik,metric,cutoff);
+      output.append(tn("p","Inspector CIK "+cik.padStart(10,"0")));
+      if(fact) {
+        const line=tn("strong",fact.value.toLocaleString("en-US",{maximumSignificantDigits:17})+" USD");
+        const link=tn("a",fact.accession);
+        link.href=fact.index;
+        link.target="_blank";
+        link.rel="noopener noreferrer";
+        const file=tb("Export field CSV",()=>{
+          // An old button must not follow a different issuer or a later edit.
+          if(!panel.open || !file.isConnected || picker.value!==metric || before()!==cutoff || cik!==fact.cik) return;
+          const rows=fieldExport(api,cik,metric,cutoff);
+          if(rows) terminalCSV(rows,"SEC-"+cik+"-"+metric+"-"+fact.period+".csv");
+          else show();
+        });
+        const receipt=tn("p");
+        receipt.append(link);
+        output.append(line,tn("p",(fact.basis==="instant"?"As of ":fact.start?fact.start+" to ":"Start unknown · ended ")+fact.period),
+          tn("p",fact.tag+" · "+(fact.form||"Form not retained")+" · filed "+fact.filed),receipt,file);
+      } else {
+        output.append(tn("p",{
+          missing:"Missing value or filing receipt.",invalid:"Invalid receipt. Check dates, tag, units and issuer.",
+          conflict:"Listings for this CIK disagree.",outside:"Outside the linked filing dates."
+        }[status]));
+      }
+    } else output.append(tn("p","Choose Inspect selected company or link an issuer group."));
+    const glossary=tn("details");
+    glossary.append(tn("summary","Tags, scope and reuse"),note(field.tags.join(" · ")),
+      note(field.aliases.join(" · ")),note(field.scope),note(field.access));
+    output.append(glossary);
+    if(!summary || summary.id!==field.id || summary.cutoffExclusive!==cutoff)
+      summary=api.coverage(metric,cutoff);
+    const {counts,total,firstEnd,lastEnd,invalidIdentifiers,unknownStarts}=summary;
+    coverage.textContent="Report issuers · "+counts.available+" of "+total+
+      " eligible · "+counts.missing+" missing · "+counts.invalid+" invalid · "+counts.conflict+
+      " conflicting · "+counts.outside+" outside cutoff. "+
+      (firstEnd?"Period ends "+firstEnd+" – "+lastEnd+". ":"")+
+      (unknownStarts?unknownStarts+" flow starts unknown. ":"")+
+      (invalidIdentifiers?invalidIdentifiers+" rows with invalid CIK excluded. ":"")+
+      "Snapshot coverage only.";
+  }
+  panel.ontoggle=show;
+  picker.onchange=show;
+  return {
+    update(issuer) {
+      cik=typeof issuer==="string" && /^\d{1,10}$/.test(issuer) && Number(issuer)?issuer.padStart(10,"0"):null;
+      show();
+    },
+    open(metric) {
+      if(!api.metrics.includes(metric)) return;
+      picker.value=metric;
+      panel.open=true;
+      show();
+      picker.focus({preventScroll:true});
+      picker.scrollIntoView({block:"center"});
+    },
+    refresh:show
+  };
 }
 
 function mountEvidenceLab(api) {
