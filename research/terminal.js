@@ -153,15 +153,18 @@ function negativeAnnualPayment(values) {
 // Keep the source record immutable for review and for earlier cutoffs.
 function terminalAnnualValues(period,cik) {
   const v=period?.values;
-  if (!v || !report.sec_issuers) return v;
+  if (!report.sec_issuers) return v;
+  if (!v || typeof v!=="object" || Array.isArray(v)) return {};
   let result=v;
   function withhold(key) {
     if (v[key]==null) return;
     if (result===v) result={...v};
     result[key]=null;
   }
-  const declared=period.evidence!=null || report.financial_history_root!==undefined;
-  if (declared && typeof annualReceipts==="function") {
+  // Legacy public histories lack a financial directory marker. Losing
+  // the whole evidence object must behave like losing its individual
+  // receipts, including a denial recorded separately on the same year.
+  if (typeof annualReceipts==="function") {
     let year;
     try {
       [year]=annualReceipts({cik,history:[period]},report.as_of);
@@ -176,8 +179,8 @@ function terminalAnnualValues(period,cik) {
     }
     const fcf=year?.calculations.find(c=>c.name==="Free cash flow")?.value;
     if (fcf!==v.free_cash_flow) withhold("free_cash_flow");
-  } else if (report.financial_history_root!==undefined) {
-    // A report with an explicit issuer directory requires the receipt reader.
+  } else if (report.financial_history_root!==undefined || report.release_policy==="sec_issuers_v1") {
+    // A published SEC report requires the receipt reader.
     for(const key of Object.keys(v)) withhold(key);
   }
   const cash=period.evidence?.operating_cash, payment=period.evidence?.capex;
@@ -190,7 +193,15 @@ function terminalAnnualValues(period,cik) {
 }
 function terminalAnnualHistory(history,cik) {
   if (!report.sec_issuers) return history;
-  return consistentFilingHistory({cik},history).map(period=>{
+  const reviewed=consistentFilingHistory({cik},history);
+  const checked=typeof annualReceipts==="function";
+  const dates=new Set(),duplicate=new Set();
+  if (checked) for (const p of reviewed) {
+    if (dates.has(p?.period_end)) duplicate.add(p?.period_end);
+    dates.add(p?.period_end);
+  }
+  return reviewed.filter(p=>!checked || terminalFilingDay(p?.period_end) &&
+    p.period_end<report.as_of && !duplicate.has(p.period_end)).map(period=>{
     const values=terminalAnnualValues(period,cik ?? period?.cik);
     return values===period?.values?period:{...period,values};
   });
@@ -287,10 +298,10 @@ function guardAnnualCash(row) {
   const original=row.metrics;
   if (!original) return;
   row.metrics=terminalAnnualValues({period_end:row.period_end, values:original,
-    evidence:row.evidence, period_starts:row.period_starts},row.cik);
+    evidence:row.evidence, period_starts:row.period_starts,annual_exclusions:row.annual_exclusions},row.cik);
   // Old cash-only packets do not declare a margin. Leave their independent
   // saved screen intact when neither a margin nor its inputs is supplied.
-  if (report.sec_issuers && (row.evidence || report.financial_history_root!==undefined) &&
+  if (report.sec_issuers && (row.evidence || report.financial_history_root!==undefined || typeof annualReceipts==="function") &&
       (row.selection?.values?.operating_margin!=null || "revenue" in original ||
         "operating_income" in original || report.financial_history_root!==undefined) &&
       terminalMetric(row,"margin")==null)

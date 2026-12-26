@@ -1356,7 +1356,13 @@ function annualReceipts(row,cutoff) {
       lines.push({section,key,value,tag,filed,accession,url,comparable,start,form:receipt.form,origin,
         ...(reviewed && filed<reviewed?{reviewed}:{})});
     }
-    return {period,lines,values};
+    // A stored FCF is a derived check on these inputs. A conflict must
+    // not turn into a new, apparently valid amount on a different tab.
+    // Older packets with no stored result may still expose the formula.
+    const derived=statementFCF(values.operating_cash,values.capex);
+    const fcfConflict=Object.hasOwn(h.annual_exclusions||{},"free_cash_flow") ||
+      derived!==null && Object.hasOwn(h.values||{},"free_cash_flow") && h.values.free_cash_flow!==derived;
+    return {period,lines,values,fcfConflict};
   });
   const divide=(a,b)=>Number.isFinite(a) && Number.isFinite(b) && b>0 && Number.isFinite(a/b)?a/b:null;
   const multiply=(n,f)=>n===null?null:n*f;
@@ -1364,7 +1370,7 @@ function annualReceipts(row,cutoff) {
   // underlying reported amounts stay visible for a filing-level review.
   const debt=v=>v.debt_current>=0 && v.debt_noncurrent>=0?v.debt_current+v.debt_noncurrent:NaN;
   const capital=v=>v.cash>=0?debt(v)+v.equity-v.cash:NaN;
-  return periods.map(({period,lines,values:v},index)=>{
+  return periods.map(({period,lines,values:v,fcfConflict},index)=>{
     const prior=periods[index+1];
     const gap=prior?(Date.parse(period)-Date.parse(prior.period))/86400000:0;
     const p=gap>=350 && gap<=380?prior:null;
@@ -1389,7 +1395,7 @@ function annualReceipts(row,cutoff) {
       coherentOpening("assets","equity"));
     const ready=key=>openingPair && coherentOpening(key) && coherent("net_income",key) && aligned("net_income");
     const calculations=[
-      ["Free cash flow","USD",coherent("operating_cash","capex")?statementFCF(v.operating_cash,v.capex):null,"Operating cash − nonnegative PP&E payments"],
+      ["Free cash flow","USD",!fcfConflict && coherent("operating_cash","capex")?statementFCF(v.operating_cash,v.capex):null,"Operating cash − nonnegative PP&E payments"],
       ["ROA","%",ready("assets")?multiply(divide(v.net_income,average(x=>x.assets)),100):null,"Net income / mean assets"],
       ["ROE","%",ready("equity")?multiply(divide(v.net_income,average(x=>x.equity)),100):null,"Net income / mean equity"],
       ["Estimated ROIC","%",coherent("operating_income","pretax_income","tax_expense",...invested) &&
@@ -1400,6 +1406,7 @@ function annualReceipts(row,cutoff) {
       ["Interest coverage","×",coherent("operating_income","interest_expense")?divide(v.operating_income,v.interest_expense):null,"Operating income / interest expense"]
     ].map(([name,unit,value,formula])=>({name,unit,value:Number.isFinite(value)?value:null,formula}));
     const result={period,prior:p?.period??null,lines,calculations};
+    if (fcfConflict) result.fcfConflict=true;
     if (scope && p) {
       const fields=scope.fields.filter(key=>differentAnnualPresentation(scope,period,p.period,key,
         lines.find(line=>line.key===key),p.lines.find(line=>line.key===key)));
@@ -1750,7 +1757,7 @@ function annualFactorView(years,through,before) {
     const changed=rev && prior && y.presentation?.filed<before && y.presentation.fields.includes("revenue");
     const growth=rev && prior && !changed && rev.tag===prior.tag && adjacentFiscalStart(rev,prev.period)?
       pct(rev.value-prior.value,prior.value):null;
-    const fcf=sameAnnualFiling(cash,capex,rev)?statementFCF(cash.value,capex.value):null;
+    const fcf=!y.fcfConflict && sameAnnualFiling(cash,capex,rev)?statementFCF(cash.value,capex.value):null;
     const rate=(a,b)=>sameAnnualFiling(a,b)?pct(a.value,b.value):null;
     return {period:y.period,inputs,growth,margin:rate(income,rev),fcf:pct(fcf,rev?.value),
       conversion:rate(cash,net),leverage:rate(liabilities,assets),
@@ -2173,7 +2180,7 @@ function periodBridge(row,cutoff) {
     sameAnnualFiling(cash.annual,payment.annual);
   const derivedFCF=comparable?statementFCF(cash.value,payment.value):null;
   const published=trailing();
-  const conflict=published && derivedFCF!=null &&
+  const conflict=year.fcfConflict || published && derivedFCF!=null &&
     (published.cash!==cash.value || published.capex!==payment.value || published.fcf!==derivedFCF);
   return {year:year.period,end,filed:q.filed,url:quarterURL(q.accession),accession:q.accession,lines,
     ttm:conflict?null:published,flows,derivedFCF:conflict?null:derivedFCF,conflict:!!conflict};
