@@ -145,3 +145,31 @@ test("a pension mismatch blocks the ninth flag even if all other score inputs ar
     assert.equal(view.score,original?null:6);
   }
 });
+
+test("period starts cannot supply a missing date inside an amount-bearing filing receipt",()=>{
+  for(const i of [0,1]) for(const [key,label] of [
+    ["net_income",conversions],["operating_cash","Operating cash"],["capex","Capital expenditure"],
+    ["operating_income","Operating margin"],["revenue","Revenue"]
+  ]) for(const mode of ["valid","missing","null","different"]) {
+    const history=series(false), row=history[i], proof=row.evidence[key];
+    Object.assign(proof,{cik,taxonomy:"us-gaap",currency:"USD",unit:"USD",form:"10-K",
+      value:row.values[key],end:row.period_end,start:row.period_starts[key]});
+    const cache=api.annualReceipts({cik,history},report.as_of);
+    if(mode==="missing") delete proof.start;
+    if(mode==="null") proof.start=null;
+    if(mode==="different") proof.start=row.period_end.slice(0,4)+"-01-02";
+    const old=structuredClone(history), view=calc(history), ok=mode==="valid";
+    assert.equal(view.evidence.some(([date,name])=>date===row.period_end && name===key),ok,key+" "+mode);
+    for(const t of [...tables(history),api.annualCashChecks(history,report.as_of,cik,cache)]){
+      const item=get(t,label);
+      assert.equal(Number.isFinite(item[i?"prior":"now"].value),ok);
+      assert.equal(Number.isFinite(item.change),ok);
+      assert.ok(Number.isFinite(item[i?"now":"prior"].value));
+    }
+    if(key==="net_income"){
+      assert.equal(Object.fromEntries(view.flags)["ROA improved"],ok?true:null);
+      assert.equal(Object.fromEntries(view.flags)["Positive ROA"],i===0 && !ok?null:true);
+    }
+    assert.deepEqual(history,old);
+  }
+});
