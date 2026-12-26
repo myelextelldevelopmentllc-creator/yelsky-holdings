@@ -37,6 +37,9 @@ const aggregateTools=(()=>{
     const status=tn("p","","val-note"), table=tn("div"), guide=tn("p","","val-note");
     status.setAttribute("role","status");
     const citations=tn("div",undefined,"monitor-controls");
+    const laborGroup=tn("select"), laborLabel=tn("label","BLS industry ");
+    laborGroup.setAttribute("aria-label","BLS industry");
+    laborLabel.append(laborGroup);
     let packet,token=0,offset=0,study,archive=false,historyOpen=false;
     const historyButton=tb("Release history",()=>{
       historyOpen=!historyOpen;
@@ -53,7 +56,27 @@ const aggregateTools=(()=>{
       const rows=view.rows.filter(r=>r.some(v=>String(v??"").toLowerCase().includes(term)));
       status.textContent=[study.note,historyOpen?view.note:"",rows.length+" / "+view.rows.length+" rows","Known through "+date.value].filter(Boolean).join(" · ");
       if (!rows.length) return;
-      table.append(terminalTable(view.headers,rows.slice(offset,offset+20).map(r=>r.map(fmt))));
+      const labor=archive && mode.value==="JOLTS revisions";
+      if (labor) {
+        const data=study.csv(rows), name="jolts-"+(historyOpen?"history":"revisions")+"-"+date.value+".csv";
+        table.append(tb("Export BLS rows",()=>terminalCSV(data,name)));
+      }
+      function cell(value,i) {
+        if (labor && value!=null) {
+          if ([4,6,8].includes(i)) return value.toFixed(1);
+          if ([9,10].includes(i)) {
+            const {edition,source}=study.sources.get(value);
+            const link=tn("a",value+" ↗");
+            link.href=source;
+            link.title=edition+" · BLS JOLTS, 10 a.m. ET";
+            link.target="_blank";
+            link.rel="noopener noreferrer";
+            return link;
+          }
+        }
+        return fmt(value);
+      }
+      table.append(terminalTable(view.headers,rows.slice(offset,offset+20).map(r=>r.map(cell))));
       if (offset) table.append(tb("Previous rows",()=>{offset-=20;draw();}));
       if (offset+20<rows.length) table.append(tb("Next rows",()=>{offset+=20;draw();}));
     }
@@ -62,9 +85,18 @@ const aggregateTools=(()=>{
       citations.replaceChildren();
       citations.hidden=true;
       guide.textContent=options[mode.value];
-      if (!packet) return;
+      const labor=archive && mode.value==="JOLTS revisions";
+      laborLabel.hidden=!labor;
+      if (!packet && !labor) return;
       try {
-        check(date.validity.valid && day(date.value),"Choose a valid cutoff.");
+        check(date.validity.valid && day(date.value) && date.value<=report.as_of,"Choose a valid cutoff.");
+        if (labor) {
+          guide.textContent="US JOLTS · Selected BLS releases at 10 a.m. ET. Known through includes that day. "+
+            "Government includes federal, state and local employers. Layoffs include discharges. Other means other separations.";
+          study=publishedLaborReleases(laborGroup.value,date.value);
+          draw();
+          return;
+        }
         check(packet.analysis===mode.value,"Select the matching analysis or replace this extract.");
         study=calculate(packet,date.value);
         if (archive) {
@@ -103,7 +135,7 @@ const aggregateTools=(()=>{
       clear();
       mode.value=name;
       local.open=false;
-      packet=cropArchive(name,commodity);
+      if (name!=="JOLTS revisions") packet=cropArchive(name,commodity);
       archive=true;
       update();
     }
@@ -122,7 +154,8 @@ const aggregateTools=(()=>{
       } catch(e) {if (seq===token) status.textContent=e instanceof SyntaxError?"Invalid aggregate JSON.":e.message;}
     };
     mode.onchange=()=>{
-      if (id==="release-analysis" && ["Crop balance","Export sales"].includes(mode.value)) showArchive(mode.value,archive?packet.commodity:"Wheat");
+      if (id==="release-analysis" && ["Crop balance","Export sales","JOLTS revisions"].includes(mode.value))
+        showArchive(mode.value,archive?packet?.commodity:"Wheat");
       else clear();
     };
     date.oninput=update;query.oninput=()=>{offset=0;draw();};
@@ -143,7 +176,11 @@ const aggregateTools=(()=>{
     const actions=tn("div",undefined,"monitor-controls");
     actions.append(published);
     if (id==="release-analysis") {
-      actions.append(tb("USDA wheat balance",()=>showArchive("Crop balance")),
+      for (const group of laborGroups) laborGroup.add(new Option(group,group));
+      laborGroup.onchange=()=>{query.value="";update();};
+      form.insertBefore(laborLabel,form.children[1]);
+      actions.append(tb("BLS release comparisons",()=>showArchive("JOLTS revisions")),
+        tb("USDA wheat balance",()=>showArchive("Crop balance")),
         tb("USDA wheat sales",()=>showArchive("Export sales")),
         tb("USDA corn balance",()=>showArchive("Crop balance","Corn")),
         tb("USDA corn sales",()=>showArchive("Export sales","Corn")),
