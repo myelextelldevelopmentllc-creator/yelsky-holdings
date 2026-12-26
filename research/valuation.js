@@ -1273,7 +1273,6 @@ function annualReceipts(row,cutoff) {
   };
   const periods=series.map(h=>{
     const period=h.period_end, lines=[], values={};
-    const bound=Object.values(h.evidence||{}).some(proof=>proof && Object.hasOwn(proof,"value"));
     for(const [section,items] of Object.entries(groups)) for(const key of items.split(" ")) {
       const receipt=h.evidence?.[key], value=h.values?.[key];
       const ok=!bad?.has(receipt?.accession) && Number.isFinite(value) && day(receipt?.filed) && receipt.filed>=period && receipt.filed<cutoff &&
@@ -1294,6 +1293,10 @@ function annualReceipts(row,cutoff) {
       const length=day(start)?1+(Date.parse(period)-Date.parse(start))/86400000:null;
       // Earlier snapshots had only tag, filing day and accession. A new
       // receipt must agree with the actual fact, not just its display key.
+      // Classify the line, never the entire year. A damaged receipt on
+      // one line must not suppress another field in an older archive.
+      const bound=Object.hasOwn(receipt,"value") ||
+        ["cik","end","currency","unit","taxonomy","form"].every(field=>Object.hasOwn(receipt,field));
       const agrees=!bound || receipt.value===value && validIssuer(receipt.cik) &&
         receipt.end===period && receipt.currency==="USD" && receipt.unit==="USD" &&
         receipt.taxonomy==="us-gaap" && ["10-K","10-K/A"].includes(receipt.form) &&
