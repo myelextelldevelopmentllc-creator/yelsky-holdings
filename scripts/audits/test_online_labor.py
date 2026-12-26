@@ -61,8 +61,8 @@ class OnlineLabor(TestCase):
                   "series":entries}
         report["sources"]["BLS"]="series"
         # Enough daily observations to require truncation of older JOLTS points.
-        for metric in ("wti", "brent"):
-            entries[metric] = [[month + "-01", value] for month, value in entries["payroll"]]
+        for metric, value in (("wti", -37.63), ("brent", 100.11), ("t3m", -0.01)):
+            entries[metric] = [[month + "-01", value] for month, _ in entries["payroll"]]
         self.assertGreater(len(json.dumps(report, separators=(",", ":"))), 4800)
         with self.assertRaisesRegex(ValueError, "Report size exceeded"):
             validate(report)
