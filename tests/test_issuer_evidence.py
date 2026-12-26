@@ -110,6 +110,23 @@ class IssuerEvidenceTests(unittest.TestCase):
         self.mutate(self.history, lambda h: h.update(current), "History build")
         self.assertEqual(audit(self.site)["issuers"], 2)
 
+    def test_declared_edition_needs_the_same_root_as_the_audited_history(self):
+        path = self.site / "index.html"
+        html = path.read_text()
+        start = html.index("const report=") + len("const report=")
+        report, end = json.JSONDecoder().raw_decode(html, start)
+        self.assertEqual(report["financial_history_root"], "index-financials")
+        for root in [None, "", "other-financials", "../index-financials", [], "absent"]:
+            changed = dict(report, financial_history_root=root)
+            if root == "absent":
+                changed.pop("financial_history_root")
+            path.write_text(html[:start] + json.dumps(changed) + html[end:])
+            try:
+                with self.assertRaisesRegex(ValueError, "Financial history root"):
+                    audit(self.site)
+            finally:
+                path.write_text(html)
+
     def test_annual_archive_conflicts_and_late_values(self):
         self.mutate(self.history, lambda h: h["history"][0]["values"].update(assets=99), "Annual value")
         self.mutate(self.history, lambda h: h["history"][1]["evidence"]["revenue"].update(

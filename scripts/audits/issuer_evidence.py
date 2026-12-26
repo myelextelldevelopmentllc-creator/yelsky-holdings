@@ -261,10 +261,13 @@ def read_site(root):
     for field in ("snapshot_id", "as_of", "sec_issuers", "build_commit"):
         require(manifest[field] == report[field], f"Manifest mismatch in {field}")
     require(isinstance(snapshot, str) and re.fullmatch(r"[0-9a-f]{64}", snapshot), "Invalid snapshot")
-    require(re.fullmatch(r"[0-9a-f]{32}", report["data_build_id"]), "Invalid build identity")
+    require(isinstance(report.get("data_build_id"), str) and re.fullmatch(r"[0-9a-f]{32}", report["data_build_id"]),
+            "Invalid build identity")
     edition = "financial_build_id" in report
     if edition:
         require(report["financial_build_id"] == report["data_build_id"], "Financial build mismatch")
+    if edition or "financial_history_root" in report:
+        require(report.get("financial_history_root") == "index-financials", "Financial history root mismatch")
     require(all(type(v) is int and v > 0 for v in
                 (manifest["sec_issuers"], manifest["symbols"], report["row_count"])), "Invalid counts")
     require(manifest["release_policy"] == "sec_issuers_v1" and report["row_count"] > 0 and
