@@ -122,4 +122,35 @@ for(const response of [
 }
 globalThis.fetch=async()=>{throw Error("DO NOT RELAY");};
 assert.deepEqual(await (await check(token)).json(),{EIA:{status:"network"},WTO:{status:"network"}});
+
+// Exercise the raw boundary, before JSON.parse can discard a duplicate key.
+const month=new Date().toISOString().slice(0,7);
+const valid={response:{data:[{...row,period:month}]},Dataset:[record],
+  detail:'"price":0, { } [ ] \\ a quoted "key"',items:[{"a":4},{"a":9}]};
+const validText=JSON.stringify(valid);
+const rawReply=async payload=>{
+  globalThis.fetch=async()=>new Response(payload);
+  return (await check(token)).json();
+};
+assert.deepEqual(await rawReply(validText),{EIA:{status:"series",power:[[month,17.55]]},WTO:{status:"sample"}});
+const malformed=[
+  validText.replace('"price":','"price" : 20, "price":'),
+  validText.replace('"price":','"pr\\u0069ce":20,"price":'),
+  validText.replace('"Value":','"Value":-10, "Value":'),
+  validText.replace('"Value":','"V\\u0061lue":-10, "Value":'),
+  validText.replace('"Dataset":','"Dataset": [], "Dataset":'),
+  validText.replace('"response":','"response":null,"response":'),
+  validText.replace('"a":4','"a":2,"a":4'),
+  validText.replace('"a":4','"a":'+"[".repeat(32)+"1"+"]".repeat(32)),
+  new Uint8Array([...new TextEncoder().encode(validText.slice(0,-1)+',"x":"'),255,34,125])
+];
+for(const text of malformed) {
+  assert.notEqual(text,validText);
+  assert.deepEqual(await rawReply(text),{EIA:{status:"schema"},WTO:{status:"schema"}});
+}
+const incomplete={...row,period:"2026-09"};
+delete incomplete.price;
+assert.throws(()=>electricity(data(row,incomplete),now));
+assert.throws(()=>electricity(data({...row,price:"999.99999999999999999"}),now));
+assert.deepEqual(electricity(data({...row,price:"999.99"}),now),[["2026-08",999.99]]);
 console.log("Agency authorization, fixed destinations, date and unit selection, trade identity and redaction passed");
