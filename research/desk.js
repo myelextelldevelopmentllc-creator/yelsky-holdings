@@ -1378,6 +1378,275 @@ function mountSECMarketStudies(panel) {
   };
 }
 
+// Public research and regulatory notices only. Keep the paper date distinct
+// from release, and every grade and registration panel on its own basis.
+function bondActivityViews(through,asOf) {
+  const day=d=>typeof d==="string" && /^[1-9]\d{3}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  if(!day(through) || !day(asOf) || through>asOf) throw Error("Choose a publication date within this report.");
+  const views=[],files="https://www.sec.gov/files/";
+  if(through>="2026-09-24") {
+    const paper=files+"dera-trade-size-caps-corp-bonds-2609.pdf#page=";
+    const release="https://www.sec.gov/about/divisions-offices/division-economic-risk-analysis/staff-papers-analyses/trade-size-caps-corporate-bond-trades";
+    // Table 1 totals by side [par USD bn, trades]. Table 3 by original issue
+    // size [CUSIPs, mean and median par %, mean and median trade %]. Table 4
+    // [year, CUSIPs, par USD bn, CUSIPs by band, par %, trade %].
+    const panels=[
+      {panel:"B.1",annualPage:37,sidePage:27,sides:[[3024.9,15919764],[12355.2,31796057],[12775.9,20430296]],
+        issues:[[36939,22.1,6.9,3,0.1],[14325,2.1,0,1,0],[5094,31.8,32.8,2.4,1.1],[5815,39.9,40.2,3,1.9],[3235,50.6,51.1,4.5,2.9]],
+        annual:[
+          [2018,17772,3345.8,[16008,13190,10622,8077,6075,2249],[3.7,13.2,33.3,22.3,19.4,8.1],[75.2,16.7,6,1.4,0.6,0.1]],
+          [2019,19234,3625.4,[17209,14072,11257,8481,6370,2487],[3.7,14,32.4,21.4,19.6,8.9],[73.8,18,6.1,1.4,0.6,0.1]],
+          [2020,19582,3890.4,[17347,14609,11722,8631,6609,2393],[3.1,14.3,34.7,21.7,18.9,7.4],[70.7,19.7,7.3,1.5,0.7,0.1]],
+          [2021,18967,3517.9,[16642,14414,11947,9054,6759,2401],[3.1,14.7,34.6,21.7,18.5,7.4],[71.4,19.4,7,1.5,0.6,0.1]],
+          [2022,19047,3942.1,[16873,14612,12131,9242,6798,2480],[4.8,15.5,32.9,21.1,18.2,7.4],[78.7,15.2,4.7,1,0.4,0.1]],
+          [2023,21483,4379.7,[19280,15788,12520,9421,7124,2685],[5.2,16.1,32.2,20.8,18.3,7.4],[80.4,14.3,4,0.9,0.4,0.1]],
+          [2024,24735,5455.8,[22522,17697,13560,10603,8330,3454],[4.7,15.8,31.5,20.3,18.7,8.8],[79.7,14.8,4.2,0.9,0.4,0.1]]
+        ]},
+      {panel:"C.1",annualPage:39,sidePage:27,sides:[[1134.1,4984886],[4519.5,7806772],[4736,6620993]],
+        issues:[[91837,18.3,0,8.7,0],[62156,5,0,2.5,0],[2976,68.1,77.4,25.2,17.8],[3562,76.8,81.9,35,37.8],[1932,84.2,88.9,42.6,48.9]],
+        annual:[
+          [2018,19624,1485.7,[15368,11002,6567,3650,2235,597],[3.3,17.1,48.1,17,10.5,4],[65.7,22.8,9.9,1.2,0.4,0.1]],
+          [2019,21015,1524.2,[17092,10739,6060,3460,2242,657],[3.4,17.3,46.7,17.3,10.9,4.4],[66,22.9,9.4,1.2,0.4,0.1]],
+          [2020,25660,1764,[20860,13207,7061,3929,2582,796],[2.9,17.3,45.2,17.7,12,4.8],[64.3,23.9,10,1.3,0.5,0.1]],
+          [2021,28088,1395.8,[22917,13665,7227,3761,2276,654],[3.2,18.2,45.6,17.4,11.3,4.3],[65.4,23.5,9.4,1.2,0.4,0.1]],
+          [2022,28845,1361.6,[23780,12383,6309,3334,2061,646],[3.2,18.2,45.8,17,11.1,4.6],[66.1,23.1,9.2,1.1,0.4,0.1]],
+          [2023,35547,1344.1,[30365,13752,6056,3255,1967,652],[3.3,16.7,45.6,17.8,11.3,5.3],[69.2,20.5,8.7,1.2,0.4,0.1]],
+          [2024,41636,1514.2,[35823,15771,6452,3633,2295,771],[3.2,14.9,42.2,19.3,13.4,7.1],[70.7,19.4,8.1,1.3,0.4,0.1]]
+        ]},
+      {panel:"A.1",annualPage:35,sidePage:26,sides:[[4159,20904650],[16874.7,39602829],[17511.9,27051289]],
+        issues:null,
+        annual:[
+          [2018,34299,4830.5,[29830,21867,15393,10855,7913,2784],[3.6,14.4,37.8,20.6,16.7,6.9],[72.5,18.4,7.1,1.3,0.5,0.1]],
+          [2019,38281,5149.5,[33103,23406,16169,11165,8208,3078],[3.6,15,36.6,20.2,17.1,7.5],[71.6,19.4,7,1.3,0.6,0.1]],
+          [2020,42986,5654.4,[36895,25910,17159,11423,8516,3060],[3,15.2,38,20.5,16.7,6.6],[68.7,20.9,8.1,1.5,0.6,0.1]],
+          [2021,45294,4913.7,[38639,26585,17861,11947,8606,2993],[3.1,15.7,37.7,20.5,16.5,6.5],[69.7,20.5,7.7,1.4,0.6,0.1]],
+          [2022,46138,5303.8,[39631,25597,17288,11773,8433,3027],[4.4,16.2,36.2,20.1,16.4,6.7],[76.2,16.7,5.5,1,0.4,0.1]],
+          [2023,54868,5723.8,[48097,28030,17355,11745,8575,3259],[4.7,16.2,35.3,20.1,16.6,6.9],[78.5,15.3,4.8,0.9,0.4,0.1]],
+          [2024,63846,6970,[56532,31723,18553,13074,9908,4089],[4.4,15.6,33.8,20.1,17.6,8.4],[78.3,15.5,4.8,0.9,0.4,0.1]]
+        ]},
+      {panel:"B.2",annualPage:38,sidePage:27,sides:[[315.1,413706],[2087.6,1008602],[2237.2,1060632]],
+        issues:[[6918,44.3,47.7,15.4,8.9],[95,18,0,9,0],[1026,38.3,40.5,9.5,6.8],[2052,43.8,45.5,9.3,8.1],[899,54.5,57.3,13.5,12.5]],
+        annual:[
+          [2018,2761,557.8,[1417,2466,2450,1846,1419,536],[0.4,7.5,33.2,24.4,23,11.4],[33.3,33.1,23.7,6.3,3,0.5]],
+          [2019,2920,607.8,[1634,2617,2543,1964,1531,611],[0.4,8.1,32,23.5,23.2,12.8],[28.1,37.2,24.6,6.3,3.1,0.6]],
+          [2020,3193,661.2,[1904,2804,2757,2136,1588,590],[0.4,9.2,34.8,23.6,21.7,10.3],[25.2,40,25.5,6.1,2.8,0.5]],
+          [2021,3240,649.7,[2196,2990,2894,2251,1702,584],[0.4,9.8,35.3,24,21.7,8.8],[23.2,42.1,25.4,6,2.7,0.4]],
+          [2022,3298,637.7,[2357,3020,2972,2306,1662,506],[0.6,10.6,36.3,23.8,20.6,8.2],[26.5,42.3,23.3,5.3,2.3,0.3]],
+          [2023,3844,615.7,[2399,3176,3232,2318,1779,578],[0.7,11.2,36.5,22.8,20.9,7.9],[29.1,41.6,22,4.8,2.2,0.3]],
+          [2024,4003,910.2,[2838,3387,3443,2751,2155,841],[0.6,10.3,34.4,23.3,21.3,10.2],[27.9,41.8,22.3,5.2,2.4,0.4]]
+        ]},
+      {panel:"C.2",annualPage:40,sidePage:28,sides:[[702.1,1072527],[4499.6,2720502],[4761.7,2886053]],
+        issues:[[10007,78.7,85.2,47.7,44.2],[163,50.6,65.3,35.4,30.8],[2162,77.4,82.2,39.8,37.5],[2974,80.2,83.2,41.8,39.1],[972,86.2,89.7,51.9,52.1]],
+        annual:[
+          [2018,3131,979.2,[1867,2759,2689,2062,1388,349],[0.3,12.5,56.8,17.1,9.2,4.1],[10.2,44,40.3,4.2,1.2,0.1]],
+          [2019,3068,1078.3,[1969,2774,2694,2082,1523,417],[0.4,12.8,55.1,17.3,10,4.3],[13.4,43.6,37.6,4.1,1.2,0.1]],
+          [2020,3762,1468.1,[2430,3404,3362,2675,1915,536],[0.5,13.9,54.2,17.5,10.3,3.7],[14.3,44.3,36.1,4,1.2,0.1]],
+          [2021,4382,1580.3,[2904,4018,3875,3044,2154,611],[0.6,14.4,54.1,17.2,10.2,3.5],[17.1,44.8,33.2,3.6,1.1,0.1]],
+          [2022,3741,1521.1,[2478,3399,3322,2535,1783,541],[1,17.1,52.5,16.5,9.5,3.5],[23.2,46.9,26.2,2.8,0.8,0.1]],
+          [2023,3905,1486.1,[2485,3410,3350,2575,1748,453],[1,16.3,54.8,16.2,8.7,2.9],[24.6,44.2,27.6,2.8,0.7,0.1]],
+          [2024,4284,1850.3,[2827,3771,3704,2980,2199,658],[0.9,14.6,53.2,17.9,10,3.4],[25.9,42.4,27.5,3.2,0.9,0.1]]
+        ]},
+      {panel:"A.2",annualPage:36,sidePage:26,sides:[[1017.2,1486233],[6587.3,3729104],[6999,3946685]],
+        issues:null,
+        annual:[
+          [2018,5403,1537,[3193,4803,4747,3658,2675,865],[0.4,10.7,48.2,19.8,14.2,6.7],[18.1,40.3,34.6,4.9,1.8,0.3]],
+          [2019,5609,1686.1,[3526,5056,4906,3836,2931,1002],[0.4,11.1,46.7,19.6,14.8,7.4],[18.1,41.5,33.4,4.8,1.8,0.3]],
+          [2020,6401,2129.3,[4183,5699,5631,4489,3327,1099],[0.4,12.4,48.2,19.4,13.9,5.7],[17.3,43.1,33.2,4.6,1.6,0.2]],
+          [2021,6991,2230,[4968,6434,6221,4960,3702,1181],[0.5,13.1,48.6,19.2,13.6,5.1],[18.7,44.1,31.3,4.2,1.5,0.2]],
+          [2022,6546,2158.8,[4724,5975,5859,4545,3292,1026],[0.9,15.1,47.7,18.6,12.8,4.9],[24,45.8,25.5,3.4,1.2,0.2]],
+          [2023,7291,2101.8,[4751,6163,6180,4600,3366,1020],[0.9,14.8,49.4,18.2,12.3,4.4],[25.7,43.5,26.2,3.3,1.1,0.1]],
+          [2024,7693,2760.4,[5506,6639,6610,5295,4116,1463],[0.8,13.2,47,19.7,13.7,5.7],[26.4,42.3,26,3.8,1.3,0.2]]
+        ]}
+    ];
+    const bands=["≤ $100k","Over $100k to $1m","Over $1m to $5m","Over $5m to $10m","Over $10m to $25m","Over $25m"];
+    const issueSize=["All sizes","Under $100m","$100m to under $500m","$500m to under $1bn","$1bn or more"];
+    const sides=["Interdealer","Customer buy","Customer sell"];
+    const source="SEC DERA · Trade Size Caps in Corporate Bond Trades";
+    const scope="US secondary corporate bond trades. Staff excluded ATS trades and reports with missing data. "+
+      "An issue may trade in multiple bands or credit grades. Do not add CUSIP counts.";
+    for(const {panel,annualPage,sidePage,sides:totals,annual,issues} of panels) {
+      const registered=panel.endsWith(".1"), ig=panel.startsWith("B"), both=panel.startsWith("A");
+      const product=registered?"Registered corporate":"Rule 144A corporate";
+      const grade=both?"Both grades":ig?"Investment grade":"Non-investment grade";
+      const cap=both?null:ig?5000000:1000000;
+      const threshold=both?"Caps depend on grade. Combined cap rates are withheld.":
+        "The study treats par strictly above $"+(cap/1000000)+" million as capped.";
+      const add=(key,title,period,reference,page,note,headers,rows,year="")=>{
+        views.push({id:key+"-"+panel+(year?"-"+year:""),product,title,grade,year,period,source,reference,
+          issued:"2026-09-23",available:"2026-09-24",publication:release,url:paper+page,
+          scope,method:note,headers,rows});
+      };
+      const table="Table 4 · "+panel+" · p. "+annualPage;
+      const caveat=registered?" The 2018 grade panels exceed the combined par total by $1bn. Each panel retains its published figure.":"";
+      const aggregates=annual.map(([year,count,par,,p,t],i)=>{
+        const prior=annual[i-1];
+        const capped=values=>values.slice(ig?3:2).reduce((s,n)=>s+Math.round(n*10),0)/10;
+        return [year,count,prior?count-prior[1]:null,par,
+          prior?(Math.round(par*10)-Math.round(prior[2]*10))/10:null,
+          ...(both?[]:[capped(p),capped(t)])];
+      }).reverse();
+      add("annual","Annual activity","2018–2024",table,annualPage,
+        "Breadth counts CUSIPs with a trade. Changes compare the previous year in this panel. Par is face value. "+
+        threshold+(both?"":" Capped shares sum the "+(ig?"three":"four")+" largest rounded size bands. "+
+        "Each percentage uses the year’s par volume or trade count, respectively. Inspect the bands in Trade size mix.")+caveat,
+        ["Year","Traded CUSIPs","Change in CUSIPs","Par USD bn","Par change USD bn",
+          ...both?[]:["Capped par %","Capped trades %"]],aggregates);
+      for(const [year,count,,counts,p,t] of annual.slice().reverse()) {
+        const status=i=>both && i===2?"Depends on grade":i>=(ig || both?3:2)?"Above cap":"At or below cap";
+        add("sizes","Trade size mix",String(year),table,annualPage,
+          "Trade size is par in USD. Each upper limit is inclusive. "+threshold+
+          " Shares use all par or all trades in this panel and year. Rounded bands may differ from 100%. "+
+          "The CUSIP share divides each band’s issue count by the annual total.",
+          ["Par per trade","Traded CUSIPs","Annual CUSIPs","CUSIP share %","Par share %","Trade share %","Disclosure"],
+          bands.map((b,i)=>[b,counts[i],count,Math.round(1000*counts[i]/count)/10,p[i],t[i],status(i)]),String(year));
+      }
+      const allTrades=totals.reduce((sum,[,n])=>sum+n,0);
+      add("sides","Customer and dealer activity","2018–2024","Table 1 · "+panel+" · p. "+sidePage,sidePage,
+        "Totals for the full seven years. Trade share divides each count by all trades in this panel. "+
+        "Buy and sell refer to the customer. The study supplies no sentiment score. "+
+        "Size distributions elsewhere in this paper can disagree. This view uses only Table 1 totals.",
+        ["Trade side","Par USD bn","Trades","All trades in panel","Trade share %"],
+        totals.map(([par,n],i)=>[sides[i],par,n,allTrades,Math.round(1000*n/allTrades)/10]));
+      if(issues) {
+        const page=registered?33:34;
+        add("issues","Capping by issue size","2018–2023","Table 3 · "+(registered?"A":"B")+" · p. "+page,page,
+          threshold+" Staff first measured capped par and trade shares for each CUSIP, then ranked the securities. "+
+          "Each CUSIP has equal weight in the mean. All sizes includes records without matched issue size. "+
+          "The study excludes 2024 here because issuance coverage was incomplete.",
+          ["Original issue size","Traded CUSIPs","Mean capped par %","Median capped par %","Mean capped trades %","Median capped trades %"],
+          issues.map((row,i)=>[issueSize[i],...row]));
+      }
+    }
+  }
+  // Use Federal Register publication, including a separate gate for the
+  // later order. Neither release establishes a current dissemination rule.
+  if(through>="2018-08-23") {
+    const approved=through>="2018-10-12";
+    const notice=files+"rules/sro/finra/2018/34-83882.pdf#page=";
+    const agency={product:"Agency CRTs",grade:"Reported groups",year:"",period:"2017",issued:"2018-08-17",
+      available:"2018-08-23",source:"SEC notice 34-83882 · FINRA economic baseline",
+      publication:"https://www.govinfo.gov/content/pkg/FR-2018-08-23/pdf/2018-18167.pdf",
+      scope:"Fannie Mae and Freddie Mac credit risk transfer securities only. Caps apply strictly above the stated par amount. "+
+        "No broad agency sentiment measure is supplied.",
+      order:approved?files+"rules/sro/finra/2018/34-84374.pdf":"",
+      orderNote:approved?"SEC order 34-84374, issued 2018-10-05 and published 2018-10-12, approved a $5m cap across agency ratings. The 2017 sample retains its original caps.":""};
+    views.push({...agency,id:"crt",title:"Activity by rating",reference:"pp. 5–7 · Tables 1–3",url:notice+6,
+      method:"Two reports per interdealer trade and one per dealer–customer trade. Classes and outstanding USD are at Dec 31. "+
+        "One class can have multiple CUSIPs. Other columns cover the year. "+
+        "Reported capped value percentages for investment grade and unrated are withheld because Table 2 percentages conflict with the dollar totals.",
+      headers:["Grade","Classes","Outstanding USD m","Reports","Nominal value USD m","Cap USD m","Capped reports",
+        "Capped reports %","Capped value %"],
+      rows:[["Investment grade",35,770,1988,8880.1,5,464,23.3,null],
+        ["Non-investment grade",9,350,1950,8800.9,1,1728,88.6,98.4],
+        ["Unrated",172,2877,10423,47077.7,5,1988,19.1,null]]});
+    views.push({...agency,id:"single",title:"One report per trade",reference:"pp. 6–7 · notes 11–12",url:notice+6,
+      method:"One report per interdealer or dealer–customer trade. The notice groups investment grade with unrated here. "+
+        "Capped percentages use the trade total for that group. No capped counts are inferred.",
+      headers:["Grade","Trades","Cap USD m","Capped trades %"],
+      rows:[["Investment grade and unrated",11341,5,20.8],["Non-investment grade",1712,1,88.3]]});
+  }
+  return views;
+}
+
+function bondActivityCSV(id,through,asOf) {
+  const v=bondActivityViews(through,asOf).find(t=>t.id===id);
+  if(!v) throw Error("Choose an available bond table.");
+  return [["Report date","Publication through","Product","Credit quality","View","Coverage",...v.headers,
+    "Source","Document dated","Published","Reference","Original","Publication evidence","Scope","Method","Later order","Order evidence"],
+    ...v.rows.map(row=>[asOf,through,v.product,v.grade,v.title,v.period,...row,
+      v.source,v.issued,v.available,v.reference,v.url,v.publication,v.scope,v.method,v.orderNote??"",v.order??""])];
+}
+
+function mountBondActivity(panel) {
+  const box=tn("details",undefined,"health-section");
+  box.id="published-bond-activity";
+  box.append(tn("summary","Fixed income · corporate bond activity and agency credit risk transfers"));
+  panel.append(box);
+  box.ontoggle=()=>{
+    if(!box.open || box.childElementCount>1) return;
+    const controls=tn("div",undefined,"monitor-controls"),status=tn("p",undefined,"val-note"),output=tn("div");
+    status.setAttribute("role","status");
+    const make=(title,tag="select")=>{
+      const label=tn("label",title+" "),field=tn(tag);
+      field.setAttribute("aria-label",title);
+      label.append(field);
+      controls.append(label);
+      return field;
+    };
+    const date=make("Publication through","input"),product=make("Bond market"),view=make("Activity view");
+    const grade=make("Credit quality"),year=make("Trade year");
+    date.type="date";
+    date.max=date.value=report.as_of;
+    const fields=[[product,"product"],[view,"title"],[grade,"grade"],[year,"year"]];
+    let selected;
+    const save=tb("Export bond activity",()=>{
+      const id=selected?.id;
+      draw();
+      if(id && selected?.id===id) terminalCSV(bondActivityCSV(id,date.value,report.as_of),
+        "bond-activity-"+id+"-"+date.value+".csv");
+    });
+    controls.append(save);
+    function cell(value,header) {
+      if(value===null) return "—";
+      if(typeof value!=="number") return value;
+      if(header==="Year") return String(value);
+      if(!header.endsWith("%")) return value.toLocaleString("en-US",{maximumFractionDigits:1});
+      const number=tn("span",value.toFixed(1)+"%"),bar=tn("span");
+      bar.setAttribute("aria-hidden","true");
+      bar.style.cssText="display:block;width:5rem;height:3px;margin-top:.25rem;background:linear-gradient(to right,var(--accent) "+
+        value+"%,var(--border) "+value+"%)";
+      number.append(bar);
+      return number;
+    }
+    function draw() {
+      selected=null;
+      save.disabled=true;
+      output.replaceChildren();
+      let available=[];
+      try {available=bondActivityViews(date.value,report.as_of);}
+      catch(error) {status.textContent=error.message;}
+      if(!available.length) {
+        for(const [field] of fields) {
+          field.replaceChildren();
+          field.disabled=true;
+        }
+        if(date.value && date.validity.valid) status.textContent="No selected bond publication is available by this date.";
+        return;
+      }
+      for(const [field,key] of fields) {
+        const previous=field.value,options=new Set(available.map(v=>v[key]));
+        field.replaceChildren(...Array.from(options,name=>new Option(name,name)));
+        if(options.has(previous)) field.value=previous;
+        field.disabled=options.size===1;
+        field.parentElement.hidden=field.disabled && (field===grade || field===year);
+        available=available.filter(v=>v[key]===field.value);
+      }
+      const v=selected=available[0];
+      const region=terminalTable(v.headers,v.rows.map(row=>row.map((value,i)=>cell(value,v.headers[i]))));
+      region.tabIndex=0;
+      region.setAttribute("role","region");
+      region.setAttribute("aria-label",v.product+" · "+v.title);
+      status.textContent=v.product+" · "+v.grade+" · "+v.period+" · published "+v.available;
+      const sources=tn("p",v.source+" · dated "+v.issued+" · ","val-note");
+      sources.append(documentLink(v.reference,v.url)," · ",documentLink("Publication record",v.publication));
+      output.append(region,tn("p",v.method,"val-note"),tn("p",v.scope,"val-note"),sources);
+      if(v.order) {
+        const order=tn("p",v.orderNote+" ","val-note");
+        order.append(documentLink("SEC order",v.order));
+        output.append(order);
+      }
+      if(region.scrollWidth>region.clientWidth) status.textContent+=" · Scroll for all columns";
+      save.disabled=false;
+    }
+    date.oninput=draw;
+    for(const [field] of fields) field.onchange=draw;
+    box.append(tn("p","Selected historical SEC publications. No import required. No live feed, quotes or individual trades. "+
+      "Bars use a 0–100% scale. A dash means unavailable or withheld.","val-note"),controls,status,output);
+    draw();
+  };
+}
+
 function initMarketActivity() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="market-activity";
@@ -1500,6 +1769,7 @@ function initMarketActivity() {
   panel.append(tn("summary","Delayed market activity · off-exchange, short sales, settlement, CFTC, debt, registrations and digital assets"));
   mountVenueVolumeReports(panel);
   mountSECMarketStudies(panel);
+  mountBondActivity(panel);
   const sources=tn("p",undefined,"val-note"),local=tn("details");
   sources.append(documentLink("FINRA · ATS and non-ATS definitions","https://www.finra.org/filing-reporting/otc-transparency"),
     tn("span"," · "),documentLink("FINRA · reported OTC transparency data","https://otctransparency.finra.org/otctransparency/AtsIssueData"),
