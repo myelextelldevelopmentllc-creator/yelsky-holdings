@@ -906,6 +906,11 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     data["residential_electricity"] = _residential_electricity(as_of)
     if issuer_mode:
         data["sec_issuers"] = len(cache)
+        if not sic_prefix:
+            from .directory_publication import public_directory
+            earlier = public_directory(db, snapshot, as_of, results)
+            if earlier:
+                data["directory_reference"] = earlier
         data["fx_reference"] = _fx_reference_archive(as_of)
         data["issuer_capitalization"] = _issuer_capitalization(as_of)
         data["motor_trade"] = published_motor_trade(as_of)
