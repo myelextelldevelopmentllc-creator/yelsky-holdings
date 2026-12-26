@@ -1,6 +1,43 @@
 # Published market aggregates
 
-Open **Delayed market activity** in Monitor. Use a local JSON array of 1–250 permitted aggregate rows (1 MiB). These views add no FINRA requests, entitlement or license assumptions. Do not include individual trades, restricted firm records or personal details.
+## SEC studies and issuer notices
+
+Open **Monitor → Delayed market activity → SEC studies and issuer notices**. Choose **Evidence through**, **Market topic** and **Evidence table**. No file or account is needed. The December 25, 2026 edition offers 12 tables with 42 rows from the public sources below. Earlier cutoffs show only eligible studies and filings. The report date is the upper limit.
+
+**Export SEC table** saves the selected rows with their original references, coverage, units, issue or filing date, first eligible date and calculation notes. The screen rounds calculated percentages to two decimals. The CSV retains the computed value. The panel makes no provider requests. Source links open originals on the SEC website when selected.
+
+### ATS and listed stocks · YEL-EQUITY-040
+
+* [SEC staff memorandum 4-913](https://www.sec.gov/files/2026_TM_Overnight_Trading_Roundtable_Memo_090926.pdf#page=9), September 10, 2026, pp. 3–6, 9, 14, 17 and 21. The August 2026 overnight session runs from 8 pm the preceding evening to 4 am Eastern, by execution time. Volume covers all venues. The two hourly percentages use only alternative trading system (ATS) activity. The top 100 stocks are selected separately for each session. The panel uses the staff's written findings and makes no estimate of an individual venue's volume.
+* [SEC DERA non-ATS study](https://www.sec.gov/dera/staff-papers/white-papers/otc-trading-white-paper-03-2014.pdf#page=7), [March 20, 2014](https://www.sec.gov/about/divisions-offices/division-economic-risk-analysis/staff-papers-analyses/20mar14_tuttle_otc-trading-description), Tables 1 and 3. For May 7–11, 2012, ATS volume represented 12.04% of all listed share volume. Dividing the rounded ATS estimate of 4.19 billion by the off-exchange total of 10.72 billion gives about 39.09% of off-exchange shares. Published dollar amounts round independently. The participant groups overlap and cannot establish a firm-level Herfindahl index.
+* [SEC DERA ATS study](https://www.sec.gov/divisions/riskfin/whitepapers/alternative-trading-systems-10-2013.pdf#page=8), October 2013, pp. 7–8. This month-dated issue enters November 1. The same week covers 26 identified venues in this study. Table 3 reports 48.16% of shares for the top five and 76.27% of dollars for the top ten. The text says 47.07% and 76.72% respectively. The panel retains both readings. Orders and aggregate fills use the paper's own sample and definitions.
+
+### OTC equities · YEL-EQUITY-041
+
+[SEC release 33-10842](https://www.sec.gov/files/rules/final/2020/33-10842.pdf#page=220), September 16, 2020, Table 2 and notes 642–645, describes quoted OTC securities in 2019. The daily categories overlap. Closing quotes can omit intraday quotes. Reported dollar volume can omit activity outside the reporting system. Off-exchange trades in listed stocks appear separately under ATS and listed stocks.
+
+The BTAIQ example follows common stock under CIK 0001720893 across a reported name change. Each issuer notice appears the day after filing. An earlier event date never moves that cutoff forward.
+
+| Filing | Eligible from | What the issuer reported |
+| --- | --- | --- |
+| [October 30, 2026 8-K](https://www.sec.gov/Archives/edgar/data/1720893/000110465926120737/tm2624733d2_8k.htm) | October 31 | Nasdaq suspension and start of OTC Pink trading on September 8. Form 25 was still unfiled. |
+| [November 17, 2026 NT 10-Q](https://www.sec.gov/Archives/edgar/data/1720893/000110465926129119/tm2630073d1_nt10q.htm) | November 18 | Change from BioXcel Therapeutics to BX Liquidation on November 13, with BTAIQ still quoted. |
+| [December 18, 2026 8-K](https://www.sec.gov/Archives/edgar/data/1720893/000110465926139112/tm2632303d1_8k.htm) · [submission header](https://www.sec.gov/Archives/edgar/data/1720893/000110465926139112/0001104659-26-139112.txt) | December 19 | December 17 plan effectiveness and cancellation subject to the distribution evidence exception. The issuer says OTC Pink quotation ends. |
+
+These notices cannot establish an executable price, the exact last trade, a delisting date or a distribution value.
+
+### Short interest and liquidity · YEL-QUANT-027
+
+* [SEC proposal 34-107135](https://www.sec.gov/files/rules/proposed/2026/34-107135.pdf#page=70), footnote 127, issued December 11, 2026. Eligibility follows the [December 17 Federal Register version](https://www.sec.gov/rules-regulations/2026/12/s7-2026-43). The bona fide market making flag for February 2–6, 2026 appears in short-sale activity measured three ways. Shares, trades and dollar value each have their own denominator.
+* [SEC Office of Economic Analysis, Regulation SHO pilot](https://www.sec.gov/files/news/studies/2007/regshopilot020607.pdf#page=62), Table 3, Panel A. The report cover says February 6, 2007. The panel waits for the February 12 page date. Four cohorts compare the four months before May 2, 2005 with the following six months. Days to cover divides monthly short interest in shares by average daily share volume for that month. Short interest as a percentage uses shares outstanding. Short-sale volume uses shares traded.
+
+The panel subtracts the displayed averages and preserves the SEC's published changes alongside the result. For example, listed control short interest rose from 3.75% to 4.25%. That gives 0.50 percentage points from rounded levels, while the paper reports 0.49. Cohort averages provide no current position, borrow fee, liquidation time or squeeze prediction.
+
+Run `node --test tests/test_sec_market_activity.cjs` and `python3 -B tests/browser_sec_market_activity.py`. The latter builds local test reports for November 17 and December 25, 2026, blocks outside requests and checks Chromium at seven widths. A synthetic private aggregate checks separation between the tools.
+
+## Optional private aggregates
+
+Use **Optional private aggregates** for a local JSON array of 1–250 permitted aggregate rows (1 MiB). These views add no FINRA requests, entitlement or license assumptions. Do not include individual trades, restricted firm records or personal details.
 
 For these three kinds, provide a stable id for each source cell, source, universe, period start and end, published, known, version, definition and citation. All dates use YYYY-MM-DD. Use the provider's threshold, unit and coverage definitions. Each eligible revision stays visible. Latest means newest publication and then newest known date for that source, cell, universe and period. Give changed observations distinct knowledge dates and version labels. Do not assign a new cell ID to a correction.
 

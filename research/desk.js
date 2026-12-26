@@ -1136,6 +1136,193 @@ function matchedActivityPeriods(rows,cutoff) {
   return output.sort((a,b)=>b.end.localeCompare(a.end));
 }
 
+// Published SEC research and issuer notices, independent of the optional
+// local file. Keep each study's population, denominator and vintage together.
+function secMarketStudies(through,asOf) {
+  const day=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  if(!day(through) || !day(asOf) || through>asOf) throw Error("Choose a valid date through the report date.");
+  const studies=[], files="https://www.sec.gov/files/";
+  const ats="ATS and listed stocks", otc="OTC equities", short="Short interest and liquidity";
+  function add(topic,id,title,period,source,note,headers,values) {
+    const [issued,available,url,reference]=source;
+    if(available>through) return;
+    studies.push({topic,id,title,period,note,headers,
+      rows:values.map(cells=>({cells,issued,available,url,reference}))});
+  }
+  // Office of Analytics and Research, File 4-913. Only the published
+  // takeaways are used. The first and last hours refer to ATS volume alone.
+  const night=(page,reference)=>["2026-09-10","2026-09-10",
+    files+"2026_TM_Overnight_Trading_Roundtable_Memo_090926.pdf#page="+page,"SEC staff · 4-913 · "+reference];
+  const overnight="August 2026 · listed NMS stocks · 8 pm to 4 am Eastern";
+  add(ats,"overnight","Overnight volume",overnight,night(9,"pp. 6 and 9"),
+    "All overnight trading. Each overnight session begins on the preceding evening. Month and year changes compare August with July 2026 and August 2025. Staff combined corrected SIP messages with eligible TRF reports, including some suppressed from public display.",
+    ["Daily average","Unit","Level","Month change %","Year change %","Mean % of all NMS volume"],
+    [["Shares","Million shares",144.6,-27,359,0.9],["Value","USD billion",7.4,-32,249,0.8]]);
+  add(ats,"timing","Overnight ATS timing",overnight,night(14,"Figure 3 · pp. 13–14"),
+    "Percent of overnight ATS volume within each hour on a typical trade date. The last-hour estimates are approximate. The SEC separately attributes two non-ATS spikes to special-price batch reports. The figures cannot identify a dark venue or an individual order.",
+    ["Eastern time","Of ATS shares %","Of ATS value %","Precision"],
+    [["8 pm to 9 pm",21.2,19.3,"Reported"],["3 am to 4 am",10.6,10.5,"Approximate"]]);
+  add(ats,"breadth","Overnight participation and concentration",overnight,night(17,"pp. 17 and 21"),
+    "Each count requires at least one trade. The 100 most active stocks are selected separately in each session. Their shares of volume measure stock concentration, not venue concentration.",
+    ["Session","Measure","Value","Unit"],
+    [["Overnight","Average per trade date",4208,"Stocks"],["Overnight","Any day in month",8335,"Stocks"],
+     ["Overnight","Every trade date",1814,"Stocks"],["Overnight","Top 100 share volume",82,"% of session"],
+     ["Regular hours","Top 100 share volume",34,"% of session"]]);
+  const sample="May 7–11, 2012 · listed NMS stocks";
+  const non=(page,ref)=>["2014-03-20","2014-03-20",
+    "https://www.sec.gov/dera/staff-papers/white-papers/otc-trading-white-paper-03-2014.pdf#page="+page,
+    "SEC DERA · Non-ATS OTC trading · "+ref];
+  add(ats,"venues","ATS and non-ATS estimates",sample,non(7,"Table 1"),
+    "Off-exchange trading in listed stocks. ATS volume is adjusted for odd lots and unidentified venues. Reported shares use all TAQ volume. The last column divides each rounded share count by 10.72 billion off-exchange shares. Dollar totals can differ due to rounding.",
+    ["Venue group","Shares (bn)","USD (bn)","Of all shares %","Of all USD %","Calculated % of off-exchange shares"],
+    [["All off-exchange",10.72,325.40,30.79,28.31,null],
+     ["ATS estimate",4.19,130.06,12.04,11.31,100*4.19/10.72],
+     ["Non-ATS estimate",6.53,195.33,18.75,16.99,100*6.53/10.72]]);
+  add(ats,"participants","Non-ATS participant concentration",sample,non(10,"Table 3 and p. 8"),
+    "255 broker-dealers reported non-ATS off-exchange activity in this sample. Rank groups overlap. Percentages use non-ATS activity only. The sample excludes unfilled orders and aggregates fills by order. The table lacks the firm-level shares needed for a concentration index.",
+    ["Largest firms","Of non-ATS shares %","Of non-ATS USD %","Average order (shares)","Average aggregate fill (shares)"],
+    [[3,35,32.34,894,355],[5,45.41,44.84,1154,365],[10,66.58,65.35,1186,337],[20,84.81,84.95,1320,360]]);
+  add(ats,"orders","ATS orders and fills",sample,["2013-10","2013-11-01",
+    "https://www.sec.gov/divisions/riskfin/whitepapers/alternative-trading-systems-10-2013.pdf#page=8",
+    "SEC DERA · ATS study · pp. 7–8, Table 3"],
+    "26 identified venues. This October issue appears after month-end. Orders and aggregated fills are distinct from trades. Percentages include an adjustment for missing venues. The prose and Table 3 disagree on two concentration figures, so both are shown for review. Rank groups overlap.",
+    ["Group","Orders (m)","Fills (m)","Of ATS shares % · table","Of ATS USD % · table","Source check"],
+    [["All reporting",2890,32,88.70,88.70,"Partial coverage"],
+     ["Top 5",1495,18,48.16,49.02,"Review · p. 7 says 47.07% of shares"],
+     ["Top 10",2296,28,75.01,76.27,"Review · p. 8 says 76.72% of USD"]]);
+  // Issuer claims enter on the day after filing. The final filing's
+  // submission header supplies its filed date, CIK and document name.
+  const root="https://www.sec.gov/Archives/edgar/data/1720893/";
+  const events=[
+    ["2026-12-18","2026-12-19","0001104659-26-139112","tm2632303d1_8k.htm","8-K · Items 1.03 and 8.01",
+      "2026-12-17","BX Liquidation","Plan effective. Common shares cancelled, subject to the plan’s distribution evidence exception. Issuer says OTC Pink quotation ends."],
+    ["2026-11-17","2026-11-18","0001104659-26-129119","tm2630073d1_nt10q.htm","NT 10-Q · Part III",
+      "2026-11-13","BX Liquidation","Issuer reports its name changed from BioXcel Therapeutics. OTC Pink symbol still BTAIQ at filing."],
+    ["2026-10-30","2026-10-31","0001104659-26-120737","tm2624733d2_8k.htm","8-K · cover note",
+      "2026-09-08","BioXcel Therapeutics","Issuer reports Nasdaq trading suspended and OTC Pink trading began as BTAIQ. Form 25 still unfiled at this report."]
+  ].filter(([,available])=>available<=through);
+  if(events.length) studies.push({topic:otc,id:"events",title:"Issuer notices · BTAIQ",period:"Common stock · CIK 0001720893",
+    note:"One issuer’s dated reports. Each notice is eligible the day after filing. Check the filings for legal terms. This selection cannot establish a current quote, recovery value or delisting date.",
+    headers:["Event date","Issuer","Reported event"],rows:events.map(([issued,available,accession,doc,section,...cells])=>{
+      const folder=root+accession.replaceAll("-","")+"/";
+      return {cells,issued,available,reference:section+" · "+accession,url:folder+doc,
+        proof:folder+accession+(accession.endsWith("139112")?".txt":"-index.htm")};
+    })});
+  add(otc,"quotes","Quoted OTC equities", "Calendar 2019 · average daily activity",
+    ["2020-09-16","2020-09-16",files+"rules/final/2020/33-10842.pdf#page=220","SEC · 33-10842 · Table 2 and notes 642–645"],
+    "The SEC estimates 9,998 quoted OTC securities on an average day. These categories overlap. The priced-quote and dollar-volume estimates are lower bounds. A quotation does not prove a trade. These securities are separate from off-exchange activity in listed NMS stocks.",
+    ["Measure","% of quoted OTC securities","Definition"],
+    [["Priced quote",93,"Bid or offer at day close"],["Piggyback eligible",90,"SEC historical quotation eligibility estimate"],
+     ["Traded",44,"Positive daily trading volume"],["Inactive",2,"No reported volume in the last year"],
+     ["Above $100,000",8,"Average daily dollar volume over the previous 60 calendar days"]]);
+  add(short,"flow","Short-sale activity and market making","February 2–6, 2026 · CAT analysis",
+    ["2026-12-11","2026-12-17",files+"rules/proposed/2026/34-107135.pdf#page=70","SEC proposed rule · 34-107135 · note 127"],
+    "The SEC counted short sales involving the bona fide market making flag. The proposal was issued December 11 and its Federal Register version published December 17. Each percentage uses a different denominator. None measures outstanding short interest or days to cover.",
+    ["Short-sale measure","% involving market making"],[["Shares",51],["Trades",37.6],["Dollar volume",4.8]]);
+  const pilot=["2007-02-06","2007-02-12",files+"news/studies/2007/regshopilot020607.pdf#page=62",
+    "SEC Office of Economic Analysis · Regulation SHO pilot · Table 3, Panel A"];
+  const cohorts=["Listed · pilot","Listed · control","Nasdaq NM · pilot","Nasdaq NM · control"];
+  for(const [id,title,definition,values] of [
+    ["cover","Days to cover","Monthly short interest in shares divided by average daily shares traded in the same month. A cohort mean cannot give an individual security’s exit time.",
+      [[6.14,6.87,0.73],[6.28,7.03,0.75],[6.64,7.91,1.27],[6.49,8.07,1.58]]],
+    ["interest","Short interest","Monthly short interest as a percentage of shares outstanding. Short-sale volume measures a separate flow.",
+      [[3.62,4.01,0.39],[3.75,4.25,0.49],[5.23,5.94,0.71],[5,5.60,0.60]]],
+    ["volume","Short-sale volume","Short-sale shares as a percentage of total shares traded. This is a flow over a period.",
+      [[24.41,26.32,1.91],[24.27,24.16,-0.11],[36.08,37.76,1.68],[35.55,35.75,0.20]]]
+  ]) {
+    const units=id==="cover"?"days":"%",delta=id==="cover"?"days":"pp";
+    add(short,id,title+" · pilot cohorts","2005 · four months before May 2 vs six months from May 2",pilot,
+      definition+" The report is dated February 6 with a February 12 page footer. Changes calculated from displayed averages can differ from SEC changes due to rounding. No borrow rate or squeeze forecast.",
+      ["Cohort","Before ("+units+")","During ("+units+")","SEC change ("+delta+")","Calculated change ("+delta+")","Check"],
+      values.map(([before,during,change],i)=>{
+        const difference=(Math.round(during*100)-Math.round(before*100))/100;
+        return [cohorts[i],before,during,change,difference,change===difference?"Matches":"Review rounding"];
+      }));
+  }
+  return studies;
+}
+
+function secMarketCSV(id,through,asOf) {
+  const study=secMarketStudies(through,asOf).find(s=>s.id===id);
+  if(!study) throw Error("Choose an eligible SEC study or notice.");
+  return [["Evidence through","Topic","Study","Coverage",...study.headers,
+    "Issued or filed","Eligible from","Source reference","Original","Filing evidence","Scope and method"],
+    ...study.rows.map(r=>[through,study.topic,study.title,study.period,...r.cells,
+      r.issued,r.available,r.reference,r.url,r.proof??"",study.note])];
+}
+
+function mountSECMarketStudies(panel) {
+  const box=tn("details",undefined,"health-section");
+  box.id="sec-market-studies";
+  box.append(tn("summary","SEC studies and issuer notices · ATS, OTC equities and short interest"));
+  panel.append(box);
+  box.ontoggle=()=>{
+    if(!box.open || box.childElementCount>1) return;
+    const controls=tn("div",undefined,"monitor-controls"),date=tn("input"),topic=tn("select"),table=tn("select");
+    date.type="date";
+    date.max=date.value=report.as_of;
+    for(const [name,input] of [["Evidence through",date],["Market topic",topic],["Evidence table",table]]) {
+      const label=tn("label",name+" ");
+      input.setAttribute("aria-label",name);
+      label.append(input);
+      controls.append(label);
+    }
+    const status=tn("p",undefined,"val-note"), output=tn("div");
+    status.setAttribute("role","status");
+    const exportButton=tb("Export SEC table",()=>{
+      draw();
+      if(!exportButton.disabled) terminalCSV(secMarketCSV(table.value,date.value,report.as_of),
+        "sec-market-"+table.value+"-"+date.value+".csv");
+    });
+    controls.append(exportButton);
+    function draw() {
+      const savedTopic=topic.value, savedTable=table.value;
+      topic.replaceChildren();
+      table.replaceChildren();
+      output.replaceChildren();
+      topic.disabled=table.disabled=exportButton.disabled=true;
+      let studies;
+      try { studies=secMarketStudies(date.value,report.as_of); }
+      catch(error) { status.textContent=error.message; return; }
+      if(!studies.length) {status.textContent="No eligible SEC study or notice in this selection.";return;}
+      const topics=new Set(studies.map(s=>s.topic));
+      for(const name of topics) topic.add(new Option(name,name));
+      if(topics.has(savedTopic)) topic.value=savedTopic;
+      const available=studies.filter(s=>s.topic===topic.value);
+      for(const s of available) table.add(new Option(s.title,s.id));
+      if(available.some(s=>s.id===savedTable)) table.value=savedTable;
+      const study=available[table.selectedIndex], first=study.rows[0];
+      const events=study.id==="events";
+      status.textContent=study.period+" · "+(events?study.rows.length+" filing records":
+        "Issued "+first.issued+" · eligible from "+first.available)+". Historical selection. No live feed.";
+      const format=v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:2}):v??"—";
+      const headers=events?[...study.headers,"Filed","SEC evidence"]:study.headers;
+      const cells=study.rows.map(r=>{
+        const row=r.cells.map(format);
+        if(events) {
+          const proof=tn("span");
+          proof.append(documentLink(r.reference,r.url)," · ",documentLink("Filing record",r.proof));
+          row.push(r.issued,proof);
+        }
+        return row;
+      });
+      const region=terminalTable(headers,cells);
+      region.tabIndex=0;
+      region.setAttribute("role","region");
+      region.setAttribute("aria-label",study.title);
+      output.append(region);
+      if(!events) output.append(documentLink(first.reference,first.url));
+      output.append(tn("p",study.note,"val-note"));
+      if(region.scrollWidth>region.clientWidth) status.textContent+=" Scroll across for all columns.";
+      topic.disabled=table.disabled=exportButton.disabled=false;
+    }
+    date.oninput=topic.onchange=table.onchange=draw;
+    box.append(controls,status,output);
+    draw();
+  };
+}
+
 function initMarketActivity() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="market-activity";
@@ -1257,6 +1444,7 @@ function initMarketActivity() {
   controls.append(tb("Clear activity",clear));
   panel.append(tn("summary","Delayed market activity · off-exchange, short sales, settlement, CFTC, debt, registrations and digital assets"));
   mountVenueVolumeReports(panel);
+  mountSECMarketStudies(panel);
   const sources=tn("p",undefined,"val-note"),local=tn("details");
   sources.append(documentLink("FINRA · ATS and non-ATS definitions","https://www.finra.org/filing-reporting/otc-transparency"),
     tn("span"," · "),documentLink("FINRA · reported OTC transparency data","https://otctransparency.finra.org/otctransparency/AtsIssueData"),
