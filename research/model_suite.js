@@ -187,7 +187,7 @@ function dcfScenarioSet(
   });
 }
 function renderThreeStatement(host, row, onSections, draft = {}) {
-  if (report.sec_issuers) host.append(actionReviewPanel(row));
+  if (report.sec_issuers) host.append(actionReviewPanel(row), lifecyclePanel());
   if (row.category === "operating") renderDealModels(host, row);
   host.append(
     valElement("h3", "Linked three-statement forecast"),
@@ -831,6 +831,331 @@ function dealDirectoryPanel() {
   panel.append(tn("summary","Transactions · precedents, offerings, buybacks and participants"),
     tn("p","Local market sample independent of the model issuer. Search changes the credit universe. Use comparable terms and unscaled currency amounts. No industry league coverage implied.","val-note"),
     controls,help,status,output);
+  return panel;
+}
+
+// Selected public disclosures, independent of the visible directory, local
+// action imports and price adjustments. A symbol is context from that document.
+function disclosedLifecycle(before, through, cik = "") {
+  const day = value => typeof value === "string" && value >= "1900-01-01" &&
+    /^\d{4}-\d\d-\d\d$/.test(value) && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 10) === value;
+  if (!day(before) || !day(through) || through > before)
+    throw Error("Choose a valid publication day through the report date.");
+  if (Number.isSafeInteger(cik)) cik = String(cik);
+  if (cik !== "" && (typeof cik !== "string" || !/^\d{1,10}$/.test(cik) || !Number(cik)))
+    throw Error("Use an issuer CIK of one to ten digits.");
+  const filter = cik && cik.padStart(10, "0");
+
+  const bold = {cik:"0001782303", issuer:"Boundless Bio, Inc.", symbol:"BOLD"};
+  const aatd = {cik:bold.cik, issuer:"Serapha Bio, Inc.", symbol:"AATD"};
+  const rapid = {cik:"0001380106", issuer:"Rapid Micro Biosystems, Inc.", symbol:"RPID"};
+  const bioxcel = {cik:"0001720893", issuer:"BioXcel Therapeutics, Inc.", symbol:"BTAIQ"};
+  const bx = {...bioxcel, issuer:"BX Liquidation, Inc."};
+  const rows = [];
+  function receipt(entity, accession, document, published, time, observations,
+                   form = "8-K", verification = "SEC index") {
+    if (published >= before || published > through || (filter && entity.cik !== filter)) return;
+    const exchange = form === "25-NSE";
+    const directory = "https://www.sec.gov/Archives/edgar/data/" + Number(entity.cik) + "/";
+    const root = directory + accession.replaceAll("-", "") + "/";
+    const index = root + accession + "-index.htm";
+    // Directory modification stamps corroborate public availability only.
+    // A Form 25 signature and a directory stamp cannot supply a filing timestamp.
+    const date_source = verification === "SEC index" ? index :
+      verification === "SEC submission header" ? root + accession + ".txt" : directory;
+    for (const [kind, status, event_date, section, description] of observations) {
+      rows.push({...entity, kind, status, event_date, section, description,
+        form, published, filed:exchange ? null : published,
+        accepted:time ? published + " " + time : null,
+        accession, document, source:root + document, index, verification, date_source,
+        filer_cik:exchange ? "0001354457" : entity.cik,
+        filer:exchange ? "Nasdaq Stock Market LLC" : entity.issuer});
+    }
+  }
+
+  const inland = {cik:"0001528985", issuer:"Inland Real Estate Income Trust, Inc.", symbol:""};
+  const ge = {cik:"0000040545", issuer:"General Electric Company", symbol:"GE"};
+  const spruce = {cik:"0001683553", issuer:"Spruce Biosciences, Inc.", symbol:"SPRB"};
+
+  receipt(inland, "0001564590-20-011618", "ck0001528985-10k_20191231.htm", "2020-03-18", "16:38:58", [
+    ["Distribution", "Declaration reported", "2020-03-17", "Note 18 · Subsequent events",
+      "The annual report dates the Q1 cash declaration to March 17. Inland announced $0.226875 per share for March 31 holders, with payment expected April 1."]
+  ], "10-K");
+  receipt(inland, "0000892626-20-000016", "ireit-8k20200330.htm", "2020-03-30", "17:05:52", [
+    ["Distribution", "Postponement announced", "2020-03-30", "Item 8.01",
+      "Inland moved the Q1 record date from March 31 to May 29 and expected payment from April 1 to June 1. The amount remained $0.226875 per share."]
+  ], "8-K", "SEC submission header");
+  receipt(inland, "0001564590-20-025110", "ck0001528985-10q_20200331.htm", "2020-05-13", "16:59:48", [
+    ["Distribution", "Declaration dates conflict", "2020-03-10", "Note 8 · Distributions",
+      "This quarterly report gives March 10 for the same Q1 declaration, where the annual report gives March 17. The amount and revised dates agree. Treat these as one distribution."]
+  ], "10-Q");
+  receipt(inland, "0001564590-20-027057", "ck0001528985-ex991_16.htm", "2020-05-27", "17:00:46", [
+    ["Distribution", "Rescinded", "2020-05-27", "Item 8.01 · Exhibit 99.1",
+      "Inland announced immediate rescission of the Q1 distribution and suspension of distributions. The June 1 payment schedule no longer applied."]
+  ], "8-K", "SEC submission header");
+  receipt(inland, "0001564590-20-040299", "ck0001528985-10q_20200630.htm", "2020-08-14", "16:21:53", [
+    ["Distribution", "Reversal confirmed", null, "Note 8 · Six months ended June 30",
+      "In thousands of USD, Inland recorded 8,173 declared and 8,173 rescinded. The full $8.173 million reversal offsets the Q1 declaration. The period also includes a separate $10.841 million payment."]
+  ], "10-Q");
+  receipt(inland, "0001564590-21-043049", "ck1528985-10q_20210630.htm", "2021-08-10", "15:43:26", [
+    ["Distribution", "Earlier payment identified", null, "Note 8 · Comparative footnotes 1 and 2",
+      "The $10.841 million paid in Q1 2020 related to the Q4 2019 distribution for December 31 holders. Inland again confirmed rescission of the Q1 2020 declaration."]
+  ], "10-Q");
+
+  receipt(ge, "0000040545-24-000040", "ex991spinapprovalpressrele.htm", "2024-02-29", "16:54:09", [
+    ["Distribution", "Spin-off approval announced", "2024-02-29", "Exhibit 99.1 · Distribution terms",
+      "GE announced a conditional spin-off of GE Vernova. March 19 holders were to receive one GE Vernova share per four GE shares before the April 2 open and retain their GE shares."]
+  ]);
+  receipt(ge, "0001193125-24-084038", "d792336d8k.htm", "2024-04-02", "06:42:06", [
+    ["Distribution", "Spin-off completed", "2024-04-02", "Introductory note",
+      "GE completed the separation at 00:10 ET. March 19 holders received one GE Vernova share per four GE shares. GE said it would pay cash for fractions. GEV identifies GE Vernova, a separate company."]
+  ]);
+
+  receipt(spruce, "0000950170-25-058863", "sprb-20250421.htm", "2025-04-25", "17:15:10", [
+    ["Suspension", "Notice received", "2025-04-22", "Item 3.01",
+      "Nasdaq scheduled a trading suspension for the April 29 open over the minimum bid price. Spruce appealed and expected OTC trading under SPRB."]
+  ]);
+  receipt(spruce, "0000950170-25-098340", "sprb-20250722.htm", "2025-07-24", "16:12:04", [
+    ["Split", "Ratio set", "2025-07-23", "Item 5.03",
+      "The board selected a 1-for-75 reverse split, effective August 4. Spruce anticipated split-adjusted trading on OTC Pink as SPRB on August 5 and cash for fractional shares."]
+  ]);
+  receipt({...spruce, symbol:"SPRBD"}, "0000950170-25-108888", "sprb-20250630.htm", "2025-08-14", "16:15:56", [
+    ["Suspension", "Descriptions conflict", "2025-04-29", "Note 1 and Part II · Risk factors",
+      "Note 1 describes a delisting. The risk factors describe a trading suspension and a June 9 letter accepting the appeal. A legal removal date remains unresolved."],
+    ["Symbol", "Adjusted trading confirmed", "2025-08-07", "Cover and Note 1",
+      "Spruce reported that trading after the 1-for-75 split began on OTCQB under SPRBD on August 7. Its July schedule had pointed to August 5 on OTC Pink under SPRB."]
+  ], "10-Q");
+  receipt(spruce, "0001193125-25-274234", "sprb-20250930.htm", "2025-11-10", "16:10:38", [
+    ["Symbol", "Nasdaq trading resumed", "2025-09-15", "Note 1 and Part II · Risk factors",
+      "Spruce reported that its common stock resumed trading on the Nasdaq Capital Market under SPRB after the OTCQB period. The two sections still differ on how to describe the April event."]
+  ], "10-Q");
+  receipt(spruce, "0001193125-26-345876", "sprb-20260630.htm", "2026-08-12", "09:10:42", [
+    ["Suspension", "Conflict repeated", "2025-04-29", "Note 1 and Part II · Risk factors",
+      "Note 1 calls the April 29, 2025 event a delisting. The risk factors describe a suspension and say Spruce received notice on June 9 that Nasdaq had accepted its appeal. No legal removal date is assigned."]
+  ], "10-Q");
+  receipt(spruce, "0001193125-26-452714", "sprb-20260930.htm", "2026-11-09", "08:10:34", [
+    ["Suspension", "Later disclosure", "2025-04-29", "Note 1 and Part II · Risk factors",
+      "Both sections now describe a Nasdaq suspension. Note 1 reports that OTC trading began under SPRB that day. This quarterly disclosure leaves the earlier wording on record."],
+    ["Split", "Legal and trading dates distinguished", "2025-08-04", "Note 1 · Reverse stock split",
+      "Spruce dates the 1-for-75 reverse split to August 4 and the first split-adjusted OTCQB trading to August 7 under SPRBD. It confirms Nasdaq trading resumed September 15, 2025."]
+  ], "10-Q");
+
+  receipt(bold, "0001193125-26-278570", "d159021d8k.htm", "2026-06-23", "08:30:21", [
+    ["Deal", "Agreement signed", "2026-06-22", "Item 1.01",
+      "Boundless agreed to acquire Serapha Bio through Boulder Merger Sub. The agreement called for Serapha to survive as a wholly owned subsidiary, subject to closing conditions."]
+  ]);
+  receipt(bold, "0001193125-26-374787", "d111273d8k.htm", "2026-08-28", "17:25:54", [
+    ["Deal", "Terms amended", "2026-08-28", "Item 1.01 · Amendment 1",
+      "The parties added exchange-ratio adjustments for Serapha restricted stock units and pre-funded warrants in place of shares above a holder’s ownership limit."]
+  ]);
+  receipt(bioxcel, "0001104659-26-120737", "tm2624733d2_8k.htm", "2026-10-30", "17:15:18", [
+    ["Suspension", "Issuer confirmed", "2026-09-08", "Cover footnote",
+      "BioXcel reported that Nasdaq trading stopped and OTC Pink trading began under BTAIQ. It reported no Nasdaq Form 25 as of this filing."]
+  ]);
+  receipt(rapid, "0001104659-26-128328", "tm2629893d1_8k.htm", "2026-11-16", "16:14:35", [
+    ["Deal", "Agreement signed", "2026-11-16", "Item 1.01",
+      "Rapid, Merck KGaA of Darmstadt, Germany, and EMD Holdings NewCo II agreed to a transaction including a conditional cash tender at $0.75 per Class A or B share."]
+  ]);
+  receipt(bx, "0001104659-26-129119", "tm2630073d1_nt10q.htm", "2026-11-17", "17:00:04", [
+    ["Name", "Legal change effective", "2026-11-13", "Part III",
+      "BioXcel Therapeutics became BX Liquidation, Inc. The issuer said FINRA and its transfer agent had yet to process the change. OTC Pink still quoted BTAIQ."]
+  ], "NT 10-Q");
+  receipt(bold, "0001193125-26-482926", "d16726d8k.htm", "2026-12-01", "07:33:24", [
+    ["Distribution", "Pre-closing dividend declared", "2026-11-30", "Item 8.01",
+      "The board declared a conditional special dividend for December 14 holders. The company estimated $2.10 to $2.25 per pre-split share and scheduled payment for December 17."]
+  ]);
+  receipt(bold, "0001193125-26-488904", "d172586d8k.htm", "2026-12-07", "07:23:44", [
+    ["Deal", "Share issuance approved", "2026-12-03", "Item 5.07 · Proposal 1",
+      "Boundless shareholders voted for issuing shares to Serapha holders in the proposed merger."],
+    ["Split", "Range approved", "2026-12-03", "Item 5.07 · Proposal 2",
+      "Shareholders approved one new share per 10 to 60 existing shares. The proposal left the final ratio to the board with Serapha’s agreement."]
+  ]);
+
+  receipt(bold, "0001193125-26-488904", "d172586dex991.htm", "2026-12-07", "07:23:44", [
+    ["Split", "Ratio set", "2026-12-04", "Exhibit 99.1 · Board decision",
+      "The board approved a final 1-for-30 ratio with Serapha’s agreement. Boundless expected the split to take legal effect on December 18 after paying the special dividend."],
+    ["Symbol", "Trading outlook issued", "2026-12-07", "Exhibit 99.1 · Expected start",
+      "Boundless expected the combined company to trade as Serapha Bio under AATD on December 21, subject to closing."]
+  ]);
+  receipt(rapid, "0001104659-26-135829", "tm2629893d6_8k.htm", "2026-12-09", null, [
+    ["Deal", "Tender accepted", "2026-12-09", "Item 2.01 · Offer",
+      "The purchaser accepted all shares validly tendered and not withdrawn. The depositary counted 35,543,518 Class A shares. The issuer described payment as pending."],
+    ["Deal", "Merger completed", "2026-12-09", "Item 2.01 · Merger",
+      "After the tender, the purchaser merged into Rapid. Rapid survived as a wholly owned subsidiary of Merck KGaA, Darmstadt, Germany."],
+    ["Suspension", "Expected", "2026-12-09", "Item 3.01",
+      "Rapid expected Nasdaq trading in Class A shares to stop before the open. This statement does not confirm a suspension."],
+    ["Form 25", "Issuer request", null, "Item 3.01",
+      "Rapid asked Nasdaq to file a removal notice for Class A common stock. Rapid separately stated its intention to file Form 15."]
+  ], "8-K", "Published filing metadata and SEC directory");
+  receipt({...rapid, symbol:""}, "0001354457-26-001155", "primary_doc.xml", "2026-12-09", null, [
+    ["Form 25", "Exchange notice signed", "2026-12-09", "Notification of removal · Class A",
+      "Nasdaq signed a Class A common stock notice under 17 CFR 240.12d2-2(a)(3). The XML gives no effective delisting or deregistration date."]
+  ], "25-NSE", "SEC directory");
+  receipt(bx, "0001104659-26-139112", "tm2632303d1_8k.htm", "2026-12-18", "16:05:22", [
+    ["Name", "FINRA processing reported", "2026-11-24", "Items 5.03 and 8.01",
+      "BX Liquidation reported that FINRA processed its name change effective November 24. The OTC Pink symbol remained BTAIQ."],
+    ["Symbol", "Plan effective", "2026-12-17", "Items 1.03 and 8.01",
+      "The plan cancelled common shares except as evidence of a distribution right. The issuer said OTC Pink quotation would end. No last trade is established."]
+  ], "8-K", "SEC submission header");
+  receipt(aatd, "0001193125-26-504504", "d208851d8k.htm", "2026-12-21", "09:25:08", [
+    ["Symbol", "Cover observation", null, "Cover and Item 8.01",
+      "Serapha Bio, formerly Boundless Bio, showed AATD on the Nasdaq Capital Market. The cover does not establish the first trading day."]
+  ]);
+  receipt(aatd, "0001193125-26-507016", "d103009d8k.htm", "2026-12-22", "17:17:24", [
+    ["Distribution", "Pre-closing dividend paid", "2026-12-17", "Introductory note · Dividend",
+      "Boundless paid December 14 holders $2.25 per pre-split share. The amount reached the high end of the estimate."],
+    ["Distribution", "Ex-dividend date", "2026-12-18", "Introductory note · Dividend",
+      "The issuer reports that Nasdaq set the ex-dividend date one business day after the payment date for this same pre-closing dividend."],
+    ["Split", "Reverse split effective", "2026-12-18", "Items 2.01 and 5.03",
+      "One new share for 30 existing Boundless shares (1-for-30) took legal effect at 08:45 ET before the merger."],
+    ["Deal", "Merger completed", "2026-12-18", "Introductory note and Item 2.01",
+      "The target survived as Serapha Bio Operating Company Corp., a wholly owned subsidiary. The exchange ratio was 0.2892 public-company shares per pre-merger Serapha share, subject to the filing’s terms."],
+    ["Name", "Legal change effective", "2026-12-18", "Item 5.03",
+      "The public issuer changed its name from Boundless Bio, Inc. to Serapha Bio, Inc. at 08:48 ET."],
+    ["Symbol", "Trading confirmed", "2026-12-22", "Cover and Item 2.01",
+      "The cover lists AATD. The issuer reported that trading on a post-split and post-merger basis began at the December 22 open."]
+  ]);
+  return rows.sort((a, b) => a.published.localeCompare(b.published));
+}
+
+function lifecycleSelection(before, through, query = "", kind = "", order = "Publication") {
+  if (typeof query !== "string" || query.length > 120 ||
+      !["", "Deal", "Distribution", "Split", "Name", "Symbol", "Suspension", "Form 25"].includes(kind) ||
+      !["Publication", "Event day"].includes(order))
+    throw Error("Check the issuer, event type and order.");
+  const match = query.trim().toUpperCase();
+  const numeric = /^\d+$/.test(match);
+  const eligible = disclosedLifecycle(before, through, numeric ? match : "");
+  // Resolve aliases only inside the eligible disclosures. Keep an exchange
+  // notice for a matched issuer even when the notice does not give a ticker.
+  const issuers = new Set(eligible.filter(r => !match || numeric || r.symbol === match ||
+    r.issuer.toUpperCase().includes(match)).map(r => r.cik));
+  const events = eligible.filter(r => issuers.has(r.cik) && (!kind || r.kind === kind));
+  if (order === "Event day")
+    events.sort((a, b) => (a.event_date || "9999-12-31").localeCompare(b.event_date || "9999-12-31"));
+  const visible = new Set(events.map(r => r.cik));
+  // These are observations in two specific report editions. They never join
+  // or alter live rows. Omission from an edition has no legal interpretation.
+  const snapshots = [];
+  function edition(utc, artifact, sha256, records) {
+    if (utc.slice(0, 10) > through) return;
+    for (const [cik, symbol, name, venue] of records) {
+      if (visible.has(cik)) snapshots.push({
+        utc, artifact, sha256, cik, symbol, name, venue, status:symbol ? "Present" : "Absent from report"
+      });
+    }
+  }
+  edition("2026-12-19T18:04:47.897358Z", "17322828925",
+    "791a76a0a761341753a9aa95e2a52a5b12fc844b896d6436bd1a040718429511", [
+      ["0001782303", "BOLD", "Boundless Bio, Inc.", "NASDAQ"],
+      ["0001380106", "RPID", "RAPID MICRO BIOSYSTEMS, INC.", "NASDAQ"]
+    ]);
+  edition("2026-12-25T16:48:51.919083Z", "17860068200",
+    "3e2b91f9166df393ddd1cd72fc4981682ae231f15badea8fb1accb3139192b16", [
+      ["0001782303", "BOLD", "Serapha Bio, Inc.", "NASDAQ"],
+      ["0001380106", "", "", ""]
+    ]);
+  return {events, snapshots};
+}
+
+function lifecyclePanel() {
+  const panel = tn("details", undefined, "health-section");
+  panel.id = "disclosure-lifecycle";
+  const controls = tn("div", undefined, "monitor-controls");
+  const through = tn("input"), query = tn("input"), kind = tn("select"), order = tn("select");
+  const status = tn("p", "", "val-note"), output = tn("div");
+  status.setAttribute("role", "status");
+  const before = report.as_of;
+  through.type = "date";
+  through.max = through.value = before;
+  query.type = "search";
+  query.placeholder = "Ticker, name or CIK";
+  query.maxLength = 120;
+  for (const value of ["", "Deal", "Distribution", "Split", "Name", "Symbol", "Suspension", "Form 25"])
+    kind.add(new Option(value || "All events", value));
+  for (const value of ["Publication", "Event day"]) order.add(new Option(value, value));
+  for (const [title, input] of [["Public through", through], ["Issuer history", query],
+      ["Event type", kind], ["Order by", order]]) {
+    const label = tn("label", title + " ");
+    label.append(input);
+    controls.append(label);
+    input.oninput = () => draw();
+  }
+  const save = tb("Export events", () => draw("events"));
+  const directory = tb("Export directory checks", () => draw("directory"));
+  controls.append(save, directory, tb("Reset history", () => {
+    through.value = before;
+    query.value = kind.value = "";
+    order.value = "Publication";
+    draw();
+  }));
+  function stack(head, ...lines) {
+    const cell = tn("div");
+    cell.append(tn("strong", head));
+    for (const line of lines) cell.append(tn("br"), line);
+    return cell;
+  }
+  function draw(download) {
+    output.replaceChildren();
+    save.disabled = directory.disabled = true;
+    let events, snapshots;
+    try {
+      if (report.as_of !== before) throw Error("Reopen the model after the report changes.");
+      ({events, snapshots} = lifecycleSelection(before, through.value, query.value, kind.value, order.value));
+    } catch (error) {
+      status.textContent = error.message;
+      return;
+    }
+    if (!events.length) {
+      status.textContent = "No selected disclosures match these filters.";
+      return;
+    }
+    const documents = new Set(events.map(r => r.source)).size;
+    status.textContent = events.length + (events.length === 1 ? " event" : " events") + " · " +
+      documents + (documents === 1 ? " SEC document" : " SEC documents") + " · " +
+      (order.value === "Publication" ? "Earliest publication first" : "Earliest event first, undated last");
+    if (snapshots.length) {
+      output.append(tn("h4", "Published directory checks"));
+      for (const s of snapshots) {
+        const entry = s.symbol ? [s.symbol, s.name, s.venue].join(" · ") : s.status;
+        output.append(tn("p", s.utc.slice(0, 10) + " · CIK " + s.cik + " · " + entry +
+          " · Archive " + s.artifact, "val-note"));
+      }
+      output.append(tn("p", "A report can retain an older ticker or omit an issuer. Neither establishes a trading or delisting date.", "val-note"));
+    }
+    const table = terminalTable(["Public day", "Issuer at disclosure", "Event and date", "What the source says", "Evidence"],
+      events.map(r => {
+        const links = [documentLink(r.accession, r.source), documentLink("Index", r.index)];
+        if (r.date_source !== r.index) links.push(documentLink("Date source", r.date_source));
+        return [
+          stack(r.published, r.filed ? "Filed " + r.filed : "Filing day unverified",
+            r.accepted ? "Accepted " + r.accepted.slice(11) : "Acceptance time unverified", r.verification),
+          stack(r.symbol || "No symbol stated", r.issuer, "CIK " + r.cik),
+          stack(r.kind, r.status, r.event_date || "Date unstated"),
+          r.description,
+          stack(r.form, r.section, "Filer · " + r.filer + " · " + r.filer_cik, ...links)
+        ];
+      }));
+    table.tabIndex = 0;
+    table.setAttribute("role", "region");
+    table.setAttribute("aria-label", "Corporate event evidence");
+    output.append(table);
+    save.disabled = false;
+    directory.disabled = !snapshots.length;
+    if (download === "events" || (download === "directory" && snapshots.length)) {
+      const records = download === "events" ? events : snapshots;
+      const fields = Object.keys(records[0]);
+      terminalCSV([["report_before", "public_through", ...fields],
+        ...records.map(r => [before, through.value, ...fields.map(key => r[key])])],
+        "corporate-" + download + "-" + through.value + ".csv");
+    }
+  }
+  panel.append(tn("summary", "Corporate events · distributions, mergers and listings"),
+    tn("p", "Selected SEC disclosures across issuers. No import required. Search a ticker or name to follow its issuer CIK across eligible filings. This review leaves listings, prices and forecasts unchanged.", "val-note"),
+    tn("p", "SEC evidence must be public before " + before + " and by the selected day. Directory checks use the report day. Acceptance times follow EDGAR. Same-day rows may lack a confirmed sequence.", "val-note"),
+    controls, status, output);
+  panel.ontoggle = () => { if (panel.open) draw(); };
   return panel;
 }
 
