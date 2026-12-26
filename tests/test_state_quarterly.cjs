@@ -67,3 +67,130 @@ for(const v of [NaN,Infinity,"1",null,-101,3.14]){
   assert.throws(()=>bad(rows),/observation/);
   assert.equal(get("2026-06-25","income","","high",rows).releases.length,2);
 }
+
+// Report-packaged BEA state releases. The built-in old quarterly archive still
+// works without a report packet, including all assertions above.
+const test=require("node:test");
+const {webcrypto}=require("node:crypto");
+const {reviewedStateReleases:verify}=vm.runInNewContext(
+  fs.readFileSync("research/economic_accounts.js","utf8")+";({reviewedStateReleases})",
+  {structuredClone,TextEncoder,crypto:webcrypto});
+const book=JSON.parse(fs.readFileSync("research/state_releases.json","utf8"));
+const asOf="2026-12-25";
+const run=(measure,day="2026-12-24",clock="23:59",scope="",order="high",ref="US")=>
+  read(asOf,day,measure,scope,order,data,book,clock,ref);
+
+test("eligible report prefixes and exact issue evidence",async()=>{
+  for(const [i,entry] of book.entries()){
+    const stamp=entry.published.slice(0,10),before=book.slice(0,i);
+    assert.equal((await verify(before,stamp)).length,i);
+    await assert.rejects(verify(book,stamp),/BEA/);
+  }
+  const original=structuredClone(book),copy=await verify(original,asOf);
+  original[0].rows[0][2]=0;
+  assert.equal(copy[0].rows[0][2],2.9);
+  const reversed=book.map(r=>Object.fromEntries(Object.entries(r).reverse()));
+  assert.equal((await verify(reversed,asOf)).length,3);
+  for(const bad of [null,false,[],{},[...book].reverse(),[...book,book[0]],[book[0],book[0],book[2]]])
+    await assert.rejects(verify(bad,asOf),/BEA/);
+  for(const change of [
+    a=>a[1].rows[8][2]=null,a=>a[0].rows[4][1]=false,a=>a[0].columns.reverse(),
+    a=>a[2].rows[3][0]="DC",a=>a[1].rows[5][3]=111.2,a=>a[2].rows.pop(),
+    a=>a[0].metro="",a=>a[2].published="2026-12-23T08:29-05:00",
+    a=>a[0].source="https://example.invalid",a=>a[1].revisions.realIncome="2020–2024"
+  ]){
+    const changed=structuredClone(book);change(changed);
+    await assert.rejects(verify(changed,asOf),/BEA/);
+  }
+});
+
+test("all six 08:30 Eastern releases, midnight cap and DST gap",()=>{
+  for(const [measure,dates] of [
+    ["gdp",["04-09","06-25","09-30","12-23"]],["income",["04-09","06-25","09-30","12-23"]],
+    ["realPce",["02-19","12-10"]],["realIncome",["02-19","12-10"]],["rpp",["02-19","12-10"]]
+  ]){
+    for(const [i,d] of dates.entries()){
+      const day="2026-"+d;
+      const prior=run(measure,day,"08:29"),at=run(measure,day,"08:30");
+      assert.equal(prior.releases.length,i);
+      assert.equal(at.releases.length,i+1);
+      assert.equal(at.releases[i].published,day+"T08:30"+(["02","12"].includes(d.slice(0,2))?"-05:00":"-04:00"));
+      assert.equal(read(day,day,measure,"","high",data,book,"00:00").releases.length,i);
+      assert.ok(!JSON.stringify(csv(prior)).includes(at.releases[i].source));
+      assert.ok(!JSON.stringify(prior.notes).includes(at.releases[i].issue));
+    }
+  }
+  assert.equal(run("gdp",asOf,"00:00").releases.length,4);
+  for(const [date,clock] of [[asOf,"00:01"],["2026-03-08","02:30"],["2026-03-09","02:60"],
+    ["2026-02-30","12:00"],["2026-02-19",""],["2026-02-19","8:30"],["2026-02-19","24:00"]])
+    assert.throws(()=>run("gdp",date,clock),/cutoff|daylight/);
+  assert.throws(()=>run("__proto__"),/measure/);
+  assert.throws(()=>run("rpp",undefined,undefined,"","name","XX"),/comparison/);
+  assert.equal(run("realPce","2026-03-08","03:00").releases.length,1);
+  assert.equal(run("gdp",undefined,undefined,"KS").rows[0].gap,-3);
+  assert.equal(run("income",undefined,undefined,"KS").rows[0].gap,-4.2);
+  assert.equal(run("rpp",undefined,undefined,"IA","name","CA").rows[0].gap,-10.4);
+  assert.match(run("realIncome").notes[1].label,/2021–2024.*2009–2024/);
+  assert.match(run("realIncome").notes[2].label,/discontinued.*portions/);
+  assert.match(run("income").notes.at(-1).label,/2026 Q1 and Q2/);
+  assert.match(run("gdp").notes[0].label,/2\.5%.*2\.1%/);
+});
+
+test("published benchmarks, range, signs, code mapping and CSV parity",()=>{
+  for(const [issue,key,us,hi,max,lo,min,up,flat,page] of [
+    [0,"realPce",2.9,"MA",5.3,"MT",-0.2,49,1,1],
+    [0,"realIncome",2.9,"CA",5.5,"ND",-2.2,47,0,2],
+    [0,"rpp",100,"CA",110.7,"AR",86.9,17,2,3],
+    [1,"realPce",2.6,"FL",5.6,"NE",-0.1,48,1,1],
+    [1,"realIncome",2.5,"WV",5.7,"IA",-0.6,48,0,2],
+    [1,"rpp",100,"CA",111.3,"AR",86.1,18,0,3],
+    [2,"gdp",4.3,"ND",8.8,"KS",1.3,51,0,4],
+    [2,"income",4.3,"SC",6.8,"KS",0.1,51,0,5]
+  ]){
+    const r=book[issue],day=r.published.slice(0,10),v=run(key,day,"08:30");
+    const delta=key==="rpp"?100:0,lines=csv(v),last=v.releases.length-1;
+    assert.equal(v.benchmark[last],us);
+    assert.equal(v.rows.length,51);
+    assert.equal(v.rows[0].code,hi);
+    assert.equal(v.rows[0].values[last],max);
+    assert.equal(run(key,day,"08:30","","low").rows[0].code,lo);
+    assert.equal(v.rows.at(-1).values[last],min);
+    assert.equal(v.rows.filter(o=>o.values[last]>delta).length,up);
+    assert.equal(v.rows.filter(o=>o.values[last]===delta).length,flat);
+    assert.equal(lines.length,1+51*(last+1));
+    for(const row of lines.slice(1)){
+      assert.equal(row.length,lines[0].length);
+      assert.equal(row[6],Number((row[4]-row[5]).toFixed(1)));
+      assert.equal(row[11],day+"T08:30");
+      assert.equal(row[12],asOf);
+      if(row[3]!==r.period)continue;
+      const entry=r.rows.find(o=>o[0]===row[0]);
+      assert.equal(row[4],entry[r.columns.indexOf(key)+1]);
+      assert.equal(row[5],us);
+      assert.equal(row[8],r.source+"#page="+page);
+      assert.equal(row[9],r.issue);
+      assert.equal(row[10],r.published);
+      assert.match(row[13],key==="rpp"?/100 each year/:issue===2?/SAAR/:/real total/);
+    }
+  }
+  const dc=run("realIncome",undefined,undefined,"DC");
+  assert.equal(dc.rows[0].values.join(),"4.6,2.5");
+  assert.equal(run("realPce",undefined,undefined,"SD").rows[0].values[1],0);
+  assert.equal(run("rpp",undefined,undefined,"KY").rows[0].values.join(),"90.2,90.8");
+});
+
+test("all two-state same-year price comparisons use the selected reference and year",()=>{
+  for(const [reference] of data){
+    const view=run("rpp",undefined,undefined,"","high",reference);
+    const exported=csv(view);
+    for(const row of exported.slice(1)){
+      const year=String(row[3]),r=book.find(o=>o.period===year);
+      const price=r.rows.find(o=>o[0]===reference)[3];
+      assert.equal(row.at(-3),reference);
+      assert.equal(row.at(-2),price);
+      const exact=100*(row[4]/price-1);
+      assert.ok(Math.abs(row.at(-1)-exact)<=0.05000001);
+      assert.equal(row.at(-1),view.rows.find(o=>o.code===row[0]).relative[year==="2024"?0:1]);
+    }
+  }
+});
