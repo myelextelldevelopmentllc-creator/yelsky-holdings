@@ -1311,8 +1311,12 @@ function annualReceipts(row,cutoff) {
         Number(receipt.accession.slice(0,10))>0 && Number(receipt.accession.slice(-6))>0;
       if(!ok || Object.hasOwn(h.annual_exclusions||{},key)) {
         const held=h.annual_exclusions?.[key];
-        lines.push({section,key,value:null,...(held?{reason:held==="conflicting_annual_observations"?
-          "Conflicting observations":"Unverified observation"}:{})});
+        lines.push({section,key,value:null,...(held?{reason:held==="segment_only"?"Segment revenue":
+          held==="conflicting_annual_observations"?"Conflicting observations":"Unverified observation"}:{})});
+        continue;
+      }
+      if(key==="revenue" && typeof issuerRevenueEligible==="function" && !issuerRevenueEligible(row.cik,h,cutoff)) {
+        lines.push({section,key,value:null,reason:"Issuer revenue withheld"});
         continue;
       }
       const {tag,filed,accession}=receipt;
@@ -1491,7 +1495,8 @@ function sourcedGrowth(row) {
 function statementDefaults(row) {
   const v=row.metrics, inputs={...row.model.defaults};
   if (Object.hasOwn(inputs,"revenue_growth")) inputs.revenue_growth=sourcedGrowth(row);
-  inputs.da_ratio=Number.isFinite(v.depreciation_amortization)?v.depreciation_amortization/v.revenue:null;
+  inputs.da_ratio=Number.isFinite(v.depreciation_amortization) && Number.isFinite(v.revenue) && v.revenue>0
+    ?v.depreciation_amortization/v.revenue:null;
   inputs.capex_ratio=Number.isFinite(v.capex) && v.capex>=0 && Number.isFinite(v.revenue) && v.revenue>0
     ?v.capex/v.revenue:null;
   if (publishedStatementFCF(v)===null) inputs.fcff_to_nopat=null;
@@ -1522,6 +1527,7 @@ function filedComparison(years,index,section) {
     return {name,unit,a,b,pairs,delta:Number.isFinite(delta)?delta:null,
       growth:Number.isFinite(growth)?growth:null,
       reason:pairs.flat().some(r=>r?.reason==="Incompatible receipt")?"Incompatible receipt":
+        pairs.flat().some(r=>["Segment revenue","Issuer revenue withheld"].includes(r?.reason))?"Issuer revenue withheld":
         missing?"Missing input":different?"Tag changed":misaligned?"Fiscal start differs":
         changed?"Reporting scope changed":!Number.isFinite(delta)?"Unavailable":""};
   }
@@ -1902,6 +1908,8 @@ function mountAnnualReceipts(root,row,cutoff) {
     const format=n=>n===null?"—":n.toLocaleString("en-US",{maximumFractionDigits:2});
     output.append(valElement("p",row.ticker+" · SEC annual USD · filed before "+cutoff+
       " · Selected lines only. Missing values or incomplete filing receipts are withheld. Free cash flow requires a nonnegative PP&E payment.","val-note"));
+    if (current.lines.some(r=>["Segment revenue","Issuer revenue withheld"].includes(r.reason)))
+      output.append(valElement("p","Issuer revenue withheld. Inspect the issuer and segment figures in the annual accounts before comparing years.","val-note"));
     compareLabel.hidden=section.value==="Factors" || section.value==="Mix";
     if(section.value==="Mix") {
       if(current.presentation) output.append(presentationNote(current.presentation));
