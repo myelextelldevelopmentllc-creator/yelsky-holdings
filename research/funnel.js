@@ -359,9 +359,10 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
   // discontinued business, but opening assets can still include it.
   const turnoverScope=receipts[0]?.mixedScope || receipts[1]?.mixedScope;
   const zScope=receipts[0]?.mixedScope || receipts[0]?.operatingScope;
+  const pensionScope=diagnosticPensionScope(periods,cutoff,cik,receipts);
   const flags=[
     ["Positive ROA",compare(roa(0),0)],["Positive operating cash",compare(a.operating_cash,0)],
-    ["ROA improved",compare(roa(0),roa(1))],
+    ["ROA improved",!pensionScope && comparable("net_income")?compare(roa(0),roa(1)):null],
     ["Cash exceeds income",together(0,"operating_cash","net_income")?compare(a.operating_cash,a.net_income):null],
     ["Lower noncurrent debt / average assets",compare(debtRatio(1),debtRatio(0))],
     ["Higher current ratio",compare(current(0),current(1))],
@@ -383,7 +384,7 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
   // withhold changes, while each comparable year's amount remains visible.
   const cashChecks=annualCashChecks(periods,cutoff,cik,receipts);
   return {period:periods[0].period_end,prior:periods[1]?.period_end,cashChecks,flags,score,z,evidence,
-    driverReason:drivers.reason,turnoverScope,zScope,values:[
+    driverReason:drivers.reason,turnoverScope,zScope,pensionScope,values:[
     ["Current ratio",current(0)],["Working capital · USD",wc],
     ["Operating income / interest",together(0,"operating_income","interest_expense")?
       ratio(a.operating_income,a.interest_expense):null],
@@ -434,13 +435,16 @@ function annualCashChecks(history,cutoff,cik,checked) {
   }
   const receipts=checked ?? (typeof annualReceipts==="function" ?
     annualReceipts({cik,history:years},cutoff) : null);
+  const pensionScope=diagnosticPensionScope(years,cutoff,cik,receipts);
   function read(i,name){
     const prior=name==="prior_assets", key=prior?"assets":name;
     const j=i+Number(prior), y=years[j], proof=y?.evidence?.[key], value=y?.values?.[key];
     if(receipts) {
-      const r=receipts[j], line=r?.lines.find(l=>l.key===key);
+      const r=receipts[j], line=r?.lines?.find(l=>l.key===key);
       if(!line?.url || r.period!==y?.period_end || line.value!==value ||
-          line.accession!==proof?.accession || line.filed!==proof?.filed) return null;
+          line.accession!==proof?.accession || line.filed!==proof?.filed || line.tag!==proof?.tag ||
+          (line.start??null)!==(proof?.start??y?.period_starts?.[key]??null) ||
+          line.form!==proof?.form) return null;
     }
     if (!Number.isFinite(value) || !tags[key].includes(proof?.tag) || !valid(proof.filed) ||
         proof.filed<y.period_end || proof.filed>=cutoff || typeof proof.accession!=="string" ||
@@ -497,6 +501,8 @@ function annualCashChecks(history,cutoff,cik,checked) {
     const now=cell(0), prior=cell(1);
     let reason=now.reason || (!years[1]?"No adjacent year":prior.reason);
     if(!reason && wrongIssuer(years[2]) && prior.inputs.some(x=>x.start!=null)) reason="Issuer mismatch";
+    if(!reason && keys.includes("net_income") && pensionScope)
+      reason="Pension accounting basis differs or is unverified";
     if(!reason && keys.some(key=>receipts?.[0]?.presentation?.fields.includes(key)))
       reason="Reporting scope changed";
     if(!reason && now.inputs.some((x,i)=>x.tag!==prior.inputs[i].tag)) reason="Tag changed";
@@ -507,6 +513,45 @@ function annualCashChecks(history,cutoff,cik,checked) {
     if(!reason && !Number.isFinite(change)) reason="Outside numeric range";
     return {label,unit,now,prior,change:reason?null:change,reason:reason||""};
   });
+}
+
+// The annual note can affect the comparison of earnings even when neither
+// cash nor total assets changed. Validate the pair again when a caller
+// supplies cached receipts without the presentation metadata.
+function diagnosticPensionScope(years,cutoff,cik,receipts) {
+  if(cik!=="0000066740" || cutoff<="2022-02-09" || years.length<2 ||
+      !["2019-12-31","2020-12-31","2021-12-31"].includes(years[0].period_end)) return null;
+  if(receipts && ![0,1].every(i=>receipts[i]?.period===years[i].period_end &&
+      receipts[i]?.lines?.some(l=>l.key==="net_income" && l.url))) return null;
+  if(receipts && typeof pensionComparison==="function" && typeof annualPresentationColumns==="function") {
+    const check=pensionComparison(annualPresentationColumns(cik),years[0].period_end,years[1].period_end,
+      receipts[0].lines,receipts[1].lines,cutoff);
+    return check?.fields.includes("net_income")?check:null;
+  }
+  // Standalone cash checks have no Terminal annual reader. Only the
+  // net-income columns reviewed in PENSION_PRESENTATION.md can be matched.
+  const editions={
+    "0001558370-20-000581":["2020-02-06",2019,0],
+    "0001558370-21-000737":["2021-02-04",2020,0],
+    "0000066740-22-000010":["2022-02-09",2021,1],
+    "0000066740-23-000014":["2023-02-08",2022,1],
+    "0000066740-24-000016":["2024-02-07",2023,1]
+  };
+  const amounts=[{2018:5349,2019:4570,2020:5384},{2019:4517,2020:5449,2021:5921}];
+  const basis=y=>{
+    const r=y.evidence?.net_income, year=Number(y.period_end.slice(0,4));
+    if(!Object.hasOwn(editions,r?.accession)) return null;
+    const [filed,last,version]=editions[r.accession];
+    const start=r.start??y.period_starts?.net_income;
+    return r.filed===filed && r.filed<cutoff && (r.form===undefined || r.form==="10-K") &&
+      y.period_end===year+"-12-31" && year<=last && year>=last-2 &&
+      (start==null || start===year+"-01-01") &&
+      y.values?.net_income===amounts[version][year]*1e6?version:null;
+  };
+  const a=basis(years[0]), b=basis(years[1]);
+  if(a!==null && a===b) return null;
+  return {kind:"pension",fields:["net_income"],filed:"2022-02-09",accession:"0000066740-22-000010",
+    source:"https://www.sec.gov/Archives/edgar/data/66740/000006674022000010/R11.htm"};
 }
 
 // The number of rendered options is bounded. Every matching listing is
@@ -595,10 +640,22 @@ function initAnnualDiagnostics() {
     const fmt=n=>Number.isFinite(n)?n.toLocaleString("en-US",{maximumFractionDigits:5}):"—";
     const evidence=tn("details");
     evidence.append(tn("summary","Inspect dated inputs"),terminalTable(
-      ["Fiscal end","Measure","USD","SEC tag","Filed","Accession"],result.evidence));
+      ["Fiscal end","Measure","USD","SEC tag","Filed","Accession"],
+      result.evidence.map(([end,key,amount,...receipt])=>
+        [end,key,amount.toLocaleString("en-US",{maximumFractionDigits:20}),...receipt])));
     output.append(tn("h3",row.ticker+" · Fiscal year ending "+result.period+" · SEC cutoff before "+report.as_of),
       terminalTable(result.values.map(v=>v[0]),[result.values.map(v=>fmt(v[1]))]),evidence);
     if(result.driverReason) output.append(tn("p","DuPont ROE withheld · "+result.driverReason,"val-note"));
+    if(result.pensionScope) {
+      const note=tn("p","ROA improvement and F-score withheld. 3M revised its pension accounting. "+
+        "Changes in cash conversion and accruals also require two earnings figures on the same basis. ","val-note");
+      const source=tn("a","Pension accounting · filed "+result.pensionScope.filed);
+      source.href=result.pensionScope.source;
+      source.target="_blank";
+      source.rel="noopener noreferrer";
+      note.append(source);
+      output.append(note);
+    }
     const restricted=result.zScope || result.turnoverScope;
     if(restricted) {
       output.append(mixedScopeNote(restricted));
@@ -634,7 +691,8 @@ function initAnnualDiagnostics() {
     output.append(tn("h3","Piotroski F-score · "+(result.score===null?"Incomplete":result.score+" / 9")+
       "   |   Altman Z proxy · "+(mfg?fmt(result.z):"Manufacturing only")),
       terminalTable(["Signal","Result"],result.flags.map(([label,v])=>[label,
-        v===null?(label==="Asset turnover improved" && result.turnoverScope?"Withheld":"Missing"):v?"Yes":"No"])),
+        v===null?(label==="Asset turnover improved" && result.turnoverScope ||
+          label==="ROA improved" && result.pensionScope?"Withheld":"Missing"):v?"Yes":"No"])),
       tn("p","Analyst inputs apply only to this fiscal year. ROA and F-score turnover use opening assets. A reported fiscal start must follow the opening balance by one day. Noncurrent debt must be nonnegative in both years and uses average assets. DuPont uses average assets and equity. Altman uses the public manufacturing weights with operating income as an EBIT proxy. A dash indicates missing or incompatible inputs. Scores are screening aids.","val-note"));
   }
   async function fetchHistory() {
