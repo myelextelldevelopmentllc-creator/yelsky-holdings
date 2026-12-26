@@ -70,7 +70,9 @@ function financialWorkbook(sections,company,asOf,filings=false){
   }
   return storedZip(files);
 }
-function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
+// The trend, table and workbook must agree even when history loads
+// after the summary row was checked. Do not modify the filing packet.
+function reviewedStatementHistory(row,asOf=null){
   let history=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence,period_starts:row.period_starts}]).slice(0,5).reverse();
   if (typeof report!=="undefined" && report.sec_issuers) {
     // Apply the same public receipt checks to displayed history and the
@@ -95,6 +97,10 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
       return {period_end:h.period_end,values,evidence};
     });
   }
+  return history.map(h=>({...h,values:{...h.values,free_cash_flow:publishedStatementFCF(h.values)}}));
+}
+function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
+  const history=reviewedStatementHistory(row,asOf);
   const groups=[['Income statement',[['Revenue','revenue'],['Cost of revenue','cost_of_revenue'],['Gross profit','gross_profit'],['Research and development','research_development'],['Selling, general and administrative','selling_general_administrative'],['Operating income','operating_income'],['Interest expense','interest_expense'],['Income before tax','pretax_income'],['Income tax expense','tax_expense'],['Net income','net_income']]],['Balance sheet',[['Cash and equivalents','cash'],['Current assets','current_assets'],['Property, plant and equipment, net','property_plant_equipment'],['Total assets','assets'],['Current liabilities','current_liabilities'],['Current portion of long-term debt','debt_current'],['Noncurrent long-term debt','debt_noncurrent'],['Total liabilities','liabilities'],["Stockholders’ equity",'equity'],['Retained earnings','retained_earnings']]],['Cash flow statement',[['Operating cash flow','operating_cash'],['Depreciation and amortization','depreciation_amortization'],['Capital expenditure (cash outlay)','capex'],['Investing cash flow','investing_cash'],['Financing cash flow','financing_cash'],['Free cash flow (CFO − capex)','free_cash_flow']]]];
   const sections=groups.map(([title,keys])=>({title,headers:['USD in millions',...history.map(h=>h.period_end||'Unavailable')],rows:keys.map(([name,key])=>({cells:[name,...history.map(h=>valueCell(key==="free_cash_flow"?publishedStatementFCF(h.values):h.values[key]))],total:['net_income','assets','liabilities','equity','free_cash_flow'].includes(key)}))}));
   const balances=history.map(h=>{const v=h.values;return ['assets','liabilities','equity'].every(k=>Number.isFinite(v[k]))?v.assets-v.liabilities-v.equity:null;});
@@ -600,7 +606,12 @@ function renderValuationStudio(){
       const checks=valElement('details'),checkSummary=valElement('summary','Accounting verification checks');checks.append(checkSummary);for(const check of row.accounting_checks||[])checks.append(line(check.name,check.status+(Number.isFinite(check.difference)?' · difference '+money(check.difference):'')));checks.append(valElement('p','These checks identify missing inputs and accounting inconsistencies; they do not certify a model or replace review of original filings.','val-note'));sectionsHost.append(checks);
       if(row.market_cap_provenance)sectionsHost.append(valElement('p','Market-cap basis: '+row.market_cap_provenance.source+(row.market_cap_provenance.estimated?' · estimate; reported shares '+row.market_cap_provenance.shares_date+', filed '+row.market_cap_provenance.shares_filed+'. Not diluted valuation shares.':''),'val-note'));
       sectionsHost.append(action('Review 10-Q & assumptions', () => { tab('10-Q & assumptions'); tabs.children[pages.indexOf('10-Q & assumptions')].focus(); }));
-      const history=row.history?.map(h=>({...h,values:{...h.values,free_cash_flow:publishedStatementFCF(h.values)}}));
+      const history=reviewedStatementHistory(row,report.as_of);
+      const withheld=history.filter(h=>h.values.free_cash_flow==null && row.history?.some(source=>
+        source?.period_end===h.period_end && Number.isFinite(source.values?.free_cash_flow)));
+      if (withheld.length) sectionsHost.append(valElement("p",
+        "Free cash flow withheld for "+withheld.map(h=>h.period_end).join(", ")+
+        ". Check the fiscal periods, filing receipts and cash outlay in Historical statements.","val-note"));
       appendFinancialTrend(sectionsHost,{...row,history});
     }
     if (publishedStatementFCF(row.metrics)===null && ["Overview","Historical statements","Assumptions & forecast","10-Q & assumptions"].includes(active))
