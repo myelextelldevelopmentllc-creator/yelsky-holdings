@@ -1269,8 +1269,9 @@ function annualReceipts(row,cutoff) {
     new Date(s).toISOString().slice(0,10)===s;
   const validIssuer=id=>(typeof id==="string" || Number.isSafeInteger(id)) && /^\d{1,10}$/.test(id) && Number(id)>0;
   if(!day(cutoff) || !validIssuer(row.cik)) throw Error("Invalid issuer or cutoff.");
-  // The initial per-period receipt pass has no pair to compare. Defer
-  // reading the presentation catalogue until the series is assembled.
+  // Check known dates and columns even for a single year. Only a series
+  // needs the separate, dated comparison between reporting scopes.
+  const columns=typeof annualPresentationColumns==="function"?annualPresentationColumns(row.cik):null;
   const scope=row.history?.length>1 && typeof annualPresentationReview==="function" ?
     annualPresentationReview(row.cik,cutoff) : null;
   const tags=statementTags(), knownTags=new Set(Object.values(tags).flat());
@@ -1315,6 +1316,7 @@ function annualReceipts(row,cutoff) {
         continue;
       }
       const {tag,filed,accession}=receipt;
+      const reviewed=columns?presentationColumnDay(columns,period,key):null;
       const url="https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm";
       // The SEC builder preserves proved duration starts separately on
       // each year. Reconcile both representations before deriving ratios.
@@ -1333,6 +1335,8 @@ function annualReceipts(row,cutoff) {
           !Object.hasOwn(receipt,"start") && !Object.hasOwn(h.period_starts||{},key):
           day(receipt.start) && (h.period_starts===undefined || published===receipt.start));
       const comparable=agrees && (h.cik===undefined || validIssuer(h.cik) && Number(h.cik)===Number(row.cik)) &&
+        (!reviewed || reviewed<cutoff) &&
+        (!columns || matchesPresentationColumn(columns,period,key,receipt,value,start)) &&
         (published==null || published===start) &&
         (receipt.cik==null || validIssuer(receipt.cik) && Number(receipt.cik)===Number(row.cik)) &&
         (!knownTags.has(tag) || tags[key]?.includes(tag)) &&
@@ -1349,7 +1353,8 @@ function annualReceipts(row,cutoff) {
       }
       values[key]=value;
       const origin=bound?originFor(h,key,filed):null;
-      lines.push({section,key,value,tag,filed,accession,url,comparable,start,form:receipt.form,origin});
+      lines.push({section,key,value,tag,filed,accession,url,comparable,start,form:receipt.form,origin,
+        ...(reviewed && filed<reviewed?{reviewed}:{})});
     }
     return {period,lines,values};
   });
@@ -1408,25 +1413,21 @@ function annualReceipts(row,cutoff) {
 // Withhold only a derived comparison that crosses this presentation break.
 // The annual lines themselves remain eligible for same-period analysis.
 function differentAnnualPresentation(review,period,prior,key,current,previous) {
-  if (!review || !review.fields.includes(key) || !current?.accession || !previous?.accession ||
-      ![period,prior].some(p=>review.periods.includes(p))) return false;
+  if (!review || !review.fields.includes(key) || !current?.accession || !previous?.accession) return false;
+  const [original,later]=review.columns[key];
+  const covered=end=>Object.hasOwn(original,end) || Object.hasOwn(later,end);
+  if (![period,prior].some(covered)) return false;
   // A later amendment can still carry the earlier amount. Match each
-  // observation to the actual comparative columns before using its date.
+  // observation to its column. Two unknown amounts in one amendment
+  // cannot establish the scope of either amount.
   function basis(line,end) {
-    const [original,later]=review.columns[key];
+    if (!covered(end)) return end<review.periods[0] ? "original" : "later";
     const old=original[end]===line.value, revised=later[end]===line.value;
-    if (line.accession===review.original)
-      return old && line.filed===review.originalFiled ? "original" : "conflict";
-    if (line.accession===review.accession)
-      return revised && line.filed===review.filed ? "later" : "conflict";
-    if (revised && !old) return line.filed>=review.filed ? "later" : "conflict";
-    return old && !revised ? "original" : "unknown";
+    if (revised && !old && line.filed>=review.filed) return "later";
+    return old && !revised ? "original" : null;
   }
   const a=basis(current,period),b=basis(previous,prior);
-  if (a==="conflict" || b==="conflict") return true;
-  if (a==="unknown" || b==="unknown")
-    return current.accession!==previous.accession || current.filed!==previous.filed;
-  return a!==b;
+  return !a || !b || a!==b;
 }
 
 function presentationNote(review) {
@@ -1739,7 +1740,8 @@ function publishedIssuerDebt(panel) {
 function annualFactorView(years,through,before) {
   return years.filter(y=>y.period<=through && y.period<before).map((y,i,list)=>{
     const prev=list[i+1];
-    const line=(year,key)=>year?.lines.find(r=>r.key===key && r.url && r.filed<before && Number.isFinite(r.value));
+    const line=(year,key)=>year?.lines.find(r=>r.key===key && r.url && r.filed<before &&
+      (!r.reviewed || r.reviewed<before) && Number.isFinite(r.value));
     const rev=line(y,"revenue"), income=line(y,"operating_income"), cash=line(y,"operating_cash"),
           capex=line(y,"capex"), net=line(y,"net_income"), assets=line(y,"assets"),
           liabilities=line(y,"liabilities"), prior=y.prior===prev?.period?line(prev,"revenue"):null;

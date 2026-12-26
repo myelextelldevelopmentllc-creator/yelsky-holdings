@@ -75,6 +75,8 @@ def check(browser, origin, width):
         scope.select_option("all")
         query.fill("net income")
         expect(panel.locator("tbody tr").first).to_contain_text("-144,000,000")
+        query.fill("ResearchAndDevelopmentExpense")
+        assert cells.all_inner_texts()[1:5] == ["800,000,000", "1,200,000,000", "—", "—"]
         view.select_option("Factors")
         factor = panel.locator("tbody tr").first
         expect(factor.locator("td").nth(1)).to_have_text("—")
@@ -97,6 +99,9 @@ def check(browser, origin, width):
         query.fill("RevenueFromContractWithCustomerExcludingAssessedTax")
         expect(panel.locator("tbody tr").first).to_contain_text("-5.93")
         expect(panel).not_to_contain_text("Reporting scope changed")
+        query.fill("ResearchAndDevelopmentExpense")
+        assert cells.all_inner_texts()[1:4] == ["700,000,000", "800,000,000", "-100,000,000"]
+        expect(cells.nth(4)).to_contain_text("-12.5")
         period.select_option("2021-12-31")
         query.fill("RevenueFromContractWithCustomerExcludingAssessedTax")
         expect(panel.locator("tbody tr").first).to_contain_text("+9.85")
