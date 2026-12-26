@@ -4012,6 +4012,58 @@ function statementBridges(before, through, {kind="ellomay", knownThrough=null,
   return {...review, old, now, rows};
 }
 
+// This index identifies reviewed, dated presentation changes. A shared SEC
+// tag, an issuer name or the size of a change cannot establish a scope break.
+// The affected fields below are the lines re-presented in both income
+// statements. Net income attributable to the parent retains both operations.
+const annualPresentationReviews = Object.freeze({
+  "0000066740": Object.freeze({
+    kind:"3m", original:"0000066740-24-000016", revision:"0000066740-25-000006",
+    // R3 in each filing, USD millions, most recent first. The endpoints are
+    // important when 2024 continuing sales meet original 2023 sales, or
+    // continuing 2022 sales meet original 2021 sales. See SALES_REPRESENTATIONS.md.
+    columns:()=>({
+      cost_of_revenue:[[18477,19232,18795],[14447,14983,15853]],
+      selling_general_administrative:[[21526,9049,7197],[4221,19198,7232]],
+      research_development:[[1842,1862,1994],[1085,1154,1160]],
+      operating_income:[[-9128,6539,7369],[4822,-10689,4369]],
+      pretax_income:[[-9688,6392,7204],[4819,-11271,4204]],
+      tax_expense:[[-2691,612,1285],[804,-2867,188]]
+    })
+  })
+});
+
+// Called by the USD annual filing reader, with an exclusive public cutoff.
+// Derive the affected years from the checked same-period reconciliation.
+// Never send a future edition to an earlier comparison or factor view.
+function annualPresentationReview(cik,before) {
+  if (!(typeof cik==="string" || Number.isSafeInteger(cik)) || !/^\d{1,10}$/.test(cik) ||
+      !terminalFilingDay(before) || before<"1900-01-01") return null;
+  const id=String(cik).padStart(10,"0"), spec=annualPresentationReviews[id];
+  if (!spec) return null;
+  const through=new Date(Date.parse(before)-86400000).toISOString().slice(0,10);
+  const study=statementBridges(before,through,{kind:spec.kind});
+  if (!study) return null;
+  const {old,now,rows}=study;
+  if (old.cik!==id || now.cik!==id || old.accession!==spec.original || now.accession!==spec.revision ||
+      now.form!=="10-K" || now.standard!=="US GAAP" || now.currency!=="USD" || !now.reconciliation)
+    throw Error("Check the original and revised annual filing scopes.");
+  const periods=rows.filter(r=>r.excluded>0 && r.recast===-r.excluded && r.earlier-r.excluded===r.prior)
+    .map(r=>(r.year-1)+"-12-31");
+  if (!periods.length) throw Error("Check the evidence for discontinued operations.");
+  const values={revenue:[old.total,now.total],...spec.columns()};
+  const columns={};
+  for (const [key,editions] of Object.entries(values)) {
+    columns[key]=editions.map((amounts,index)=>{
+      const edition=index ? now : old;
+      return Object.fromEntries(amounts.map((n,j)=>[(Number(edition.end.slice(0,4))-j)+edition.end.slice(4),
+        n*edition.scale]));
+    });
+  }
+  return {fields:Object.keys(columns),columns,periods,original:old.accession,originalFiled:old.filed,
+    accession:now.accession,filed:now.filed,source:now.reconciliation};
+}
+
 function statementBridgeCSV(study) {
   const {kind,old,now,rows} = study;
   const heads = prefix => ["Filed","EDGAR accepted","Recorded UTC","Accession","Index","Original",
