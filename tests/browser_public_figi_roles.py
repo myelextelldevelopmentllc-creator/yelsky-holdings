@@ -53,7 +53,7 @@ def check(browser, origin, width):
         blocked.clear()
         toggle.click()
         expect(toggle).to_have_attribute("aria-expanded", "true")
-        expect(rows).to_have_count(8)
+        expect(rows).to_have_count(9)
         expect(status).to_contain_text("OpenFIGI reviewed 2026-12-26")
         expect(group).to_contain_text("cannot establish assignment")
         expect(group.locator("a[href='https://www.openfigi.com/api/documentation']")).to_have_count(5)
@@ -62,7 +62,7 @@ def check(browser, origin, width):
         links = group.locator("a[href*='/id/']")
         assert links.evaluate_all("list => list.map(x => x.href)") == [
             "https://www.openfigi.com/id/"+value
-            for value in ("BBG000BLNNH6", "BBG00W5FR2T5", "BBG01X4QY3R1", "BBG000H4FSM0")]
+            for value in ("BBG000BLNNH6", "BBG00W5FR2T5", "BBG01X4QY3R1", "BBG01J1GXZF0", "BBG000H4FSM0")]
         assert group.locator("a").evaluate_all(
             "list => list.every(x => x.target === '_blank' && x.rel === 'noopener noreferrer')")
         assert rows.nth(3).locator("td").all_text_contents()[:3] == [
@@ -84,7 +84,7 @@ def check(browser, origin, width):
         expect(rows).to_have_count(0)
         share_class.press("Enter")
         expect(rows).to_have_count(3)
-        expect(status).to_contain_text("3 of 8")
+        expect(status).to_contain_text("3 of 9")
         instrument.fill("BBG000BLNNH6")
         composite.fill("BBG000BLNNH6")
         submit.click()
@@ -103,7 +103,7 @@ def check(browser, origin, width):
         expect(rows).to_have_count(0)
         clear.click()
         expect(composite).to_have_value("")
-        expect(rows).to_have_count(8)
+        expect(rows).to_have_count(9)
         instrument.fill("BBG009R4CLR3")
         share_class.fill("BBG001S5S399")
         submit.click()
@@ -130,7 +130,7 @@ def check(browser, origin, width):
         expect(group).to_be_hidden()
         expect(instrument).to_have_value("")
         toggle.click()
-        expect(rows).to_have_count(8)
+        expect(rows).to_have_count(9)
         instrument.fill("BBG000BLNNH6")
         desk.locator(":scope > summary").click()
         expect(instrument).to_have_value("")

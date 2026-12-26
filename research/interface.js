@@ -2201,6 +2201,90 @@ function addexDisclosure(panel) {
   return reset;
 }
 
+// Standalone SEC cover-page evidence. This can return a historical document
+// for an issuer outside the packaged screening universe. It cannot create a
+// directory row, establish a legal listing interval or convert a share count.
+function adsAnnualDisclosures(request,through,reportBefore) {
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  if(!request||!day(through)||!day(reportBefore)||through>reportBefore) return [];
+  const {cik,ticker,venue}=request;
+  if((!cik&&!ticker)||(venue && venue!=="NASDAQ")) return [];
+  const out=[];
+  for(const [issuer,symbol,name,count,filings] of [
+    ["0001973239","ARM","Arm Holdings plc",1,[
+      ["2026-03-31","2026-05-26","16:35:23","0001973239-26-000097","arm-20260331.htm",1064055252],
+      ["2025-03-31","2025-05-28","16:11:09","0001973239-25-000016","arm-20250331.htm",1056513738]
+    ]],
+    ["0001574232","ADXN","Addex Therapeutics Ltd",120,[
+      ["2025-12-31","2026-05-15","16:00:46","0001104659-26-062447","adxn-20251231x20f.htm",147831814],
+      ["2024-12-31","2025-05-15","16:01:57","0001104659-25-049380","adxn-20241231x20f.htm",128292969]
+    ]]
+  ]) {
+    if((cik&&cik!==issuer)||(ticker&&ticker!==symbol)) continue;
+    // A recycled or ambiguous ticker cannot select a different registrant.
+    if(!cik && request.matches?.some(row=>row.cik!==issuer)) continue;
+    for(const [period,filed,time,accession,path,ordinaryOutstanding] of filings) {
+      if(filed>through||filed>=reportBefore) continue;
+      const url="https://www.sec.gov/Archives/edgar/data/"+Number(issuer)+"/"+accession.replaceAll("-","")+"/";
+      out.push({cik:issuer,ticker:symbol,issuer:name,exchange:"Nasdaq",instrument:"American depositary share",
+        ordinaryPerADS:count,ordinaryOutstanding,period,filed,accepted:filed+" "+time+" ET",accession,
+        document:url+path,index:url+accession+"-index.htm"});
+    }
+  }
+  return out;
+}
+
+function adsEvidenceExport(rows,through,reportBefore) {
+  return [["issuer","registrant_cik","ticker_in_filing","exchange_in_filing","instrument","ordinary_shares_per_ads",
+    "ordinary_shares_outstanding","ordinary_as_of","form","filed","accepted_et","accession","sec_index","original",
+    "known_through","report_before"],
+    ...rows.map(r=>[r.issuer,r.cik,r.ticker,r.exchange,r.instrument,r.ordinaryPerADS,r.ordinaryOutstanding,
+      r.period,"20-F",r.filed,r.accepted,r.accession,r.index,r.document,through,reportBefore])];
+}
+
+function issuerAdsEvidence(parent,request) {
+  const before=report.as_of;
+  if(!adsAnnualDisclosures(request,before,before).length) return;
+  const area=tn("section",undefined,"health-section"),label=tn("label","Filed through "),cutoff=tn("input");
+  const result=tn("div"),status=tn("p",undefined,"val-note");
+  area.id="ads-annual-evidence";
+  cutoff.type="date";
+  cutoff.max=before;
+  cutoff.value=before;
+  cutoff.setAttribute("aria-label","Annual ADS filings through");
+  label.append(cutoff);
+  status.setAttribute("role","status");
+  function render() {
+    const chosen=cutoff.value, rows=adsAnnualDisclosures(request,chosen,before);
+    result.replaceChildren();
+    if(!rows.length) {
+      status.textContent="No eligible annual filing in the reviewed selection. Check the date and report cutoff.";
+      return;
+    }
+    const first=rows[0];
+    status.textContent=first.issuer+" · CIK "+first.cik+" · "+first.exchange+" "+first.ticker+
+      " · American depositary shares (ADS). The registered ordinary shares were not separately traded on Nasdaq.";
+    const table=terminalTable(["Ordinary shares as of","Ordinary shares outstanding","Ordinary per ADS",
+      "Accepted (ET)","20-F cover","SEC filing index"],rows.map(r=>[
+      r.period,r.ordinaryOutstanding.toLocaleString("en-US"),String(r.ordinaryPerADS),r.accepted.slice(0,-3),
+      connectedLink("Original ↗",r.document),connectedLink(r.accession,r.index)]));
+    table.setAttribute("aria-label","Ordinary shares and depositary units");
+    table.setAttribute("role","region");
+    table.tabIndex=0;
+    const csv=tb("Export 20-F evidence",()=>{
+      if(parent.isConnected && csv.isConnected && cutoff.value===chosen && report.as_of===before)
+        terminalCSV(adsEvidenceExport(rows,chosen,before),first.ticker+"-filing-units-"+chosen+".csv");
+    });
+    result.append(table,csv,tn("p","The count is for all outstanding ordinary shares. "+
+      "ADSs outstanding are not derived. Historical filings do not establish current eligibility, price or FIGI.","val-note"));
+  }
+  cutoff.oninput=render;
+  area.append(tn("h3","Separate 20-F evidence"),label,tn("span"," · Filings before "+before),status,result);
+  parent.append(area);
+  render();
+}
+
 function issuerLookup(panel) {
   const form=tn("form",undefined,"monitor-controls"), input=tn("input");
   const state=tn("p",undefined,"val-note"), table=tn("div");
@@ -2214,7 +2298,7 @@ function issuerLookup(panel) {
   submit.type="submit";
   const reset=()=>{
     table.replaceChildren();
-    state.textContent="SEC snapshot · "+report.as_of+" · Exact ticker or issuer CIK. Add @venue to match the displayed venue. Search stays in this tab.";
+    state.textContent="SEC snapshot · "+report.as_of+" · Exact ticker or issuer CIK. Add @venue to match the displayed venue. Search stays in this tab. Try ARM or ADXN for separate 20-F evidence.";
   };
   function preview(symbol) {
     const batch=$("bulk-match"), column=batch.querySelector("textarea");
@@ -2242,7 +2326,10 @@ function issuerLookup(panel) {
       "No match in this snapshot.";
     state.textContent="SEC snapshot · "+report.as_of+" · "+outcome+
       (invalid?" Excluded "+invalid+" invalid records.":"");
-    if(!rows.length) return;
+    if(!rows.length) {
+      issuerAdsEvidence(table,review);
+      return;
+    }
     table.append(terminalTable(["Ticker","Listing name","Venue","Registrant CIK","OpenFIGI"],rows.map(r=>{
       const link=tn("a",r.cik);
       link.href=r.issuer;
@@ -2253,6 +2340,7 @@ function issuerLookup(panel) {
     })),tn("p","SEC issuer directory · "+report.as_of+" report cutoff. This is a listing association. "+
       "The listing start date, share class, depositary ratio and FIGI are not inferred. "+
       "Preview copies only the ticker into a local batch. Confirm the venue before any separate authorized lookup.","val-note"));
+    issuerAdsEvidence(table,review);
   };
   input.oninput=reset;
   const clear=()=>{input.value="";reset();};
@@ -2296,6 +2384,7 @@ function publicFigiRoles(inputs,through) {
     {instrument:"BBG0002ZTPD8",composite:"BBG0002ZTPD8",shareClass:null,example:true},
     {instrument:"BBG00W5FR2T5",composite:"BBG00W5FR2T5",shareClass:"BBG00W5FR3L1",registry:true},
     {instrument:"BBG01X4QY3R1",composite:"BBG01X4QY3R1",shareClass:"BBG01X4QY4Q0",registry:true},
+    {instrument:"BBG01J1GXZF0",composite:"BBG01J1GXZF0",shareClass:"BBG01J1GY084",registry:true},
     {instrument:"BBG000H4FSM0",registry:true}
   ] : [];
   const matches=valid ? rows.filter(row=>roles.every((key,i)=>!fields[i].id || fields[i].id===row[key])) : [];

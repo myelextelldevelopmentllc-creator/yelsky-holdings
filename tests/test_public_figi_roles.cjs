@@ -29,7 +29,7 @@ test("FAQ check digit, provider scope, all alternate check digits and hostile fi
   }
   assert.equal(review({},day).valid,false);
   const ids=new Set(query({}).matches.flatMap(r=>[r.instrument,r.composite,r.shareClass]).filter(Boolean));
-  assert.equal(ids.size,13);
+  assert.equal(ids.size,15);
   for(const id of ids) {
     assert.equal(validate(id).id,id);
     for(let i=0;i<=9;i++) if(i!==Number(id[11]))
@@ -40,7 +40,7 @@ test("FAQ check digit, provider scope, all alternate check digits and hostile fi
 test("dated documentation examples preserve null parents and distinct roles",()=>{
   const result=query({});
   assert.equal(result.review,day);
-  assert.equal(result.total,8);
+  assert.equal(result.total,9);
   const rows=result.matches;
   assert.deepEqual(plain(rows.filter(r=>r.example).map(r=>[r.instrument,r.composite,r.shareClass])),[
     ["BBG000BLNNH6","BBG000BLNNH6","BBG001S5S399"],
@@ -53,11 +53,12 @@ test("dated documentation examples preserve null parents and distinct roles",()=
     {instrument:"BBG000BLNNH6",composite:"BBG000BLNNH6",shareClass:"BBG001S5S399",example:true,registry:true},
     {instrument:"BBG00W5FR2T5",composite:"BBG00W5FR2T5",shareClass:"BBG00W5FR3L1",registry:true},
     {instrument:"BBG01X4QY3R1",composite:"BBG01X4QY3R1",shareClass:"BBG01X4QY4Q0",registry:true},
+    {instrument:"BBG01J1GXZF0",composite:"BBG01J1GXZF0",shareClass:"BBG01J1GY084",registry:true},
     {instrument:"BBG000H4FSM0",registry:true}
   ]);
   for(const record of rows) assert.ok(Object.keys(record).every(key=>
     ["instrument","composite","shareClass","registry","example"].includes(key)));
-  assert.equal(rows.filter(r=>r.composite===r.instrument).length,4);
+  assert.equal(rows.filter(r=>r.composite===r.instrument).length,5);
   assert.equal(rows.filter(r=>r.shareClass===null).length,2);
   assert.equal(rows.filter(r=>r.shareClass===undefined).length,1);
   assert.deepEqual(query({},"2027-01-01"),result);
