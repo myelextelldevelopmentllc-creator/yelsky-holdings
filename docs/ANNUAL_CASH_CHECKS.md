@@ -6,6 +6,8 @@ The comparison uses the report's latest eligible annual US GAAP facts, in USD, b
 
 When a filing supplies fiscal starts, each flow must span 350–380 days inclusive. Flows combined in a single period must have consistent starts. For changes and opening-balance calculations, each supplied start must follow the preceding fiscal end by one day when that end is available. A gap or overlap can invalidate a comparison while leaving the individual reported amounts available. Older archives without starts retain the end-date check.
 
+Older annual summaries can store the start separately. A filing receipt that binds the amount, issuer and period must include the start on each flow. A summary date cannot replace a missing or explicitly null start on that receipt. The affected observation drops out of diagnostics and derived comparisons. Independent payments and cash flows can still support free cash flow when an earnings receipt is incomplete.
+
 An explicit fiscal-year CIK must match the selected issuer, including the oldest year used for opening assets. The diagnostics panel rejects a mismatched history. When used separately, the cash table withholds affected cells and comparisons. Older years without a CIK remain eligible under the report's issuer. Numeric CIKs and equivalent zero-padded strings identify the same issuer.
 
 - Growth is percentage change from a positive USD base. Changes in percentage margins are percentage points. Ratio changes are differences.

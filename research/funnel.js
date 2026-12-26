@@ -301,8 +301,8 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
       const gap=(Date.parse(previous.period_end)-Date.parse(p.period_end))/86400000;
       if (gap<350 || gap>380) break;
     }
-    // Keep only the same standardized inputs as the Terminal accounts view.
-    // Older annual packets store the duration start separately from the receipt.
+    // Let annualReceipts read separate legacy starts. Copying one into an
+    // amount-bearing receipt would hide a missing or explicitly null start.
     const evidence={};
     for (const [key,proof] of Object.entries(p.evidence||{})) {
       if (!Object.hasOwn(tags,key) || !tags[key].includes(proof?.tag) ||
@@ -311,7 +311,7 @@ function annualDiagnostics(history,cutoff,issued,market,manufacturing,cik) {
           (proof.taxonomy!==undefined && proof.taxonomy!=="us-gaap")) continue;
       const start=p.period_starts?.[key];
       if (start!=null && proof.start!=null && start!==proof.start) continue;
-      evidence[key]=start==null?proof:{...proof,start};
+      evidence[key]=proof;
     }
     periods.push({...p,evidence});
   }

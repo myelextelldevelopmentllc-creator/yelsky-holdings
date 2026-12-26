@@ -65,7 +65,16 @@ def check(browser, origin, width):
             route.fulfill(response=response)
             return
         body = response.json()
-        filing_columns(body, prior)
+        filing_columns(body, REVISED if prior == "missing start" else prior)
+        if prior == "missing start":
+            # Negative control. The summary alone cannot mend a bound receipt.
+            current = body["history"][-3]
+            assert current["period_end"] == "2021-12-31"
+            current["period_starts"] = {"net_income": "2021-01-01"}
+            current["evidence"]["net_income"].update(
+                cik=CIK, currency="USD", unit="USD", form="10-K", taxonomy="us-gaap",
+                end="2021-12-31", value=current["values"]["net_income"],
+            )
         route.fulfill(response=response, json=body)
 
     page.route(origin + "index-financials/" + CIK + ".json", packet)
@@ -91,7 +100,8 @@ def check(browser, origin, width):
 
         cash, accruals = cols("Cash conversion"), cols("Accruals / average assets")
         roa = panel.locator("tbody tr").filter(has_text="ROA improved")
-        for prior in (None, OLDER, REVISED, None):
+        cases = [None, OLDER, "missing start", REVISED, None]
+        for prior in cases:
             load.click()
             expect(panel).to_contain_text("MMM · Fiscal year ending 2025-12-31", timeout=30000)
             expect(note).to_have_count(0)
@@ -99,10 +109,18 @@ def check(browser, origin, width):
             expect(market).to_have_value("")
             expect(issued).to_have_value("")
             expect(panel).to_contain_text("Piotroski F-score · Incomplete")
-            expect(cash.nth(2)).to_have_text("1.25891")
             expect(cols("Free cash flow").nth(2)).to_have_text("5,851,000,000")
             expect(cols("Free cash flow").nth(3)).to_have_text("6,612,000,000")
             expect(cols("Free cash flow").nth(4)).to_have_text("-11.50938%")
+            if prior == "missing start":
+                expect(cash.nth(2)).to_have_text("—")
+                expect(cash.nth(3)).to_have_text("1.4889")
+                expect(cash.nth(4)).to_have_text("—")
+                expect(accruals.nth(2)).to_have_text("—")
+                expect(roa).to_contain_text("Missing")
+                expect(note).to_have_count(0)
+                continue
+            expect(cash.nth(2)).to_have_text("1.25891")
             if prior is None:
                 # The archive contains revised 2020 income, and no 2019 opening assets.
                 expect(cash.nth(4)).to_have_text("-0.22999×")
@@ -141,7 +159,7 @@ def check(browser, origin, width):
             expect(income).to_contain_text("5,384,000,000" if prior == OLDER else "5,449,000,000")
             panel.get_by_text("Inspect dated inputs", exact=True).click()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
-        assert deliveries[-4:] == [None, OLDER, REVISED, None]
+        assert deliveries[-len(cases):] == cases
         search.fill("MSFT")
         expect(panel.locator("a,table")).to_have_count(0)
         issuer.select_option(index=1)
