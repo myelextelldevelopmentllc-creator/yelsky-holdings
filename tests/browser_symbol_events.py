@@ -55,7 +55,7 @@ def verify(browser, url, width, captures):
 
     expect(panel).to_contain_text("4 legal parties")
     expect(panel).to_contain_text("3 issuer CIKs")
-    data = save(11)
+    data = save(12)
     assert len({row["Accession"] for row in data}) == 10
     assert [e["Event day"] for e in data] == sorted(e["Event day"] for e in data)
     query.fill("aa")
@@ -64,7 +64,10 @@ def verify(browser, url, width, captures):
     assert spin[0]["Received"] == "" and spin[0]["Scheduled day"] == "2016-11-01"
     assert (spin[1]["Received"], spin[1]["Per shares held"]) == ("1", "3")
     query.fill("4281")
-    expect(rows).to_have_count(7)
+    expect(rows).to_have_count(8)
+    panel.get_by_role("button", name="Howmet legal name").click()
+    expect(detail).to_contain_text("2020-03-31")
+    expect(detail).to_contain_text("filed 2020-04-06")
     kind.select_option("succession")
     expect(rows).to_have_count(1)
     expect(detail).to_contain_text("Pennsylvania corporation ceased")
@@ -127,11 +130,11 @@ def verify(browser, url, width, captures):
     filed.fill("")
     empty()
     panel.get_by_role("button", name="Reset events").click()
-    expect(rows).to_have_count(11)
+    expect(rows).to_have_count(12)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
     assert not errors and not offsite, (errors, offsite)
     page.close()
-    print(width, "11 events, 10 filings, 4 CSVs, successor identities, exact date filters and NYSE form passed", flush=True)
+    print(width, "12 events, 10 filings, 4 CSVs, successor identities, exact date filters and NYSE form passed", flush=True)
 
 
 if __name__ == "__main__":

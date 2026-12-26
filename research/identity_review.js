@@ -1070,6 +1070,9 @@ function nyseIssuerEvents({asOf, filedBefore, through, knownThrough,
     "Further separation announced","Exhibit 99.1",
     "The parent plans to use HWM and a new issuer intends to list as ARNC. Completion remains unconfirmed in this announcement.",
     {scheduled:"2020-04-01"});
+  add("rename-howmet","parent20","2020-03-31","successor-de","Howmet Aerospace Inc.",null,"symbol",
+    "Howmet legal name","Item 5.03",
+    "The Delaware certificate changed Arconic Inc. to Howmet Aerospace Inc. at 11:59 p.m. The HWM ticker starts separately.");
   add("new-arnc","child20","2020-04-01","arconic-de","Arconic Corporation","ARNC","distribution",
     "ARNC reassigned","Cover and Exhibit 99.2",
     "Newly independent issuer. Holders received one new common share per four shares of the former Arconic Inc.",
