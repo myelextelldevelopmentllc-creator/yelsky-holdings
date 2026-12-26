@@ -97,7 +97,19 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _agency_pairs(items):
+    """Do not let a later duplicate JSON member silently replace an earlier value."""
+    record = {}
+    for key, value in items:
+        if key in record:
+            raise ValueError("Duplicate agency field")
+        record[key] = value
+    return record
+
+
 def fetch(url, params=None, headers=None, body=None, stream=False):
+    agency = url in ("https://api.eia.gov/v2/electricity/retail-sales/data/",
+                     "https://api.wto.org/timeseries/v1/indicators")
     if params:
         url += "?" + urlencode(params)
     h = {"User-Agent": "YelskyResearch/1.0", "Accept": "application/json", **(headers or {})}
@@ -113,7 +125,7 @@ def fetch(url, params=None, headers=None, body=None, stream=False):
         raw = response.read(2097153)
         if len(raw) > 2097152:
             raise ValueError()
-        return json.loads(raw)
+        return json.loads(raw, object_pairs_hook=_agency_pairs) if agency else json.loads(raw)
 
 
 def validate_series(metric, rows, as_of):
@@ -200,18 +212,64 @@ def labor_points(rows):
         yield row["year"] + "-" + row["period"][1:], row["value"]
 
 
+def _agency_record(row, *fields):
+    """Reject an embedded error or shadow field without echoing the payload."""
+    if not isinstance(row, dict):
+        raise ValueError("Expected an agency record")
+    expected = {key.lower(): key for key in fields}
+    for name in row:
+        if (not isinstance(name, str) or name.lower() in ("error", "errors")
+                or expected.get(name.lower(), name) != name):
+            raise ValueError("Unexpected agency field")
+    return row
+
+
 def residential_power(rows):
-    """Accept only the national residential price in cents per kilowatthour."""
-    points = []
+    """Accept only national residential prices for unique, completed months."""
+    if not isinstance(rows, list) or len(rows) > 8:
+        raise ValueError("Unexpected EIA response size")
+    points, seen = [], set()
     for row in rows:
-        if row["stateid"] != "US" or row["sectorid"] != "RES" or row["price"] in (None, ""):
+        _agency_record(row, "stateid", "sectorid", "stateDescription", "sectorName",
+                       "period", "price", "price-units")
+        if not isinstance(row.get("stateid"), str) or not isinstance(row.get("sectorid"), str):
+            raise ValueError("Invalid EIA dimensions")
+        if row["stateid"] != "US" or row["sectorid"] != "RES":
+            continue
+        place = row.get("stateDescription", "US")
+        sector = row.get("sectorName", "residential")
+        period = row.get("period")
+        if (not isinstance(place, str)
+                or not re.fullmatch(r"(?:United States|U[.]?S[.]?(?: Total)?)", place, re.I | re.ASCII)
+                or not isinstance(sector, str) or sector.lower() != "residential"
+                or not isinstance(period, str) or not re.fullmatch(MONTH, period)
+                or period > TODAY.isoformat()[:7] or period in seen):
+            raise ValueError("Inconsistent EIA dimensions")
+        seen.add(period)
+        if row["price"] in (None, ""):
             continue
         price = str(row["price"])
-        if (row.get("price-units") != "cents per kilowatthour"
-                or not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]+)?", price) or float(price) <= 0):
+        if (row.get("price-units") != "cents per kilowatthour" or type(row["price"]) not in (str, int, float)
+                or not re.fullmatch(r"[0-9]{1,3}(?:[.][0-9]+)?", price) or float(price) <= 0):
             raise ValueError("Unexpected EIA residential price")
-        points.append((row["period"], price))
+        points.append((period, price))
     return sample(points, metric="power")
+
+
+def _trade_descriptor(data):
+    """Confirm one requested descriptor only. Metadata never populates trade values."""
+    if not isinstance(data, list):
+        raise ValueError("Unexpected WTO catalog")
+    found = False
+    for row in data:
+        _agency_record(row, "code")
+        if not isinstance(row.get("code"), str) or not row["code"]:
+            raise ValueError("Missing WTO indicator code")
+        if row["code"] == "ITS_MTV_AX":
+            if found:
+                raise ValueError("Ambiguous WTO descriptor")
+            found = True
+    return found
 
 
 def public(name, key):
@@ -285,8 +343,9 @@ def public(name, key):
             "facets[stateid][]": "US", "sort[0][column]": "period", "sort[0][direction]": "desc",
             "length": 8})
         # https://www.eia.gov/opendata/documentation.php — monthly retail sales.
-        response = result["response"]
-        if ("error" in result or "error" in response or response.get("frequency", "monthly") != "monthly"
+        envelope = _agency_record(result, "response")
+        response = _agency_record(envelope["response"], "frequency", "dateFormat", "data")
+        if (response.get("frequency", "monthly") != "monthly"
                 or response.get("dateFormat", "YYYY-MM") != "YYYY-MM"):
             raise ValueError("Unexpected EIA retail sales response")
         return {"power": residential_power(response["data"])}
@@ -325,7 +384,7 @@ def provider(name, key, other=""):
         # Use the numeric English selector from the verified Timeseries v1 batch 1 probe.
         d = fetch("https://api.wto.org/timeseries/v1/indicators",
                   {"i":"ITS_MTV_AX","lang":"1"}, {"Ocp-Apim-Subscription-Key":key})
-        return isinstance(d,list) and any(r.get("code")=="ITS_MTV_AX" for r in d)
+        return _trade_descriptor(d)
     if name == "NOAA":
         return fetch("https://www.ncei.noaa.gov/cdo-web/api/v2/datasets", {"limit":1},
                      {"token":key})["results"][0]["id"]
