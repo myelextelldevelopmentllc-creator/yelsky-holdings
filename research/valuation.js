@@ -1398,19 +1398,27 @@ function annualReceipts(row,cutoff) {
     const openingPair=p && (!Number.isFinite(p.values.assets) || !Number.isFinite(p.values.equity) ||
       coherentOpening("assets","equity"));
     const ready=key=>openingPair && coherentOpening(key) && coherent("net_income",key) && aligned("net_income");
+    // A single filing can combine continuing income with consolidated
+    // net income, cash flows and opening capital. Keep the two income
+    // inputs independent when one receipt is missing or from an older edition.
+    const scopeOf=key=>columns && mixedAnnualScope(columns,period,lines.find(r=>r.key===key),cutoff);
+    const salesScope=scopeOf("revenue"), operatingScope=scopeOf("operating_income");
     const calculations=[
       ["Free cash flow","USD",!fcfConflict && coherent("operating_cash","capex")?statementFCF(v.operating_cash,v.capex):null,"Operating cash − nonnegative PP&E payments"],
       ["ROA","%",ready("assets")?multiply(divide(v.net_income,average(x=>x.assets)),100):null,"Net income / mean assets"],
       ["ROE","%",ready("equity")?multiply(divide(v.net_income,average(x=>x.equity)),100):null,"Net income / mean equity"],
-      ["Estimated ROIC","%",coherent("operating_income","pretax_income","tax_expense",...invested) &&
+      ["Estimated ROIC","%",!operatingScope && coherent("operating_income","pretax_income","tax_expense",...invested) &&
         coherentOpening(...invested) && aligned("operating_income","pretax_income","tax_expense")?
-        multiply(divide(nopat,average(capital)),100):null,"Operating income × (1 − effective tax) / mean invested capital"],
+        multiply(divide(nopat,average(capital)),100):null,operatingScope?.reason ??
+          "Operating income × (1 − effective tax) / mean invested capital"],
       ["Long-term debt / equity","×",coherent("debt_current","debt_noncurrent","equity")?divide(debt(v),v.equity):null,"Current + noncurrent long-term debt, divided by equity"],
       ["Liabilities / assets","%",v.liabilities>=0 && coherent("liabilities","assets")?multiply(divide(v.liabilities,v.assets),100):null,"Total liabilities / total assets"],
       ["Interest coverage","×",coherent("operating_income","interest_expense")?divide(v.operating_income,v.interest_expense):null,"Operating income / interest expense"]
     ].map(([name,unit,value,formula])=>({name,unit,value:Number.isFinite(value)?value:null,formula}));
     const result={period,prior:p?.period??null,lines,calculations};
     if (fcfConflict) result.fcfConflict=true;
+    if (salesScope) result.mixedScope=salesScope;
+    if (operatingScope) result.operatingScope=operatingScope;
     if (scope && p) {
       const fields=scope.fields.filter(key=>differentAnnualPresentation(scope,period,p.period,key,
         lines.find(line=>line.key===key),p.lines.find(line=>line.key===key)));
@@ -1500,6 +1508,18 @@ function statementDefaults(row) {
   inputs.capex_ratio=Number.isFinite(v.capex) && v.capex>=0 && Number.isFinite(v.revenue) && v.revenue>0
     ?v.capex/v.revenue:null;
   if (publishedStatementFCF(v)===null) inputs.fcff_to_nopat=null;
+  if (typeof report!=="undefined" && report.sec_issuers &&
+      typeof annualPresentationColumns==="function" && annualPresentationColumns(row.cik)) {
+    let year;
+    try { year=annualReceipts(row,report.as_of).find(y=>y.period===row.period_end); }
+    catch { /* An ambiguous or damaged history cannot supply defaults. */ }
+    const matched=key=>year?.lines.some(r=>r.key===key && r.url && r.value===v[key]);
+    if (year?.mixedScope || !matched("revenue")) inputs.capex_ratio=inputs.da_ratio=null;
+    if (year?.operatingScope || year?.mixedScope || !matched("operating_income") || !matched("revenue")) {
+      inputs.fcff_to_nopat=null;
+      if (Object.hasOwn(inputs,"ebitda_margin")) inputs.ebitda_margin=null;
+    }
+  }
   inputs.nwc_ratio=null;
   if(row.model.warnings.some(w=>w.startsWith("Net debt defaults"))) inputs.net_debt=null;
   inputs.shares=null;
@@ -1763,11 +1783,13 @@ function annualFactorView(years,through,before) {
     const changed=rev && prior && y.presentation?.filed<before && y.presentation.fields.includes("revenue");
     const growth=rev && prior && !changed && rev.tag===prior.tag && adjacentFiscalStart(rev,prev.period)?
       pct(rev.value-prior.value,prior.value):null;
-    const fcf=!y.fcfConflict && sameAnnualFiling(cash,capex,rev)?statementFCF(cash.value,capex.value):null;
+    const mixed=rev && y.mixedScope?.filed<before;
+    const fcf=!mixed && !y.fcfConflict && sameAnnualFiling(cash,capex,rev)?statementFCF(cash.value,capex.value):null;
     const rate=(a,b)=>sameAnnualFiling(a,b)?pct(a.value,b.value):null;
     return {period:y.period,inputs,growth,margin:rate(income,rev),fcf:pct(fcf,rev?.value),
       conversion:rate(cash,net),leverage:rate(liabilities,assets),
-      latest:inputs.map(r=>r.filed).sort().at(-1),...(changed?{presentation:y.presentation}:{})};
+      latest:inputs.map(r=>r.filed).sort().at(-1),...(changed?{presentation:y.presentation}:{}),
+      ...(mixed?{mixedScope:y.mixedScope}:{})};
   });
 }
 
@@ -1790,6 +1812,8 @@ function showAnnualFactors(output,years,through,cutoff,selected,format) {
     }
     const changed=data.find(r=>r.presentation);
     if(changed) host.append(presentationNote(changed.presentation));
+    const mixed=data.find(r=>r.mixedScope);
+    if(mixed) host.append(mixedScopeNote(mixed.mixedScope));
     host.append(terminalTable(["Fiscal end","Revenue growth %","Operating margin %","FCF margin %",
       "Cash conversion %","Liabilities / assets %","Latest input filed","Evidence"],data.map(r=>{
         const evidence=valElement("details");
@@ -1816,6 +1840,7 @@ function statementMix(years,index) {
       const line=name=>year.lines.find(r=>r.key===name) ?? {key:name,value:null};
       const amount=line(key), divisor=line(base);
       const inputs=[amount,divisor];
+      const scope=section==="Cash" || key==="net_income"?year.mixedScope:null;
       let reason="";
       if(inputs.some(r=>r.reason==="Incompatible receipt")) reason="Incompatible receipt";
       else if(inputs.some(r=>!r?.url || !Number.isFinite(r.value))) reason="Missing receipt";
@@ -1824,9 +1849,11 @@ function statementMix(years,index) {
         (amount.start!=null && divisor.start!=null && amount.start!==divisor.start)) reason="Different filing or period";
       else if(divisor.value<=0) reason="Nonpositive denominator";
       else if(key==="capex" && amount.value<0) reason="Check payment sign";
+      else if(scope) reason=scope.reason;
       const percent=reason?null:amount.value/divisor.value*100;
       if(!reason && !Number.isFinite(percent)) reason="Outside numeric range";
-      return {period:year.period,amount,divisor,percent:reason?null:percent,reason};
+      return {period:year.period,amount,divisor,percent:reason?null:percent,reason,
+        ...(scope && reason===scope.reason?{scope}:{})};
     });
     const [now,prior]=cells;
     let change=null, reason="";
@@ -1844,19 +1871,24 @@ function statementMix(years,index) {
 
 function statementMixExport(mix,cik,cutoff) {
   const header=["CIK","Filed before","Section","Line","Period","% of base","Base","Change pp","Review",
-    "Amount USD","Amount tag","Amount filed","Amount SEC index","Base USD","Base tag","Base filed","Base SEC index"];
+    "Amount USD","Amount tag","Amount filed","Amount SEC index","Base USD","Base tag","Base filed","Base SEC index",
+    "Scope filed","Scope accession","Scope note"];
   const rows=[];
   for(const row of mix.series) row.cells.forEach((cell,i)=>{
     const {amount,divisor}=cell;
+    const scope=cell.scope || (i===0?row.cells[1]?.scope:null);
     rows.push([cik,cutoff,row.section,row.key,cell.period,cell.percent,row.base,i===0?row.change:null,
       cell.reason || (i===0?row.reason:""),amount.value,amount.tag??null,amount.filed??null,amount.url??null,
-      divisor.value,divisor.tag??null,divisor.filed??null,divisor.url??null]);
+      divisor.value,divisor.tag??null,divisor.filed??null,divisor.url??null,
+      scope?.filed??null,scope?.accession??null,scope?.source??null]);
   });
   return [header,...rows];
 }
 
 function showStatementMix(output,years,index,cik,cutoff,format) {
   const mix=statementMix(years,index);
+  const mixed=years.slice(index,index+6).find(y=>y.mixedScope);
+  if(mixed) output.append(mixedScopeNote(mixed.mixedScope));
   const status=tn("p","Income and cash flow use revenue. Balance sheet uses total assets. "+
     "Change compares the selected year to the previous year in percentage points. Select a line to inspect sources.","val-note");
   const controls=tn("div",undefined,"monitor-controls"), evidence=tn("div");
@@ -1925,6 +1957,7 @@ function mountAnnualReceipts(root,row,cutoff) {
       return;
     }
     if(section.value==="Ratios") {
+      if(current.operatingScope) output.append(mixedScopeNote(current.operatingScope));
       output.append(terminalTable(["Calculation","Value","Unit","Basis"],current.calculations.map(c=>
         [c.name,format(c.value),c.unit,c.formula])),
         valElement("p","Opening balances · "+(current.prior??"unavailable")+

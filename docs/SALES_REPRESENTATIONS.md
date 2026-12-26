@@ -1,6 +1,6 @@
 # Annual comparisons across reporting changes
 
-**YEL-CORE-006, YEL-CORE-007, YEL-CORE-008 and YEL-CORE-012**
+**YEL-CORE-006, YEL-CORE-007, YEL-CORE-008, YEL-CORE-012, YEL-TERMINAL-018, YEL-TERMINAL-019, YEL-TERMINAL-020, YEL-TERMINAL-021, YEL-TERMINAL-022, YEL-TERMINAL-030 and YEL-TERMINAL-031**
 
 Open **Models → Annual statements · Filing receipts and ratios** on an SEC report. Choose a fiscal year and **Compare prior year**. A row marked **Reporting scope changed** retains both eligible source amounts and withholds the change and growth rate. The evidence link opens the issuer’s discontinued-operations note. **Review required** includes these lines. **Changed values** excludes them.
 
@@ -22,6 +22,24 @@ The reviewed annual filings cover CIK 0000066740. The April 1, 2024 Solventum se
 | Net income attributable to 3M | 5,449 | 5,921 | 5,777 | 5,777 | −6,995 | −6,995 | 4,173 | 3,250 |
 
 The original and later statements agree on net income attributable to 3M, including the discontinued business. That line is a control outside the seven affected fields. Balances, cash flows, share prices and equity are outside this comparison rule. The policy neither supplies missing inputs nor overrides an existing tag, duration, date or identity check.
+
+### When matching accessions still cover different operations
+
+The [2024 Form 10-K, Note 2](https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/R12.htm) says the cash flow statement includes discontinued operations. The note reports discontinued net income, depreciation and PP&E payments. The [2024 consolidated statement of cash flows](https://www.sec.gov/Archives/edgar/data/66740/000006674025000006/mmm-20241231.htm) and [2025 Form 10-K, statement of cash flows and Note 2](https://www.sec.gov/Archives/edgar/data/66740/000006674026000014/mmm-20251231.htm) confirm those presentations. The figures below are USD millions. Payments use positive magnitudes.
+
+| Fiscal year | Continuing sales | Operating cash | PP&E payments | Cash less PP&E | Discontinued net income | Discontinued PP&E | Discontinued D&A |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2022 | 26,161 | 5,591 | 1,749 | 3,842 | 1,764 | 272 | 577 |
+| 2023 | 24,610 | 6,680 | 1,615 | 5,065 | 1,407 | 227 | 554 |
+| 2024 | 24,575 | 1,819 | 1,181 | 638 | 164 | 77 | 139 |
+
+For example, 5,065 divided by 24,610 gives 20.58%. That calculation would combine consolidated cash flows with continuing sales. The terminal leaves the margin blank and retains the 5,065 cash calculation. No separate continuing operating cash is inferred from partial disclosures. The [earlier 2023 statement](https://www.sec.gov/Archives/edgar/data/66740/000006674024000016/mmm-20231231.htm) includes 32,681 of sales before the separation. That original filing can still support its own ratios. FY2025 remains separately eligible.
+
+For CIK 0000066740 the affected columns are FY2022–24 in the 2024 filing and FY2023–24 in the 2025 filing. Each column needs the published filing, date and amount. The exclusive cutoff first admits the FY2024 note on February 6, 2025. A different later accession covering one of those periods needs its own evidence of scope. It receives an unverified label. The rule applies to common-size ratios and CSV, annual factor history, issuer cash conversion, revision comparisons and starting assumptions for a new model. It leaves eligible operating margins, raw amounts, cash versus net income and analyst-entered assumptions independent.
+
+The December 2023 balance sheet includes 2,379 of current and 11,343 of noncurrent discontinued assets. That opening balance precludes an unqualified continuing-business turnover or invested-capital calculation in FY2024. A DuPont decomposition would also combine continuing sales with consolidated profit. Direct consolidated ROA and ROE remain available when their inputs agree. For FY2024 these are 4,173 divided by mean assets of 45,224 and mean equity of 4,324.5, yielding 9.23% and 96.50%. The large ROE reflects the reported equity base. The change attribution stays blank across an unsupported decomposition.
+
+Separately, an explicit FCF exclusion or a stored result inconsistent with its cash and PP&E inputs suppresses the issuer cash-conversion result, margin and dependent changes. The individual operating cash and PP&E lines keep their independent receipts.
 
 ### Primary records
 
@@ -50,3 +68,5 @@ This review is limited to documented annual statement changes. Equal amounts alo
 ## Local verification
 
 Run `node --test tests/test_sales_representations.cjs`. For browser checks, serve the current application with the December 19 or December 25, 2026 archived SEC data on loopback, including its original financial history files. Run `python -B tests/browser_sales_representations.py http://127.0.0.1:PORT/`. The seven widths cover the raw observations, review and change filters, factor date reversal, common-size ratios, valid adjacent years and actual CSV and Excel downloads. All external requests are blocked.
+
+For within-year scope checks run `node --test tests/test_statement_scope_ratios.cjs` and `python -B tests/browser_statement_scope_ratios.py http://127.0.0.1:PORT/` on the December 25 data. The browser test verifies the 18 excluded common-size cells, original USD values and filing links in the actual CSV, the inclusive span of the source periods, the exclusive publication date, independent returns and the unaffected cash calculation.

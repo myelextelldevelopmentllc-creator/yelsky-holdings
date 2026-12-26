@@ -1406,6 +1406,8 @@ function filingIssuerMatches(id,cik) {
 function publishedAnnualFacts(history,cik,cutoff) {
   const facts=new Map(),periods=new Set();
   if(!Array.isArray(history) || history.length>30) throw Error("Annual history unavailable.");
+  const columns=typeof annualPresentationColumns==="function"?annualPresentationColumns(cik):null;
+  const review=columns && annualPresentationReview(cik,cutoff);
   const bad=typeof filingDateConflicts==="function"?filingDateConflicts(history,
     typeof publishedFilingDays!=="undefined"?publishedFilingDays:undefined):null;
   for(const h of history) {
@@ -1439,8 +1441,16 @@ function publishedAnnualFacts(history,cik,cutoff) {
          duration!==null && (instant || !publicFilingDay(start) ||
            (retained===undefined ? !(duration>=350 && duration<=380) : !(duration>=331 && duration<=381))))
         throw Error("Inconsistent annual receipt.");
-      facts.set(end+"/"+key,{cik,end,key,value,url,filed:receipt.filed,tag:receipt.tag,
-        accession:receipt.accession,instant,start,shortOrLong:duration!==null && (duration<350 || duration>380)});
+      const reviewed=columns && presentationColumnDay(columns,end,key);
+      if(columns && (reviewed && reviewed>=cutoff ||
+          !matchesPresentationColumn(columns,end,key,receipt,value,start))) continue;
+      const fact={cik,end,key,value,url,filed:receipt.filed,tag:receipt.tag,
+        accession:receipt.accession,instant,start,shortOrLong:duration!==null && (duration<350 || duration>380)};
+      if(review && key==="revenue") {
+        fact.review=review;
+        fact.mixedScope=mixedAnnualScope(columns,end,{...fact,form:receipt.form},cutoff);
+      }
+      facts.set(end+"/"+key,fact);
     }
   }
   return facts;
@@ -1480,7 +1490,9 @@ function publishedRatios(facts) {
     };
     const prior=sales[i+1];
     if(!r.start || r.shortOrLong) continue;
-    if(prior?.start && !prior.shortOrLong && prior.tag===r.tag) {
+    if(prior?.start && !prior.shortOrLong && prior.tag===r.tag &&
+       (!r.review || typeof differentAnnualPresentation==="function" &&
+        !differentAnnualPresentation(r.review,r.end,prior.end,"revenue",r,prior))) {
       const gap=(Date.parse(r.end)-Date.parse(prior.end))/86400000;
       // Two annual-sized windows can still overlap or leave days uncovered.
       if(gap>=350 && gap<=380 && Date.parse(r.start)-Date.parse(prior.end)===86400000)
@@ -1488,6 +1500,7 @@ function publishedRatios(facts) {
     }
     if(r.value<=0) continue;
     for(const [key,label] of [["gross_profit","Gross margin"],["operating_income","Operating margin"],["net_income","Net margin"]]) {
+      if(key==="net_income" && r.mixedScope) continue;
       const profit=facts.get(r.end+"/"+key);
       if(profit && profit.accession===r.accession && profit.filed===r.filed &&
           profit.start===r.start)
