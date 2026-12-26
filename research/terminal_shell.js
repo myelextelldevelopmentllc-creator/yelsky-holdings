@@ -749,7 +749,25 @@ function initTerminalShell() {
   feedback.setAttribute("role","status");
   feedback.setAttribute("aria-atomic","true");
   results.before(help,feedback);
-  function commands() {
+  // A page bounds the DOM, never the issuer or listing universe.
+  const pages=tn("div"), previous=tb("Previous securities",()=>turnPage(-1)),
+        next=tb("More securities",()=>turnPage(1));
+  pages.id="shell-command-pages";
+  pages.hidden=true;
+  previous.setAttribute("aria-keyshortcuts","Alt+PageUp");
+  next.setAttribute("aria-keyshortcuts","Alt+PageDown");
+  pages.append(previous,next);
+  results.after(pages);
+  let firstSecurity=0;
+  function turnPage(direction) {
+    if (!terminalShell || pages.hidden || (direction===1?next:previous).disabled) return;
+    const offset=firstSecurity+direction*40;
+    query.focus();
+    commands(offset);
+  }
+  function commands(offset=0) {
+    pages.hidden=true;
+    firstSecurity=offset;
     const text=query.value.trim().toLowerCase().replace(/\s*<go>$/,"").trim();
     const saved=text.match(/^@(pins|recent|saved)(?:\s+(.*))?$/);
     const related=text.match(/^@related(?:\s+(.*))?$/);
@@ -841,10 +859,16 @@ function initTerminalShell() {
            (f.code==="NEWS" && report.sec_issuers && availablePanel("filing-monitor"))) &&
           f.code.toLowerCase()===words.at(-1));
         if(fn) words.pop();
-        const found=directoryLookup(report.rows,words.join(" "));
+        const found=directoryLookup(report.rows,words.join(" "),offset);
         ambiguous=found.ambiguous;
         if (!fn && !found.count && !term.includes("@") && !/^cik[: ]/.test(term)) panelResults(term,false);
-        if(found.count>found.rows.length) extra=" · Showing 40 of "+found.count+" securities. Refine the query.";
+        if(found.count>found.rows.length) {
+          const last=offset+found.rows.length;
+          pages.hidden=false;
+          previous.disabled=offset===0;
+          next.disabled=last>=found.count;
+          extra=" · Securities "+(offset+1)+"–"+last+" of "+found.count+" · Alt + Page Up or Page Down";
+        }
         for(const row of found.rows) {
           const label=row.ticker+" · "+row.name+" / "+row.exchange+" · CIK "+row.cik+(fn?" · "+fn.label:"");
           const target={route:fn?fn.route:"terminal",tab:fn?fn.tab:"snapshot",key:securityKey(row)};
@@ -854,7 +878,10 @@ function initTerminalShell() {
       }
     }
     query.setAttribute("aria-expanded","true");
-    markOption(ambiguous?-1:0);
+    // Paging must not activate a coincidentally matching workspace. Listing
+    // collisions require an explicit choice on every page, including the last.
+    markOption(ambiguous || offset ? -1 : 0);
+    if (commandIndex<0) results.scrollTop=0;
     feedback.textContent=ambiguous?"Multiple exact securities. Choose with ↑ or ↓ before Enter."+extra:
       guide?"↑ ↓ move · Page Up / Down jump · Enter opens · Esc closes. Append FA, GP or DES to a company.":
       commandActions.length+" results"+extra;
@@ -874,6 +901,7 @@ function initTerminalShell() {
     launcher.setAttribute("aria-keyshortcuts","Control+k Meta+k");
     launcher.setAttribute("aria-label", on ? "Open function directory" : "Open command search");
     help.hidden=feedback.hidden=!on;
+    pages.hidden=true;
     if(on) query.setAttribute("aria-describedby",help.id+" "+feedback.id);
     else query.removeAttribute("aria-describedby");
     heading.textContent = on ? "Function directory" : classicHeading;
@@ -967,7 +995,10 @@ function initTerminalShell() {
       return;
     }
     if (!terminalShell || !commandActions.length) return;
-    if (event.key === "Enter") {
+    if (event.altKey && (event.key==="PageDown" || event.key==="PageUp")) {
+      event.preventDefault();
+      turnPage(event.key==="PageDown"?1:-1);
+    } else if (event.key === "Enter") {
       event.preventDefault();
       if(commandIndex>=0) commandActions[commandIndex]();
     } else if ((event.ctrlKey || event.metaKey) && (event.key==="Home" || event.key==="End")) {
@@ -1097,7 +1128,8 @@ function publishedSEC(snapshot) {
 }
 
 // Published associations only. An issuer ID can have several securities.
-function directoryLookup(rows,input) {
+function directoryLookup(rows,input,offset=0) {
+  if (!Number.isSafeInteger(offset) || offset<0) throw new RangeError("Invalid directory offset.");
   const clean=x=>String(x??"").trim().replace(/\s+/g," ").toLowerCase();
   const term=clean(input).replace(/\s+(?:us\s+)?equity$/,"");
   const cik=term.match(/^cik(?:\s*:\s*|\s+)(\d{1,10})$/);
@@ -1116,7 +1148,7 @@ function directoryLookup(rows,input) {
     else if(clean([row.ticker,row.name,row.exchange].join(" ")).includes(term)) partial.push(row);
   }
   const all=exact.length?exact:partial;
-  return {rows:all.slice(0,40),ambiguous:exact.length>1,count:all.length};
+  return {rows:all.slice(offset,offset+40),ambiguous:exact.length>1,count:all.length};
 }
 
 // A single, bounded rule over the same annual, public-only interface as the directory.
