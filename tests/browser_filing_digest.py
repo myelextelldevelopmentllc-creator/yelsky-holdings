@@ -100,6 +100,7 @@ def check_filing_digest(browser, url, archive=False):
             chunks = url+"index-data/chunk-*.json"
             p.unroute(chunks)
             p.route(chunks, lambda route: fixture(route, conflicting=True))
+            p.goto(url+"#desk", wait_until="domcontentloaded")
             p.reload(wait_until="domcontentloaded")
             expect(p.locator("#monitor-body button").first).to_be_visible(timeout=90000)
             select("AAPL")
