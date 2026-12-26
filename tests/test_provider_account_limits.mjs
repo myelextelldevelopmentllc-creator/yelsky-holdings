@@ -155,3 +155,27 @@ test("mapping keeps uncertainty distinct from an absent identifier, requiring an
   for(const candidate of [{shareClassFIGI:"BBG000000001"},{figi:null,compositeFIGI:"BBG000000002"},
     {figi:"BBG000000001",compositeFIGI:"bad"}]) assert.throws(()=>normalizeResponse([{data:[candidate]}],1));
 });
+test("a hold survives failed persistence and overlapping provider deadlines use the later time",async t=>{
+  const db=await database(t);
+  const p={...policy,method:"POST",input_rights_verified:true,enums_verified:true,secret_scope_approved:true,
+    max_request_bytes:256,max_page_size:1,url:"https://api.openfigi.com/v3/mapping",purpose:"internal_research"};
+  const send=async(db,times,fetcher)=>{
+    let calls=0;
+    const answer=await mapOpenFigi(new Request("https://fixture.invalid/",{method:"POST",
+      body:JSON.stringify([{idType:"ID_ISIN",idValue:"US0000000001"}])}),{RESEARCH_DB:db,OPENFIGI_API_KEY:"fixture"},
+      {policy:p,now:()=>at(times.length>1?times.shift():times[0]),fetcher:()=>{calls++;return fetcher();}});
+    return [answer.status,calls];
+  };
+  const limited=()=>new Response("",{status:429,headers:{"retry-after":"5",
+    "ratelimit-remaining":"0","ratelimit-reset":"120"}});
+  assert.deepEqual(await send(db,[100,0,10],limited),[503,0]);
+  assert.deepEqual(await send(db,[1000],limited),[429,1]);
+  assert.deepEqual(await send(db,[7000],limited),[429,0]);
+  const faulty={...db,prepare(sql){
+    if(sql.startsWith("INSERT INTO provider_account_hold")) throw Error("transaction error");
+    return db.prepare(sql);
+  }};
+  assert.deepEqual(await send(faulty,[121001],limited),[503,1]);
+  assert.deepEqual(await send(db,[122001],limited),[429,0]);
+  await assert.rejects(read(db,{...policy,policy_id:"different"},3*86400000),/held/);
+});
