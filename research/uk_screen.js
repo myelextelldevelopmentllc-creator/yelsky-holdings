@@ -332,6 +332,30 @@ const UKScreen = (() => {
     return {date,rows,excluded};
   }
 
+  // Search the reviewed, dated register separately from connected responses.
+  // Public companies can be discovered without entering a private-company screen.
+  function reviewedLookup(through,action,value) {
+    if (typeof value!=="string" || value.length>80 || !["search","profile","charges"].includes(action))
+      throw Error("Choose a company name or number.");
+    const key=value.trim().toUpperCase();
+    if (action==="search" ? key.length<2 : !registration(key))
+      throw Error("Use a company name or eight-character number.");
+    const evidence=reviewedCompanies(through);
+    if (!evidence) return null;
+    const charges=new Map(publishedRegisters(evidence.date).map(c=>[c.id,c]));
+    const profiles=[...evidence.rows,...evidence.excluded];
+    const matches=profiles.filter(c=>c.id===key ||
+      (action==="search" && c.name.toUpperCase().includes(key))).map(c=>{
+      const record=charges.get(c.id);
+      return {id:c.id,name:c.name,form:c.form||c.type,eligible:!!c.form,status:c.status||null,
+        formed:c.formed||null,dissolved:c.dissolved||null,jurisdiction:c.jurisdiction||null,
+        accounts:c.accounts||null,filed:c.filed||null,charges:record?.total??null,
+        selected:record?.charges.length??null,profile:officialLink(c.id),
+        history:officialLink(c.id,"filing-history"),register:officialLink(c.id,"charges")};
+    });
+    return {date:evidence.date,matches};
+  }
+
   // FC profiles, their establishment lists, and BR profiles are distinct
   // records. Retain the reciprocal numbers even when the names differ.
   function establishmentEvidence(through) {
@@ -578,7 +602,7 @@ const UKScreen = (() => {
       [f.id,f.form,f.party].some(s=>s.toUpperCase().includes(term)));
   }
 
-  return {officialLink,evidenceState,registerEditions,publishedRegisters,companyReviews,reviewedCompanies,
+  return {officialLink,evidenceState,registerEditions,publishedRegisters,companyReviews,reviewedCompanies,reviewedLookup,
     corporateEvidence,corporateRegister,controlLinks,controlFilings,
     establishmentEvidence,establishmentLinks,fields,normalize,parse,filter,incomplete,events,
     deadlines,registerDate,searchPacket,profilePacket,chargesPacket};

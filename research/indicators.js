@@ -1155,7 +1155,7 @@ function initSourceDesk() {
 
 // Explicit owner queries, independent of the private identity ledger.
 function showPublishedRegisters(host) {
-  const reviews=UKScreen.registerEditions(report.as_of);
+  const reviews=UKScreen.companyReviews(report.as_of);
   if(!reviews.length) return;
   let reports=[];
   const panel=tn("details",undefined,"health-section"),controls=tn("div",undefined,"monitor-controls");
@@ -1228,6 +1228,19 @@ function showPublishedRegisters(host) {
       "An outstanding registration does not establish the debt balance or lien priority.","val-note"),attribution);
   panel.ontoggle=()=>{if(panel.open && !output.childElementCount) review();};
   host.append(panel);
+  return {
+    show(id,date) {
+      if (!reviews.includes(date)) return;
+      edition.value=date;
+      review();
+      if(!reports.some(r=>r.id===id)) return;
+      pick.value=id;
+      select();
+      panel.open=true;
+      pick.focus();
+    },
+    close(){panel.open=false;}
+  };
 }
 
 function initUkRegister() {
@@ -1238,11 +1251,12 @@ function initUkRegister() {
   entry.setAttribute("aria-label","UK company name or number");
   entry.placeholder="Company name or number";
   message.setAttribute("role","status");
-  let current;
+  let current,linkedReview=false;
   const base="https://find-and-update.company-information.service.gov.uk/";
   const screener=createUKScreen(base);
   function clear(reset=true) {
     current?.abort();message.textContent="";detail.replaceChildren();
+    if (linkedReview) {published?.close();linkedReview=false;}
     if(reset) matches.replaceChildren();
   }
   function row(title,value) {
@@ -1250,7 +1264,7 @@ function initUkRegister() {
     line.append(tn("strong",title),tn("span",value||"Not supplied"));
     return line;
   }
-  function registerLinks(action,value) {
+  function registerLinks(action,value,reason="") {
     const url=base+"company/"+encodeURIComponent(value);
     if(action==="search") {
       message.replaceChildren(connectedLink("Search Companies House for “"+value+"” ↗",base+"search/companies?q="+encodeURIComponent(value)));
@@ -1258,6 +1272,34 @@ function initUkRegister() {
       message.replaceChildren(connectedLink(value+" · Profile ↗",url)," · ",
         connectedLink("Filings ↗",url+"/filing-history")," · ",connectedLink("Registered charges ↗",url+"/charges"));
     }
+    if(reason) message.prepend(reason+" ");
+    const result=UKScreen.reviewedLookup(report.as_of,action,value);
+    if(!result?.matches.length) return;
+    const group=tn("div");
+    group.id="uk-dated-results";
+    group.append(tn("h3","Reviewed Companies House records · "+result.date),
+      tn("p","Selected public records as reviewed. Check the register for changes or additional results.","val-note"));
+    const table=terminalTable(["Company","Number","Form","Status","Jurisdiction","Accounts to","Filed","Charge evidence"],
+      result.matches.map(c=>{
+        const charge=c.selected==null?null:tb("Review "+c.selected+" of "+c.charges,()=>{
+          published.show(c.id,result.date);
+          linkedReview=true;
+        });
+        return [connectedLink(c.name+" ↗",c.profile),c.id,c.form+(c.eligible?"":" · outside private screen"),
+          c.dissolved?"Dissolved "+c.dissolved:c.status,c.jurisdiction,c.accounts,
+          connectedLink((c.filed||"Filing history")+" ↗",c.history),charge];
+      }));
+    group.append(table,tb("Export reviewed companies",()=>{
+      terminalCSV([["Number","Company","Legal form","Private form eligible","Status","Jurisdiction","Incorporated",
+        "Dissolved","Accounts to","Accounts filed","Selected charges","Total registered charges","Register reviewed",
+        "Report cutoff","Company profile","Filing history","Charges","Source","Licence"],
+        ...result.matches.map(c=>[c.id,c.name,c.form,c.eligible?"Yes":"No",c.status,c.jurisdiction,c.formed,
+          c.dissolved,c.accounts,c.filed,c.selected,c.charges,result.date,report.as_of,c.profile,c.history,c.register,
+          "Companies House · selected public records",
+          "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"])],
+        "companies-house-review-"+result.date+".csv");
+    }));
+    detail.append(group);
   }
   async function request(action,value) {
     clear(action==="search");
@@ -1268,18 +1310,25 @@ function initUkRegister() {
       const key=marketDevice();
       if(!key) return registerLinks(action,value);
       message.textContent="Querying Companies House…";
+      const active=()=>{
+        if(controller.signal.aborted) return false;
+        if(marketDevice()===key) return true;
+        clear();
+        registerLinks(action,value,"The connected session changed.");
+        return false;
+      };
       const res=await fetch(priceHost+"/uk-register",{method:"POST",credentials:"omit",redirect:"error",
         headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify({action,value}),
         signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]),referrerPolicy:"no-referrer",cache:"no-store"});
-      if(controller.signal.aborted || marketDevice()!==key) return;
+      if(!active()) return;
       if(!res.ok) {
         if(res.status===401||res.status===403) return registerLinks(action,value);
-        message.textContent=({400:"Check your company name or number.",
+        const reason=({400:"Check your company name or number.",
           404:"No record returned for this request. Check the register directly.",429:"Request limit reached. Please wait."})[res.status]||"Register unavailable. Try the official site.";
-        return;
+        return registerLinks(action,value,reason);
       }
       const data=await res.json();
-      if(controller.signal.aborted||marketDevice()!==key) return;
+      if(!active()) return;
       const checkedData=action==="search" ? UKScreen.searchPacket(data,value) :
         action==="profile" ? UKScreen.profilePacket(data,value) : UKScreen.chargesPacket(data,value);
       const stamp=" · Companies House · "+new Date(data.checked).toISOString().slice(0,16).replace("T"," ")+" UTC";
@@ -1297,7 +1346,7 @@ function initUkRegister() {
           (checkedData.evidence.partial?" · Partial profile":"");
         detail.append(tn("h3",c.name),row("Registration number",c.id),row("Company status",c.status),
           row("Legal form",c.type),row("Jurisdiction",c.jurisdiction),row("Incorporated",c.formed),
-          row("SIC codes",c.sic.join(", ")),row("Last accounts made up to",c.lastAccounts));
+          row("SIC codes",c.sic.join(", ")),row("Last accounts made up to",c.accountsTo||c.lastAccounts));
         const asOf=checkedData.asOf;
         const deadlines=UKScreen.deadlines(c,asOf);
         const end=c.accountsTo||c.lastAccounts;
@@ -1330,7 +1379,7 @@ function initUkRegister() {
         detail.append(chargeReview(checkedData,base));
       }
     } catch {
-      if(!controller.signal.aborted) {clear();message.textContent="Register unavailable. Try the official site.";}
+      if(!controller.signal.aborted) {clear();registerLinks(action,value,"Register unavailable. Try the official site.");}
     }
   }
   const search=tb("Find companies",()=>request("search",entry.value.trim()));
@@ -1345,11 +1394,11 @@ function initUkRegister() {
   };
   controls.append(entry,search,direct,tb("Clear search",reset));
   host.append(tn("div","UK / COMPANY REGISTRY","eyebrow"),tn("h2","Companies House"),
-    tn("p","Open the official register, or use a connected private feed for results here. Verify the number and filings before linking an issuer.","val-note"),
+    tn("p","Search dated selections and the official register. A connected private feed can return current records. Verify the number and filings before linking an issuer.","val-note"),
     controls,message,matches,detail,tn("p","Contains public sector information licensed under the Open Government Licence v3.0.","val-note"),
     connectedLink("Official register ↗",base)," · ",connectedLink("Licence ↗","https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"));
   const parent=$("view-identity");
-  showPublishedRegisters(host);
+  const published=showPublishedRegisters(host);
   parent.querySelector(".page-heading").after(host,screener.panel);
   const leave=()=>{reset();screener.clear();};
   new MutationObserver(()=>{if(parent.hidden) leave();}).observe(parent,{attributes:true,attributeFilter:["hidden"]});
