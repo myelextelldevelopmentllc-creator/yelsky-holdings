@@ -961,53 +961,78 @@ function initSourceDesk() {
 
 // Explicit owner queries, independent of the private identity ledger.
 function showPublishedRegisters(host) {
-  const reports=UKScreen.publishedRegisters(report.as_of);
-  if(!reports.length) return;
+  const reviews=UKScreen.registerEditions(report.as_of);
+  if(!reviews.length) return;
+  let reports=[];
   const panel=tn("details",undefined,"health-section"),controls=tn("div",undefined,"monitor-controls");
   const output=tn("div"),message=tn("p",undefined,"val-note"),pick=tn("select"),
-    year=tn("select"),kind=tn("select");
+    edition=tn("select"),year=tn("select"),kind=tn("select"),state=tn("select"),asset=tn("select");
   panel.id="uk-published-registers";
   message.setAttribute("role","status");
-  for(const [label,input] of [["Company record",pick],["Delivered in",year],["Charge provision",kind]]) {
+  for(const [label,input] of [["Register reviewed",edition],["Company record",pick],["Delivered in",year],
+      ["Status on register",state],["Charge provision",kind],["Collateral class",asset]]) {
     const line=tn("label",label+" ");
     input.setAttribute("aria-label",label);
     line.append(input);
     controls.append(line);
   }
-  for(const report of reports) pick.add(new Option(report.name+" · "+report.id,report.id));
+  for(const date of reviews.reverse()) edition.add(new Option(date,date));
   function draw() {
     output.replaceChildren();
     const record=reports[pick.selectedIndex];
     const matches=record.charges.filter(c=>(!year.value || c.delivered.startsWith(year.value)) &&
+      (!state.value || c.status===state.value) && (!asset.value || (c.collateral||"Unknown")===asset.value) &&
       (!kind.value || c.provisions.split(" · ").includes(kind.value)));
-    message.textContent=matches.length+" of "+record.charges.length+" charges · Companies House reviewed "+
-      record.known+" · historical snapshot";
+    message.textContent=matches.length+" of "+record.charges.length+" selected charges · "+record.total+
+      " registered · Companies House reviewed "+record.known;
     output.append(tn("h4",record.name+" · "+record.id),
       terminalTable(["Company type","Status","Incorporated","SIC","Accounts to","Accounts filed"],
         [[record.type,record.status,record.formed,record.sic,record.accounts,record.filed]]),
       connectedLink("Company ↗",record.company)," · ",connectedLink("Account and charge filings ↗",record.history),
       " · ",connectedLink("Charges index ↗",record.register));
-    if(matches.length) output.append(terminalTable(["Charge record","Created","Delivered","Status","Satisfied","Reported provisions"],
-      matches.map(r=>[connectedLink(r.title+" ↗",r.source),r.created,r.delivered,"Satisfied",r.satisfied,r.provisions])));
-    else output.append(tn("p","No charge matches both filters.","val-note"));
+    output.append(tn("p","Full register · "+Object.entries(record.counts).map(([key,n])=>
+      n+" "+key.toLowerCase()).join(" · ")+(record.total>record.charges.length?
+        ". Filters apply only to the selected records. Index links use the creation date to identify a charge.":""),"val-note"));
+    if(matches.length) output.append(terminalTable(["Charge record","Created","Delivered","Status","Satisfied on",
+        "Collateral class","Reported provisions"],
+      matches.map(r=>[connectedLink(r.title+(r.source===record.register?" · index":"")+" ↗",r.source),r.created,
+        r.delivered,r.status,r.satisfied??(r.status==="Satisfied"?"Unknown":null),
+        r.collateral??"Unknown",r.provisions||"Unknown"])));
+    else output.append(tn("p","No charge matches these filters.","val-note"));
     if(record.id==="03070191")
       output.append(tn("p","The index and two MR04 filings on 2026-07-03 record satisfaction. "+
-        "An older version of the 2014 charge detail still showed it as outstanding.","val-note"));
+        (record.known==="2026-12-20"?"An older version of the 2014 charge detail still showed it as outstanding.":
+          "The 2014 charge detail now agrees with the index."),"val-note"));
   }
   function select() {
     const charges=reports[pick.selectedIndex].charges;
-    year.replaceChildren(new Option("All years",""));
-    kind.replaceChildren(new Option("All provisions",""));
-    for(const y of [...new Set(charges.map(c=>c.delivered.slice(0,4)))].sort().reverse()) year.add(new Option(y,y));
-    for(const k of new Set(charges.flatMap(c=>c.provisions.split(" · ")))) kind.add(new Option(k,k));
+    function options(menu,label,values) {
+      menu.replaceChildren(new Option(label,""));
+      for(const value of new Set(values)) if(value) menu.add(new Option(value,value));
+    }
+    options(year,"All years",charges.map(c=>c.delivered.slice(0,4)).sort().reverse());
+    options(kind,"All provisions",charges.flatMap(c=>c.provisions.split(" · ")));
+    options(state,"All statuses",charges.map(c=>c.status));
+    options(asset,"All classes",charges.map(c=>c.collateral||"Unknown"));
     draw();
   }
+  function review() {
+    const previous=pick.value;
+    reports=UKScreen.publishedRegisters(edition.value);
+    pick.replaceChildren();
+    for(const record of reports) pick.add(new Option(record.name+" · "+record.id,record.id));
+    if(reports.some(r=>r.id===previous)) pick.value=previous;
+    select();
+  }
+  edition.onchange=review;
   pick.onchange=select;
-  kind.onchange=year.onchange=draw;
-  panel.append(tn("summary","Two private companies · public filings and charges"),controls,message,output,
-    tn("p","These are company-level register observations. Open a charge record for the parties and instrument. "+
-      "Verify filings at source. No private share price, debt balance or priority is inferred.","val-note"));
-  panel.ontoggle=()=>{if(panel.open && !output.childElementCount) select();};
+  kind.onchange=year.onchange=state.onchange=asset.onchange=draw;
+  const attribution=tn("p","Contains public sector information licensed under the ","val-note");
+  attribution.append(connectedLink("Open Government Licence v3.0","https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"));
+  panel.append(tn("summary","Private companies · public filings and registered charges"),controls,message,output,
+    tn("p","Open the original charge record for the parties and instrument. Unknown means this review lacks evidence. "+
+      "An outstanding registration does not establish the debt balance or lien priority.","val-note"),attribution);
+  panel.ontoggle=()=>{if(panel.open && !output.childElementCount) review();};
   host.append(panel);
 }
 

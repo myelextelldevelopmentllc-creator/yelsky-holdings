@@ -70,4 +70,68 @@ for(const record of [p,m]) {
 }
 assert.equal(unique.size,8);
 assert.doesNotMatch(JSON.stringify([p,m]),/address|amount|officer|director|holder|balance/i);
+// Neither the later collateral review nor the third company belongs to Dec 25.
+assert.deepEqual([...UK.publishedRegisters("2026-12-25")],[p,m]);
+assert.equal(p.charges[0].collateral,null);
+assert.equal(m.charges[1].status,"Satisfied");
+assert.equal(UK.registerEditions("2026-02-29").length,0);
+assert.equal(UK.registerEditions("2026-12-25").join(","),"2026-12-20");
+assert.equal(UK.registerEditions("2026-12-26").join(","),"2026-12-20,2026-12-26");
+const latest=UK.publishedRegisters("2026-12-27"), [pink,moorland,tesco]=latest;
+assert.equal(latest.length,3);
+assert.equal(pink.charges[0].collateral,"Ordinary shares");
+assert.equal(pink.charges[0].provisions,"Fixed · Negative pledge");
+assert.equal(pink.charges.filter(c=>c.collateral==="Freehold property").length,2);
+assert.equal(pink.charges.at(-1).collateral,null);
+assert.equal(moorland.charges[0].collateral,null);
+assert.equal(moorland.charges[1].provisions,"Fixed · Floating");
+assert.equal(moorland.charges[1].collateral,"Undertaking and assets");
+assert.equal(tesco.id,"00243011");
+assert.equal(tesco.formed,"1929-10-16");
+assert.equal(tesco.accounts,"2026-02-28");
+assert.equal(tesco.filed,"2026-10-26");
+assert.equal(tesco.total,14);
+assert.equal(tesco.counts.Outstanding,12);
+assert.equal(tesco.counts.Satisfied,2);
+assert.equal(tesco.charges.length,3);
+assert.equal(tesco.charges[0].status,"Outstanding");
+assert.equal(tesco.charges[0].created,"1981-08-07");
+assert.equal(tesco.charges[0].delivered,"1981-08-13");
+assert.equal(tesco.charges[0].source,tesco.register);
+assert.equal(tesco.charges[0].satisfied,null);
+assert.equal(tesco.charges[1].status,"Satisfied");
+assert.equal(tesco.charges[1].satisfied,null); // no verified satisfaction date in this selection
+assert.equal(tesco.charges[2].source,tesco.register+"/kKyS4LY1x5UO6H0FxyFcgu_6sYg");
+assert.equal(tesco.charges[2].satisfied,"2005-06-18");
+assert.equal(tesco.charges[2].collateral,"Freehold property");
+const covered=new Set();
+for(const record of latest) {
+  assert.equal(record.known,"2026-12-26");
+  assert.equal(Object.values(record.counts).reduce((a,b)=>a+b),record.total);
+  assert.ok(record.formed<=record.accounts && record.accounts<=record.filed && record.filed<=record.known);
+  for(const [status,count] of Object.entries(record.counts))
+    assert.ok(record.charges.filter(c=>c.status===status).length<=count);
+  for(const charge of record.charges) {
+    assert.ok(record.formed<=charge.created && charge.created<=charge.delivered && charge.delivered<=record.known);
+    assert.ok(charge.satisfied===null || charge.status==="Satisfied" &&
+      charge.delivered<=charge.satisfied && charge.satisfied<=record.known);
+    assert.ok(charge.source===record.register || charge.source.startsWith(record.register+"/"));
+    assert.ok(Object.hasOwn(record.counts,charge.status));
+    assert.ok([null,"Ordinary shares","Freehold property","Undertaking and assets"].includes(charge.collateral));
+    assert.deepEqual(Object.keys(charge).sort(),
+      ["collateral","created","delivered","provisions","satisfied","source","status","title"]);
+    covered.add([record.id,charge.title,charge.created,charge.source].join("|"));
+  }
+}
+assert.equal(covered.size,11);
+assert.doesNotMatch(JSON.stringify(latest),/address|amount|officer|director|holder|balance|entitled|particulars|party/i);
+// The separate authenticated packet still drops names, addresses and free text.
+const restricted=UK.chargesPacket({checked:now,id:"00000001",total:1,charges:[{
+  status:"part-satisfied",persons_entitled:[{name:"REDACT"}],description:"REDACT",
+  address:"REDACT",particulars:"REDACT",fixed:null,floating:false
+}]},"00000001");
+assert.doesNotMatch(JSON.stringify(restricted),/REDACT/);
+assert.equal(restricted.charges[0].status,"part-satisfied");
+assert.equal(restricted.charges[0].fixed,null);
+assert.equal(restricted.charges[0].floating,false);
 console.log("UK dated public register, response scope, unknown flags and official charge receipts passed.");
