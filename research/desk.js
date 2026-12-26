@@ -1647,6 +1647,331 @@ function mountBondActivity(panel) {
   };
 }
 
+// Public SEC economic analyses only. Keep each publication and its own
+// denominator together. The filing systems named below are source methods.
+function brokerIndustryViews(through,asOf) {
+  const day=s=>typeof s==="string" && /^[1-9]\d{3}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  if(!day(through) || !day(asOf) || through>asOf) throw Error("Choose an evidence date within this report.");
+  const sec="https://www.sec.gov/", files=sec+"files/", gov="https://www.govinfo.gov/content/pkg/FR-";
+  const views=[],pct=(part,all)=>Math.round(10000*part/all)/100, tenth=x=>Math.round(x*10);
+  const annual=(edition,all,retail)=>{
+    const {period,issued,published,release,original,record,definition}=edition;
+    const labels=["Over $50bn","$1bn to $50bn","$500m to $1bn","$100m to $500m","$10m to $100m",
+      "$1m to $10m","Under $1m","Published total"];
+    // In printed table order: registrations, dual registrants, balance
+    // sheet assets (USD billion), customer accounts. Totals are verbatim.
+    for(const [panel,data,page,publicationPage] of [["A",all,edition.allPage,edition.govPage],
+                                                  ["B",retail,edition.retailPage,edition.retailGovPage]]) {
+      const title=panel==="A"?"All registered":"Retail activity";
+      const [firms,dual,assets]=data[7];
+      const sizeRows=data.slice(0,7);
+      const counts=sizeRows.reduce((n,r)=>n+r[0],0);
+      const delta=(sizeRows.reduce((n,r)=>n+tenth(r[2]),0)-tenth(assets))/10;
+      const rows=data.map(([total,both,amount,accounts],i)=>
+        [labels[i],total,both,pct(both,total),amount,accounts]);
+      const check=counts===firms?"The seven bands match the published firm count.":"Unresolved firm count difference. Bands sum to "+
+        counts.toLocaleString("en-US")+" versus the published "+firms.toLocaleString("en-US")+". No bands are adjusted.";
+      const dualNote=panel==="A" && edition.secOnly?
+        " Footnote 898 separately reports "+edition.secOnly+" dual firms excluding state advisers.":"";
+      views.push({id:"size-"+period+"-"+panel,topic:"Registrations by size",title:title+" · "+period,period,issued,published,
+        source:"SEC · Regulation Best Interest · "+release,reference:"Table 1, panel "+panel+" · "+edition.pages[panel],
+        url:original+"#page="+page,publication:record+"#page="+publicationPage,
+        definitionURL:original+"#page="+edition.notePage,definition:definition+dualNote,
+        secOnly:panel==="A"?edition.secOnly:null,
+        coverage:panel==="A"?"Registered broker-dealers. Dual firms are a subset. Retail activity overlaps this population.":
+          "Retail-facing firms are a subset of registered firms. The broad Form BR sales flag can include institutional activity.",
+        method:"Dual share divides dual registrations by the printed firm count in that row. Assets belong to broker-dealers. "+
+          "Customer accounts can overlap at clearing brokers and include adviser accounts at dual firms. Account counts do not identify unique customers.",
+        review:check+" Asset bands less reported total "+(delta>0?"+":"")+delta.toFixed(1)+" USD bn. Published amounts are rounded.",
+        headline:firms.toLocaleString("en-US")+" firms · "+dual.toLocaleString("en-US")+" also registered as advisers · "+
+          pct(dual,firms).toFixed(2)+"% of this panel",
+        headers:["Asset size","Firms","Dual firms","Dual share %","Assets USD bn","Customer accounts"],
+        rows,metrics:[3,1,2,4,5],plotRows:7});
+    }
+  };
+  if(through>="2019-07-12") annual({
+    period:"2018-12",issued:"2019-06-05",published:"2019-07-12",release:"34-86031 · final",
+    original:files+"rules/final/2019/34-86031.pdf",record:gov+"2019-07-12/pdf/2019-12164.pdf",
+    allPage:405,retailPage:406,govPage:90,retailGovPage:91,notePage:402,pages:{A:"p. 405",B:"p. 406"},
+    definition:"Dual includes SEC or state investment adviser registration (footnote 898). "+
+      "The broader definition prevents a direct comparison with the earlier dual count.",secOnly:359
+  },[
+    [17,10,2879,40550200],
+    [114,23,1363,96037591],
+    [35,7,23,397814],
+    [105,20,23,1603818],
+    [490,115,17,4277432],
+    [1021,182,3.6,460748],
+    [1982,206,0.5,5675],
+    [3764,563,4309,143333278]
+  ],[
+    [16,8,2806,40545792],
+    [75,18,990,91991118],
+    [21,5,13,365632],
+    [84,17,18,1603818],
+    [378,96,14,3762620],
+    [783,153,2.8,450132],
+    [1409,155,0.4,5672],
+    [2766,452,3844,138724784]
+  ]);
+  if(through>="2018-05-09") annual({
+    period:"2017-12",issued:"2018-04-18",published:"2018-05-09",release:"34-83062 · proposal",
+    original:files+"rules/proposed/2018/34-83062.pdf",record:gov+"2018-05-09/pdf/2018-08582.pdf",
+    allPage:228,retailPage:229,govPage:60,retailGovPage:60,notePage:226,pages:{A:"pp. 228–229",B:"p. 229"},
+    definition:"Dual counts SEC investment adviser registrations only. State investment adviser registrations are excluded (footnote 389)."
+  },[
+    [16,10,2717,40969187],
+    [102,20,1196,81611933],
+    [38,7,26,4599330],
+    [118,26,26,1957981],
+    [482,94,17,2970133],
+    [1035,141,4,233946],
+    [2055,68,1,5588],
+    [3841,366,3987,132348098]
+  ],[
+    [15,10,2647,40964945],
+    [70,19,923,77667615],
+    [23,7,16,4547574],
+    [93,25,20,1957981],
+    [372,94,14,2566203],
+    [815,139,3,216158],
+    [1469,66,0.4,5588],
+    [2857,360,3624,127926064]
+  ]);
+  if(through>="2025-06-26") {
+    const report=files+"dera-broker-dealer-activity-2506.pdf#page=";
+    const study={topic:"Industry structure",period:"Q4 2010–2024",issued:"2025-06",published:"2025-06-26",
+      source:"SEC DERA · Broker-Dealer Activity in the United States",definitionURL:report+4,
+      publication:sec+"about/divisions-offices/division-economic-risk-analysis/staff-papers-analyses/broker-dealer-activity-united-states",
+      coverage:"The SEC staff Q4 FOCUS sample excludes missing IDs, missing or zero assets, duplicate quarterly filings and apparent errors. "+
+        "It includes registered OTC derivatives dealers. Keep this series separate from rulemaking counts."};
+    // DERA Table 2. Published pairs of firm counts and USD billions of
+    // assets for the whole sample, clearing/carrying and other firms.
+    const sizes=[
+      [2010,4758,4657.8,247,4344.4,4511,313.4],
+      [2011,4589,4579.6,232,4338.1,4357,241.5],
+      [2012,4512,4881.3,214,4554.5,4298,326.8],
+      [2013,4369,4595.7,205,4309.1,4164,286.6],
+      [2014,4297,4455,191,4125.1,4106,329.9],
+      [2015,4149,4063.5,185,3762.6,3964,300.9],
+      [2016,4024,3917.1,183,3599.9,3841,317.2],
+      [2017,3895,4044.9,173,3625.9,3722,419],
+      [2018,3794,4322.7,170,3806,3624,516.6],
+      [2019,3690,4498.5,176,3923.1,3514,575.4],
+      [2020,3583,5045.1,162,4329.6,3421,715.4],
+      [2021,3527,5334.9,157,4475.7,3370,859.2],
+      [2022,3513,5267.2,156,4487.7,3357,779.5],
+      [2023,3427,5946.9,158,4781.7,3269,1165.3],
+      [2024,3341,6416.1,158,5181.7,3183,1234.4]
+    ];
+    const activity=sizes.map(([year,n,assets,carry,ca,others,oa])=>
+      [year+" Q4",n,carry,others,assets,ca,oa,pct(carry,n),pct(tenth(ca),tenth(assets)),(tenth(ca)+tenth(oa)-tenth(assets))/10]);
+    views.push({...study,id:"clearing",title:"Clearing and carrying",reference:"Table 2 · p. 6",url:report+6,
+      definition:"The clearing/carrying group reported carrying customer accounts in Part II item 0040. "+
+        "Most also clear transactions. Other firms are the rest of the sample. Assets measure balance sheet totals, item 0940.",
+      method:"Carrying shares divide each subset by the same quarter’s published total for firms or assets. "+
+        "Asset difference equals group assets summed less the published total, in USD billions.",
+      review:"The published asset totals are independent of the rounded parts. The difference can reach 0.1 USD bn in either direction.",
+      headline:"Clearing and carrying firms · 247 in 2010 Q4 and 158 in 2024 Q4",
+      headers:["Period","All firms","Carrying firms","Other firms","All assets USD bn","Carrying assets USD bn",
+        "Other assets USD bn","Carrying firm share %","Carrying asset share %","Asset difference USD bn"],
+      rows:activity,metrics:[1,2,3,4,5,6,7,8],plotRows:activity.length});
+    const top=[
+      [2010,48,93.8,238,99.4],
+      [2011,46,93.4,230,99.5],
+      [2012,46,92.4,226,99.4],
+      [2013,44,90.8,219,99.3],
+      [2014,43,89.4,215,99.2],
+      [2015,42,89.3,208,99.2],
+      [2016,41,88.1,202,99.2],
+      [2017,39,85.6,195,99.1],
+      [2018,38,83.5,190,99.1],
+      [2019,37,81.2,185,99.1],
+      [2020,36,80.7,180,99.1],
+      [2021,36,79.7,177,99],
+      [2022,36,79.7,176,99],
+      [2023,35,78.5,172,99],
+      [2024,34,79.1,168,99]
+    ];
+    views.push({...study,id:"concentration",title:"Asset concentration",reference:"Table 3 · p. 7",url:report+7,
+      definition:"Firms ranked by total broker-dealer balance sheet assets. The top 1% is inside the top 5%.",
+      method:"The SEC reports both group counts and each group’s share of total sample assets. Percentages use all sample assets.",
+      review:"The groups overlap. Their published shares and counts must be read independently.",
+      headline:"Largest 1% of firms · 93.8% of assets in 2010 Q4 and 79.1% in 2024 Q4",
+      headers:["Period","Top 1% firms","Top 1% asset share %","Top 5% firms","Top 5% asset share %"],
+      rows:top.map(([year,...values])=>[year+" Q4",...values]),metrics:[2,4,1,3],plotRows:top.length});
+  }
+  if(through>="2026-06-17") {
+    const file=files+"rules/proposed/2026/34-105655.pdf#page=";
+    const proposal={topic:"Recent SEC estimates",source:"SEC · Regulation NMS · proposal 34-105655",
+      issued:"2026-06-11",published:"2026-06-17",publication:gov+"2026-06-17/pdf/2026-12163.pdf#page=46",
+      headers:["Population","Firms"]};
+    views.push({...proposal,id:"registered",title:"Registered · 2025 Q4",period:"2025 Q4",
+      url:file+154,reference:"Registered broker-dealers · p. 154",definitionURL:null,
+      definition:"Registered broker-dealers based on FOCUS report Form X-17A-5 Schedule II, as identified by the SEC.",
+      coverage:"A single quarter in the proposal. This snapshot has no reported dual registration or retail breakdown here.",
+      method:"Read the registration count directly. This proposal does not extend the filtered DERA series.",
+      review:"No change against the 2024 staff sample is calculated.",
+      headline:"3,277 registered broker-dealers in 2025 Q4",rows:[["Registered broker-dealers",3277]],metrics:[],plotRows:0});
+    views.push({...proposal,id:"orders",title:"Order origins · 2026-01",period:"2026-01",
+      url:file+155,reference:"NMS stocks · pp. 155–156",definitionURL:file+156,
+      definition:"SEC estimates from the Consolidated Audit Trail. Counts use firm identifiers and at least one originating order in each customer class.",
+      coverage:"Registered broker-dealers originating orders in NMS stocks during January. A firm can serve both classes.",
+      method:"The individual customer class also includes non-proprietary accounts outside the institutional definition. See notes 566 and 567.",
+      review:"Treat counts as approximate. No distinct total or participation share is available across these overlapping classes.",
+      headline:"NMS order origins · estimated firms by customer class",
+      rows:[["Individual customer",806],["Institutional customer",595]],metrics:[1],plotRows:2});
+  }
+  return views;
+}
+
+function brokerIndustryChart(view,measure) {
+  const index=view.headers.indexOf(measure);
+  if(!view.plotRows && measure==="") return {measure,max:null,values:[]};
+  if(!view.metrics.includes(index)) throw Error("Choose a chart measure from this table.");
+  const values=view.rows.slice(0,view.plotRows).map(row=>row[index]);
+  const max=measure.endsWith("%")?100:Math.max(...values);
+  return {measure,max,values};
+}
+
+function brokerIndustryCSV(id,through,asOf,measure) {
+  const v=brokerIndustryViews(through,asOf).find(x=>x.id===id);
+  if(!v) throw Error("Choose a published broker-dealer sample.");
+  const plot=brokerIndustryChart(v,measure);
+  return [["Report date","Evidence through","Topic","Sample","Coverage period",...v.headers,
+    "Chart measure","Chart value","Chart maximum","Additional SEC-only dual count, all sizes",
+    "Source","Document dated","Published","Reference",
+    "Original","Publication record","Definition record","Definition","Coverage","Method","Reconciliation"],
+    ...v.rows.map((row,i)=>[asOf,through,v.topic,v.title,v.period,...row,plot.measure,plot.values[i]??null,plot.max,
+      v.secOnly && row[0]==="Published total"?v.secOnly:null,v.source,v.issued,v.published,v.reference,v.url,v.publication,v.definitionURL??"",v.definition,v.coverage,v.method,v.review])];
+}
+
+function mountBrokerIndustry(panel) {
+  const box=tn("details",undefined,"health-section");
+  box.id="broker-industry";
+  box.append(tn("summary","Broker-dealer industry · registrations, concentration and order origins"));
+  panel.append(box);
+  box.ontoggle=()=>{
+    if(!box.open || box.childElementCount>1) return;
+    const controls=tn("div",undefined,"monitor-controls"),output=tn("div"),status=tn("p",undefined,"val-note");
+    status.setAttribute("role","status");
+    const field=(name,tag="select")=>{
+      const label=tn("label",name+" "),input=tn(tag);
+      input.setAttribute("aria-label",name);
+      label.append(input);
+      controls.append(label);
+      return input;
+    };
+    const date=field("Broker evidence through","input"),topic=field("Industry view"),
+      sample=field("Broker sample"),metric=field("Broker chart");
+    date.type="date";
+    date.max=date.value=report.as_of;
+    let view;
+    const save=tb("Export broker industry",()=>{
+      const id=view?.id,measure=metric.value;
+      draw();
+      if(id && view?.id===id && metric.value===measure) terminalCSV(
+        brokerIndustryCSV(id,date.value,report.as_of,measure),"broker-industry-"+id+"-"+date.value+".csv");
+    });
+    controls.append(save,tb("Restore broker defaults",()=>{
+      date.value=report.as_of;
+      topic.value=sample.value=metric.value="";
+      draw();
+    }));
+
+    function choose(input,names) {
+      const old=input.value;
+      input.replaceChildren(...names.map(n=>new Option(n,n)));
+      if(names.includes(old)) input.value=old;
+      input.disabled=names.length<2;
+    }
+    const format=(value,header)=>{
+      if(typeof value!=="number") return value;
+      if(header.endsWith("%")) return value.toFixed(view.id==="concentration"?1:2)+"%";
+      const decimals=header.endsWith("USD bn") && view.id==="clearing"?1:0;
+      return value.toLocaleString("en-US",{minimumFractionDigits:decimals,maximumFractionDigits:1});
+    };
+    function chart(v,table) {
+      const {measure,max,values}=brokerIndustryChart(v,metric.value);
+      if(!values.length) return;
+      const label=measure+" · "+v.title;
+      const list=tn("div");
+      list.setAttribute("role","group");
+      list.setAttribute("aria-label",label);
+      const rows=table.querySelectorAll("tbody tr");
+      values.forEach((value,i)=>{
+        const text=format(value,measure),name=v.rows[i][0];
+        const button=tb("",()=>{
+          rows.forEach(row=>{row.removeAttribute("aria-current");row.style.outline="";});
+          const active=rows[i];
+          active.tabIndex=-1;
+          active.setAttribute("aria-current","true");
+          active.style.outline="2px solid var(--accent)";
+          active.style.outlineOffset="-2px";
+          active.focus();
+          active.cells[v.headers.indexOf(measure)].scrollIntoView({block:"nearest",inline:"nearest"});
+        });
+        button.setAttribute("aria-label",name+" · "+measure+" · "+text+" · Show row");
+        Object.assign(button.style,{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(2rem,1.25fr) auto",
+          gap:".5rem",alignItems:"center",textAlign:"left",whiteSpace:"normal",overflowWrap:"anywhere",
+          width:"100%",marginBlock:"3px",fontVariantNumeric:"tabular-nums"});
+        const track=tn("span"),bar=tn("span");
+        track.setAttribute("aria-hidden","true");
+        Object.assign(track.style,{display:"block",background:"var(--border)"});
+        Object.assign(bar.style,{display:"block",height:".45rem",background:"var(--accent)",width:(value*100/max)+"%"});
+        track.append(bar);
+        button.append(tn("span",name),track,tn("span",text));
+        list.append(button);
+      });
+      output.append(tn("strong",label),tn("p","Zero to "+format(max,measure)+". Select a bar to focus its table row."+
+        (values.length<v.rows.length?" The published total is shown separately in the table.":""),"val-note"),list);
+    }
+    function draw(event) {
+      const prior=view?.id;
+      view=null;
+      output.replaceChildren();
+      save.disabled=true;
+      let views=[];
+      try {views=brokerIndustryViews(date.value,report.as_of);}
+      catch(error) {status.textContent=error.message;}
+      if(!views.length) {
+        for(const input of [topic,sample,metric]) choose(input,[]);
+        metric.parentElement.hidden=true;
+        if(date.value && date.validity.valid) status.textContent="No selected SEC publication by this date.";
+        return;
+      }
+      choose(topic,[...new Set(views.map(v=>v.topic))]);
+      const available=views.filter(v=>v.topic===topic.value);
+      choose(sample,available.map(v=>v.title));
+      const v=view=available.find(v=>v.title===sample.value);
+      choose(metric,v.metrics.map(i=>v.headers[i]));
+      metric.parentElement.hidden=!v.metrics.length;
+      const changed=event?.target===date && prior && prior!==v.id;
+      status.textContent=(changed?"Previous sample unavailable by this date. Showing ":"")+
+        (v.title.includes(v.period)?v.title:v.title+" · "+v.period)+" · published "+v.published;
+      const region=terminalTable(v.headers,v.rows.map(row=>row.map((value,i)=>format(value,v.headers[i]))));
+      region.tabIndex=0;
+      region.setAttribute("role","region");
+      region.setAttribute("aria-label",v.topic+" · "+v.title);
+      const source=tn("p",v.source+" · dated "+v.issued+" · ","val-note");
+      source.append(documentLink(v.reference,v.url)," · ",documentLink("Publication record",v.publication));
+      if(v.definitionURL) source.append(" · ",documentLink("Definitions",v.definitionURL));
+      output.append(tn("strong",v.headline),tn("p",v.definition,"val-note"),tn("p",v.coverage,"val-note"),
+        tn("p",v.review,"val-note"));
+      chart(v,region);
+      output.append(region,tn("p",v.method,"val-note"),source);
+      if(region.scrollWidth>region.clientWidth) status.textContent+=" · Scroll for all columns";
+      save.disabled=false;
+    }
+    date.oninput=topic.onchange=sample.onchange=metric.onchange=draw;
+    box.append(tn("p","Historical US SEC publications through the selected day. "+
+      "Samples have different definitions. This selection excludes live records and private data.","val-note"),
+      controls,status,output);
+    draw();
+  };
+}
+
 function initMarketActivity() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="market-activity";
@@ -1770,6 +2095,7 @@ function initMarketActivity() {
   mountVenueVolumeReports(panel);
   mountSECMarketStudies(panel);
   mountBondActivity(panel);
+  mountBrokerIndustry(panel);
   const sources=tn("p",undefined,"val-note"),local=tn("details");
   sources.append(documentLink("FINRA · ATS and non-ATS definitions","https://www.finra.org/filing-reporting/otc-transparency"),
     tn("span"," · "),documentLink("FINRA · reported OTC transparency data","https://otctransparency.finra.org/otctransparency/AtsIssueData"),
