@@ -7,7 +7,7 @@ Use --faults separately to replay altered receipts in memory.
 import argparse
 from collections import Counter
 import csv
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
@@ -31,6 +31,9 @@ MONITOR = (
 SIZES = [(1440, 900), (1280, 800), (1920, 1080), (2560, 1440), (3440, 1440), (320, 740), (390, 844)]
 MSFT = "0001193125-26-436133"
 INDEX = "https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/" + MSFT + "-index.htm"
+CASH_TAGS = {"operating_cash": "NetCashProvidedByUsedInOperatingActivities",
+             "capex": "PaymentsToAcquirePropertyPlantAndEquipment"}
+CASH_WEIGHTS = {"quality": "fcf_consistency", "growth": "fcf_growth_1y"}
 
 
 def number(value):
@@ -54,6 +57,61 @@ def download(page, button, header):
     return records
 
 
+def annual_basis(root, manifest, row, *, synthetic_starts=False):
+    """Reconstruct the proved prefix from the independent issuer file."""
+    packet = json.loads((root / "index-financials" / (row["cik"] + ".json")).read_text())
+    assert all(packet[key] == manifest[key] for key in ("as_of", "snapshot_id"))
+    history = packet["history"]
+    periods = []
+    for i, year in enumerate(history[:5]):
+        end = date.fromisoformat(year["period_end"])
+        if periods and end + timedelta(days=1) != date.fromisoformat(periods[-1]["start"]):
+            break
+        # Only the in-memory fault controls invent starts. A real packet
+        # without dated operands never inherits a start from a nearby year.
+        starts = year.get("period_starts", {})
+        if synthetic_starts:
+            starts = dict.fromkeys(CASH_TAGS, (date.fromisoformat(history[i + 1]["period_end"])
+                                               + timedelta(days=1)).isoformat())
+        lines = year["evidence"]
+        values = year["values"]
+        amounts = [values.get(k) for k in (*CASH_TAGS, "free_cash_flow")]
+        if not all(type(v) in (float, int) and abs(v) < 2**53 for v in amounts):
+            break
+        operating, payment, reported = amounts
+        if payment < 0 or operating - payment != reported:
+            break
+        if not all(k in lines and lines[k]["tag"] == tag and starts.get(k)
+                   and lines[k].get("start", starts[k]) == starts[k]
+                   and lines[k].get("end", year["period_end"]) == year["period_end"]
+                   and lines[k].get("unit", "USD") == lines[k].get("currency", "USD") == "USD"
+                   and lines[k].get("taxonomy", "us-gaap") == "us-gaap"
+                   and lines[k].get("form", "10-K") in ("10-K", "10-K/A")
+                   and str(lines[k].get("cik", row["cik"])).zfill(10) == row["cik"]
+                   for k, tag in CASH_TAGS.items()):
+            break
+        sources = {(starts[k], lines[k]["filed"], lines[k]["accession"]) for k in CASH_TAGS}
+        if len(sources) != 1:
+            break
+        start, filed, accession = sources.pop()
+        if not (350 <= (end - date.fromisoformat(start)).days + 1 <= 380
+                and end.isoformat() <= filed < manifest["as_of"]):
+            break
+        sec_index(row["cik"], accession)
+        periods.append(dict(start=start, end=end.isoformat(), filed=filed, accession=accession,
+                            cash=operating, payment=payment))
+    return dict(cik=row["cik"], count=min(5, len(history)), periods=periods)
+
+
+def cash_factors(row):
+    # The row basis has already been checked against the issuer history.
+    basis = row.get("cash_basis", {})
+    flows = [p["cash"] - p["payment"] for p in basis.get("periods", [])]
+    complete = 3 <= len(flows) == basis.get("count")
+    return dict(fcf_consistency=sum(v > 0 for v in flows) / len(flows) if complete else None,
+                fcf_growth_1y=flows[0] / flows[1] - 1 if len(flows) >= 2 and flows[1] > 0 else None)
+
+
 def archive(root):
     manifest = json.loads((root / "refresh.json").read_text())
     cutoff = date.fromisoformat(manifest["as_of"])
@@ -71,6 +129,18 @@ def archive(root):
         assert all(raw[k] == r[k] for k in ("ticker", "exchange", "cik")), r["ticker"]
         assert raw["issuer_name"] == r["name"]
         assert raw["fiscal_period_end"] == (r["period_end"] or "")
+        if "cash_basis" in r:
+            assert r["cash_basis"] == annual_basis(root, manifest, r), r["ticker"]
+            periods = r["cash_basis"]["periods"]
+            if periods:
+                current = periods[0]
+                assert current["end"] == r["period_end"]
+                assert (current["cash"], current["payment"]) == (r["metrics"]["operating_cash"], r["metrics"]["capex"])
+                assert all(r["period_starts"][k] == current["start"] and r["evidence"][k]["tag"] == tag
+                           and all(r["evidence"][k][f] == current[f] for f in ("accession", "filed"))
+                           for k, tag in CASH_TAGS.items())
+            if len(periods) >= 2:
+                assert periods[1]["end"] == r["prior_end"]
         assert all(r[k] is None for k in ("market_price", "market_cap_usd", "market_cap_date"))
         assert not any(raw[k] for k in ("daily_close_usd", "daily_close_date", "market_cap_usd", "market_cap_date"))
         for field in ("revenue", "free_cash_flow"):
@@ -129,21 +199,41 @@ def monitor(page, manifest, rows):
           [r["ticker"] for r in rows if r["metrics"].get("free_cash_flow") != cash(r)], flush=True)
 
 
-def scan(page, manifest, rows, strategy="quality", limit=50, query="", require_price=False):
+def scan(page, manifest, rows, strategy="quality", limit=50, query="", require_price=False, weights=None):
     page.locator("#scan-strategy").select_option(strategy)
     page.locator("#scan-limit").fill(str(limit))
     page.locator("#scan-query").fill(query)
     page.locator("#scan-price").set_checked(require_price)
+    if weights:
+        page.locator("#scan-custom").check()
+        for key, value in weights.items():
+            page.locator(f'#scan-weights input[data-factor="{key}"]').fill(str(value))
     expect(page.locator("#export-scan")).to_be_disabled()
     started = page.evaluate("Date.now()")
     page.get_by_role("button", name="Run scan", exact=True).click()
     ended = page.evaluate("Date.now()")
-    eligible = [r for r in rows if r["screens"][strategy]["score"] is not None]
-    assert len(eligible) == manifest["screened_counts"][strategy]
+    def score(r):
+        screen = r["screens"][strategy]
+        if not weights:
+            return screen["score"]
+        # With one unit of weight on one factor, its saved percentile is
+        # the exact custom score, provided the original value is proved.
+        key = CASH_WEIGHTS[strategy]
+        value = cash_factors(r)[key]
+        component = screen.get("components", {}).get(key)
+        if value is not None and component and component["value"] == value:
+            return component["percentile"]
+        return None
+
+    saved_rows = [r for r in rows if r["screens"][strategy]["score"] is not None]
+    assert len(saved_rows) == manifest["screened_counts"][strategy]
+    eligible = [r for r in saved_rows if score(r) is not None]
     matches = [r for r in eligible if query in (r["ticker"] + " " + r["name"]).upper() and not require_price]
-    ranked = sorted(matches, key=lambda r: (-r["screens"][strategy]["score"], r["ticker"], r["exchange"]))[:limit]
+    ranked = sorted(matches, key=lambda r: (-score(r), r["ticker"], r["exchange"]))[:limit]
     expect(page.locator("#scan-metadata")).to_contain_text(f"{len(rows):,} candidates evaluated · {len(matches):,} matches")
     rejected = Counter(r["screens"][strategy]["reason"] for r in rows if r["screens"][strategy]["score"] is None)
+    if len(eligible) < len(saved_rows):
+        rejected["minimum_score_or_factor_coverage"] += len(saved_rows) - len(eligible)
     if query or require_price:
         rejected["company_filter" if query else "dated_price_required"] = len(eligible) - len(matches)
     counts = page.locator("#scan-exclusions strong").all_text_contents()
@@ -154,7 +244,7 @@ def scan(page, manifest, rows, strategy="quality", limit=50, query="", require_p
     config = dict(indicators={}, strategy=strategy, minScore=0, limit=limit, query=query, sic="",
                   minRevenue=None, minFcf=None, minMargin=None, maxLeverage=None, minPrice=None, maxPrice=None,
                   excludeEstimatedCaps=False, positiveFcf=False, positiveTrailingFcf=False,
-                  requirePrice=require_price, watchlist=False, weights=None)
+                  requirePrice=require_price, watchlist=False, weights=weights)
     for rank, (item, r) in enumerate(zip(records, ranked, strict=True), 1):
         stamp = item["Scan time UTC"]
         assert stamp.endswith("Z") and stamp == records[0]["Scan time UTC"]
@@ -164,17 +254,27 @@ def scan(page, manifest, rows, strategy="quality", limit=50, query="", require_p
         for key in ("Scan criteria JSON", "Selection indicators JSON"):
             item[key] = json.loads(item[key])
         indicators = dict(r["selection"]["values"])
+        if indicators["fcf_consistency"] != cash_factors(r)["fcf_consistency"]:
+            indicators["fcf_consistency"] = None
         if (r["metrics"].get("capex") or 0) < 0:
             indicators.update(fcf=None, fcf_consistency=None)
         saved = [r["screens"][s].get(k) for s in ("quality", "growth", "value") for k in ("score", "rank")]
-        expected = (r["ticker"], r["name"], r["exchange"], r["screens"][strategy]["score"], rank, strategy,
+        expected = (r["ticker"], r["name"], r["exchange"], score(r), rank, strategy,
                     manifest["as_of"], manifest["snapshot_id"], stamp, r["metrics"].get("revenue"), cash(r),
                     "", "", config, "pending", indicators, "", "", r["cik"], "", "", "no_quote_feed",
-                    "saved_rankings", *saved)
+                    "custom_weights" if weights else "saved_rankings", *saved)
         for key, value in zip(EQS, expected, strict=True):
             assert item[key] == value, (r["ticker"], key, item[key], value)
-    criteria = query or ("dated price required" if require_price else "all")
+    criteria = CASH_WEIGHTS[strategy] if weights else query or ("dated price required" if require_price else "all")
     print(strategy, criteria, len(records), "of", len(matches), "matches verified across 29 columns", flush=True)
+
+
+def cash_scans(page, manifest, rows, metadata):
+    page.locator("#scan-form").get_by_text("Customize factor weights", exact=True).click()
+    for strategy, factor in CASH_WEIGHTS.items():
+        keys = metadata["screen_configs"][strategy]["weights"]
+        assert factor in keys
+        scan(page, manifest, rows, strategy, weights={key: int(key == factor) for key in keys})
 
 
 def search(page, text):
@@ -311,6 +411,41 @@ def persisted_pins(page, rows):
     query.press("Escape")
 
 
+def cash_controls(root, manifest, rows, changes):
+    """Synthetic starts on Dec 25 operands, kept out of the archive check."""
+    if any("cash_basis" in r for r in rows) or manifest["as_of"] != "2026-12-25":
+        return None
+    source = {r["ticker"]: r for r in rows}
+    expected = {}
+    for ticker in ("ACAD", "PPC", "ABM", "ACU", "ADMA", "ACMR", "ACNT", "AGX"):
+        row = source[ticker]
+        basis = annual_basis(root, manifest, row, synthetic_starts=True)
+        periods = basis["periods"]
+        assert basis["count"] == 5 and len(periods) == (2 if ticker == "PPC" else 5)
+        patch = dict(cash_basis=basis, period_starts=dict.fromkeys(CASH_TAGS, periods[0]["start"]))
+        changes[ticker] = patch
+        if ticker == "ACU":
+            basis["cik"] = source["ACAD"]["cik"]
+        elif ticker == "ADMA":
+            periods[1]["filed"] = manifest["as_of"]
+        elif ticker == "ACMR":
+            periods[1]["payment"] = -1
+        elif ticker == "ACNT":
+            periods[1]["cash"] = periods[1]["payment"]  # Zero denominator.
+        elif ticker == "AGX":
+            patch["prior_end"] = periods[2]["end"]
+        else:
+            if ticker == "ABM":
+                periods.pop()  # Four proved positives cannot erase the unproved fifth year.
+            expected[ticker] = {**row, **patch}
+    # Three of PPC's five cash/payment pairs come from different filings.
+    # Its first two valid years suffice for growth but never consistency.
+    assert cash_factors(expected["PPC"]) == dict(fcf_consistency=None, fcf_growth_1y=653150000/1531627000 - 1)
+    assert cash_factors(expected["ACAD"]) == dict(fcf_consistency=3/5, fcf_growth_1y=105146000/157196000 - 1)
+    assert not annual_basis(root, manifest, source["SAH"], synthetic_starts=True)["periods"]
+    return [expected.get(r["ticker"], r) for r in rows]
+
+
 def inject_faults(page, url, root, manifest, rows):
     """Change isolated browser responses only. Never overwrite the archive."""
     msft = next(r for r in rows if r["ticker"] == "MSFT")
@@ -319,6 +454,7 @@ def inject_faults(page, url, root, manifest, rows):
         "AAPL": {"reported_shares": msft["reported_shares"]},
         "GOOG": {"quarterly_filing": msft["quarterly_filing"]},
     }
+    expected = cash_controls(root, manifest, rows, changes)
     for ticker, key, field in (("VMAR", "reported_shares", "shares_filed"),
                                ("ADBE", "quarterly_filing", "filed")):
         row = next(r for r in rows if r["ticker"] == ticker)
@@ -334,6 +470,7 @@ def inject_faults(page, url, root, manifest, rows):
             page.route(url + "index-data/" + path.name,
                        lambda route, _request=None, data=chunk: route.fulfill(json=data))
     assert not changes, changes.keys()
+    return expected
 
 
 def check_faults(page):
@@ -366,7 +503,7 @@ def check(browser, url, manifest, rows, width, height, fault_archive=None):
     page.set_default_timeout(15000)
     try:
         if fault_archive:
-            inject_faults(page, url, fault_archive, manifest, rows)
+            controls = inject_faults(page, url, fault_archive, manifest, rows)
         response = page.goto(url)
         assert response.status == 200
         expect(page.locator("#monitor-body button").first).to_be_visible(timeout=90000)
@@ -380,6 +517,10 @@ def check(browser, url, manifest, rows, width, height, fault_archive=None):
         assert page.request.get(url + "refresh.json", max_redirects=0).json() == manifest
         if fault_archive:
             check_faults(page)
+            if controls is not None:
+                print(width, "synthetic dated cash controls on archived operands", flush=True)
+                command(page, "EQS")
+                cash_scans(page, manifest, controls, metadata)
             assert not errors, errors
             print(width, "synthetic missing URL, wrong issuer and same-day receipts passed", flush=True)
             return
@@ -390,9 +531,11 @@ def check(browser, url, manifest, rows, width, height, fault_archive=None):
         if width == 1440:
             for strategy in ("quality", "growth", "event_driven"):
                 scan(page, manifest, rows, strategy, 250)
+            scan(page, manifest, rows, "quality", query="PPC")
             scan(page, manifest, rows, "growth", query="SAH")
             scan(page, manifest, rows, "event_driven", query="ADGM")  # True zero revenue.
             scan(page, manifest, rows, require_price=True)
+            cash_scans(page, manifest, rows, metadata)
         if width in (1440, 320):
             persisted_pins(page, rows)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
