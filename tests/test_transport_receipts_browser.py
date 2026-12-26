@@ -1,4 +1,5 @@
-"""No-network regression for observed transport positions and stale vessel particulars in a built report."""
+"""Loopback report with strictly local fixtures for all three transport feeds."""
+import shutil
 import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -31,14 +32,17 @@ class TransportReceiptBrowser(unittest.TestCase):
         folder.mkdir()
         build_report(case.db, folder / "index.html", "2026-11-17", external_data=True)
         with sync_playwright() as pw:
-            if not Path(pw.chromium.executable_path).exists():
+            executable = pw.chromium.executable_path
+            if not Path(executable).exists():
+                executable = shutil.which("chromium")
+            if not executable:
                 self.skipTest("requires Playwright Chromium")
             with ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(folder))) as server:
                 thread = Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 try:
-                    browser = pw.chromium.launch()
-                    for width in (390, 1280, 1440, 1920, 2560, 3440):
+                    browser = pw.chromium.launch(executable_path=executable)
+                    for width in (320, 390, 1280, 1440, 1920, 2560, 3440):
                         with self.subTest(width=width):
                             self.check(browser, f"http://127.0.0.1:{server.server_port}/", width)
                     browser.close()
@@ -51,18 +55,39 @@ class TransportReceiptBrowser(unittest.TestCase):
         page.set_default_timeout(15000)
         errors, calls = [], []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        endpoint = "https://yelsky-connected.myel-extelldevelopmentllc.workers.dev/vessels"
+        host = "https://yelsky-connected.myel-extelldevelopmentllc.workers.dev/"
+        endpoint = host + "vessels"
         now = int(time.time() * 1000)
 
         def intercept(route):
             url = route.request.url
             if url.startswith(origin):
                 return route.continue_()
-            if url != endpoint:
+            if url not in (endpoint, host+"flights", host+"trains"):
                 return route.abort()
             calls.append(url)
-            if len(calls) > 1:
-                code = ("no-recent-data", "invalid-json", "timeout", "http-429")[len(calls)-2]
+            if len(calls) == 2 or url != endpoint:
+                kind = url.rsplit("/", 1)[-1]
+                valid, tied, later = {
+                    "vessels": ("MMSI 230123456", "MMSI 230000002", "MMSI 230000003"),
+                    "trains": ("Train 123", "Train 456", "Train 789"),
+                    "flights": ("ABC123", "DEF456", "GHI789"),
+                }[kind]
+                retrieved = now + 240000
+                point = {"id": valid, "time": retrieved, "lon": 25, "lat": 60}
+                if kind == "vessels":
+                    point.update(knots=0, ship={"updated": now+290000, "destination": "TEST HARBOR",
+                                                "imo": "1234568"})
+                conflict = dict(point, id=tied)
+                changed = dict(conflict, knots=7) if kind == "vessels" else dict(conflict, lat=61)
+                rows = [point, conflict, changed, dict(point, id=later, time=now+300000)]
+                if width <= 390:
+                    rows.reverse()
+                return route.fulfill(json={"kind": kind, "rows": rows, "retrieved": retrieved,
+                                           "interval": 200 if kind == "flights" else 60},
+                                     headers={"Access-Control-Allow-Origin": "*"})
+            if len(calls) > 2:
+                code = ("no-recent-data", "invalid-json", "timeout", "http-429")[len(calls)-3]
                 headers = {"Access-Control-Allow-Origin": "*",
                            "Access-Control-Expose-Headers": "X-Feed-Status, Retry-After",
                            "X-Feed-Status": code}
@@ -109,6 +134,20 @@ class TransportReceiptBrowser(unittest.TestCase):
             expect(panel).to_contain_text("No recent positions")
             expect(panel.locator("svg circle")).to_have_count(0)
             self.assertEqual(calls, [endpoint])
+            def check_mixed(kind, label):
+                panel.locator("#track-"+kind).click()
+                status = panel.locator("[role=status]")
+                expect(status).to_contain_text("IDs withheld for conflicting reports (1)")
+                expect(status).to_contain_text("Reports withheld for inconsistent times (1)")
+                expect(panel.locator("svg circle")).to_have_count(1)
+                expect(panel.locator("tbody button")).to_have_count(1)
+                panel.get_by_role("button", name=label, exact=True).click()
+                self.assertFalse(page.evaluate("id => JSON.stringify([localStorage,sessionStorage]).includes(id)", label))
+
+            check_mixed("vessels", "MMSI 230123456")
+            expect(panel).to_contain_text("Reported destination TEST HARBOR")
+            expect(panel).not_to_contain_text("1234568")
+            expect(panel).to_contain_text("1 observed point")
             for reason in ("No recent positions reported", "provider response was malformed",
                            "provider request timed out", "Provider request limit reached"):
                 panel.locator("#track-vessels").click()
@@ -117,7 +156,12 @@ class TransportReceiptBrowser(unittest.TestCase):
             panel.get_by_text("Stop", exact=True).click()
             panel.locator("#track-vessels").click()
             expect(panel.locator("[role=status]")).to_contain_text("Retrying in 660 seconds")
-            self.assertEqual(calls, [endpoint] * 5)
+            self.assertEqual(calls, [endpoint] * 6)
+            check_mixed("trains", "Train 123")
+            check_mixed("flights", "ABC123")
+            self.assertEqual(calls, [endpoint] * 6 + [host+"trains", host+"flights"])
+            panel.get_by_text("Stop", exact=True).click()
+            expect(panel.locator("svg circle")).to_have_count(0)
             self.assertFalse(errors, errors)
         finally:
             page.close()
