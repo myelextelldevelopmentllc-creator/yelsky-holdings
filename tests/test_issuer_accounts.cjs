@@ -19,7 +19,9 @@ const sample=year=>{
     evidence:{revenue:{...base,tag:"Revenues"},assets:{...base,tag:"Assets"},
       net_income:{...base,tag:"NetIncomeLoss"},liabilities:{...base,tag:"Liabilities"}}};
 };
-const packet={as_of:report.as_of,snapshot_id:report.snapshot_id,history:[sample(2025),sample(2026)]};
+// The accounting tests below supply no embedded summary. Bind their
+// packets explicitly, including the deliberately out-of-order periods.
+const packet={cik:row.cik,as_of:report.as_of,snapshot_id:report.snapshot_id,history:[sample(2025),sample(2026)]};
 const run=(p=packet,date=report.as_of)=>read(row,p,date);
 test("issuer resolution treats multiple tickers as one issuer and rejects collisions",()=>{
   assert.equal(peer(" 2 ",row).cik,other.cik);
@@ -39,7 +41,7 @@ test("only the selected issuer's exact same-origin path can load",async()=>{
   assert.equal(calls[0][1].redirect,"error");
 });
 test("snapshot, filing and calendar bounds fail closed",()=>{
-  for (const edit of [{cik:other.cik},{as_of:"2026-12-18"},{snapshot_id:"old"},{history:null}])
+  for (const edit of [{cik:undefined},{cik:other.cik},{as_of:"2026-12-18"},{snapshot_id:"old"},{history:null}])
     assert.throws(()=>run({...packet,...edit}),/publication/);
   for (const invalid of ["2026-02-29","2026-12-20","",null])
     assert.throws(()=>run(packet,invalid),/cutoff/);
