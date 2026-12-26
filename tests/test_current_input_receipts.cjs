@@ -69,3 +69,26 @@ test("incompatible annual receipts remove margin inputs from filters and new sce
     assert.equal(screen.components.operating_margin,100);assert.equal(selection.values.operating_margin,.2);
   }
 });
+test("off-period balances and unusual durations stay dated and separate from current model inputs",()=>{
+  const review=vm.runInNewContext(code+";modelFiling",{report,TextEncoder});
+  const x=row(), q=x.quarterly_filing;
+  const balance={key:"assets",tag:"Assets",basis:"point_in_time",unit:"USD",filed,accession,value:12,end:"2025-12-31"};
+  const stub={...q.facts[0],basis:"year_to_date",start:"2026-01-28"};
+  q.other_observations=[balance,stub];
+  assert.deepEqual(Array.from(review(x).other_observations),[balance,stub]);
+  assert.equal(review(x).facts.length,2);
+  assert.equal(review(x).excluded_count,0);
+  for(const patch of [{unit:"shares"},{cik:320193},{end:"2026-10-01"},{tag:"Cash"}]){
+    q.other_observations=[{...balance,...patch}];
+    assert.equal(review(x).other_observations.length,0);
+    assert.equal(review(x).excluded_count,1);
+  }
+  q.other_observations=[{...q.facts[0],value:2}];
+  assert.equal(review(x).facts.length,1);
+  assert.equal(review(x).other_observations.length,0);
+  assert.equal(review(x).excluded_count,2);
+  q.other_observations=[];
+  q.facts.push(stub,balance);
+  assert.equal(review(x).other_observations.length,2);
+  assert.equal(selected(x).length,2);
+});

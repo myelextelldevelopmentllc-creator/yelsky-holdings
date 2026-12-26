@@ -645,6 +645,18 @@ function renderTerminalFiling() {
     ])) : tn("p", "No standardized facts for this section in the selected filing."));
     host.append(section);
   }
+  if (filing.other_observations?.length && Number.isSafeInteger(filing.excluded_count)) {
+    const other=tn("details",undefined,"health-section");
+    other.append(tn("summary","Other reported periods · excluded from current comparisons"),
+      tn("p","These observations cover another balance date or a nonstandard reporting interval. Review the exact dates in the selected filing.", "val-note"),
+      terminalTable(["Reported item","Value","Period / observation","SEC tag"],
+        filing.other_observations.map(f=>[labels[f.key] || f.key.replaceAll("_"," "),
+          f.unit==="shares"?fmt(f.value)+" shares":money(f.value),f.start?f.start+" to "+f.end:f.end,f.tag])));
+    host.append(other);
+  }
+  if (Number.isSafeInteger(filing.excluded_count) && filing.excluded_count>0)
+    host.append(tn("p","Withheld observations or conflicting groups: "+filing.excluded_count+
+      ". Check the original filing before using these figures.","val-note"));
   if (quarterSource(row,filing)) {
     const source = tn("a", "Open complete original 10-Q on SEC ↗");
     source.href = filing.source_url;
