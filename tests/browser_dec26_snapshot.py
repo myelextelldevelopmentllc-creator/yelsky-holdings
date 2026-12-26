@@ -199,6 +199,50 @@ def monitor(page, manifest, rows):
           [r["ticker"] for r in rows if r["metrics"].get("free_cash_flow") != cash(r)], flush=True)
 
 
+# Checks on these specific 10-Ks are independent of the terminal's receipt code.
+# The raw archive keeps its original ranks. The scan may only offer comparable inputs.
+CHE = "0000019584"
+MMM = "0000066740"
+UNSUPPORTED = {
+    CHE: {"revenue_growth", "revenue_growth_1y", "revenue_cagr_3y", "revenue_cagr_5y",
+          "revenue_growth_consistency", "operating_margin_change", "operating_margin_stability"},
+    MMM: {"revenue_cagr_5y", "revenue_growth_consistency", "operating_margin_stability"},
+}
+
+
+def verify_fiscal_inputs(root):
+    def history(cik):
+        items = json.loads((root / "index-financials" / (cik+".json")).read_text())["history"]
+        assert [y["period_end"] for y in items] == [f"{year}-12-31" for year in range(2025, 2019, -1)]
+        return items
+
+    # 3M FY2024 Note 2 removes 8,068m of sales from its 2022 comparison.
+    # The Dec25 payload uses that continuing column beside an original FY2021.
+    mmm = history(MMM)
+    assert [y["values"]["revenue"]/1e6 for y in mmm] == [24948, 24575, 24610, 26161, 35355, 32184]
+    assert mmm[3]["evidence"]["revenue"]["accession"] == "0000066740-25-000006"
+    assert mmm[4]["evidence"]["revenue"]["accession"] == "0000066740-23-000014"
+    # Chemed consolidated totals and VITAS, in USD thousands. Only the
+    # newest selected receipt is a consolidated figure on this archive.
+    che = history(CHE)
+    totals = [2529978, 2431287, 2264417, 2134963, 2139261, 2079583]
+    selected = [y["values"]["revenue"]/1000 for y in che]
+    assert selected == [totals[0], 1530978, 1315065, 1201564, 1261246, 1334667]
+    assert all(got != total for got, total in zip(selected[1:], totals[1:], strict=True))
+    assert che[0]["evidence"]["revenue"]["accession"] == "0001562762-26-000020"
+
+
+def screen_view(row, strategy):
+    result = row["screens"][strategy]
+    held = UNSUPPORTED.get(row["cik"], set())
+    components = set(result.get("components", {}))
+    signals = {k for k, v in result.get("signals", {}).items() if v is not None}
+    if held.intersection(components | signals):
+        reason = "unsupported_issuer_revenue" if row["cik"] == CHE else "changed_statement_scope"
+        return dict(result, score=None, rank=None, reason=reason)
+    return result
+
+
 def scan(page, manifest, rows, strategy="quality", limit=50, query="", require_price=False, weights=None):
     page.locator("#scan-strategy").select_option(strategy)
     page.locator("#scan-limit").fill(str(limit))
@@ -227,15 +271,21 @@ def scan(page, manifest, rows, strategy="quality", limit=50, query="", require_p
 
     saved_rows = [r for r in rows if r["screens"][strategy]["score"] is not None]
     assert len(saved_rows) == manifest["screened_counts"][strategy]
+    # Assert the publisher's counts before applying any display exclusions.
+    saved_rows = [r for r in saved_rows if screen_view(r, strategy)["score"] is not None]
     eligible = [r for r in saved_rows if score(r) is not None]
     matches = [r for r in eligible if query in (r["ticker"] + " " + r["name"]).upper() and not require_price]
     ranked = sorted(matches, key=lambda r: (-score(r), r["ticker"], r["exchange"]))[:limit]
     expect(page.locator("#scan-metadata")).to_contain_text(f"{len(rows):,} candidates evaluated · {len(matches):,} matches")
-    rejected = Counter(r["screens"][strategy]["reason"] for r in rows if r["screens"][strategy]["score"] is None)
+    views = (screen_view(r, strategy) for r in rows)
+    rejected = Counter(view["reason"] for view in views if view["score"] is None)
     if len(eligible) < len(saved_rows):
         rejected["minimum_score_or_factor_coverage"] += len(saved_rows) - len(eligible)
-    if query or require_price:
+    if (query or require_price) and len(eligible) > len(matches):
         rejected["company_filter" if query else "dated_price_required"] = len(eligible) - len(matches)
+    for reason in ("changed_statement_scope", "unsupported_issuer_revenue"):
+        if rejected[reason]:
+            expect(page.locator("#scan-exclusions")).to_contain_text(reason.replace("_", " "))
     counts = page.locator("#scan-exclusions strong").all_text_contents()
     assert sorted(int(n.replace(",", "")) for n in counts) == sorted(rejected.values())
     keys = page.locator("#rows .row-star").evaluate_all("buttons => buttons.map(b => b.dataset.security)")
@@ -258,7 +308,9 @@ def scan(page, manifest, rows, strategy="quality", limit=50, query="", require_p
             indicators["fcf_consistency"] = None
         if (r["metrics"].get("capex") or 0) < 0:
             indicators.update(fcf=None, fcf_consistency=None)
-        saved = [r["screens"][s].get(k) for s in ("quality", "growth", "value") for k in ("score", "rank")]
+        for key in UNSUPPORTED.get(r["cik"], set()).intersection(indicators):
+            indicators[key] = None
+        saved = [screen_view(r, s).get(k) for s in ("quality", "growth", "value") for k in ("score", "rank")]
         expected = (r["ticker"], r["name"], r["exchange"], score(r), rank, strategy,
                     manifest["as_of"], manifest["snapshot_id"], stamp, r["metrics"].get("revenue"), cash(r),
                     "", "", config, "pending", indicators, "", "", r["cik"], "", "", "no_quote_feed",
@@ -549,6 +601,9 @@ def check(browser, url, manifest, rows, width, height, fault_archive=None):
         if width == 1440:
             for strategy in ("quality", "growth", "event_driven"):
                 scan(page, manifest, rows, strategy, 250)
+            for strategy in ("quality", "event_driven", "growth", "quantitative", "turnaround"):
+                for query in ("CHE CHEMED", "MMM 3M"):
+                    scan(page, manifest, rows, strategy, query=query)
             scan(page, manifest, rows, "quality", query="PPC")
             scan(page, manifest, rows, "growth", query="SAH")
             scan(page, manifest, rows, "event_driven", query="ADGM")  # True zero revenue.
@@ -574,6 +629,7 @@ if __name__ == "__main__":
         parser.error("Supply the loopback HTTP server root")
     url = args.url.rstrip("/") + "/"
     manifest, rows = archive(args.archive)
+    verify_fiscal_inputs(args.archive)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
         for width, height in SIZES:
