@@ -48,6 +48,8 @@ class VaultDevices(unittest.TestCase):
         self.down, self.lost_ack, self.cancel = set(), set(), set()
         self.calls, self.errors = [], []
         self.defer = self.deferred = None
+        self.hold_request = self.release_before_retry = False
+        self.held_request = self.original_status = None
         self.worker = subprocess.Popen(
             ["node", "tests/test_vault_devices.cjs", "--fixture"],
             env={"PATH": os.environ["PATH"]}, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -60,6 +62,11 @@ class VaultDevices(unittest.TestCase):
         self.worker.stdout.close()
         self.assertEqual(self.worker.wait(timeout=10), 0)
         self.assertFalse(self.errors)
+
+    def dispatch(self, message):
+        self.worker.stdin.write(json.dumps(message)+"\n")
+        self.worker.stdin.flush()
+        return json.loads(self.worker.stdout.readline())
 
     def route(self, route, device):
         req = route.request
@@ -74,9 +81,15 @@ class VaultDevices(unittest.TestCase):
             return route.abort("internetdisconnected")
         headers = {k: v for k, v in req.headers.items() if k in ("origin", "authorization", "if-match")}
         message = {"method": req.method, "headers": headers, "body": req.post_data}
-        self.worker.stdin.write(json.dumps(message)+"\n")
-        self.worker.stdin.flush()
-        packet = json.loads(self.worker.stdout.readline())
+        if device == 2 and req.method == "PUT":
+            if self.hold_request:
+                self.hold_request = False
+                self.held_request = message
+                return route.abort("internetdisconnected")
+            if self.release_before_retry and self.held_request:
+                self.original_status = self.dispatch(self.held_request)["status"]
+                self.held_request = None
+        packet = self.dispatch(message)
         self.calls.append((device, req.method, packet["status"]))
         if req.method == "PUT" and device in self.lost_ack and packet["status"] == 200:
             self.lost_ack.remove(device)
@@ -286,6 +299,41 @@ class VaultDevices(unittest.TestCase):
         self.click(b, "pause", "version 3")
         self.wake(a, "version 3")
         self.assertEqual(self.read(a, NOTE), "begin")
+
+    def undo_before_delivery(self):
+        self.pair()
+        self.hold_request = True
+        self.edit(self.b, {NOTE:None})
+        self.wake(self.b, "Sync pending")
+        self.assertTrue(self.held_request is not None)
+        self.edit(self.b, {NOTE:"begin"})
+
+    def test_retry_fences_off_late_delete_after_reload(self):
+        self.undo_before_delivery()
+        self.b.reload()
+        self.status(self.b, "version 2")
+        self.assertEqual(self.dispatch(self.held_request)["status"], 409)
+        self.held_request = None
+        self.wake(self.a, "version 2")
+        self.b.reload()
+        self.status(self.b, "version 2")
+        for page in (self.a, self.b):
+            self.assertEqual(self.read(page, NOTE), "begin")
+
+    def test_delete_wins_race_between_retry_read_and_write(self):
+        self.undo_before_delivery()
+        self.release_before_retry = True
+        self.wake(self.b, "vault changed")
+        self.assertEqual(self.original_status, 200)
+        self.assertIn((2, "PUT", 409), self.calls)
+        self.b.reload()
+        self.status(self.b, "Sync paused")
+        self.assertEqual(self.read(self.b, NOTE), "begin")
+        self.cancel.add("Use the other device")
+        self.click(self.b, "pause", "version 3")
+        self.wake(self.a, "version 3")
+        for page in (self.a, self.b):
+            self.assertEqual(self.read(page, NOTE), "begin")
 
     def test_undo_during_a_mixed_write_keeps_both_edits(self):
         a, b = self.a, self.b

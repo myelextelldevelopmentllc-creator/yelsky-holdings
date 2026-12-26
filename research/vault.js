@@ -331,7 +331,8 @@ function initVault() {
       const base=await open(pair,pair.item);
       const item=await send(pair,"GET");
       if(id!==epoch) return;
-      if(!continuesVaultSnapshot(pair.item,item)) {
+      const pending=pair.pending;
+      if(!continuesVaultSnapshot(pending?.observed||pair.item,item)) {
         pair.restoreRequired=true;
         let saved=true;
         try {await device("write",pair);} catch {saved=false;}
@@ -341,18 +342,23 @@ function initVault() {
         return;
       }
       const remote=await open(pair,item);
-      const pending=pair.pending;
       const review=pair.reviewRequired || active?.reviewRequired || (pending &&
-        (item.revision>pending.revision || item.revision===pending.revision && item.box===pending.box));
+        (item.revision>pending.revision || item.revision===pending.revision && (pending.retried || item.box===pending.box)));
       if(id===epoch) await run(pair,item,base,remote,review);
     });
   }
-  async function commitSnapshot(id,pair,item,here,merged,upload) {
+  async function commitSnapshot(id,pair,item,remote,here,merged,confirmed=false) {
+    // GET may overtake a timed-out PUT. Even an exact undo must claim the
+    // next revision so the late PUT cannot silently replace it. If either
+    // attempt wins without our acknowledgement, review any differences.
+    const retried=!!pair.pending && item.revision<pair.pending.revision;
+    const upload=confirmed || retried || !equal(merged,remote);
     // Journal the already sealed candidate before changing either copy. The
     // last common snapshot remains intact through a lost reply or reload.
     async function stage(candidate) {
       try {
-        await device("write",{...pair,pending:candidate});
+        const pending={...candidate,retried,observed:item};
+        await device("write",{...pair,pending,reviewRequired:confirmed || pair.reviewRequired});
       } catch(error) {
         // No write has reached either copy. Keep an explicit review barrier
         // if the device cannot reliably remember the interrupted operation.
@@ -386,7 +392,7 @@ function initVault() {
           status.textContent="Sync paused · "+conflicts.length+" conflicting records. Both versions kept. Review conflict to choose a version.";
           controls();return;
         }
-        await commitSnapshot(id,pair,item,here,merged,!equal(remote,merged));
+        await commitSnapshot(id,pair,item,remote,here,merged);
         if(id!==epoch) return;
         status.textContent="Automatic sync on · version "+pair.item.revision+" · checked "+new Date().toLocaleTimeString()+
           ". Reopen active editors to load remote changes.";
@@ -486,7 +492,7 @@ function initVault() {
       }
       if(!confirm("Apply these choices to both devices? Cancel leaves sync paused.")) return;
       if(!equal(here,local(pair))) throw Error("Local changes detected. Review again.");
-      await commitSnapshot(id,pair,item,here,merged,true);
+      await commitSnapshot(id,pair,item,remote,here,merged,true);
       if(id===epoch) {paused=false;later(100);}
     });
   });
