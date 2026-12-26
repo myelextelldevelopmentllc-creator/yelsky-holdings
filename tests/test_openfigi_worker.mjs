@@ -20,7 +20,11 @@ const policy={account_budget:{id:'figi-review',reviewed_at:'2026-11-28T00:00:00Z
   expires_at:'2026-12-01T00:00:00Z',daily_requests:1,max_bytes:512000,
   max_request_bytes:16384,timeout_seconds:8,max_page_size:10};
 let used=0, bodySent, requestHeaders;
-const d1={prepare(sql){return {bind(...args){return {sql,args};}};},async batch([prune,attempt]) {
+const d1={prepare(sql){return {bind(...args){return {sql,args,async first(){
+  assert.match(sql,/UPDATE provider_account_attempt SET pending=0/);
+  assert.equal(args[0],policy.account_budget.id);
+  return {ordinal:args[3]};
+}};}};},async batch([prune,attempt]) {
   assert.match(prune.sql,/DELETE FROM provider_account_attempt/);
   assert.match(attempt.sql,/INSERT INTO provider_account_attempt/);
   const args=attempt.args;

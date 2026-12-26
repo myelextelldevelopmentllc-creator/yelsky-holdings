@@ -43,22 +43,22 @@ export function validAccountPolicy(policy, now) {
 // D1 batches are transactional. The decision and reservation are one SQL
 // statement, not a read in the Worker followed by a write. No refunds on
 // network errors, redirects or rate limits. Old day rows inform the UTC seam.
-async function reserveAccount(db, policy, instant, method, hash) {
+async function reserveAccount(db, policy, instant, method, hash, pending) {
   if (!validAccountPolicy(policy,instant)) throw new ProviderBudgetBlocked("account_policy_invalid");
   if (typeof db.batch!=="function") throw new ProviderBudgetBlocked("shared_database_unavailable");
   const group=policy.account_budget, day=instant.toISOString().slice(0,10);
   const prior=new Date(instant.valueOf()-86400000).toISOString().slice(0,10);
   const bytes=policy.max_bytes + (policy.max_request_bytes??0);
-  const prune=db.prepare("DELETE FROM provider_account_attempt WHERE account=? AND day_utc<?")
+  const prune=db.prepare("DELETE FROM provider_account_attempt WHERE account=? AND day_utc<? AND pending=0")
     .bind(group.id,prior);
   const attempt=db.prepare(`INSERT INTO provider_account_attempt
       (account,policy_id,day_utc,ordinal,reserved_ms,reserved_bytes,operation_limit,
-       day_limit,minute_limit,byte_limit,method,request_hash)
+       day_limit,minute_limit,byte_limit,method,request_hash,pending)
     SELECT ?1,?2,?3,1+COUNT(*) FILTER(WHERE day_utc=?3 AND policy_id=?2),
-           ?4,?5,?6,?7,?8,?9,?10,?11
+           ?4,?5,?6,?7,?8,?9,?10,?11,?12
     FROM provider_account_attempt WHERE account=?1
     HAVING NOT EXISTS (SELECT 1 FROM provider_account_hold WHERE account=?1 AND retry_ms>?4)
-       AND COUNT(*) FILTER(WHERE reserved_ms>?4)=0
+       AND COUNT(*) FILTER(WHERE pending=1 OR reserved_ms>?4)=0
        AND COUNT(*) FILTER(WHERE reserved_ms>?4-60000)<?8
        AND COUNT(*) FILTER(WHERE day_utc=?3 AND policy_id=?2)<?6
        AND COUNT(*) FILTER(WHERE day_utc=?3)<?7
@@ -67,7 +67,7 @@ async function reserveAccount(db, policy, instant, method, hash) {
            (day_limit<>?7 OR minute_limit<>?8 OR byte_limit<>?9
             OR (policy_id=?2 AND operation_limit<>?6)))=0
     RETURNING ordinal`).bind(group.id,policy.policy_id,day,instant.valueOf(),bytes,
-      policy.daily_requests,group.daily_requests,group.per_minute,group.daily_bytes,method,hash);
+      policy.daily_requests,group.daily_requests,group.per_minute,group.daily_bytes,method,hash,pending?1:0);
   const result=await db.batch([prune,attempt]);
   if (result?.length!==2 || result.some(r=>!r?.success) || !Array.isArray(result[1].results))
     throw new ProviderBudgetBlocked("shared_database_unavailable");
@@ -75,7 +75,18 @@ async function reserveAccount(db, policy, instant, method, hash) {
   if (!ordinal) throw new ProviderBudgetBlocked("account_budget_held");
   if (!Number.isSafeInteger(ordinal) || ordinal<1 || ordinal>policy.daily_requests)
     throw new ProviderBudgetBlocked("shared_database_unavailable");
-  return {status:"reserved",used:ordinal,remaining:policy.daily_requests-ordinal,scope:"shared_yelsky_account"};
+  return {status:"reserved",used:ordinal,remaining:policy.daily_requests-ordinal,scope:"shared_yelsky_account",
+    ...(pending ? {receipt:{account:group.id,policy:policy.policy_id,day,ordinal,ms:instant.valueOf()}} : {})};
+}
+
+// A request that could receive a provider hold reserves an in-flight slot.
+// Clear it only after any hold was durably recorded. On a failed write an
+// operator must reconcile the pending attempt before the account can resume.
+export async function settleProviderAttempt(db,receipt) {
+  const row=await db.prepare(`UPDATE provider_account_attempt SET pending=0
+    WHERE account=? AND day_utc=? AND policy_id=? AND ordinal=? AND reserved_ms=? AND pending=1
+    RETURNING ordinal`).bind(receipt.account,receipt.day,receipt.policy,receipt.ordinal,receipt.ms).first();
+  if (row?.ordinal!==receipt.ordinal) throw new ProviderBudgetBlocked("shared_database_unavailable");
 }
 
 // The provider may return a 429 across UTC midnight. An earlier response
@@ -99,6 +110,7 @@ export async function holdProviderAccount(db,policy,header,now=new Date()) {
 export async function reserveProviderBudget(db, policy, {
   method,
   requestHash = null,
+  requireSettlement = false,
   now = new Date(),
 } = {}) {
   if (!db || typeof db.prepare !== "function")
@@ -138,7 +150,8 @@ export async function reserveProviderBudget(db, policy, {
       instant.valueOf()>=reviewInstant(policy.expires_at))
     throw new ProviderBudgetBlocked("review_expired");
   if (policy.account_budget!==undefined)
-    return reserveAccount(db,policy,instant,method.toUpperCase(),requestHash);
+    return reserveAccount(db,policy,instant,method.toUpperCase(),requestHash,requireSettlement);
+  if (requireSettlement) throw new ProviderBudgetBlocked("account_policy_invalid");
 
   const day = instant.toISOString().slice(0, 10);
   // One atomic SQLite upsert prevents two Worker instances sharing this D1

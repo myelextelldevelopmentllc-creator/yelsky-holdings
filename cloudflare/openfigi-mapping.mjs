@@ -1,5 +1,5 @@
 import {ProviderBudgetBlocked, reserveProviderBudget, holdProviderAccount,
-        validAccountPolicy, reviewInstant} from "./provider-budget.mjs";
+        validAccountPolicy, reviewInstant, settleProviderAttempt} from "./provider-budget.mjs";
 
 const ENDPOINT = "https://api.openfigi.com/v3/mapping";
 const OPENFIGI_POLICY = Object.freeze({
@@ -177,26 +177,43 @@ export async function mapOpenFigi(request, env, {
   const digest=await crypto.subtle.digest("SHA-256",encoded);
   const requestHash=[...new Uint8Array(digest)].map(value=>value.toString(16).padStart(2,"0")).join("");
   const reservedAt=now();
+  if (!(reservedAt instanceof Date) || reservedAt<observedAt)
+    return respond({error:"Invalid reservation time"},503);
+  let receipt;
   try {
-    await reserveProviderBudget(env.RESEARCH_DB,policy,{method:"POST",requestHash,now:reservedAt});
+    ({receipt}=await reserveProviderBudget(env.RESEARCH_DB,policy,
+      {method:"POST",requestHash,now:reservedAt,requireSettlement:true}));
   } catch (error) {
     const reason=error instanceof ProviderBudgetBlocked?error.message:"budget_unavailable";
     const status=["daily_budget_exhausted","account_budget_held"].includes(reason)?429:503;
     return respond({error:reason},status);
   }
+  let upstream;
   try {
-    const upstream=await fetcher(ENDPOINT,{
+    upstream=await fetcher(ENDPOINT,{
       method:"POST",redirect:"error",signal:AbortSignal.timeout(policy.timeout_seconds*1000),
       headers:{"accept":"application/json","content-type":"application/json","X-OPENFIGI-APIKEY":apiKey},
       body,
     });
-    if (upstream.status===429 || (upstream.status===503 && upstream.headers.has("retry-after")) ||
+  } catch {
+    // A failed transport still used its full reservation. Cool down before
+    // accepting a new request and do not automatically repeat the POST.
+  }
+  try {
+    const receivedAt=now();
+    if (!(receivedAt instanceof Date) || !Number.isFinite(receivedAt.valueOf()) || receivedAt<reservedAt)
+      throw new Error("invalid_response_time");
+    if (!upstream || upstream.status===429 || (upstream.status===503 && upstream.headers.has("retry-after")) ||
         upstream.headers.get("ratelimit-remaining")==="0") {
-      try {
-        await holdProviderAccount(env.RESEARCH_DB,policy,
-          upstream.headers.get("retry-after") ?? upstream.headers.get("ratelimit-reset"),now());
-      } catch { return respond({error:"Shared provider hold unavailable"},503); }
+      const due=[upstream?.headers.get("retry-after"), upstream?.headers.get("ratelimit-reset")]
+        .filter(x=>x!=null);
+      if (!due.length) due.push(null);
+      for (const wait of due) await holdProviderAccount(env.RESEARCH_DB,policy,wait,receivedAt);
     }
+    await settleProviderAttempt(env.RESEARCH_DB,receipt);
+  } catch { return respond({error:"Shared provider hold unavailable"},503); }
+  if (!upstream) return respond({error:"Provider request failed"},502);
+  try {
     if(upstream.status===413) return respond({error:"Provider rejected mapping batch size"},413);
     if(upstream.status===429) return respond({error:"Provider rate limit reached"},429);
     if(!upstream.ok) return respond({error:"Provider request failed"},502);

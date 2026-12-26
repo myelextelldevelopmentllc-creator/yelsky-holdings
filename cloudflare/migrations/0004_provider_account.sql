@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS provider_account_attempt (
   day_limit INTEGER NOT NULL CHECK (day_limit BETWEEN 1 AND 100),
   minute_limit INTEGER NOT NULL CHECK (minute_limit BETWEEN 1 AND 100),
   byte_limit INTEGER NOT NULL CHECK (byte_limit > 0),
+  pending INTEGER NOT NULL DEFAULT 0 CHECK (pending IN (0,1)),
   method TEXT NOT NULL CHECK (method IN ('GET','POST')),
   request_hash TEXT,
   PRIMARY KEY (account, day_utc, policy_id, ordinal),

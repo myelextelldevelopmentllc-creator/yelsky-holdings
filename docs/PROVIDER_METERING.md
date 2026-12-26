@@ -31,7 +31,16 @@ into an artifact, including diagnostics. Admission stops on clock regression,
 active hold, same-day policy ceiling drift, quota exhaustion or database failure.
 The old day remains in the window for a minute across UTC midnight.
 A response with zero requests remaining, HTTP 429 or HTTP 503 with Retry-After
-holds the account. Later responses cannot shorten that deadline. No automatic retry.
+holds the account. Both Retry-After and RateLimit-Reset are honored when
+present. Later responses cannot shorten that deadline. No automatic retry.
+
+The mapping route sets a pending flag in the same statement as the initial
+reservation. It blocks another operation on that account until the response
+headers and any hold have been recorded. A failed hold write or a terminated
+Worker leaves the pending row in place, even after midnight and pruning.
+The operator must keep the pilot disabled, reconcile the actual provider
+reset window and in-flight attempts, then review the affected reservation
+before any manual recovery. No automatic reset is safe on missing headers.
 
 The account alias and policy set must be reconciled with all consumers
 before activation. A separate workflow, another deployment or a local
