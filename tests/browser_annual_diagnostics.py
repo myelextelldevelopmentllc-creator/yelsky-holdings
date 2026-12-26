@@ -39,7 +39,9 @@ with sync_playwright() as pw:
             for y in (latest, opening):
                 y["values"].update(assets=100, equity=50)
                 for key, tag in [("assets", "Assets"), ("equity", "StockholdersEquity")]:
-                    y["evidence"][key] = dict(y["evidence"]["revenue"], tag=tag)
+                    y["evidence"][key] = dict(y["evidence"]["revenue"], tag=tag, value=y["values"][key])
+                    y["evidence"][key].pop("start", None)
+                    y["period_starts"].pop(key, None)
                 accession = "0000320193-" + y["period_end"][2:4] + "-000001"
                 for receipt in y["evidence"].values():
                     receipt["accession"] = accession
