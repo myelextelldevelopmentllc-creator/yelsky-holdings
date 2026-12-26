@@ -759,7 +759,7 @@ async function publishedListingComparison(snapshot) {
   return result;
 }
 
-// Match a filing only by the observed legal filer. A new symbol in an 8-K
+// Match a filing only by the observed issuer. A new symbol in an 8-K
 // cannot replace the ticker in an earlier or a later SEC directory.
 function directoryDisclosureIndex(comparison) {
   if(comparison?.policy!=="sec_issuers_v1" || !comparison.source ||
@@ -772,7 +772,15 @@ function directoryDisclosureIndex(comparison) {
        !Number(a.slice(0,10)) || !Number(a.slice(-6)) || typeof item.document!=="string" ||
        !/^[a-zA-Z0-9_-]+\.(?:html?|xml)$/.test(item.document)) return false;
     const dir="https://www.sec.gov/Archives/edgar/data/"+Number(id)+"/";
-    const root=dir+a.replaceAll("-","")+"/";
+    // Exchange notices belong to the subject issuer. Only a reviewed
+    // notice can bridge a separate filer archive to the issuer directory.
+    const exchange=item.form==="25-NSE";
+    if(exchange) {
+      if(id!=="0001380106" || a!=="0001354457-26-001155" || item.filer_cik!=="0001354457" ||
+         item.document!=="primary_doc.xml" || item.published!=="2026-12-09" ||
+         item.filed!==null || item.accepted!==null || item.date_source!==dir) return false;
+    } else if(item.filer_cik!==id) return false;
+    const root="https://www.sec.gov/Archives/edgar/data/"+Number(item.filer_cik)+"/"+a.replaceAll("-","")+"/";
     return item.source===root+item.document && item.index===root+a+"-index.htm" &&
       [item.index,dir,root+a+".txt"].includes(item.date_source);
   });
