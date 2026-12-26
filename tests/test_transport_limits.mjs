@@ -76,6 +76,27 @@ test("equal-time collisions are ambiguous until a later position or detail arriv
   assert.equal(vesselIndex([{...record,mmsi:[230123456]}],instant).size,0);
 });
 
+test("equal-time displayed claims cannot depend on provider order",()=>{
+  const observations=(kind,rows)=>positions(kind,kind==="flights"?{now:instant,ac:rows}:rows,instant);
+  const vessel=changes=>({...ship,properties:{...ship.properties,...changes}});
+  const moving=vessel({sog:0,cog:120});
+  for(const [kind,first,second] of [
+    ["vessels",moving,vessel({sog:4,cog:120})],
+    ["vessels",moving,vessel({sog:0,cog:121})],
+    ["vessels",moving,vessel({cog:120})],
+    ["vessels",moving,vessel({sog:0})],
+    ["trains",train,{...train,location:{coordinates:[25,61]}}],
+    ["flights",flight,{...flight,flight:"FIN123",lon:26}]
+  ]) {
+    assert.equal(observations(kind,[first,first]).length,1);
+    for(const pair of [[first,second],[second,first]])
+      assert.deepEqual(observations(kind,[...pair,first]),[]);
+  }
+  const later=vessel({sog:5,cog:123,timestampExternal:instant+1});
+  const rows=observations("vessels",[moving,ship,later,moving]);
+  assert.deepEqual(rows,[{id:"MMSI 230123456",time:instant+1,lon:25,lat:60,knots:5,course:123}]);
+});
+
 test("streaming caps cover announced and unannounced bytes and keep partial data private",async t=>{
   let cancelled=0,announced=true;
   const state=fixture(t,()=>new Response(new ReadableStream({

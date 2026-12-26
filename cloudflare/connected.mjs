@@ -197,13 +197,15 @@ export function positions(kind,data,now,area=null) {
       const chord=Math.sin((lat-circle.lat)*rad/2)**2+Math.cos(lat*rad)*Math.cos(circle.lat*rad)*Math.sin((lon-circle.lon)*rad/2)**2;
       if(chord>Math.sin(circle.range/3440/2)**2) return;
     }
-    const prior=rows.get(id);
+    // Compare the normalized, displayed fields, including optional AIS speed
+    // and course. A conflicting tie stays withheld until a newer observation.
+    const item={id,time,lon,lat,...extra}, prior=rows.get(id);
     if(prior && prior.time>=time) {
-      if(prior.time===time && (prior.lon!==lon || prior.lat!==lat)) conflicts.add(id);
+      if(prior.time===time && JSON.stringify(prior)!==JSON.stringify(item)) conflicts.add(id);
       return;
     }
     conflicts.delete(id);
-    rows.set(id,{id,time,lon,lat,...extra});
+    rows.set(id,item);
   };
   if (kind==="flights") {
     const at=data.now>=1e12?data.now:data.now*1000;
