@@ -94,6 +94,22 @@ class IssuerEvidenceTests(unittest.TestCase):
         self.mutate(self.history, lambda h: h.update(snapshot_id="stale"), "History snapshot")
         self.mutate(self.chunk, lambda c: c["rows"][0].update(history_path="../other"), "history path")
 
+    def test_annual_files_are_bound_to_the_exact_same_day_build(self):
+        current = json.loads(self.history.read_text())
+        self.assertEqual(current["build_id"], json.loads(self.chunk.read_text())["build_id"])
+        self.mutate(self.history, lambda h: h.pop("cik"), "History issuer")
+        self.mutate(self.history, lambda h: h.pop("build_id"), "History build")
+        self.mutate(self.history, lambda h: h.update(build_id=None), "History build")
+        # Same input, date and CIK. An independent publication still has
+        # a distinct edition even when the financial statements agree.
+        self.build("2026-11-17")
+        newer = json.loads(self.history.read_text())
+        self.assertEqual(current["snapshot_id"], newer["snapshot_id"])
+        self.assertEqual(current["history"], newer["history"])
+        self.assertNotEqual(current["build_id"], newer["build_id"])
+        self.mutate(self.history, lambda h: h.update(current), "History build")
+        self.assertEqual(audit(self.site)["issuers"], 2)
+
     def test_annual_archive_conflicts_and_late_values(self):
         self.mutate(self.history, lambda h: h["history"][0]["values"].update(assets=99), "Annual value")
         self.mutate(self.history, lambda h: h["history"][1]["evidence"]["revenue"].update(

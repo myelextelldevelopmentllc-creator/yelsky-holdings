@@ -56,3 +56,23 @@ and the producer's directory reference, then pass `--archive PATH` with the
 December 25 report directory to `tests/browser_historical_crosswalk.py`.
 The archives remain historical evidence. This check alone cannot establish
 current provider access or acceptance on a fresh build.
+
+## Intraday reports
+
+The December 19 morning and afternoon reports shared a ticker-map-derived
+snapshot ID. They had 5,818 and 5,819 associations respectively, including
+two added keys, one absent key and two changed names. The filings and
+facts advances affected five common annual files. The 18:04 report and the
+afternoon source report have identical directory fields. Their build and
+source identities are retained separately. A snapshot ID by itself cannot
+identify a publication.
+
+Each new SEC report binds its annual files to a per-build identifier, shared
+with all chunks when the site uses external data. The read-only site audit
+checks that equality, as does the ordinary annual file reader. For explicit
+comparison of annual revisions, the workflow accepts another declared build
+for the same CIK and checks individual filing receipts before reporting a
+change. For unkeyed legacy data it requires an identical filed observation
+in a previously loaded period. The build ID detects unintentional version
+mixing. It is not a signature, a vintage timestamp or a replacement for the
+archive SHA-256. The old report inputs and stored snapshot IDs remain intact.
