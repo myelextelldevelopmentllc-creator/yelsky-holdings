@@ -446,29 +446,55 @@ function terminalSecurityOptions(select) {
     select.append(o);
   });
 }
-function terminalRows() {
-  return report.rows.filter((r) =>
-    (r.ticker + " " + r.name + " " + r.exchange + " " + r.sic)
-      .toLowerCase()
-      .includes(($("terminal-search")?.value || "").toLowerCase()),
-  );
+// Preserve SIC and name searches in the picker and use the same qualified
+// venue / issuer rules in both shells. An association is not a screen result.
+function terminalListingRows(rows,input) {
+  const term=String(input||"").toLowerCase().trim().replace(/\s+/g," ");
+  if(!term) return rows;
+  if(term.includes("@") || /^cik[: ]/.test(term) || / equity$/.test(term)) {
+    const found=directoryLookup(rows,term);
+    if(found.count===found.rows.length) return found.rows;
+    // Multiple pages of matching classes can share an issuer. Resolve the
+    // complete set before rendering small pages, including in Classic.
+    return rows.filter(row=>directoryLookup([row],term).count>0);
+  }
+  const exact=[], partial=[];
+  for(const row of rows) {
+    if(String(row.ticker).toLowerCase()===term) exact.push(row);
+    else if([row.ticker,row.name,row.exchange,row.sic].join(" ").toLowerCase().includes(term))
+      partial.push(row);
+  }
+  return exact.concat(partial);
 }
-function renderTerminalSearch() {
-  const host = $("terminal-search-results");
+
+function terminalListingLabel(r) {
+  return [r.ticker,r.name,r.exchange,r.cik && "CIK "+r.cik].filter(Boolean).join(" · ");
+}
+
+function terminalListingPage(host,rows,start,limit,select,showPage) {
+  const end=Math.min(rows.length,start+limit);
+  for(const row of rows.slice(start,end))
+    host.append(tb(terminalListingLabel(row),()=>select(row)));
+  function link(name,index) {
+    const button=tb(name,()=>{
+      showPage(index);
+      host.querySelector("button")?.focus();
+      host.scrollTop=0;
+    });
+    host.append(button);
+  }
+  if(start>0) link("Previous listings",Math.max(0,start-limit));
+  if(end<rows.length) link("More listings",end);
+}
+
+function renderTerminalSearch(start=0) {
+  const host=$("terminal-search-results");
   host.replaceChildren();
-  const rows = terminalRows();
-  $("terminal-search-count").textContent =
-    fmt(rows.length) +
-    " matches · first 30 shown · " + (report.sec_issuers ? "SEC ticker associations" : "published common-share candidates only");
-  rows
-    .slice(0, 30)
-    .forEach((r) =>
-      host.append(
-        tb(r.ticker + " · " + r.name + " · " + r.exchange, () =>
-          terminalSelect(r),
-        ),
-      ),
-    );
+  const rows=terminalListingRows(report.rows,$("terminal-search").value);
+  $("terminal-search-count").textContent=fmt(rows.length)+" matches"+
+    (rows.length?" · "+fmt(start+1)+"–"+fmt(Math.min(rows.length,start+30)):"")+
+    " · "+(report.sec_issuers?"SEC ticker associations":"published common-share candidates only");
+  terminalListingPage(host,rows,start,30,terminalSelect,renderTerminalSearch);
 }
 function terminalSelect(row) {
   if (terminalState.selected !== row && terminalState.chartKind === "fundamental") {
@@ -2216,6 +2242,7 @@ async function importTerminalChart(e) {
 function initTerminal() {
   initDisclosurePairs();
   initInvestmentJournal();
+  $("terminal-search").placeholder="Ticker, name, exchange, SIC, CIK or ticker@venue";
   renderTerminalSearch();
   $("terminal-search").oninput = () => {
     renderTerminalSearch();
@@ -2323,14 +2350,27 @@ function initTerminal() {
   };
   $("terminal-command-open").onclick = () => {
     const d = $("terminal-command");
-    if (terminalShell) $("terminal-command-query").value = "";
+    // Never append a new keyboard request to the previous mode's query.
+    $("terminal-command-query").value = "";
     d.showModal();
     $("terminal-command-query").focus();
     renderTerminalCommands();
   };
-  $("terminal-command-query").oninput = renderTerminalCommands;
+  $("terminal-command-query").oninput = () => renderTerminalCommands();
+  $("terminal-command-query").addEventListener("keydown", event => {
+    if (terminalShell || event.isComposing || event.defaultPrevented) return;
+    const hits=$("terminal-command-results").querySelectorAll("button");
+    if (!hits.length) return;
+    if (event.key==="Enter" && event.target.value.trim() && hits.length===1) {
+      event.preventDefault();
+      hits[0].click();
+    } else if (event.key==="ArrowDown" || event.key==="ArrowUp") {
+      event.preventDefault();
+      hits[event.key==="ArrowDown"?0:hits.length-1].focus();
+    }
+  });
   document.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    if (!e.isComposing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       $("terminal-command-open").click();
     }
@@ -2339,33 +2379,31 @@ function initTerminal() {
   initTerminalViews();
   terminalTab("snapshot");
 }
-function renderTerminalCommands() {
+function renderTerminalCommands(start=0) {
   if (terminalShell) return terminalShell.commands();
-  const q = $("terminal-command-query").value.toLowerCase(),
-    host = $("terminal-command-results");
+  const q=$("terminal-command-query").value.trim().toLowerCase();
+  const host=$("terminal-command-results");
   host.replaceChildren();
-  for (const [name, label] of Object.entries(viewNames)) {
-    if (label.toLowerCase().includes(q))
-      host.append(
-        tb(label, () => {
-          $("terminal-command").close();
-          navigateWorkspace(name);
-        }),
-      );
+  if(!start) for (const [name,label] of Object.entries(viewNames)) {
+    if(label.toLowerCase().includes(q)) host.append(tb(label,()=>{
+      $("terminal-command").close();
+      navigateWorkspace(name);
+    }));
   }
-  report.rows
-    .filter((r) => (r.ticker + " " + r.name).toLowerCase().includes(q))
-    .slice(0, 12)
-    .forEach((r) =>
-      host.append(
-        tb(r.ticker + " · " + r.name, () => {
-          $("terminal-command").close();
-          navigateWorkspace("terminal");
-          terminalSelect(r);
-          terminalTab("snapshot");
-        }),
-      ),
-    );
+  const rows=terminalListingRows(report.rows,q);
+  const note=tn("p","","val-note");
+  note.setAttribute("role","status");
+  const pages=rows.length>12;
+  if(q && !rows.length && !host.children.length) note.textContent="No matching workspace or published company.";
+  else if(pages) note.textContent="Listings "+(start+1)+"–"+Math.min(rows.length,start+12)+" of "+rows.length;
+  else if(rows.length>1) note.textContent=rows.length+" listings · Choose a security.";
+  if(note.textContent) host.append(note);
+  terminalListingPage(host,rows,start,12,r=>{
+    $("terminal-command").close();
+    navigateWorkspace("terminal");
+    terminalSelect(r);
+    terminalTab("snapshot");
+  },renderTerminalCommands);
 }
 function initTerminalViews() {
   const host = $("terminal-views"),
