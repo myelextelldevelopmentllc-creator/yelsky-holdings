@@ -56,7 +56,17 @@ class CashPublication(unittest.TestCase):
             history = json.loads((Path(root)/"index-financials"/(cik+".json")).read_text())["history"]
             self.assertEqual([p["values"]["free_cash_flow"] for p in history], [None, None, -777000000])
             self.assertEqual(history[0]["values"]["capex"], 25000000)
-            self.assertEqual(history[0]["evidence"], metrics["evidence"])
+            # The publisher binds the source CIK, period and actual amount
+            # to each raw filing receipt, even when the pair cannot yield FCF.
+            identity = {"cik": cik, "start": "2022-01-01", "end": "2022-12-31",
+                        "form": "10-K", "unit": "USD", "currency": "USD", "taxonomy": "us-gaap"}
+            self.assertEqual(set(metrics["evidence"]), {"operating_cash", "capex"})
+            self.assertEqual(history[0]["evidence"], {
+                "operating_cash": {**metrics["evidence"]["operating_cash"], **identity, "value": 3430000000},
+                "capex": {**metrics["evidence"]["capex"], **identity, "value": 25000000},
+            })
+            self.assertEqual(history[0]["evidence"]["operating_cash"]["accession"], "0001559720-25-000010")
+            self.assertEqual(history[0]["evidence"]["capex"]["accession"], "0001559720-23-000003")
             with open(result["csv"], newline="", encoding="utf-8-sig") as f:
                 self.assertEqual(next(csv.DictReader(f))["free_cash_flow_usd"], "")
         before = annual_metrics(self.db, cik, "2023-02-18")
