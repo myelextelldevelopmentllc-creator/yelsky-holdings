@@ -40,6 +40,8 @@ def exercise(browser, site, width, capture):
         expect(rows).to_have_count(2)
         cells = rows.first.locator("td")
         assert cells.all_text_contents()[:3] == [date, f"{count:,}", str(n)]
+        assert cells.nth(1).evaluate("el=>getComputedStyle(el).textAlign") == "right"
+        assert cells.nth(2).evaluate("el=>getComputedStyle(el).textAlign") == "right"
         url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc.replace('-', '')}/{acc}-index.htm"
         expect(cells.nth(5).locator("a")).to_have_attribute("href", url)
         assert area.locator("a").evaluate_all(
