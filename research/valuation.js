@@ -195,55 +195,33 @@ function renderFinancialTable(section){const wrap=valElement('div',undefined,'va
 function matchedCashReceipts(row,cutoff) {
   const t=row.trailing;
   if (!t?.evidence && !cutoff) return true; // arithmetic-only, unpublished model
-  const day=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
-    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
-  if (!day(t?.period_end) || !day(t.comparable_end) || !day(t.annual_end) ||
-      !(t.comparable_end<t.annual_end && t.annual_end<t.period_end)) return false;
-  const gap=(Date.parse(t.period_end)-Date.parse(t.comparable_end))/86400000;
-  if (gap<350 || gap>380 || (cutoff!=null && !day(cutoff))) return false;
-  if (t.cik!=null && (typeof t.cik!=="string" && !Number.isSafeInteger(t.cik) ||
-      !/^\d{1,10}$/.test(t.cik) || Number(t.cik)!==Number(row.cik))) return false;
-  const tags=["NetCashProvidedByUsedInOperatingActivities","PaymentsToAcquirePropertyPlantAndEquipment"];
-  for (const role of ["current","prior"]) {
-    const sources=t.evidence?.[role], end=role==="current"?t.period_end:t.comparable_end;
-    if (!Array.isArray(sources) || sources.length!==2) return false;
-    for (const [i,x] of sources.entries()) {
-      if (x?.tag!==tags[i] || typeof x.accession!=="string" ||
-          !/^\d{10}-\d\d-\d{6}$/.test(x.accession) || !Number(x.accession.slice(0,10)) ||
-          !Number(x.accession.slice(-6)) || !day(x.filed) || x.filed<end ||
-          (cutoff && x.filed>=cutoff) || x.filed!==sources[0].filed ||
-          x.accession!==sources[0].accession || x.filed>t.evidence.current[0].filed ||
-          (x.accession===t.evidence.current[0].accession && x.filed!==t.evidence.current[0].filed) ||
-          x.accession===row.evidence?.operating_cash?.accession || x.accession===row.evidence?.capex?.accession ||
-          (x.start!=null && (!day(x.start) || Date.parse(end)-Date.parse(x.start)<74*86400000 ||
-            Date.parse(end)-Date.parse(x.start)>284*86400000 ||
-            (role==="current" && Date.parse(x.start)-Date.parse(t.annual_end)!==86400000))) ||
-          (x.end!=null && x.end!==end) || (x.form!=null && !["10-Q","10-Q/A"].includes(x.form)) ||
-          (x.taxonomy!=null && x.taxonomy!=="us-gaap") || (x.currency!=null && x.currency!=="USD") ||
-          (x.unit!=null && x.unit!=="USD") ||
-          (x.cik!=null && (!/^\d{1,10}$/.test(x.cik) || Number(x.cik)!==Number(row.cik)))) return false;
-    }
-    if (sources[0].start!=null && sources[1].start!=null && sources[0].start!==sources[1].start) return false;
-  }
-  // When the report includes the matching interim filing, use its actual
-  // inputs, including comparative rows. A newer quarter is not the source
-  // of an earlier TTM observation.
+  if (trailingEntityChange(row,t?.annual_end,t?.period_end,cutoff)) return false;
   const q=row.quarterly_filing;
-  if (cutoff && q?.status==="available" && q.period_end===t.period_end) {
+  if (q?.status==="available" && q.period_end===t?.period_end) {
     try {
       const b=periodBridge(row,cutoff);
-      if (!b.ttm || b.conflict || b.ttm.fcf!==t.free_cash_flow) return false;
-      if (Array.isArray(q.comparative_facts)) {
-        for (const key of ["operating_cash","capex"]) {
-          if (q.comparative_facts.some(f=>f?.key===key) &&
-              !b.flows.some(f=>f.key===key && f.value===t[key])) return false;
-        }
-      }
+      return !!b.ttm && !b.conflict && b.ttm.fcf===t.free_cash_flow;
     } catch {
       return false;
     }
   }
-  return true;
+  // A later 10-Q can reprint the interim column used by an earlier TTM.
+  // Its current-period facts cannot replace that comparative column.
+  if (reviewedTrailingCash(row,t?.annual_end,t?.period_end)) return false;
+  try {
+    const year=annualReceipts(row,cutoff)[0];
+    const pair=["operating_cash","capex"].map(k=>year?.lines.find(x=>x.key===k));
+    if (!year || year.period!==t?.annual_end || year.fcfConflict || !sameAnnualFiling(...pair) ||
+        pair.some(line=>line.value!==row.metrics?.[line.key] ||
+          year.prior && !adjacentFiscalStart(line,year.prior))) return false;
+    if (q?.accession && q.accession===t?.evidence?.current?.[0]?.accession) {
+      if (q.period_end<=t.period_end || q.filed!==t.evidence.current[0].filed ||
+          !interimReceipts(row,cutoff) || (!q.cik && !q.source_url)) return false;
+    }
+    return !!trailingCashClaims(row,cutoff,null,null,year);
+  } catch {
+    return false;
+  }
 }
 function interimModelEvidence(row) {
   const filing = modelFiling(row);
@@ -270,6 +248,11 @@ function interimModelEvidence(row) {
     );
   }
   if (filing?.status !== "available") return sections;
+  const scope=trailingEntityChange(row,row.period_end,filing.period_end,cutoff);
+  if (scope?.note) sections.push({
+    title:"Change of accounting acquirer",headers:["Basis","Filed","Accession","SEC filing"],
+    rows:scope.sources.map(s=>[s.label,s.filed,s.accession,s.url]).concat([[scope.note,"","",""]])
+  });
   const factLabels = {
     revenue: "Revenue", operating_income: "Operating income",
     operating_cash: "Operating cash flow", capex: "Capital expenditures",
@@ -2045,6 +2028,8 @@ function interimReceipts(row,cutoff) {
   const quarterURL=a=>"https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+a.replaceAll("-","")+"/"+a+"-index.htm";
   const index=quarterURL(q.accession);
   if (q.source_url!=null && ![index,index+"l"].includes(q.source_url)) return null;
+  if (q.end!==undefined && q.end!==end || q.currency!==undefined && q.currency!=="USD" ||
+      q.unit!==undefined && q.unit!=="USD") return null;
   const compatible=x=>identity(x) && (x.form==null || x.form===q.form) &&
     (x.taxonomy==null || x.taxonomy==="us-gaap") && (x.currency==null || x.currency==="USD");
   const shareTags={shares_outstanding:"EntityCommonStockSharesOutstanding",
@@ -2107,10 +2092,146 @@ function modelFiling(row) {
     other_observations:observations,excluded_count:excluded+q.facts.length+other.length-current.length-observations.length};
 }
 
+// The legal registrant survives a reverse merger. Its old annual statement
+// can describe a different business from both columns of the next 10-Q.
+// Keep this review tied to the affected periods and publication dates.
+function trailingEntityChange(row,annualEnd,end,cutoff) {
+  if (Number(row.cik)!==1785424 || annualEnd!=="2025-12-31" || end!=="2026-09-30") return null;
+  const q=row.quarterly_filing;
+  const withheld={reason:"unverified_trailing_scope"};
+  if (!(cutoff>"2026-11-13") || q?.period_end!==end || q.filed!=="2026-11-13" ||
+      q.accession!=="0001785424-26-000009" || q.form!=="10-Q" || q.status!=="available") return withheld;
+  return {reason:"accounting_acquirer_changed",
+    note:"Trailing figures withheld. FY 2025 covers pre-merger Katapult. CCFI was the accounting acquirer. The 10-Q uses CCFI history before August 11, 2026 and the combined business from that date. Its prior-year column cannot be subtracted from Katapult’s annual figures.",
+    sources:[
+      {label:"Katapult 10-K",filed:"2026-03-11",accession:"0001628280-26-016661",
+       url:"https://www.sec.gov/Archives/edgar/data/1785424/000162828026016661/kplt-20251231.htm"},
+      {label:"10-Q · Reverse Merger and Basis of Presentation",filed:"2026-11-13",accession:"0001785424-26-000009",
+       url:"https://www.sec.gov/Archives/edgar/data/1785424/000178542426000009/kplt-20260930.htm"}
+    ]};
+}
+
+function trailingScopeNote(scope) {
+  const note=valElement("p",scope.note,"val-note");
+  note.style.overflowWrap="anywhere";
+  for (const source of scope.sources) {
+    const a=valElement("a",source.label+" · filed "+source.filed+" · "+source.accession+" ↗");
+    a.href=source.url;a.target="_blank";a.rel="noopener noreferrer";
+    note.append(document.createElement("br"),a);
+  }
+  return note;
+}
+
+// The legacy SEC archive publishes net interim FCF but omits the prior
+// component amounts. Check the actual USD cash and payment columns of
+// these reviewed editions, never fill an absent input from this table.
+// Sources, units and dates are in docs/TRAILING_STATEMENT_SCOPE.md.
+function reviewedTrailingCash(row,annualEnd,end) {
+  if (end!=="2026-09-30" || !(row.history_path || row.quarterly_filing?.primary_document ||
+      typeof report!=="undefined" && report?.financial_history_root)) return null;
+  if (Number(row.cik)===789019 && annualEnd==="2026-06-30")
+    return {fy:"0001193125-26-323660",fyFiled:"2026-07-29",start:"2025-07-01",
+      q:"0001193125-26-436133",filed:"2026-10-28",priorEnd:"2025-09-30",
+      annual:[182935e6,115948e6],current:[58000e6,39367e6],prior:[45057e6,19394e6]};
+  if (Number(row.cik)===66740 && annualEnd==="2025-12-31")
+    return {fy:"0000066740-26-000014",fyFiled:"2026-02-03",start:"2025-01-01",
+      q:"0000066740-26-000311",filed:"2026-10-20",priorEnd:"2025-09-30",
+      annual:[2306e6,910e6],current:[2046e6,704e6],prior:[723e6,662e6]};
+  return null;
+}
+
+function reviewedCashMatches(review,q,pair,current,prior,end) {
+  return q.accession===review.q && q.filed===review.filed && q.form==="10-Q" &&
+    end===review.priorEnd && pair.every(({annual},i)=>annual &&
+      annual.accession===review.fy && annual.filed===review.fyFiled &&
+      (!annual.form || annual.form==="10-K") && (!annual.start || annual.start===review.start) &&
+      annual.value===review.annual[i] && current[i]?.value===review.current[i] &&
+      prior[i]===review.prior[i]);
+}
+
+function trailingDuration(days) {
+  return days>=75 && days<=105?1:days>=165 && days<=205?2:days>=255 && days<=285?3:0;
+}
+
+// Paired cash-flow receipts may predate the quarterly index. An attached
+// amount, duration or issuer is evidence, even when the net FCF still adds up.
+function trailingCashClaims(row,cutoff,pair,current,year) {
+  const t=row.trailing, q=current?row.quarterly_filing:null;
+  const day=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+  const days=(a,b)=>(Date.parse(a)-Date.parse(b))/86400000;
+  const keys=["operating_cash","capex"], tags=statementTags();
+  const owner=id=>(typeof id==="string" || Number.isSafeInteger(id)) &&
+    /^\d{1,10}$/.test(id) && Number(id)>0 && Number(id)===Number(row.cik);
+  const identity=x=>(x.cik===undefined || owner(x.cik)) &&
+    (x.ticker===undefined || x.ticker===row.ticker) &&
+    (x.symbol===undefined || x.symbol===row.ticker) &&
+    (x.exchange===undefined || x.exchange===row.exchange) &&
+    (x.taxonomy===undefined || x.taxonomy==="us-gaap") &&
+    (x.currency===undefined || x.currency==="USD") && (x.unit===undefined || x.unit==="USD");
+  if (!owner(row.cik) || !day(t?.period_end) || !day(t.comparable_end) || !day(t.annual_end) ||
+      !(t.comparable_end<t.annual_end && t.annual_end<t.period_end) || !identity(t) ||
+      days(t.period_end,t.comparable_end)<350 || days(t.period_end,t.comparable_end)>380 ||
+      (cutoff!=null && !day(cutoff)) ||
+      ![t.operating_cash,t.capex,t.current_ytd_fcf,t.prior_ytd_fcf,t.free_cash_flow].every(Number.isFinite) ||
+      statementFCF(t.operating_cash,t.capex)!==t.free_cash_flow) return null;
+  const fy=pair?pair.map(x=>x.annual.value):keys.map(k=>row.metrics?.[k]);
+  const annual=statementFCF(...fy);
+  if (annual===null || annual+t.current_ytd_fcf-t.prior_ytd_fcf!==t.free_cash_flow ||
+      (!pair && (t.annual_end!==row.period_end || row.metrics?.free_cash_flow!==annual))) return null;
+  const values={}, links=[], source=t.evidence?.current?.[0];
+  const start=year.lines.find(x=>keys.includes(x.key) && x.start)?.start;
+  const duration=days(t.period_end,t.annual_end);
+  const span=trailingDuration(duration),basis=span===1?"three_months":"year_to_date";
+  if (!span || !source || t.filed!==undefined && t.filed!==source.filed ||
+      t.accession!==undefined && t.accession!==source.accession ||
+      t.end!==undefined && t.end!==t.period_end) return null;
+  for (const role of ["current","prior"]) {
+    const now=role==="current", end=now?t.period_end:t.comparable_end;
+    const sources=t.evidence?.[role], amounts=values[role]=[];
+    if (!Array.isArray(sources) || sources.length!==2 ||
+        new Set(sources.map(x=>x?.start).filter(x=>x!==undefined)).size>1) return null;
+    for (const [i,x] of sources.entries()) {
+      const key=keys[i];
+      if (x?.tag!==tags[key][0] || !identity(x) || typeof x.accession!=="string" ||
+          !/^\d{10}-\d\d-\d{6}$/.test(x.accession) || !Number(x.accession.slice(0,10)) ||
+          !Number(x.accession.slice(-6)) || !day(x.filed) || x.filed<end ||
+          (cutoff && x.filed>=cutoff) || x.filed!==sources[0].filed ||
+          x.accession!==sources[0].accession || x.filed>source.filed ||
+          (x.accession===source.accession && x.filed!==source.filed) ||
+          (now && q && (x.filed!==q.filed || x.accession!==q.accession)) ||
+          keys.some((k,j)=>x.accession===(pair?pair[j].annual.accession:row.evidence?.[k]?.accession)) ||
+          x.key!==undefined && x.key!==key || x.basis!==undefined && x.basis!==basis ||
+          x.end!==undefined && x.end!==end || x.period_end!==undefined && x.period_end!==end ||
+          x.form!==undefined && (q && x.accession===q.accession?x.form!==q.form:!["10-Q","10-Q/A"].includes(x.form)) ||
+          x.start!==undefined && (!day(x.start) || trailingDuration(days(end,x.start)+1)!==span ||
+            Math.abs(days(end,x.start)+1-duration)>7 ||
+            (now?days(x.start,t.annual_end)!==1:
+              start && x.start!==start || year?.prior && days(x.start,year.prior)!==1))) return null;
+      const url="https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+x.accession.replaceAll("-","")+"/"+x.accession+"-index.htm";
+      if (x.source_url!==undefined && ![url,url+"l"].includes(x.source_url) ||
+          now && t.source_url!==undefined && ![url,url+"l"].includes(t.source_url)) return null;
+      const value=current?(now?current[i].value:fy[i]+current[i].value-t[key]):x.value;
+      if ((x.value!==undefined && (!Number.isFinite(x.value) || value!==x.value)) ||
+          (value!==undefined && (!Number.isFinite(value) || i===1 && value<0))) return null;
+      amounts.push(value);
+      links.push({role,key,filed:x.filed,accession:x.accession,url});
+    }
+    // An isolated amount on a legacy packet without its quarter has no
+    // independent counterpart. Preserve only the original unbound pair or
+    // complete, reconcilable receipts.
+    if (amounts.some(x=>x!==undefined) && statementFCF(...amounts)!==t[role+"_ytd_fcf"]) return null;
+  }
+  if (!current && values.current.concat(values.prior).some(x=>x!==undefined) &&
+      keys.some((key,i)=>fy[i]+values.current[i]-values.prior[i]!==t[key])) return null;
+  return {annual,current:t.current_ytd_fcf,prior:t.prior_ytd_fcf,comparable:t.comparable_end,
+    cash:t.operating_cash,capex:t.capex,fcf:t.free_cash_flow,links,values};
+}
+
 function periodBridge(row,cutoff) {
   const year=annualReceipts(row,cutoff)[0], input=interimReceipts(row,cutoff);
   if (!year || !input) throw Error("Matching annual and interim filing records unavailable before this cutoff.");
-  const {tags,date,days,validAcc,issuer,q,end,quarterURL,compatible,facts}=input;
+  const {tags,date,days,issuer,q,end,quarterURL,compatible,facts}=input;
   const gap=days(year.period,end);
   const lines=year.lines.map(line=>{
     const balance=line.section==="Balance", key=line.key;
@@ -2128,47 +2249,26 @@ function periodBridge(row,cutoff) {
       derived:Number.isFinite(residual) && !(key==="capex" && (residual<0 || ytd.value<0 || annual.value<0))?residual:null};
   });
   const t=row.trailing;
+  const scope=trailingEntityChange(row,year.period,end,cutoff);
+  const review=reviewedTrailingCash(row,year.period,end);
+  const keys=["operating_cash","capex"];
+  const pair=keys.map(key=>lines.find(x=>x.key===key));
+  const current=pair.map(x=>gap>=-105?x.interim:x.ytd);
+  // Older SEC extracts identify the issuer through the canonical 10-Q
+  // URL. Bare, unaffiliated arithmetic fixtures do not represent a report.
+  const identified=issuer(q.cik) || !!q.source_url ||
+    (!row.history_path && (typeof report==="undefined" || !report?.sec_issuers));
   function trailing() {
-    if (t?.status!=="available" || t.period_end!==end || t.annual_end!==year.period ||
-        !date(t.comparable_end) || days(end,t.comparable_end)<350 || days(end,t.comparable_end)>380 ||
-        t.comparable_end>=year.period || gap>=0 || ![t.operating_cash,t.capex,t.free_cash_flow,
-        t.current_ytd_fcf,t.prior_ytd_fcf].every(Number.isFinite) || t.capex<0) return null;
-    const pair=["operating_cash","capex"].map(key=>lines.find(x=>x.key===key));
-    const current=pair.map(x=>gap>=-105?x.interim:x.ytd);
-    if ((t.cik!=null && !issuer(t.cik)) || !sameAnnualFiling(...pair.map(x=>x.annual)) ||
+    if (scope || !identified || t?.status!=="available" || t.period_end!==end ||
+        t.annual_end!==year.period || gap>=0 || !sameAnnualFiling(...pair.map(x=>x.annual)) ||
         pair.some(x=>x.annual.filed>q.filed || x.annual.accession===q.accession ||
           year.prior && !adjacentFiscalStart(x.annual,year.prior)) ||
-        !current.every(x=>x && days(x.start,year.period)===1) ||
-        current[1].value<0 || pair[1].annual.value<0 || pair[1].annual.value+current[1].value<t.capex) return null;
-    const links=[];
-    for (const role of ["current","prior"]) {
-      const sources=t.evidence?.[role];
-      if (!Array.isArray(sources) || sources.length!==2) return null;
-      if (new Set(sources.map(s=>s?.start).filter(d=>d!=null)).size>1) return null;
-      const expectedEnd=role==="current"?end:t.comparable_end;
-      const priorStart=pair.find(x=>x.annual.start)?.annual.start;
-      for (const [i,s] of sources.entries()) {
-        const expectedStart=role==="current"?current[i].start:priorStart;
-        if (s?.tag!==current[i].tag || !validAcc(s.accession) || !date(s.filed) || s.filed>=cutoff ||
-            s.filed!==sources[0].filed || s.accession!==sources[0].accession ||
-            s.accession===pair[0].annual.accession || s.filed>q.filed || (s.accession===q.accession && s.filed!==q.filed) ||
-            (s.cik!=null && !issuer(s.cik)) || (s.unit!=null && s.unit!=="USD") ||
-            (s.currency!=null && s.currency!=="USD") || (s.taxonomy!=null && s.taxonomy!=="us-gaap") ||
-            (s.form!=null && (s.accession===q.accession?s.form!==q.form:!["10-Q","10-Q/A"].includes(s.form))) ||
-            (s.end!=null && s.end!==expectedEnd) ||
-            (s.start!=null && (!date(s.start) || (expectedStart!=null && s.start!==expectedStart) ||
-              role==="prior" && year.prior && days(s.start,year.prior)!==1 ||
-              Math.abs(days(expectedEnd,s.start)-days(end,current[i].start))>14)) ||
-            (role==="current"?(s.filed!==q.filed || s.accession!==q.accession):s.filed<t.comparable_end)) return null;
-        links.push({role,key:pair[i].key,filed:s.filed,accession:s.accession,url:quarterURL(s.accession)});
-      }
-    }
-    const annual=pair[0].annual.value-pair[1].annual.value;
-    if (current[0].value-current[1].value!==t.current_ytd_fcf ||
-        annual+t.current_ytd_fcf-t.prior_ytd_fcf!==t.free_cash_flow ||
-        t.operating_cash-t.capex!==t.free_cash_flow) return null;
-    return {annual,current:t.current_ytd_fcf,prior:t.prior_ytd_fcf,comparable:t.comparable_end,
-      cash:t.operating_cash,capex:t.capex,fcf:t.free_cash_flow,links};
+        !current.every(x=>x && days(x.start,year.period)===1)) return null;
+    const result=trailingCashClaims(row,cutoff,pair,current,year);
+    if (!result) return null;
+    if (review && (!reviewedCashMatches(review,q,pair,current,result.values.prior,t.comparable_end) ||
+        t.evidence.prior.some(x=>x.accession!==review.q || x.start!==undefined && x.start!==review.start))) return null;
+    return result;
   }
   // A full fiscal year needs no synthetic fourth quarter. For an interim year
   // the two year-to-date amounts must come from this exact same submission.
@@ -2177,8 +2277,7 @@ function periodBridge(row,cutoff) {
     const original=Array.isArray(row.history)?row.history.find(h=>h.period_end===year.period):row;
     if (!original || (original.cik!=null && !issuer(original.cik))) return [];
     const result=[];
-    const band=n=>n>=75 && n<=105?1:n>=165 && n<=205?2:n>=255 && n<=285?3:0;
-    const duration=band(-gap);
+    const duration=trailingDuration(-gap);
     const comparison=q.comparative_facts;
     if (!annualOnly && (!duration || !Array.isArray(comparison) || !issuer(q.cik))) return [];
     const next=day=>new Date(Date.parse(day)+86400000).toISOString().slice(0,10);
@@ -2196,16 +2295,18 @@ function periodBridge(row,cutoff) {
       }
       const current=duration===1?interim:ytd;
       if (!current || current.tag!==fy.tag || fy.accession===q.accession || fy.filed>q.filed ||
-          days(current.start,year.period)!==1 || band(days(end,current.start)+1)!==duration) continue;
+          days(current.start,year.period)!==1 || trailingDuration(days(end,current.start)+1)!==duration) continue;
       const matches=comparison.filter(f=>f?.key===key && f.basis===current.basis);
       if (matches.length!==1) continue;
       const prior=matches[0];
       if (prior.tag!==current.tag || prior.unit!=="USD" || prior.taxonomy!=="us-gaap" ||
           prior.form!==q.form || !issuer(prior.cik) || !compatible(prior) ||
           prior.accession!==q.accession || prior.filed!==q.filed || !Number.isFinite(prior.value) ||
+          prior.source_url!==undefined && ![quarterURL(q.accession),quarterURL(q.accession)+"l"].includes(prior.source_url) ||
+          prior.period_end!==undefined && prior.period_end!==prior.end ||
           prior.start!==start || !date(prior.end) || prior.end>=year.period ||
           days(end,prior.end)<350 || days(end,prior.end)>380 ||
-          band(days(prior.end,start)+1)!==duration ||
+          trailingDuration(days(prior.end,start)+1)!==duration ||
           Math.abs(days(prior.end,start)-days(end,current.start))>7) continue;
       const value=fy.value+current.value-prior.value;
       if (!Number.isFinite(value) || (key==="capex" && Math.min(current.value,prior.value,value)<0)) continue;
@@ -2215,16 +2316,35 @@ function periodBridge(row,cutoff) {
     }
     return result;
   }
-  const flows=trailingStatements();
+  const flows=scope?[]:trailingStatements();
   const cash=flows.find(x=>x.key==="operating_cash"),payment=flows.find(x=>x.key==="capex");
   const comparable=cash && payment && cash.start===payment.start && cash.end===payment.end &&
     sameAnnualFiling(cash.annual,payment.annual);
   const derivedFCF=comparable?statementFCF(cash.value,payment.value):null;
   const published=trailing();
-  const conflict=year.fcfConflict || published && derivedFCF!=null &&
-    (published.cash!==cash.value || published.capex!==payment.value || published.fcf!==derivedFCF);
-  return {year:year.period,end,filed:q.filed,url:quarterURL(q.accession),accession:q.accession,lines,
-    ttm:conflict?null:published,flows,derivedFCF:conflict?null:derivedFCF,conflict:!!conflict};
+  // An explicit comparative packet must reconcile each matching component,
+  // end date and source. Do not let the statement tab reconstruct a disputed
+  // net from otherwise plausible figures after the intake guard runs.
+  const samePeriod=gap<0 && t?.period_end===end;
+  const conflictingClaim=samePeriod && (!published && t.status==="available" ||
+    ["incompatible_trailing_cash","incompatible_annual_cash","conflicting_filing_dates",
+      "incompatible_cash_receipts","negative_annual_payment","accounting_acquirer_changed"].includes(t.reason));
+  const breakdown=published && q.comparative_facts!==undefined &&
+    (!Array.isArray(q.comparative_facts) || keys.some((key,i)=>{
+      const prior=t.evidence.prior[i];
+      if (prior.accession!==q.accession && !q.comparative_facts.some(x=>x?.key===key)) return false;
+      const flow=i===0?cash:payment;
+      return !flow || flow.value!==t[key] || flow.prior.end!==t.comparable_end ||
+        flow.prior.value!==published.values.prior[i] || flow.prior.accession!==prior.accession;
+    }));
+  const disputedReview=review && (cash || payment) &&
+    (!comparable || !reviewedCashMatches(review,q,pair,current,[cash.prior.value,payment.prior.value],cash.prior.end));
+  const conflict=!scope && !!(year.fcfConflict || conflictingClaim || breakdown || disputedReview);
+  // Inferred components are reconciliation checks, never filed amounts.
+  const {values:checked,...summary}=published||{};
+  return {year:year.period,end,filed:q.filed,url:quarterURL(q.accession),accession:q.accession,lines,scope,
+    ttm:conflict || !published?null:summary,flows:conflict?flows.filter(f=>!keys.includes(f.key)):flows,
+    derivedFCF:conflict?null:derivedFCF,conflict};
 }
 
 function mountPeriodBridge(root,row,cutoff) {
@@ -2266,6 +2386,10 @@ function mountPeriodBridge(root,row,cutoff) {
     host.append(intro,view,body);
     function draw() {
       body.replaceChildren();
+      if (b.scope?.note) {
+        body.append(trailingScopeNote(b.scope));
+        if (["Flows","TTM"].includes(view.value)) return;
+      }
       if (view.value==="Flows") {
         if (!b.flows.length) {
           body.append(valElement("p","No compatible fiscal and comparative receipts for trailing statements."));
