@@ -3329,6 +3329,65 @@ const issuerAccountTags={
   "debt_current":["LongTermDebtCurrent"],
   "debt_noncurrent":["LongTermDebtNoncurrent"]
 };
+// Conflicting concepts are inspection evidence only. Never choose the largest,
+// last or only visible candidate as a substitute for the published line.
+function salesComparisons(cik,history,before) {
+  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().slice(0,10)===s;
+  if (!day(before) || !day(report.as_of) || before>report.as_of || typeof cik!=="string" ||
+      !/^\d{10}$/.test(cik) || !Number(cik) || !Array.isArray(history)) return [];
+  const rows=[];
+  for (const year of history) {
+    const review=year?.revenue_review;
+    if (!review || !Array.isArray(review.observations) ||
+        !day(year.period_end) || year.period_end>=before) continue;
+    const observed=new Map();
+    let complete=true;
+    for (const o of review.observations) {
+      const days=(Date.parse(o?.end)-Date.parse(o?.start))/86400000;
+      if (o?.cik!==cik || o.taxonomy!=="us-gaap" || o.unit!=="USD" ||
+          (o.currency!==undefined && o.currency!=="USD") || !issuerAccountTags.revenue.includes(o.tag) ||
+          !Number.isFinite(o.value) || Math.abs(o.value)>Number.MAX_SAFE_INTEGER ||
+          !["10-K","10-K/A"].includes(o.form) || !day(o.start) || o.end!==year.period_end ||
+          !day(o.filed) || o.filed<o.end || o.filed>=before || !(days>=330 && days<=380) ||
+          typeof o.accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(o.accession) ||
+          !Number(o.accession.slice(0,10)) || !Number(o.accession.slice(-6))) {
+        complete=false;
+        continue;
+      }
+      const {filed,accession,form,start,end,tag,value}=o;
+      const url="https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+
+          accession.replaceAll("-","")+"/"+accession+"-index.htm";
+      if (o.source_url!=null && o.source_url!==url) { complete=false;continue; }
+      const fact={cik,start,end,tag,value,form,filed,accession,url};
+      observed.set(JSON.stringify(fact),fact);
+    }
+    const items=[...observed.values()];
+    const selected=year.evidence?.revenue;
+    const match=o=>selected?.accession===o.accession && selected.filed===o.filed &&
+      selected.tag===o.tag && o.tag==="Revenues" && year.values?.revenue===o.value &&
+      year.period_starts?.revenue===o.start && (selected.start==null || selected.start===o.start);
+    const aligned=complete && review.status==="aligned" && review.reason==="comparative_edition" &&
+      items.filter(match).length===1 && items.filter(o=>o.tag==="Revenues" &&
+        o.accession===selected.accession).length===1;
+    const withheld=complete && review.status==="withheld" && review.reason==="unresolved_scope" &&
+      !selected && year.values?.revenue==null;
+    for (const item of items) {
+      const status=aligned?(match(item)?"Selected comparative":"Other disclosure"):
+        withheld?"Withheld · unresolved scope":"Source only";
+      rows.push({...item,status});
+    }
+  }
+  return rows.sort((a,b)=>b.end.localeCompare(a.end)||b.filed.localeCompare(a.filed)||
+      b.accession.localeCompare(a.accession)||a.tag.localeCompare(b.tag)||a.value-b.value);
+}
+function salesComparisonCSV(observations,before) {
+  return [["CIK","Fiscal start","Fiscal end","Taxonomy","Tag","Unit","Value","Form","Filed",
+      "Accession","SEC index","Review","Filed before","Snapshot cutoff","Snapshot ID"],
+    ...observations.map(o=>[o.cik,o.start,o.end,"us-gaap",o.tag,"USD",o.value,o.form,o.filed,
+      o.accession,o.url,o.status,before,report.as_of,report.snapshot_id])];
+}
+
 function issuerAccounts(row, packet, before) {
   const validDay=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
     Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
@@ -3375,7 +3434,7 @@ function issuerAccounts(row, packet, before) {
       if (b.ttm && b.year===years[0].period) ttm=b;
     } catch { /* The annual snapshot and interim evidence need not overlap. */ }
   }
-  return {row,years,ttm,eps};
+  return {row,years,ttm,eps,sales:salesComparisons(row.cik,history,before)};
 }
 
 // Decompose the reported return using matched SEC receipts, never a quote
@@ -3624,6 +3683,24 @@ function issuerAccountsPanel(row) {
     }
     return box;
   }
+  function salesEvidence(accounts) {
+    for (const account of accounts) {
+      const list=account.sales;
+      if (!list.length) continue;
+      const cutoff=before.value;
+      const details=tn("details",undefined,"sales-comparisons");
+      details.append(tn("summary",heading(account)+" · Revenue scope · "+list.length+" observations"),
+        tn("p","US GAAP · USD · SEC Companyfacts. Distinct concepts can describe a business segment or "+
+          "the whole issuer. Only a corroborated comparative enters a disputed annual line. "+
+          "Source-only observations cannot resolve a comparison at this cutoff.","val-note"),
+        tb("Export revenue evidence",()=>terminalCSV(salesComparisonCSV(list,cutoff),
+          "revenue-evidence-"+account.row.cik+"-"+cutoff+".csv")),
+        terminalTable(["Fiscal period","USD","Status","SEC tag","Form","Filed · index"],
+          list.map(o=>[o.start+" to "+o.end,number(o.value),o.status,o.tag,o.form,
+            filedLink(o,o.filed+" · "+o.accession+" ↗")])));
+      output.append(details);
+    }
+  }
   function annual(accounts) {
     const year=accounts.find(a=>a.years.length)?.years[0];
     if (!year) return;
@@ -3818,6 +3895,7 @@ function issuerAccountsPanel(row) {
       else if (view.value==="TTM and EPS") interim(accounts);
       else if (view.value==="Cash conversion") conversion(accounts);
       else annual(accounts);
+      if (view.value==="Income") salesEvidence(accounts);
       output.append(tn("p","SEC Companyfacts · US GAAP · 10-K, 10-Q and amendments · Snapshot cutoff "+report.as_of+
         ". Latest eligible year per issuer. Dates may differ. A dash means unavailable. The cutoff filters retained receipts only. Taxonomy versions, dimensions, acceptance times and prior revisions are unavailable. No IFRS equivalence or reviewed normalization is implied.","val-note"));
     } catch(e) { status.textContent=e.message; }

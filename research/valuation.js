@@ -616,6 +616,8 @@ function renderValuationStudio(){
     }
     if (publishedStatementFCF(row.metrics)===null && ["Overview","Historical statements","Assumptions & forecast","10-Q & assumptions"].includes(active))
       output.append(valElement("p","Annual free cash flow requires operating cash and a nonnegative PP&E payment that reconcile to the snapshot. Historical statements preserve the signed payment. Check the original filing before entering scenario assumptions.","val-note"));
+    if (eligible && allInputs.revenue_growth===null && !inputs.revenue_growth.value.trim())
+      output.append(valElement("p","Revenue growth needs an analyst assumption. The published annual comparison is missing, inconsistent or uses different SEC concepts.","val-alert"));
     if(row.history_warning)output.append(valElement('p',row.history_warning,'val-alert'));
     if(active==='Model templates'){
       sectionsHost.append(valElement('h3','Choose a financial model'),valElement('p','Availability depends on this company’s business type and source data. Unavailable models remain disabled; no business is forced into an incompatible valuation.','val-note'));
@@ -1344,8 +1346,30 @@ function publishedStatementFCF(v) {
   return fcf===v?.free_cash_flow?fcf:null;
 }
 
+// Reconcile a supplied bounded growth assumption to the issuer's two
+// published annual sales lines. An analyst can enter a different scenario.
+function sourcedGrowth(row) {
+  const supplied=row.model.defaults.revenue_growth;
+  if (typeof report==="undefined" || !report.sec_issuers || !row.history_path) return supplied;
+  if (!Array.isArray(row.history) || row.history.length<2) return null;
+  const years=reviewedStatementHistory(row,report.as_of);
+  const [current,prior]=years.slice(-2).reverse();
+  const a=current?.evidence?.revenue, b=prior?.evidence?.revenue;
+  if (!a || !b || current.period_end!==row.period_end || prior.period_end!==row.prior_end ||
+      a.tag!==b.tag || current.values.revenue!==row.metrics.revenue || !(prior.values.revenue>0)) return null;
+  const delta=(Date.parse(current.period_end)-Date.parse(prior.period_end))/86400000;
+  if (!(delta>=350 && delta<=380)) return null;
+  const start=row.history[0].period_starts?.revenue ?? a.start;
+  if (start!=null && Date.parse(start)-Date.parse(prior.period_end)!==86400000) return null;
+  const growth=current.values.revenue/prior.values.revenue-1;
+  if (!Number.isFinite(growth) || !Number.isFinite(supplied) ||
+      Math.abs(supplied-Math.max(-.2,Math.min(.2,growth)))>1e-12) return null;
+  return supplied;
+}
+
 function statementDefaults(row) {
   const v=row.metrics, inputs={...row.model.defaults};
+  if (Object.hasOwn(inputs,"revenue_growth")) inputs.revenue_growth=sourcedGrowth(row);
   inputs.da_ratio=Number.isFinite(v.depreciation_amortization)?v.depreciation_amortization/v.revenue:null;
   inputs.capex_ratio=Number.isFinite(v.capex) && v.capex>=0 && Number.isFinite(v.revenue) && v.revenue>0
     ?v.capex/v.revenue:null;
