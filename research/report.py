@@ -14,6 +14,7 @@ from .comparability import presentation_exclusions, reviewed_statement_matches
 from .filing_notes import annual_notes, published_tables, with_period_starts
 from .motor_trade import published_motor_trade
 from .service_releases import published_service_releases
+from .crude_trade import published_crude_trade
 from .metrics import TAGS, annual_metrics
 from .indicators import selection_indicators
 from .model_checks import accounting_checks
@@ -980,6 +981,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         data["fx_reference"] = _fx_reference_archive(as_of)
         data["issuer_capitalization"] = _issuer_capitalization(as_of)
         data["motor_trade"] = published_motor_trade(as_of)
+        data["crude_trade"] = published_crude_trade(as_of)
         data["service_releases"] = published_service_releases(as_of)
         # Oct 2025 is a comparison printed in the Dec 2026 issue, not an earlier vintage.
         if as_of >= "2026-12-08":
