@@ -12,15 +12,26 @@ if urlsplit(url).hostname != "127.0.0.1":
 archive = "--archive" in sys.argv
 
 
-def synthetic(route):
+def synthetic(route, *, damaged=False):
     response = route.fetch()
     data = response.json()
+
+    def set_cash(row, cash, capex):
+        values = row.get("metrics", row.get("values"))
+        values.update(operating_cash=cash, capex=capex, free_cash_flow=cash-capex)
+        # Simulate a signed disclosure with matching stored evidence. In
+        # the separate contradiction control only the value was changed.
+        if not damaged:
+            for key in ("operating_cash", "capex"):
+                proof = row["evidence"][key]
+                if "value" in proof:
+                    proof["value"] = values[key]
+
     if "rows" in data:
-        values = next(row for row in data["rows"] if row["ticker"] == "AAPL")["metrics"]
+        set_cash(next(row for row in data["rows"] if row["ticker"] == "AAPL"), 22, -6)
     else:
-        values = data["history"][0]["values"]
-        data["history"][1]["values"].update(operating_cash=3, capex=8, free_cash_flow=-5)
-    values.update(operating_cash=22, capex=-6, free_cash_flow=28)
+        set_cash(data["history"][0], 22, -6)
+        set_cash(data["history"][1], 3, 8)
     route.fulfill(response=response, json=data)
 
 
@@ -66,6 +77,22 @@ with sync_playwright() as pw:
             points = [(x["label"], float(x["value"])) for x in csv.DictReader(stream)]
         assert points == ([("2020-12-31", 153900000)] if archive else [("2025-09-30", -5)]), points
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if not archive:
+            for pattern in ("index-data/*.json", "index-financials/0000320193.json"):
+                page.unroute(url + pattern)
+                page.route(url + pattern, lambda route: synthetic(route, damaged=True))
+            page.goto(url+"#desk", wait_until="domcontentloaded")
+            page.reload(wait_until="domcontentloaded")
+            page.locator("#monitor-search").fill(symbol)
+            page.locator("#monitor-body").get_by_role("button", name=symbol, exact=True).click()
+            page.locator("#graphite-functions").get_by_text("Charts").click()
+            expect(rows).to_have_count(5)
+            # A signed value without the corresponding receipt is not
+            # evidence of a negative payment. No sign or FCF may leak.
+            expect(rows.first.locator("td").nth(5)).to_have_text("—")
+            expect(rows.first.locator("td").last).to_have_text("—")
+            expect(rows.nth(1).locator("td").last).to_have_text("—")
+            expect(snapshot).not_to_contain_text("Annual FCF withheld")
         assert not errors, errors
         print(width, symbol, "snapshot, fiscal history and GP export passed", flush=True)
         page.close()
