@@ -18,22 +18,14 @@ with sync_playwright() as pw:
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
         page.goto(url+"#models")
-        if not real:
-            def fixture(route):
-                response=route.fetch()
-                data=response.json()
-                for year in data["history"]:
-                    for receipt in year["evidence"].values():
-                        receipt["accession"]="0000320193-26-000001"
-                route.fulfill(response=response,json=data)
-            page.route("**/index-financials/*.json",fixture)
+        # Use each generated year’s own filing date and accession.
         ticker="MSFT" if real else "AAPL"
         search=page.get_by_role("searchbox",name="Find company for financial model")
         expect(search).to_be_visible(timeout=60000)
         search.fill(ticker)
         page.get_by_role("button",name="Open model",exact=True).click()
         panel=page.locator("#annual-receipts")
-        panel.locator("summary").click(timeout=20000)
+        panel.locator("summary").first.click(timeout=20000)
         body=panel.locator("tbody")
         expect(body.locator("tr")).to_have_count(10)
         expect(body.locator("td").nth(1)).to_have_text("331,839,000,000" if real else "120")
@@ -54,7 +46,7 @@ with sync_playwright() as pw:
             expect(body.locator("tr").nth(2).locator("td").nth(1)).to_have_text("34.04")
         panel.get_by_label("Fiscal year end").select_option(index=5)
         expect(body.locator("tr").nth(1).locator("td").nth(1)).to_have_text("—")
-        panel.locator("summary").click()
+        panel.locator("summary").first.click()
         page.get_by_role("tab",name="Assumptions & forecast").click()
         draft=page.locator("#financial-model-panel input[type=number]").first
         draft.fill("0.123")

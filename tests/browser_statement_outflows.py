@@ -14,19 +14,22 @@ if urlsplit(url).hostname != "127.0.0.1":
 archive = "--archive" in sys.argv
 
 
-def negative(values):
+def negative(values, evidence):
     values.update(capex=-3_000_000, operating_cash=7_000_000, free_cash_flow=10_000_000)
+    for key in ("capex", "operating_cash"):
+        if "value" in evidence[key]:
+            evidence[key]["value"] = values[key]
 
 
 def data(route):
     response = route.fetch()
     packet = response.json()
     if "history" in packet:
-        negative(packet["history"][0]["values"])
+        negative(packet["history"][0]["values"], packet["history"][0]["evidence"])
     else:
         for row in packet["rows"]:
             if row["ticker"] == "AAPL":
-                negative(row["metrics"])
+                negative(row["metrics"], row["evidence"])
     route.fulfill(response=response, json=packet)
 
 

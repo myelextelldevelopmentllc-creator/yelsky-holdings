@@ -26,18 +26,26 @@ def check_filed_comparison(browser, url, real=False):
                     # Supply matching synthetic balance and cash-flow receipts.
                     year["values"]["net_income"]=22 if year["period_end"]=="2026-09-30" else 11
                     year["evidence"]["net_income"]=dict(year["evidence"]["revenue"],tag="NetIncomeLoss")
+                    year["period_starts"]["net_income"]=year["period_starts"]["revenue"]
                     for key, value, tag in [("assets",200,"Assets"),("equity",110,"StockholdersEquity"),
                                             ("operating_cash",30,"NetCashProvidedByUsedInOperatingActivities")]:
                         year["values"][key]=value
                         year["evidence"][key]=dict(year["evidence"]["revenue"],tag=tag)
-                    for receipt in year["evidence"].values():
-                        receipt["accession"]="0000320193-26-000001"
+                        if key in ("assets", "equity"):
+                            year["evidence"][key].pop("start",None)
+                            year["period_starts"].pop(key,None)
+                        else:
+                            year["period_starts"][key]=year["period_starts"]["revenue"]
+                    for key in ("net_income","operating_cash","assets","equity"):
+                        year["evidence"][key]["value"]=year["values"][key]
                     # A foreign CIK invalidates the packet. In a matching packet,
                     # a wrong unit must still be excluded from every output.
                     year["values"]["interest_expense"]=987654321
                     year["evidence"]["interest_expense"]=dict(year["evidence"]["revenue"],
                         cik="789019" if cross_issuer else "0000320193",
-                        unit="USD" if cross_issuer else "EUR", tag="InterestExpense",accession="0001193125-26-000099")
+                        unit="USD" if cross_issuer else "EUR", tag="InterestExpense",value=987654321,
+                        accession="0001193125-"+year["period_end"][2:4]+"-000099")
+                    year["period_starts"]["interest_expense"]=year["period_starts"]["revenue"]
                 route.fulfill(response=response,json=data)
             page.route("**/index-financials/*.json",fixture)
         page.goto(url+"#models")

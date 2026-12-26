@@ -73,7 +73,7 @@ function financialWorkbook(sections,company,asOf,filings=false){
 // The trend, table and workbook must agree even when history loads
 // after the summary row was checked. Do not modify the filing packet.
 function reviewedStatementHistory(row,asOf=null){
-  let history=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence,period_starts:row.period_starts}]).slice(0,5).reverse();
+  let history=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence,period_starts:row.period_starts,annual_sources:row.annual_sources,annual_exclusions:row.annual_exclusions}]).slice(0,5).reverse();
   if (typeof report!=="undefined" && report.sec_issuers) {
     // Apply the same public receipt checks to displayed history and the
     // workbook. A later scenario date cannot unlock a newer filing.
@@ -86,15 +86,16 @@ function reviewedStatementHistory(row,asOf=null){
       eligible.clear();
     }
     history=history.filter(h=>h && typeof h.period_end==="string").map(h=>{
-      const year=eligible.get(h.period_end), values={}, evidence={};
+      const year=eligible.get(h.period_end), values={}, evidence={}, origins={};
       for(const line of year?.lines||[]) {
         if(!line.url || !tags[line.key]?.includes(line.tag)) continue;
         values[line.key]=line.value;
         evidence[line.key]=h.evidence[line.key];
+        if(line.origin) origins[line.key]=line.origin;
       }
       const fcf=year?.calculations.find(c=>c.name==="Free cash flow")?.value;
       if (Number.isFinite(fcf) && fcf===h.values?.free_cash_flow) values.free_cash_flow=fcf;
-      return {period_end:h.period_end,values,evidence};
+      return {period_end:h.period_end,values,evidence,origins,period_starts:h.period_starts};
     });
   }
   return history.map(h=>({...h,values:{...h.values,free_cash_flow:publishedStatementFCF(h.values)}}));
@@ -124,7 +125,15 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
     sections.push({title:'Market price',headers:['End-of-day price snapshot','Value'],rows:[['Last daily close',valueCell(quote.close,'price')],['Price date',quote.as_of],['Source',quote.source],['Currency',quote.currency],['Adjustment policy',quote.adjustment_policy],['Availability','End-of-day; not live or intraday. A downloaded workbook is a dated snapshot.']]});
   }
   const sources=[];
-  for(const h of history)for(const [key,e] of Object.entries(h.evidence||{})){const accession=String(e.accession||'');sources.push([key.replaceAll('_',' '),h.period_end,e.tag,e.filed,accession,/^\d{10}-\d{2}-\d{6}$/.test(accession)?'https://www.sec.gov/Archives/edgar/data/'+Number(row.cik)+'/'+accession.replaceAll('-','')+'/'+accession+'-index.html':'']);}
+  for(const h of history)for(const [key,e] of Object.entries(h.evidence||{})){
+    const accession=String(e.accession||'');
+    const index=/^\d{10}-\d{2}-\d{6}$/.test(accession) && /^\d{1,10}$/.test(row.cik) && Number(row.cik)>0?
+      'https://www.sec.gov/Archives/edgar/data/'+Number(row.cik)+'/'+accession.replaceAll('-','')+'/'+accession+'-index.htm':'';
+    const origin=h.origins?.[key];
+    sources.push([key.replaceAll('_',' '),h.period_end,e.tag,e.filed,accession,index,
+      e.form||'',e.start||h.period_starts?.[key]||'',e.unit||'',e.taxonomy||'',String(row.cik||''),
+      origin?.event||'',origin?.timestamp||'',origin?.digest||'']);
+  }
   if(row.market_cap_provenance){const p=row.market_cap_provenance;sources.push(['Market-cap source',p.source,p.estimated?'Estimated · not verified current diluted shares':'Provider/supplied input']);if(p.estimated)sources.push(['Share-count evidence',p.shares_date,'dei:EntityCommonStockSharesOutstanding',p.shares_filed,p.accession,p.filing_url],['Estimate adjustment','Price '+p.price_date+' · split multiplier '+p.split_adjustment+' · '+p.split_source],['Estimate limitation','Issuance, buybacks and conversions since the share date are not modeled.']);}
   sources.push(['Methodology','Historical values are selected SEC facts, not complete audited statements. Missing figures remain blank.']);
   sources.push(['Historical FCF','Operating cash less a nonnegative PP&E payment. Signed payments stay as filed. Missing or unreconciled free cash flow is blank.']);
@@ -134,7 +143,8 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
   if(!debtKnown)sources.push(['Missing input','Net debt is unknown; equity value is unavailable.']);
   if(!sharesKnown)sources.push(['Missing input','Verified diluted shares are unknown; per-share value is unavailable.']);
   for(const warning of row.model?.warnings||[])sources.push(['Review',warning]);
-  sections.push({title:'Sources and notes',headers:['Metric','Period end','SEC tag','Filed','Accession','Original filing'],rows:sources});return sections;
+  sections.push({title:'Sources and notes',headers:['Metric','Period end','SEC tag','Filed','Accession','Original filing',
+    'Form','Period start','Reported unit','Taxonomy','Issuer CIK','Source event','Recorded UTC','Member SHA-256'],rows:sources});return sections;
 }
 function modelTemplates(row){
   const operating=row.model?.model_type==='operating_dcf'&&Boolean(row.model.defaults);
@@ -1237,9 +1247,25 @@ function annualReceipts(row,cutoff) {
   const tags=statementTags(), knownTags=new Set(Object.values(tags).flat());
   const bad=typeof filingDateConflicts==="function"?filingDateConflicts([row],
     typeof publishedFilingDays!=="undefined"?publishedFilingDays:undefined):null;
-  const series=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence,period_starts:row.period_starts}])
+  const series=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence,period_starts:row.period_starts,annual_sources:row.annual_sources,annual_exclusions:row.annual_exclusions}])
     .filter(h=>day(h?.period_end) && h.period_end<cutoff).sort((a,b)=>b.period_end.localeCompare(a.period_end));
   if(new Set(series.map(h=>h.period_end)).size!==series.length) throw Error("Duplicate fiscal years. Check filing versions.");
+  // A retrieval or extraction event is not the filing date. Never pass
+  // arbitrary cache metadata, local paths or an unreviewed URL to the UI.
+  function originFor(h,key,filed) {
+    if(!Array.isArray(h.annual_sources)) return null;
+    const matches=h.annual_sources.filter(o=>Array.isArray(o?.fields) && o.fields.includes(key));
+    if(matches.length!==1) return null;
+    const o=matches[0], name="CIK"+String(row.cik).padStart(10,"0")+".json";
+    const event=o.url==="https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip#"+name?"member_extracted":
+      o.url==="https://data.sec.gov/api/xbrl/companyfacts/"+name?"response_retrieved":null;
+    const timestamp=o.recorded_at_utc;
+    if(!event || o.event!==event || typeof timestamp!=="string" ||
+       !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00$/.test(timestamp) ||
+       !day(timestamp.slice(0,10)) || timestamp.slice(0,10)<filed ||
+       typeof o.member_sha256!=="string" || !/^[a-f0-9]{64}$/.test(o.member_sha256)) return null;
+    return {event,timestamp,digest:o.member_sha256};
+  }
   const groups={
     Income:"revenue cost_of_revenue gross_profit research_development selling_general_administrative operating_income interest_expense pretax_income tax_expense net_income",
     Balance:"cash current_assets property_plant_equipment assets debt_current debt_noncurrent current_liabilities liabilities retained_earnings equity",
@@ -1247,14 +1273,17 @@ function annualReceipts(row,cutoff) {
   };
   const periods=series.map(h=>{
     const period=h.period_end, lines=[], values={};
+    const bound=Object.values(h.evidence||{}).some(proof=>proof && Object.hasOwn(proof,"value"));
     for(const [section,items] of Object.entries(groups)) for(const key of items.split(" ")) {
       const receipt=h.evidence?.[key], value=h.values?.[key];
       const ok=!bad?.has(receipt?.accession) && Number.isFinite(value) && day(receipt?.filed) && receipt.filed>=period && receipt.filed<cutoff &&
         typeof receipt.tag==="string" && /^[a-zA-Z][a-zA-Z0-9]*$/.test(receipt.tag) &&
         typeof receipt.accession==="string" && /^\d{10}-\d\d-\d{6}$/.test(receipt.accession) &&
         Number(receipt.accession.slice(0,10))>0 && Number(receipt.accession.slice(-6))>0;
-      if(!ok) {
-        lines.push({section,key,value:null});
+      if(!ok || Object.hasOwn(h.annual_exclusions||{},key)) {
+        const held=h.annual_exclusions?.[key];
+        lines.push({section,key,value:null,...(held?{reason:held==="conflicting_annual_observations"?
+          "Conflicting observations":"Unverified observation"}:{})});
         continue;
       }
       const {tag,filed,accession}=receipt;
@@ -1263,7 +1292,15 @@ function annualReceipts(row,cutoff) {
       // each year. Reconcile both representations before deriving ratios.
       const published=h.period_starts?.[key], start=receipt.start ?? published;
       const length=day(start)?1+(Date.parse(period)-Date.parse(start))/86400000:null;
-      const comparable=(h.cik===undefined || validIssuer(h.cik) && Number(h.cik)===Number(row.cik)) &&
+      // Earlier snapshots had only tag, filing day and accession. A new
+      // receipt must agree with the actual fact, not just its display key.
+      const agrees=!bound || receipt.value===value && validIssuer(receipt.cik) &&
+        receipt.end===period && receipt.currency==="USD" && receipt.unit==="USD" &&
+        receipt.taxonomy==="us-gaap" && ["10-K","10-K/A"].includes(receipt.form) &&
+        tags[key]?.includes(tag) && (section==="Balance"?
+          !Object.hasOwn(receipt,"start") && !Object.hasOwn(h.period_starts||{},key):
+          day(receipt.start) && (h.period_starts===undefined || published===receipt.start));
+      const comparable=agrees && (h.cik===undefined || validIssuer(h.cik) && Number(h.cik)===Number(row.cik)) &&
         (published==null || published===start) &&
         (receipt.cik==null || validIssuer(receipt.cik) && Number(receipt.cik)===Number(row.cik)) &&
         (!knownTags.has(tag) || tags[key]?.includes(tag)) &&
@@ -1279,7 +1316,8 @@ function annualReceipts(row,cutoff) {
         continue;
       }
       values[key]=value;
-      lines.push({section,key,value,tag,filed,accession,url,comparable,start});
+      const origin=bound?originFor(h,key,filed):null;
+      lines.push({section,key,value,tag,filed,accession,url,comparable,start,form:receipt.form,origin});
     }
     return {period,lines,values};
   });
@@ -1789,15 +1827,31 @@ function mountAnnualReceipts(root,row,cutoff) {
         ". Returns require two positive balances 350–380 days apart. Invested capital uses current and noncurrent long-term debt plus equity less cash. Effective tax requires positive pretax income and a rate of 0–100%.","val-note"));
       return;
     }
-    output.append(terminalTable(["Line","USD","Filed","US-GAAP tag","SEC index"],
+    const origins=new Map();
+    for(const r of current.lines) if(r.section===section.value && r.origin) {
+      const key=JSON.stringify(r.origin);
+      if(!origins.has(key)) origins.set(key,[]);
+      origins.get(key).push(r.key.replaceAll("_"," "));
+    }
+    output.append(terminalTable(["Line","USD","Filed","US-GAAP tag","SEC index","Form","Period"],
       current.lines.filter(r=>r.section===section.value).map(r=>{
         let link=null;
         if(r.url) {
           link=valElement("a",r.accession);
           link.href=r.url;link.target="_blank";link.rel="noopener noreferrer";
         }
-        return [r.key.replaceAll("_"," "),format(r.value),r.filed??null,r.tag??null,link??r.reason??null];
+        return [r.key.replaceAll("_"," "),format(r.value),r.filed??null,r.tag??null,link??r.reason??null,
+          r.form??null,!r.url?null:r.section==="Balance"?current.period:
+            r.start?r.start+" to "+current.period:"End "+current.period];
       })));
+    for(const [record,fields] of origins){
+      const {event,timestamp,digest}=JSON.parse(record), detail=valElement("details");
+      detail.append(valElement("summary","SEC Companyfacts · "+
+        (event==="member_extracted"?"Archive member extracted ":"Response retrieved ")+timestamp),
+        valElement("p","This records processing time. Eligibility uses the filing date.","val-note"),
+        valElement("p",fields.join(", ")),valElement("code","SHA-256 · "+digest));
+      output.append(detail);
+    }
   }
   panel.ontoggle=period.onchange=section.onchange=compare.onchange=update;
 }
