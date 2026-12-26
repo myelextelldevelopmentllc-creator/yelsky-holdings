@@ -65,18 +65,41 @@ function weightedScenario(screen,weights,minimum){
   // the configured denominator, but never to covered weight or score.
   if(!Number.isFinite(screen?.score) || !Number.isFinite(minimum) || minimum<0 || minimum>1)
     return null;
-  let total=0,covered=0,score=0;
+  // A change of units must not move an issuer over a half-cent tie.
+  // Canonicalize relative weights to 15 significant decimal digits (including
+  // inputs such as 3 * 0.1). Never round a published percentile in advance.
+  function decimal(value,weight=false){
+    const [base,exp="0"]=(weight?value.toPrecision(15):String(value)).split("e");
+    const [integer,fraction=""]=base.split(".");
+    return [BigInt(integer+fraction),fraction.length-Number(exp)];
+  }
+  const terms=[];
+  let weightScale=0,pointScale=0;
   for(const [factor,weight] of Object.entries(weights??{})){
     if(!Number.isFinite(weight) || weight<0) return null;
-    total+=weight;
+    if(weight===0) continue;
+    const [w,ws]=decimal(weight,true);
     const percentile=screen.components?.[factor]?.percentile;
-    if(!Number.isFinite(percentile) || percentile<0 || percentile>100) continue;
-    covered+=weight;
-    score+=weight*percentile;
+    const valid=Number.isFinite(percentile) && percentile>=0 && percentile<=100;
+    const [points,ps]=valid?decimal(percentile):[null,0];
+    terms.push({w,ws,points,ps});
+    weightScale=Math.max(weightScale,ws);
+    pointScale=Math.max(pointScale,ps);
   }
-  if(!Number.isFinite(total) || !Number.isFinite(score) || covered<=0 ||
-     covered/total+1e-8<minimum) return null;
-  return Math.round(score/covered*100)/100;
+  const power=n=>10n**BigInt(n);
+  let total=0n,covered=0n,score=0n;
+  for(const {w,ws,points,ps} of terms){
+    const units=w*power(weightScale-ws);
+    total+=units;
+    if(points===null) continue;
+    covered+=units;
+    score+=units*points*power(pointScale-ps);
+  }
+  // Keep the saved screen's 1e-8 coverage tolerance, including equality.
+  const [threshold,scale]=decimal(minimum);
+  if(!covered || (covered*100000000n+total)*power(scale)<threshold*total*100000000n) return null;
+  const denominator=covered*power(pointScale);
+  return Number((200n*score+denominator)/(2n*denominator))/100;
 }
 function saveDownload(text,name,type){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function action(text,fn){const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=text;b.onclick=fn;return b;}
