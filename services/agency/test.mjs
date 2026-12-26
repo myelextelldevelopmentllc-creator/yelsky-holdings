@@ -37,6 +37,29 @@ for(const bad of [
 ]) assert.throws(()=>trade(bad));
 assert.ok(trade([{...record,indicatorCode:record.IndicatorCode,year:record.Year}]));
 assert.ok(trade([{...record,Year:2022},record]));
+for(const key of ["Error","ERROR","Errors","eRrOrS"]) {
+  assert.throws(()=>trade({Dataset:[record],[key]:{}}));
+  assert.throws(()=>trade([record,{[key]:false}]));
+  assert.throws(()=>electricity({response:monthly,[key]:"unavailable"},now));
+  assert.throws(()=>electricity(data({...row,[key]:null}),now));
+}
+for(const other of [record,{...record,Value:90},{...record,Value:null},{...record,Value:""},
+  {indicatorCode:"ITS_MTV_AX",reportingEconomyCode:0,year:"2023",value:"12"}]) {
+  assert.throws(()=>trade([record,other]));
+  assert.throws(()=>trade([other,record]));
+}
+assert.throws(()=>trade([{...record,YEAR:"2025"}]));
+for(const stateDescription of ["United States","U.S. Total","US"]) {
+  const point={...row,stateDescription,sectorName:"residential"};
+  assert.deepEqual(electricity(data(point),now),[["2026-08",17.55]]);
+}
+for(const change of [{stateDescription:"New York"},{sectorName:"Industrial"},{stateDescription:["US"]},
+  {stateid:["US"]},{sectorid:["RES"]},{SectorName:"commercial"},{sectorName:null},{price:null}]) {
+  assert.throws(()=>electricity(data(row,{...row,...change}),now));
+  assert.throws(()=>electricity(data({...row,...change},row),now));
+}
+for(const key of ["Frequency","dateformat","DATA"])
+  assert.throws(()=>electricity({response:{...monthly,[key]:"annual"}},now));
 const job={token,expires:Date.now()+90000,eia:"powerKey",wto:"tradeKey"};
 const check=(access,vars=job,path="/refresh")=>service.fetch(new Request("https://example.org"+path,
   {method:"POST",headers:{Authorization:"Bearer "+access}}),{AGENCY_JOB:JSON.stringify(vars)});
@@ -81,6 +104,8 @@ globalThis.fetch=async()=>new Response("private details",{status:500});
 assert.deepEqual(await (await check(token)).json(),{EIA:{status:"500"},WTO:{status:"500"}});
 for(const response of [
   ()=>Response.json({error:"DO NOT RELAY",Dataset:[record],response:monthly}),
+  ()=>Response.json({Dataset:[record,{...record,Value:null}],response:{
+    data:[{...row,period:new Date().toISOString().slice(0,7),sectorName:"industrial"}]}}),
   ()=>new Response(null,{status:204}),
   ()=>Response.json({response:monthly,Dataset:[record],extra:"x".repeat(262144)}),
   ()=>new Response("not JSON")
