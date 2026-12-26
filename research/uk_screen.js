@@ -225,7 +225,8 @@ const UKScreen = (() => {
       evidence:evidenceState(data),officialUrl:officialLink(expected,"charges")};
   }
   function officialLink(id,section="") {
-    if(!registration(id) || !["","charges","filing-history"].includes(section))
+    const establishments=section==="ukestablishments" && /^FC\d{6}$/.test(id);
+    if(!registration(id) || (!establishments && !["","charges","filing-history"].includes(section)))
       throw Error("Check Companies House number and register section.");
     return "https://find-and-update.company-information.service.gov.uk/company/"+id+(section?"/"+section:"");
   }
@@ -330,10 +331,152 @@ const UKScreen = (() => {
     }
     return {date,rows,excluded};
   }
+
+  // FC profiles, their establishment lists, and BR profiles are distinct
+  // records. Retain the reciprocal numbers even when the names differ.
+  function establishmentEvidence(through) {
+    const reviewed="2026-12-26";
+    if(!companyReviews(through).includes(reviewed)) return null;
+    return {reviewed,companies:[
+      {id:"FC042172",name:"CEM 10 SAGL",country:"Switzerland",number:"417447788",
+        registry:"Business Register Of Canton Tessin (Ch)",status:"Active",first:"2018-01-01",
+        listed:[["BR027290","Open"]]},
+      {id:"FC005522",name:"THE BANK OF NEW YORK MELLON",country:"United States",number:null,
+        registry:"State Of New York",status:"Active",first:"1965-06-01",
+        listed:[["BR000818","Closed"],["BR025038","Open"]]},
+      {id:"FC036868",name:"WATERFORD LIMITED",country:"Guernsey",number:"7436",
+        registry:"Guernsey",status:"Converted / Closed",first:"2018-02-02",closed:"2026-05-21",
+        listed:[["BR021956","Closed"]]}
+    ],branches:[
+      {id:"BR027290",company:"FC042172",name:"CEM 10 SAL",status:"Open",opened:"2018-01-01"},
+      {id:"BR000818",company:"FC005522",name:"THE BANK OF NEW YORK MELLON",status:"Closed",opened:"1965-06-01"},
+      {id:"BR025038",company:"FC005522",name:"THE BANK OF NEW YORK MELLON",status:"Open",opened:"2022-10-14"},
+      {id:"BR021956",company:"FC036868",name:"WATERFORD LIMITED",status:"Closed",opened:"2018-02-02"}
+    ],notices:[
+      {company:"FC036868",branch:"BR021956",form:"OSDS01",closure:"2026-05-05",filed:"2026-05-21"}
+    ]};
+  }
+
+  function establishmentLinks(evidence) {
+    if(!evidence) return [];
+    const {reviewed,companies,branches,notices}=evidence;
+    function check(ok) { if(!ok) throw Error("Check establishment evidence against the register."); }
+    const label=s=>safeText(s,200) && !!s.trim();
+    const dated=s=>!!packetDate(s,reviewed);
+    const ids=new Set(), index=new Map(), links=new Map();
+    check(reviewed==="2026-12-26" && companyReviews(reviewed).includes(reviewed));
+    for(const c of companies) {
+      check(registration(c.id) && /^FC\d{6}$/.test(c.id) && !ids.has(c.id) &&
+        label(c.name) && label(c.country) && label(c.registry) && (c.number===null || label(c.number)) &&
+        dated(c.first) && c.listed.length>0);
+      check(c.status==="Active" ? !c.closed :
+        c.status==="Converted / Closed" && dated(c.closed) && c.first<=c.closed);
+      ids.add(c.id);
+      for(const [br,status] of c.listed) {
+        check(registration(br) && /^BR\d{6}$/.test(br) && !index.has(br));
+        index.set(br,{company:c,status});
+      }
+    }
+    for(const b of branches) {
+      const entry=index.get(b.id), c=entry?.company;
+      check(c && c.id===b.company && b.status===entry.status && ["Open","Closed"].includes(b.status) &&
+        !links.has(b.id) && label(b.name) && dated(b.opened) && b.opened>=c.first &&
+        (!c.closed || (b.status==="Closed" && b.opened<=c.closed)));
+      links.set(b.id,{reviewed,id:b.id,name:b.name,status:b.status,opened:b.opened,
+        company:c.id,companyName:c.name,country:c.country,registry:c.registry,number:c.number,
+        companyStatus:c.status,first:c.first,profileClosed:c.closed||null,notice:null});
+    }
+    check(links.size===index.size);
+    for(const n of notices) {
+      const link=links.get(n.branch);
+      check(link && !link.notice && n.company===link.company && link.status==="Closed" &&
+        n.form==="OSDS01" && dated(n.closure) && dated(n.filed) &&
+        link.opened<=n.closure && n.closure<=n.filed);
+      link.notice={form:n.form,closure:n.closure,filed:n.filed};
+    }
+    return [...links.values()];
+  }
   return {officialLink,evidenceState,registerEditions,publishedRegisters,companyReviews,reviewedCompanies,
-    fields,normalize,parse,filter,incomplete,events,
+    establishmentEvidence,establishmentLinks,fields,normalize,parse,filter,incomplete,events,
     deadlines,registerDate,searchPacket,profilePacket,chargesPacket};
 })();
+
+function showUKEstablishments(host,through) {
+  const evidence=UKScreen.establishmentEvidence(through);
+  if(!evidence) return ()=>{};
+  const rows=UKScreen.establishmentLinks(evidence);
+  const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
+  const query=tn("input"), country=tn("select"), status=tn("select"), message=tn("p",undefined,"val-note");
+  const output=tn("div");
+  panel.id="uk-establishments";
+  message.setAttribute("role","status");
+  query.type="search";
+  query.maxLength=100;
+  query.autocomplete="off";
+  query.placeholder="FC, BR, home number or name";
+  for(const [caption,input] of [["Company or establishment",query],["Incorporated in",country],["Establishment status",status]]) {
+    const label=tn("label",caption+" ");
+    input.setAttribute("aria-label",caption);
+    label.append(input);
+    controls.append(label," ");
+  }
+  for(const [field,menu] of [["country",country],["status",status]]) {
+    menu.add(new Option("All",""));
+    for(const value of [...new Set(rows.map(r=>r[field]))].sort()) menu.add(new Option(value,value));
+  }
+  function link(label,id,section="") {
+    return connectedLink(label+" ↗",UKScreen.officialLink(id,section));
+  }
+  function draw() {
+    output.replaceChildren();
+    const term=query.value.trim().toUpperCase();
+    const matches=rows.filter(r=>(!country.value || r.country===country.value) &&
+      (!status.value || r.status===status.value) && [r.id,r.name,r.company,r.companyName,r.number].some(
+        s=>s && s.toUpperCase().includes(term)));
+    const companies=[...new Map(matches.map(r=>[r.company,r])).values()];
+    message.textContent=matches.length+" of "+rows.length+" UK establishments · "+companies.length+
+      " overseas companies · Companies House reviewed "+evidence.reviewed+".";
+    if(!matches.length) {
+      output.append(tn("p","No matching establishment in this selection."));
+      return;
+    }
+    function table(title,headers,cells) {
+      const wrap=terminalTable(headers,cells);
+      wrap.tabIndex=0;
+      wrap.setAttribute("role","region");
+      wrap.setAttribute("aria-label",title);
+      output.append(tn("h4",title),wrap);
+    }
+    table("Overseas companies on the UK register",
+      ["Company","UK record","UK status","First UK opening","UK profile closed on","Incorporated in","Home register","Home number"],
+      companies.map(c=>[c.companyName,link(c.company,c.company),c.companyStatus,c.first,c.profileClosed,
+        c.country,c.registry,c.number??"Not supplied"]));
+    table("UK establishments",
+      ["Establishment","UK record","Company list","Status","Opened","Closure in notice","Notice filed"],
+      matches.map(b=>[b.name,link(b.id,b.id),link(b.company,b.company,"ukestablishments"),b.status,b.opened,
+        b.notice?.closure??(b.status==="Closed"?"Unknown":null),
+        b.notice?link(b.notice.form+" · "+b.notice.filed,b.company,"filing-history"):null]));
+    if(matches.some(r=>r.name!==r.companyName))
+      output.append(tn("p","The company and establishment names differ. Both records identify the link by number.","val-note"));
+    if(matches.some(r=>r.notice))
+      output.append(tn("p","OSDS01 reports the closure event. The UK company profile shows the later filing date. "+
+        "These dates describe separate register entries.","val-note"));
+  }
+  function clear() {
+    query.value=country.value=status.value=message.textContent="";
+    output.replaceChildren();
+  }
+  controls.append(tb("Reset establishment filters",()=>{clear();draw();}));
+  controls.oninput=draw;
+  const note=tn("p","This selection pairs each BR profile with its FC establishment list. "+
+    "The UK records alone cannot establish overseas registration status, a subsidiary, a joint venture or ownership. "+
+    "Contains public sector information licensed under the ","val-note");
+  note.append(connectedLink("Open Government Licence v3.0","https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"),".");
+  panel.append(tn("summary","Overseas companies and UK establishments"),note,controls,message,output);
+  panel.ontoggle=()=>{if(panel.open) draw(); else clear();};
+  host.append(panel);
+  return ()=>{panel.open=false;clear();};
+}
 
 function createUKScreen(base) {
   const panel=tn("section",undefined,"health-section");
@@ -540,5 +683,9 @@ function createUKScreen(base) {
     sources,scope,find,clearList,optional,note,filters,summary,context,results,pages,
     tn("p","Years are measured at each record’s snapshot date. A dash means unavailable or not applicable. Coverage is limited to the selected records.","val-note"));
   update();
-  return {panel,add,clear};
+  // A separate panel keeps establishment records out of the private screen.
+  const sections=document.createDocumentFragment();
+  const clearEstablishments=showUKEstablishments(sections,report.as_of);
+  sections.append(panel);
+  return {panel:sections,add,clear:()=>{clear();clearEstablishments();}};
 }
