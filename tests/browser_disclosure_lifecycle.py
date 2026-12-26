@@ -125,6 +125,10 @@ def check(browser, origin, width):
         assert request["form"] == "8-K" and request["filed"] == "2026-12-09"
         assert notice["cik"] == "0001380106" and notice["filer_cik"] == "0001354457"
         assert notice["document"] == "primary_doc.xml" and not notice["symbol"]
+        exchange_path = "https://www.sec.gov/Archives/edgar/data/1354457/000135445726001155/"
+        assert notice["source"] == exchange_path + "primary_doc.xml"
+        assert notice["index"] == exchange_path + "0001354457-26-001155-index.htm"
+        assert notice["date_source"] == "https://www.sec.gov/Archives/edgar/data/1380106/"
         assert not notice["filed"] and not notice["accepted"]
         cutoff.fill("2026-12-08")
         expect(export).to_be_disabled()

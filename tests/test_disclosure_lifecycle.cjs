@@ -75,7 +75,8 @@ test("all document dates, issuer archive paths and acceptance evidence are indep
       assert.match(r.cik, /^\d{10}$/);
       assert.match(r.document, /^[a-z0-9][a-z0-9_-]*\.(htm|xml)$/);
       const root = "https://www.sec.gov/Archives/edgar/data/" + Number(r.cik) + "/";
-      const dir = root + accession.replaceAll("-", "") + "/";
+      const archive = r.form === "25-NSE" ? "https://www.sec.gov/Archives/edgar/data/1354457/" : root;
+      const dir = archive + accession.replaceAll("-", "") + "/";
       assert.equal(r.source, dir + r.document);
       assert.equal(r.index, dir + accession + "-index.htm");
       assert.equal(r.date_source, !time ? root :
@@ -137,6 +138,8 @@ test("issuer request, expected suspension, completed transaction and exchange no
   assert.equal(notice.verification, "SEC directory");
   assert.match(notice.description, /240\.12d2-2\(a\)\(3\)/);
   assert.equal(notice.document, "primary_doc.xml");
+  assert.equal(notice.source, "https://www.sec.gov/Archives/edgar/data/1354457/000135445726001155/primary_doc.xml");
+  assert.equal(notice.date_source, "https://www.sec.gov/Archives/edgar/data/1380106/");
   assert.equal(notice.filed, null);
   assert.equal(notice.accepted, null);
 });
