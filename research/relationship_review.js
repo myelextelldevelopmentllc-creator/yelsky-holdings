@@ -437,15 +437,78 @@
     }
     return rows.sort((a,b)=>b.end.localeCompare(a.end)||a.issuer.localeCompare(b.issuer)||a.metric.localeCompare(b.metric));
   }
+  function governmentComparisons(rows) {
+    // Only the selected filings can supply either side of a comparison.
+    const groups=new Map(), result=new Map();
+    const key=(r,year,scope=r.scope)=>JSON.stringify([r.cik,year,scope]);
+    for(const r of rows) if(r.metric==="government") {
+      const id=key(r,Number(r.end.slice(0,4)));
+      if(!groups.has(id)) groups.set(id,[]);
+      groups.get(id).push(r);
+    }
+    for(const group of groups.values()) for(const r of group) {
+      const year=Number(r.end.slice(0,4)), previous=groups.get(key(r,year-1))||[];
+      const comparison={prior:null,status:"No prior year in selection",filedChange:null,ratioChange:null,
+        partChange:null,totalChange:null,defense:null,residual:null};
+      result.set(r,comparison);
+      // The government share already contains this subset. A difference
+      // within the same statement is only as precise as its filed inputs.
+      if(r.scope==="US government" && r.precision==="reported") {
+        const subset=(groups.get(key(r,year,"Defense Department subset"))||[]).filter(s=>
+          s.accession===r.accession && s.end===r.end && s.basis===r.basis && s.precision==="reported");
+        if(subset.length===1 && subset[0].percent<=r.percent) {
+          comparison.defense=subset[0].percent;
+          comparison.residual=r.percent-subset[0].percent;
+        }
+      }
+      if(group.length!==1 || previous.length>1) {
+        comparison.status="Multiple observations for one year";
+        continue;
+      }
+      if(!previous.length) continue;
+      const [prior]=previous;
+      if(prior.filed>=r.filed || prior.end.slice(5)!==r.end.slice(5)) {
+        comparison.status="Check fiscal ends or filing order";
+        continue;
+      }
+      comparison.prior=prior;
+      if(prior.basis!==r.basis) comparison.status="Denominator label changed";
+      else if(prior.precision!=="reported" || r.precision!=="reported")
+        comparison.status="Only reported shares are compared";
+      else {
+        comparison.status="Same customer scope and denominator";
+        comparison.filedChange=r.percent-prior.percent;
+        if(r.calculated!==null && prior.calculated!==null) {
+          comparison.ratioChange=r.calculated-prior.calculated;
+          comparison.partChange=r.part-prior.part;
+          comparison.totalChange=r.total-prior.total;
+        }
+      }
+    }
+    return result;
+  }
   function dependencyCSV(rows,before) {
-    return [["Filed before","CIK","Issuer","Fiscal end","Metric","Scope","Basis","Qualifier","Filed %",
-      "Part (USD millions)","Total (USD millions)","Recomputed %","Rounding difference","Filed","Location","Accession","Form 10-K","Index"],
-      ...rows.map(r=>[before,r.cik,r.issuer,r.end,r.metric,r.scope,r.basis,r.precision,r.percent,
-        r.part,r.total,r.calculated,r.calculated===null?"":r.check?"Review":"Within rounding",
-        r.filed,r.section,r.accession,r.url,r.index])];
+    day(before);
+    if(rows.some(r=>day(r.filed)>=before)) throw Error("Choose eligible filings.");
+    const comparisons=governmentComparisons(rows);
+    const check=r=>r?.calculated==null?"":r.check?"Review":"Within rounding";
+    const header=["Filed before","CIK","Issuer","Fiscal end","Metric","Scope","Basis","Qualifier","Filed %",
+      "Part (USD millions)","Total (USD millions)","Recomputed %","Rounding difference","Filed","Location","Accession","Form 10-K","Index"];
+    if(comparisons.size) header.push("Government comparison","Prior fiscal end","Prior filed","Prior accession","Prior 10-K","Prior index",
+      "Prior basis","Prior qualifier","Prior filed %","Prior recomputed %","Prior rounding difference","Change in filed shares (pp)",
+      "Change in amount ratios (pp)","Change in group sales (USD millions)","Change in denominator sales (USD millions)",
+      "Defense subset filed %","US government less defense (derived pp)");
+    return [header,...rows.map(r=>{
+      const cells=[before,r.cik,r.issuer,r.end,r.metric,r.scope,r.basis,r.precision,r.percent,
+        r.part,r.total,r.calculated,check(r),r.filed,r.section,r.accession,r.url,r.index];
+      const c=comparisons.get(r), p=c?.prior;
+      if(comparisons.size) cells.push(c?.status,p?.end,p?.filed,p?.accession,p?.url,p?.index,p?.basis,p?.precision,p?.percent,
+        p?.calculated,check(p),c?.filedChange,c?.ratioChange,c?.partChange,c?.totalChange,c?.defense,c?.residual);
+      return cells;
+    })];
   }
   if (typeof document === "undefined") {
-    module.exports = {crewNotices, crewExport, reportedDependencies, dependencyCSV, relationshipQueue, graphHistory, graphSelection, compareReviewedPaths, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
+    module.exports = {crewNotices, crewExport, reportedDependencies, governmentComparisons, dependencyCSV, relationshipQueue, graphHistory, graphSelection, compareReviewedPaths, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
     return;
   }
   function decisionFor(edge) {
@@ -567,6 +630,34 @@
     a.rel = "noopener noreferrer";
     parent.append(a);
   }
+  function governmentCell(c,row) {
+    if(!c) return "—";
+    const box=element("div"), p=c.prior;
+    const signed=(n,digits=0)=>n.toLocaleString("en-US",{signDisplay:"exceptZero",minimumFractionDigits:digits,
+      maximumFractionDigits:Math.max(digits,2)});
+    if(c.residual!==null) box.append(element("div","Defense included. Derived from filed shares, "+
+      row.percent+"% less "+c.defense+"% = "+signed(c.residual)+" pp outside Defense."));
+    if(c.filedChange===null) box.append(element("div",c.status+". No annual change calculated."));
+    else {
+      box.append(element("div","Filed shares "+signed(c.filedChange)+" pp"));
+      if(c.ratioChange!==null) {
+        box.append(element("div","Amount ratios "+signed(c.ratioChange,2)+" pp"),
+          element("div","Group sales "+signed(c.partChange)+" · total "+signed(c.totalChange)+" USD m"));
+      }
+    }
+    if(p) {
+      const proof=element("details");
+      proof.append(element("summary","Prior "+p.end+" · "+p.precision+" "+p.percent+"%"),
+        element("p",p.basis+" · filed "+p.filed+" · "+p.section));
+      if(p.calculated!==null) proof.append(element("p","Recomputed "+p.calculated.toFixed(2)+"%"));
+      citation(proof,"Prior statement ↗",p.url);
+      proof.append(" · ");
+      citation(proof,p.accession+" ↗",p.index);
+      box.append(proof);
+      if(p.check) box.append(element("div","Review prior rounding difference"));
+    }
+    return box;
+  }
   function showDependencies(anchor) {
     const box=element("details",null,"health-section"), controls=element("div",null,"monitor-controls");
     box.id="reported-dependencies";
@@ -579,7 +670,8 @@
     summary.setAttribute("role","status");
     let shown=[];
     const save=action(controls,"Export disclosures",()=>{
-      if(shown.length) terminalCSV(dependencyCSV(shown,before.value),"reported-dependencies-"+before.value+".csv");
+      draw(false);
+      if(!save.disabled && shown.length) terminalCSV(dependencyCSV(shown,before.value),"reported-dependencies-"+before.value+".csv");
     });
     function draw(reset) {
       output.replaceChildren();shown=[];save.disabled=true;
@@ -596,6 +688,9 @@
         summary.textContent=shown.length+" observations in "+new Set(shown.map(r=>r.accession)).size+
           " annual filings before "+before.value+". Historical sample only. Overlapping groups and subsets must not be added.";
         if(!shown.length) {output.append(element("p","No matching filing in this archive."));return;}
+        const comparisons=governmentComparisons(shown);
+        const headers=["Reporter","Fiscal end","Focus","Group","Denominator","Disclosure","Amount check","SEC source"];
+        if(comparisons.size) headers.push("Government sales · annual change");
         const rows=shown.map(r=>{
           const proof=element("details");
           proof.append(element("summary",r.filed+" · 10-K"),element("p",r.section));
@@ -606,9 +701,13 @@
           const ratio=r.calculated===null?"Amounts not used":
             r.part.toLocaleString("en-US")+" / "+r.total.toLocaleString("en-US")+" USD m = "+
               r.calculated.toFixed(2)+"%"+(r.check?" · Review rounding difference":"");
-          return [r.issuer,r.end,r.metric,r.scope,r.basis,qualifier+r.percent+"%",ratio,proof];
+          const cells=[r.issuer,r.end,r.metric,r.scope,r.basis,qualifier+r.percent+"%",ratio,proof];
+          if(comparisons.size) cells.push(governmentCell(comparisons.get(r),r));
+          return cells;
         });
-        output.append(terminalTable(["Reporter","Fiscal end","Focus","Group","Denominator","Disclosure","Amount check","SEC source"],rows));
+        if(comparisons.size) output.append(element("p","Changes use percentage points (pp) for matching annual groups and denominators. "+
+          "Calculations use the original amounts before display rounding. Government sales do not measure award obligations.","val-note"));
+        output.append(terminalTable(headers,rows));
         save.disabled=false;
       } catch(error) {summary.textContent=error.message;}
     }

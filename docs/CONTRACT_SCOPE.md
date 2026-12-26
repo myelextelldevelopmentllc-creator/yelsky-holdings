@@ -59,3 +59,20 @@ Each row links to its own NASA release or inspector general report. The export p
 Ordered counts are snapshots, excluding options. A blank count means this record does not supply the cumulative scope. No amounts or counts are added across notices. Spending is identified only for the specifically documented payment. This selection cannot establish total outlays, recognized revenue, margins, program exclusivity or complete contract coverage. The private review queue and relationship graph are unchanged.
 
 Run `node --test tests/test_crew_contracts.cjs` and `PYTHONPATH=.:tests python -B -m unittest discover -s tests -p 'test_crew_contracts_browser.py'` for publication cutoffs, source links and CSV checks against a local test report at seven widths from 320 to 3440 px.
+
+## U.S. government sales in annual filings
+
+YEL-EXPOSURE-006 and YEL-EXPOSURE-014 use the **Government sales** filter in **Reported customer, supplier and government concentration**. The sample comes from the report’s SEC archive. “Filings before” excludes the selected date. The earliest eligible day is the day after each filing. Group sales, contract ceilings, agency obligations, payments and remaining backlog measure different things. This review does not assign federal awards to a registrant or its subsidiaries.
+
+The annual comparison requires one observation per fiscal year for the same CIK and customer scope, adjacent years, matching fiscal month and day, chronological filings, matching denominator labels and reported shares. Selecting an earlier cutoff removes later disclosures, links and calculations. A change in label is a reason to review the basis before calculating a trend. The screen makes no assumption about whether the economic definition changed.
+
+| Fiscal year and filing | Filed claim | Calculation from disclosed inputs |
+|---|---|---|
+| Northrop Grumman [2024 10-K](https://www.sec.gov/Archives/edgar/data/1133421/000113342125000006/noc-20241231.htm) · filed 2025-01-30 | 87% of external customer sales | $35,436m / $41,033m gives 86.36%. Review the difference. |
+| Northrop Grumman [2025 10-K](https://www.sec.gov/Archives/edgar/data/1133421/000113342126000003/noc-20251231.htm) · filed 2026-01-27 | 84% of external customer sales | $35,183m / $41,954m gives 83.86%. |
+| Lockheed Martin [2024 10-K](https://www.sec.gov/Archives/edgar/data/936468/000093646825000009/lmt-20241231.htm) · filed 2025-01-28 | 73% of consolidated net sales, including 65% for Defense | Subtracting the rounded shares gives 8 percentage points outside Defense. |
+| Lockheed Martin [2025 10-K](https://www.sec.gov/Archives/edgar/data/936468/000162828026004195/lmt-20251231.htm) · filed 2026-01-29 | 72% of consolidated sales, including 63% for Defense | Subtracting the rounded shares gives 9 percentage points outside Defense. |
+
+Northrop’s “Sales by customer type” includes subcontracts with the U.S. government as ultimate customer. Its 2025 table repeats 87% for 2024. Filed shares fell 3 percentage points. Recomputing from the unrounded ratios of displayed amounts gives a 2.50 percentage point decline, with group sales down $253 million and total sales up $921 million. The review flag survives the comparison. Lockheed’s government contract risk factors expressly include the Defense share within the broader government figure. The 2025 statement uses “Department of War” and identifies the Department of Defense in the same passage. The two rows in one filing overlap.
+
+The CSV retains the original 18 columns. A selection that includes government sales appends the prior filing, denominator, check status and separate changes from shares and amounts. Blank comparison fields mean the selection does not support that calculation. A zero is retained. Each statement and its filing index remain available separately. Check with `node --test tests/test_reported_dependencies.cjs` and `PYTHONPATH=.:tests python -B -m unittest discover -s tests -p 'test_reported_dependencies*.py'`.
