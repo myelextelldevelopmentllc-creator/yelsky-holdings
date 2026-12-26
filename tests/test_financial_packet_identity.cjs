@@ -48,3 +48,20 @@ test("a named report uses its own directory and old publications retain their or
     assert.equal(restricted.annualHistoryPath({...row,history_path:root+"/"+row.cik+".json"}),null);
   }
 });
+test("ordinary loads require the precise publication even for the same ticker map and date",async()=>{
+  const id="7".repeat(32), newer="8".repeat(32);
+  const settings={...report,data_build_id:id,financial_build_id:id};
+  const packet={...current,build_id:id};
+  const owner=reader(packet,settings);
+  assert.equal(await owner.verifiedAnnualHistory(row),packet);
+  for(const build_id of [undefined,null,newer,"NEW",7,[id]]){
+    const altered={...packet,build_id};
+    await assert.rejects(reader(altered,settings).verifiedAnnualHistory(row),/issuer and snapshot/);
+    assert.equal(owner.annualPacketOwner(row,altered,{comparison:true}),build_id===newer);
+  }
+  for(const config of [{data_build_id:newer},{financial_build_id:null},{financial_build_id:undefined},
+      {financial_history_root:undefined}]){
+    assert.equal(reader(packet,{...settings,...config}).annualPacketOwner(row,packet),false);
+  }
+  assert.equal(owner.annualPacketOwner(row,{...packet,cik:"0000320193",build_id:newer},{comparison:true}),false);
+});

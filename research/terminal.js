@@ -4045,36 +4045,59 @@ function issuerAccountPeer(query,selected) {
 // context, not evidence that the server returned this company's history.
 // Match a filed observation against the independently loaded summary. A
 // date or accession alone is insufficient (co-filers and filing agents).
-function legacyAnnualOwner(row,history) {
-  if(!history.length) return row.period_end==null && !Object.keys(row.evidence||{}).length;
-  const latest=history[0], end=row.period_end;
-  if(!terminalFilingDay(end) || latest?.period_end!==end ||
-     history.slice(1).some(h=>!terminalFilingDay(h?.period_end) || h.period_end>=end)) return false;
-  return Object.entries(row.evidence||{}).some(([key,summary])=>{
-    const proof=latest.evidence?.[key], amount=row.metrics?.[key];
+function sharedAnnualObservation(cik,reference,latest) {
+  const end=reference.period_end;
+  if(!terminalFilingDay(end) || latest?.period_end!==end) return false;
+  return Object.entries(reference.evidence||{}).some(([key,summary])=>{
+    const proof=latest.evidence?.[key], amount=reference.metrics?.[key];
     if(!proof || !summary || !Number.isFinite(amount) || latest.values?.[key]!==amount ||
-       Object.hasOwn(row.annual_exclusions||{},key) || Object.hasOwn(latest.annual_exclusions||{},key) ||
+       Object.hasOwn(reference.annual_exclusions||{},key) || Object.hasOwn(latest.annual_exclusions||{},key) ||
        typeof summary.tag!=="string" || !/^[a-zA-Z][a-zA-Z0-9]*$/.test(summary.tag) ||
        !terminalFilingDay(summary.filed) || summary.filed<end || summary.filed>=report.as_of ||
        typeof summary.accession!=="string" || !/^\d{10}-\d{2}-\d{6}$/.test(summary.accession) ||
        !Number(summary.accession.slice(0,10)) || !Number(summary.accession.slice(-6))) return false;
     return proof.accession===summary.accession && proof.filed===summary.filed && proof.tag===summary.tag &&
       [summary,proof].every(r=>(r.cik===undefined || (typeof r.cik==="string" || Number.isSafeInteger(r.cik)) &&
-        /^\d{1,10}$/.test(r.cik) && Number(r.cik)===Number(row.cik)) &&
+        /^\d{1,10}$/.test(r.cik) && Number(r.cik)===Number(cik)) &&
         (r.end===undefined || r.end===end) && (r.value===undefined || r.value===amount));
   });
 }
 
+function legacyAnnualOwner(row,history,comparison) {
+  if(!history.length) return row.period_end==null && !Object.keys(row.evidence||{}).length;
+  if(comparison) {
+    // A deliberate comparison may contain a new fiscal year or amendment.
+    // Only use matching observations from the tab's previously checked
+    // periods to identify an older packet, never a ticker or the URL.
+    const earlier=Array.isArray(row.history)?row.history:[];
+    if(history.length>30 || earlier.length>30) return false;
+    return history.some(year=>sharedAnnualObservation(row.cik,row,year) ||
+      earlier.some(h=>h && sharedAnnualObservation(row.cik,{...h,metrics:h.values},year)));
+  }
+  return !history.slice(1).some(h=>!terminalFilingDay(h?.period_end) || h.period_end>=row.period_end) &&
+    sharedAnnualObservation(row.cik,row,history[0]);
+}
+
 // New exports declare their financial directory and require a matching,
 // zero-padded CIK on every response. Never downgrade a modern report.
-function annualPacketOwner(row,packet) {
+function annualPacketOwner(row,packet,{comparison=false}={}) {
   const cik=row?.cik;
   if(typeof cik!=="string" || !/^\d{10}$/.test(cik) || !Number(cik) ||
      !Array.isArray(packet?.history)) return false;
+  // The same ticker-map hash and UTC cutoff can identify multiple reports.
+  // Only an explicit vintage comparison can read a different publication.
+  const validBuild=id=>typeof id==="string" && /^[a-f0-9]{32}$/.test(id);
+  if(report.financial_build_id!==undefined) {
+    if(!validBuild(report.financial_build_id) || !validBuild(packet.build_id) ||
+       report.financial_history_root===undefined ||
+       report.data_build_id!==undefined && report.financial_build_id!==report.data_build_id ||
+       !comparison && packet.build_id!==report.financial_build_id) return false;
+  } else if(packet.build_id!==undefined && !(comparison && validBuild(packet.build_id) && packet.cik===cik))
+    return false;
   if(packet.cik!==undefined || report.financial_history_root!==undefined) {
     if(packet.cik!==cik) return false;
   } else if((report.sec_issuers || row.period_end!==undefined || row.evidence!==undefined) &&
-            !legacyAnnualOwner(row,packet.history)) return false;
+            !legacyAnnualOwner(row,packet.history,comparison)) return false;
   const matches=id=>id===undefined || (typeof id==="string" || Number.isSafeInteger(id)) &&
     /^\d{1,10}$/.test(id) && Number(id)===Number(cik);
   return packet.history.every(h=>h && typeof h==="object" && !Array.isArray(h) &&

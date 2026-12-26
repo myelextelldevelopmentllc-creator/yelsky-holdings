@@ -39,6 +39,8 @@ with sync_playwright() as pw:
                     receipt["accession"]=f"0000320193-26-{i+1:06d}"
             if len(calls)==2:
                 data["history"][0]["values"]["revenue"]=0
+                if "value" in data["history"][0]["evidence"]["revenue"]:
+                    data["history"][0]["evidence"]["revenue"]["value"]=0
             route.fulfill(response=response,json=data)
         p.route(url+path,history)
         p.goto(url+"#models",wait_until="domcontentloaded")

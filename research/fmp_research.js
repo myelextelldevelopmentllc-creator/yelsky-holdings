@@ -1984,7 +1984,7 @@ function mountPublicFilings(host,row,cutoff) {
     } finally {if(id===version) button.disabled=false;}
   }
   const compare=tb("Compare with published annual data",()=>request(compare,review,"index-financials/"+cik+".json",data=>{
-    if(!annualPacketOwner(row,data) || !publicFilingDay(data?.as_of) || data.as_of<cutoff || data.as_of>new Date().toISOString().slice(0,10) ||
+    if(!annualPacketOwner(row,data,{comparison:true}) || !publicFilingDay(data?.as_of) || data.as_of<cutoff || data.as_of>new Date().toISOString().slice(0,10) ||
        typeof data.snapshot_id!=="string" || !/^[a-f0-9]{64}$/.test(data.snapshot_id)) throw Error();
     const latest=publishedAnnualFacts(data.history,cik,date.value);
     if(!latest.size) {
@@ -1993,7 +1993,9 @@ function mountPublicFilings(host,row,cutoff) {
       return;
     }
     const {matched,onlyBefore,onlyAfter,changes}=comparePublishedFacts(baseline,latest);
-    review.append(valElement("p","Tab "+cutoff+" vs site "+data.as_of+" · "+matched+" matched · "+
+    const editions=report.financial_build_id && data.build_id ?
+      " · "+(report.financial_build_id===data.build_id?"same build":"different builds"):"";
+    review.append(valElement("p","Tab "+cutoff+" vs site "+data.as_of+editions+" · "+matched+" matched · "+
       onlyBefore+" tab only · "+onlyAfter+" site only · "+changes.length+" differences. Filed before "+date.value+
       ". A revision or a new source alone cannot establish a restatement.","val-note"));
     const cell=f=>{
