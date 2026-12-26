@@ -1822,10 +1822,19 @@ function interimReceipts(row,cutoff) {
     basic_weighted_average_shares:"WeightedAverageNumberOfSharesOutstandingBasic"};
   const balance=new Set(["cash","debt_current","debt_noncurrent","assets","liabilities",
     "current_assets","current_liabilities","property_plant_equipment","retained_earnings","equity"]);
-  const facts=(key,basis)=>{
-    const matches=q.facts.filter(x=>x?.key===key && x.basis===basis);
-    if (matches.length!==1) return null;
-    const x=matches[0];
+  // A duplicate is never resolved by array order, including duplicates of
+  // a current line in the non-comparable observations.
+  const rows=new Map(), current=new Set(q.facts), other=Array.isArray(q.other_observations)?q.other_observations:[];
+  for (const item of [...q.facts,...other]) {
+    if (!item || typeof item.key!=="string" ||
+        !["point_in_time","three_months","year_to_date"].includes(item.basis)) continue;
+    const id=item.key+"/"+item.basis;
+    rows.set(id,rows.has(id)?null:item);
+  }
+  const facts=(key,basis,reviewOnly=false)=>{
+    if (typeof key!=="string" || typeof basis!=="string") return null;
+    const x=rows.get(key+"/"+basis);
+    if (!x || (!reviewOnly && !current.has(x))) return null;
     if (x.accession!==q.accession || x.filed!==q.filed || !identity(x) ||
         (x.form!=null && x.form!==q.form) || (x.period_end!=null && x.period_end!==end) ||
         (x.source_url!=null && ![index,index+"l"].includes(x.source_url)) ||
@@ -1840,23 +1849,32 @@ function interimReceipts(row,cutoff) {
       if (x.taxonomy!=null && x.taxonomy!=="us-gaap") return null;
     } else if (!Object.hasOwn(tags,key) || !tags[key].includes(x.tag) ||
                x.unit!=="USD" || !compatible(x)) return null;
-    if (x.end!==end) return null;
-    if (balance.has(key)) return basis==="point_in_time" && x.start==null?x:null;
-    if (!date(x.start)) return null;
+    if (balance.has(key)) {
+      if (basis!=="point_in_time" || x.start!=null || !date(x.end)) return null;
+      return (reviewOnly?x.end<end:x.end===end)?x:null;
+    }
+    if (x.end!==end || !date(x.start)) return null;
     const length=days(end,x.start)+1;
-    return (basis==="three_months" && length>=75 && length<=105 ||
-            basis==="year_to_date" && (length>=165 && length<=205 || length>=255 && length<=285))?x:null;
+    const regular=basis==="three_months" && length>=75 && length<=105 ||
+      basis==="year_to_date" && (length>=165 && length<=205 || length>=255 && length<=285);
+    if (!reviewOnly) return regular?x:null;
+    return !regular && (basis==="three_months" && length>=66 && length<=106 ||
+      basis==="year_to_date" && length>=107 && length<=311)?x:null;
   };
-  return {tags,date,days,validAcc,issuer,q,end,quarterURL,compatible,facts};
+  return {tags,date,days,validAcc,issuer,q,end,quarterURL,compatible,facts,other};
 }
 
 function modelFiling(row) {
   if (typeof report==="undefined") return null;
   const input=interimReceipts(row,report.as_of);
   if (!input || (!input.q.cik && !input.q.source_url)) return null;
-  const {q,facts,quarterURL}=input;
-  return {...q,source_url:q.source_url || quarterURL(q.accession),
-    facts:q.facts.filter(x=>x && facts(x.key,x.basis)===x)};
+  const {q,facts,quarterURL,other}=input;
+  const current=q.facts.filter(x=>x && facts(x.key,x.basis)===x);
+  const excluded=Array.isArray(q.excluded_facts)?q.excluded_facts.length:0;
+  const observations=[...q.facts,...other].filter(x=>x && x.key!=="shares_outstanding" &&
+    facts(x.key,x.basis,true)===x);
+  return {...q,source_url:q.source_url || quarterURL(q.accession),facts:current,
+    other_observations:observations,excluded_count:excluded+q.facts.length+other.length-current.length-observations.length};
 }
 
 function periodBridge(row,cutoff) {

@@ -4,6 +4,7 @@ This is a sourced XBRL extract, not a substitute for the complete filing text.
 """
 import json
 import math
+import re
 from datetime import date, timedelta
 
 from .metrics import TAGS, ANNUAL
@@ -54,6 +55,20 @@ def _comparative_flows(candidates, selected, filing, cik):
     return comparisons
 
 
+def _filing_day(value):
+    try:
+        day = date.fromisoformat(value)
+    except (ValueError, TypeError):
+        return None
+    return day if day.isoformat() == value else None
+
+
+def _standard_duration(basis, length):
+    if basis == "three_months":
+        return 75 <= length <= 105
+    return 165 <= length <= 205 or 255 <= length <= 285
+
+
 def latest_quarterly_filing(db, cik: str, as_of: str) -> dict:
     cutoff = (date.fromisoformat(as_of) - timedelta(days=1)).isoformat()
     filing = db.execute(
@@ -64,29 +79,39 @@ def latest_quarterly_filing(db, cik: str, as_of: str) -> dict:
     if not filing:
         return {'status': 'unavailable', 'reason': 'No eligible 10-Q in the SEC submissions archive'}
     accession = filing['accession']
+    filed, report_end = _filing_day(filing["filing_date"]), _filing_day(filing["report_date"])
+    if (not filed or not report_end or report_end > filed or not re.fullmatch(r"[0-9]{1,10}", str(cik))
+            or int(cik) <= 0 or not re.fullmatch(r"[0-9]{10}-[0-9]{2}-[0-9]{6}", accession)
+            or not int(accession[:10]) or not int(accession[-6:])):
+        return {"status": "unavailable", "reason": "Invalid SEC quarterly filing identity or period"}
     facts = db.execute(
         "SELECT taxonomy,tag,unit,start_date,end_date,value_json,filed_date,accession,form "
         "FROM financial_facts WHERE cik=? AND accession=? AND filed_date<=? "
         "AND (taxonomy='us-gaap' OR taxonomy='dei')", (cik, accession, cutoff),
     ).fetchall()
     report_date = filing['report_date']
-    selected = {}
+    groups = {}
     candidates = []
     for row in facts:
+        if row['filed_date'] != filing['filing_date'] or row['form'] != filing['form']:
+            continue
         try:
             value = json.loads(row['value_json'])
             if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
                 continue
-            end = date.fromisoformat(row['end_date'])
-            if end > date.fromisoformat(filing['filing_date']):
+            end = _filing_day(row['end_date'])
+            start = _filing_day(row['start_date'])
+            if not end or end > filed or (row['start_date'] and (not start or start > end)):
                 continue
-            days = (end - date.fromisoformat(row['start_date'])).days if row['start_date'] else None
+            days = (end - start).days if start else None
         except (ValueError, TypeError, OverflowError):
             continue
-        if row['tag'] == 'EntityCommonStockSharesOutstanding' and row['taxonomy'] == 'dei' and row['unit'] == 'shares' and days is None:
+        if row['unit'] == 'shares' and (not 0 < value < 2**53 or int(value) != value):
+            continue
+        if row['tag'] == 'EntityCommonStockSharesOutstanding' and end >= report_end and row['taxonomy'] == 'dei' and row['unit'] == 'shares' and days is None:
             key = 'shares_outstanding'
             basis = 'point_in_time'
-        elif row['tag'] in ('WeightedAverageNumberOfDilutedSharesOutstanding', 'WeightedAverageNumberOfSharesOutstandingBasic') and row['unit'] == 'shares' and days is not None:
+        elif row['taxonomy'] == 'us-gaap' and row['tag'] in ('WeightedAverageNumberOfDilutedSharesOutstanding', 'WeightedAverageNumberOfSharesOutstandingBasic') and row['unit'] == 'shares' and days is not None:
             key = 'diluted_weighted_average_shares' if 'Diluted' in row['tag'] else 'basic_weighted_average_shares'
             basis = 'three_months' if 65 <= days <= 105 else 'year_to_date' if 106 <= days <= 310 else None
         elif row['taxonomy'] == 'us-gaap' and row['unit'] == 'USD':
@@ -108,18 +133,33 @@ def latest_quarterly_filing(db, cik: str, as_of: str) -> dict:
         if report_date and basis != "point_in_time" and row["end_date"] != report_date:
             continue
         group = (key, basis)
-        # Prefer the canonical tag listed first and the period nearest the filing report date.
+        # Prefer the exact reporting date over an earlier comparative balance,
+        # then the canonical concept. Frame order is not evidence of priority.
         priority = TAGS.get(key, (row['tag'],)).index(row['tag']) if key in TAGS else 0
-        rank = (-priority, row['end_date'], row['start_date'])
-        if group not in selected or rank > selected[group][0]:
-            selected[group] = (rank, item)
-    url = None
-    if accession and len(accession) == 20 and accession[10] == '-' and accession[13] == '-' and accession.replace('-', '').isdigit():
-        url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/{accession}-index.html"
+        rank = (end, -priority)
+        choices = groups.setdefault(group, {}).setdefault(rank, {})
+        choices[(start, value)] = item
+
+    selected, other, excluded = {}, [], []
+    for group, choices in sorted(groups.items()):
+        rank = max(choices)
+        best = choices[rank]
+        key, basis = group
+        if len(best) != 1:
+            excluded.append({"key": key, "basis": basis, "reason": "conflicting_observations"})
+            continue
+        (start, _), item = next(iter(best.items()))
+        if (basis == "point_in_time" and key != "shares_outstanding" and rank[0] != report_end
+                or start and not _standard_duration(basis, (report_end - start).days + 1)):
+            other.append(item)
+            continue
+        selected[group] = (rank, item)
+
+    url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/{accession}-index.html"
     return {'status': 'available', 'form': filing['form'], 'accession': accession,
             'filed': filing['filing_date'], 'period_end': report_date,
             'source_url': url, 'primary_document': filing['primary_document'],
             'facts': [value[1] for _, value in sorted(selected.items())],
-            'cik': cik,
+            'cik': cik, 'other_observations': other, 'excluded_facts': excluded,
             'comparative_facts': _comparative_flows(candidates, selected, filing, cik),
             'scope': 'Selected standardized XBRL facts; issuer-specific notes, MD&A, risk factors and complete filing text are not included.'}
