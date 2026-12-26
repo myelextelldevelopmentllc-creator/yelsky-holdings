@@ -121,6 +121,36 @@ class ScopeTest(unittest.TestCase):
         self.assertNotIn("revenue_growth_1y", result)
         self.assertNotIn("operating_income_growth", result)
 
+    def test_conflicting_filing_days_and_absent_amounts(self):
+        years = [column(*entry) for entry in ANNUALS]
+        expected = {"operating_income_growth", "revenue_growth_1y", "net_income_growth"}
+        for key, metric in zip(TAGS, ("revenue_growth_1y", "operating_income_growth", "net_income_growth")):
+            faulty = deepcopy(years)
+            faulty[0]["evidence"][key]["filed"] = "2026-02-02"
+            omit = _sec_comparison_omissions(dict(cik=CIK, history=faulty), AS_OF)
+            self.assertTrue(expected <= omit)
+            for value in (None, True, float("inf"), "123"):
+                missing = deepcopy(years)
+                missing[0]["values"][key] = value
+                omit = _sec_comparison_omissions(dict(cik=CIK, history=missing), AS_OF)
+                self.assertEqual(expected & omit, {metric})
+            missing = deepcopy(years)
+            del missing[0]["values"][key]
+            omit = _sec_comparison_omissions(dict(cik=CIK, history=missing), AS_OF)
+            self.assertEqual(expected & omit, {metric})
+
+    def test_unknown_early_edition_never_tests_against_future_amounts(self):
+        original = column(2024, "2025-02-05", "25-000006", 24575, 4822, 4173)
+        decisions = []
+        for amount in (1, 24948):
+            early = column(2025, "2026-01-28", "26-999999", amount, 4629, 3250)
+            changes = {}
+            omit = _sec_comparison_omissions(dict(cik=CIK, history=[early, original]),
+                                             "2026-02-03", changes=changes)
+            decisions.append((omit, changes))
+            self.assertTrue({"operating_income_growth", "revenue_growth_1y", "net_income_growth"} <= omit)
+        self.assertEqual(decisions[0], decisions[1])
+
     def test_saved_and_fresh_percentiles_csv_and_retained_receipts(self):
         db = connect(":memory:")
         self.addCleanup(db.close)
