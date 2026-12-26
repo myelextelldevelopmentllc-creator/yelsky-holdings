@@ -10,6 +10,7 @@ import uuid
 from datetime import date
 from pathlib import Path
 
+from .comparability import presentation_exclusions
 from .filing_notes import annual_notes, published_tables, with_period_starts
 from .motor_trade import published_motor_trade
 from .service_releases import published_service_releases
@@ -336,7 +337,7 @@ def _sec_scan_cash_basis(cik, history, as_of):
     return dict(cik=cik, count=len(years), periods=records)
 
 
-def _sec_comparison_omissions(metrics, as_of=None):
+def _sec_comparison_omissions(metrics, as_of=None, *, changes=None):
     """Exclude unsupported comparisons, while keeping separately reported values."""
     omit = set()
     years = metrics.get("history", [])
@@ -366,6 +367,10 @@ def _sec_comparison_omissions(metrics, as_of=None):
         periods = [inputs(h, keys) for h in years[:limit]]
         return [adjacent(new, old) for new, old in zip(periods, periods[1:])]
 
+    breaks = presentation_exclusions(_sec_receipt_cik(metrics), years, as_of)
+    if changes is not None:
+        changes.update(breaks)
+    omit.update(breaks)
     current = years[0]["values"]
     for key, factor in (("gross_profit", "gross_margin"), ("net_income", "net_margin"),
                         ("operating_income", "operating_margin"), ("capex", "capex_intensity")):
@@ -634,7 +639,10 @@ def _sec_annual_view(db, cik, as_of, metrics, trailing):
     if len(periods) > 1:
         retained["prior"] = periods[1]["values"]
     view, trailing, omit = _sec_cash_view(retained, trailing, as_of)
-    omit.update(_sec_comparison_omissions(view, as_of))
+    changes = {}
+    omit.update(_sec_comparison_omissions(view, as_of, changes=changes))
+    if changes:
+        view["comparison_exclusions"] = changes
     return view, trailing, omit
 
 
@@ -703,6 +711,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     filing_cache = {}
     results = []
     financial_histories = {}
+    stale_screens = set()
     from .providers import read_snapshot
     fmp_research = read_snapshot(output.parent.parent / "raw" / "market" / "fmp-research.json", hours=36)
     history_snapshot = read_snapshot(output.parent.parent / "raw" / "market" / "massive-history.json", hours=36)
@@ -733,8 +742,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         # Remove ineligible bases first so the fallback is independently scored.
         prior = {k: v for k, v in metrics["prior"].items() if k + "_growth" not in omit_components}
         screens = evaluate({**metrics, "prior": prior}, cap, cap_date, as_of, listing["sic"] or "")
-        # Omit incompatible inputs from fresh decisions. Apply saved scores
-        # below, unchanged, because they describe an earlier screening run.
+        # Filter fresh inputs first. Check recorded runs against the same
+        # statement scope before publishing their scores and ranks.
         selection = selection_indicators(metrics, cap, cap_date, as_of)
         if omit_components:
             for field in omit_components.intersection(selection["values"]):
@@ -763,6 +772,8 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             # A recorded score and rank stay tied to the saved run. Its
             # unsupported components must not become fresh scenario inputs.
             components = json.loads(outcome["components_json"])
+            if components.keys() & metrics.get("comparison_exclusions", {}).keys():
+                stale_screens.add(name)
             # A stored rank remains in the original run. Do not present it
             # as an eligible current score when its basis is now disputed.
             contested = set()
@@ -834,8 +845,18 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                     any({"fcf_consistency", "fcf_growth_1y"}.intersection(screen.get("components") or {})
                         for screen in screens.values())):
                 results[-1]["cash_basis"] = _sec_scan_cash_basis(cik, financial_histories[cik], as_of)
+            if metrics.get("comparison_exclusions"):
+                results[-1]["comparison_exclusions"] = metrics["comparison_exclusions"]
             if "revenue_review" in financial_histories[cik][0]:
                 results[-1]["revenue_review"] = financial_histories[cik][0]["revenue_review"]
+    # One contaminated component can affect the peer distribution and the
+    # global ranking. Never rewrite the stored run. A fresh screen excludes
+    # the unsupported operands before calculating any peer percentiles.
+    for name in stale_screens:
+        for row in results:
+            screen = row["screens"][name]
+            if screen.get("run_id") == run_ids[name]:
+                screen.update(score=None, rank=None, components={}, reason="changed_statement_scope")
     output.parent.mkdir(parents=True, exist_ok=True)
     strategy_names = list(dict.fromkeys([*screen_configs, *unavailable_strategies]))
     score_method = {name: ("percentile" if name in saved else "v1_heuristic")
