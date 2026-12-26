@@ -395,6 +395,65 @@
       throw new Error("duplicate_candidate_id");
     return {edges,ledger};
   }
+  // Selected public statements only. These do not enter the review queue,
+  // bind graph identities, or establish active ownership intervals.
+  function publicOwnershipEvidence(before,asOf) {
+    if(day(before)>day(asOf)) throw Error("Choose a date within the report cutoff.");
+    const lucid={issuer:"Lucid Group, Inc.",cik:"0001811210"};
+    const rivian={issuer:"Rivian Automotive, Inc.",cik:"0001874178"};
+    const usa="Lucid USA, Inc.", spv="Rivian JV SPV, LLC";
+    const joint="Rivian and Volkswagen Group Technologies, LLC";
+    const mind="Mind Robotics, Inc. and Mind Robotics, LLC";
+    const rows=[];
+    function filing(reporter,form,end,filed,accession,document) {
+      const root="https://www.sec.gov/Archives/edgar/data/"+Number(reporter.cik)+"/"+accession.replaceAll("-","")+"/";
+      return {...reporter,form,end,filed,accession,url:root+document,index:root+accession+"-index.htm"};
+    }
+    function add(source,section,topic,kind,when,party,target,statement,percent=null,basis=null) {
+      if(source.filed<before) rows.push({...source,section,topic,kind,when,party,target,statement,percent,basis});
+    }
+    const agreement=filing(lucid,"10-Q","2024-09-30","2024-11-07","0001628280-24-046263","q3fy2410q-ex101.htm");
+    add(agreement,"Exhibit 10.1 · pricing agreement","Lucid USA","Supply agreement","2024-10-01",
+      "Panasonic Corporation of North America (PIDSA)",usa,
+      "Seller to buyer on the agreement’s effective date. The contract provides no ownership evidence.");
+    const subsidiaries=filing(lucid,"10-K","2025-12-31","2026-02-24","0001628280-26-011053","fy25form10-kxex211.htm");
+    add(subsidiaries,"Exhibit 21.1 · Lucid USA","Lucid USA","Listing","2025-12-31",lucid.issuer,usa,
+      "Listed as a significant subsidiary in Delaware. The entry gives no percentage or direct holder.");
+
+    const annualDocument=name=>filing(rivian,"10-K","2025-12-31","2026-02-12","0001874178-26-000008",name);
+    const annual=annualDocument("rivn-20251231.htm"), exhibit=annualDocument("ex-2112025subsidiaries.htm");
+    const venture="Rivian joint venture", equityholder="Item 7 · Joint Venture Equityholder";
+    const jvNote="Note 19 · Rivian and Volkswagen", mindNote="Note 19 · Mind Robotics";
+    // The exhibit has no separate effective date. The reporting period is
+    // retained on the source and never substituted for an acquisition date.
+    for(const name of [spv,joint]) add(exhibit,"Exhibit 21.1 · Delaware",venture,"Listing",null,
+      rivian.issuer,name,"Listed as a subsidiary in Delaware. The entry gives no percentage or direct holder.");
+    add(annual,equityholder,venture,"Subsidiary",null,rivian.issuer,spv,
+      "Rivian describes the holding company as wholly owned.");
+    add(annual,equityholder,venture,"Equity",null,spv,joint,
+      "Rivian identifies the holding company as the owner of this stake.","50","joint venture equity");
+    add(annual,jvNote,venture,"Equity","2024-11","Volkswagen Group",joint,
+      "Group interest at formation. Rivian reports it as a noncontrolling interest.","50","joint venture equity");
+    add(annual,jvNote,venture,"Accounting",null,rivian.issuer,joint,
+      "Rivian consolidates the variable interest entity as its primary beneficiary.");
+    add(annual,mindNote,"Mind Robotics","Equity","2025-11",rivian.issuer,mind,
+      "The seed financing disclosure covers both entities together.","53.5","resulting equity interest");
+    add(annual,mindNote,"Mind Robotics","Accounting",null,rivian.issuer,mind,
+      "Rivian consolidates Mind Robotics as the primary beneficiary of a variable interest entity.");
+    const strategic="Note 2 · Strategic investments · Mind Robotics";
+    for(const [end,filed,accession,percent] of [
+      ["2026-03-31","2026-04-30","0001874178-26-000035","37.6"],
+      ["2026-06-30","2026-07-30","0001874178-26-000054","32.1"],
+      ["2026-09-30","2026-10-29","0001874178-26-000066","31.2"]
+    ]) {
+      const quarter=filing(rivian,"10-Q",end,filed,accession,"rivn-"+end.replaceAll("-","")+".htm");
+      if(end==="2026-03-31") add(quarter,strategic,"Mind Robotics","Accounting","2026-03",rivian.issuer,mind,
+        "After the Series A financing, Rivian deconsolidated Mind Robotics and began using the equity method for its retained interest.");
+      add(quarter,strategic,"Mind Robotics","Equity",end,rivian.issuer,mind,
+        "Rivian reports one interest for the two entities together.",percent,"shares outstanding");
+    }
+    return rows.sort((a,b)=>a.filed.localeCompare(b.filed));
+  }
   // Directly reported percentages are document observations, not graph edges.
   // Group disclosures and upper bounds cannot identify or rank a named party.
   function reportedDependencies(records,before,asOf) {
@@ -508,7 +567,7 @@
     })];
   }
   if (typeof document === "undefined") {
-    module.exports = {crewNotices, crewExport, reportedDependencies, governmentComparisons, dependencyCSV, relationshipQueue, graphHistory, graphSelection, compareReviewedPaths, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
+    module.exports = {crewNotices, crewExport, reportedDependencies, governmentComparisons, dependencyCSV, publicOwnershipEvidence, relationshipQueue, graphHistory, graphSelection, compareReviewedPaths, exposurePreview, parseEdge, reviewedDecision, snapshot, dependency, filingQueue, evidenceKey};
     return;
   }
   function decisionFor(edge) {
@@ -765,6 +824,72 @@
     draw();
   }
   if(typeof report!=="undefined" && report.as_of && $("contract-scope")) showCrewNotices($("contract-scope"));
+  function showPublicOwnership(anchor) {
+    const box=element("details",null,"health-section"), controls=element("div",null,"monitor-controls");
+    box.id="public-ownership-evidence";
+    const before=field(controls,"SEC filings before ","date");
+    before.max=before.value=report.as_of;
+    const company=field(controls,"Filer ",[]), subject=field(controls,"Subject ",[]), type=field(controls,"Observation ",[]);
+    const status=element("p",null,"val-note"), output=element("div");
+    status.setAttribute("role","status");
+    function options(select,title,choices) {
+      const prior=select.value;
+      select.replaceChildren(new Option(title,""));
+      for(const [key,label] of new Map(choices)) select.add(new Option(label,key));
+      if(prior && choices.some(([key])=>key===prior)) select.value=prior;
+    }
+    function draw() {
+      output.replaceChildren();
+      let rows;
+      try { rows=publicOwnershipEvidence(before.value,report.as_of); }
+      catch(error) {
+        for(const select of [company,subject,type]) select.replaceChildren();
+        status.textContent=error.message;
+        return;
+      }
+      const selected=[company,subject,type].filter(control=>control.value);
+      options(company,"All filers",rows.map(r=>[r.cik,r.issuer]));
+      if(company.value) rows=rows.filter(r=>r.cik===company.value);
+      options(subject,"All subjects",rows.map(r=>[r.topic,r.topic]));
+      if(subject.value) rows=rows.filter(r=>r.topic===subject.value);
+      options(type,"All observations",rows.map(r=>[r.kind,r.kind]));
+      if(type.value) rows=rows.filter(r=>r.kind===type.value);
+      const count=new Set(rows.map(r=>r.accession)).size;
+      status.textContent=rows.length+(rows.length===1?" observation · ":" observations · ")+
+        count+(count===1?" SEC filing before ":" SEC filings before ")+before.value+
+        ". Showing selected public disclosures in filing order."+
+        (selected.some(control=>!control.value)?" Filters without eligible entries were cleared.":"");
+      if(!rows.length) {
+        output.append(element("p","No selected filing was public before this date."));
+        return;
+      }
+      const table=terminalTable(["Filed","Filer","Observation","From → to","Reported detail","Source"],rows.map(r=>{
+        const filer=element("div",r.issuer), direction=element("div",r.party), fact=element("div"), proof=element("div");
+        filer.append(element("div","CIK "+r.cik));
+        direction.append(element("div","→ "+r.target));
+        if(r.percent!==null) fact.append(element("strong",r.percent+"% · "+r.basis));
+        fact.append(element("div",r.statement));
+        proof.append(element("div",r.form+" · period ended "+r.end));
+        citation(proof,r.section+" ↗",r.url);
+        proof.append(element("br"));
+        citation(proof,r.accession+" ↗",r.index);
+        return [r.filed,filer,r.kind+" · "+(r.when??"Date unstated"),direction,fact,proof];
+      }));
+      table.tabIndex=0;
+      table.setAttribute("role","region");
+      table.setAttribute("aria-label","SEC relationship observations in filing order");
+      output.append(table);
+    }
+    before.oninput=company.onchange=subject.onchange=type.onchange=draw;
+    box.append(element("summary","SEC · Subsidiaries, joint ventures and ownership history"),controls,status,
+      element("p","The cutoff uses SEC publication dates. It cannot show when an analyst reviewed a filing. "+
+        "Arrows follow the stated relationship. "+
+        "A subsidiary listing or accounting decision alone cannot establish voting rights or a direct equity stake. "+
+        "The sample leaves gaps between observations and makes no changes to private reviews.","val-note"),output);
+    anchor.before(box);
+    draw();
+  }
+  if(typeof report!=="undefined" && report.as_of && $("contract-scope")) showPublicOwnership($("contract-scope"));
   function loadQueue(rows) {
     const pending = new Map(imported.edges.map(e => [e.candidate_id,e]));
     for (const row of rows) {
