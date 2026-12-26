@@ -65,7 +65,7 @@ function financialWorkbook(sections,company,asOf,filings=false){
     const rows=[[company+' | YELSKY HOLDINGS'],['Decision cutoff',asOf],[s.units || (filings?'USD in dollars. Percentages and percentage points as displayed.':'USD in millions, except ratios and per-share amounts')],[s.note || (filings?'SEC annual snapshot. Blank changes indicate unavailable comparisons.':'Exported scenario snapshot; edit assumptions in the website to recalculate.')],[],s.headers,...s.rows.map(r=>r.cells||r)];
     const cols=Math.max(...rows.map(r=>r.length));
     function column(n){let out='';for(n++;n>0;n=Math.floor((n-1)/26))out=String.fromCharCode(65+(n-1)%26)+out;return out;}
-    const content=rows.map((r,i)=>'<row r="'+(i+1)+'">'+r.map((c,j)=>{const ref=column(j)+(i+1);if(filings && Number.isFinite(c))return '<c r="'+ref+'"><v>'+c+'</v></c>';if(c&&typeof c==='object'){if(c.v===null)return '<c r="'+ref+'"/>';const val=c.fmt==='usd'||c.fmt==='shares'?c.v/1e6:c.v;return '<c r="'+ref+'" s="'+(c.fmt==='percent'?3:c.fmt==='price'?4:2)+'"><v>'+val+'</v></c>';}return '<c r="'+ref+'" s="'+(i===0||i===5?1:0)+'" t="inlineStr"><is><t xml:space="preserve">'+xmlEscape(c??'')+'</t></is></c>';}).join('')+'</row>').join('');
+    const content=rows.map((r,i)=>'<row r="'+(i+1)+'">'+r.map((c,j)=>{const ref=column(j)+(i+1);if(filings && c==null)return '<c r="'+ref+'"/>';if(filings && Number.isFinite(c))return '<c r="'+ref+'"><v>'+c+'</v></c>';if(c&&typeof c==='object'){if(c.v===null)return '<c r="'+ref+'"/>';const val=c.fmt==='usd'||c.fmt==='shares'?c.v/1e6:c.v;return '<c r="'+ref+'" s="'+(c.fmt==='percent'?3:c.fmt==='price'?4:2)+'"><v>'+val+'</v></c>';}return '<c r="'+ref+'" s="'+(i===0||i===5?1:0)+'" t="inlineStr"><is><t xml:space="preserve">'+xmlEscape(c??'')+'</t></is></c>';}).join('')+'</row>').join('');
     files['xl/worksheets/sheet'+(index+1)+'.xml']='<worksheet xmlns="'+ns+'"><sheetViews><sheetView workbookViewId="0"><pane ySplit="6" topLeftCell="B7" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="46" customWidth="1"/><col min="2" max="'+Math.max(2,cols)+'" width="22" customWidth="1"/></cols><sheetData>'+content+'</sheetData><pageSetup orientation="landscape" paperSize="9"/></worksheet>';
   }
   return storedZip(files);
@@ -1269,6 +1269,10 @@ function annualReceipts(row,cutoff) {
     new Date(s).toISOString().slice(0,10)===s;
   const validIssuer=id=>(typeof id==="string" || Number.isSafeInteger(id)) && /^\d{1,10}$/.test(id) && Number(id)>0;
   if(!day(cutoff) || !validIssuer(row.cik)) throw Error("Invalid issuer or cutoff.");
+  // The initial per-period receipt pass has no pair to compare. Defer
+  // reading the presentation catalogue until the series is assembled.
+  const scope=row.history?.length>1 && typeof annualPresentationReview==="function" ?
+    annualPresentationReview(row.cik,cutoff) : null;
   const tags=statementTags(), knownTags=new Set(Object.values(tags).flat());
   const bad=typeof filingDateConflicts==="function"?filingDateConflicts([row],
     typeof publishedFilingDays!=="undefined"?publishedFilingDays:undefined):null;
@@ -1390,8 +1394,46 @@ function annualReceipts(row,cutoff) {
       ["Liabilities / assets","%",v.liabilities>=0 && coherent("liabilities","assets")?multiply(divide(v.liabilities,v.assets),100):null,"Total liabilities / total assets"],
       ["Interest coverage","×",coherent("operating_income","interest_expense")?divide(v.operating_income,v.interest_expense):null,"Operating income / interest expense"]
     ].map(([name,unit,value,formula])=>({name,unit,value:Number.isFinite(value)?value:null,formula}));
-    return {period,prior:p?.period??null,lines,calculations};
+    const result={period,prior:p?.period??null,lines,calculations};
+    if (scope && p) {
+      const fields=scope.fields.filter(key=>differentAnnualPresentation(scope,period,p.period,key,
+        lines.find(line=>line.key===key),p.lines.find(line=>line.key===key)));
+      if (fields.length) result.presentation={fields,filed:scope.filed,accession:scope.accession,source:scope.source};
+    }
+    return result;
   });
+}
+
+// The two filings operate on different bases for the documented years.
+// Withhold only a derived comparison that crosses this presentation break.
+// The annual lines themselves remain eligible for same-period analysis.
+function differentAnnualPresentation(review,period,prior,key,current,previous) {
+  if (!review || !review.fields.includes(key) || !current?.accession || !previous?.accession ||
+      ![period,prior].some(p=>review.periods.includes(p))) return false;
+  // A later amendment can still carry the earlier amount. Match each
+  // observation to the actual comparative columns before using its date.
+  function basis(line,end) {
+    const [original,later]=review.columns[key];
+    const old=original[end]===line.value, revised=later[end]===line.value;
+    if (line.accession===review.original)
+      return old && line.filed===review.originalFiled ? "original" : "conflict";
+    if (line.accession===review.accession)
+      return revised && line.filed===review.filed ? "later" : "conflict";
+    if (revised && !old) return line.filed>=review.filed ? "later" : "conflict";
+    return old && !revised ? "original" : "unknown";
+  }
+  const a=basis(current,period),b=basis(previous,prior);
+  if (a==="conflict" || b==="conflict") return true;
+  if (a==="unknown" || b==="unknown")
+    return current.accession!==previous.accession || current.filed!==previous.filed;
+  return a!==b;
+}
+
+function presentationNote(review) {
+  const note=valElement("p","Reporting scope changed. The later filing separates discontinued operations. "+
+    "Amounts stay visible. Comparisons that cross this change are withheld. ","val-note");
+  note.append(documentLink("Discontinued operations · filed "+review.filed,review.source));
+  return note;
 }
 
 // Only combine same-period inputs from the same filing. Opening balances
@@ -1425,6 +1467,9 @@ function sourcedGrowth(row) {
   const a=current?.evidence?.revenue, b=prior?.evidence?.revenue;
   if (!a || !b || current.period_end!==row.period_end || prior.period_end!==row.prior_end ||
       a.tag!==b.tag || current.values.revenue!==row.metrics.revenue || !(prior.values.revenue>0)) return null;
+  if (typeof annualPresentationReview==="function" && differentAnnualPresentation(
+      annualPresentationReview(row.cik,report.as_of),current.period_end,prior.period_end,"revenue",
+      {...a,value:current.values.revenue},{...b,value:prior.values.revenue})) return null;
   const delta=(Date.parse(current.period_end)-Date.parse(prior.period_end))/86400000;
   if (!(delta>=350 && delta<=380)) return null;
   const start=row.history[0].period_starts?.revenue ?? a.start;
@@ -1463,12 +1508,14 @@ function filedComparison(years,index,section) {
       pairs.some(([x,y])=>!x?.url || !y?.url);
     const different=!missing && pairs.some(([x,y])=>x.tag!==y.tag);
     const misaligned=pairs.some(([x])=>!adjacentFiscalStart(x,prior.period));
-    const delta=missing||different||misaligned?null:a-b;
+    const changed=pairs.some(([x])=>latest.presentation?.fields.includes(x?.key));
+    const delta=missing||different||misaligned||changed?null:a-b;
     const growth=unit==="USD" && b>0 && delta!==null?100*delta/b:null;
     return {name,unit,a,b,pairs,delta:Number.isFinite(delta)?delta:null,
       growth:Number.isFinite(growth)?growth:null,
       reason:pairs.flat().some(r=>r?.reason==="Incompatible receipt")?"Incompatible receipt":
-        missing?"Missing input":different?"Tag changed":misaligned?"Fiscal start differs":!Number.isFinite(delta)?"Unavailable":""};
+        missing?"Missing input":different?"Tag changed":misaligned?"Fiscal start differs":
+        changed?"Reporting scope changed":!Number.isFinite(delta)?"Unavailable":""};
   }
   if(section!=="Ratios") return latest.lines.filter(r=>r.section===section).map(r=>{
     const before=line(prior,r.key);
@@ -1507,6 +1554,12 @@ function filedSheets(years,index,data,cik,cutoff) {
     "Change","Change unit","Growth %","Withheld reason"];
   const rows=data.map(item=>[cik,cutoff,item.name,item.unit,item.a,item.b,item.delta,
     item.unit==="%"?"pp":item.unit,item.growth,item.reason]);
+  if (data.some(item=>item.reason==="Reporting scope changed")) {
+    const evidence=years[index].presentation;
+    headers.push("Scope filed","Scope accession","Discontinued operations");
+    rows.forEach((row,i)=>row.push(...(data[i].reason==="Reporting scope changed" ?
+      [evidence.filed,evidence.accession,evidence.source] : [null,null,null])));
+  }
   const receipts=[];
   for(const item of data) {
     const seen=new Set();
@@ -1549,7 +1602,7 @@ function printFiledSelection(files,cik,cutoff) {
       for(const [j,value] of sheet.rows[i].entries()) {
         const cell=tr.cells[j];
         if(typeof value==="number") cell.style.textAlign="right";
-        if(sheet.headers[j]==="SEC index") cell.style.overflowWrap="anywhere";
+        if(["SEC index","Discontinued operations"].includes(sheet.headers[j])) cell.style.overflowWrap="anywhere";
       }
     }
     reportBody.append(table);
@@ -1582,6 +1635,7 @@ function comparisonTable(years,index,view,format,cik,cutoff) {
     status.textContent=data.length+" of "+all.length+" lines · Exports include only the displayed lines and their SEC receipts.";
     if(!data.length) return;
     const files=filedSheets(years,index,data,cik,cutoff);
+    if(data.some(item=>item.reason==="Reporting scope changed")) result.append(presentationNote(years[index].presentation));
     const base=cik+"-"+years[index].period+"-"+view;
     const exports=tn("div",undefined,"monitor-controls");
     exports.append(tb("Comparison CSV",()=>{
@@ -1691,13 +1745,14 @@ function annualFactorView(years,through,before) {
           liabilities=line(y,"liabilities"), prior=y.prior===prev?.period?line(prev,"revenue"):null;
     const inputs=[rev,income,cash,capex,net,assets,liabilities,prior].filter(Boolean);
     const pct=(a,b)=>Number.isFinite(a) && b>0 && Number.isFinite(a/b*100)?a/b*100:null;
-    const growth=rev && prior && rev.tag===prior.tag && adjacentFiscalStart(rev,prev.period)?
+    const changed=rev && prior && y.presentation?.filed<before && y.presentation.fields.includes("revenue");
+    const growth=rev && prior && !changed && rev.tag===prior.tag && adjacentFiscalStart(rev,prev.period)?
       pct(rev.value-prior.value,prior.value):null;
     const fcf=sameAnnualFiling(cash,capex,rev)?statementFCF(cash.value,capex.value):null;
     const rate=(a,b)=>sameAnnualFiling(a,b)?pct(a.value,b.value):null;
     return {period:y.period,inputs,growth,margin:rate(income,rev),fcf:pct(fcf,rev?.value),
       conversion:rate(cash,net),leverage:rate(liabilities,assets),
-      latest:inputs.map(r=>r.filed).sort().at(-1)};
+      latest:inputs.map(r=>r.filed).sort().at(-1),...(changed?{presentation:y.presentation}:{})};
   });
 }
 
@@ -1718,6 +1773,8 @@ function showAnnualFactors(output,years,through,cutoff,selected,format) {
     if(!data.some(r=>r.inputs.length)){
       host.append(valElement("p","No eligible receipts before "+date.value+"."));return;
     }
+    const changed=data.find(r=>r.presentation);
+    if(changed) host.append(presentationNote(changed.presentation));
     host.append(terminalTable(["Fiscal end","Revenue growth %","Operating margin %","FCF margin %",
       "Cash conversion %","Liabilities / assets %","Latest input filed","Evidence"],data.map(r=>{
         const evidence=valElement("details");
@@ -1762,6 +1819,7 @@ function statementMix(years,index) {
     else if(now.reason || prior.reason) reason=now.reason || prior.reason;
     else if(now.amount.tag!==prior.amount.tag || now.divisor.tag!==prior.divisor.tag) reason="Tag changed";
     else if(![now.amount,now.divisor].every(item=>adjacentFiscalStart(item,prior.period))) reason="Fiscal start differs";
+    else if([key,base].some(name=>periods[0].presentation?.fields.includes(name))) reason="Reporting scope changed";
     else if(!Number.isFinite(now.percent-prior.percent)) reason="Outside numeric range";
     else change=now.percent-prior.percent;
     return {section,key,base,cells,change,reason};
@@ -1837,6 +1895,7 @@ function mountAnnualReceipts(root,row,cutoff) {
       " · Selected lines only. Missing values or incomplete filing receipts are withheld. Free cash flow requires a nonnegative PP&E payment.","val-note"));
     compareLabel.hidden=section.value==="Factors" || section.value==="Mix";
     if(section.value==="Mix") {
+      if(current.presentation) output.append(presentationNote(current.presentation));
       showStatementMix(output,years,period.selectedIndex,row.cik,cutoff,format);
       return;
     }
