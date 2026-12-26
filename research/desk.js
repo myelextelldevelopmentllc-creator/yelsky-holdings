@@ -1138,16 +1138,16 @@ function matchedActivityPeriods(rows,cutoff) {
 
 // Published SEC research and issuer notices, independent of the optional
 // local file. Keep each study's population, denominator and vintage together.
-function secMarketStudies(through,asOf) {
+function secMarketStudies(through,asOf,minimum=10000) {
   const day=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
     Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
   if(!day(through) || !day(asOf) || through>asOf) throw Error("Choose a valid date through the report date.");
   const studies=[], files="https://www.sec.gov/files/";
   const ats="ATS and listed stocks", otc="OTC equities", short="Short interest and liquidity";
-  function add(topic,id,title,period,source,note,headers,values) {
+  function add(topic,id,title,period,source,note,headers,values,thresholds) {
     const [issued,available,url,reference]=source;
     if(available>through) return;
-    studies.push({topic,id,title,period,note,headers,
+    studies.push({topic,id,title,period,note,headers,thresholds,
       rows:values.map(cells=>({cells,issued,available,url,reference}))});
   }
   // Office of Analytics and Research, File 4-913. Only the published
@@ -1183,14 +1183,58 @@ function secMarketStudies(through,asOf) {
     "255 broker-dealers reported non-ATS off-exchange activity in this sample. Rank groups overlap. Percentages use non-ATS activity only. The sample excludes unfilled orders and aggregates fills by order. The table lacks the firm-level shares needed for a concentration index.",
     ["Largest firms","Of non-ATS shares %","Of non-ATS USD %","Average order (shares)","Average aggregate fill (shares)"],
     [[3,35,32.34,894,355],[5,45.41,44.84,1154,365],[10,66.58,65.35,1186,337],[20,84.81,84.95,1320,360]]);
-  add(ats,"orders","ATS orders and fills",sample,["2013-10","2013-11-01",
-    "https://www.sec.gov/divisions/riskfin/whitepapers/alternative-trading-systems-10-2013.pdf#page=8",
-    "SEC DERA · ATS study · pp. 7–8, Table 3"],
+  const atsStudy=(page,ref)=>["2013-10","2013-11-01",
+    "https://www.sec.gov/divisions/riskfin/whitepapers/alternative-trading-systems-10-2013.pdf#page="+page,
+    "SEC DERA · ATS study · "+ref];
+  add(ats,"orders","ATS orders and fills",sample,atsStudy(8,"pp. 7–8, Table 3"),
     "26 identified venues. This October issue appears after month-end. Orders and aggregated fills are distinct from trades. Percentages include an adjustment for missing venues. The prose and Table 3 disagree on two concentration figures, so both are shown for review. Rank groups overlap.",
     ["Group","Orders (m)","Fills (m)","Of ATS shares % · table","Of ATS USD % · table","Source check"],
     [["All reporting",2890,32,88.70,88.70,"Partial coverage"],
      ["Top 5",1495,18,48.16,49.02,"Review · p. 7 says 47.07% of shares"],
      ["Top 10",2296,28,75.01,76.27,"Review · p. 8 says 76.72% of USD"]]);
+
+  // The two papers share a sample week, but their populations and issue dates differ.
+  // Percentages within a venue group cannot supply block counts or share volume.
+  const block="Block trading", nonSample=sample+" · 6,684 stocks in the study";
+  const tradeSource=non(16,"Table 7, Figure 3 and pp. 3, 11–12");
+  const tradeScope="Percent of trades within each venue group. Staff separated fills, excluded odd lots and removed electronic communication networks where possible. A broker may combine smaller executions into a large customer trade. Counts and share volumes by size are unavailable.";
+  const bands=[
+    [100,"100",71.21,69.58,38.90],[101,"101–199",2.36,0.73,4.22],
+    [200,"200–299",12.01,13.09,13.87],[300,"300–399",4.86,5.77,7.75],
+    [400,"400–499",2.67,2.86,4.34],[500,"500–999",4.48,5.13,12.00],
+    [1000,"1,000–4,999",2.20,2.58,14.13],[5000,"5,000–9,999",0.14,0.16,2.27],
+    [10000,"10,000+",0.07,0.10,2.53]
+  ];
+  const thresholds=bands.filter(([low])=>low>=500).map(([low])=>low);
+  if(!thresholds.includes(minimum)) throw Error("Choose a published trade size boundary.");
+  const selected=bands.filter(([low])=>low>=minimum);
+  add(block,"blockTrades","Trade frequency by minimum size",nonSample,tradeSource,
+    "The study defines a block as 10,000 shares or more. Smaller cutoffs provide context. Calculated percentages sum rounded bands from Table 7. The text on page 11 gives selected comparisons. "+tradeScope,
+    ["Venue group","Minimum shares","Calculated % of trades","Study text %","Check","Included size bands (shares)"],
+    [["Exchanges",null,null],["Dark ATS",7.97,0.10],["Non-ATS OTC",30.92,2.53]].map(([group,large,blocks],i)=>{
+      const reported=minimum===10000?blocks:minimum===500?large:null;
+      const sum=selected.reduce((total,row)=>total+Math.round(row[i+2]*100),0)/100;
+      return [group,minimum,sum,reported,reported===null?"Table only":sum===reported?"Matches":"Review rounding",
+        selected.map(row=>row[1]).join(" + ")];
+    }),thresholds);
+  add(block,"tradeBands","Trades by size band",nonSample,tradeSource,tradeScope+
+    " Each column uses its own total. Published percentages may sum to slightly more or less than 100% due to rounding.",
+    ["Shares per trade","Exchanges %","Dark ATS %","Non-ATS OTC %"],bands.map(([,label,...values])=>[label,...values]));
+  add(block,"nonOrders","Non-ATS orders and aggregate fills by size",nonSample,non(16,"Table 6, Figure 2 and pp. 3, 5, 8–11"),
+    "Non-ATS OTC orders require at least one fill. Staff combined the fills for each order. Each column uses its own count, including odd lots. A partially filled block order can have a smaller aggregate fill. The columns cannot establish a fill rate.",
+    ["Shares","% of orders","% of aggregate fills"],
+    [["Under 100",20.80,17.36],["100",30.81,51.13],["101–199",3.34,2.42],["200–299",10.98,10.78],
+     ["300–399",6.14,4.98],["400–499",3.43,2.68],["500–999",9.50,5.69],["1,000–4,999",11.19,4.30],
+     ["5,000–9,999",1.80,0.40],["10,000+",2.00,0.27]]);
+  const atsSample=sample+" · 6,680 stocks in the study";
+  add(block,"atsBlocks","ATS orders and aggregate fills",atsSample,atsStudy(9,"Figure 1 and pp. 3–4, 8–9"),
+    "Selected size categories across 26 identified ATS venues. Each percentage uses the full count of orders or aggregate fills, including odd lots. Staff combined fills by order. The study omits four stocks with no ATS orders or executions. Keep the other paper’s non-ATS sample separate.",
+    ["Size category","% of orders","% of aggregate fills"],[["Blocks · 10,000+ shares",0.33,0.10],["Odd lots",1.16,6.30]]);
+  add(block,"blockVenues","Variation across dark ATS venues",atsSample,atsStudy(11,"Table 4 and pp. 9–11"),
+    "The paper compares 14 dark venues, each above 1% of all ATS dollar volume. Statistics describe each venue’s percentage of trades in a size band. The first band starts at 100 shares. The dark classification is approximate. The source uses trades in Table 4 and orders in the accompanying discussion.",
+    ["Shares per trade","Minimum %","Lower quartile %","Median %","Upper quartile %","Maximum %","Mean %"],
+    [["10,000+",0.02,0.06,0.08,0.10,20.60,1.57],["5,000–9,999",0.07,0.11,0.18,0.22,3.29,0.40],
+     ["100",33.63,63.77,67.17,71.23,75.14,65]]);
   // Issuer claims enter on the day after filing. The final filing's
   // submission header supplies its filed date, CIK and document name.
   const root="https://www.sec.gov/Archives/edgar/data/1720893/";
@@ -1243,8 +1287,8 @@ function secMarketStudies(through,asOf) {
   return studies;
 }
 
-function secMarketCSV(id,through,asOf) {
-  const study=secMarketStudies(through,asOf).find(s=>s.id===id);
+function secMarketCSV(id,through,asOf,minimum) {
+  const study=secMarketStudies(through,asOf,minimum).find(s=>s.id===id);
   if(!study) throw Error("Choose an eligible SEC study or notice.");
   return [["Evidence through","Topic","Study","Coverage",...study.headers,
     "Issued or filed","Eligible from","Source reference","Original","Filing evidence","Scope and method"],
@@ -1255,7 +1299,7 @@ function secMarketCSV(id,through,asOf) {
 function mountSECMarketStudies(panel) {
   const box=tn("details",undefined,"health-section");
   box.id="sec-market-studies";
-  box.append(tn("summary","SEC studies and issuer notices · ATS, OTC equities and short interest"));
+  box.append(tn("summary","SEC studies and issuer notices · ATS, blocks, OTC equities and short interest"));
   panel.append(box);
   box.ontoggle=()=>{
     if(!box.open || box.childElementCount>1) return;
@@ -1268,24 +1312,28 @@ function mountSECMarketStudies(panel) {
       label.append(input);
       controls.append(label);
     }
+    const size=tn("select"), sizeLabel=tn("label","Minimum shares ");
+    size.setAttribute("aria-label","Minimum shares");
+    sizeLabel.append(size);
+    const minimum=()=>sizeLabel.isConnected?Number(size.value):undefined;
     const status=tn("p",undefined,"val-note"), output=tn("div");
     status.setAttribute("role","status");
     const exportButton=tb("Export SEC table",()=>{
       draw();
-      if(!exportButton.disabled) terminalCSV(secMarketCSV(table.value,date.value,report.as_of),
-        "sec-market-"+table.value+"-"+date.value+".csv");
+      if(!exportButton.disabled) terminalCSV(secMarketCSV(table.value,date.value,report.as_of,minimum()),
+        "sec-market-"+table.value+(sizeLabel.isConnected?"-"+size.value:"")+"-"+date.value+".csv");
     });
     controls.append(exportButton);
     function draw() {
-      const savedTopic=topic.value, savedTable=table.value;
+      const savedTopic=topic.value, savedTable=table.value, savedMinimum=minimum();
       topic.replaceChildren();
       table.replaceChildren();
       output.replaceChildren();
       topic.disabled=table.disabled=exportButton.disabled=true;
       let studies;
-      try { studies=secMarketStudies(date.value,report.as_of); }
-      catch(error) { status.textContent=error.message; return; }
-      if(!studies.length) {status.textContent="No eligible SEC study or notice in this selection.";return;}
+      try { studies=secMarketStudies(date.value,report.as_of,savedMinimum); }
+      catch(error) { sizeLabel.remove(); status.textContent=error.message; return; }
+      if(!studies.length) {sizeLabel.remove(); status.textContent="No eligible SEC study or notice in this selection.";return;}
       const topics=new Set(studies.map(s=>s.topic));
       for(const name of topics) topic.add(new Option(name,name));
       if(topics.has(savedTopic)) topic.value=savedTopic;
@@ -1294,6 +1342,13 @@ function mountSECMarketStudies(panel) {
       if(available.some(s=>s.id===savedTable)) table.value=savedTable;
       const study=available[table.selectedIndex], first=study.rows[0];
       const events=study.id==="events";
+      if(!study.thresholds) sizeLabel.remove();
+      else if(!sizeLabel.isConnected) {
+        size.replaceChildren();
+        for(const n of study.thresholds) size.add(new Option(n.toLocaleString("en-US")+(n===10000?" · blocks":""),String(n)));
+        size.value=String(savedMinimum??10000);
+        controls.insertBefore(sizeLabel,exportButton);
+      }
       status.textContent=study.period+" · "+(events?study.rows.length+" filing records":
         "Issued "+first.issued+" · eligible from "+first.available)+". Historical selection. No live feed.";
       const format=v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:2}):v??"—";
@@ -1317,7 +1372,7 @@ function mountSECMarketStudies(panel) {
       if(region.scrollWidth>region.clientWidth) status.textContent+=" Scroll across for all columns.";
       topic.disabled=table.disabled=exportButton.disabled=false;
     }
-    date.oninput=topic.onchange=table.onchange=draw;
+    date.oninput=topic.onchange=table.onchange=size.onchange=draw;
     box.append(controls,status,output);
     draw();
   };
