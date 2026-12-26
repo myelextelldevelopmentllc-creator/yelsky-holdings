@@ -76,6 +76,8 @@ def public_directory(db, snapshot, day, rows):
     return {
         "version": 1, "policy": "sec_issuers_v1", "as_of": REFERENCE_DAY,
         "snapshot_id": REFERENCE_ID, "generated_at_utc": "2026-12-19T18:04:47.897358+00:00",
+        "source_commit": "07119672daf2c5ab6790446a2f717b5438494ffd",
+        "retrieved_at": "2026-12-19T15:07:06.876145+00:00",
         "build_commit": "f7f214ae54b293cbedc5ee070a38e3bd161b339c",
         "fields_sha256": REFERENCE_DIGEST, "rows": prior,
         "comparison": {"snapshot_id": identifier, "as_of": day,

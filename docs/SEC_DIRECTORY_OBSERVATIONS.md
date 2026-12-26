@@ -24,12 +24,13 @@ of an instrument, delisting, first/last trade, split adjustment, or membership
 between observations. Retain independent aliases and do not infer a link if a
 ticker moves. A change in the issuer's name need not change every listing.
 
-* Earlier report generated 2026-12-19 18:04:47 UTC, commit
+* Earlier inputs retrieved 2026-12-19 15:07:06 UTC, source commit
+  `07119672daf2c5ab6790446a2f717b5438494ffd`. Report generated at 18:04:47 UTC, build commit
   `f7f214ae54b293cbedc5ee070a38e3bd161b339c`, artifact 17322828925, archive
   SHA-256 `791a76a0a761341753a9aa95e2a52a5b12fc844b896d6436bd1a040718429511`.
   4,471 CIKs and 5,819 observed associations. The complete five-field digest is
   `563ad8ee923136f6484399e5b1d8a9f7e398f3373ed97de80cb2d88dea92afbb`.
-* Verification input generated 2026-12-25, commit
+* Verification input retrieved 2026-12-25 16:44:13 UTC, source and build commit
   `1404e8518814e44c7eace4f42d16ac24e991f2b6`, artifact 17860068200, archive
   SHA-256 `3e2b91f9166df393ddd1cd72fc4981682ae231f15badea8fb1accb3139192b16`.
   4,464 CIKs, 5,804 observed associations. The complete five-field digest is
