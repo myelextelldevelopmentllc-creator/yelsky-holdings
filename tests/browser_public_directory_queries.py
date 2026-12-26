@@ -59,6 +59,7 @@ def exercise(browser, site, width, archived, captures, public):
     expect(active).to_contain_text("MSFT")
     before = len(requests)
     search("PORT a","Natural Earth")
+    expect(page.locator("#shell-command-help")).to_contain_text("AIRPORT JFK")
     expect(choices).to_have_count(40)
     field.press("Alt+PageDown")
     expect(page.locator("#shell-command-status")).to_contain_text("41–80")
