@@ -49,15 +49,23 @@ class LiquidityBrowser(unittest.TestCase):
         def packet(route):
             response = route.fetch()
             data = response.json()
-            data["history"][0]["values"].update(current_assets=assets, current_liabilities=liabilities)
+            current = data["history"][0]
+            current["values"].update(current_assets=assets, current_liabilities=liabilities)
+            # A changed value without a changed receipt is a different control
+            # from a signed balance reported on a valid filing.
+            if agreed:
+                current["evidence"]["current_assets"]["value"] = assets
+                current["evidence"]["current_liabilities"]["value"] = liabilities
             route.fulfill(response=response, json=data)
 
         path = origin + "index-financials/0000789019.json"
         page.route(path, packet)
-        for assets, liabilities, ratio, wc in (
-            (207710000000, 168825000000, "1.23033", "38,885,000,000"),
-            (-1, 100, "—", "—"), (20, 40, "0.5", "-20"),
-            (100, -1, "—", "—"), (100, 0, "—", "100"), (0, 5, "0", "-5"),
+        # Keep the producer's metadata intact only on the receipt conflict.
+        for assets, liabilities, ratio, wc, agreed in (
+            (207710000000, 168825000000, "1.23033", "38,885,000,000", True),
+            (20, 40, "—", "—", False),
+            (-1, 100, "—", "—", True), (20, 40, "0.5", "-20", True),
+            (100, -1, "—", "—", True), (100, 0, "—", "100", True), (0, 5, "0", "-5", True),
         ):
             with page.expect_response(path):
                 panel.get_by_text("Load annual facts").click()
@@ -69,7 +77,7 @@ class LiquidityBrowser(unittest.TestCase):
                 expect(cells.nth(2)).to_have_text(expected)
                 if expected == "—":
                     expect(cells.nth(4)).to_have_text("—")
-                    expect(cells.nth(5)).to_contain_text("sign")
+                    expect(cells.nth(5)).to_contain_text("sign" if agreed else "invalid receipt")
             expect(table).to_contain_text("66,987,000,000")
         self.assertFalse(errors)
         page.close()
