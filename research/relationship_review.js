@@ -438,7 +438,7 @@
       "Rivian consolidates the variable interest entity as its primary beneficiary.");
     add(annual,mindNote,"Mind Robotics","Equity","2025-11",rivian.issuer,mind,
       "The seed financing disclosure covers both entities together.","53.5","resulting equity interest");
-    add(annual,mindNote,"Mind Robotics","Accounting",null,rivian.issuer,mind,
+    add(annual,mindNote,"Mind Robotics","Accounting","2025-12-31",rivian.issuer,mind,
       "Rivian consolidates Mind Robotics as the primary beneficiary of a variable interest entity.");
     const strategic="Note 2 · Strategic investments · Mind Robotics";
     for(const [end,filed,accession,percent] of [
