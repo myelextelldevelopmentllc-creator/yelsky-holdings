@@ -431,6 +431,7 @@ function initTerminalShell() {
     anchor.scrollIntoView({block:"center"});
   }
   function visit(target, savedLayout) {
+    cancelLookup();
     if (target.key && !byKey.has(target.key)) {
       status("This company is unavailable in the current snapshot.");
       return;
@@ -744,7 +745,7 @@ function initTerminalShell() {
   const help=tn("p","","val-note"), feedback=tn("p","","val-note");
   help.id="shell-command-help";
   const instructions="? GP · ? bond yield · CIK 320193 FA · TICKER@EXCHANGE GP · @related · @pins · @recent · @saved";
-  help.textContent=instructions;
+  help.textContent=instructions+(report.sec_issuers?" · FX EUR/USD · SERIES DGS10 · WDI JPN · PORT Rotterdam · AIRPORT JFK":"");
   feedback.id="shell-command-status";
   feedback.setAttribute("role","status");
   feedback.setAttribute("aria-atomic","true");
@@ -765,7 +766,127 @@ function initTerminalShell() {
     query.focus();
     commands(offset);
   }
+  // Exclude imported country labels and the device's private research. The
+  // existing public parsers retain their own date and source checks.
+  function privateGeography() {
+    return $("economy-rights")?.checked || $("economy-import")?.files?.length ||
+      ($("economy-country-a")?.options.length && !graphiteGeography?.current().published);
+  }
+  const directoryContext={
+    rates() {
+      const day=$("official-fx-cutoff")?.value??report.as_of;
+      return day&&day<=report.as_of&&report.fx_reference?officialFxBook(report.fx_reference,day):[];
+    },
+    economies() {
+      if(privateGeography()) return null;
+      const countries=$("economy-country-a");
+      if(countries?.options.length&&graphiteGeography?.current().published)
+        return Array.from(countries.options,o=>[o.value,o.text]);
+      return atlasData.areas.map(([code,name])=>[code,name]);
+    },
+    points:query=>atlasDirectory(atlasData.points).matches(query),
+    catalog:()=>publicSeriesCatalog
+  };
+  let cancelLookup=()=>{};
+  function followReference(item) {
+    const isGeo=item.kind==="wdi",isSeries=item.kind==="series",isFx=item.kind==="fx";
+    const route=isGeo||isSeries||isFx?"desk":"atlas";
+    const panel=isGeo?"global-economy":isSeries?"official-series":isFx?"official-fx-reference":"port-distance";
+    if(isGeo&&privateGeography()) {status("The current private country comparison is unchanged.");return;}
+    if(isGeo||isSeries) visit({route,tab:null,publication:isGeo?"WDI":"MACRO"});
+    else visit({route,tab:null,panel});
+    const host=$(panel);
+    if(!host) {status("Reference panel unavailable in this report.");return;}
+    const focus=el=>{
+      el.focus({preventScroll:true});
+      el.scrollIntoView({block:"center"});
+    };
+    // Publication loading and the lazy Atlas chooser can finish later. A
+    // new navigation or user edit always takes precedence over this action.
+    const observer=new MutationObserver(apply),events=new AbortController();
+    const cancel=()=>{
+      clearTimeout(timer);
+      events.abort();
+      observer.disconnect();
+      cancelLookup=()=>{};
+    };
+    const fail=()=>{
+      cancel();
+      status("No matching published item in this view. Check coverage and dates.");
+    };
+    const timer=setTimeout(fail,31000);
+    cancelLookup=cancel;
+    observer.observe(host,{subtree:true,childList:true,attributes:true,attributeFilter:["disabled","open"]});
+    for(const type of ["pointerdown","keydown","pagehide","popstate","hashchange"])
+      window.addEventListener(type,cancel,{capture:true,signal:events.signal});
+    function apply() {
+      if(events.signal.aborted||normalizeView(location.hash)!==route||!host.isConnected||dialog.open) return cancel();
+      if(isFx) {
+        const source=$("official-fx-source"),base=$("official-fx-base"),quote=$("official-fx-quote");
+        if(!host.open) return cancel();
+        if(!source?.options.length) return;
+        cancel();
+        let eligible;
+        try {eligible=directoryContext.rates().find(entry=>entry.id===item.id);}
+        catch {return fail();}
+        if(!eligible||!officialFxCross(eligible,item.base,item.quote)||!Array.from(source.options).some(o=>o.value===item.id)) {
+          status("This pair is outside the selected FX cutoff.");
+          return;
+        }
+        source.value=item.id;
+        source.dispatchEvent(new Event("change"));
+        base.value=item.base;quote.value=item.quote;
+        quote.dispatchEvent(new Event("change"));
+        focus(base);
+        return;
+      }
+      if(isGeo) {
+        if(privateGeography()) return cancel();
+        if(!graphiteGeography?.current().published) {
+          if(!$("economy-official")?.disabled) fail();
+          return;
+        }
+        cancel();
+        if(!graphiteGeography.focus(item.code)) return fail();
+        focus($("economy-country-a"));
+      } else if(isSeries) {
+        const card=Array.from(host.querySelectorAll("[data-metric]")).find(el=>el.dataset.metric===item.key);
+        if(!card) {
+          if(!$("load-series")?.disabled) fail();
+          return;
+        }
+        cancel();
+        if(card.hidden) {
+          const filter=host.querySelector('select[aria-label="Indicator group"]');
+          if(!filter) return fail();
+          filter.value="All indicators";
+          filter.dispatchEvent(new Event("change"));
+          if(card.hidden) return fail();
+        }
+        card.tabIndex=-1;
+        focus(card);
+      } else {
+        if(!host.open) return cancel();
+        const search=host.querySelector('input[type="search"]');
+        if(!search) return;
+        cancel();
+        const [mode,origin]=host.querySelectorAll("select");
+        if(!mode||!origin||!Array.from(mode.options).some(o=>o.value==="reference")) return fail();
+        mode.value="reference";
+        search.value=item.name;
+        search.dispatchEvent(new Event("input",{bubbles:true}));
+        origin.value=String(item.id);
+        if(!origin.value) return fail();
+        origin.dispatchEvent(new Event("input",{bubbles:true}));
+        focus(origin);
+      }
+    }
+    apply();
+  }
   function commands(offset=0) {
+    cancelLookup();
+    previous.textContent="Previous securities";
+    next.textContent="More securities";
     pages.hidden=true;
     firstSecurity=offset;
     const text=query.value.trim().toLowerCase().replace(/\s*<go>$/,"").trim();
@@ -784,7 +905,8 @@ function initTerminalShell() {
         // the next screen covered by a stale drawer or inert under a chart.
         if ($("overlay")?.classList.contains("open")) $("close").click();
         if ($("gp")?.classList.contains("expanded")) $("gp-expand").click();
-        visit(target,layout);
+        if(target.resource) followReference(target.resource);
+        else visit(target,layout);
       };
       const button=tb(label,run);
       if(guideText) button.dataset.guide=guideText;
@@ -824,7 +946,23 @@ function initTerminalShell() {
       for (const {route,tab,panel,label} of matchResearchDestination(available,input))
         option(label+" · "+viewNames[route],{route,tab,panel},undefined,researchGuide(panel,label,report));
     }
-    if(related) {
+    let resources=null;
+    if(report.sec_issuers&&!guide&&!related&&!saved) {
+      try {resources=publishedDirectory(text,directoryContext,offset);}
+      catch {resources={rows:[],count:0,empty:"This source failed validation. Check coverage and dates."};}
+    }
+    if(resources) {
+      for(const entry of resources.rows) option(entry.label,{resource:entry});
+      if(resources.count>resources.rows.length) {
+        pages.hidden=false;
+        previous.textContent="Previous references";
+        next.textContent="More references";
+        previous.disabled=offset===0;
+        next.disabled=offset+resources.rows.length>=resources.count;
+        extra=" · References "+(offset+1)+"–"+(offset+resources.rows.length)+" of "+resources.count+" · Alt + Page Up or Page Down";
+      }
+      ambiguous=resources.count>1;
+    } else if(related) {
       panelResults(related[1] || "", true);
     } else if(saved) {
       const name=saved[1]==="saved"?"templates":saved[1];
@@ -882,10 +1020,11 @@ function initTerminalShell() {
     // collisions require an explicit choice on every page, including the last.
     markOption(ambiguous || offset ? -1 : 0);
     if (commandIndex<0) results.scrollTop=0;
-    feedback.textContent=ambiguous?"Multiple exact securities. Choose with ↑ or ↓ before Enter."+extra:
+    feedback.textContent=ambiguous&&resources?"Choose a reference with ↑ or ↓ before Enter."+extra:
+      ambiguous?"Multiple exact securities. Choose with ↑ or ↓ before Enter."+extra:
       guide?"↑ ↓ move · Page Up / Down jump · Enter opens · Esc closes. Append FA, GP or DES to a company.":
       commandActions.length+" results"+extra;
-    if(!commandActions.length) results.append(tn("p",saved?"No matching saved entries.":"No matching function or published company."));
+    if(!commandActions.length) results.append(tn("p",resources?resources.empty:saved?"No matching saved entries.":"No matching function or published company."));
   }
   function enable(on, fromLoad = false) {
     if (!on && !activeDetail?.publication) activeDetail = null;
@@ -1128,6 +1267,62 @@ function publishedSEC(snapshot) {
     inspect,
     annual(cik,metric) {return inspect(cik,metric).fact;}
   });
+}
+
+// Explicit resource prefixes keep tickers, saved workspaces and issuer search
+// separate. All lookups use public references in memory. Typing never fetches.
+function publishedDirectory(input,context,offset=0) {
+  const match=/^(fx|wdi|port|airport|series)\s+(.+)$/.exec(input.trim().toLowerCase());
+  if(!match||/\s+(?:(?:us\s+)?equity|gp|fa|des|chart|check|brain|comp|journal|alert|news)$/i.test(input)) return null;
+  if(!Number.isSafeInteger(offset)||offset<0) throw new RangeError("Invalid resource offset.");
+  const [,kind,raw]=match;
+  const clean=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
+  const query=clean(raw),tokens=query.split(/\s+/);
+  const fits=text=>tokens.every(token=>clean(text).includes(token));
+  let rows=[],empty="No matching public reference in this report.";
+  if(kind==="fx") {
+    const pair=/^([a-z]{3})(?:\s*\/\s*|\s+)?([a-z]{3})$/.exec(query);
+    empty="Use FX EUR/USD to find a published currency pair.";
+    if(pair) {
+      const base=pair[1].toUpperCase(),quote=pair[2].toUpperCase();
+      empty="No published "+base+"/"+quote+" pair at the selected FX cutoff.";
+      const shown=new Set();
+      for(const entry of context.rates()) {
+        if(base===quote||shown.has(entry.source)||!officialFxCross(entry,base,quote)) continue;
+        shown.add(entry.source);
+        rows.push({kind,base,quote,id:entry.id,
+          label:base+"/"+quote+" · "+entry.name+" · "+entry.observation+" · released "+entry.release});
+      }
+    }
+  } else if(kind==="wdi") {
+    const countries=context.economies();
+    if(countries===null) empty="A private comparison is open. Clear it in Macro before opening public profiles.";
+    else {
+      empty="No matching economy. Open MACRO WDI to load the complete published directory.";
+      const listed=new Map();
+      for(const [code,name] of countries) {
+        if(/^[A-Z]{3}$/.test(code)&&typeof name==="string"&&name.trim())
+          listed.set(code,name.replace(/\s*\([A-Z]{3}\)$/,""));
+      }
+      for(const [code,name] of listed) if(fits(code+" "+name))
+        rows.push({kind,code,label:code+" · "+name+" · World Bank profile",exact:code.toLowerCase()===query});
+    }
+  } else if(kind==="series") {
+    for(const [key,[title,unit,source]] of Object.entries(context.catalog())) {
+      if(fits(key+" "+title+" "+source)) rows.push({kind,key,label:title+" · "+source+" · "+unit,
+        exact:key.toLowerCase()===query||clean(source.split(" · ").at(-1))===query});
+    }
+    empty="No matching official series. Try SERIES DGS10 or SERIES payroll.";
+  } else {
+    for(const row of context.points(query)) {
+      if(row.kind!==kind) continue;
+      rows.push({kind,id:row.id,name:row.name,
+        label:row.name+" · "+kind+" · "+row.lat.toFixed(4)+"°, "+row.lon.toFixed(4)+"° · Natural Earth"});
+    }
+  }
+  if(rows.some(r=>r.exact)) rows=rows.filter(r=>r.exact);
+  if(kind!=="fx") rows.sort((a,b)=>a.label.localeCompare(b.label,"en"));
+  return {kind,rows:rows.slice(offset,offset+40),count:rows.length,empty};
 }
 
 // Published associations only. An issuer ID can have several securities.
