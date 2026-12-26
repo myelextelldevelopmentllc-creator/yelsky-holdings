@@ -10,6 +10,7 @@ const digest=items=>createHash("sha256").update(JSON.stringify(items)).digest("h
 const rows=JSON.parse(fs.readFileSync("research/sec_directory_history.json","utf8"));
 const reference={version:1,policy:"sec_issuers_v1",as_of:"2026-12-19",rows,fields_sha256:digest(rows),
   snapshot_id:"29621a7657c7bbc62d00077e7b87adef781ab6e0dd2624d7ffbbe86b25962b7b",
+  source_commit:"07119672daf2c5ab6790446a2f717b5438494ffd",retrieved_at:"2026-12-19T15:07:06.876145+00:00",
   build_commit:"f7f214ae54b293cbedc5ee070a38e3bd161b339c",generated_at_utc:"2026-12-19T18:04:47.897358+00:00"};
 // Synthetic later snapshot. The earlier reference is the dated public archive.
 function report(){
@@ -38,7 +39,7 @@ test("compare all public SEC keys and distinguish a changed filer from an issuer
   assert.match(result.scope,/No effective dates/);
 });
 test("withhold retimed, malformed, incomplete, conflicting, or unsupported historical projections",async()=>{
-  for(const change of [r=>r.version=2,r=>r.as_of="2026-12-20",r=>r.policy="private",
+  for(const change of [r=>r.source_commit=r.build_commit,r=>r.retrieved_at=r.generated_at_utc,r=>r.version=2,r=>r.as_of="2026-12-20",r=>r.policy="private",
     r=>r.build_commit="0".repeat(40),r=>r.generated_at_utc="2026-12-19",r=>r.snapshot_id="b".repeat(64),
     r=>r.rows.pop(),r=>r.rows[0].push("EXTRA"),r=>r.rows[0][3]="Altered",
     r=>r.rows.reverse(),r=>r.rows[0][2]=[1090872],r=>r.rows[0][4]="12",
