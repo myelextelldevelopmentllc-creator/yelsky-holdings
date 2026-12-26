@@ -260,8 +260,10 @@ test("all public snapshot consumers receive eligible shares and only a canonical
     {...msft,reported_shares:{...cap,unit:"USD"}}
   ];
   const original=rows[1].reported_shares;
-  vm.runInNewContext(fs.readFileSync("research/terminal.js","utf8"),
-    {report:{as_of:"2026-10-29",sec_issuers:2,rows}});
+  // Each variant represents a separate snapshot. Competing dates inside a
+  // single publication are checked below, independently of company order.
+  for (const row of rows) vm.runInNewContext(fs.readFileSync("research/terminal.js","utf8"),
+    {report:{as_of:"2026-10-29",sec_issuers:2,rows:[row]}});
   assert.equal(rows[0].reported_shares.filing_url,index);
   for (const row of rows.slice(1,3)) {
     assert.equal(row.reported_shares.shares,7426194552);
@@ -269,4 +271,19 @@ test("all public snapshot consumers receive eligible shares and only a canonical
   }
   assert.equal(original.filing_url,"https://example.invalid");
   for (const row of rows.slice(3)) assert.equal(row.reported_shares,null);
+});
+
+test("contradictory filing dates across share classes cannot improve the cutoff",()=>{
+  const source=fs.readFileSync("research/terminal.js","utf8");
+  for(const reverse of [true,false]) {
+    const rows=[{...msft,reported_shares:cap},
+      {...msft,ticker:"TEST",reported_shares:{...cap,shares_filed:"2026-10-29"}}];
+    if(reverse) rows.reverse();
+    vm.runInNewContext(source,{report:{as_of:"2026-10-29",sec_issuers:1,rows}});
+    for(const row of rows) {
+      assert.equal(row.reported_shares,null);
+      assert.equal(row.market_cap_provenance,null);
+      assert.equal(row.filing_date_conflict,true);
+    }
+  }
 });

@@ -49,6 +49,18 @@ test("snapshot, filing and calendar bounds fail closed",()=>{
   assert.equal(run(packet,"2025-07-31").years.length,0);
   assert.equal(run({...packet,history:[]}).years.length,0);
 });
+test("conflicting revenue or debt filing dates suppress the whole accession, retaining prior receipts",()=>{
+  for (const [field,date] of [["revenue","2026-06-29"],["debt_current","2026-12-19"]]) {
+    const copy=structuredClone(packet);
+    const h=copy.history[1];
+    h.evidence[field]={...h.evidence.assets,tag:field==="revenue"?"Revenues":"LongTermDebtCurrent",filed:date};
+    h.values[field]=1;
+    const years=run(copy).years;
+    assert.deepEqual(Array.from(years,y=>y.period),["2025-06-30"]);
+    assert.ok(years[0].lines.every(x=>x.accession!=="0000000001-26-123456"));
+  }
+});
+
 test("literal tags and zero survive, changes and missing receipts stay distinct",()=>{
   const state=tags(run().years,"revenue");
   assert.equal(state.state,"Same tag");
@@ -59,7 +71,7 @@ test("literal tags and zero survive, changes and missing receipts stay distinct"
   assert.equal(tags(run(changed).years,"revenue").state,"Tag changed");
   assert.equal(tags(run().years,"capex").state,"No receipt");
   for (const edit of [{taxonomy:"ifrs-full"},{unit:"shares"},{currency:"CAD"},{accession:"invalid"},
-    {tag:"NetIncomeLoss"},{filed:"2026-06-29"}]) {
+    {tag:"NetIncomeLoss"},{filed:"2026-06-29",accession:"0000000001-26-111112"}]) {
     const copy=structuredClone(packet);
     Object.assign(copy.history[1].evidence.revenue,edit);
     const line=tags(run(copy).years,"revenue");
@@ -148,7 +160,7 @@ test("long-term debt requires both portions and preserves independent cash and e
   assert.equal(debt(run(copy,"2026-07-31").years)[0].change,null);
   assert.equal(debt(run(copy,"2025-07-31").years).length,0);
   for(const patch of [{unit:"EUR"},{form:"10-Q"},{start:"2025-07-01"},{end:"2025-06-30"},
-      {cik:"2"},{cik:["1"]},{tag:"Assets"},{filed:"2026-12-19"}]) {
+      {cik:"2"},{cik:["1"]},{tag:"Assets"},{filed:"2026-12-19",accession:"0000000001-26-111112"}]) {
     const altered=structuredClone(copy);
     Object.assign(altered.history[1].evidence.debt_current,patch);
     assert.equal(first(altered).inputs.length,0);

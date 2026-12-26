@@ -70,18 +70,21 @@ test("contradictory fiscal receipts do not reach GP, margin or annual outlay exp
     assert.equal(margin,change?null:15);
     assert.equal(value.capex,change?null:25000000);
     assert.equal(value.free_cash_flow,change?null:3405000000);
-    assert.equal(value.operating_cash,3430000000);
-    assert.equal(row.metrics.revenue,200);
+    const conflict=p.evidence.operating_income.filed!==copy.filed;
+    assert.equal(value.operating_cash,conflict?null:3430000000);
+    assert.equal(row.metrics.revenue,conflict?null:200);
+    assert.equal(p.values.revenue,200);
     assert.equal(p.values.capex,25000000);
   }
 });
-test("keep both reported lines but require coincident periods and filings for a margin",()=>{
+test("different filings and starts block a margin, conflicting dates block both lines",()=>{
   for(const edit of [{accession:"0001559720-23-000004"},{filed:"2023-02-18"},{start:"2022-01-02"}]){
     const p=matched(), base={...p.evidence.operating_cash,start:"2022-01-01"};
     const row={cik,period_end:p.period_end,metrics:{revenue:100,operating_income:35},evidence:{
       revenue:{...base,tag:"Revenues"},operating_income:{...base,tag:"OperatingIncomeLoss",...edit}}};
     const margin=vm.runInNewContext(source+";terminalMetric(report.rows[0],'margin')",{report:{...report,rows:[row]}});
     assert.equal(margin,null);
-    assert.equal(row.metrics.operating_income,35);
+    assert.equal(row.metrics.operating_income,edit.filed?null:35);
+    assert.equal(row.metrics.revenue,edit.filed?null:100);
   }
 });

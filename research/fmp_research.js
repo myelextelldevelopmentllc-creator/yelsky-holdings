@@ -1406,6 +1406,8 @@ function filingIssuerMatches(id,cik) {
 function publishedAnnualFacts(history,cik,cutoff) {
   const facts=new Map(),periods=new Set();
   if(!Array.isArray(history) || history.length>30) throw Error("Annual history unavailable.");
+  const bad=typeof filingDateConflicts==="function"?filingDateConflicts(history,
+    typeof publishedFilingDays!=="undefined"?publishedFilingDays:undefined):null;
   for(const h of history) {
     const end=h?.period_end;
     if(!publicFilingDay(end) || periods.has(end)) throw Error("Invalid or repeated fiscal period.");
@@ -1414,6 +1416,7 @@ function publishedAnnualFacts(history,cik,cutoff) {
     if(!filingIssuerMatches(h.cik,cik)) throw Error("Annual issuer mismatch.");
     for(const [key,receipt] of Object.entries(h.evidence||{})) {
       const value=h.values?.[key];
+      if(bad?.has(receipt?.accession)) continue;
       const url=publishedIndex(cik,receipt?.accession,receipt?.filed,cutoff);
       if(!url || receipt.filed<end || !/^[a-z][a-z_]{0,64}$/.test(key) ||
           typeof receipt.tag!=="string" || !/^[A-Za-z][A-Za-z0-9]{0,199}$/.test(receipt.tag) ||

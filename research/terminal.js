@@ -1,4 +1,132 @@
 // Independent terminal tools using the published dataset and explicit local inputs.
+// One EDGAR accession has one filing date, even across comparative periods,
+// different tags, joint filers, listings or a later download. Inspect all
+// receipts before filtering by period, field or cutoff. A new amendment has
+// its own accession. A missing optional date is not a competing claim.
+function filingDateConflicts(records, baseline, index = new Map()) {
+  const conflicts=new Set();
+  const aliases=["filed","filing_date","filingDate","filed_date","filedDate","shares_filed","sharesFiled"];
+  function receipt(r) {
+    const a=r?.accession;
+    if (typeof a!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(a)) return;
+    for (const field of aliases) {
+      const d=r[field];
+      if (d==null) continue;
+      const prior=index.get(a) ?? baseline?.get(a);
+      if (typeof d!=="string" || (prior!==undefined && prior!==d)) {
+        conflicts.add(a);
+        index.set(a,false);
+      } else if (prior===undefined) index.set(a,d);
+    }
+  }
+  function group(o) {
+    if (!o || typeof o!=="object") return;
+    for (const item of Object.values(o)) {
+      if (Array.isArray(item)) item.forEach(receipt);
+      else receipt(item);
+    }
+  }
+  function annual(r) {
+    group(r?.evidence);
+    group(r?.other_observations);
+    group(r?.comparative_facts);
+    group(r?.conflicting_observations);
+    group(r?.revenue_review?.observations);
+  }
+  for (const r of records) {
+    annual(r);
+    if (Array.isArray(r?.history)) r.history.forEach(annual);
+    receipt(r?.reported_shares);
+    receipt(r?.market_cap_provenance);
+    receipt(r?.quarterly_filing);
+    group(r?.quarterly_filing?.facts);
+    group(r?.quarterly_filing?.comparative_facts);
+    group(r?.quarterly_filing?.other_observations);
+    group(r?.quarterly_filing?.excluded_facts);
+    group(r?.trailing?.evidence);
+    group(r?.event_evidence);
+    group(r?.cash_basis?.periods);
+  }
+  return conflicts;
+}
+
+// Register the whole chunk set once. A later request is compared with this
+// publication but cannot rewrite it, or poison a subsequent clean request.
+const publishedFilingDays=new Map();
+
+function withoutConflictingYear(year,bad) {
+  if (!year || !bad.size) return year;
+  const conflicts=Object.entries(year.evidence||{}).filter(([,r])=>bad.has(r?.accession));
+  const review=year.revenue_review?.observations;
+  const hideReview=Array.isArray(review) && review.some(r=>bad.has(r?.accession));
+  if (!conflicts.length && !hideReview) return year;
+  const copy={...year};
+  if (hideReview) delete copy.revenue_review;
+  if (!conflicts.length) return copy;
+  copy.evidence={...year.evidence};
+  const key=year.metrics?"metrics":"values", fields={...year[key]};
+  for (const [name] of conflicts) {
+    delete copy.evidence[name];
+    if (Object.hasOwn(fields,name)) fields[name]=null;
+    if (name==="capex" || name==="operating_cash") fields.free_cash_flow=null;
+  }
+  copy[key]=fields;
+  return copy;
+}
+
+function consistentFilingHistory(row,history) {
+  const bad=filingDateConflicts([row,...history],publishedFilingDays);
+  return bad.size ? history.map(h=>withoutConflictingYear(h,bad)) : history;
+}
+
+function guardFilingDates(row,bad) {
+  if (!bad.size) return;
+  const invalid=r=>bad.has(r?.accession);
+  const rejected=list=>Array.isArray(list) && list.some(invalid);
+  let held=false;
+  const clean=withoutConflictingYear(row,bad);
+  if (clean!==row) {
+    held=true;
+    row.metrics=clean.metrics;
+    row.evidence=clean.evidence;
+    // Preserve immutable historical rankings. Withhold signals, derived
+    // metrics and defaults for all new scenarios using these annual totals.
+    row.accounting_checks=[];
+    const keys=new Set(Object.keys(row.selection?.values||{}));
+    for (const screen of Object.values(row.screens||{})) {
+      for (const key of Object.keys(screen?.components||{})) keys.add(key);
+      for (const key of Object.keys(screen?.signals||{})) keys.add(key);
+    }
+    withholdScreenInputs(row,keys);
+    if (row.model?.defaults) row.model={...row.model,defaults:Object.fromEntries(
+      Object.keys(row.model.defaults).map(k=>[k,null]))};
+  }
+  if (Array.isArray(row.history)) row.history=row.history.map(h=>withoutConflictingYear(h,bad));
+  const q=row.quarterly_filing;
+  if (invalid(q) || rejected(q?.facts) || rejected(q?.comparative_facts) || rejected(q?.other_observations)) {
+    row.quarterly_filing={status:"unavailable",reason:"conflicting_filing_dates"};
+    held=true;
+  }
+  if (invalid(row.reported_shares) || invalid(row.market_cap_provenance)) {
+    if (invalid(row.reported_shares)) row.reported_shares=null;
+    row.market_cap_provenance=row.market_cap_usd=row.market_cap_date=null;
+    held=true;
+  }
+  if (Object.values(row.trailing?.evidence||{}).some(rejected)) {
+    row.trailing={status:"unavailable",reason:"conflicting_filing_dates"};
+    held=true;
+  }
+  if (rejected(row.cash_basis?.periods)) {
+    withholdScreenInputs(row,["fcf_consistency","fcf_growth_1y"]);
+    held=true;
+  }
+  if (rejected(row.event_evidence)) {
+    row.event_evidence=row.event_evidence.filter(r=>!invalid(r));
+    held=true;
+  }
+  if (held) row.filing_date_conflict=true;
+}
+
 // The SEC snapshot uses "PaymentsToAcquirePropertyPlantAndEquipment" as
 // a positive outlay. A negative fact cannot support CFO minus that outlay.
 // Keep the signed payment and receipts intact. Never infer a corrected sign.
@@ -47,7 +175,7 @@ function terminalAnnualValues(period,cik) {
 }
 function terminalAnnualHistory(history,cik) {
   if (!report.sec_issuers) return history;
-  return history.map(period=>{
+  return consistentFilingHistory({cik},history).map(period=>{
     const values=terminalAnnualValues(period,cik ?? period?.cik);
     return values===period?.values?period:{...period,values};
   });
@@ -173,8 +301,10 @@ function guardAnnualCash(row) {
 
 }
 // Run once after all chunks load, before Scan, Brain or Graphite renders.
-if (typeof report !== "undefined" && report?.sec_issuers && Array.isArray(report.rows))
+if (typeof report !== "undefined" && report?.sec_issuers && Array.isArray(report.rows)) {
+  const bad=filingDateConflicts(report.rows,undefined,publishedFilingDays);
   report.rows.forEach(row => {
+    guardFilingDates(row,bad);
     guardAnnualCash(row);
     guardScanCash(row);
     // The monitor, its CSV, scan, chart and research brief share these rows.
@@ -185,6 +315,7 @@ if (typeof report !== "undefined" && report?.sec_issuers && Array.isArray(report
     else if (cap.filing_url && !shareFilingIndex(row,cap))
       row.reported_shares={...cap,filing_url:null};
   });
+}
 
 const terminalState = {
   selected: null,
@@ -959,6 +1090,8 @@ function renderTerminalSnapshot() {
     grid.append(card);
   });
   host.append(grid);
+  if (row.filing_date_conflict)
+    host.append(tn("p","Conflicting SEC filing dates. Affected figures and new calculations are withheld. Saved rankings are historical.","val-note"));
   if (report.sec_issuers && negativeAnnualPayment(row.metrics)) {
     host.append(tn("p", "Annual FCF withheld. The SEC filing reports a negative PP&E payment (" +
       money(row.metrics.capex) + "). Review the signed amount in Cash. Saved rankings and raw downloads are unchanged.", "val-note"));
@@ -3397,7 +3530,7 @@ function issuerAccounts(row, packet, before) {
       !annualPacketOwner(row,packet))
     throw Error("Issuer history does not match this publication.");
   // Do not substitute the embedded latest values when no eligible year remains.
-  const history=packet.history.map(h=>{
+  const history=consistentFilingHistory(row,packet.history).map(h=>{
     const evidence={};
     for (const [key,r] of Object.entries(h?.evidence||{})) {
       const stock=["assets","current_assets","property_plant_equipment","cash","debt_current","debt_noncurrent",
@@ -3637,7 +3770,10 @@ async function issuerAccountHistory(row) {
     throw Error("No published annual history for this CIK.");
   const response=await fetch(row.history_path,{mode:"same-origin",redirect:"error",credentials:"omit"});
   if (!response.ok) throw Error("Annual history unavailable.");
-  return response.json();
+  const packet=await response.json();
+  if (!annualPacketOwner(row,packet)) return packet;
+  const history=consistentFilingHistory(row,packet.history);
+  return history===packet.history?packet:{...packet,history};
 }
 
 function issuerAccountsPanel(row) {

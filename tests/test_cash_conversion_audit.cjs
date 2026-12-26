@@ -49,7 +49,10 @@ for(const bad of [NaN,Infinity,"1",-5,null,undefined]){
   assert.equal(measure("Free cash flow",y=>y.values.capex=bad).now,null);
   assert.equal(measure("PP&E payments",y=>y.values.capex=bad).change,null);
 }
-for(const patch of [{unit:"EUR"},{filed:report.as_of},{form:"10-Q"},{cik:"1"},{tag:"Assets"},
+// Same accession, incompatible dates for the two comparative columns.
+// A separate later filing still withholds only its outlay.
+assert.equal(audit(y=>y.evidence.capex.filed=report.as_of).length,0);
+for(const patch of [{unit:"EUR"},{filed:report.as_of,accession:"0001193125-26-999998"},{form:"10-Q"},{cik:"1"},{tag:"Assets"},
   {accession:"0001193125-26-999999"},{end:"2026-06-29"}]){
   const m=measure("Free cash flow",y=>Object.assign(y.evidence.capex,patch));
   assert.equal(m.now,null);

@@ -28,7 +28,7 @@ for(const change of [{accession:"0000000001-25-000456"},{filed:"2025-11-01"}]) {
   const result=review(changed);
   assert.equal(result.values.ROA,null);
   assert.equal(result.values.ROE,null);
-  assert.match(result.diagnostic.reason,/Different filings/);
+  assert.match(result.diagnostic.reason,change.filed?/Incomplete inputs/:/Different filings/);
   assert.equal(result.values["Long-term debt / equity"],1/3);
 }
 const shifted=input();

@@ -1235,6 +1235,8 @@ function annualReceipts(row,cutoff) {
   const validIssuer=id=>(typeof id==="string" || Number.isSafeInteger(id)) && /^\d{1,10}$/.test(id) && Number(id)>0;
   if(!day(cutoff) || !validIssuer(row.cik)) throw Error("Invalid issuer or cutoff.");
   const tags=statementTags(), knownTags=new Set(Object.values(tags).flat());
+  const bad=typeof filingDateConflicts==="function"?filingDateConflicts([row],
+    typeof publishedFilingDays!=="undefined"?publishedFilingDays:undefined):null;
   const series=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence,period_starts:row.period_starts}])
     .filter(h=>day(h?.period_end) && h.period_end<cutoff).sort((a,b)=>b.period_end.localeCompare(a.period_end));
   if(new Set(series.map(h=>h.period_end)).size!==series.length) throw Error("Duplicate fiscal years. Check filing versions.");
@@ -1247,7 +1249,7 @@ function annualReceipts(row,cutoff) {
     const period=h.period_end, lines=[], values={};
     for(const [section,items] of Object.entries(groups)) for(const key of items.split(" ")) {
       const receipt=h.evidence?.[key], value=h.values?.[key];
-      const ok=Number.isFinite(value) && day(receipt?.filed) && receipt.filed>=period && receipt.filed<cutoff &&
+      const ok=!bad?.has(receipt?.accession) && Number.isFinite(value) && day(receipt?.filed) && receipt.filed>=period && receipt.filed<cutoff &&
         typeof receipt.tag==="string" && /^[a-zA-Z][a-zA-Z0-9]*$/.test(receipt.tag) &&
         typeof receipt.accession==="string" && /^\d{10}-\d\d-\d{6}$/.test(receipt.accession) &&
         Number(receipt.accession.slice(0,10))>0 && Number(receipt.accession.slice(-6))>0;
