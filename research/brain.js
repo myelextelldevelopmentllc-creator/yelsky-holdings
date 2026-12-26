@@ -939,14 +939,27 @@ function brainFilingDigest(row, snapshot, before, threshold) {
   const q = row.quarterly_filing;
   const interim = q?.status === "available" && ["10-Q", "10-Q/A"].includes(q.form) &&
     Array.isArray(q.facts) && (q.cik == null || q.cik === cik);
-  function receipt(proof, value, period, tag) {
+  // Never combine an eligible numeric value with another period's source.
+  // The archived summaries used tag, accession and date only. Once a
+  // producer binds a value, require the whole annual identity to agree.
+  const conflicts = typeof filingDateConflicts === "function" ? filingDateConflicts([row]) : null;
+  function receipt(proof, value, period, tag, annual) {
     const url = publishedIndex(cik, proof?.accession, proof?.filed, before);
     if (!url || !publicFilingDay(period) || proof.filed < period || proof.tag !== tag ||
         !Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER ||
-        (proof.cik != null && proof.cik !== cik) ||
+        conflicts?.has(proof.accession) || proof.start != null ||
+        (proof.basis !== undefined && proof.basis !== "point_in_time") ||
+        (proof.end !== undefined && proof.end !== period) ||
+        (proof.cik !== undefined && proof.cik !== cik) ||
         (proof.taxonomy !== undefined && proof.taxonomy !== "us-gaap") ||
         (proof.unit !== undefined && proof.unit !== "USD") ||
-        (proof.currency !== undefined && proof.currency !== "USD")) return null;
+        (proof.currency !== undefined && proof.currency !== "USD") ||
+        (proof.form !== undefined && (annual ? !["10-K","10-K/A"].includes(proof.form) : proof.form !== q.form)) ||
+        (proof.source_url !== undefined && ![url,url+"l"].includes(proof.source_url))) return null;
+    if (annual && Object.hasOwn(proof,"value") && (
+        proof.value !== value || proof.end !== period || proof.cik !== cik ||
+        proof.taxonomy !== "us-gaap" || proof.unit !== "USD" || proof.currency !== "USD" ||
+        !["10-K","10-K/A"].includes(proof.form))) return null;
     return {period, value, url, filed:proof.filed, accession:proof.accession};
   }
   function quarter(key, tag) {
@@ -956,12 +969,14 @@ function brainFilingDigest(row, snapshot, before, threshold) {
     const [f] = rows;
     if (f.accession !== q.accession || f.filed !== q.filed || f.end !== q.period_end ||
         f.unit !== "USD" || f.basis !== "point_in_time" || f.start != null) return null;
-    const fact = receipt(f, f.value, f.end, tag);
+    const fact = receipt(f, f.value, f.end, tag, false);
     if (!fact || (q.source_url != null && ![fact.url, fact.url+"l"].includes(q.source_url))) return null;
     return fact;
   }
   const rows = balances.map(([key, tag, name]) => {
-    const annual = receipt(row.evidence?.[key], row.metrics?.[key], row.period_end, tag);
+    const annual = Object.hasOwn(row.annual_exclusions || {}, key) ||
+      Object.hasOwn(row.period_starts || {}, key) ? null :
+      receipt(row.evidence?.[key], row.metrics?.[key], row.period_end, tag, true);
     const interim = quarter(key, tag);
     const line = {key, name, tag, annual, interim, delta:null, percent:null, flagged:false};
     if (!annual || !interim) return {...line, reason:"Missing receipt"};
