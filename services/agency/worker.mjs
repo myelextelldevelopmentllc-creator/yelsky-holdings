@@ -9,7 +9,7 @@ function checkedRecord(value) {
 
 // Reject lookalike metadata rather than treating a misspelled field as
 // absent alongside conflicting, differently cased observations.
-function monthlyRecord(value,names) {
+function recordWithFields(value,names) {
   checkedRecord(value);
   for(const key of Object.keys(value)) {
     if(!names.includes(key) && names.some(k=>k.toLowerCase()===key.toLowerCase())) throw Error();
@@ -17,7 +17,7 @@ function monthlyRecord(value,names) {
   return value;
 }
 export function electricity(data,now=new Date()) {
-  const response=monthlyRecord(monthlyRecord(data,["response"]).response,["frequency","dateFormat","data"]);
+  const response=recordWithFields(recordWithFields(data,["response"]).response,["frequency","dateFormat","data"]);
   // Match the monthly US residential contract used by the Python collector.
   // Earlier API responses omitted these optional metadata fields.
   if(("frequency" in response && response.frequency!=="monthly") ||
@@ -25,7 +25,7 @@ export function electricity(data,now=new Date()) {
      !Array.isArray(response.data) || response.data.length>8) throw Error();
   const latest=now.toISOString().slice(0,7), rows=new Map(), seen=new Set();
   for(const r of response.data) {
-    monthlyRecord(r,["stateid","sectorid","stateDescription","sectorName","period","price","price-units"]);
+    recordWithFields(r,["stateid","sectorid","stateDescription","sectorName","period","price","price-units"]);
     if(typeof r.stateid!=="string" || typeof r.sectorid!=="string") throw Error();
     if(r.stateid!=="US"||r.sectorid!=="RES") continue;
     if(("stateDescription" in r && (typeof r.stateDescription!=="string" ||
@@ -53,7 +53,7 @@ function tradeField(row,field) {
   return Object.hasOwn(row,field)?row[field]:row[alternative];
 }
 export function trade(data) {
-  const rows=Array.isArray(data)?data:checkedRecord(data).Dataset;
+  const rows=Array.isArray(data)?data:recordWithFields(data,["Dataset"]).Dataset;
   if(!Array.isArray(rows)||rows.length<1||rows.length>5) throw Error();
   let found;
   for(const r of rows) {
