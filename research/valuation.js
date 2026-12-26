@@ -104,7 +104,28 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
   const history=reviewedStatementHistory(row,asOf);
   const groups=[['Income statement',[['Revenue','revenue'],['Cost of revenue','cost_of_revenue'],['Gross profit','gross_profit'],['Research and development','research_development'],['Selling, general and administrative','selling_general_administrative'],['Operating income','operating_income'],['Interest expense','interest_expense'],['Income before tax','pretax_income'],['Income tax expense','tax_expense'],['Net income','net_income']]],['Balance sheet',[['Cash and equivalents','cash'],['Current assets','current_assets'],['Property, plant and equipment, net','property_plant_equipment'],['Total assets','assets'],['Current liabilities','current_liabilities'],['Current portion of long-term debt','debt_current'],['Noncurrent long-term debt','debt_noncurrent'],['Total liabilities','liabilities'],["Stockholders’ equity",'equity'],['Retained earnings','retained_earnings']]],['Cash flow statement',[['Operating cash flow','operating_cash'],['Depreciation and amortization','depreciation_amortization'],['Capital expenditure (cash outlay)','capex'],['Investing cash flow','investing_cash'],['Financing cash flow','financing_cash'],['Free cash flow (CFO − capex)','free_cash_flow']]]];
   const sections=groups.map(([title,keys])=>({title,headers:['USD in millions',...history.map(h=>h.period_end||'Unavailable')],rows:keys.map(([name,key])=>({cells:[name,...history.map(h=>valueCell(key==="free_cash_flow"?publishedStatementFCF(h.values):h.values[key]))],total:['net_income','assets','liabilities','equity','free_cash_flow'].includes(key)}))}));
-  const balances=history.map(h=>{const v=h.values;return ['assets','liabilities','equity'].every(k=>Number.isFinite(v[k]))?v.assets-v.liabilities-v.equity:null;});
+  // Comparative periods can be revised unevenly. Three individually valid
+  // amounts do not prove that the same filing reported all three together.
+  const sec=typeof report!=="undefined" && report.sec_issuers;
+  const mixed=[], balances=history.map(h=>{
+    const keys=["assets","liabilities","equity"], v=h.values;
+    if(!keys.every(k=>Number.isFinite(v[k]))) return null;
+    if(sec) {
+      // reviewedStatementHistory has already checked identity, units, tags
+      // and fiscal end for each accepted line, including legacy receipts.
+      const proofs=keys.map(k=>h.evidence[k]);
+      if(!proofs.every(p=>p.accession===proofs[0].accession && p.filed===proofs[0].filed) ||
+         new Set(proofs.map(p=>p.form).filter(f=>f!=null)).size>1) {
+        mixed.push(h.period_end);
+        return null;
+      }
+    }
+    const difference=v.assets-v.liabilities-v.equity;
+    return Number.isFinite(difference)?difference:null;
+  });
+  if(sec) sections[1].note="Balance check requires one filing. "+
+    (mixed.length?"Different filings for "+mixed.join(", ")+". ":"")+
+    "Noncontrolling interests and other items may affect the difference.";
   sections[1].rows.push({cells:['Assets − liabilities − reported equity',...balances.map(v=>valueCell(v))],total:true});
   const assumptions={title:'Assumptions',headers:['Model input','Value','Basis'],rows:Object.entries(a).filter(([k])=>mode==='bridge'||!['da_ratio','capex_ratio','nwc_ratio'].includes(k)).map(([k,v])=>[k.replaceAll('_',' '),valueCell(k==='net_debt'&&!debtKnown||k==='shares'&&!sharesKnown?null:v,['net_debt'].includes(k)?'usd':k==='shares'?'shares':k==='years'?'number':k==='ev_ebitda_multiple'||k==='fcff_to_nopat'?'multiple':'percent'),'Editable scenario input; verify before use'])};
   sections.push(assumptions);
@@ -136,6 +157,7 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
   }
   if(row.market_cap_provenance){const p=row.market_cap_provenance;sources.push(['Market-cap source',p.source,p.estimated?'Estimated · not verified current diluted shares':'Provider/supplied input']);if(p.estimated)sources.push(['Share-count evidence',p.shares_date,'dei:EntityCommonStockSharesOutstanding',p.shares_filed,p.accession,p.filing_url],['Estimate adjustment','Price '+p.price_date+' · split multiplier '+p.split_adjustment+' · '+p.split_source],['Estimate limitation','Issuance, buybacks and conversions since the share date are not modeled.']);}
   sources.push(['Methodology','Historical values are selected SEC facts, not complete audited statements. Missing figures remain blank.']);
+  if(sec) sources.push(['Balance check',sections[1].note]);
   sources.push(['Historical FCF','Operating cash less a nonnegative PP&E payment. Signed payments stay as filed. Missing or unreconciled free cash flow is blank.']);
   if(typeof report!=="undefined" && report.sec_issuers) sources.push(['SEC coverage','Blank historical values include rejected filing receipts. Cash flow requires matching filings and consistent fiscal starts.']);
   sources.push(['Projection convention','Smooth annual growth, no seasonality; months use months/12 and the week uses 7/365.25 years. Not price forecasts or company guidance.']);
@@ -664,7 +686,10 @@ function renderValuationStudio(){
         terminalTab('filing');
       }));
     }
-    if(active==='Historical statements')for(const section of sections.slice(0,3))sectionsHost.append(renderFinancialTable(section));
+    if(active==='Historical statements') for(const section of sections.slice(0,3)) {
+      sectionsHost.append(renderFinancialTable(section));
+      if(section.note) sectionsHost.append(valElement("p",section.note,"val-note"));
+    }
     if(active==='Assumptions & forecast'){if(!eligible)sectionsHost.append(valElement('p','Generic DCF is unavailable for this company. Historical statements and sources remain accessible.','val-alert'));for(const s of sections.filter(s=>s.title==='DCF forecast'))sectionsHost.append(renderFinancialTable(s));}
     if(active==='Time-period projections'){
       sectionsHost.append(valElement('h3','Financial scenarios by time period'),valElement('p','Scenario start: '+report.as_of+' · Base SEC fiscal period: '+(row.period_end||'Unavailable')+'. Projections use the annual inputs in Assumptions & forecast, held constant across horizons.','val-note'));
