@@ -190,6 +190,42 @@ class PublicSeriesIntegrity(TestCase):
                 with self.subTest(metric=metric, value=value), self.assertRaises(ValueError):
                     publisher.validate({**self.report, "series": {**self.report["series"], metric: rows}})
 
+    def test_fred_decimal_text_is_checked_before_binary_rounding(self):
+        bad = {"DGS10": "1e-999", "DFF": "-1e-777", "DGS30": "100.00000000000000001",
+               "DGS2": "4.850000000000000001", "DGS3MO": "-100." + "0" * 40 + "1",
+               "DHHNGSP": "-0.010000000000000001", "DCOILBRENTEU": "1e-400"}
+
+        def response(url, params):
+            code = params["series_id"]
+            if code == "M2SL":
+                return {"observations": [{"date": "2026-10-01", "value": "23000.1"}]}
+            return {"observations": [{"date": "2026-11-30", "value": bad.get(code, "-145.25")},
+                                     {"date": "2026-11-29", "value": "."},
+                                     {"date": "2026-11-28", "value": "0.01"}]}
+
+        with mock.patch.object(feed, "fetch", side_effect=response), redirect_stdout(io.StringIO()) as output:
+            values = feed.public("FRED", "fixture")
+        self.assertEqual(values, {"wti": [("2026-11-28", 0.01), ("2026-11-30", -145.25)],
+                                  "m2": [("2026-10", 23000.1)]})
+        for code, raw in bad.items():
+            reason = "DailyRateScaleError" if code in ("DGS30", "DGS3MO") else "DailyPrecisionError"
+            self.assertIn(f"{feed.FRED[code]} {reason}", output.getvalue())
+            self.assertNotIn(raw, output.getvalue())
+
+    def test_economic_equivalents_and_adjacent_daily_limits(self):
+        day = "2026-11-30"
+        for metric in set(feed.PUBLIC["FRED"]) - {"m2"}:
+            for raw, expected in (("-100.000", -100), ("1e2", 100), ("-1e-2", -0.01),
+                                  ("0e-999", 0), ("4.850000000000000000", 4.85)):
+                self.assertEqual(feed.sample([(day, raw)], metric=metric), [(day, expected)])
+            for raw in ("1e-999999999999999999999", "1.99999999999999999999", "-0.0001"):
+                with self.subTest(metric=metric, raw=raw), self.assertRaises(ValueError):
+                    feed.sample([(day, raw)], metric=metric)
+        for raw in ("100.000000000000000001", "-100.000000000000000001"):
+            with self.assertRaises(feed.DailyRateScaleError):
+                feed.sample([(day, raw)], metric="fedFunds")
+        self.assertEqual(feed.sample([(day, "-1,200.00")], metric="wti"), [(day, -1200)])
+
     def test_eia_metadata_must_match_the_national_monthly_price(self):
         row = {"stateid": "US", "sectorid": "RES", "period": "2026-10",
                "price": "18.49", "price-units": "cents per kilowatthour"}
