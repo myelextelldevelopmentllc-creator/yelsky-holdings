@@ -834,12 +834,17 @@ function dealDirectoryPanel() {
   return panel;
 }
 
+function checkActionCutoff(asOf,before) {
+  const day=s=>typeof s==="string" && s>="1900-01-01" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  if (!day(asOf) || !day(before) || before>asOf) throw Error("Use a valid filing cutoff through "+asOf+".");
+  return day;
+}
+
 // Review the form metadata retained by recent_event_filings, not the private
 // transaction directory. A CIK groups disclosures, never deals or instruments.
 function actionReviewCases(rows,asOf,before) {
-  const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
-    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
-  if (!day(asOf) || !day(before) || before>asOf) throw Error("Use a valid filing cutoff through "+asOf+".");
+  const day=checkActionCutoff(asOf,before);
   const start=new Date(Date.parse(asOf)-90*86400000).toISOString().slice(0,10);
   if (before<=start) throw Error("Select a filing cutoff after the retained window starts on "+start+".");
   const forms=new Map([
@@ -904,6 +909,172 @@ function actionReviewCases(rows,asOf,before) {
   return {issuers,start,before,rejected,conflicts};
 }
 
+// Manually checked SEC source paths. Each update belongs to one instrument
+// and one action. Never infer a correction from a shared CIK or form suffix.
+function actionReceiptBook() {
+  function filing(cik,filed,form,accession,primary,exhibit) {
+    const base="https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/";
+    return {cik,filed,form,accession,index_url:base+accession+"-index.htm",primary_url:base+primary,
+      exhibit_url:exhibit?base+exhibit:""};
+  }
+  const nvMay=filing("0001045810","2024-05-22","8-K","0001045810-24-000113","nvda-20240522.htm","q1fy25pr.htm");
+  const nvJun=filing("0001045810","2024-06-07","8-K","0001045810-24-000144","nvda-20240607.htm");
+  const nvAug=filing("0001045810","2024-08-28","10-Q","0001045810-24-000264","nvda-20240728.htm");
+  const geJun=filing("0000040545","2021-06-21","8-K","0000040545-21-000040","ge-20210618.htm","ge-pressreleaseannouncingr.htm");
+  const geJul=filing("0000040545","2021-07-30","8-K","0001206774-21-001925","ge3936671-8k.htm");
+  const tcfOct=filing("0000019612","2020-10-26","8-K","0000019612-20-000191","tcf093020form8kearning.htm","tcf093020form8kexhibit.htm");
+  const tcfAmend=filing("0000019612","2020-10-28","8-K/A","0000019612-20-000193","tcf0930ormaearningsrel.htm","tcf0930ormex991release.htm");
+  const mainAug=filing("0001396440","2026-08-04","8-K","0001396440-26-000088","main-20260804.htm","main-q22026xdividendprxexx.htm");
+  const mainNov=filing("0001396440","2026-11-03","8-K","0001396440-26-000142","main-20261103.htm","main-q32026xdividendprxexx.htm");
+  const mainPaid=filing("0001396440","2026-11-05","8-K","0001396440-26-000156","main-20261105.htm","main-q32026xearningsreleas.htm");
+  const aqNov=filing("0001174169","2026-11-06","6-K","0001174169-26-000055","a2026q36k-earningsfilingco.htm","a2026q4-ex996xcommonandpre.htm");
+
+  const actions=[];
+  function add(action_id,issuer,ticker,instrument,terms,...editions) {
+    actions.push({action_id,issuer,ticker,instrument,...terms,editions});
+  }
+  const nvidia="NVIDIA Corporation", ge="General Electric Company";
+  add("NVDA-2024-split",nvidia,"NVDA","Common stock",{
+      action:"Forward split",new_shares:10,old_shares:1,announced:"2024-05-22",record_date:"2024-06-06",
+      effective_date:"2024-06-07",distribution_date:"2024-06-07",expected_trading_date:"2024-06-10"},
+    {...nvMay,evidence:"Announced",effectiveness:"Expected",distribution:"Scheduled",note:"Nine additional shares for each existing share, due after the market close."},
+    {...nvJun,evidence:"Effective",effectiveness:"Confirmed",distribution:"Scheduled",note:"The charter amendment took effect at 4:01 p.m. Eastern on June 7."},
+    {...nvAug,evidence:"Distribution confirmed",effectiveness:"Confirmed",distribution:"Confirmed",note:"Note 1 confirms delivery of nine additional shares after the June 7 close."});
+  add("NVDA-2024-dividend",nvidia,"NVDA","Common stock",{
+      action:"Cash dividend",currency:"USD",amount_per_share:"0.10",basis:"Pre-split common share",
+      alternate_currency:"USD",alternate_amount:"0.01",alternate_basis:"Post-split common share",
+      announced:"2024-05-22",record_date:"2024-06-11",scheduled_payment_date:"2024-06-28"},
+    {...nvMay,evidence:"Announced",note:"One quarterly dividend expressed on both share bases."});
+  add("GE-2021-split",ge,"GE","Common stock",{
+      action:"Reverse split",new_shares:1,old_shares:8,announced:"2021-06-18",approved:"2021-05-04",
+      effective_date:"2021-07-30",expected_trading_date:"2021-08-02"},
+    {...geJun,evidence:"Approved",effectiveness:"Expected",note:"Shareholders approved the split. Effectiveness was expected after the July 30 close."},
+    {...geJul,evidence:"Effective",effectiveness:"Confirmed",note:"The charter amendment took effect when accepted for filing."});
+
+  for(const [symbol,security,amount,basis] of [
+    ["TCF","Common stock","0.35","Common share"],
+    ["TCFCP","Depositary share · 1/1,000 of a 5.70% Series C preferred share","0.35625","Depositary share"]
+  ]) add(symbol+"-2020-dividend","TCF Financial Corporation",symbol,security,{
+      action:"Cash dividend",currency:"USD",amount_per_share:amount,basis,
+      announced:"2020-10-26",scheduled_payment_date:"2020-12-01"},
+    {...tcfOct,evidence:"Declared",record_date:"2020-11-16",note:"Quarterly dividend in the earnings release."},
+    {...tcfAmend,evidence:"Record date corrected",record_date:"2020-11-13",correction_announced:"2020-10-27",
+      note:"The 8-K/A changes only the record date from November 16 to November 13."});
+
+  // Both release tables state ex-dividend and record dates separately.
+  for(const [source,declared,ex_date,record_date,scheduled_payment_date,amount,kind] of [
+    [mainAug,"2026-08-03","2026-09-21","2026-09-21","2026-09-28","0.30","Supplemental"],
+    [mainAug,"2026-08-03","2026-10-08","2026-10-08","2026-10-15","0.265","Monthly"],
+    [mainAug,"2026-08-03","2026-11-06","2026-11-06","2026-11-13","0.265","Monthly"],
+    [mainAug,"2026-08-03","2026-12-08","2026-12-08","2026-12-15","0.265","Monthly"],
+    [mainNov,"2026-11-02","2026-12-18","2026-12-18","2026-12-28","0.30","Supplemental"],
+    [mainNov,"2026-11-02","2027-01-08","2027-01-08","2027-01-15","0.27","Monthly"],
+    [mainNov,"2026-11-02","2027-02-05","2027-02-05","2027-02-12","0.27","Monthly"],
+    [mainNov,"2026-11-02","2027-03-08","2027-03-08","2027-03-15","0.27","Monthly"]
+  ]) {
+    const releases=[{...source,evidence:"Declared",note:kind+" cash dividend."}];
+    if(scheduled_payment_date==="2026-09-28") releases.push({...mainPaid,evidence:"Payment confirmed in Q3",
+      note:"The quarterly results confirm the supplemental payment in Q3. The exact payment date remains the announced schedule."});
+    add("MAIN-"+scheduled_payment_date,"Main Street Capital Corporation","MAIN","Common stock",{
+      action:"Cash dividend",currency:"USD",amount_per_share:amount,basis:"Common share",announced:source.filed,
+      declared,record_date,ex_date,scheduled_payment_date},...releases);
+  }
+
+  const algonquin="Algonquin Power & Utilities Corp.";
+  add("AQN-2026-Q4",algonquin,"AQN","Common shares",{
+      action:"Cash dividend",currency:"USD",amount_per_share:"0.0650",basis:"Common share",
+      alternate_currency:"CAD",alternate_amount:"0.0907",alternate_basis:"Registered holder election per common share",
+      announced:"2026-11-06",record_date:"2026-12-31",scheduled_payment_date:"2027-01-15"},
+    {...aqNov,evidence:"Declared",note:"Registered holders may elect Canadian dollars. Only one amount is payable."});
+  for(const [series,amount] of [["A","0.41100"],["D","0.42831"]]) {
+    const ticker="AQN.PR."+series;
+    add(ticker+"-2026-Q4",algonquin,ticker,"Series "+series+" preferred shares",{
+        action:"Cash dividend",currency:"CAD",amount_per_share:amount,basis:"Series "+series+" preferred share",
+        announced:"2026-11-06",record_date:"2026-12-15",scheduled_payment_date:"2026-12-31"},
+      {...aqNov,evidence:"Declared",note:"Quarterly preferred dividend."});
+  }
+  return actions;
+}
+
+function actionReceiptRows(asOf,before,{query="",kind="",history=false}={}) {
+  checkActionCutoff(asOf,before);
+  const text=query.trim().toUpperCase(), cik=/^\d{1,10}$/.test(text)?text.padStart(10,"0"):null;
+  const rows=[];
+  for(const {editions,...terms} of actionReceiptBook()) {
+    if(kind && terms.action!==kind) continue;
+    const eligible=editions.filter(e=>e.filed<before);
+    if(!eligible.length || text && text!==terms.ticker && cik!==eligible[0].cik) continue;
+    for(const [i,source] of eligible.entries()) {
+      const latest=i===eligible.length-1;
+      if(!history && !latest) continue;
+      rows.push({filed_before:before,...terms,...source,edition:latest?"Latest by cutoff":"Earlier filing",
+        prior_accession:eligible[i-1]?.accession||"",prior_index:eligible[i-1]?.index_url||"",
+        original_index:eligible[0].index_url});
+    }
+  }
+  return rows.sort((a,b)=>b.filed.localeCompare(a.filed)||a.ticker.localeCompare(b.ticker)||a.action_id.localeCompare(b.action_id));
+}
+
+function actionReceiptCSV(rows) {
+  const fields=["filed_before","action_id","cik","ticker","issuer","instrument","action","evidence","edition",
+    "currency","amount_per_share","basis","alternate_currency","alternate_amount","alternate_basis",
+    "new_shares","old_shares","announced","approved","declared","correction_announced","record_date","ex_date",
+    "scheduled_payment_date","effective_date","effectiveness","distribution_date","distribution","expected_trading_date",
+    "filed","form","accession","prior_accession","prior_index","index_url","primary_url","exhibit_url","original_index","note"];
+  return [fields,...rows.map(row=>fields.map(key=>row[key]??""))];
+}
+
+function actionReceiptTable(rows) {
+  function stack(head,...lines) {
+    const cell=tn("div");
+    const title=tn("strong");
+    title.append(head);
+    cell.append(title);
+    for(const line of lines.filter(Boolean)) {
+      const div=tn("div");
+      div.append(line);
+      cell.append(div);
+    }
+    return cell;
+  }
+  function link(text,url) {
+    if(!url) return null;
+    const a=tn("a",text+" ↗");
+    a.href=url;
+    a.style.whiteSpace="nowrap";
+    a.target="_blank";
+    a.rel="noopener noreferrer";
+    return a;
+  }
+  function dated(label,value) {
+    if(!value) return null;
+    const line=tn("span",label+" "), time=tn("time",value);
+    time.dateTime=value;
+    time.style.whiteSpace="nowrap";
+    line.append(time);
+    return line;
+  }
+  return terminalTable(["Security at filing","Terms","Dates","Evidence at cutoff","SEC source"],rows.map(r=>{
+    const terms=r.amount_per_share?r.currency+" "+r.amount_per_share+" · "+r.basis:r.new_shares+" new for "+r.old_shares+" old";
+    const alternate=r.alternate_amount && r.alternate_currency+" "+r.alternate_amount+" · "+r.alternate_basis;
+    return [
+      stack(r.ticker,r.instrument,r.issuer,"CIK "+r.cik),
+      stack(r.action,terms,alternate),
+      stack(dated("Announced",r.announced),dated("Approved",r.approved),dated("Declared",r.declared),
+        dated("Correction announced",r.correction_announced),dated("Record",r.record_date),
+        dated("Ex-dividend",r.ex_date),dated("Scheduled pay",r.scheduled_payment_date),
+        dated(r.effectiveness==="Confirmed"?"Effective":"Expected effective",r.effective_date),
+        dated(r.distribution==="Confirmed"?"Distributed":"Scheduled distribution",r.distribution_date),
+        dated("Expected adjusted trading",r.expected_trading_date)),
+      stack(r.evidence,r.edition,r.note),
+      stack(dated(r.form+" ·",r.filed),link(r.accession,r.index_url),link("Filing",r.primary_url),link("Exhibit",r.exhibit_url),
+        link("Prior "+r.prior_accession,r.prior_index),
+        r.prior_index && r.prior_index!==r.original_index && link("Original index",r.original_index))
+    ];
+  }));
+}
+
+
 function actionReviewPanel(selected) {
   const panel=tn("details",undefined,"health-section");
   panel.id="action-review";
@@ -914,7 +1085,7 @@ function actionReviewPanel(selected) {
   date.value=date.max=report.as_of;
   query.type="search";
   query.placeholder="Ticker or CIK";
-  for (const [title,value] of [["All candidates","all"],["With amendments","amended"],
+  for (const [title,value] of [["All candidates","all"],["Splits and dividends","receipts"],["With amendments","amended"],
       ["No earlier base form retained","gap"],["Merger proxy","proxy"],["Multiple filing types","multiple"]])
     focus.add(new Option(title,value));
   for (const [text,input] of [["Action filings before",date],["Review issuer",query],["Evidence filter",focus]]) {
@@ -923,8 +1094,37 @@ function actionReviewPanel(selected) {
     controls.append(label);
     input.oninput=()=>draw(0);
   }
-  controls.append(tb("Model issuer",()=>{query.value=selected.cik;draw(0);}),
-    tb("Reset review",()=>{query.value="";focus.value="all";date.value=report.as_of;draw(0);}));
+  const receiptControls=tn("div",undefined,"monitor-controls"), kind=tn("select"), history=tn("input");
+  const typeLabel=tn("label","Action type "), historyLabel=tn("label");
+  for(const name of ["","Cash dividend","Forward split","Reverse split"]) kind.add(new Option(name||"All actions",name));
+  history.type="checkbox";
+  typeLabel.append(kind);
+  historyLabel.append(history," Show earlier filings");
+  kind.oninput=history.onchange=()=>draw(0);
+  receiptControls.append(typeLabel,historyLabel);
+  const intro=tn("p",undefined,"val-note");
+  const switchView=tb("Splits and dividends",()=>{
+    focus.value=focus.value==="receipts"?"all":"receipts";
+    draw(0);
+  });
+  controls.append(switchView,
+    tb("Model issuer",()=>{query.value=selected.cik;draw(0);}),
+    tb("Reset review",()=>{
+      query.value=kind.value="";
+      history.checked=false;
+      focus.value="all";
+      if(!date.readOnly) date.value=report.as_of;
+      draw(0);
+    }));
+  function receipts() {
+    const rows=actionReceiptRows(report.as_of,date.value,{query:query.value,kind:kind.value,history:history.checked});
+    const count=new Set(rows.map(r=>r.action_id)).size;
+    status.textContent=rows.length?count+" action"+(count===1?"":"s")+" · "+rows.length+" filing record"+
+      (rows.length===1?"":"s")+" · Filed before "+date.value+".":"No matching action filed before "+date.value+".";
+    if(!rows.length) return;
+    const download=tb("Export action receipts",()=>terminalCSV(actionReceiptCSV(rows),"action-receipts-before-"+date.value+".csv"));
+    queue.append(download,actionReceiptTable(rows));
+  }
   function inspect(issuer) {
     review.replaceChildren();
     const heading=tn("h4",issuer.name+" · CIK "+issuer.cik);
@@ -974,7 +1174,13 @@ function actionReviewPanel(selected) {
     review.replaceChildren();
     status.textContent="";
     if (!panel.open) return;
+    receiptControls.hidden=focus.value!=="receipts";
+    switchView.textContent=receiptControls.hidden?"Splits and dividends":"Restructuring filings";
+    intro.textContent=receiptControls.hidden?
+      "SEC EDGAR · S-4, 425, DEFM14A and 13E-3 filings and supported amendments. Current reports provide context only. Each CIK groups filings only. Earlier base counts refer to the same form type, without a verified amendment link. Up to 10 recent filings per issuer in the 90-day snapshot. Missing originals may fall outside that selection.":
+      "Selected SEC filings across years. Search by historical ticker for one security or CIK for all its classes. Dates and amounts follow the issuer. Missing dates were not stated. Scheduled payments and trading dates do not confirm settlement or trading. No adjustments are applied.";
     try {
+      if(!receiptControls.hidden) return receipts();
       if (snapshot?.before!==date.value) snapshot=actionReviewCases(report.rows,report.as_of,date.value);
     } catch(e) {status.textContent=e.message;return;}
     const text=query.value.trim().toUpperCase();
@@ -1008,9 +1214,8 @@ function actionReviewPanel(selected) {
           [...counts].map(([form,n])=>form+" × "+n).join(" · "),i.amendments,i.gaps,i.filings.length-i.candidates.length];
       })));
   }
-  panel.append(tn("summary","Corporate actions · Review restructuring filings"),
-    tn("p","SEC EDGAR · S-4, 425, DEFM14A and 13E-3 filings and supported amendments. Current reports provide context only. Each CIK groups filings only. Earlier base counts refer to the same form type, without a verified amendment link. Up to 10 recent filings per issuer in the 90-day snapshot. Missing originals may fall outside that selection.","val-note"),
-    controls,status,review,queue);
+  panel.append(tn("summary","Corporate actions · Restructuring filings, splits and dividends"),
+    intro,controls,receiptControls,status,review,queue);
   panel.ontoggle=()=>draw(0);
   return panel;
 }
