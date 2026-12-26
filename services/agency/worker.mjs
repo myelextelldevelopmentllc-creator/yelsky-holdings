@@ -3,25 +3,41 @@
 // String([value]) would otherwise turn an array into a plausible observation.
 function checkedRecord(value) {
   if(!value || typeof value!=="object" || Array.isArray(value) ||
-     Object.hasOwn(value,"error") || Object.hasOwn(value,"errors")) throw Error();
+     Object.keys(value).some(key=>/^errors?$/i.test(key))) throw Error();
   return value;
 }
 
+// Reject lookalike metadata rather than treating a misspelled field as
+// absent alongside conflicting, differently cased observations.
+function monthlyRecord(value,names) {
+  checkedRecord(value);
+  for(const key of Object.keys(value)) {
+    if(!names.includes(key) && names.some(k=>k.toLowerCase()===key.toLowerCase())) throw Error();
+  }
+  return value;
+}
 export function electricity(data,now=new Date()) {
-  const response=checkedRecord(checkedRecord(data).response);
+  const response=monthlyRecord(monthlyRecord(data,["response"]).response,["frequency","dateFormat","data"]);
   // Match the monthly US residential contract used by the Python collector.
   // Earlier API responses omitted these optional metadata fields.
   if(("frequency" in response && response.frequency!=="monthly") ||
      ("dateFormat" in response && response.dateFormat!=="YYYY-MM") ||
      !Array.isArray(response.data) || response.data.length>8) throw Error();
-  const latest=now.toISOString().slice(0,7), rows=new Map();
+  const latest=now.toISOString().slice(0,7), rows=new Map(), seen=new Set();
   for(const r of response.data) {
-    checkedRecord(r);
-    if(r.stateid!=="US"||r.sectorid!=="RES"||r.price==null||r.price==="") continue;
+    monthlyRecord(r,["stateid","sectorid","stateDescription","sectorName","period","price","price-units"]);
+    if(typeof r.stateid!=="string" || typeof r.sectorid!=="string") throw Error();
+    if(r.stateid!=="US"||r.sectorid!=="RES") continue;
+    if(("stateDescription" in r && (typeof r.stateDescription!=="string" ||
+         !/^(United States|U\.?S\.?( Total)?)$/i.test(r.stateDescription))) ||
+       ("sectorName" in r && (typeof r.sectorName!=="string" || !/^residential$/i.test(r.sectorName))) ||
+       typeof r.period!=="string" || !/^20\d\d-(0[1-9]|1[0-2])$/.test(r.period) ||
+       r.period>latest || seen.has(r.period)) throw Error();
+    seen.add(r.period);
+    if(r.price==null||r.price==="") continue;
     if(r["price-units"]!=="cents per kilowatthour"||
-       typeof r.period!=="string"||!/^20\d\d-(0[1-9]|1[0-2])$/.test(r.period)||r.period>latest||
        (typeof r.price!=="number" && typeof r.price!=="string")||
-       !/^[0-9]{1,3}(?:\.\d+)?$/.test(String(r.price))||Number(r.price)<=0||rows.has(r.period)) throw Error();
+       !/^[0-9]{1,3}(?:\.\d+)?$/.test(String(r.price))||Number(r.price)<=0) throw Error();
     rows.set(r.period,Number(r.price));
   }
   const sorted=[...rows].sort(([a],[b])=>a.localeCompare(b)).slice(-6);
@@ -31,6 +47,7 @@ export function electricity(data,now=new Date()) {
 
 function tradeField(row,field) {
   const alternative=field[0].toLowerCase()+field.slice(1);
+  if(Object.keys(row).some(k=>k.toLowerCase()===field.toLowerCase() && k!==field && k!==alternative)) throw Error();
   if(Object.hasOwn(row,field) && Object.hasOwn(row,alternative) &&
      row[field]!==row[alternative]) throw Error();
   return Object.hasOwn(row,field)?row[field]:row[alternative];
@@ -38,18 +55,22 @@ function tradeField(row,field) {
 export function trade(data) {
   const rows=Array.isArray(data)?data:checkedRecord(data).Dataset;
   if(!Array.isArray(rows)||rows.length<1||rows.length>5) throw Error();
-  let found=false;
+  let found;
   for(const r of rows) {
     checkedRecord(r);
     const economy=tradeField(r,"ReportingEconomyCode");
     const year=tradeField(r,"Year");
     const value=tradeField(r,"Value");
     if(tradeField(r,"IndicatorCode")==="ITS_MTV_AX" &&
-       [0,"0","000"].includes(economy) && [2023,"2023"].includes(year) &&
-       (typeof value==="number" || (typeof value==="string" && /^[0-9]+(?:\.\d+)?$/.test(value))) &&
-       Number.isFinite(Number(value)) && Number(value)>0) found=true;
+       [0,"0","000"].includes(economy) && [2023,"2023"].includes(year)) {
+      // A point probe must bind one unique observation. More than one
+      // matching row could represent different dimensions or revisions.
+      if(found!==undefined) throw Error();
+      found=(typeof value==="number" || (typeof value==="string" && /^[0-9]+(?:\.\d+)?$/.test(value))) &&
+            Number.isFinite(Number(value)) && Number(value)>0;
+    }
   }
-  return found;
+  return found===true;
 }
 async function read(url,headers,parse) {
   try {
