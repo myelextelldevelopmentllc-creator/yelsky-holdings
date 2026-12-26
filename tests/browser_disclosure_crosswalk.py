@@ -66,7 +66,7 @@ def examine(page, width):
         comparison.scroll_into_view_if_needed()
         page.screenshot(path=args.screenshots/f"issuer-directory-{width}.png")
     search.fill("RPID")
-    expect(view).to_contain_text("6 linked SEC observations")
+    expect(view).to_contain_text("7 linked SEC observations")
     expect(trigger).to_have_attribute("aria-expanded", "false")
     trigger.click()
     expect(view).not_to_contain_text("AATD")
@@ -74,7 +74,11 @@ def examine(page, width):
     expect(view).to_contain_text("Exchange notice signed")
     expect(row).to_contain_text("Only earlier")
     removal = download(page, export)
-    assert len(removal["issuer_disclosures"]) == 6
+    assert len(removal["issuer_disclosures"]) == 7
+    cert, = (r for r in removal["issuer_disclosures"] if r["form"] == "15-12G")
+    assert cert["kind"] == "Registration" and cert["filed"] is None and cert["accepted"] is None
+    assert cert["symbol"] == "" and cert["published"] == "2026-12-21"
+    expect(view).to_contain_text("Form 15 certification signed")
     ex, = (r for r in removal["issuer_disclosures"] if r["form"] == "25-NSE")
     assert ex["filed"] is None and ex["accepted"] is None
     assert ex["cik"] == "0001380106" and ex["filer_cik"] == "0001354457"

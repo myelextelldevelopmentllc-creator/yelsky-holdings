@@ -869,13 +869,13 @@ function disclosedLifecycle(before, through, cik = "") {
     // A Form 25 signature and a directory stamp cannot supply a filing timestamp.
     const date_source = verification === "SEC index" ? index :
       verification === "SEC submission header" ? root + accession + ".txt" : directory;
-    for (const [kind, status, event_date, section, description] of observations) {
+    for (const [kind, status, event_date, section, description, venue = ""] of observations) {
       rows.push({...entity, kind, status, event_date, section, description,
-        form, published, filed:exchange ? null : published,
+        form, published, filed:verification === "SEC directory" ? null : published,
         accepted:time ? published + " " + time : null,
         accession, document, source:root + document, index, verification, date_source,
         filer_cik:filerCik,
-        filer:exchange ? "Nasdaq Stock Market LLC" : entity.issuer});
+        filer:exchange ? "Nasdaq Stock Market LLC" : entity.issuer, venue});
     }
   }
 
@@ -958,6 +958,26 @@ function disclosedLifecycle(before, through, cik = "") {
     ["Suspension", "Issuer confirmed", "2026-09-08", "Cover footnote",
       "BioXcel reported that Nasdaq trading stopped and OTC Pink trading began under BTAIQ. It reported no Nasdaq Form 25 as of this filing."]
   ]);
+  // These are the issuer's later accounts of separate events. Do not
+  // backdate public availability to the halt, exchange filing or split.
+  const amaze = {cik:"0001880343", issuer:"Amaze Holdings, Inc.", symbol:"AMZE"};
+  const venueNote = "NYSE American Delisting and OTC Quotation";
+  receipt(amaze, "0001493152-26-051840", "form10-q.htm", "2026-11-13", "17:18:35", [
+    ["Suspension", "Trading halt reported", "2026-07-13", venueNote,
+      "NYSE Regulation halted the common stock over its low price. A halt is distinct from removal.", "NYSE American"],
+    ["Split", "Reverse split effective", "2026-07-24", venueNote,
+      "Amaze effected a 1-for-8 reverse split and reported regaining listing compliance on July 27.", "NYSE American"],
+    ["Suspension", "Immediate suspension notice", "2026-09-29", venueNote,
+      "NYSE American notified Amaze of suspension and delisting proceedings. The issuer reported no appeal.", "NYSE American"],
+    ["Form 25", "Exchange filing reported", "2026-10-01", venueNote,
+      "The issuer reported the exchange’s Form 25 filing. The source here is the issuer’s later 10-Q.", "NYSE American"],
+    ["Delisting", "Effective date confirmed by issuer", "2026-10-12", venueNote,
+      "Amaze identified October 12 as the effective date of removal of its common stock from NYSE American.", "NYSE American"],
+    ["Venue", "Quotation reported", null, venueNote,
+      "Amaze reported quotation under AMZE. The first quotation day and trading volume are not established.", "OTC Pink"],
+    ["Venue", "Application pending at disclosure", "2026-11-03", venueNote,
+      "The issuer applied for quotation and reported no decision by the date of the 10-Q.", "OTCID Basic Market"]
+  ], "10-Q");
   receipt(rapid, "0001104659-26-128328", "tm2629893d1_8k.htm", "2026-11-16", "16:14:35", [
     ["Deal", "Agreement signed", "2026-11-16", "Item 1.01",
       "Rapid, Merck KGaA of Darmstadt, Germany, and EMD Holdings NewCo II agreed to a transaction including a conditional cash tender at $0.75 per Class A or B share."]
@@ -997,12 +1017,30 @@ function disclosedLifecycle(before, through, cik = "") {
     ["Form 25", "Exchange notice signed", "2026-12-09", "Notification of removal · Class A",
       "Nasdaq signed a Class A common stock notice under 17 CFR 240.12d2-2(a)(3). The XML gives no effective delisting or deregistration date."]
   ], "25-NSE", "SEC directory");
+  const leslie = {cik:"0001821806", issuer:"Leslie’s, Inc.", symbol:"LESL"};
+  const annual = ["0001193125-26-498520", "lesl-20261003.htm", "2026-12-16", "08:00:47"];
+  receipt(leslie, ...annual, [
+    ["Suspension", "Issuer confirmed", "2026-10-06", "Cover and Nasdaq Delisting",
+      "Leslie’s reported that trading of its common stock under LESL on Nasdaq was suspended.", "Nasdaq Global Select Market"],
+    ["Form 25", "Exchange filing reported", "2026-12-11", "Cover and Nasdaq Delisting",
+      "The 10-K reports the Nasdaq Form 25 filing. The exchange submission is a separate record.", "Nasdaq Global Select Market"],
+    ["Delisting", "Prospective at disclosure", null, "Cover and Nasdaq Delisting",
+      "The company expected removal ten calendar days after the notice. The filing does not confirm completion or a final Section 12(b) deregistration day.", "Nasdaq Global Select Market"]
+  ], "10-K");
+  receipt({...leslie, symbol:"LESLQ"}, ...annual, [
+    ["Venue", "Trading began", "2026-10-06", "Cover",
+      "The company reported that its common stock began trading under LESLQ on OTC Markets Group’s Pink Limited Market.", "Pink Limited Market"]
+  ], "10-K");
   receipt(bx, "0001104659-26-139112", "tm2632303d1_8k.htm", "2026-12-18", "16:05:22", [
     ["Name", "FINRA processing reported", "2026-11-24", "Items 5.03 and 8.01",
       "BX Liquidation reported that FINRA processed its name change effective November 24. The OTC Pink symbol remained BTAIQ."],
     ["Symbol", "Plan effective", "2026-12-17", "Items 1.03 and 8.01",
       "The plan cancelled common shares except as evidence of a distribution right. The issuer said OTC Pink quotation would end. No last trade is established."]
   ], "8-K", "SEC submission header");
+  receipt({...rapid, symbol:""}, "0001193125-26-504224", "d191311d1512g.htm", "2026-12-21", null, [
+    ["Registration", "Form 15 certification signed", "2026-12-21", "Class A common stock · certifications",
+      "Rapid invoked Rules 12g-4(a)(1) and 12h-3(b)(1)(i) for Class A shares. This does not establish a last trade, exchange removal day or completed deregistration."]
+  ], "15-12G", "SEC directory");
   receipt(aatd, "0001193125-26-504504", "d208851d8k.htm", "2026-12-21", "09:25:08", [
     ["Symbol", "Cover observation", null, "Cover and Item 8.01",
       "Serapha Bio, formerly Boundless Bio, showed AATD on the Nasdaq Capital Market. The cover does not establish the first trading day."]
@@ -1024,19 +1062,27 @@ function disclosedLifecycle(before, through, cik = "") {
   return rows.sort((a, b) => a.published.localeCompare(b.published));
 }
 
+function lifecycleKinds() {
+  return ["", "Deal", "Distribution", "Split", "Name", "Symbol", "Suspension", "Form 25",
+    "Delisting", "Venue", "Registration"];
+}
+
 function lifecycleSelection(before, through, query = "", kind = "", order = "Publication") {
   if (typeof query !== "string" || query.length > 120 ||
-      !["", "Deal", "Distribution", "Split", "Name", "Symbol", "Suspension", "Form 25"].includes(kind) ||
+      !lifecycleKinds().includes(kind) ||
       !["Publication", "Event day"].includes(order))
     throw Error("Check the issuer, event type and order.");
   const match = query.trim().toUpperCase();
-  const numeric = /^\d+$/.test(match);
+  const accession = /^(\d{10})(?:-(\d\d)-|(\d\d))(\d{6})$/.exec(match);
+  const document = accession && [accession[1],accession[2]||accession[3],accession[4]].join("-");
+  const numeric = !document && /^\d+$/.test(match);
   const eligible = disclosedLifecycle(before, through, numeric ? match : "");
   // Resolve aliases only inside the eligible disclosures. Keep an exchange
   // notice for a matched issuer even when the notice does not give a ticker.
   const issuers = new Set(eligible.filter(r => !match || numeric || r.symbol === match ||
     r.issuer.toUpperCase().includes(match)).map(r => r.cik));
-  const events = eligible.filter(r => issuers.has(r.cik) && (!kind || r.kind === kind));
+  const events = eligible.filter(r => (document ? r.accession === document : issuers.has(r.cik)) &&
+    (!kind || r.kind === kind));
   if (order === "Event day")
     events.sort((a, b) => (a.event_date || "9999-12-31").localeCompare(b.event_date || "9999-12-31"));
   const visible = new Set(events.map(r => r.cik));
@@ -1075,9 +1121,9 @@ function lifecyclePanel() {
   through.type = "date";
   through.max = through.value = before;
   query.type = "search";
-  query.placeholder = "Ticker, name or CIK";
+  query.placeholder = "Ticker, name, CIK or accession";
   query.maxLength = 120;
-  for (const value of ["", "Deal", "Distribution", "Split", "Name", "Symbol", "Suspension", "Form 25"])
+  for (const value of lifecycleKinds())
     kind.add(new Option(value || "All events", value));
   for (const value of ["Publication", "Event day"]) order.add(new Option(value, value));
   for (const [title, input] of [["Public through", through], ["Issuer history", query],
@@ -1137,7 +1183,7 @@ function lifecyclePanel() {
           stack(r.published, r.filed ? "Filed " + r.filed : "Filing day unverified",
             r.accepted ? "Accepted " + r.accepted.slice(11) : "Acceptance time unverified", r.verification),
           stack(r.symbol || "No symbol stated", r.issuer, "CIK " + r.cik),
-          stack(r.kind, r.status, r.event_date || "Date unstated"),
+          stack(r.kind, r.status, r.event_date || "Date unstated", ...(r.venue ? [r.venue] : [])),
           r.description,
           stack(r.form, r.section, "Filer · " + r.filer + " · " + r.filer_cik, ...links)
         ];
@@ -1157,7 +1203,7 @@ function lifecyclePanel() {
     }
   }
   panel.append(tn("summary", "Corporate events · distributions, mergers and listings"),
-    tn("p", "Selected SEC disclosures across issuers. No import required. Search a ticker or name to follow its issuer CIK across eligible filings. This review leaves listings, prices and forecasts unchanged.", "val-note"),
+    tn("p", "Selected SEC disclosures across issuers. No import required. Search a ticker or name to follow its issuer CIK, or an exact accession for a single filing. This review leaves listings, prices and forecasts unchanged.", "val-note"),
     tn("p", "SEC evidence must be public before " + before + " and by the selected day. Directory checks use the report day. Acceptance times follow EDGAR. Same-day rows may lack a confirmed sequence.", "val-note"),
     controls, status, output);
   panel.ontoggle = () => { if (panel.open) draw(); };

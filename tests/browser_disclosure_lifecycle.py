@@ -78,7 +78,7 @@ def check(browser, origin, width):
         before = cutoff.input_value()
         assert before == cutoff.get_attribute("max") and before in {"2026-12-19", "2026-12-25"}
         latest = before == "2026-12-25"
-        count = 40 if latest else 33
+        count = 52 if latest else 44
         expect(panel.get_by_role("status")).to_contain_text(f"{count} events")
         expect(region.locator("tbody tr")).to_have_count(count)
         assert region.evaluate("r => r.getAttribute('tabindex') === '0'")
@@ -91,9 +91,42 @@ def check(browser, origin, width):
             page.wait_for_function("document.querySelector('#disclosure-lifecycle [role=region]').scrollLeft > 0")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         events = capture(export, count)
-        assert len({r["accession"] for r in events}) == (26 if latest else 24)
-        assert len({r["source"] for r in events}) == (27 if latest else 25)
+        assert len({r["accession"] for r in events}) == (29 if latest else 26)
+        assert len({r["source"] for r in events}) == (30 if latest else 27)
 
+        query.fill("000149315226051840")
+        cutoff.fill("2026-11-12")
+        expect(export).to_be_disabled()
+        cutoff.fill("2026-11-13")
+        kind.select_option("Delisting")
+        delist, = capture(export, 1)
+        assert (delist["event_date"], delist["venue"], delist["published"]) == (
+            "2026-10-12", "NYSE American", "2026-11-13")
+        kind.select_option("Venue")
+        quoted, pending = capture(export, 2)
+        assert not quoted["event_date"] and quoted["venue"] == "OTC Pink"
+        assert pending["venue"] == "OTCID Basic Market" and "pending" in pending["status"]
+        query.fill("LESLQ")
+        expect(export).to_be_disabled()
+        cutoff.fill(before)
+        otc, = capture(export, 1)
+        assert (otc["symbol"], otc["venue"], otc["event_date"]) == ("LESLQ", "Pink Limited Market", "2026-10-06")
+        kind.select_option("Suspension")
+        halt, = capture(export, 1)
+        assert halt["symbol"] == "LESL" and halt["event_date"] == otc["event_date"]
+        kind.select_option("Delisting")
+        planned, = capture(export, 1)
+        assert planned["status"] == "Prospective at disclosure" and not planned["event_date"]
+        kind.select_option("Registration")
+        query.fill("RPID")
+        if latest:
+            certified, = capture(export, 1)
+            assert not certified["accepted"] and not certified["filed"] and not certified["symbol"]
+            assert certified["published"] == "2026-12-21" and certified["form"] == "15-12G"
+            cutoff.fill("2026-12-20")
+        expect(export).to_be_disabled()
+        kind.select_option("")
+        cutoff.fill(before)
         query.fill("1782303")
         if latest:
             expect(panel).to_contain_text("BOLD · Serapha Bio, Inc.")

@@ -46,18 +46,21 @@ test("all document dates, issuer archive paths and acceptance evidence are indep
     ["2026-06-23", "0001193125-26-278570", "08:30:21", 1],
     ["2026-08-28", "0001193125-26-374787", "17:25:54", 1],
     ["2026-10-30", "0001104659-26-120737", "17:15:18", 1],
+    ["2026-11-13", "0001493152-26-051840", "17:18:35", 7],
     ["2026-11-16", "0001104659-26-128328", "16:14:35", 1],
     ["2026-11-17", "0001104659-26-129119", "17:00:04", 1],
     ["2026-12-01", "0001193125-26-482926", "07:33:24", 1],
     ["2026-12-07", "0001193125-26-488904", "07:23:44", 4],
     ["2026-12-09", "0001104659-26-135829", null, 4],
     ["2026-12-09", "0001354457-26-001155", null, 1],
+    ["2026-12-16", "0001193125-26-498520", "08:00:47", 4],
     ["2026-12-18", "0001104659-26-139112", "16:05:22", 2],
+    ["2026-12-21", "0001193125-26-504224", null, 1],
     ["2026-12-21", "0001193125-26-504504", "09:25:08", 1],
     ["2026-12-22", "0001193125-26-507016", "17:17:24", 6]
   ];
-  assert.equal(records.length, 40);
-  assert.equal(new Set(records.map(r => r.source)).size, 27);
+  assert.equal(records.length, 52);
+  assert.equal(new Set(records.map(r => r.source)).size, 30);
   assert.ok(records.every((r,i) => !i || r.published >= records[i - 1].published));
   assert.equal(new Set(records.map(r => r.accession)).size, documents.length);
   assert.equal(new Set(records.map(r => [r.accession, r.kind, r.status].join("/"))).size, records.length);
@@ -70,7 +73,7 @@ test("all document dates, issuer archive paths and acceptance evidence are indep
       documents.reduce((n, [d,,, c]) => n + (d < published ? c : 0), 0));
     for (const r of group) {
       assert.equal(r.published, published);
-      assert.equal(r.filed, r.form === "25-NSE" ? null : published);
+      assert.equal(r.filed, ["25-NSE", "15-12G"].includes(r.form) ? null : published);
       assert.equal(r.accepted, time ? published + " " + time : null);
       assert.match(r.cik, /^\d{10}$/);
       assert.match(r.document, /^[a-z0-9][a-z0-9_-]*\.(htm|xml)$/);
@@ -183,8 +186,8 @@ test("issuer alias lookup uses eligible symbols and preserves separate archive i
 test("event-day sort keeps uncertain dates last and redraws do not retain mutated rows", () => {
   const view = select(end, end, "", "", "Event day");
   assert.equal(view.events.at(-1).event_date, null);
-  assert.equal(view.events.filter(r => !r.event_date).length, 4);
-  assert.ok(view.events.slice(0, -4).every((r, i, rows) =>
+  assert.equal(view.events.filter(r => !r.event_date).length, 6);
+  assert.ok(view.events.slice(0, -6).every((r, i, rows) =>
     r.event_date && (!i || rows[i - 1].event_date <= r.event_date)));
   view.events[0].symbol = "wrong";
   view.snapshots[0].name = "wrong";
@@ -240,4 +243,50 @@ test("OTC symbol and Nasdaq return depend on the source edition, conflicting lan
   assert.equal(update.event_date, conflict.event_date);
   assert.equal(split.event_date, "2025-08-04");
   assert.ok(!records.some(r => Object.hasOwn(r, "delisted")));
+});
+
+test("an issuer-confirmed delisting is distinct from suspension, filing and an OTC application", () => {
+  const id="0001493152-26-051840";
+  for (const term of ["1880343","AMZE","Amaze",id,id.replaceAll("-","")]) {
+    assert.equal(select(end,"2026-11-12",term).events.length,0);
+    const {events,snapshots}=select(end,"2026-11-13",term);
+    assert.equal(events.length,7);
+    assert.ok(events.every(e=>e.cik==="0001880343" && e.form==="10-Q" && e.accession===id));
+    assert.deepEqual(plain(events.map(e=>e.event_date)),["2026-07-13","2026-07-24","2026-09-29",
+      "2026-10-01","2026-10-12",null,"2026-11-03"]);
+    assert.equal(events[4].venue,"NYSE American");
+    assert.equal(events[4].kind,"Delisting");
+    assert.match(events[4].status,/confirmed/);
+    assert.equal(events[5].venue,"OTC Pink");
+    assert.equal(events[6].venue,"OTCID Basic Market");
+    assert.match(events[6].status,/pending/);
+    assert.equal(snapshots.length,0);
+  }
+  assert.equal(select(end,end,id.slice(1)).events.length,0);
+  assert.equal(select(end,end,"0001493152-26-051840?foo").events.length,0);
+});
+
+test("registration, issuer application and an exchange effective day cannot be interchanged", () => {
+  assert.equal(select(end,"2026-12-15","LESLQ").events.length,0);
+  for(const q of ["LESL","LESLQ","0001821806","0001193125-26-498520"]) {
+    const rows=select(end,end,q).events;
+    assert.equal(rows.length,4);
+    assert.deepEqual(plain(rows.map(r=>r.symbol)),["LESL","LESL","LESL","LESLQ"]);
+    assert.equal(rows[0].event_date,"2026-10-06");
+    assert.equal(rows[3].event_date,rows[0].event_date);
+    assert.equal(rows[3].venue,"Pink Limited Market");
+    assert.equal(rows[2].event_date,null);
+    assert.equal(rows[2].status,"Prospective at disclosure");
+    assert.equal(rows[1].form,"10-K");
+  }
+  const id="0001193125-26-504224";
+  assert.equal(select(end,"2026-12-20",id).events.length,0);
+  const [entry]=select(end,"2026-12-21",id,"Registration").events;
+  assert.equal(entry.form,"15-12G");
+  assert.equal(entry.accepted,null);
+  assert.equal(entry.filed,null);
+  assert.equal(entry.event_date,"2026-12-21");
+  assert.equal(entry.date_source,"https://www.sec.gov/Archives/edgar/data/1380106/");
+  assert.equal(select(end,end,id,"Form 25").events.length,0);
+  assert.equal(select(end,end,"RPID","Delisting").events.length,0);
 });
