@@ -160,3 +160,17 @@ assert.equal(flag(run(changed),"Gross margin improved"),null);
 assert.equal(flag(run(changed),"Asset turnover improved"),null);
 assert.equal(flag(run(changed),"ROA improved"),false);
 console.log("NVIDIA FY26 3/9, accruals, opening balances, debt signs, issuer identity and standalone cash checks passed.");
+
+for(const [patch,valid] of [[{},true],[{unit:"shares"},false],[{value:1},false],
+    [{value:"125605000000"},false],[{start:null},false],[{form:null},false],[{cik:"1"},false]]){
+  const data=history(), latest=data[0];
+  Object.assign(latest.evidence.current_assets,{value:latest.values.current_assets,cik,form:"10-K",
+    currency:"USD",unit:"USD",taxonomy:"us-gaap",end:latest.period_end},patch);
+  for(const table of [annualCashChecks(data,cutoff,cik),standalone(data,cutoff,cik)]){
+    assert.equal(metric(table,"Working capital").now.value,valid?93442e6:null);
+    assert.equal(metric(table,"Current ratio").now.value,valid?125605/32163:null);
+    assert.equal(metric(table,"Revenue").now.value,215938e6);
+  }
+  latest.annual_exclusions={current_assets:"conflicting_annual_observations"};
+  assert.equal(metric(standalone(data,cutoff,cik),"Working capital").now.value,null);
+}
