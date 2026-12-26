@@ -898,7 +898,11 @@ function initTerminalShell() {
     }
     if (!fromLoad) write("enabled", on);
   }
-  toggle.onclick = () => enable(!terminalShell);
+  toggle.onclick = () => {
+    enable(!terminalShell);
+    // A collapsed navigation rail hides the switch. Keep the return path reachable.
+    (mobileNav.offsetWidth ? mobileNav : toggle).focus({preventScroll: true});
+  };
   toggle.hidden = false;
   mobileNav.onclick = () => mobileNav.setAttribute("aria-expanded",
     String(mobileNav.getAttribute("aria-expanded") !== "true"));
@@ -953,7 +957,7 @@ function initTerminalShell() {
     renderShelf();
   };
   query.addEventListener("keydown", event => {
-    if (!terminalShell || event.isComposing) return;
+    if (event.isComposing) return;
     if (event.key==="Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -962,7 +966,7 @@ function initTerminalShell() {
       else if (!$("overlay")?.classList.contains("open")) launcher.focus();
       return;
     }
-    if (!commandActions.length) return;
+    if (!terminalShell || !commandActions.length) return;
     if (event.key === "Enter") {
       event.preventDefault();
       if(commandIndex>=0) commandActions[commandIndex]();
