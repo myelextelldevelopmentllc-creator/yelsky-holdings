@@ -26,7 +26,7 @@ const proof = {accession:"0000000001-26-000100", tag:"Revenues", filed:"2026-02-
 const row = {
   ticker:"ABC", cik:"1", name:"Issuer", period_end:"2025-12-31",
   metrics:{revenue:1001000000, operating_income:-500, cash:0},
-  evidence:{revenue:proof, operating_income:{...proof, tag:"OperatingIncomeLoss"}, cash:proof},
+  evidence:{revenue:proof, operating_income:{...proof, tag:"OperatingIncomeLoss"}, cash:{...proof,tag:"CashAndCashEquivalentsAtCarryingValue"}},
 };
 const rows = [
   row, {...row, ticker:"ABCD", cik:"0000000001"},

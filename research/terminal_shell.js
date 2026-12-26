@@ -1007,34 +1007,88 @@ function publishedSEC(snapshot) {
       throw new TypeError("CIK must be a positive 1–10 digit string.");
     return value.padStart(10,"0");
   }
-  if (!snapshot.sec_issuers || !day(cutoff)) throw Error("SEC snapshot required.");
+  if (!(snapshot.sec_issuers===true || Number.isSafeInteger(snapshot.sec_issuers) && snapshot.sec_issuers>0)
+      || !day(cutoff) || !Array.isArray(snapshot.rows)) throw Error("SEC snapshot required.");
+  let invalidIdentifiers=0;
   for (const row of snapshot.rows) {
+    if(typeof row?.cik!=="string" || !/^\d{1,10}$/.test(row.cik) || !Number(row.cik)) {
+      invalidIdentifiers++;
+      continue;
+    }
     const cik=normalize(row.cik);
-    if (!issuers.has(cik)) issuers.set(cik,row);
+    if (!issuers.has(cik)) issuers.set(cik,[]);
+    issuers.get(cik).push(row);
   }
   const keys=[...issuers.keys()].sort();
-  const metrics=Object.freeze(["revenue","operating_income","net_income","operating_cash",
-    "capex","assets","liabilities","equity","current_assets","current_liabilities","cash",
-    "interest_expense","gross_profit","cost_of_revenue","retained_earnings"]);
+  // Deliberate subset of issuerAccountTags. Do not expand the API implicitly
+  // when the full statement viewer gains another line.
+  const tags={
+    revenue:["RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"],
+    operating_income:["OperatingIncomeLoss"],net_income:["NetIncomeLoss"],
+    operating_cash:["NetCashProvidedByUsedInOperatingActivities"],
+    capex:["PaymentsToAcquirePropertyPlantAndEquipment"],assets:["Assets"],liabilities:["Liabilities"],
+    equity:["StockholdersEquity"],current_assets:["AssetsCurrent"],current_liabilities:["LiabilitiesCurrent"],
+    cash:["CashAndCashEquivalentsAtCarryingValue"],interest_expense:["InterestExpenseNonOperating","InterestExpense"],
+    gross_profit:["GrossProfit"],cost_of_revenue:["CostOfRevenue","CostOfGoodsAndServicesSold"],
+    retained_earnings:["RetainedEarningsAccumulatedDeficit"]
+  };
+  const balances=new Set(["assets","liabilities","equity","current_assets","current_liabilities","cash","retained_earnings"]);
+  const metrics=Object.freeze(Object.keys(tags));
+  function one(row,cik,metric) {
+    const period=row.period_end, value=row.metrics?.[metric], proof=row.evidence?.[metric];
+    if(value==null || proof==null) return {status:"missing",fact:null};
+    const invalid={status:"invalid",fact:null};
+    if (!Number.isFinite(value) || !day(period) || !day(proof.filed) || !tags[metric].includes(proof.tag) ||
+        period>proof.filed || proof.filed>=cutoff || !proof || typeof proof!=="object" || Array.isArray(proof) ||
+        typeof proof.accession!=="string" || !/^\d{10}-\d{2}-\d{6}$/.test(proof.accession) ||
+        !Number(proof.accession.slice(0,10)) || !Number(proof.accession.slice(-6))) return invalid;
+    // A filing agent may submit on behalf of the issuer. Its accession
+    // prefix must not be used to infer the issuer's CIK.
+    if (Object.hasOwn(proof,"cik") && (!(typeof proof.cik==="string" || Number.isSafeInteger(proof.cik)) ||
+        !/^\d{1,10}$/.test(proof.cik) || String(proof.cik).padStart(10,"0")!==cik)) return invalid;
+    for (const [key,expected] of [["end",period],["value",value],["taxonomy","us-gaap"],["unit","USD"],["currency","USD"]])
+      if(Object.hasOwn(proof,key) && proof[key]!==expected) return invalid;
+    if(Object.hasOwn(proof,"form") && !["10-K","10-K/A"].includes(proof.form)) return invalid;
+    const retained=row.period_starts;
+    if(Object.hasOwn(row,"period_starts") && (!retained || typeof retained!=="object" || Array.isArray(retained)))
+      return invalid;
+    const instant=balances.has(metric);
+    const start=proof.start??retained?.[metric]??null;
+    if (instant) {
+      if(start!==null || retained?.[metric]!=null) return invalid;
+    } else if(retained || Object.hasOwn(proof,"start")) {
+      if(!day(start) || retained && retained[metric]!==start ||
+         Object.hasOwn(proof,"start") && proof.start!==start) return invalid;
+      const days=(Date.parse(period)-Date.parse(start))/86400000+1;
+      if(days<350 || days>380) return invalid;
+    }
+    const accession=proof.accession;
+    return {status:"available",fact:{cik,metric,period,value,unit:"USD",filed:proof.filed,tag:proof.tag,
+      accession,start,basis:instant?"instant":"annual",form:proof.form??null,
+      index:"https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm"}};
+  }
+  function inspect(cik,metric) {
+    cik=normalize(cik);
+    if(!metrics.includes(metric)) throw new RangeError("Unsupported annual metric.");
+    const group=issuers.get(cik);
+    if(!group) return {status:"missing",fact:null};
+    const first=one(group[0],cik,metric);
+    for(let i=1;i<group.length;i++) {
+      const other=one(group[i],cik,metric);
+      if(other.status!==first.status || first.fact && Object.keys(first.fact).some(k=>first.fact[k]!==other.fact[k]))
+        return {status:"conflict",fact:null};
+    }
+    return first;
+  }
   return Object.freeze({
-    version:1, source:"SEC EDGAR", cutoffExclusive:cutoff, count:keys.length, metrics,
+    version:1, source:"SEC EDGAR", cutoffExclusive:cutoff, count:keys.length, invalidIdentifiers, metrics,
     list(offset=0,limit=50) {
       if (!Number.isSafeInteger(offset) || offset<0 || !Number.isInteger(limit) || limit<1 || limit>100)
         throw new RangeError("Use a nonnegative integer offset and a limit of 1–100.");
       return keys.slice(offset,offset+limit);
     },
-    annual(cik,metric) {
-      cik=normalize(cik);
-      if (!metrics.includes(metric)) throw new RangeError("Unsupported annual metric.");
-      const row=issuers.get(cik), period=row?.period_end;
-      const value=row?.metrics?.[metric], proof=row?.evidence?.[metric];
-      if (!Number.isFinite(value) || !day(period) || !day(proof?.filed) ||
-        period>proof.filed || proof.filed>=cutoff || typeof proof.tag!=="string" || !proof.tag.trim() ||
-        typeof proof.accession!=="string" || !/^\d{10}-\d{2}-\d{6}$/.test(proof.accession)) return null;
-      const accession=proof.accession;
-      return {cik,metric,period,value,unit:"USD",filed:proof.filed,tag:proof.tag,accession,
-        index:"https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm"};
-    }
+    inspect,
+    annual(cik,metric) {return inspect(cik,metric).fact;}
   });
 }
 
@@ -1067,15 +1121,22 @@ function annualRule(api,cik,left,right,comparison,threshold) {
   if(!api.metrics.includes(left) || !api.metrics.includes(right) || left===right ||
      !["at least","below"].includes(comparison) || !Number.isFinite(threshold))
     throw new RangeError("Choose two different annual facts and a finite threshold.");
-  const a=api.annual(cik,left), b=api.annual(cik,right);
-  const reason=!a || !b ? "Two eligible filing receipts required." :
-    a.period!==b.period || a.accession!==b.accession || a.filed!==b.filed ?
-      "The annual facts have different filing receipts." :
+  const first=api.inspect(cik,left), second=api.inspect(cik,right);
+  const a=first.fact, b=second.fact;
+  const reason=first.status==="conflict" || second.status==="conflict" ?
+      "Conflicting filing receipts across listings for this CIK." :
+    first.status==="invalid" || second.status==="invalid" ?
+      "Check the issuer, tag, unit, fiscal dates and filing receipt." :
+    !a || !b ? "Two eligible filing receipts required." :
+    a.period!==b.period || a.accession!==b.accession || a.filed!==b.filed ||
+      (a.form && b.form && a.form!==b.form) ? "The annual facts have different filing receipts." :
+    a.basis==="annual" && b.basis==="annual" && (!a.start || a.start!==b.start) ?
+      "Two annual flows require matching fiscal starts." :
     b.value<=0 ? "A positive denominator is required." :
     !Number.isFinite(a.value/b.value) ? "Ratio outside numeric range." : null;
   const ratio=reason ? null : a.value/b.value;
   return {schema:"yelsky.annual-rule.v1",source:api.source,cutoffExclusive:api.cutoffExclusive,
-    cik,left,right,comparison,threshold,ratio,reason,inputs:[a,b],
+    cik,left,right,comparison,threshold,ratio,reason,inputs:[a,b],states:[first.status,second.status],
     match:reason ? null : comparison==="below" ? ratio<threshold : ratio>=threshold};
 }
 
@@ -1318,7 +1379,7 @@ function mountEvidenceLab(api) {
       output.append(tn("p",error.message));
       return;
     }
-    const missing=[rule.left,rule.right].filter((_,i)=>!rule.inputs[i]);
+    const missing=[rule.left,rule.right].flatMap((key,i)=>rule.inputs[i]?[]:[key+" ("+rule.states[i]+")"]);
     const result=rule.reason || (rule.match?"Match":"No match")+" · "+rule.ratio.toLocaleString("en-US",{maximumSignificantDigits:6})+"×";
     const answer=question.selectedIndex===1 ? "Filing receipts · "+rule.inputs.filter(Boolean).length+" of 2" :
       question.selectedIndex===2 ? (missing.length?"Missing · "+missing.join(", "):"Both receipts available") : result;
@@ -1331,7 +1392,9 @@ function mountEvidenceLab(api) {
       link.href=item.index;
       link.target="_blank";
       link.rel="noopener noreferrer";
-      output.append(tn("p",item.tag+" · "+item.value+" USD · period end "+item.period+" · filed "+item.filed),link);
+      output.append(tn("p",item.tag+" · "+item.value+" USD · "+
+        (item.basis==="instant"?"as of ":item.start?item.start+" to ":"start unknown · ended ")+
+        item.period+" · filed "+item.filed),link);
     }
     output.append(tb("Download JSON for Python",()=>{
       const file=tn("a");

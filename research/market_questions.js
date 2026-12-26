@@ -141,6 +141,7 @@ function screenAnnualFilings(snapshot, question) {
   const api = publishedSEC(snapshot);
   const byIssuer = new Map();
   for (const row of snapshot.rows) {
+    if (typeof row?.cik !== "string" || !/^\d{1,10}$/.test(row.cik) || !Number(row.cik)) continue;
     const cik = row.cik.padStart(10, "0");
     if (!byIssuer.has(cik)) byIssuer.set(cik, []);
     byIssuer.get(cik).push(row);
@@ -150,13 +151,14 @@ function screenAnnualFilings(snapshot, question) {
   for (const [cik, rows] of byIssuer) {
     // Count one issuer, never combine different periods or sources across listings.
     const first = rows[0];
-    if (rows.slice(1).some(other => first.period_end !== other.period_end || rules.some(({metric}) => {
-      const a = first.evidence?.[metric], b = other.evidence?.[metric];
-      return first.metrics?.[metric] !== other.metrics?.[metric] || a?.filed !== b?.filed ||
-        a?.accession !== b?.accession || a?.tag !== b?.tag;
-    }))) { conflicts++; continue; }
-    const facts = rules.map(rule => api.annual(cik, rule.metric));
+    const checks = rules.map(rule => api.inspect(cik, rule.metric));
+    if (checks.some(c => c.status === "conflict")) { conflicts++; continue; }
+    const facts = checks.map(c => c.fact);
     if (facts.some(f => !f)) { missing++; continue; }
+    const dates = new Set(facts.filter(f => f.basis === "annual").map(f => f.start));
+    const forms = new Set(facts.map(f => f.form).filter(Boolean));
+    if (dates.size > 1 || forms.size > 1 || facts.some(f => f.period !== facts[0].period ||
+        f.filed !== facts[0].filed || f.accession !== facts[0].accession)) { conflicts++; continue; }
     if (rules.some(({minimum, limit}, i) => minimum ? facts[i].value < limit : facts[i].value > limit)) {
       outside++;
       continue;
@@ -165,7 +167,7 @@ function screenAnnualFilings(snapshot, question) {
     results.push({cik, tickers:tickers.join(", "), name:first.name, period:first.period_end, facts});
   }
   results.sort((a,b) => a.cik.localeCompare(b.cik));
-  return {rules, results, missing, conflicts, outside, total:api.count, cutoff:api.cutoffExclusive};
+  return {rules, results, missing, conflicts, outside, invalidIdentifiers:api.invalidIdentifiers, total:api.count, cutoff:api.cutoffExclusive};
 }
 
 function initFilingScreen() {
@@ -205,7 +207,8 @@ function initFilingScreen() {
     const {rules, results, total, missing, conflicts, outside, cutoff} = screen;
     status.textContent = rules.map(criterion).join(" AND ") + " · " + results.length + " of " + total +
       " issuers match · Excluded " + outside + " outside thresholds, " + missing +
-      " missing eligible receipts, " + conflicts + " conflicting listings.";
+      " missing eligible receipts, " + conflicts + " conflicting listings or filing periods." +
+      (screen.invalidIdentifiers ? " Also excluded "+screen.invalidIdentifiers+" rows without a valid CIK." : "");
     if (!results.length) return;
     const plan = tn("section"), list = tn("div"), pager = tn("div", undefined, "monitor-controls");
     const step = 10;
@@ -221,9 +224,11 @@ function initFilingScreen() {
         link.href = f.index;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
-        return [criterion(rules[i]), number(f.value), f.tag, f.filed, link];
+        const period = f.basis === "instant" ? "As of " + f.period :
+          (f.start ? f.start + " to " : "Start unknown · ended ") + f.period;
+        return [criterion(rules[i]), number(f.value), period, f.tag, f.filed, link];
       });
-      plan.append(terminalTable(["Test", "Reported USD", "SEC tag", "Filed", "Filing index"], evidence));
+      plan.append(terminalTable(["Test", "Reported USD", "Period", "SEC tag", "Filed", "Filing index"], evidence));
       const checks = rules.map(rule => rule.check);
       checks.push("Check for subsequent amendments and confirm the fiscal period before comparing issuers.");
       const progress = tn("span", "", "val-note"), fields = [];
