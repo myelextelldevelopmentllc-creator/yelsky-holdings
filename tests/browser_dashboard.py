@@ -103,7 +103,7 @@ with local_server(root) as base_url, sync_playwright() as p:
  economy_page.goto(base_url+'/index.html')
  economy_page.wait_for_function('window.yelskyReportReady===true')
  # Private global economy comparison: fictional WDI-shaped response.
- economy_page.locator('#global-economy summary').click()
+ economy_page.locator('#global-economy details:has(#economy-import) > summary').click()
  assert economy_page.locator('#economy-import').is_disabled()
  economy_page.locator('#economy-rights').check()
  def economy_row(code,name,period,value):
