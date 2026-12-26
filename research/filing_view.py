@@ -82,10 +82,23 @@ def _standard_duration(basis, length):
     return 165 <= length <= 205 or 255 <= length <= 285
 
 
-def _disputed_periods(db, cik, accession, as_of, report_end):
+def _disputed_periods(db, cik, accession, as_of, report_end, facts):
     """A held key cannot be replaced with a different frame, start or tag."""
     current, prior = set(), set()
-    for tag, unit, first, last, version in disputed_inputs(db, cik, as_of):
+    conflicts = disputed_inputs(db, cik, as_of)
+    frames = {}
+    for row in facts:
+        if row["taxonomy"] != "us-gaap":
+            continue
+        signature = (row["form"], row["filed_date"])
+        key = (row["tag"], row["unit"], row["start_date"], row["end_date"], accession)
+        if frames.setdefault(key, signature) != signature:
+            conflicts.add(key)
+    if db.execute("SELECT 1 FROM share_fact_conflicts WHERE cik=? AND accession=? "
+                  "AND observation_date>=? AND filed_date<? LIMIT 1",
+                  (cik, accession, report_end.isoformat(), as_of)).fetchone():
+        current.add(("shares_outstanding", "point_in_time"))
+    for tag, unit, first, last, version in conflicts:
         if version != accession:
             continue
         start, end = _filing_day(first), _filing_day(last)
@@ -196,7 +209,7 @@ def latest_quarterly_filing(db, cik: str, as_of: str) -> dict:
     selected, other = {}, []
     excluded = [{"key": key, "basis": basis, "reason": "after_report_date"}
                 for key, basis in sorted(post_report)]
-    current_holds, prior_holds = _disputed_periods(db, cik, accession, as_of, report_end)
+    current_holds, prior_holds = _disputed_periods(db, cik, accession, as_of, report_end, facts)
     for holds, reason in ((current_holds, "conflicting_observations"),
                           (prior_holds, "conflicting_prior_observations")):
         excluded.extend({"key": key, "basis": basis, "reason": reason} for key, basis in sorted(holds))

@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS sec_fact_versions (
 ) WITHOUT ROWID;
 """
 
+_DEI = ("dei", "EntityCommonStockSharesOutstanding", "shares")
 _INSERT = "INSERT OR REPLACE INTO financial_facts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 
 
@@ -65,23 +66,45 @@ def _projection(group):
     first = min((r[9] for r in eligible.values()), default=None)
     choices = {k: r for k, r in eligible.items() if r[9] == first}
     result = (choices or group)[min(choices or group)]
-    if not choices or len({_signature(r) for r in choices.values()}) > 1:
+    if not choices or (tuple(result[1:4]) != _DEI and len({_signature(r) for r in choices.values()}) > 1):
         # Keep no arbitrary amount in legacy numeric readers. The exact
         # observations remain in the version log for inspection and recovery.
         result = (*result[:6], "null", *result[7:])
     return result
 
 
+def _hold_share_conflicts(db, cik, groups, previous, points):
+    # Cover observations may also have multiple frames. Keep the original
+    # share reader's conflict table, dating each hold to the first conflict.
+    observations = defaultdict(list)
+    for key, row in {**previous, **points}.items():
+        if tuple(row[1:4]) == _DEI and not row[4]:
+            receipts = groups[key].values() if key in groups else [row]
+            observations[row[5], row[7]].extend(r for r in receipts if _day(r[9]))
+    held = []
+    for (end, accession), receipts in observations.items():
+        if len(receipts) < 2:
+            continue
+        ordered = sorted(receipts, key=lambda r: (r[9], r[13]))
+        first = _signature(ordered[0])
+        for row in ordered[1:]:
+            if first != _signature(row):
+                held.append((cik, end, accession, row[9], row[13]))
+                break
+    db.executemany("INSERT OR IGNORE INTO share_fact_conflicts VALUES(?,?,?,?,?)", held)
+
+
 def retain_companyfacts(db, cik, rows):
     """Write inside the caller's source/issuer transaction, one CIK at a time."""
-    # Keep the existing DEI share-class conflict handling separate.
+    # Only the exact common-share cover tag uses the dated share conflict path.
     other, points = [], {}
     previous = {_key(r): tuple(r) for r in db.execute(
-        "SELECT * FROM financial_facts WHERE cik=? AND taxonomy='us-gaap'", (cik,))}
+        "SELECT * FROM financial_facts WHERE cik=? AND (taxonomy='us-gaap' "
+        "OR (taxonomy=? AND tag=? AND unit=?))", (cik, *_DEI))}
     groups = _groups(db, cik)
     pending = {}
     for row in rows:
-        if row[1] != "us-gaap":
+        if row[1] != "us-gaap" and row[1:4] != _DEI:
             other.append(row)
             continue
         key = _key(row)
@@ -101,6 +124,7 @@ def retain_companyfacts(db, cik, rows):
                    ((cik, r[2], r[13], raw) for raw, r in pending.items()))
     for key in groups.keys() & points.keys():
         points[key] = _projection(groups[key])
+    _hold_share_conflicts(db, cik, groups, previous, points)
     db.executemany(_INSERT, other)
     db.executemany(_INSERT, (row for key, row in points.items() if row != previous.get(key)))
 

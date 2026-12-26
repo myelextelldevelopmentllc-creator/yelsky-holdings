@@ -193,3 +193,40 @@ class FactVersions(unittest.TestCase):
         later = latest_quarterly_filing(case.db, "0000320193", "2026-11-12")
         self.assertEqual(later["comparative_facts"], [])
         self.assertEqual(earlier["facts"], later["facts"])
+
+    def test_disputed_amendment_prevents_fallback_until_clean_restatement(self):
+        for key in ("capex", "operating_cash", "net_income", "cash", "current_assets", "revenue", "equity"):
+            db = self.db()
+            new = dict(accn="0001628280-26-088999", form="10-K/A", filed="2026-08-28")
+            load(db, key, [{}, dict(new, val=11), dict(new, val=22)])
+            self.assertEqual(read(db, "2026-08-28")["values"][key], SOURCE[key][1])
+            self.assertNotIn(key, read(db, "2026-08-29")["values"])
+            load(db, key, [dict(new, accn="0001628280-26-099999", filed="2026-09-22", val=33)])
+            self.assertEqual(read(db, "2026-09-23")["values"][key], 33)
+
+    def test_cover_count_and_quarter_have_the_same_conflict_clock(self):
+        from research.database import import_submissions
+        from research.filing_view import latest_quarterly_filing
+        from research.sec_market_caps import select_shares
+        from test_pipeline import meta
+        accession = "0001628280-26-060657"
+        filing = {"cik": CIK, "name": "VIRCO MFG CORPORATION", "filings": {"recent": {
+            "accessionNumber":[accession], "form":["10-Q"], "filingDate":["2026-09-04"],
+            "reportDate":["2026-07-31"], "acceptanceDateTime":["2026-09-04T13:06:59"],
+            "primaryDocument":["virc-20260731.htm"]}}}
+        original = dict(val=15763815, end="2026-09-04", accn=accession, form="10-Q", filed="2026-09-04")
+        for frame in ("", "CY2026Q3"):
+            conflict = dict(original, frame=frame, val=111, filed="2026-09-05")
+            for order in permutations((original, conflict)):
+                for serial in (True, False):
+                    db = self.db()
+                    import_submissions(db, filing, meta(filing))
+                    for block in ([[r] for r in order] if serial else [list(order)]):
+                        packet = {"cik": CIK, "facts":{"dei":{"EntityCommonStockSharesOutstanding":{
+                            "units":{"shares":block}}}}}
+                        import_companyfacts(db, packet, meta(packet))
+                    self.assertIsNone(select_shares(db,CIK,"2026-09-04")[0])
+                    self.assertEqual(select_shares(db,CIK,"2026-09-05")[0]["shares"], 15763815)
+                    self.assertEqual(latest_quarterly_filing(db,CIK,"2026-09-05")["facts"][0]["value"],15763815)
+                    self.assertEqual(select_shares(db,CIK,"2026-09-06"), (None,"conflicting_share_values"))
+                    self.assertFalse(latest_quarterly_filing(db,CIK,"2026-09-06")["facts"])
