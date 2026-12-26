@@ -58,17 +58,31 @@ assert.equal((await r1.json()).rows.length,1);
 assert.equal((await r2.json()).rows.length,1);
 assert.equal((await store.fetch(traffic)).status,200);
 assert.equal(calls,1);
-db.delete("cache");
-globalThis.fetch=async()=>new Response(null,{status:429,headers:{"Retry-After":"400"}});
-const busy=await store.fetch(traffic);
-assert.equal(busy.status,503);
-assert.equal(busy.headers.get("X-Feed-Status"),"http-429");
-assert.ok(db.get("cache").until-now>=400000);
-db.delete("cache");
-globalThis.fetch=async()=>new Response(null,{status:302,headers:{Location:"https://example.invalid/"}});
-const redirected=await store.fetch(traffic);
-assert.equal(redirected.status,503);
-assert.equal(redirected.headers.get("X-Feed-Status"),"http-302");
+const clock=Date.now;
+try {
+  db.delete("cache");
+  Date.now=()=>now+61000;
+  globalThis.fetch=async()=>new Response(null,{status:429,headers:{"Retry-After":"400"}});
+  const busy=await store.fetch(traffic);
+  assert.equal(busy.status,503);
+  assert.equal(busy.headers.get("X-Feed-Status"),"http-429");
+  assert.equal(db.get("cache").until-Date.now(),400000);
+  db.delete("cache");
+  let redirects=0;
+  globalThis.fetch=async()=>{
+    redirects++;
+    return new Response(null,{status:302,headers:{Location:"https://example.invalid/"}});
+  };
+  const restarted=new GraphiteStore({storage:db});
+  const heldTrain=await restarted.fetch(traffic);
+  assert.equal(heldTrain.headers.get("X-Feed-Status"),"http-429");
+  assert.equal(redirects,0);
+  Date.now=()=>now+461000;
+  const redirected=await restarted.fetch(traffic);
+  assert.equal(redirected.status,503);
+  assert.equal(redirected.headers.get("X-Feed-Status"),"http-302");
+  assert.equal(redirects,1);
+} finally {Date.now=clock;}
 globalThis.fetch=upstream;
 console.log("Geographic train positions, compression, request coalescing, cache and rate limits passed");
 const {flightArea}=await import("../cloudflare/connected.mjs");
@@ -193,9 +207,11 @@ for(let i=0;i<2;i++) {
 }
 assert.equal(details,1);
 store.detailUntil=0;
-globalThis.fetch=async()=>new Response(null,{status:503});
+db.delete("detailUntil");
+globalThis.fetch=async()=>{details++;return new Response(null,{status:503});};
 const [basic]=(await (await store.fetch(ocean)).json()).rows;
 assert.ok(!basic.ship&&basic.id==="MMSI 230123456");
+assert.equal(details,2);
 globalThis.fetch=upstream;
 console.log("World AIS port and identity validation, vessel join, recency, ETA, draught, zero speed and independent fallback passed");
 const {fleetAddress}=await import("../cloudflare/connected.mjs");
