@@ -15,6 +15,9 @@ filing = "0001193125-26-436133" if archive else "0000320193-26-000001"
 annual = "0001193125-26-323660" if archive else "0000320193-26-900001"
 closing = "2026-06-30" if archive else "2026-09-30"
 rewind = "2026-07-02" if archive else "2026-10-11"
+# Only intercept the target directory chunk. A full 5,804-row pass through
+# Python route.fetch for every chunk changes the startup timing.
+path = "**/index-data/chunk-0011.json*" if archive else "**/index-data/chunk-0000.json*"
 early = "2026-07-01" if archive else "2026-10-10"
 
 
@@ -43,7 +46,7 @@ with sync_playwright() as pw:
         errors = []
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
-        page.route("**/index-data/chunk-*.json*", changed)
+        page.route(path, changed)
         page.goto(url, wait_until="domcontentloaded", timeout=90000)
         search = page.locator("#monitor-search")
         search.fill(ticker, timeout=120000)
@@ -66,7 +69,7 @@ with sync_playwright() as pw:
         page.locator("#monitor-body button").first.click()
         expect(page.locator("#terminal-selected")).to_contain_text(peer)
         expect(page.locator('#terminal-filing a[href*="'+filing+'"]')).to_have_count(0)
-        page.unroute("**/index-data/chunk-*.json*", changed)
+        page.unroute(path, changed)
         page.goto(url, wait_until="domcontentloaded", timeout=90000)
         page.reload(wait_until="domcontentloaded", timeout=90000)
         search.fill(ticker, timeout=120000)

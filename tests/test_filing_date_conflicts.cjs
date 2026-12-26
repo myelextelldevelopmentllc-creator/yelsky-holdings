@@ -21,7 +21,7 @@ function history(r) {
 }
 function inspect(...rows) {
   const report={as_of:"2026-12-25",snapshot_id:"date-check",sec_issuers:1,rows};
-  return vm.runInNewContext(code+";({filingDateConflicts,terminalAnnualHistory,annualReceipts,publishedAnnualFacts,consistentFilingHistory})",{report,TextEncoder});
+  return vm.runInNewContext(code+";({comparedFilings,filingDateConflicts,terminalAnnualHistory,annualReceipts,publishedAnnualFacts,consistentFilingHistory})",{report,TextEncoder});
 }
 test("clean archive, cutoff before filing and independently dated share count",()=>{
   const r=issuer(), packet=[history(r)], a=inspect(r);
@@ -100,4 +100,35 @@ test("later period and unselected review evidence are checked before projection"
   p.revenue_review={observations:[{...sales,filed:"2026-07-20"}]};
   assert.equal(a.annualReceipts({history:[p],cik},"2026-08-01")[0].lines.find(l=>l.key==="revenue").value,null);
   assert.equal(a.consistentFilingHistory(r,[p])[0].revenue_review,undefined);
+});
+test("comparison reconciles both older packets before rewind and restores the original after removal",()=>{
+  const r=issuer(), a=inspect(r), w={ticker:"WMT",cik:"0000104169"};
+  const older="0000950170-25-100235", separate="0000104169-25-000021";
+  const period=(end,filed,value,accession)=>({period_end:end,values:{current_assets:value},
+    evidence:{current_assets:{accession,filed,tag:"AssetsCurrent"}}});
+  const left={issuer:r,packet:{history:[history(r),period("2025-06-30","2025-07-30",191131000000,older)]}};
+  const right={issuer:w,packet:{history:[period("2025-01-31","2025-03-14",7,older)]}};
+  const original=structuredClone(left);
+  for(const order of [[left,right],[right,left]]) {
+    const pair=a.comparedFilings(order);
+    assert.equal(pair.held,true);
+    for (const item of pair.entries) {
+      const packet=item.packet.history;
+      assert.equal(packet.at(-1).values.current_assets,null);
+      assert.equal(packet.at(-1).evidence.current_assets,undefined);
+      const results=a.publishedAnnualFacts(packet,item.issuer.cik,"2025-04-01");
+      assert.equal(results.size,0);
+      const plot=a.terminalAnnualHistory(packet,item.issuer.cik);
+      assert.equal(plot.at(-1).values.current_assets,null);
+    }
+    assert.equal(pair.entries.find(e=>e.issuer.cik===cik).packet.history[0].values.revenue,331839000000);
+  }
+  assert.deepEqual(structuredClone(left),original);
+  assert.equal(a.comparedFilings([left]).held,false);
+  right.packet.history[0].evidence.current_assets.accession=separate;
+  assert.equal(a.comparedFilings([left,right]).held,false);
+  right.packet.history[0].evidence.current_assets.accession=older;
+  right.packet.history[0].evidence.current_assets.filed="2025-07-30";
+  // Co-filers can legitimately share an accession and a filing day.
+  assert.equal(a.comparedFilings([left,right]).held,false);
 });
