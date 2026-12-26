@@ -695,6 +695,8 @@ async function publishedListingComparison(snapshot) {
   check(reference?.version===1 && reference.policy==="sec_issuers_v1" &&
     reference.snapshot_id==="29621a7657c7bbc62d00077e7b87adef781ab6e0dd2624d7ffbbe86b25962b7b" &&
     reference.as_of==="2026-12-19" && reference.generated_at_utc==="2026-12-19T18:04:47.897358+00:00" &&
+    reference.source_commit==="07119672daf2c5ab6790446a2f717b5438494ffd" &&
+    reference.retrieved_at==="2026-12-19T15:07:06.876145+00:00" &&
     reference.build_commit==="f7f214ae54b293cbedc5ee070a38e3bd161b339c" && reference.fields_sha256===expected &&
     target?.snapshot_id===snapshot.snapshot_id && target?.as_of===snapshot.as_of &&
     listingDay(snapshot.as_of) && snapshot.as_of>reference.as_of &&
@@ -731,6 +733,8 @@ async function publishedListingComparison(snapshot) {
   const result=compareListingSnapshots(...verified);
   result.earlier.fieldsSha256=earlier;
   result.earlier.reportGeneratedUTC=reference.generated_at_utc;
+  result.earlier.sourceCommit=reference.source_commit;
+  result.earlier.sourceRetrievedUTC=reference.retrieved_at;
   result.earlier.reportCommit=reference.build_commit;
   result.later.fieldsSha256=later;
   result.source="SEC EDGAR · ticker associations, issuer submissions and eligible dollar facts";
