@@ -22,3 +22,11 @@ assert.throws(()=>load({checked:stamp,series:data},date,Date.parse(stamp)-1));
 for(const rows of [[[date,2],[date,1]],[[date,"1"]],[["2026-02-30",3]],[["2026-12-20",1]]])
   assert.throws(()=>parse({...data,t2y:rows}));
 console.log("Treasury dates, exact maturities, interpolation, stub, compounding, gaps and validation passed.");
+const h15day="2026-12-22", checked="2026-12-23T02:00:01Z", now=Date.parse(checked);
+const h15=(rate,when=checked,clock=now)=>load({checked:when,series:{t10y:[[h15day,rate]]}},h15day,clock);
+close(calc(h15(5.02).get(h15day),{periods:20,frequency:2,remaining:1},0.06).bp,98);
+for (const rate of [5.026,5.0200000001,-0.001,101,"5.02",null,Infinity])
+  assert.throws(()=>h15(rate));
+assert.throws(()=>h15(5.02,"2026-12-22T24:00:00Z"));
+assert.throws(()=>h15(5.02,checked,NaN));
+console.log("Models H.15 whole-basis-point and receipt boundary controls passed.");

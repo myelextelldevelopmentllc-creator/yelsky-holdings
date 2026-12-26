@@ -738,8 +738,9 @@ function treasuryBenchmark(packet,cutoff,today) {
     Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
   const stamp=packet?.checked;
   if(typeof stamp!=="string" || !/^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(stamp) ||
-     !day(stamp.slice(0,10)) || !Number.isFinite(Date.parse(stamp)) || Date.parse(stamp)>today ||
-     !day(cutoff) || !packet.series) throw Error();
+     !day(stamp.slice(0,10)) || Number(stamp.slice(11,13))>23 ||
+     !Number.isFinite(today) || !Number.isFinite(Date.parse(stamp)) || Date.parse(stamp)>today ||
+     !day(cutoff) || !packet.series || typeof packet.series!=="object" || Array.isArray(packet.series)) throw Error();
   const curves=new Map();
   for(const [key,term] of [["t3m",0.25],["t2y",2],["t10y",10],["t30y",30]]) {
     const rows=packet.series[key];
@@ -748,7 +749,8 @@ function treasuryBenchmark(packet,cutoff,today) {
     let previous="";
     for(const row of rows) {
       if(!Array.isArray(row) || row.length!==2 || !day(row[0]) || row[0]<=previous ||
-          row[0]>stamp.slice(0,10) || !Number.isFinite(row[1]) || Math.abs(row[1])>100) throw Error();
+          row[0]>stamp.slice(0,10) || !Number.isFinite(row[1]) || Math.abs(row[1])>100 ||
+          Math.round(row[1]*100)/100!==row[1]) throw Error();
       previous=row[0];
       if(row[0]>cutoff) continue;
       if(!curves.has(row[0])) curves.set(row[0],new Map());
