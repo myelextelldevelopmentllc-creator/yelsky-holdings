@@ -13,6 +13,14 @@ const originals={
     "2026-11-13","0001785424-26-000009",[-11933e3,34e3],[496767e3,21414e3],[492895e3,15330e3]],
   June:["0001785424","2025-12-31","2026-03-11","0001628280-26-016661",
     "2026-08-04","0001628280-26-052176",[-11933e3,34e3],[6133e3,24e3],[-3196e3,24e3]],
+  TRLV1:["0001754195","2025-12-31","2026-02-26","0001754195-26-000019",
+    "2026-05-07","0001754195-26-000032",[272821e3,44193e3],[55706e3,13484e3],[51129e3,20795e3]],
+  TRLV2:["0001754195","2025-12-31","2026-02-26","0001754195-26-000019",
+    "2026-08-07","0001754195-26-000069",[272821e3,44193e3],[108847e3,34495e3],[137224e3,36808e3]],
+  TRLV:["0001754195","2025-12-31","2026-02-26","0001754195-26-000019",
+    "2026-11-05","0001754195-26-000089",[272821e3,44193e3],[183268e3,63517e3],[213605e3,53408e3]],
+  NBIX:["0000914475","2025-12-31","2026-02-11","0000914475-26-000007",
+    "2026-11-02","0000914475-26-000054",[7827e5,340e5],[6774e5,285e5],[3943e5,364e5]],
   MSFT:["0000789019","2026-06-30","2026-07-29","0001193125-26-323660",
     "2026-10-28","0001193125-26-436133",[182935e6,115948e6],[58000e6,39367e6],[45057e6,19394e6]],
   MMM:["0000066740","2025-12-31","2026-02-03","0000066740-26-000014",
@@ -22,9 +30,10 @@ const index=(cik,a)=>"https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+
 const next=d=>new Date(Date.parse(d)+86400000).toISOString().slice(0,10);
 function fixture(ticker,full=false) {
   const [cik,period_end,fyFiled,fyAcc,filed,accession,fy,now,prior]=originals[ticker];
-  const end=ticker==="June"?"2026-06-30":"2026-09-30",priorEnd="2025"+end.slice(4);
+  const end=ticker==="TRLV1"?"2026-03-31":ticker==="June" || ticker==="TRLV2"?"2026-06-30":"2026-09-30";
+  const priorEnd="2025"+end.slice(4);
   const start=next(period_end),first="2025"+start.slice(4);
-  const basis=start==="2026-07-01"?"three_months":"year_to_date";
+  const basis=start==="2026-07-01" || ticker==="TRLV1"?"three_months":"year_to_date";
   const amounts=([operating_cash,capex])=>({operating_cash,capex,free_cash_flow:operating_cash-capex});
   const metrics=amounts(fy),evidence=Object.fromEntries(keys.map((key,i)=>
     [key,{filed:fyFiled,accession:fyAcc,tag:tags[i]}]));
@@ -231,5 +240,88 @@ test("an older TTM can use a comparative from a newer filing without borrowing t
     const copy=structuredClone(r);
     edit(copy);
     assert.equal(published(copy),null,String(edit));
+  }
+});
+
+test("Trulieve’s changed payment scope leaves independent operating cash visible in all three periods",()=>{
+  for(const [id,cash,total] of [["TRLV1",277398e3,"20,795"],["TRLV2",244444e3,"36,808"],["TRLV",242484e3,"53,408"]]) {
+    for(const form of ["legacy","complete","withheld"]) {
+      const r=form==="legacy"?fixture(id):enriched(id),q=r.quarterly_filing;
+      r.ticker="TRLV";
+      if (form==="withheld") Object.assign(r.trailing,{status:"unavailable",reason:"changed_payment_scope",
+        capex:null,free_cash_flow:null,current_ytd_fcf:null,prior_ytd_fcf:null});
+      const raw=r.trailing,original=structuredClone(raw);
+      assert.equal(accounts(r,q.filed).trailingScope,null);
+      assert.throws(()=>bridge(r,q.filed),/cutoff/);
+      const b=bridge(r,next(q.filed));
+      assert.equal(b.scope.reason,"changed_payment_scope");
+      assert.match(b.scope.note,new RegExp(total));
+      assert.equal(b.scope.note.includes("Harvest"),id!=="TRLV1");
+      assert.equal(b.scope.sources[2].filed,q.filed);
+      assert.equal(b.scope.sources[2].accession,q.accession);
+      assert.equal(b.ttm,null);
+      assert.equal(b.derivedFCF,null);
+      assert.equal(b.operatingCash,cash);
+      assert.equal(b.flows.some(f=>f.key==="capex"),false);
+      if (form!=="legacy") assert.equal(b.flows.find(f=>f.key==="operating_cash").value,cash);
+      assert.equal(published(r),null);
+      assert.equal(accounts(r,next(q.filed)).operatingCash,cash);
+      api.guardAnnualCash(r);
+      assert.deepEqual(raw,original);
+      assert.equal(r.metrics.free_cash_flow,228628e3);
+      assert.equal(r.trailing.reason,"changed_payment_scope");
+      assert.equal(r.trailing.operating_cash,cash);
+      for(const key of ["capex","free_cash_flow","current_ytd_fcf","prior_ytd_fcf"]) assert.equal(r.trailing[key],null);
+      assert.equal(bridge(r).operatingCash,cash);
+      assert.equal(accounts(r).operatingCash,cash);
+      const sheets=api.interimModelEvidence(r);
+      assert.equal(sheets[0].rows[2][2].v,cash);
+      assert.equal(sheets[1].rows[2][2],q.accession);
+      assert.equal(sheets[1].rows[2][3],b.scope.sources[2].url);
+    }
+  }
+});
+
+test("unsupported claims cannot reactivate Trulieve payments or substitute unverified operating cash",()=>{
+  for(const edit of [
+    r=>r.trailing.operating_cash++,r=>r.trailing.evidence.current[0].value++,
+    r=>r.trailing.evidence.prior[0].cik=914475,r=>r.trailing.evidence.prior[0].source_url="invalid",
+    r=>r.trailing.evidence.current[0].unit="EUR",r=>r.trailing.evidence.prior[0].start="2025-01-02",
+    r=>r.trailing.evidence.prior.push(r.trailing.evidence.prior[0]),
+    r=>r.quarterly_filing.comparative_facts[0].value++,r=>r.quarterly_filing.facts[0].value++,
+    r=>r.evidence.operating_cash.filed="2026-02-25",r=>r.metrics.operating_cash++,
+    r=>r.quarterly_filing.comparative_facts=[]
+  ]) {
+    const r=enriched("TRLV");edit(r);
+    const view=bridge(r);
+    assert.equal(view.ttm,null);
+    assert.equal(view.derivedFCF,null);
+    assert.equal(view.operatingCash,null,String(edit));
+    assert.equal(view.flows.length,0);
+    api.guardAnnualCash(r);
+    assert.equal(r.trailing.operating_cash,null);
+  }
+  const r=enriched("TRLV");
+  r.quarterly_filing.comparative_facts[1].value++;
+  r.trailing.evidence.current[1].value++;
+  assert.equal(bridge(r).operatingCash,242484e3);
+  assert.equal(bridge(r).derivedFCF,null);
+  delete r.trailing;
+  assert.equal(bridge(r).operatingCash,242484e3);
+  assert.equal(bridge(r).flows.length,1);
+});
+
+test("NBIX keeps a supported comparison despite an unusual residual quarter",()=>{
+  for(const r of [fixture("NBIX"),enriched("NBIX")]) {
+    r.ticker="TRLV";
+    assert.ok(r.metrics.capex<364e5);
+    assert.equal(bridge(r).scope,null);
+    assert.equal(bridge(r).ttm.fcf,10397e5);
+    assert.equal(accounts(r).ttm.ttm.fcf,10397e5);
+    api.guardAnnualCash(r);
+    assert.equal(r.trailing.status,"available");
+    assert.equal(r.trailing.operating_cash,10658e5);
+    assert.equal(r.trailing.capex,261e5);
+    assert.equal(published(r),10397e5);
   }
 });

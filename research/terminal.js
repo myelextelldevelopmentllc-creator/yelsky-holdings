@@ -427,7 +427,10 @@ function guardScreenPresentation(row,before) {
   function basis(key) {
     const receipt=row.evidence?.[key];
     const edition=presentationEdition(spec,receipt?.accession);
-    if (!edition || receipt.filed>=before || !matchesPresentationColumn(spec,row.period_end,key,
+    if (!edition || receipt.filed>=before || receipt.value!==undefined && receipt.value!==row.metrics[key] ||
+        receipt.start!==undefined && row.period_starts?.[key]!==undefined &&
+          row.period_starts[key]!==receipt.start ||
+        !matchesPresentationColumn(spec,row.period_end,key,
       receipt,row.metrics[key],row.period_starts?.[key]??receipt.start)) return null;
     return edition[2];
   }
@@ -452,10 +455,16 @@ function guardScreenPresentation(row,before) {
         Math.abs(inputs.revenue_growth-Math.max(-.2,Math.min(.2,annual)))>1e-12))
       row.model={...row.model,defaults:{...inputs,revenue_growth:null}};
   }
-  const margin=revenue===1 && operating===1;
-  check("operating_margin_change",margin && at>0 ?
+  const matched=revenue===1 && operating===1 &&
+    row.evidence.revenue.accession===row.evidence.operating_income.accession;
+  check("operating_margin_change",matched && at>0 ?
     income[at]/sales[at]-income[at-1]/sales[at-1] : null);
-  if(!margin) affected.add("operating_margin");
+  const expected=matched?income[at]/sales[at]:null;
+  check("operating_margin",expected);
+  const defaults=row.model?.defaults;
+  if (defaults?.operating_margin!=null && (!matched || !Number.isFinite(defaults.operating_margin) ||
+      Math.abs(defaults.operating_margin-expected)>1e-12))
+    row.model={...row.model,defaults:{...defaults,operating_margin:null}};
   const stale=withholdComparedFactors(row,affected,"changed_statement_scope");
   if(row.selection) row.selection={...row.selection,notes:{...row.selection.notes,
     statement_scope:"3M · Comparisons require the same reporting scope. Long windows crossing the Solventum separation are withheld. See the 10-K filed "+revised+" · Note 2."}};
@@ -570,13 +579,22 @@ function guardScanCash(row) {
 }
 
 function guardAnnualCash(row) {
-  if (row.trailing?.status==="available" && typeof matchedCashReceipts==="function" &&
-      !matchedCashReceipts(row,report.as_of)) {
+  if (typeof matchedCashReceipts==="function" &&
+      (row.trailing?.status==="available" && !matchedCashReceipts(row,report.as_of) ||
+       row.trailing?.reason==="changed_payment_scope")) {
     const t=row.trailing;
-    const scope=typeof trailingEntityChange==="function" &&
-      trailingEntityChange(row,t.annual_end,t.period_end,report.as_of);
+    const scope=typeof trailingStatementScope==="function" &&
+      trailingStatementScope(row,t.annual_end,t.period_end,report.as_of);
+    let operating=null;
+    if (scope?.paymentOnly) {
+      try {
+        const bridge=periodBridge(row,report.as_of);
+        if (bridge.year===t.annual_end && bridge.end===t.period_end) operating=bridge.operatingCash;
+      } catch { /* Incomplete receipts. */ }
+    }
     row.trailing={...t,status:"unavailable",reason:scope?.reason||"incompatible_trailing_cash",
-      operating_cash:null,capex:null,free_cash_flow:null};
+      operating_cash:operating,capex:null,free_cash_flow:null,
+      ...(scope?.paymentOnly?{current_ytd_fcf:null,prior_ytd_fcf:null}:{})};
   }
   if (Array.isArray(row.history)) row.history = terminalAnnualHistory(row.history,row.cik);
   const original=row.metrics;
@@ -4590,6 +4608,24 @@ function annualPresentationColumns(cik) {
       String(cik).padStart(10,"0")!=="0000066740") return null;
   return {
     kind:"3m", original:"0000066740-24-000016", revision:"0000066740-25-000006",
+    // Note 1 of the FY2021 10-K, USD millions. Prior and adjusted
+    // columns are separate from the later discontinued operations.
+    pension:{
+      accession:"0000066740-22-000010",filed:"2022-02-09",
+      source:"https://www.sec.gov/Archives/edgar/data/66740/000006674022000010/R11.htm",
+      editions:{
+        "0001558370-20-000581":["2020-02-06",2019,0],
+        "0001558370-21-000737":["2021-02-04",2020,0],
+        "0000066740-22-000010":["2022-02-09",2021,1]
+      },
+      first:[2018,2019],
+      amounts:{
+        pretax_income:[[7000,5712,6711],[5643,6795,7204]],
+        tax_expense:[[1637,1130,1318],[1114,1337,1285]],
+        net_income:[[5349,4570,5384],[4517,5449,5921]],
+        retained_earnings:[[40636,42135,43761],[42130,43821,45821]]
+      }
+    },
     // Each 10-K supplies three years. Bind an observation to its edition
     // even if a later publication reproduced the exact same amount.
     editions:{
@@ -4630,7 +4666,41 @@ function presentationEdition(spec,accession) {
     ? spec.editions[accession] : null;
 }
 
+function pensionColumn(spec,period,key,receipt,value,start) {
+  const policy=spec.pension, year=Number(period.slice(0,4));
+  if (!policy || !Object.hasOwn(policy.amounts,key) || year<2018 || year>2021) return;
+  const early=presentationEdition(policy,receipt?.accession);
+  const later=presentationEdition(spec,receipt?.accession);
+  // Later annual reports can repeat the adjusted column. A balance can
+  // appear as an opening retained earnings line in the equity statement.
+  if (!early && !later) return;
+  const [filed,last,method]=early || later;
+  const adjusted=early?method:1;
+  const amount=policy.amounts[key][adjusted][year-policy.first[adjusted]];
+  if (receipt.filed!==filed || period!==year+"-12-31" ||
+      receipt.form!==undefined && receipt.form!=="10-K" ||
+      start!=null && (key==="retained_earnings" || start!==year+"-01-01") ||
+      year>last || year<last-(key==="retained_earnings"?3:2) ||
+      !Number.isFinite(amount) || value!==amount*1e6) return null;
+  return adjusted;
+}
+
+function pensionComparison(spec,period,prior,lines,previous,before) {
+  const policy=spec?.pension;
+  if (!policy || before<=policy.filed || !["2019-12-31","2020-12-31","2021-12-31"].includes(period)) return null;
+  const fields=Object.keys(policy.amounts).filter(key=>{
+    const x=lines.find(r=>r.key===key), y=previous.find(r=>r.key===key);
+    if (!x?.url || !y?.url) return false;
+    const a=pensionColumn(spec,period,key,x,x.value,x.start);
+    const b=pensionColumn(spec,prior,key,y,y.value,y.start);
+    return a==null || b==null || a!==b;
+  });
+  if (!fields.length) return null;
+  return {kind:"pension",fields,filed:policy.filed,accession:policy.accession,source:policy.source};
+}
+
 function matchesPresentationColumn(spec,period,key,receipt,value,start) {
+  if (pensionColumn(spec,period,key,receipt,value,start)===null) return false;
   const edition=presentationEdition(spec,receipt?.accession);
   if (!edition || !Object.hasOwn(spec.amounts,key)) return true;
   const [filed,last,basis]=edition,year=Number(period.slice(0,4));
@@ -5052,7 +5122,7 @@ function issuerAccounts(row, packet, before) {
     if (!Number.isFinite(payment) || payment<0)
       year.calculations.find(c=>c.name==="Free cash flow").value=null;
   }
-  let ttm=null, eps=null, trailingScope=null;
+  let ttm=null, eps=null, trailingScope=null, operatingCash=null;
   const q=row.quarterly_filing;
   // The panel has its own date. Reuse the Filing panel's validated
   // issuer and SEC index proof without adding an inferred CIK to the
@@ -5064,17 +5134,18 @@ function issuerAccounts(row, packet, before) {
   if (years.length && visible && (!report.sec_issuers || view?.filing) &&
       filingIdentity(row,q) && !Object.values(row.trailing?.evidence||{}).some(list=>Array.isArray(list) &&
         list.some(item=>bad.has(item?.accession)))) {
-    if (typeof trailingEntityChange==="function")
-      trailingScope=trailingEntityChange(row,years[0].period,q.period_end,before);
-    if (!trailingScope && row.trailing?.status==="available") {
+    if (typeof trailingStatementScope==="function")
+      trailingScope=trailingStatementScope(row,years[0].period,q.period_end,before);
+    if (trailingScope?.paymentOnly || !trailingScope && row.trailing?.status==="available") {
       try {
         const b=periodBridge({...row,history},before);
         if (b.ttm && b.year===years[0].period) ttm=b;
+        if (b.year===years[0].period) operatingCash=b.operatingCash;
       } catch { /* The annual snapshot and interim evidence need not overlap. */ }
     }
   }
   const original=originalAnnualPackets.get(packet);
-  return {row,years,ttm,eps,trailingScope,sales:salesComparisons(row.cik,history,before),
+  return {row,years,ttm,eps,trailingScope,operatingCash,sales:salesComparisons(row.cik,history,before),
     issuerRevenue:reviewedIssuerRevenue(row.cik,
       original?consistentFilingHistory(row,original.history):history,before)};
 }
@@ -5138,7 +5209,8 @@ function issuerReturnDrivers(years) {
     if(![meanAssets,meanEquity,margin,turnover,multiplier,roa,roe].every(Number.isFinite) ||
        !agrees(roa,margin*turnover) || !agrees(roe,margin*turnover*multiplier))
       return missing("Calculation does not reconcile");
-    return {period,inputs,margin,turnover,multiplier,roa,roe};
+    const pension=year.presentation?.kind==="pension" && year.presentation.fields.includes("net_income");
+    return {period,inputs,margin,turnover,multiplier,roa,roe,...(pension?{presentation:year.presentation}:{})};
   });
 }
 
@@ -5149,6 +5221,7 @@ function issuerReturnChanges(drivers) {
     const prior=drivers[i+1], dates={period:current.period,from:prior.period};
     const fail=reason=>({...dates,reason});
     if(current.reason || prior.reason) return fail(current.reason||prior.reason);
+    if(current.presentation) return fail("Pension accounting changed");
     const gap=(Date.parse(current.period)-Date.parse(prior.period))/86400000;
     if(!(gap>=350 && gap<=380) || current.inputs.length!==6 || prior.inputs.length!==6)
       return fail("Need adjacent complete years");
@@ -5556,6 +5629,8 @@ function issuerAccountsPanel(row) {
         for(let i=1;i<=5;i++) tr.cells[i].style.textAlign="right";
       output.append(table);
       const changes=issuerReturnChanges(history);
+      const pension=history.find(y=>y.presentation?.kind==="pension");
+      if(pension) output.append(presentationNote(pension.presentation));
       const pp=n=>Number.isFinite(n)?(n>0?"+":"")+number(n):"—";
       if(changes.length) {
         const attribution=tn("details");
@@ -5579,6 +5654,8 @@ function issuerAccountsPanel(row) {
     for(const a of accounts) {
       output.append(tn("h3",heading(a)));
       const years=issuerCashConversion(a.years);
+      const pension=a.years.find(y=>y.presentation?.kind==="pension");
+      if(pension) output.append(presentationNote(pension.presentation));
       const mixed=a.years.find(y=>y.mixedScope);
       if(mixed) output.append(mixedScopeNote(mixed.mixedScope));
       if(!years.length) output.append(tn("p","No eligible annual filings."));
@@ -5627,7 +5704,7 @@ function issuerAccountsPanel(row) {
                 {...l,tag:a.row.trailing.evidence[l.role][l.key==="capex"?1:0].tag}])]
               .map(([date,key,r])=>[date,key,r.tag,filedLink(r,r.filed+" · "+r.accession+" ↗")])));
         output.append(sources);
-      } else if (a.trailingScope?.note) output.append(trailingScopeNote(a.trailingScope));
+      } else if (a.trailingScope?.note) output.append(trailingScopeNote(a.trailingScope,a.operatingCash));
       else output.append(tn("p","No reconciled trailing cash flow at this cutoff."));
       if (e) {
         const url="https://www.sec.gov/Archives/edgar/data/"+Number(a.row.cik)+"/"+
