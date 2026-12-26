@@ -8,6 +8,7 @@ import re
 from datetime import date, timedelta
 
 from .metrics import TAGS, ANNUAL
+from .sec_fact_versions import disputed_inputs
 
 
 def _comparative_flows(candidates, selected, filing, cik, excluded):
@@ -79,6 +80,41 @@ def _standard_duration(basis, length):
     if basis == "three_months":
         return 75 <= length <= 105
     return 165 <= length <= 205 or 255 <= length <= 285
+
+
+def _disputed_periods(db, cik, accession, as_of, report_end):
+    """A held key cannot be replaced with a different frame, start or tag."""
+    current, prior = set(), set()
+    for tag, unit, first, last, version in disputed_inputs(db, cik, as_of):
+        if version != accession:
+            continue
+        start, end = _filing_day(first), _filing_day(last)
+        if not end or (first and not start):
+            continue
+        days = (end - start).days if start else None
+        if days is None:
+            basis = "point_in_time"
+        elif 65 <= days <= 105:
+            basis = "three_months"
+        elif 106 <= days <= 310:
+            basis = "year_to_date"
+        else:
+            continue
+        if unit == "USD":
+            key = next((k for k, tags in TAGS.items() if tag in tags), None)
+            if not key or (key in ANNUAL) != bool(start):
+                continue
+        elif unit == "shares" and start and tag in (
+            "WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"
+        ):
+            key = "diluted_weighted_average_shares" if "Diluted" in tag else "basic_weighted_average_shares"
+        else:
+            continue
+        if end == report_end:
+            current.add((key, basis))
+        elif start and 350 <= (report_end - end).days <= 380:
+            prior.add((key, basis))
+    return current, prior
 
 
 def latest_quarterly_filing(db, cik: str, as_of: str) -> dict:
@@ -160,7 +196,13 @@ def latest_quarterly_filing(db, cik: str, as_of: str) -> dict:
     selected, other = {}, []
     excluded = [{"key": key, "basis": basis, "reason": "after_report_date"}
                 for key, basis in sorted(post_report)]
+    current_holds, prior_holds = _disputed_periods(db, cik, accession, as_of, report_end)
+    for holds, reason in ((current_holds, "conflicting_observations"),
+                          (prior_holds, "conflicting_prior_observations")):
+        excluded.extend({"key": key, "basis": basis, "reason": reason} for key, basis in sorted(holds))
     for group, choices in sorted(groups.items()):
+        if group in current_holds:
+            continue
         rank = max(choices)
         best = choices[rank]
         key, basis = group
@@ -181,7 +223,8 @@ def latest_quarterly_filing(db, cik: str, as_of: str) -> dict:
             continue
         selected[group] = (rank, item)
 
-    comparative = _comparative_flows(candidates, selected, filing, cik, excluded)
+    comparisons = _comparative_flows(candidates, selected, filing, cik, excluded)
+    comparative = [r for r in comparisons if (r["key"], r["basis"]) not in prior_holds]
     url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/{accession}-index.html"
     return {'status': 'available', 'form': filing['form'], 'accession': accession,
             'filed': filing['filing_date'], 'period_end': report_date,

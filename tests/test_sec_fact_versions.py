@@ -158,3 +158,38 @@ class FactVersions(unittest.TestCase):
         self.assertEqual(read(db)["values"]["cash"], 14_400_000)
         self.assertEqual(db.execute("SELECT COUNT(*) FROM sources").fetchone()[0], 1)
         self.assertFalse(versions(db, "cash"))
+
+    def test_quarter_conflicts_cannot_promote_an_alternate_start(self):
+        from test_filing_view import FilingViewTests
+        from research.filing_view import latest_quarterly_filing
+        for prior in (True, False):
+            case = FilingViewTests()
+            case.setUp()
+            self.addCleanup(case.tearDown)
+            begin = "2025-01-01" if prior else "2026-01-01"
+            end = "2025-09-30" if prior else "2026-09-30"
+            case.add_comparison()
+            case.add_comparison(start=begin, end=end, val=59)
+            case.add_comparison(start=begin[:-1]+"2", end=end, val=42)
+            result = latest_quarterly_filing(case.db, "0000320193", "2026-11-11")
+            self.assertFalse(result["comparative_facts"])
+            requested = [f for f in result["facts"] if f["key"] == "revenue"]
+            self.assertEqual(len(requested), 2 if prior else 1)
+            self.assertIn("three_months", {r["basis"] for r in requested})
+            self.assertIn({"key": "revenue", "basis": "year_to_date",
+                           "reason": "conflicting_prior_observations" if prior else "conflicting_observations"},
+                          result["excluded_facts"])
+
+    def test_future_version_does_not_erase_first_filed_quarter(self):
+        from test_filing_view import FilingViewTests
+        from research.filing_view import latest_quarterly_filing
+        case = FilingViewTests()
+        case.setUp()
+        self.addCleanup(case.tearDown)
+        case.add_comparison(filed="2026-11-11", val=111)
+        case.add_comparison()
+        earlier = latest_quarterly_filing(case.db, "0000320193", "2026-11-11")
+        self.assertEqual(earlier["comparative_facts"][0]["value"], 42)
+        later = latest_quarterly_filing(case.db, "0000320193", "2026-11-12")
+        self.assertEqual(later["comparative_facts"], [])
+        self.assertEqual(earlier["facts"], later["facts"])
