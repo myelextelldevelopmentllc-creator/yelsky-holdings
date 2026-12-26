@@ -179,3 +179,17 @@ test("a hold survives failed persistence and overlapping provider deadlines use 
   assert.deepEqual(await send(db,[122001],limited),[429,0]);
   await assert.rejects(read(db,{...policy,policy_id:"different"},3*86400000),/held/);
 });
+test("an approval that expires during D1 reservation never hands off a request",async t=>{
+  const db=await database(t);
+  let calls=0,wall=0;
+  const p={...policy,method:"POST",input_rights_verified:true,enums_verified:true,secret_scope_approved:true,
+    max_request_bytes:256,max_page_size:1,url:"https://api.openfigi.com/v3/mapping",purpose:"internal_research",
+    expires_at:at(1000).toISOString()};
+  const delayedDb={...db,async batch(statements){const result=await db.batch(statements);wall=2000;return result;}};
+  const res=await mapOpenFigi(new Request("https://fixture.invalid/",{method:"POST",
+    body:JSON.stringify([{idType:"ID_ISIN",idValue:"US0000000001"}])}),
+    {RESEARCH_DB:delayedDb,OPENFIGI_API_KEY:"fixture"},{policy:p,now:()=>at(wall),
+      fetcher:async()=>{calls++;return Response.json([{data:[]}]);}});
+  assert.equal(res.status,503);assert.equal(calls,0);
+  assert.equal((await read(db,{...policy,policy_id:"b"},3000)).used,1);
+});
