@@ -298,6 +298,40 @@ def _sec_annual_inputs(year, keys, as_of=None, owner=None):
     return dates.pop(), end, tags, issuer
 
 
+def _sec_scan_cash_basis(cik, history, as_of):
+    """Consecutive SEC cash receipts for reweighting, never a saved score.
+
+    The two tags are fixed in TAGS. Keep both USD operands so a reader
+    can distinguish zero, missing, signed and unmatched cash outlays.
+    """
+    records = []
+    years = history[:5]
+    newer_start = None
+    for period in years:
+        if not isinstance(period, dict):
+            break
+        proved = _sec_annual_inputs(period, ("operating_cash", "capex"), as_of, {"cik": cik})
+        if proved is None:
+            break
+        start, end, tags, issuer = proved
+        if (issuer != cik or tags != ["NetCashProvidedByUsedInOperatingActivities",
+                                      "PaymentsToAcquirePropertyPlantAndEquipment"]
+                or (newer_start and (newer_start - end).days != 1)):
+            break
+        values = period.get("values")
+        if not isinstance(values, dict):
+            break
+        cash, payment, result = (values.get(key) for key in ("operating_cash", "capex", "free_cash_flow"))
+        if (not all(type(n) in (int, float) and abs(n) <= 2**53 - 1 for n in (cash, payment, result))
+                or payment < 0 or cash - payment != result):
+            break
+        receipt = period["evidence"]["operating_cash"]
+        records.append(dict(start=start.isoformat(), end=end.isoformat(), accession=receipt["accession"],
+                            filed=receipt["filed"], cash=cash, payment=payment))
+        newer_start = start
+    return dict(cik=cik, count=len(years), periods=records)
+
+
 def _sec_comparison_omissions(metrics, as_of=None):
     """Exclude unsupported comparisons, while keeping separately reported values."""
     omit = set()
@@ -708,7 +742,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
         # An older run may still contain a segment-based value. Keep its score
         # and rank but never offer that stale component to scenario reweighting.
         check_sales = saved and any(p.get("revenue_review") for p in metrics.get("history", []))
-        current_factors = calculate_factors(metrics) if check_sales else {}
+        current_factors = calculate_factors(metrics) if check_sales or (saved and issuer_mode) else {}
         for name, recorded in saved.items():
             outcome = recorded.get((listing["ticker"], listing["exchange"]))
             if outcome is None:
@@ -718,6 +752,11 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
             components = json.loads(outcome["components_json"])
             for factor in omit_components:
                 components.pop(factor, None)
+            if issuer_mode:
+                for factor in ("fcf_consistency", "fcf_growth_1y"):
+                    if factor in components and (current_factors.get(factor) is None or
+                                                 components[factor].get("value") != current_factors[factor]):
+                        components.pop(factor)
             if check_sales:
                 for factor in ("revenue_growth_1y", "revenue_cagr_3y", "revenue_cagr_5y",
                                "operating_margin_stability"):
@@ -764,6 +803,10 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
                         "market_cap_date": cap_date, "screens": screens})
         if issuer_mode and financial_histories[cik]:
             results[-1]["period_starts"] = financial_histories[cik][0].get("period_starts", {})
+            if (selection["values"].get("fcf_consistency") is not None or
+                    any({"fcf_consistency", "fcf_growth_1y"}.intersection(screen.get("components") or {})
+                        for screen in screens.values())):
+                results[-1]["cash_basis"] = _sec_scan_cash_basis(cik, financial_histories[cik], as_of)
             if "revenue_review" in financial_histories[cik][0]:
                 results[-1]["revenue_review"] = financial_histories[cik][0]["revenue_review"]
     output.parent.mkdir(parents=True, exist_ok=True)
