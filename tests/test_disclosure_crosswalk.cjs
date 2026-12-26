@@ -28,6 +28,14 @@ test("keep the filer and issuer distinct and do not invent a removal date",()=>{
   const x=before("2026-12-25",[removal]).find(x=>x.form==="25-NSE");
   assert.equal(x.filer_cik,"0001354457");
   assert.equal(x.cik,"0001380106");
+  assert.equal(x.source,"https://www.sec.gov/Archives/edgar/data/1354457/000135445726001155/primary_doc.xml");
+  assert.equal(x.date_source,"https://www.sec.gov/Archives/edgar/data/1380106/");
+  for(const patch of [{filer_cik:x.cik},{form:"8-K"},{accepted:x.published},{filed:x.published},
+    {source:x.source.replace("/1354457/","/1380106/")},{date_source:x.index},{cik:"0000320193"},
+    {published:"2026-12-10"},{index:x.index.replace("/1354457/","/1380106/")}]){
+    const reader=vm.runInNewContext(code,{disclosedLifecycle:()=>[{...x,...patch}]});
+    assert.equal(reader.directoryDisclosureIndex(m("2026-12-25")).length,0);
+  }
   assert.equal(x.published,"2026-12-09");
   assert.equal(x.filed,null);
   assert.equal(x.accepted,null);
