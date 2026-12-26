@@ -32,10 +32,12 @@ def annual(route):
         row["metrics"].update(metrics)
         row["period_starts"] = {k: "2025-10-01" for k in ("operating_income", "interest_expense",
                                                         "operating_cash", "net_income")}
+        # Distinct from the separate share-count filing in the baseline fixture.
         row["evidence"].update({k: dict(filed="2026-11-12", tag=tags[k],
-                                       accession=row["cik"] + "-26-000001") for k in metrics})
+                                       accession=row["cik"] + "-26-910001") for k in metrics})
         if invalid:
             row["evidence"]["operating_cash"]["tag"] = "operating_cash"
+            row["evidence"]["interest_expense"]["accession"] = row["cik"] + "-26-910002"
             row["evidence"]["interest_expense"]["filed"] = "2026-11-13"
     route.fulfill(response=response, json=data)
 
