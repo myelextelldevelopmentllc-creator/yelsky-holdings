@@ -456,8 +456,17 @@ def inject_faults(page, url, root, manifest, rows):
     }
     expected = cash_controls(root, manifest, rows, changes)
     for ticker, key, field in (("VMAR", "reported_shares", "shares_filed"),
-                               ("ADBE", "quarterly_filing", "filed")):
+                               ("ADBE", "quarterly_filing", "filed"),
+                               ("A", "quarterly_filing", "filed")):
         row = next(r for r in rows if r["ticker"] == ticker)
+        if key == "quarterly_filing":
+            # Only the quarter's header moves. Its underlying facts still
+            # carry the original date. Adobe's shares use that accession,
+            # while Agilent's shares come from a separate filing.
+            quarter = row[key]
+            assert any(f["accession"] == quarter["accession"] and f["filed"] == quarter["filed"]
+                       for f in quarter["facts"])
+            assert (quarter["accession"] == row["reported_shares"]["accession"]) == (ticker == "ADBE")
         changes[ticker] = {key: {**row[key], field: manifest["as_of"]}}
     for path in (root / "index-data").glob("chunk-*.json"):
         chunk = json.loads(path.read_text())
@@ -473,7 +482,7 @@ def inject_faults(page, url, root, manifest, rows):
     return expected
 
 
-def check_faults(page):
+def check_faults(page, rows):
     data = {r["ticker"]: r for r in download(page, "#monitor-export", MONITOR)}
     msft = data["MSFT"]
     assert msft["reported_shares"] == "7426194552" and not msft["share_filing"]
@@ -482,8 +491,17 @@ def check_faults(page):
     expect(host).to_contain_text("7,426,194,552")
     expect(host.get_by_role("link", name=re.compile("Open share-count filing index"))).to_have_count(0)
     expect(host.get_by_role("link", name=re.compile("Open complete original 10-Q"))).to_have_attribute("href", INDEX + "l")
-    assert not data["ADBE"]["10q_filed"] and data["ADBE"]["reported_shares"]
-    for ticker in ("VMAR", "AAPL"):
+    assert not data["ADBE"]["10q_filed"] and not data["A"]["10q_filed"]
+    agilent = next(r for r in rows if r["ticker"] == "A")
+    proof = agilent["reported_shares"]
+    link = sec_index(agilent["cik"], proof["accession"])
+    assert data["A"]["reported_shares"] == str(int(proof["shares"]))
+    assert data["A"]["filed"] == proof["shares_filed"] and data["A"]["observed"] == proof["shares_date"]
+    assert data["A"]["share_filing"] == link
+    command(page, "A FA")
+    expect(host).to_contain_text("No eligible 10-Q")
+    expect(host.get_by_role("link", name=re.compile("Open share-count filing index"))).to_have_attribute("href", link)
+    for ticker in ("VMAR", "AAPL", "ADBE"):
         assert not any(data[ticker][k] for k in ("reported_shares", "filed", "observed", "share_filing")), ticker
         command(page, ticker + " FA")
         expect(host).to_contain_text("No share-count evidence")
@@ -516,7 +534,7 @@ def check(browser, url, manifest, rows, width, height, fault_archive=None):
         assert metadata["row_count"] == manifest["symbols"]
         assert page.request.get(url + "refresh.json", max_redirects=0).json() == manifest
         if fault_archive:
-            check_faults(page)
+            check_faults(page, rows)
             if controls is not None:
                 print(width, "synthetic dated cash controls on archived operands", flush=True)
                 command(page, "EQS")
