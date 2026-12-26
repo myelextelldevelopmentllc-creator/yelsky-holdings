@@ -75,32 +75,100 @@ def evidence(row, cutoff):
                 dates(trailing[field], proof["filed"], cutoff)
 
 
+def _issuer_matches(issuer, cik):
+    return (type(issuer) in (str, int) and re.fullmatch(r"[0-9]{1,10}", str(issuer))
+            and int(issuer) == int(cik) > 0)
+
+
+def _annual_receipt(proof, cik, end):
+    # A filing agent may have submitted the statement on the issuer's behalf.
+    accession = proof.get("accession")
+    return (isinstance(accession, str)
+            and re.fullmatch(r"[0-9]{10}-[0-9]{2}-[0-9]{6}", accession)
+            and int(accession[:10]) > 0 and int(accession[-6:]) > 0
+            and _issuer_matches(proof.get("cik", cik), cik) and proof.get("end", end) == end
+            and proof.get("taxonomy", "us-gaap") == "us-gaap"
+            and proof.get("unit", "USD") == "USD" and proof.get("currency", "USD") == "USD"
+            and proof.get("form", "10-K") in ("10-K", "10-K/A"))
+
+
+def _annual_cash(period):
+    """Check the published amount independently of the report builder.
+
+    A signed negative outlay, different filing receipts or unproved comparable
+    fiscal spans require an explicit null. A legacy packet without any start
+    metadata must still balance and pass both the sign and receipt checks.
+    Missing or malformed source observations cannot justify a numeric result.
+    """
+    values, proofs = period["values"], period["evidence"]
+    field = "free_cash_flow"
+    if "operating_cash" not in values or "capex" not in values:
+        # A negative payment alone is also explicitly marked as withheld.
+        require(field not in values or (values[field] is None and values.get("capex", 0) < 0),
+                "Free cash flow without both inputs")
+        return
+    require(field in values, "Missing free cash flow")
+    cash, payment = proofs["operating_cash"], proofs["capex"]
+    if cash["accession"] == payment["accession"] and "form" in cash and "form" in payment:
+        require(cash["form"] == payment["form"], "Conflicting annual filing forms")
+    grounds = []
+    if values["capex"] < 0:
+        grounds.append("negative capital payment")
+    if cash["filed"] != payment["filed"] or cash["accession"] != payment["accession"]:
+        grounds.append("different filing receipts")
+    starts = period.get("period_starts", {})
+    if "period_starts" in period or "start" in cash or "start" in payment:
+        dates_seen = set()
+        for key in ("operating_cash", "capex"):
+            proof = proofs[key]
+            start = proof.get("start", starts.get(key))
+            if "start" not in proof and key not in starts:
+                grounds.append(f"unproved {key} start")
+                continue
+            require(isinstance(start, str) and starts.get(key, start) == start,
+                    "Invalid annual cash start")
+            first, end = day(start), day(period["period_end"])
+            require(first <= end, "Invalid annual cash interval")
+            dates_seen.add(first)
+            if not 350 <= (end - first).days + 1 <= 380:
+                grounds.append(f"nonannual {key} duration")
+        if len(dates_seen) > 1:
+            grounds.append("different fiscal starts")
+    if grounds:
+        require(values[field] is None,
+                f"Free cash flow for {period['period_end']} must be withheld due to {', '.join(grounds)}")
+    else:
+        require(number(values[field]) and values[field] == values["operating_cash"] - values["capex"],
+                "Free cash flow mismatch")
+
+
 def annual(row, history, cutoff):
     require((history[0]["period_end"] if history else None) == row["period_end"],
             "Annual period mismatch")
     current = history[0] if history else {"values": {}, "evidence": {}}
     require(current["evidence"] == row["evidence"], "Annual evidence mismatch")
+    require(current.get("period_starts") == row.get("period_starts"), "Annual start mismatch")
     metrics = {k: v for k, v in row["metrics"].items() if k != "revenue_growth"}
-    require(all(number(v) for v in metrics.values()) and current["values"] == metrics, "Annual value mismatch")
+    require(all(number(v) or (k == "free_cash_flow" and v is None) for k, v in metrics.items())
+            and current["values"] == metrics, "Annual value mismatch")
     last = cutoff
     records = {}
     for period in history:
         end = period["period_end"]
+        require(("period_starts" in period) == ("period_starts" in row)
+                and isinstance(period.get("period_starts", {}), dict), "Invalid annual start map")
+        require(_issuer_matches(period.get("cik", row["cik"]), row["cik"]), "Annual issuer mismatch")
         require(day(end) < last, "Duplicate or unordered fiscal year")
         last = day(end)
         values, proofs = period["values"], period["evidence"]
         require(set(values) - {"free_cash_flow"} == set(proofs), "Missing annual evidence")
         for key, proof in proofs.items():
             dates(end, proof["filed"], cutoff)
-            require(number(values[key]) and proof["tag"] in TAGS.get(key, ()) and proof["accession"],
+            require(number(values[key]) and proof["tag"] in TAGS.get(key, ())
+                    and _annual_receipt(proof, row["cik"], end),
                     "Invalid annual fact")
             records[row["cik"], end, key] = (values[key], proof["filed"], proof["accession"], proof["tag"])
-        if "operating_cash" in values and "capex" in values:
-            require("free_cash_flow" in values, "Missing free cash flow")
-        if "free_cash_flow" in values:
-            require(number(values["free_cash_flow"]) and
-                    values["free_cash_flow"] == values["operating_cash"] - values["capex"],
-                    "Free cash flow mismatch")
+        _annual_cash(period)
     return records
 
 
@@ -170,13 +238,14 @@ def read_site(root):
                     evidence(row, cutoff)
                     filename = f"index-financials/{cik}.json"
                     require(row["history_path"] == filename, "Incorrect history path")
-                    signature = tuple(row[k] for k in ("reported_shares", "quarterly_filing",
-                                                        "period_end", "metrics", "evidence"))
+                    signature = (row["reported_shares"], row["quarterly_filing"], row["period_end"],
+                                 row["metrics"], row["evidence"], row.get("period_starts"))
                     if cik in issuers:
                         require(issuers[cik] == signature, "Conflicting issuer facts across tickers")
                         continue
                     issuers[cik] = signature
                     history = DECODER.decode((root / filename).read_text(encoding="utf-8"))
+                    require(_issuer_matches(history.get("cik", cik), cik), "History issuer mismatch")
                     require(history["snapshot_id"] == snapshot and day(history["as_of"]) == cutoff,
                             "History snapshot mismatch")
                     facts.update(annual(row, history["history"], cutoff))
