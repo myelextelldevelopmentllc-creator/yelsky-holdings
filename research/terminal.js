@@ -4016,31 +4016,66 @@ function statementBridges(before, through, {kind="ellomay", knownThrough=null,
 // tag, an issuer name or the size of a change cannot establish a scope break.
 // The affected fields below are the lines re-presented in both income
 // statements. Net income attributable to the parent retains both operations.
-const annualPresentationReviews = Object.freeze({
-  "0000066740": Object.freeze({
+function annualPresentationColumns(cik) {
+  if (!(typeof cik==="string" || Number.isSafeInteger(cik)) || !/^\d{1,10}$/.test(cik) ||
+      String(cik).padStart(10,"0")!=="0000066740") return null;
+  return {
     kind:"3m", original:"0000066740-24-000016", revision:"0000066740-25-000006",
-    // R3 in each filing, USD millions, most recent first. The endpoints are
-    // important when 2024 continuing sales meet original 2023 sales, or
-    // continuing 2022 sales meet original 2021 sales. See SALES_REPRESENTATIONS.md.
-    columns:()=>({
-      cost_of_revenue:[[18477,19232,18795],[14447,14983,15853]],
-      selling_general_administrative:[[21526,9049,7197],[4221,19198,7232]],
-      research_development:[[1842,1862,1994],[1085,1154,1160]],
-      operating_income:[[-9128,6539,7369],[4822,-10689,4369]],
-      pretax_income:[[-9688,6392,7204],[4819,-11271,4204]],
-      tax_expense:[[-2691,612,1285],[804,-2867,188]]
-    })
-  })
-});
+    // Each 10-K supplies three years. Bind an observation to its edition
+    // even if a later publication reproduced the exact same amount.
+    editions:{
+      "0000066740-23-000014":["2023-02-08",2022,0],
+      "0000066740-24-000016":["2024-02-07",2023,0],
+      "0000066740-25-000006":["2025-02-05",2024,1],
+      "0000066740-26-000014":["2026-02-03",2025,1]
+    },
+    // USD millions, original FY2020–23 and continuing FY2022–25.
+    // ResearchAndDevelopmentExpense comes from Note 1. The statement
+    // includes additional related expenses, a different issuer concept.
+    first:[2020,2022],
+    amounts:{
+      revenue:[[32184,35355,34229,32681],[26161,24610,24575,24948]],
+      cost_of_revenue:[[16605,18795,19232,18477],[15853,14983,14447,14991]],
+      selling_general_administrative:[[6929,7197,9049,21526],[7232,19198,4221,3997]],
+      research_development:[[1100,1200,1100,1000],[800,700,700,null]],
+      operating_income:[[7161,7369,6539,-9128],[4369,-10689,4822,4629]],
+      pretax_income:[[6795,7204,6392,-9688],[4204,-11271,4819,4213]],
+      tax_expense:[[1337,1285,612,-2691],[188,-2867,804,1003]],
+      net_income:[[5449,5921,5777,-6995],[5777,-6995,4173,3250]]
+    }
+  };
+}
+
+// A purported earlier release cannot borrow the latest column from a
+// 10-K that was not public at a selected cutoff. A date filter may be
+// turned back after the complete series has already been opened.
+function presentationColumnDay(spec,period,key) {
+  if (!spec || !Object.hasOwn(spec.amounts,key)) return null;
+  for (const [filed,last,basis] of Object.values(spec.editions))
+    if (basis===1 && period===last+"-12-31") return filed;
+  return null;
+}
+
+function matchesPresentationColumn(spec,period,key,receipt,value,start) {
+  const edition=spec.editions[receipt.accession];
+  if (!edition || !Object.hasOwn(spec.amounts,key)) return true;
+  const [filed,last,basis]=edition,year=Number(period.slice(0,4));
+  const millions=spec.amounts[key][basis][year-spec.first[basis]];
+  // The FY2025 note defines R&D but supplies no separate numeric series.
+  if (key==="research_development" && last===2025) return false;
+  return receipt.filed===filed && (receipt.form===undefined || receipt.form==="10-K") &&
+    year<=last && year>=last-2 && period===year+"-12-31" &&
+    (start==null || start===year+"-01-01") &&
+    Number.isFinite(millions) && value===millions*1e6;
+}
 
 // Called by the USD annual filing reader, with an exclusive public cutoff.
 // Derive the affected years from the checked same-period reconciliation.
 // Never send a future edition to an earlier comparison or factor view.
 function annualPresentationReview(cik,before) {
-  if (!(typeof cik==="string" || Number.isSafeInteger(cik)) || !/^\d{1,10}$/.test(cik) ||
-      !terminalFilingDay(before) || before<"1900-01-01") return null;
-  const id=String(cik).padStart(10,"0"), spec=annualPresentationReviews[id];
-  if (!spec) return null;
+  const spec=annualPresentationColumns(cik);
+  if (!spec || !terminalFilingDay(before) || before<"1900-01-01") return null;
+  const id=String(cik).padStart(10,"0");
   const through=new Date(Date.parse(before)-86400000).toISOString().slice(0,10);
   const study=statementBridges(before,through,{kind:spec.kind});
   if (!study) return null;
@@ -4051,15 +4086,21 @@ function annualPresentationReview(cik,before) {
   const periods=rows.filter(r=>r.excluded>0 && r.recast===-r.excluded && r.earlier-r.excluded===r.prior)
     .map(r=>(r.year-1)+"-12-31");
   if (!periods.length) throw Error("Check the evidence for discontinued operations.");
-  const values={revenue:[old.total,now.total],...spec.columns()};
   const columns={};
-  for (const [key,editions] of Object.entries(values)) {
-    columns[key]=editions.map((amounts,index)=>{
-      const edition=index ? now : old;
-      return Object.fromEntries(amounts.map((n,j)=>[(Number(edition.end.slice(0,4))-j)+edition.end.slice(4),
-        n*edition.scale]));
-    });
+  for (const [key,amounts] of Object.entries(spec.amounts)) {
+    if (key==="net_income") continue;
+    columns[key]=[{},{}];
+    for (const [filed,last,basis] of Object.values(spec.editions)) {
+      if (filed>=before) continue;
+      for (let year=last-2;year<=last;year++) {
+        const amount=amounts[basis][year-spec.first[basis]];
+        if (Number.isFinite(amount)) columns[key][basis][year+"-12-31"]=amount*1e6;
+      }
+    }
   }
+  for (const [i,edition] of [old,now].entries())
+    if (edition.total.some((n,j)=>columns.revenue[i][(Number(edition.end.slice(0,4))-j)+"-12-31"]!==n*edition.scale))
+      throw Error("Check the income statement against the discontinued operations note.");
   return {fields:Object.keys(columns),columns,periods,original:old.accession,originalFiled:old.filed,
     accession:now.accession,filed:now.filed,source:now.reconciliation};
 }
