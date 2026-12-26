@@ -2,8 +2,9 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
 const {test}=require("node:test"),{execFileSync}=require("node:child_process");
 const source=fs.readFileSync("research/global_economy.js","utf8");
-const {read,flows,csv}=vm.runInNewContext(source.slice(0,source.indexOf(";(() =>"))+
-  ";({read:motorPublications,flows:motorFlows,csv:motorFlowCSV})");
+const {read,flows,csv,review}=vm.runInNewContext(source.slice(0,source.indexOf(";(() =>"))+
+  ";({read:motorPublications,flows:motorFlows,csv:motorFlowCSV,review:reviewedMotorTrade})",
+  {structuredClone,TextEncoder,crypto:require("node:crypto").webcrypto});
 const end="2026-12-25", last="2026-10";
 const book=JSON.parse(execFileSync("python3",["-B","-c",
   "import json;from research.motor_trade import published_motor_trade;print(json.dumps(published_motor_trade('"+end+"')))"],{encoding:"utf8"}));
@@ -83,4 +84,28 @@ test("reject unsafe edits, dates, unknowns and mislabeled windows",()=>{
   assert.throws(()=>flows(book,end,"2026-01","exports",0,2));
   assert.throws(()=>flows(book,end,last,"imports",4,0));
   assert.throws(()=>flows(book,end,last,"Both",0,0));
+});
+
+test("post-build partner swaps, silent edits and release truncation block display",async()=>{
+  const verified=await review(book,end);
+  assert.deepEqual(verified,book);
+  assert.notEqual(verified.editions[0],book.editions[0]);
+  for (const [i,e] of book.editions.entries()) {
+    const partial={...book,editions:book.editions.slice(0,i+1)};
+    await review(partial,e.published.slice(0,10));
+  }
+  const swap=rows=>{[rows.MEX,rows.CAN]=[rows.CAN,rows.MEX];};
+  for(const change of [
+    x=>swap(x.partners),
+    x=>swap(x.editions.at(-1).imports),
+    x=>x.editions.at(-1).imports.World[0]++,
+    x=>x.editions.at(-1).imports.MEX[0]++,
+    x=>x.editions.at(-1).exports.RUS[0]=0,
+    x=>x.editions.pop()
+  ]) {
+    const copy=structuredClone(book);
+    change(copy);
+    await assert.rejects(review(copy,end));
+  }
+  await assert.rejects(review(book,"2026-12-07"));
 });

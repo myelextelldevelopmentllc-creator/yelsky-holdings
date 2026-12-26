@@ -711,13 +711,46 @@ function customsComparison(rows, first, last, filters) {
 // A dash represents zero OR less than half the published unit. Keep it
 // separate from missing partners, the World denominator and the Other row.
 const motorClasses=["All vehicles and parts","Passenger cars",
-  "Trucks, buses, special purpose","Parts and accessories"];
+  "Trucks, Buses, Special Purpose Vehicles","Parts"];
 const motorPeriods=["Month","Previous month","Year to date"];
 const motorIssues=[
   ["03-12",38,43,14],["04-02",37,58,18],["05-05",37,72,23],["06-09",37,87,26],
   ["07-07",36,111,32],["08-04",36,125,37],["09-03",37,142,40],["10-06",36,160,44],
   ["11-04",36,178,47],["12-08",38,196,53]
 ];
+
+// Bind each received grid and its ISO3 map to the reviewed release. This
+// guards against corrupted data with internally consistent subtotals. It does
+// not authenticate a replacement of the application and data together.
+const motorReceipts=[
+  "260f96b875ca669a455e9b463b404703957bf9e3949868d0b54392810f8a1793",
+  "79079e4586672eff4324e7372b33281a5b2c3497e4c4d779ab9b394741368ab6",
+  "e41897cddb8b2c0624408637388edf9b09d2006eb837333c400208ea48540ae2",
+  "e6d141c71786919f54a849cfbbe3e4b9f10ba54584300b5ab3089374d94c3bef",
+  "cd4fd796fb5d1a75c356aedcbd307146979554dc7f802cd6cd9a80fc9d435b44",
+  "86aceed39c062a238deb3b5d74bba9f8d6e7173e2b7d90180c70f83219683656",
+  "fab5fd07984728c8c3b4f7f5f8a677e060cf889a7ee80d1e67716319e11bcd0f",
+  "e9e7f42cb707876d7a87069d32fbf1ffebc96b23a740fdbff71b499452eaceca",
+  "faf6edca7d26ead5c9f76583ff4d6af507074ab55a02aee61c28340b84971ca3",
+  "9bd1ef50709a829f1f46c3a8d2152dab3cec7974ab3be8ff5118777ed266b9c6"
+];
+
+async function reviewedMotorTrade(raw,asOf) {
+  const invalid=()=>{throw Error("Trade values withheld. Check the reviewed Exhibit 18 release and partner labels.");};
+  const book=structuredClone(raw);
+  const editions=motorPublications(book,asOf);
+  if (editions.length!==book.editions.length ||
+      editions.length!==motorIssues.filter(([d])=>"2026-"+d<=asOf).length) invalid();
+  const encode=new TextEncoder();
+  const ordered=x=>Array.isArray(x)?x.map(ordered):x && typeof x==="object"?
+    Object.fromEntries(Object.keys(x).sort().map(k=>[k,ordered(x[k])])):x;
+  await Promise.all(book.editions.map(async (issue,i)=>{
+    const bytes=encode.encode(JSON.stringify(ordered([book.partners,issue])));
+    const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+    if(Array.from(hash,n=>n.toString(16).padStart(2,"0")).join("")!==motorReceipts[i]) invalid();
+  }));
+  return book;
+}
 
 function motorPublications(book,through) {
   const invalid=()=>{throw Error("Check Census Exhibit 18 receipts, date and country coverage.");};
@@ -744,7 +777,7 @@ function motorPublications(book,through) {
         if (code!=="World" && code!=="Other" && (typeof book.partners[code]!=="string" ||
             !/^[A-Za-z][A-Za-z, ]{1,35}$/.test(book.partners[code]))) invalid();
         if (!Array.isArray(v) || v.length!==stride*4) invalid();
-        for (const n of v) if (n!==null && (!Number.isSafeInteger(n) || n<0 || n>=1e7)) invalid();
+        for (const n of v) if (n!==null && (!Number.isSafeInteger(n) || n<=0 || n>=1e7)) invalid();
         // Rounding check only. Never reconstruct an omitted or rounded cell.
         for (let k=0;k<stride;k++)
           if (Math.abs((v[k]??0)-(v[k+stride]??0)-(v[k+2*stride]??0)-(v[k+3*stride]??0))>2) invalid();
@@ -2234,9 +2267,20 @@ function appendCensusGoodsRelease(host,edition,through) {
   host.append(body);
 }
 
-function appendMotorTrade(host,book,asOf) {
-  if (!book?.editions?.length) return;
+async function appendMotorTrade(host,raw,asOf) {
+  if (raw===undefined || (asOf<"2026-03-12" && !raw?.editions)) return;
   const section=tn("details"), controls=tn("div",undefined,"monitor-controls");
+  const state=tn("p","Checking Census Exhibit 18 values…","val-note");
+  state.setAttribute("role","status");
+  host.append(state);
+  let book;
+  try {
+    book=await reviewedMotorTrade(raw,asOf);
+  } catch {
+    state.textContent="Motor trade withheld. Release, labels or amounts could not be verified. "+
+      "Use a secure connection and reload the report.";
+    return;
+  }
   section.id="census-motors";
   const output=tn("div"), note=tn("p","","val-note"), detail=tn("div");
   note.setAttribute("role","status");
@@ -2344,7 +2388,7 @@ function appendMotorTrade(host,book,asOf) {
   section.ontoggle=()=>{if(section.open) draw(!issue.options.length);};
   day.oninput=()=>draw(true);search.oninput=()=>draw();
   for (const control of [issue,flow,group,period,order]) control.onchange=()=>draw();
-  host.append(section);
+  state.replaceWith(section);
 }
 
 function initCountryEdges(anchor,countries,viewTotals) {
