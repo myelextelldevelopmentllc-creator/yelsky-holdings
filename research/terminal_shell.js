@@ -544,7 +544,7 @@ function initTerminalShell() {
     const host = $("shell-evidence");
     const row = byKey.get(layout.entities[slot("inspector")]);
     if (showLab) showLab(row?.cik);
-    catalog?.update(row?.cik);
+    catalog?.update(row?.cik,row?.ticker);
     host.replaceChildren();
     if (!row) {
       host.append(tn("p", "Select a company, then inspect it or join its research link group."));
@@ -1788,20 +1788,24 @@ function mountPublicFields(api) {
   output.setAttribute("role","status");
   coverage.setAttribute("role","status");
   panel.append(selector,label,output,coverage);
-  $("shell-metric").closest("label").before(panel);
-  let cik=null, summary=null;
+  const observation=$("shell-metric").closest("label");
+  observation.before(panel);
+  let cik=null, ticker="", summary=null;
   const before=()=>activeTerminalFilingCutoff()??api.cutoffExclusive;
   function show() {
     output.replaceChildren();
     coverage.replaceChildren();
+    observation.hidden=panel.open;
+    $("shell-evidence").hidden=panel.open;
+    selector.textContent=panel.open?"SEC field catalog · Close to return":"SEC field catalog · FLDS";
     if(!panel.open) return;
     const metric=picker.value, cutoff=before(), field=api.describe(metric);
     const note=text=>tn("p",text,"val-note");
     output.append(tn("strong",field.id),note(field.name+" · USD × 1 · "+(field.basis==="instant"?"year end":"annual flow")),
-      tn("p",field.definition),note(field.source+" · US GAAP · filed before "+cutoff));
+      tn("p",field.definition),note(field.source+" · US GAAP"),note("Filed before "+cutoff));
     if(cik) {
       const {status,fact}=api.inspectAt(cik,metric,cutoff);
-      output.append(tn("p","Inspector CIK "+cik.padStart(10,"0")));
+      output.append(tn("p",(ticker?ticker+" · ":"")+"CIK "+cik));
       if(fact) {
         const line=tn("strong",fact.value.toLocaleString("en-US",{maximumSignificantDigits:17})+" USD");
         const link=tn("a",fact.accession);
@@ -1818,7 +1822,7 @@ function mountPublicFields(api) {
         const receipt=tn("p");
         receipt.append(link);
         output.append(line,tn("p",(fact.basis==="instant"?"As of ":fact.start?fact.start+" to ":"Start unknown · ended ")+fact.period),
-          tn("p",fact.tag+" · "+(fact.form||"Form not retained")+" · filed "+fact.filed),receipt,file);
+          note(fact.tag),tn("p",(fact.form||"Form not retained")+" · filed "+fact.filed),receipt,file);
       } else {
         output.append(tn("p",{
           missing:"Missing value or filing receipt.",invalid:"Invalid receipt. Check dates, tag, units and issuer.",
@@ -1844,7 +1848,8 @@ function mountPublicFields(api) {
   panel.ontoggle=show;
   picker.onchange=show;
   return {
-    update(issuer) {
+    update(issuer,symbol) {
+      ticker=typeof symbol==="string" && /^[a-z0-9./-]{1,24}$/i.test(symbol)?symbol:"";
       cik=typeof issuer==="string" && /^\d{1,10}$/.test(issuer) && Number(issuer)?issuer.padStart(10,"0"):null;
       show();
     },
