@@ -78,3 +78,12 @@ test("ignore invalid processing metadata without losing the independently report
   }
   assert.equal(checked(h=>h.annual_sources.push(metadata)).line("capex").origin,null);
 });
+test("a malformed current receipt does not change how unrelated older evidence is read",()=>{
+  const r=checked(h=>{
+    h.evidence.operating_cash={tag:h.evidence.operating_cash.tag,accession,filed:"2026-07-29"};
+    h.evidence.capex.value=10;
+  });
+  assert.equal(r.value("Operating cash"),182935000000);
+  assert.equal(r.value("Capital expenditure"),null);
+  assert.equal(r.value("Free cash"),null);
+});
