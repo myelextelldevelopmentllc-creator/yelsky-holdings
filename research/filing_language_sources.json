@@ -20,13 +20,13 @@
         "§5.1 · Initial term",
         "本协议有效期为10年",
         "the term of this Agreement shall be 10 years",
-        "Subject to early termination and the three-month review provision."
+        "Section 5.1 ties effect to the opening date. The Chinese line is incomplete. The parties should review the agreement every three months. Early termination is possible."
       ],
       [
         "§6.2 · Party A notice",
         "提前30天",
         "30 days’ prior written notice",
-        "Check both parties’ rights and exceptions in the full clause."
+        "Party A may give 30 days’ written notice. Party B has separate exceptions for gross negligence or fraud."
       ],
       [
         "§12 · Changes",
@@ -40,7 +40,18 @@
         "the Chinese version shall prevail",
         "The agreement specifies that Chinese controls in a conflict."
       ]
-    ]
+    ],
+    "party_a": [
+      "北京易车互联信息技术有限公司",
+      "Beijing Bitauto Internet Information Company"
+    ],
+    "party_b": [
+      "北京新意互动广告有限公司",
+      "Beijing C&I Advertising Company Limited"
+    ],
+    "opening_zh": "2006",
+    "opening_en": "2006-03-09",
+    "effective": null
   },
   {
     "cik": "0001711012",
@@ -63,13 +74,13 @@
         "§5.1 · Initial term",
         "本协议有效期为10年",
         "the term of this Agreement shall be 10 years",
-        "Subject to early termination."
+        "Section 5.1 ties effect to the opening date. The stated term allows early termination."
       ],
       [
         "§6.2 · Party A notice",
         "提前30天",
         "30 days' prior written notice",
-        "Check both parties’ rights and exceptions in the full clause."
+        "Party A may give 30 days’ written notice. This clause bars Party B from early termination."
       ],
       [
         "§12 · Changes",
@@ -83,6 +94,17 @@
         "the Chinese version shall govern",
         "The agreement specifies that Chinese controls in a conflict."
       ]
-    ]
+    ],
+    "party_a": [
+      "四川森淼泽成商务咨询有限公司",
+      "Sichuan Senmiao Zecheng Business Consulting Co., Ltd."
+    ],
+    "party_b": [
+      "四川森淼融联科技有限公司",
+      "Sichuan Senmiao Ronglian Technology Co., Ltd."
+    ],
+    "opening_zh": "2017-09-18",
+    "opening_en": "2017-09-18",
+    "effective": "2017-09-18"
   }
 ]
