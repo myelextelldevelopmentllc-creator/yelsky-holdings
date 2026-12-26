@@ -3895,6 +3895,225 @@ function mountAnnualSales(panel) {
   };
 }
 
+// Two observed presentation changes. The prior edition explains a change
+// in scope. Only adjacent columns in the newer filing enter a growth rate.
+const bridgeRecorded = "2026-12-26T07:44:06Z";
+function statementBridgeCatalogue() {
+  const shared = {recorded:bridgeRecorded, standard:"IFRS", form:"20-F", currency:"EUR"};
+  const revenue = statementFxCatalogue().map(({cik, issuer, accession, document, filed, accepted, end}, i) => ({
+    ...shared, cik, issuer, accession, document, filed, accepted, end,
+    section:"Note 18A · Revenues", scale:1000, table:"R24.htm",
+    // Most recent year first. An absent subsidy column has no reported amount.
+    solar:i ? [25028,22853,29801] : [25373,31813,39601],
+    power:i ? [8863,11574,17628] : [15094,17021,12640],
+    subsidies:i ? [8936,6040,1406] : null,
+    total:i ? [42827,40467,48834] : [40467,48834,52241]
+  }));
+  const nokia = annualSalesCatalogue.filter(([id,,,year]) => id==="0000924613" && year<=2024)
+    .map(([cik, accession, accepted, year, table, values]) => {
+      const scope = annualSalesScope(cik);
+      return {...shared, cik, issuer:scope.issuer, accession, document:scope.document(year),
+        filed:accepted.slice(0,10), accepted, end:year+"-12-31", section:scope.label,
+        scale:1000000, tag:scope.tag, table:"R"+table+".htm", total:[...values],
+        discontinued:year===2024 ? [1059,1120,1150] : null};
+    });
+  return [...revenue,...nokia];
+}
+
+function statementBridges(before, through, {kind="ellomay", knownThrough=null,
+    records=statementBridgeCatalogue(), fxRecords=statementFxCatalogue()} = {}) {
+  const day = d => terminalFilingDay(d) && d >= "1900-01-01";
+  if (!day(before) || !day(through) || through>=before || (knownThrough!==null && !day(knownThrough)))
+    throw Error("Choose valid publication and catalogue dates before reviewing statements.");
+  if (!["ellomay","nokia","currency"].includes(kind)) throw Error("Choose a statement comparison.");
+  const review = {kind, before, through, knownThrough, recorded:bridgeRecorded};
+  if (knownThrough!==null && knownThrough<bridgeRecorded.slice(0,10)) return null;
+  if (kind==="currency") {
+    const [now, old] = statementFxReview(fxRecords,before,through,{knownThrough});
+    if (!old) return null;
+    if (now.cik!==old.cik || now.comparativeEnd!==old.end || now.units!==old.units)
+      throw Error("Check issuer, period and exchange rate direction.");
+    const previous = new Map(old.rows.map(r => [r.tag,r]));
+    const priorRate = Number(old.rate.replace(".","")), currentRate = Number(now.rate.replace(".",""));
+    const rows = now.rows.map(r => {
+      const p = previous.get(r.tag);
+      if (!p || p.eur!==r.comparative) throw Error("Unmatched balance sheet comparative.");
+      // EUR thousands times USD thousandths per EUR yields exact USD units.
+      const movement = (r.eur-p.eur)*priorRate;
+      const rateEffect = r.eur*(currentRate-priorRate);
+      const residual = r.difference-p.difference;
+      const change = (r.usd-p.usd)*1000;
+      if (![movement,rateEffect,residual,change].every(Number.isSafeInteger) ||
+          change!==movement+rateEffect+residual) throw Error("Unreconciled USD change.");
+      return {label:r.label, priorLabel:p.label, tag:r.tag, priorEUR:p.eur, currentEUR:r.eur,
+        priorUSD:p.usd, currentUSD:r.usd, priorDifference:p.difference, currentDifference:r.difference,
+        movement,rateEffect,residual,change};
+    });
+    return {...review, old, now, rows};
+  }
+  const nokia = kind==="nokia";
+  const [old, now] = checkedPublicRecords(records,before,through,{
+    "0001213900-25-037643":["2025-04-30",0xb7dc0138],
+    "0001213900-26-050533":["2026-05-01",0x814081aa],
+    "0000924613-24-000013":["2024-02-29",0xf6573d7a],
+    "0000924613-25-000008":["2025-03-13",0x82a89c6d]
+  }).filter(r => r.cik===(nokia ? "0000924613" : "0000946394"));
+  if (!now) return null;
+  for (const filing of [old,now]) {
+    const root = filing.source.slice(0,filing.source.lastIndexOf("/")+1);
+    filing.statement = root+filing.table;
+    if (filing.discontinued) {
+      filing.policy = root+"R20.htm";
+      filing.reconciliation = root+"R50.htm";
+    }
+  }
+  const year = Number(now.end.slice(0,4));
+  if (old.end!==(year-1)+"-12-31" || old.scale!==now.scale || old.currency!==now.currency)
+    throw Error("Incompatible filing periods or reporting units.");
+  const measures = nokia ? [["total","Net sales"]] : [
+    ["solar","Solar electricity"], ["power","Gas and power"], ["subsidies","Subsidies"],
+    ["total","Total revenues"], ["residual","Total less components"]
+  ];
+  function value(doc,key,i) {
+    if (key!=="residual") return doc[key]?.[i] ?? null;
+    const components = doc.subsidies ? [doc.solar,doc.power,doc.subsidies] : [doc.solar,doc.power];
+    return doc.total[i]-components.reduce((sum,amounts) => sum+amounts[i],0);
+  }
+  const rows = [];
+  for (const i of [0,1]) {
+    const excluded = nokia ? now.discontinued[i+1] : null;
+    if (old.total[i]-now.total[i+1] !== (excluded ?? 0))
+      throw Error("The two revenue scopes do not reconcile.");
+    for (const [key,label] of measures) {
+      const current = value(now,key,i), prior = value(now,key,i+1), earlier = value(old,key,i);
+      const change = current-prior;
+      const growth = key!=="residual" && prior>0 ? Number((100*change/prior).toFixed(6)) : null;
+      rows.push({key,label,year:year-i,current,prior,earlier,excluded,
+        recast:earlier===null ? null : prior-earlier,change,growth});
+    }
+  }
+  return {...review, old, now, rows};
+}
+
+function statementBridgeCSV(study) {
+  const {kind,old,now,rows} = study;
+  const heads = prefix => ["Filed","EDGAR accepted","Recorded UTC","Accession","Index","Original",
+    "Statement","Policy","Reconciliation"].map(f => prefix+" "+f);
+  const fields = r => [r.filed,r.accepted,r.recorded,r.accession,r.index,r.source,r.statement,
+    r.policy??null,r.reconciliation??null];
+  const common = [now.issuer,now.cik,now.form,now.standard,kind,now.section,study.before,
+    study.through,study.knownThrough,study.recorded,...fields(old),...fields(now)];
+  const header = ["Issuer","CIK","Form","Standard","Review","Section","Report before","Public through",
+    "Recorded through","Review recorded UTC",...heads("Earlier"),...heads("Later")];
+  if (kind==="currency") return [[...header,"Line","Prior label","IFRS QName","Prior fixing","Current fixing",
+    "Prior USD per EUR","Current USD per EUR","Rate type","Prior EUR thousands","Current EUR thousands",
+    "Prior filed USD thousands","Current filed USD thousands","Prior residual USD","Current residual USD",
+    "EUR movement at prior rate USD","Rate effect on current EUR in USD","Residual change USD","Filed change USD"],
+    ...rows.map(r => [...common,r.label,r.priorLabel,r.tag,old.fixing,now.fixing,old.rate,now.rate,now.kind,
+      r.priorEUR,r.currentEUR,r.priorUSD,r.currentUSD,r.priorDifference,r.currentDifference,
+      r.movement,r.rateEffect,r.residual,r.change])];
+  return [[...header,"Line","IFRS QName","Currency","Scale","Start","End","Prior start","Prior end",
+    "Earlier edition prior","Prior period reclassification","Prior discontinued sales","Later edition prior",
+    "Later edition current","Annual change","Growth percent","Basis"],
+    ...rows.map(r => [...common,r.label,now.tag??null,now.currency,now.scale,r.year+"-01-01",r.year+"-12-31",
+      (r.year-1)+"-01-01",(r.year-1)+"-12-31",r.earlier,r.recast,r.excluded,r.prior,r.current,r.change,r.growth,
+      kind==="nokia" ? "Continuing net sales" : r.key==="residual" ? "Filed total less displayed components" :
+        "Subsidies presented separately in later filing"])];
+}
+
+function mountStatementBridges(panel) {
+  const box = tn("details",undefined,"health-section"), controls = tn("div",undefined,"monitor-controls");
+  const before = report.as_of, select = tn("select"), through = tn("input"), clock = tn("select"), known = tn("input");
+  const output = tn("div"), status = tn("p","","val-note"), save = tb("Export comparison",() => draw(true));
+  box.id = "statement-bridges";
+  status.setAttribute("role","status");
+  box.append(tn("summary","Statement changes · revenue classification and currency"),controls,status,output);
+  panel.append(box);
+  function field(text,element) {
+    const label = tn("label",text+" ");
+    element.setAttribute("aria-label",text);
+    label.append(element);
+    controls.append(label);
+    return label;
+  }
+  select.add(new Option("Ellomay · revenue","ellomay"));
+  select.add(new Option("Nokia · net sales","nokia"));
+  select.add(new Option("Ellomay · EUR and USD balances","currency"));
+  field("Comparison",select);
+  through.type = known.type = "date";
+  if (terminalFilingDay(before))
+    through.value = through.max = new Date(Date.parse(before)-86400000).toISOString().slice(0,10);
+  field("Public through",through);
+  clock.add(new Option("Public record","public"));
+  clock.add(new Option("Known to this catalogue","known"));
+  field("Availability",clock);
+  known.value = bridgeRecorded.slice(0,10);
+  const knownLabel = field("Recorded through",known);
+  controls.append(save);
+  const amt = x => x==null ? "—" : x.toLocaleString("en-US");
+  function draw(download=false) {
+    knownLabel.hidden = clock.value!=="known";
+    save.disabled = true;
+    output.replaceChildren();
+    let study;
+    try {
+      if (before!==report.as_of || !["known","public"].includes(clock.value))
+        throw Error("Check the open report and availability mode.");
+      study = statementBridges(before,through.value,{kind:select.value,
+        knownThrough:clock.value==="known" ? known.value : null});
+    } catch (error) {
+      status.textContent = error.message;
+      return;
+    }
+    if (!study) {
+      status.textContent = "Two eligible filings are required. No comparison under these cutoffs.";
+      return;
+    }
+    const {old,now,kind,rows} = study;
+    const fx = kind==="currency", nokia = kind==="nokia";
+    status.textContent = now.issuer+" · CIK "+now.cik+" · IFRS · "+
+      (fx ? "Changes in USD" : nokia ? "EUR millions" : "EUR thousands")+" · Review recorded "+study.recorded;
+    let grid;
+    if (fx) {
+      output.append(tn("p",old.end+" to "+now.end+" · USD per EUR rose from "+old.rate+" to "+now.rate+
+        ". Translate the euro change at the earlier rate, then apply the rate change to the ending euro amount. "+
+        "The remaining difference is the change in the residual from using the displayed amounts and rates.","val-note"));
+      grid = terminalTable(["Statement line","EUR change at earlier rate","Rate effect","Residual change","Filed USD change"],
+        rows.map(r => [r.label,amt(r.movement),amt(r.rateEffect),amt(r.residual),amt(r.change)]));
+    } else {
+      output.append(tn("p","Annual growth uses two adjacent years from the later filing. The first two amount columns "+
+        "show the prior year as previously reported and the signed adjustment to the new presentation. "+
+        "A dash means no separate amount or applicable comparison.","val-note"));
+      grid = terminalTable(["Year","Line","Earlier filing prior","Presentation change",...(nokia ? ["Discontinued"] : []),
+        "Later filing prior","Current","Annual change","Growth"],
+        rows.map(r => [r.year,r.label,amt(r.earlier),amt(r.recast),...(nokia ? [amt(r.excluded)] : []),
+          amt(r.prior),amt(r.current),amt(r.change),r.growth===null ? "—" : r.growth.toFixed(3)+"%"]));
+    }
+    grid.tabIndex = 0;
+    grid.setAttribute("role","region");
+    grid.setAttribute("aria-label","Statement change calculations");
+    output.append(grid,tn("p",fx ?
+      "These are convenience translations. The rate effect does not establish a realized currency gain or a cash flow. "+
+      "The export includes the original figures in thousands and each residual in whole dollars." : nokia ?
+      "Nokia reported Submarine Networks as discontinued. Subtract discontinued sales from the earlier total to reach the continuing comparative. "+
+      "The reclassification already includes that subtraction." :
+      "Note 18A presents subsidies separately. No allocation to individual activities is inferred. "+
+      "The 2023 components in the later filing exceed its total by EUR 1,000. The reported total remains the basis for growth.","val-note"));
+    for (const receipt of [old,now]) {
+      const link = tn("p",receipt.form+" filed "+receipt.filed+" · EDGAR accepted "+receipt.accepted+" · ");
+      link.append(documentLink(receipt.accession,receipt.index)," · ",documentLink("Original",receipt.source),
+        " · ",documentLink(receipt.section,receipt.statement));
+      if (receipt.policy) link.append(" · ",documentLink(receipt.note || "Discontinued operations",receipt.policy));
+      if (receipt.reconciliation) link.append(" · ",documentLink("Reconciliation",receipt.reconciliation));
+      output.append(link);
+    }
+    save.disabled = false;
+    if (download) terminalCSV(statementBridgeCSV(study),"statement-"+kind+"-"+through.value+".csv");
+  }
+  through.oninput = known.oninput = clock.onchange = select.onchange = () => draw();
+  box.ontoggle = () => { if (box.open) draw(); };
+}
+
 function initDisclosurePairs() {
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="disclosure-pairs";
@@ -3987,6 +4206,7 @@ function initDisclosurePairs() {
   $("view-identity").append(panel);
   mountAnnualSales($("view-identity"));
   mountStatementFx($("view-identity"));
+  mountStatementBridges($("view-identity"));
 }
 
 // Inspect the SEC annual extract already selected by metrics.py. Field names
