@@ -22,9 +22,14 @@ class Quiet(SimpleHTTPRequestHandler):
 class ReceiptPrintSelectionBrowser(unittest.TestCase):
     @unittest.skipUnless(sync_playwright, "requires UI dependencies")
     def test_filtered_output(self):
+        from browser_financials import chart_accessions
         from test_research import ResearchTests
         case = ResearchTests()
         case.setUp()
+        chart_accessions(case.db)
+        # December includes a separate amendment of September revenue.
+        case.db.execute("UPDATE financial_facts SET accession='0000320193-26-900002' "
+                        "WHERE accession='future-amendment'")
         self.addCleanup(case.tearDown)
         case.db.execute("UPDATE listing_observations SET classification='sec_issuer'")
         folder = case.path / "site"
@@ -55,15 +60,6 @@ class ReceiptPrintSelectionBrowser(unittest.TestCase):
         page.route("**/*", lambda route: route.continue_()
                    if route.request.url.startswith(origin) else route.abort())
         try:
-            def fixture(route):
-                response = route.fetch()
-                data = response.json()
-                for year in data["history"]:
-                    for receipt in year["evidence"].values():
-                        receipt["accession"] = "0000320193-26-000001"
-                route.fulfill(response=response, json=data)
-
-            page.route(origin + "*-financials/*.json", fixture)
             page.goto(origin+"#models")
             page.wait_for_function("window.yelskyReportReady === true")
             from openpyxl import load_workbook
@@ -86,6 +82,10 @@ class ReceiptPrintSelectionBrowser(unittest.TestCase):
             self.assertEqual(rows[1][2], "revenue")
             self.assertEqual(rows[2], [])
             self.assertEqual(len(rows[4:]), 2)
+            receipts = list(map(",".join, rows[4:]))
+            for accession, date in [("0000320193-25-900001", "2025-11-01"),
+                                    ("0000320193-26-900002", "2026-12-01")]:
+                self.assertTrue(any(accession in receipt and date in receipt for receipt in receipts))
             with page.expect_download() as sheet:
                 annual.get_by_text("Comparison XLSX").click()
             with sheet.value.path().open("rb") as f:

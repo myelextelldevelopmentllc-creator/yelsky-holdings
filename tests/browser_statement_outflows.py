@@ -22,9 +22,6 @@ def data(route):
     response = route.fetch()
     packet = response.json()
     if "history" in packet:
-        for year in packet["history"]:
-            for r in year["evidence"].values():
-                r["accession"] = "0000320193-26-000001"
         negative(packet["history"][0]["values"])
     else:
         for row in packet["rows"]:
