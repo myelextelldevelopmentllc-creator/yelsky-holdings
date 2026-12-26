@@ -22,6 +22,14 @@ def receipts(route):
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+    if archive:
+        client = pw.request.new_context()
+        manifest = client.get(url + "refresh.json", max_redirects=0).json()
+        client.dispose()
+        count = manifest["sec_issuers"]
+        assert type(count) is int and count > 0
+        reference = {"2026-12-19": 4471, "2026-12-25": 4464}
+        assert count == reference.get(manifest["as_of"], count)
     for width in (1280, 1440, 1920, 2560, 3440):
         p = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
         errors, requests = [], []
@@ -40,7 +48,7 @@ with sync_playwright() as pw:
         query.press("Enter")
         expect(panel).to_contain_text("issuers match")
         if archive:
-            expect(panel).to_contain_text("of 4471 issuers")
+            expect(panel).to_contain_text(f"of {count} issuers")
             expect(panel).to_contain_text("300,000,000,000 USD")
             query.fill("Find companies with revenue at least $331839000000 and revenue at most $331839000000")
             query.press("Enter")
