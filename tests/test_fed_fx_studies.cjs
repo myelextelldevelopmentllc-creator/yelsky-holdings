@@ -1,6 +1,8 @@
 const assert=require("node:assert/strict"), fs=require("node:fs"), vm=require("node:vm");
 const src=["terminal_math","indicators"].map(file=>fs.readFileSync("research/"+file+".js","utf8")).join("\n");
-const archive=JSON.parse(fs.readFileSync("research/fx_reference_editions.json","utf8"));
+const complete=JSON.parse(fs.readFileSync("research/fx_reference_editions.json","utf8"));
+// Preserve the original assertions for the exact historical report packet.
+const archive=complete.filter(e=>e.release<="2026-12-20");
 const {fedFxStudy, fedFxStudyCSV}=vm.runInNewContext(src+";({fedFxStudy,fedFxStudyCSV})");
 const run=(editions=archive,through="2026-12-14",end="2026-12-11",a="EUR",b="USD",n=14)=>
   fedFxStudy(editions,"2026-12-20",through,end,a,b,n);
@@ -79,3 +81,11 @@ malformed[1].rates.find(row=>row[0]==="EUR")[3]=null;
 assert.throws(()=>run(malformed),/Missing currency leg/);
 malformed[1].rates.find(row=>row[0]==="EUR")[3]="0.0000";
 assert.throws(()=>run(malformed),/validation/);
+
+const latest=fedFxStudy(complete,"2026-12-25","2026-12-21","2026-12-18","EUR","USD",14);
+assert.equal(latest.rows.length,70);
+assert.equal(latest.observations,67);
+assert.equal(latest.rows.at(-1).rate,1.0693);
+near(latest.rows.at(-1).sma,avg(columns.slice(-9).concat([1.0742,1.0762,1.0674,1.0713,1.0693])));
+assert.equal(fedFxStudyCSV(latest).at(-1)[19],"https://www.federalreserve.gov/releases/h10/20261221/");
+assert.throws(()=>fedFxStudy(complete,"2026-12-25","2026-12-20","2026-12-18","EUR","USD",14),/No published/);
