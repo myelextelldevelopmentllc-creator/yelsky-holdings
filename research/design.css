@@ -4017,3 +4017,24 @@ td .ring span, .desk-watchlist-row .ring span { font-size: 0.74rem; }
 [data-graphite] .gp-season-matrix .fall.medium {background:var(--body-down)}
 [data-graphite] .gp-season-matrix .fall.strong {background:var(--edge-down)}
 [data-graphite] .gp-season-matrix + output {display:block;padding:4px 6px;color:var(--steel);overflow-wrap:anywhere}
+
+/* Published Census country weights use a common national denominator. */
+[data-graphite] .macro-workspace > #global-economy:has(#census-motors[open]) { grid-column:1/-1 }
+#census-motors .monitor-controls { flex-wrap:wrap; gap:4px 10px; align-items:center }
+#census-motors .monitor-controls label { max-width:100%; min-width:0 }
+#census-motors :is(input,select) { max-width:100%; min-width:0 }
+#census-motors .tablewrap .terminal-table { width:100%; table-layout:auto }
+#census-motors .tablewrap :is(th,td,button) { white-space:nowrap; vertical-align:middle }
+#census-motors .tablewrap :is(th,td):nth-child(-n+2) { text-align:left }
+#census-motors .tablewrap td:first-child button { width:100% }
+#census-motors .tablewrap:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+#census-motors .tablewrap { max-height: min(40vh,29rem); overflow:auto }
+#census-motors th { position:sticky; top:0; background:var(--anthracite); z-index:1 }
+#census-motors td:nth-child(n+3), #census-motors th:nth-child(n+3) {
+  text-align:right; font-variant-numeric:tabular-nums
+}
+#census-motors .motor-weight {
+  display:block; width:100%; min-width:9rem; min-height:8px; text-align:left;
+  background-color:var(--grid); color:var(--pewter)
+}
+#census-motors .motor-weight > span { display:block; height:8px; background-color:var(--steel) }
