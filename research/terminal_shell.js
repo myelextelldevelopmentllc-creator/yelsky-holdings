@@ -745,7 +745,7 @@ function initTerminalShell() {
   const help=tn("p","","val-note"), feedback=tn("p","","val-note");
   help.id="shell-command-help";
   const instructions="? GP · ? bond yield · CIK 320193 FA · TICKER@EXCHANGE GP · @related · @pins · @recent · @saved"+
-    (report.sec_issuers?" · FX EUR/USD · SERIES DGS10 · WDI JPN · PORT Rotterdam · AIRPORT JFK":"");
+    (report.sec_issuers?" · SEC accession · FX EUR/USD · SERIES DGS10 · WDI JPN · PORT Rotterdam · AIRPORT JFK":"");
   help.textContent=instructions;
   feedback.id="shell-command-status";
   feedback.setAttribute("role","status");
@@ -786,10 +786,30 @@ function initTerminalShell() {
       return atlasData.areas.map(([code,name])=>[code,name]);
     },
     points:query=>atlasDirectory(atlasData.points).matches(query),
+    filings:accession=>accessionDirectory(report.rows,accession,activeTerminalFilingCutoff()??report.as_of),
     catalog:()=>publicSeriesCatalog
   };
   let cancelLookup=()=>{};
   function followReference(item) {
+    if(item.kind==="filing") {
+      // The user may have changed the linked cutoff since opening this list.
+      // Never redirect a stale result to a different issuer or receipt.
+      const current=directoryContext.filings(item.accession).find(entry=>entry.key===item.key);
+      if(!current || current.url!==item.url || current.label!==item.label || !byKey.has(item.key)) {
+        status("This filing is outside the selected evidence. Search again.");
+        return;
+      }
+      visit({route:"terminal",tab:"filing",key:item.key});
+      const source=Array.from($("terminal-filing").querySelectorAll("a[href]"))
+        .find(link=>link.getAttribute("href")===current.url);
+      if(!source || selection()!==item.key) {
+        status("This filing is no longer available in the issuer view.");
+        return;
+      }
+      source.focus({preventScroll:true});
+      source.scrollIntoView({block:"center"});
+      return;
+    }
     const isGeo=item.kind==="wdi",isSeries=item.kind==="series",isFx=item.kind==="fx";
     const route=isGeo||isSeries||isFx?"desk":"atlas";
     const panel=isGeo?"global-economy":isSeries?"official-series":isFx?"official-fx-reference":"port-distance";
@@ -1270,13 +1290,67 @@ function publishedSEC(snapshot) {
   });
 }
 
+// Match only receipts already held by the issuer panel. An accession's
+// first ten digits may identify an agent. They are never a security key.
+function accessionDirectory(rows,accession,before) {
+  if(!report.sec_issuers || !terminalFilingDay(before) || before>report.as_of ||
+      typeof accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(accession) ||
+      !Number(accession.slice(0,10)) || !Number(accession.slice(-6))) return [];
+  const results=[],seen=new Set(),conflicts=new Set(),days=new Map();
+  for(const row of rows) {
+    if(row?.reported_shares?.accession!==accession && row?.market_cap_provenance?.accession!==accession &&
+        row?.quarterly_filing?.accession!==accession) continue;
+    if(!filingRowCik(row) || typeof row.ticker!=="string" || !row.ticker.trim() ||
+       typeof row.exchange!=="string" || !row.exchange.trim()) continue;
+    const key=securityKey(row),issuer=Number(row.cik);
+    seen.add(key);
+    const view=terminalFilingView(row,before);
+    if(!view) continue;
+    const {cap,filing,reported}=view;
+    const index=cap?.accession===accession && (reported || cap.estimated===true) && shareFilingIndex(row,cap);
+    const source=filing?.accession===accession && quarterSource(row,filing);
+    const quarter=source && quarterSource(row,row.quarterly_filing)===source &&
+      (source.endsWith("/"+accession+"-index.htm") || source.endsWith("/"+accession+"-index.html"));
+    if(!index && !quarter) continue;
+    const filed=index?cap.shares_filed:filing.filed;
+    if((quarter && filed!==filing.filed) || (days.has(issuer) && days.get(issuer)!==filed)) conflicts.add(issuer);
+    days.set(issuer,filed);
+    const labels=[];
+    if(index) labels.push("shares as of "+cap.shares_date);
+    if(quarter) labels.push(filing.form+" ended "+filing.period_end);
+    results.push({kind:"filing",key,issuer,accession,url:index||source,
+      label:row.ticker+" / "+row.exchange+" · CIK "+row.cik+" · "+accession+" · filed "+filed+" · "+labels.join(" · ")});
+  }
+  // The navigation map resolves one row per listing. A second row with
+  // the same key could otherwise redirect even when its accession differs.
+  const unique=new Set();
+  for(const row of rows) {
+    if(!row) continue;
+    const key=securityKey(row);
+    if(!seen.has(key)) continue;
+    if(unique.has(key)) conflicts.add(Number(row.cik));
+    unique.add(key);
+  }
+  return results.filter(entry=>!conflicts.has(entry.issuer));
+}
+
 // Explicit resource prefixes keep tickers, saved workspaces and issuer search
 // separate. All lookups use public references in memory. Typing never fetches.
 function publishedDirectory(input,context,offset=0) {
-  const match=/^(fx|wdi|port|airport|series)\s+(.+)$/.exec(input.trim().toLowerCase());
-  if(!match||/\s+(?:(?:us\s+)?equity|gp|fa|des|chart|check|brain|comp|journal|alert|news)$/i.test(input)) return null;
+  const term=input.trim().toLowerCase();
+  const prefix=/^(?:sec|acc|accession)\s+(.+)$/.exec(term);
+  const match=/^(\d{10})(?:-(\d{2})-|(\d{2}))(\d{6})$/.exec(prefix?prefix[1]:term);
+  if(match || (prefix && /^\d/.test(prefix[1]))) {
+    if(!Number.isSafeInteger(offset)||offset<0) throw new RangeError("Invalid resource offset.");
+    const value=match && [match[1],match[2]||match[3],match[4]].join("-");
+    const results=value?context.filings(value).sort((a,b)=>a.label.localeCompare(b.label,"en")):[];
+    return {kind:"filing",rows:results.slice(offset,offset+40),count:results.length,
+      empty:value?"No matching share or quarterly index at this filing cutoff.":"Use the full SEC accession, with both hyphens or neither."};
+  }
+  const resource=/^(fx|wdi|port|airport|series)\s+(.+)$/.exec(term);
+  if(!resource||/\s+(?:(?:us\s+)?equity|gp|fa|des|chart|check|brain|comp|journal|alert|news)$/i.test(input)) return null;
   if(!Number.isSafeInteger(offset)||offset<0) throw new RangeError("Invalid resource offset.");
-  const [,kind,raw]=match;
+  const [,kind,raw]=resource;
   const clean=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
   const query=clean(raw),tokens=query.split(/\s+/);
   const fits=text=>tokens.every(token=>clean(text).includes(token));
