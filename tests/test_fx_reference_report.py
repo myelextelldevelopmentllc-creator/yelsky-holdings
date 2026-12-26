@@ -4,6 +4,7 @@ from pathlib import Path
 import tomllib
 import unittest
 
+from research.fx_publications import published_fx_reference
 from research.report import build_report
 
 
@@ -24,6 +25,9 @@ class FXReferenceReport(unittest.TestCase):
             ("2026-12-13", True, 12),
             ("2026-12-14", True, 13),
             ("2026-12-18", True, 14),
+            ("2026-12-20", False, 14),
+            ("2026-12-21", True, 15),
+            ("2026-12-25", False, 15),
         ]:
             with self.subTest(day=day, external=external):
                 folder = case.path / day
@@ -35,6 +39,13 @@ class FXReferenceReport(unittest.TestCase):
                 self.assertEqual(data["as_of"], day)
                 editions = data["fx_reference"]
                 self.assertEqual(len(editions), count)
+                self.assertEqual(editions, published_fx_reference(day))
+                if day < "2026-12-21":
+                    self.assertNotIn("/h10/20261221/", json.dumps(editions))
+                else:
+                    self.assertEqual(editions[0]["dates"][-1], "2026-12-18")
+                    self.assertEqual(editions[0]["rates"][5][-1], "1.0693")
+                    self.assertEqual(editions[1]["rates"][0], ["USD", "1.0704"])
                 self.assertTrue(all(item["release"] <= day for item in editions))
                 self.assertTrue(all(max(item["dates"]) <= item["release"] for item in editions))
                 if day == "2026-12-13":

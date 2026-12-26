@@ -1,6 +1,8 @@
 const assert=require("node:assert/strict"), fs=require("node:fs"), vm=require("node:vm");
 const src=fs.readFileSync("research/indicators.js","utf8");
-const editions=JSON.parse(fs.readFileSync("research/fx_reference_editions.json","utf8"));
+const complete=JSON.parse(fs.readFileSync("research/fx_reference_editions.json","utf8"));
+// Preserve the original assertions for the exact historical report packet.
+const editions=complete.filter(e=>e.release<="2026-12-20");
 const {book,cross}=vm.runInNewContext(src+";({book:officialFxBook,cross:officialFxCross})");
 const all=book(editions,"2026-12-20");
 assert.equal(all.length,66);
@@ -115,3 +117,63 @@ day.oninput();
 assert.ok(source.disabled);
 assert.equal(output.children.length,0);
 console.log("H.10 and ECB published pairs, reciprocals, dated crosses and missing observations passed.");
+
+// The new H.10 fixing and the ECB reference for 18 December coexist. One
+// agency's date does not release the other agency's observations.
+const {h10Amount:amount,h10HistoryCSV:history}=vm.runInNewContext(src+";({h10Amount,h10HistoryCSV})");
+const expanded=book(complete,"2026-12-25"), weekly=expanded.filter(s=>s.source==="H10");
+assert.equal(expanded.length,71);
+assert.equal(weekly.length,70);
+assert.equal(book(complete,"2026-12-20").length,66);
+assert.equal(book(complete,"2026-12-21").length,71);
+assert.equal(weekly[0].release,"2026-12-21");
+assert.equal(weekly[0].observation,"2026-12-18");
+assert.equal(weekly[0].link,"https://www.federalreserve.gov/releases/h10/20261221/");
+assert.equal(cross(weekly[0],"EUR","USD").original,"1.0693");
+assert.equal(cross(weekly[0],"USD","JPY").original,"161.6700");
+assert.equal(cross(weekly[0],"USD","TWD").original,"33.1400");
+assert.equal(cross(weekly[0],"GBP","USD").original,"1.2787");
+assert.equal(amount(weekly[0],"EUR","USD","-12345678901234567890.12345678"),"-13201234449090123444.909012334854");
+assert.equal(amount(weekly[0],"USD","JPY","0012.000"),"1940.04");
+assert.equal(amount(weekly[0],"EUR","USD","-0.000"),"0");
+assert.equal(amount(weekly[0],"EUR","USD","0.00000001"),"0.000000010693");
+assert.equal(amount(ecb,"EUR","USD","100"),null);
+assert.equal(amount(weekly[0],"EUR","JPY","100"),null);
+assert.equal(amount(weekly[0],"USD","EUR","100"),null);
+for(const bad of [1,null,true,"0x3","NaN","1e-999","1.00.00","1,234","=BAD"," 123","-","", "9".repeat(101)])
+  assert.throws(()=>amount(weekly[0],"EUR","USD",bad),/decimal/);
+let missingCount=0,verifiedCount=0;
+for(const snapshot of weekly) for(const row of snapshot.rows){
+  const {numerator:n,denominator:d,value:v}=row;
+  const result=amount(snapshot,d,n,"10000");
+  assert.equal(amount(snapshot,n,d,"1"),null);
+  if(v===null){missingCount++;assert.equal(result,null);}
+  else {
+    verifiedCount++;
+    assert.equal(result,BigInt(v.replace(".","")).toString());
+    assert.equal(cross(snapshot,d,n).original,v);
+  }
+}
+assert.equal(missingCount,69);
+assert.equal(verifiedCount,1541);
+const outputRows=history(weekly,"2026-12-21","EUR","JPY");
+assert.equal(outputRows.length,71);
+assert.equal(outputRows[1][10],"161.6700 ÷ (1 ÷ 1.0693)");
+assert.equal(outputRows[1][11],"1.0693 USD per EUR");
+assert.equal(outputRows[1][12],"161.6700 JPY per USD");
+assert.equal(outputRows.slice(1).filter(r=>r[8]==="ND").length,3);
+assert.throws(()=>history(expanded,"2026-12-21","EUR","JPY"),/H.10/);
+assert.throws(()=>history(weekly,"2026-12-20","EUR","JPY"),/H.10/);
+for(const change of [
+ e=>e[0].rates[5][5]="1.0704",e=>e[1].rates[0][1]="1.0693",
+ e=>e[0].rates.forEach(row=>row[2]=null),e=>e[0].inverted.reverse(),
+ e=>e[0].link=e[2].link,e=>e[0].rates[4][2]="1.23",
+ e=>e[0].dates[0]="2026-12-07",e=>e.shift(),e=>e.pop(),e=>e.push(e[0])
+]) {
+  const edited=structuredClone(complete);change(edited);
+  assert.throws(()=>book(edited,"2026-12-21"),/validation|Incomplete|missing/);
+}
+const future=structuredClone(complete);
+future[0].rates[5][1]="9.9999";
+assert.equal(book(future,"2026-12-20").length,66);
+console.log("All 1,541 H.10 direct amounts, 69 ND cells and original directions checked.");
