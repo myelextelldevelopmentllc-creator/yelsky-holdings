@@ -195,7 +195,7 @@ function renderFinancialTable(section){const wrap=valElement('div',undefined,'va
 function matchedCashReceipts(row,cutoff) {
   const t=row.trailing;
   if (!t?.evidence && !cutoff) return true; // arithmetic-only, unpublished model
-  if (trailingEntityChange(row,t?.annual_end,t?.period_end,cutoff)) return false;
+  if (trailingStatementScope(row,t?.annual_end,t?.period_end,cutoff)) return false;
   const q=row.quarterly_filing;
   if (q?.status==="available" && q.period_end===t?.period_end) {
     try {
@@ -248,9 +248,15 @@ function interimModelEvidence(row) {
     );
   }
   if (filing?.status !== "available") return sections;
-  const scope=trailingEntityChange(row,row.period_end,filing.period_end,cutoff);
+  const scope=trailingStatementScope(row,row.period_end,filing.period_end,cutoff);
+  if (scope?.paymentOnly) {
+    let cash=null;
+    try { cash=periodBridge(row,cutoff).operatingCash; } catch { /* No matching year. */ }
+    sections[0].rows.push(["Trailing operating cash",filing.period_end,valueCell(cash)]);
+  }
   if (scope?.note) sections.push({
-    title:"Change of accounting acquirer",headers:["Basis","Filed","Accession","SEC filing"],
+    title:scope.paymentOnly?"Change of payment scope":"Change of accounting acquirer",
+    headers:["Basis","Filed","Accession","SEC filing"],
     rows:scope.sources.map(s=>[s.label,s.filed,s.accession,s.url]).concat([[scope.note,"","",""]])
   });
   const factLabels = {
@@ -1402,10 +1408,14 @@ function annualReceipts(row,cutoff) {
     if (fcfConflict) result.fcfConflict=true;
     if (salesScope) result.mixedScope=salesScope;
     if (operatingScope) result.operatingScope=operatingScope;
-    if (scope && p) {
+    if (scope && p && scope.periods.some(end=>end<=period)) {
       const fields=scope.fields.filter(key=>differentAnnualPresentation(scope,period,p.period,key,
         lines.find(line=>line.key===key),p.lines.find(line=>line.key===key)));
       if (fields.length) result.presentation={fields,filed:scope.filed,accession:scope.accession,source:scope.source};
+    }
+    if (columns?.pension && p && typeof pensionComparison==="function") {
+      const policy=pensionComparison(columns,period,p.period,lines,p.lines,cutoff);
+      if (policy) result.presentation=policy;
     }
     return result;
   });
@@ -1433,6 +1443,12 @@ function differentAnnualPresentation(review,period,prior,key,current,previous) {
 }
 
 function presentationNote(review) {
+  if (review.kind==="pension") {
+    const note=valElement("p","3M changed its pension accounting and revised the 2019 and 2020 figures. "+
+      "A change requires two amounts on the same accounting basis. ","val-note");
+    note.append(documentLink("Pension accounting · filed "+review.filed,review.source));
+    return note;
+  }
   const note=valElement("p","Reporting scope changed. The later filing separates discontinued operations. "+
     "Amounts stay visible. Comparisons that cross this change are withheld. ","val-note");
   note.append(documentLink("Discontinued operations · filed "+review.filed,review.source));
@@ -1573,7 +1589,7 @@ function filedSheets(years,index,data,cik,cutoff) {
     item.unit==="%"?"pp":item.unit,item.growth,item.reason]);
   if (data.some(item=>item.reason==="Reporting scope changed")) {
     const evidence=years[index].presentation;
-    headers.push("Scope filed","Scope accession","Discontinued operations");
+    headers.push("Scope filed","Scope accession",evidence.kind==="pension"?"Pension accounting":"Discontinued operations");
     rows.forEach((row,i)=>row.push(...(data[i].reason==="Reporting scope changed" ?
       [evidence.filed,evidence.accession,evidence.source] : [null,null,null])));
   }
@@ -1619,7 +1635,7 @@ function printFiledSelection(files,cik,cutoff) {
       for(const [j,value] of sheet.rows[i].entries()) {
         const cell=tr.cells[j];
         if(typeof value==="number") cell.style.textAlign="right";
-        if(["SEC index","Discontinued operations"].includes(sheet.headers[j])) cell.style.overflowWrap="anywhere";
+        if(["SEC index","Discontinued operations","Pension accounting"].includes(sheet.headers[j])) cell.style.overflowWrap="anywhere";
       }
     }
     reportBody.append(table);
@@ -1847,6 +1863,9 @@ function statementMix(years,index) {
     else if([key,base].some(name=>periods[0].presentation?.fields.includes(name))) reason="Reporting scope changed";
     else if(!Number.isFinite(now.percent-prior.percent)) reason="Outside numeric range";
     else change=now.percent-prior.percent;
+    const review=periods[0].presentation;
+    if (reason==="Reporting scope changed" && review?.kind==="pension")
+      now.scope=review;
     return {section,key,base,cells,change,reason};
   });
   return {periods:periods.map(y=>y.period),series};
@@ -2111,9 +2130,91 @@ function trailingEntityChange(row,annualEnd,end,cutoff) {
     ]};
 }
 
-function trailingScopeNote(scope) {
+// Trulieve changed the scope of its payment line. The two prior-year
+// purchases add up exactly to each broader 2026 comparative. Never infer
+// the current PP&E portion or rebuild the missing annual base.
+function trailingPaymentChange(row,annualEnd,end,cutoff) {
+  if (Number(row.cik)!==1754195 || annualEnd!=="2025-12-31") return null;
+  // Months, 2025 and 2026 SEC accessions and dates, equipment, software,
+  // broader comparative payment and current/prior CFO in USD thousands.
+  const table=[
+    ["03-31","0001754195-25-000037","2025-05-07","0001754195-26-000032","2026-05-07",16883,3912,20795,55706,51129],
+    ["06-30","0001754195-25-000053","2025-08-06","0001754195-26-000069","2026-08-07",28453,8355,36808,108847,137224],
+    ["09-30","0001754195-25-000067","2025-11-05","0001754195-26-000089","2026-11-05",40782,12626,53408,183268,213605]
+  ];
+  const entry=table.find(([md])=>"2026-"+md===end);
+  if (!entry) return null;
+  const [md,older,oldDay,acc,filed,equipment,software,total,current,prior]=entry;
+  const q=row.quarterly_filing;
+  if (q?.period_end!==end || !(filed<cutoff) || q.filed!==filed || q.accession!==acc ||
+      q.form!=="10-Q" || q.status!=="available" || equipment+software!==total)
+    return {paymentOnly:true,reason:"unverified_payment_scope"};
+  function source(label,accession,filed,period) {
+    const url="https://www.sec.gov/Archives/edgar/data/1754195/"+accession.replaceAll("-","")+
+      "/tcnnf-"+period.replaceAll("-","")+".htm";
+    return {label,accession,filed,url};
+  }
+  const amount=x=>x.toLocaleString("en-US");
+  return {paymentOnly:true,reason:"changed_payment_scope",current:current*1000,prior:prior*1000,
+    note:"Trailing PP&E payments and free cash flow withheld. Trulieve’s 2025 10-K separates equipment and software. "+
+      "For the period through 2025-"+md+", the original 10-Q lists "+amount(equipment)+" for equipment and "+
+      amount(software)+" for software. The later 10-Q reports their sum, "+amount(total)+
+      ", as capital expenditures (USD thousands). It does not split the current payment."+
+      (md==="03-31"?"":" Trulieve deconsolidated Harvest on June 3, 2026. Reported totals span that change and cannot measure like-for-like growth."),
+    sources:[source("2025 interim payments",older,oldDay,"2025-"+md),
+      source("Annual cash flows","0001754195-26-000019","2026-02-26",annualEnd),
+      source("Interim cash flows",acc,filed,end)]};
+}
+
+function trailingStatementScope(row,annualEnd,end,cutoff) {
+  return trailingEntityChange(row,annualEnd,end,cutoff) || trailingPaymentChange(row,annualEnd,end,cutoff);
+}
+
+// The independent operating cash column can survive a payment-only
+// exclusion. A fresh pair of complete facts or a checked, amount-bearing
+// publication is required. The reviewed amounts can only validate a claim.
+function reviewedOperatingCash(row,scope,annual,now,flow,input) {
+  if (scope?.reason!=="changed_payment_scope") return null;
+  const {q,issuer,quarterURL}=input, t=row.trailing;
+  const end=q.period_end, priorEnd="2025"+end.slice(4), [,fy]=scope.sources;
+  if (annual?.value!==272821e3 || annual.accession!==fy.accession || annual.filed!==fy.filed ||
+      (annual.form!==undefined && annual.form!=="10-K") || (annual.start && annual.start!=="2025-01-01") ||
+      now?.value!==scope.current || now.start!=="2026-01-01" || (!q.cik && !q.source_url)) return null;
+  const value=annual.value+now.value-scope.prior;
+  if (q.comparative_facts!==undefined && (!flow || flow.prior.end!==priorEnd ||
+      flow.prior.value!==scope.prior || flow.value!==value)) return null;
+  if (!t || t.period_end!==end) return flow?value:null;
+  if (t.annual_end!=="2025-12-31" || t.comparable_end!==priorEnd || t.operating_cash!==value ||
+      t.status!=="available" && !(t.status==="unavailable" && t.reason===scope.reason)) return null;
+  const url=quarterURL(q.accession);
+  const identity=x=>(x.cik===undefined || issuer(x.cik)) &&
+    (x.ticker===undefined || x.ticker===row.ticker) && (x.symbol===undefined || x.symbol===row.ticker) &&
+    (x.exchange===undefined || x.exchange===row.exchange) &&
+    (x.currency===undefined || x.currency==="USD") && (x.unit===undefined || x.unit==="USD") &&
+    (x.taxonomy===undefined || x.taxonomy==="us-gaap") && (x.form===undefined || x.form===q.form) &&
+    (x.source_url===undefined || [url,url+"l"].includes(x.source_url));
+  if (!identity(t) || t.end!==undefined && t.end!==end ||
+      t.filed!==undefined && t.filed!==q.filed || t.accession!==undefined && t.accession!==q.accession) return null;
+  for (const [role,start,through] of [["current","2026-01-01",end],["prior","2025-01-01",priorEnd]]) {
+    const list=t.evidence?.[role];
+    if (!Array.isArray(list)) return null;
+    const matches=list.filter(x=>x?.tag===now.tag || x?.key==="operating_cash");
+    const x=matches[0];
+    if (matches.length!==1 || !identity(x) || x.tag!==now.tag ||
+        x.accession!==q.accession || x.filed!==q.filed ||
+        x.key!==undefined && x.key!=="operating_cash" || x.basis!==undefined && x.basis!==now.basis ||
+        x.start!==undefined && x.start!==start || x.end!==undefined && x.end!==through ||
+        x.period_end!==undefined && x.period_end!==through ||
+        x.value!==undefined && x.value!==scope[role]) return null;
+  }
+  return value;
+}
+
+function trailingScopeNote(scope,operatingCash) {
   const note=valElement("p",scope.note,"val-note");
   note.style.overflowWrap="anywhere";
+  if (Number.isFinite(operatingCash))
+    note.append(document.createElement("br"),"Trailing operating cash · "+operatingCash.toLocaleString("en-US")+" USD");
   for (const source of scope.sources) {
     const a=valElement("a",source.label+" · filed "+source.filed+" · "+source.accession+" ↗");
     a.href=source.url;a.target="_blank";a.rel="noopener noreferrer";
@@ -2137,6 +2238,10 @@ function reviewedTrailingCash(row,annualEnd,end) {
     return {fy:"0000066740-26-000014",fyFiled:"2026-02-03",start:"2025-01-01",
       q:"0000066740-26-000311",filed:"2026-10-20",priorEnd:"2025-09-30",
       annual:[2306e6,910e6],current:[2046e6,704e6],prior:[723e6,662e6]};
+  if (Number(row.cik)===914475 && annualEnd==="2025-12-31")
+    return {fy:"0000914475-26-000007",fyFiled:"2026-02-11",start:"2025-01-01",
+      q:"0000914475-26-000054",filed:"2026-11-02",priorEnd:"2025-09-30",
+      annual:[782.7e6,34e6],current:[677.4e6,28.5e6],prior:[394.3e6,36.4e6]};
   return null;
 }
 
@@ -2249,7 +2354,7 @@ function periodBridge(row,cutoff) {
       derived:Number.isFinite(residual) && !(key==="capex" && (residual<0 || ytd.value<0 || annual.value<0))?residual:null};
   });
   const t=row.trailing;
-  const scope=trailingEntityChange(row,year.period,end,cutoff);
+  const scope=trailingStatementScope(row,year.period,end,cutoff);
   const review=reviewedTrailingCash(row,year.period,end);
   const keys=["operating_cash","capex"];
   const pair=keys.map(key=>lines.find(x=>x.key===key));
@@ -2316,8 +2421,10 @@ function periodBridge(row,cutoff) {
     }
     return result;
   }
-  const flows=scope?[]:trailingStatements();
+  const flows=!scope?trailingStatements():scope.paymentOnly?
+    trailingStatements().filter(f=>f.key!=="capex"):[];
   const cash=flows.find(x=>x.key==="operating_cash"),payment=flows.find(x=>x.key==="capex");
+  const operatingCash=reviewedOperatingCash(row,scope,pair[0].annual,current[0],cash,input);
   const comparable=cash && payment && cash.start===payment.start && cash.end===payment.end &&
     sameAnnualFiling(cash.annual,payment.annual);
   const derivedFCF=comparable?statementFCF(cash.value,payment.value):null;
@@ -2342,8 +2449,10 @@ function periodBridge(row,cutoff) {
   const conflict=!scope && !!(year.fcfConflict || conflictingClaim || breakdown || disputedReview);
   // Inferred components are reconciliation checks, never filed amounts.
   const {values:checked,...summary}=published||{};
-  return {year:year.period,end,filed:q.filed,url:quarterURL(q.accession),accession:q.accession,lines,scope,
-    ttm:conflict || !published?null:summary,flows:conflict?flows.filter(f=>!keys.includes(f.key)):flows,
+  const retained=flows.filter(f=>!(conflict && keys.includes(f.key)) &&
+    !(scope?.paymentOnly && f.key==="operating_cash" && operatingCash===null));
+  return {year:year.period,end,filed:q.filed,url:quarterURL(q.accession),accession:q.accession,lines,scope,operatingCash,
+    ttm:conflict || !published?null:summary,flows:retained,
     derivedFCF:conflict?null:derivedFCF,conflict};
 }
 
@@ -2387,8 +2496,8 @@ function mountPeriodBridge(root,row,cutoff) {
     function draw() {
       body.replaceChildren();
       if (b.scope?.note) {
-        body.append(trailingScopeNote(b.scope));
-        if (["Flows","TTM"].includes(view.value)) return;
+        body.append(trailingScopeNote(b.scope,b.operatingCash));
+        if (view.value==="TTM" || view.value==="Flows" && !b.flows.length) return;
       }
       if (view.value==="Flows") {
         if (!b.flows.length) {
