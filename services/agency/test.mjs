@@ -49,6 +49,11 @@ for(const other of [record,{...record,Value:90},{...record,Value:null},{...recor
   assert.throws(()=>trade([other,record]));
 }
 assert.throws(()=>trade([{...record,YEAR:"2025"}]));
+for(const alias of ["dataset","DATASET","dataSet","DaTaSeT"]) {
+  const other=[{...record,Value:-20}];
+  assert.throws(()=>trade({Dataset:[record],[alias]:other}));
+  assert.throws(()=>trade({[alias]:other,Dataset:[record]}));
+}
 for(const stateDescription of ["United States","U.S. Total","US"]) {
   const point={...row,stateDescription,sectorName:"residential"};
   assert.deepEqual(electricity(data(point),now),[["2026-08",17.55]]);
