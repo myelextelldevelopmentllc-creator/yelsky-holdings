@@ -2466,6 +2466,9 @@ function evidenceTables(snapshot, input, before, basis, keys) {
     companies.set(cik,listings);
   }
 
+  // One accession has one filing date, even for a joint filing. Check
+  // unselected lines and listings too, before applying the user's cutoff.
+  const conflicts = filingDateConflicts(snapshot.rows);
   function extract(row, field, period) {
     const annual = period==="annual", q = row.quarterly_filing;
     const {key,tags,family} = field;
@@ -2498,12 +2501,17 @@ function evidenceTables(snapshot, input, before, basis, keys) {
         if (!publicFilingDay(start) || (starts?.[key]!==undefined && starts[key]!==start)) return null;
       }
     } else {
+      const sameLine = f=>f?.key===key && f.basis===period;
       if (q?.status!=="available" || !["10-Q","10-Q/A"].includes(q.form) ||
           !belongs(q) || (q.end!==undefined && q.end!==q.period_end) || !Array.isArray(q.facts) ||
+          (q.other_observations!==undefined && (!Array.isArray(q.other_observations) ||
+            q.other_observations.some(sameLine))) ||
+          (q.comparative_facts!==undefined && (!Array.isArray(q.comparative_facts) ||
+            q.comparative_facts.some(f=>sameLine(f) && f.end===q.period_end))) ||
           (q.excluded_facts!==undefined && (!Array.isArray(q.excluded_facts) ||
-            q.excluded_facts.some(f=>f?.key===key && f.basis===period &&
-              f.reason==="conflicting_observations")))) return null;
-      const matches = q.facts.filter(f=>f?.key===key && f.basis===period);
+            q.excluded_facts.some(f=>sameLine(f) &&
+              ["conflicting_observations","conflicting_revenue_concepts"].includes(f.reason))))) return null;
+      const matches = q.facts.filter(sameLine);
       if (matches.length!==1) return null;
       [fact] = matches;
       if (!belongs(fact) || (fact.form!==undefined && fact.form!==q.form) ||
@@ -2519,6 +2527,7 @@ function evidenceTables(snapshot, input, before, basis, keys) {
         if (!publicFilingDay(start)) return null;
       }
     }
+    if (conflicts.has(fact.accession)) return null;
     const url = publishedIndex(cik,fact.accession,fact.filed,before);
     if (!url || !publicFilingDay(end) || fact.filed<end || !tags.includes(fact.tag) ||
         !Number.isFinite(value) || Math.abs(value)>Number.MAX_SAFE_INTEGER ||
@@ -2604,6 +2613,9 @@ function mountEvidenceTables() {
   const prev = tb("Previous rows",()=>{offset-=size;draw();});
   const next = tb("Next rows",()=>{offset+=size;draw();});
   const save = tb("Export SEC table",()=>{
+    // A newly loaded receipt may contradict the visible report.
+    update(false);
+    if (save.disabled) return;
     const columns = ["cik","tickers","key","basis","value","unit","start","end","form","tag","filed","accession","url","status"];
     terminalCSV([[...columns,"filed_before","snapshot_id"],...rows.map(r=>
       [...columns.map(k=>r[k]),date.value,report.snapshot_id])],"sec-table-"+date.value+".csv");
@@ -2640,8 +2652,8 @@ function mountEvidenceTables() {
           row.unit,row.start,row.end,row.filed,source];
       })));
   }
-  function update() {
-    offset = 0;
+  function update(reset=true) {
+    if (reset) offset = 0;
     rows = [];
     try {
       rows = evidenceTables(report,input.value,date.value,basis.value,boxes.filter(b=>b.checked).map(b=>b.value));
@@ -2651,6 +2663,7 @@ function mountEvidenceTables() {
       status.textContent = err.message;
       return;
     }
+    if (offset>=rows.length) offset = 0;
     draw();
   }
   controls.oninput = checks.oninput = update;

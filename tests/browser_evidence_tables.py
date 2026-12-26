@@ -18,6 +18,21 @@ with sync_playwright() as pw:
     errors = []
     page.on("pageerror",lambda e: errors.append(str(e)))
     page.route("**/*",lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
+    if archive:
+        # Keep a reference to the actual decoded row for the in-memory
+        # contradiction test. Do not rewrite the report or archived files.
+        page.add_init_script("""{
+          const read=Response.prototype.json;
+          Response.prototype.json=async function(...args){
+            const data=await read.apply(this,args);
+            const owner=data?.rows?.find(r=>r.ticker==="MSFT");
+            if(owner) {
+              window.testIssuer=owner;
+              Response.prototype.json=read;
+            }
+            return data;
+          };
+        }""")
     page.goto(url+"#brain",wait_until="domcontentloaded")
     box = page.locator("#evidence-tables")
     box.locator("summary").click(timeout=180000)
@@ -86,6 +101,33 @@ with sync_playwright() as pw:
             expect(rows.last).to_contain_text("331,839,000,000")
             date.fill("2026-11-04")
             expect(rows.first).to_contain_text("478,834,000,000")
+            if width==1280:
+                # Change just one receipt after rendering. Export must refresh
+                # the rows and withhold the whole disputed accession.
+                proof = page.evaluate("""() => {
+                  const r=window.testIssuer.evidence.revenue;
+                  const prior={...r};
+                  r.filed="2026-07-01";
+                  return prior;
+                }""")
+                assert proof["accession"]=="0001193125-26-323660" and proof["filed"]=="2026-07-29"
+                with page.expect_download() as download:
+                    save.click()
+                with open(download.value.path(),encoding="utf-8-sig",newline="") as stream:
+                    disputed = list(csv.DictReader(stream))
+                assert len(disputed)==2 and disputed[0]["value"]=="478834000000"
+                assert disputed[1]["status"]=="No eligible receipt"
+                assert all(disputed[1][k]=="" for k in ("value","start","end","filed","accession","url"))
+                date.fill("2026-07-02")
+                expect(rows.last).to_contain_text("No eligible receipt")
+                expect(box.locator("a")).to_have_count(0)
+                expect(save).to_be_disabled()
+                page.evaluate('proof => window.testIssuer.evidence.revenue=proof',proof)
+                date.fill("2026-07-29")
+                expect(save).to_be_disabled()
+                date.fill("2026-07-30")
+                expect(rows.last).to_contain_text("331,839,000,000")
+                expect(save).to_be_enabled()
         else:
             # No quarterly source. The synthetic annual filing carries a valid
             # SEC-shaped receipt and becomes eligible on the following day.

@@ -1,8 +1,10 @@
 const assert = require("node:assert/strict"), test = require("node:test");
 const fs = require("node:fs"), vm = require("node:vm");
 const source = fs.readFileSync("research/interface.js","utf8");
+const filingGuard=fs.readFileSync("research/terminal.js","utf8").match(/^function filingDateConflicts\([\s\S]*?^\}/m);
+assert.ok(filingGuard,"the SEC table requires the terminal filing-date check");
 const {evidenceFields, evidenceTables:extract} = vm.runInNewContext(
-  fs.readFileSync("research/fmp_research.js","utf8")+"\n"+
+  filingGuard[0]+"\n"+fs.readFileSync("research/fmp_research.js","utf8")+"\n"+
   source.slice(source.indexOf("function evidenceFields("))+";({evidenceFields,evidenceTables})");
 const cik = "0000000002", acc = "0000000999-26-000012", filed = "2026-10-28";
 const end = "2026-09-30", start = "2026-07-01";
@@ -145,4 +147,61 @@ test("bounded exact selection rejects forged or duplicate controls",()=>{
   const numeric = readSnapshot({...snapshot,rows:[{...row,cik:2}]});
   assert.equal(numeric[0].cik,cik);
   assert.equal(numeric[0].value,156);
+});
+
+test("unselected sources cannot move an accession across the publication cutoff",()=>{
+  const sales={...proof,accession:"0001193125-26-323660",filed:"2026-07-29"};
+  const early={...sales,filed:"2026-07-01"};
+  const company={...row,period_end:"2026-06-30",metrics:{revenue:331839000000},
+    evidence:{revenue:early,operating_income:{...sales,tag:"OperatingIncomeLoss"}}};
+  const amounts=(issuer,cutoff="2026-07-02",others=[])=>extract({...snapshot,rows:[issuer,...others]},
+    "SYN",cutoff,"annual",["revenue"])[0];
+  for(const cutoff of ["2026-07-02","2026-08-02"]) {
+    const withheld=amounts(company,cutoff);
+    assert.equal(withheld.status,"No eligible receipt");
+    for(const k of ["start","end","tag","filed","accession","url","value"])
+      assert.equal(withheld[k],undefined,k);
+  }
+  const sound={...company,evidence:{...company.evidence,revenue:sales}};
+  assert.equal(amounts(sound).value,undefined);
+  assert.equal(amounts(sound,"2026-07-29").value,undefined);
+  assert.equal(amounts(sound,"2026-07-30").value,331839000000);
+  const amendment={...company,evidence:{...company.evidence,revenue:{...early,accession:"0001193125-26-300001"}}};
+  assert.equal(amounts(amendment).value,331839000000);
+  // The accession belongs to an agent. Two issuers can report it on one day.
+  const coFiler={...sound,ticker:"SECOND",cik:55};
+  assert.equal(amounts(sound,"2026-08-02",[coFiler]).value,331839000000);
+  assert.equal(amounts(sound,"2026-08-02",[{...coFiler,evidence:{cash:early}}]).value,undefined);
+  const accession=sales.accession;
+  for (const field of ["filing_date","filingDate","filed_date","filedDate","shares_filed","sharesFiled"]) {
+    const revenue={...early,[field]:sales.filed};
+    assert.equal(amounts({...company,evidence:{revenue}}).value,undefined,field);
+  }
+  for(const other of [
+    {event_evidence:[{accession,filing_date:sales.filed}]},
+    {reported_shares:{accession,shares_filed:sales.filed}},
+    {market_cap_provenance:{accession,shares_filed:sales.filed}},
+    {history:[{period_end:"2025-06-30",evidence:{cash:sales}}]},
+    {trailing:{evidence:{prior:[sales]}}},
+    {quarterly_filing:{...row.quarterly_filing,facts:[sales]}},
+    {quarterly_filing:{...row.quarterly_filing,comparative_facts:[sales]}},
+    {quarterly_filing:{...row.quarterly_filing,other_observations:[sales]}},
+    {quarterly_filing:{...row.quarterly_filing,accession,filed:sales.filed}},
+  ]) assert.equal(amounts({...company,evidence:{revenue:early},...other}).value,undefined);
+});
+
+test("quarterly duplicate checks keep distinct comparative periods and independent cells",()=>{
+  const run=change=>read({quarterly_filing:{...row.quarterly_filing,...change}});
+  const prior={...q,start:"2025-07-01",end:"2025-09-30",value:8};
+  assert.equal(run({comparative_facts:[prior]})[0].value,0);
+  assert.equal(run({other_observations:[ytd]})[0].value,0);
+  assert.equal(run({other_observations:[{...q,value:33}]})[0].value,undefined);
+  assert.equal(run({other_observations:[q]})[0].value,undefined);
+  assert.equal(run({comparative_facts:[{...q,value:33}]})[0].value,undefined);
+  assert.equal(run({excluded_facts:[{key:"revenue",basis:q.basis,reason:"conflicting_revenue_concepts"}]})[0].value,undefined);
+  assert.equal(run({excluded_facts:[{key:"assets",basis:"point_in_time",reason:"after_report_date"}]})[0].value,0);
+  for(const key of ["facts","other_observations","comparative_facts"]) {
+    const other={...assets,filed:"2026-10-29"};
+    assert.equal(run({[key]:key==="facts"?[q,other]:[other]})[0].value,undefined);
+  }
 });
