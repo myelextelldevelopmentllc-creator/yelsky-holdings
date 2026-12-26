@@ -46,6 +46,6 @@ Run tests/test_trade_baseline.cjs and tests/browser_trade_baseline.py with a loo
 
 ## Published multi-economy changes
 
-In Macro, choose a profile year. Compare published indicators uses the profile countries by default or up to 80 ISO3 codes. No file or index subscription is required. Changes use adjacent years in the same WDI edition and preserve missing observations. The universe cutoff limits source update dates. Earlier editions cannot be recovered from the current snapshot.
+In Macro, open **Annual economy comparison**. Use the profile economies, enter any set of supported three-letter economy codes, or choose **Compare all eligible economies**. No file or index subscription is required. The comparison year initially follows the profile year. Changes use adjacent years in the same WDI edition and preserve missing observations. The universe cutoff limits source update dates. Earlier editions cannot be recovered from the current snapshot. See [economy selection and CSV coverage](ECONOMY_COHORT.md).
 
 YEL-MACRO-002, YEL-MACRO-004, YEL-MACRO-005, YEL-MACRO-006, YEL-MACRO-015, YEL-MACRO-018 and YEL-MACRO-026 cover this comparison of real GDP growth, consumer inflation, modeled unemployment, population and the current account share of GDP. Coverage excludes PPI, payrolls, the full balance of payments and proprietary emerging market membership. The separate investment score still uses an optional permitted file for five different measures.

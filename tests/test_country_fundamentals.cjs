@@ -17,3 +17,16 @@ assert.throws(()=>run(data,cutoff,["WLD"]));
 assert.throws(()=>run(data,cutoff,["IND","IND"]));
 assert.throws(()=>run([...data,data[0]]));
 console.log("WDI coverage, score direction, ties, mixed updates, membership and time checks passed.");
+const members=source.match(/const economies = new Set\(\("([A-Z ]+)"\)/)[1].split(" ");
+const large=members.flatMap((code,i)=>Object.keys(labels).map((id,j)=>({
+  code,id,period:"2024",updated:"2025-04-01",value:j===0?members.length-i:i})));
+const peers=score(large,members,"2024",cutoff,cutoff,new Set(members));
+assert.equal(peers.complete,members.length);
+assert.equal(peers.rows.length,members.length);
+assert.equal(peers.rows[0].code,members.at(-1));
+assert.equal(peers.rows[0].score,100);
+assert.equal(peers.rows.at(-1).score,0);
+assert.throws(()=>score(large,[...members,members[0]],"2024",cutoff,cutoff,new Set(members)));
+assert.throws(()=>score(large,["WLD"],"2024",cutoff,cutoff,new Set(members)));
+assert.throws(()=>score(large,"all","2024",cutoff,cutoff,new Set(members)));
+console.log("Private scoring accepts the full valid directory without inheriting public membership");

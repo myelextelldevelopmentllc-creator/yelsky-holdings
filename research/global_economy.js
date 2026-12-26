@@ -65,39 +65,77 @@ const countryFundamentals={
 const cohortDay=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
     Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
 
-function checkCountryCohort(codes,year,known,cutoff,allowed) {
-  if (!cohortDay(known) || !cohortDay(cutoff) || known>cutoff || !/^\d{4}$/.test(year) || year>=known.slice(0,4))
+const publishedCohortIds=["NY.GDP.MKTP.KD.ZG","FP.CPI.TOTL.ZG","SL.UEM.TOTL.ZS","SP.POP.TOTL","BN.CAB.XOKA.GD.ZS"];
+
+function checkCohortDates(year,known,cutoff) {
+  if (!cohortDay(known) || !cohortDay(cutoff) || known>cutoff || typeof year!=="string" ||
+      !/^\d{4}$/.test(year) || Number(year)<1900 || Number(year)>2100 || year>=known.slice(0,4))
     throw Error("Use a completed year and cohort date no later than the report.");
-  if (!codes.length || codes.length>80 || new Set(codes).size!==codes.length || codes.some(c=>!allowed.has(c)))
-    throw Error("Choose 1–80 unique ISO3 economies.");
+}
+
+function checkCountryCohort(codes,year,known,cutoff,allowed) {
+  checkCohortDates(year,known,cutoff);
+  if (!Array.isArray(codes) || !codes.length || codes.length>allowed.size || new Set(codes).size!==codes.length ||
+      [...codes].some(c=>typeof c!=="string" || !/^[A-Z]{3}$/.test(c) || !allowed.has(c)))
+    throw Error("Use unique, supported three-letter economy codes. Regional and income aggregates are excluded.");
 }
 
 function publishedCohort(records,codes,year,known,cutoff,allowed) {
-  checkCountryCohort(codes,year,known,cutoff,allowed);
-  const ids=["NY.GDP.MKTP.KD.ZG","FP.CPI.TOTL.ZG","SL.UEM.TOTL.ZS","SP.POP.TOTL","BN.CAB.XOKA.GD.ZS"];
-  const previous=String(Number(year)-1), values=new Map();
+  const all=codes==="all";
+  if (all) checkCohortDates(year,known,cutoff);
+  else checkCountryCohort(codes,year,known,cutoff,allowed);
+  const requested=all?allowed:new Set(codes), previous=String(Number(year)-1);
+  const values=new Map(), labels=new Map();
   for (const r of records) {
-    if (!codes.includes(r.code) || !ids.includes(r.id) || ![year,previous].includes(r.period)) continue;
-    // Input dates were validated by parseFiles. Never reconstruct a prior release.
+    if (!requested.has(r?.code) || !publishedCohortIds.includes(r.id) || (r.period!==year && r.period!==previous)) continue;
+    // Apply the source-date cutoff before deriving both membership and labels.
     if (!cohortDay(r.updated) || r.updated>known || r.updated.slice(0,4)<=r.period) continue;
+    if (r.value!==null && (!Number.isFinite(r.value) || (r.id==="SP.POP.TOTL" && r.value<0) ||
+        (r.id==="SL.UEM.TOTL.ZS" && (r.value<0 || r.value>100)))) throw Error("Invalid annual observation.");
     const key=r.code+"/"+r.id+"/"+r.period;
     if (values.has(key)) throw Error("Duplicate annual measure.");
     values.set(key,r);
+    const old=labels.get(r.code);
+    if (!old || r.period>old.period || (r.period===old.period && (r.updated>old.updated ||
+        (r.updated===old.updated && r.id<old.id)))) labels.set(r.code,r);
   }
-  return codes.flatMap(code=>ids.map(id=>{
+  const selected=all?[...labels.keys()].sort():codes;
+  return selected.flatMap(code=>publishedCohortIds.map(id=>{
     const cur=values.get(code+"/"+id+"/"+year), prior=values.get(code+"/"+id+"/"+previous);
     const current=cur?.value??null, before=prior?.value??null;
-    const difference=Number.isFinite(current) && Number.isFinite(before) && cur.updated===prior.updated
-      ?current-before:null;
-    return {code,id,current,before,difference,updated:cur?.updated,priorUpdate:prior?.updated};
+    const state=r=>!r?"Absent":r.value===null?"Unreported":"Reported";
+    const start=state(prior),end=state(cur);
+    let difference=null,status;
+    if (start!=="Reported" || end!=="Reported") status=[start!=="Reported"?previous+" "+start.toLowerCase():"",
+      end!=="Reported"?year+" "+end.toLowerCase():""].filter(Boolean).join(" · ");
+    else if (cur.updated!==prior.updated) status="Different updates";
+    else {
+      // All five changes are absolute differences, including population in persons.
+      const [delta,den]=wdiChangeFraction(before,current,true);
+      const value=Number(String(delta)+"e-"+(String(den).length-1));
+      if (Number.isFinite(value)) { difference=value; status="Comparable"; }
+      else status="Outside numeric range";
+    }
+    return {code,name:labels.get(code)?.name??null,id,current,before,difference,start,end,status,
+      changeUnit:id==="SP.POP.TOTL"?"persons":"pp",updated:cur?.updated,priorUpdate:prior?.updated,
+      url:"https://data.worldbank.org/indicator/"+id};
   }));
+}
+
+function publishedCohortCSV(rows,indicators,year,known,cutoff,scope) {
+  return [["ISO3","Economy","Series","Indicator","Unit","Start year","Start value","Start status","Start WDI update",
+    "End year","End value","End status","End WDI update","Change","Change unit","Comparison","Scope",
+    "Updates through","Report date","Source","Source ID","Indicator URL"],
+    ...rows.map(r=>[r.code,r.name,r.id,...indicators[r.id],String(Number(year)-1),r.before,r.start,r.priorUpdate,
+      year,r.current,r.end,r.updated,r.difference,r.changeUnit,r.status,scope,known,cutoff,
+      "World Bank WDI · current revisions","2",r.url])];
 }
 
 function scoreCountryCohort(records,codes,year,known,cutoff,allowed) {
   checkCountryCohort(codes,year,known,cutoff,allowed);
-  const ids=Object.keys(countryFundamentals), updates=new Set(), byKey=new Map();
+  const ids=Object.keys(countryFundamentals), updates=new Set(), byKey=new Map(), requested=new Set(codes);
   for (const r of records) {
-    if (!codes.includes(r.code) || r.period!==year || !ids.includes(r.id)) continue;
+    if (!requested.has(r.code) || r.period!==year || !ids.includes(r.id)) continue;
     if (!cohortDay(r.updated) || r.updated>known || r.updated.slice(0,4)<=year)
       throw Error("Check WDI update and cohort dates.");
     const key=r.code+"/"+r.id;
@@ -1257,6 +1295,7 @@ function initInternationalAccounts() {
       if (![...countryA.options].some(o => o.value === code)) return false;
       countryA.value = code;
       if (countryB.value === code) countryB.value = "";
+      invalidate();
       renderCountryProfile();
       return true;
     }
@@ -1276,66 +1315,119 @@ function initInternationalAccounts() {
   receipts.hidden=true;
   profile.append(profileSummary,trade,baseline,profileTable,receipts,trendHost);
   results.after(profile);
-  const cohort=node("section"), form=node("div"), date=node("input"), members=node("input"), ranking=node("div");
+  const cohort=node("section"), form=node("div"), date=node("input"), members=node("input");
+  const cohortYear=node("select"), ranking=node("div"), hint=node("p");
   cohort.id="country-fundamentals";
   cohort.style.minWidth="0";
   Object.assign(form.style,{display:"flex",flexWrap:"wrap",gap:"6px",alignItems:"center",marginBlock:"4px"});
   form.className="monitor-controls";
   date.type="date"; date.max=date.value=report.as_of;
-  members.placeholder="ISO3 codes separated by spaces";members.maxLength=400;
+  members.placeholder="BRA, IND, ZAF";
   const invalidate=()=>ranking.replaceChildren();
-  for (const [text,input] of [["Universe date",date],["Emerging markets list",members]]) {
+  // Only normalize ASCII codes. Full Unicode uppercasing can turn ßD into SSD.
+  const typedCodes=()=>members.value.trim().split(/[\s,]+/).map(code=>/^[A-Za-z]{3}$/.test(code)?code.toUpperCase():code);
+  for (const [text,input] of [["Comparison year",cohortYear],["Universe date",date],["Economy codes",members]]) {
     const label=node("label",text+" ");
     input.setAttribute("aria-label",text); label.append(input);form.append(label);
     input.oninput=invalidate;
   }
-  const compare=tb("Compare published indicators",()=>{
+  function comparePublished(all) {
     invalidate();
     if (!published) return;
     try {
-      const year=profileYear.value;
-      const codes=members.value.trim()?members.value.trim().toUpperCase().split(/[\s,]+/):
-        [...new Set([countryA.value,countryB.value].filter(Boolean))];
-      const rows=publishedCohort(records,codes,year,date.value,report.as_of,economies);
-      const matched=rows.filter(r=>r.difference!==null).length;
-      ranking.append(node("p","World Bank WDI · "+matched+"/"+rows.length+" comparable pairs · Source updates through "+
-        date.value+". Current edition only. Changes are percentage points (pp) or persons. — indicates missing data or unmatched editions."));
+      const year=cohortYear.value, known=date.value;
+      const custom=!!members.value.trim();
+      const codes=all?"all":custom?typedCodes():[...new Set([countryA.value,countryB.value].filter(Boolean))];
+      const scope=all?"All eligible economies":custom?"Custom economy codes":"Profile economies";
+      const rows=publishedCohort(records,codes,year,known,report.as_of,economies);
       if (!rows.some(r=>r.updated || r.priorUpdate)) {
         ranking.append(node("p","No eligible WDI observations. Check the year, economy codes and universe date."));
         return;
       }
-      const fmt=(v,delta=false)=>v===null?"—":v.toLocaleString("en-US",{maximumFractionDigits:3,signDisplay:delta?"exceptZero":"auto"});
-      const updates=[...new Set(rows.flatMap(r=>[r.updated,r.priorUpdate]).filter(Boolean))].sort();
-      const split=updates.length>1;
-      if (!split) ranking.firstChild.append(" WDI update "+updates[0]+".");
-      appendTable(ranking,"Annual WDI changes",["ISO3","Indicator","Unit",String(Number(year)-1),year,"Change",...(split?["WDI update"]:[])],
-        rows.map(r=>[r.code,indicators[r.id][0],indicators[r.id][1],fmt(r.before),fmt(r.current),
-          fmt(r.difference,true)+(r.difference===null?"":r.id==="SP.POP.TOTL"?" persons":" pp"),
-          ...(split?[[...new Set([r.priorUpdate,r.updated].filter(Boolean))].join(" / ")||"—"]:[])]));
-      for (const cell of ranking.querySelectorAll("th,td")) {
-        if (cell.cellIndex===1 || cell.cellIndex===2) cell.style.textAlign="left";
-        else cell.style.whiteSpace="nowrap";
+      const summary=node("p"), status=node("p"), tools=node("div"), output=node("div"), links=node("p","World Bank indicators · ");
+      summary.className=status.className=links.className="val-note";
+      status.setAttribute("role","status");
+      tools.className="monitor-controls";
+      Object.assign(output.style,{overflow:"auto",maxHeight:"380px"});
+      const choose=node("select"), coverage=node("select");
+      choose.append(new Option("All five indicators",""));
+      for (const id of publishedCohortIds) choose.append(new Option(indicators[id][0],id));
+      coverage.append(new Option("All observations",""),new Option("Comparable only","paired"),new Option("Unavailable changes","gaps"));
+      for (const [label,select] of [["Cohort indicator",choose],["Pair coverage",coverage]]) {
+        const field=node("label",label+" ");
+        field.append(select); tools.append(field);
       }
-    } catch(e) {ranking.append(node("p",e.message));}
-  });
-  Object.assign(ranking.style,{overflow:"auto",maxHeight:"380px"});
-  form.append(compare);
+      const matched=rows.filter(r=>r.difference!==null).length;
+      const updates=[...new Set(rows.flatMap(r=>[r.updated,r.priorUpdate]).filter(Boolean))].sort();
+      summary.textContent="Published World Bank WDI · "+scope+" · "+new Set(rows.map(r=>r.code)).size+
+        " economies · "+matched+"/"+rows.length+" comparable pairs · "+(Number(year)-1)+" → "+year+
+        " · source updates through "+known+" · WDI update "+updates.join(", ")+
+        ". Changes are percentage points (pp) or persons. Absent means no eligible record. Unreported means a blank source value.";
+      const selected=()=>rows.filter(r=>(!choose.value || r.id===choose.value) &&
+        (!coverage.value || (r.difference!==null)===(coverage.value==="paired")));
+      const save=tb("Export cohort CSV",()=>{
+        if (!published || !tools.isConnected) return;
+        const visible=selected();
+        if (visible.length) terminalCSV(publishedCohortCSV(visible,indicators,year,known,report.as_of,scope),
+          "wdi-cohort-"+year+"-"+known+".csv");
+      });
+      tools.append(save);
+      const display=signed=>new Intl.NumberFormat("en-US",{maximumFractionDigits:3,signDisplay:signed?"exceptZero":"auto"});
+      const level=display(false), change=display(true);
+      const fmt=(v,delta=false)=>v===null?"—":v!==0 && Math.abs(v)<0.0005?String(v):(delta?change:level).format(v);
+      function draw() {
+        const visible=selected();
+        save.disabled=!visible.length;
+        output.replaceChildren();
+        output.scrollTop=output.scrollLeft=0;
+        links.replaceChildren("World Bank indicators · ");
+        links.hidden=!visible.length;
+        for (const id of new Set(visible.map(r=>r.id))) {
+          const link=node("a",id);
+          link.href="https://data.worldbank.org/indicator/"+id;
+          link.target="_blank"; link.rel="noopener noreferrer";
+          link.title=indicators[id][0];
+          links.append(link," ");
+        }
+        status.textContent=visible.length?visible.length+" rows shown · CSV includes these rows and both source dates.":
+          "No rows match these filters.";
+        if (!visible.length) return;
+        appendTable(output,"Annual WDI changes",["ISO3","Indicator","Unit",String(Number(year)-1),year,"Change",
+          "Economy","Status","Start update","End update","WDI series"],
+          visible.map(r=>[r.code,indicators[r.id][0],indicators[r.id][1],fmt(r.before),fmt(r.current),
+            fmt(r.difference,true)+(r.difference===null?"":" "+r.changeUnit),
+            r.name||"—",r.status,r.priorUpdate||"—",r.updated||"—",r.id]));
+        // Keep the row identity in view while reading the two updates or series ID.
+        for (const cell of output.querySelectorAll("tr > :first-child")) {
+          Object.assign(cell.style,{position:"sticky",left:"0",background:"var(--surface)"});
+          if(cell.tagName==="TH") cell.style.zIndex="2";
+        }
+        if (output.scrollWidth>output.clientWidth) status.append(" Scroll across for dates and source IDs.");
+      }
+      choose.onchange=coverage.onchange=draw;
+      ranking.append(summary,tools,status,output,links);
+      draw();
+    } catch(e) {ranking.replaceChildren(node("p",e.message));}
+  }
+  const compare=tb("Compare published indicators",()=>comparePublished(false));
+  const compareAll=tb("Compare all eligible economies",()=>comparePublished(true));
   const score=tb("Compare investment conditions",()=>{
     invalidate();
+    if (published || score.hidden) return;
     try {
-      const study=scoreCountryCohort(records,members.value.trim().toUpperCase().split(/[\s,]+/),profileYear.value,date.value,report.as_of,economies);
-      ranking.append(node("p",profileYear.value+" · "+study.complete+"/"+study.rows.length+" complete · WDI updates "+
+      const study=scoreCountryCohort(records,typedCodes(),cohortYear.value,date.value,report.as_of,economies);
+      ranking.append(node("p","Private WDI file · "+cohortYear.value+" · "+study.complete+"/"+study.rows.length+" complete · WDI updates "+
         (study.updates.join(", ")||"unavailable")+(study.rows[0].score===null?" · Scores require one vintage and three complete economies.":"")));
       const fmt=v=>v===null?"—":v.toLocaleString("en-US",{maximumFractionDigits:2});
       ranking.append(terminalTable(["ISO3","Debt / GDP %","Cash balance / GDP %","FDI / GDP %","Output / worker PPP $","Import months","Score / 100"],
         study.rows.map(r=>[r.code,...r.values.map(fmt),fmt(r.score)])));
     } catch(e) {ranking.append(node("p",e.message));}
   });
-  compare.disabled=true; score.hidden=true;
-  form.append(score);
-  for (const control of [profileYear,countryA,countryB]) control.addEventListener("change",invalidate);
-  const hint=node("p");
-  cohort.append(node("h3","Emerging markets · analyst universe"),hint,form,ranking);
+  form.append(compare,compareAll,score);
+  for (const control of [countryA,countryB]) control.addEventListener("change",invalidate);
+  profileYear.addEventListener("change",()=>{cohortYear.value=profileYear.value;invalidate();});
+  hint.className="val-note";
+  cohort.append(node("h3","Annual economy comparison"),hint,form,ranking);
   profile.after(cohort);
   const screen = node("section"); screen.id = "economy-screen";
   screen.append(node("h3","Economic threshold screen"),node("p","Filter the selected calendar year across loaded economies. Every selected criterion must have a reported value. Results are research matches, not sovereign credit ratings."));
@@ -1446,15 +1538,18 @@ function initInternationalAccounts() {
   screenSpan.addEventListener("change",describeScreen);
   function syncResearchControls(reset=false) {
     invalidate();
-    if (!records.length) members.value="";
-    compare.disabled=!published;
+    if (!records.length) { members.value=""; date.value=report.as_of; }
+    compare.disabled=compareAll.disabled=!published;
+    cohortYear.disabled=date.disabled=members.disabled=!records.length;
     screenBasis.hidden=profileSpan.parentElement.hidden=!published;
     profileSpan.disabled=screenSpan.disabled=!published;
     if (reset) { screenSpan.value="0"; profileSpan.value="1"; }
-    score.hidden=!records.some(r=>Object.hasOwn(countryFundamentals,r.id));
-    hint.textContent=score.hidden?
-      "Use the published WDI snapshot and profile year. Leave the list blank for the profile economies or enter ISO3 codes. No index membership implied. Investment scoring requires additional data.":
-      "Private WDI scoring uses "+Object.keys(countryFundamentals).join(", ")+". Equal-weight peer percentiles favor lower debt and higher fiscal balance, net FDI, labor productivity and reserves. No index membership, credit rating or investment recommendation.";
+    score.hidden=published || !records.some(r=>Object.hasOwn(countryFundamentals,r.id));
+    hint.textContent=published?
+      "Published WDI · Compare profile economies or enter three-letter codes separated by spaces or commas. All eligible ignores the list and includes every economy with a record in either year, even a blank value. The universe date filters source updates in this snapshot. It cannot recover earlier revisions or establish index membership.":
+      !records.length?guidance:score.hidden?
+      "Private WDI file · Published comparisons require Load world indicators. No investment measures in this file.":
+      "Private WDI scoring · Enter economy codes. Equal-weight peer percentiles favor lower debt and higher fiscal balance, net FDI, labor productivity and reserves. No index membership, credit rating or investment recommendation. Required series · "+Object.keys(countryFundamentals).join(", ")+".";
     const list=importedCountries(), ids=[...new Set(records.map(r=>r.id))].sort();
     const years=[...new Set(records.map(r=>r.period))].sort().reverse();
     const options=list.map(r=>[r.code,r.name+" ("+r.code+")"]);
@@ -1464,6 +1559,7 @@ function initInternationalAccounts() {
     if (!b && reset && list.length>1) countryB.value=list.find(r=>r.code!==countryA.value)?.code||"";
     setOptions(trendIndicator,ids.map(id=>[id,indicatorLabel(id)]),trendIndicator.value||indicator.value);
     setOptions(profileYear,years.map(y=>[y,y]),profileYear.value||year.value);
+    setOptions(cohortYear,years.map(y=>[y,y]),profileYear.value);
     for (const c of [countryA,countryB,trendIndicator,profileYear,screenRun]) c.disabled=!records.length;
     for (const [i,f] of screenFields.entries()) {
       setOptions(f.series,[["","No criterion"],...ids.map(id=>[id,indicatorLabel(id)])],reset?"":f.series.value);
@@ -1711,7 +1807,7 @@ function initInternationalAccounts() {
       const open=tb(code,()=>{
         countryA.value=code;
         if(countryB.value===code) countryB.value="";
-        profileYear.value=audit.end;
+        cohortYear.value=profileYear.value=audit.end;
         trendIndicator.value=filters[0].id;
         if (span) profileSpan.value=String(span);
         invalidate();
@@ -1755,7 +1851,7 @@ function initInternationalAccounts() {
       if (read > maxRows) throw Error("Observation limit exceeded");
       for (const raw of rows) {
         const code = raw?.countryiso3code, id = raw?.indicator?.id;
-        if (!Object.prototype.hasOwnProperty.call(indicators, id))
+        if (typeof id !== "string" || !Object.prototype.hasOwnProperty.call(indicators, id))
           throw Error("Unsupported indicator: use a documented WDI series");
         if (!economies.has(code)) { skipped++; continue; }
         const name = raw.country?.value, period = raw.date, value = raw.value;
@@ -1857,6 +1953,7 @@ function initInternationalAccounts() {
   search.addEventListener("input",renderEconomyComparison);
   sort.addEventListener("change",renderEconomyComparison);
   function applyBatch(parsed,publicData) {
+    if (published!==publicData) {members.value=""; date.value=report.as_of;}
     previousPublic=published && publicData ? records : null;
     records = parsed.rows;
     published = publicData;
