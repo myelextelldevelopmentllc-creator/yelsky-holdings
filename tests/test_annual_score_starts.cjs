@@ -58,6 +58,52 @@ assert.equal(JSON.stringify(actual),before);
 const legacy=history();
 for(const year of legacy) delete year.period_starts;
 assert.equal(run(legacy).score,3);
+const normalized=history();
+for(const [i,id] of [1045810,"1045810",cik].entries()){
+  normalized[i].cik=id;
+  normalized[i].evidence.assets.cik=id;
+}
+assert.equal(run(normalized).score,3);
+for(const check of [annualCashChecks,standalone]){
+  assert.throws(()=>check(normalized,cutoff,[cik]));
+  for(const years of [legacy,normalized]){
+    const row=metric(check(years,cutoff,cik),accrual);
+    near(row.now.value,100*17349/159202);
+    near(row.prior.value,100*8791/88664.5);
+  }
+}
+// A contradictory issuer invalidates that year's facts and the opening
+// balance for the next year. Independent cells retain their original inputs.
+for(const i of [0,1,2]){
+  for(const id of ["0000000001",1,"0"," 1045810",null,false,[1045810],"00001045810"]){
+    const rows=history();
+    rows[i].cik=id;
+    const unchanged=JSON.stringify(rows);
+    assert.throws(()=>run(rows),/issuer/);
+    for(const check of [annualCashChecks,standalone]){
+      const table=check(rows,cutoff,cik), row=metric(table,accrual);
+      assert.equal(row.now.value===null,i!==2);
+      assert.equal(row.prior.value===null,i!==0);
+      assert.equal(row.change,null);
+      assert.equal(row.reason,"Issuer mismatch");
+      assert.equal(metric(table,"Revenue").now.value===null,i===0);
+      assert.equal(metric(table,"Revenue").prior.value===null,i===1);
+      assert.equal(metric(table,"Revenue").change,null);
+      assert.equal(metric(table,"Working capital").change===null,i!==2);
+    }
+    assert.equal(JSON.stringify(rows),unchanged);
+  }
+}
+for(const patch of [{cik:[1045810]},{cik:"0000000001"},{form:"10-Q"},{currency:"EUR"},
+    {unit:"shares"},{unit:null},{taxonomy:"ifrs-full"}]){
+  const malformed=history();
+  Object.assign(malformed[0].evidence.operating_cash,patch);
+  for(const table of [run(malformed).cashChecks,annualCashChecks(malformed,cutoff,cik),standalone(malformed,cutoff,cik)]){
+    assert.equal(metric(table,"Operating cash").now.value,null);
+    assert.equal(metric(table,"Operating cash").prior.value,64089e6);
+    assert.equal(metric(table,"Revenue").now.value,215938e6);
+  }
+}
 
 for(const [index,offsets] of [["2025-01-26","2025-01-28"],["2024-01-28","2024-01-30"]].entries()){
   for(const day of offsets){
@@ -113,4 +159,4 @@ assert.equal(run(changed).score,null);
 assert.equal(flag(run(changed),"Gross margin improved"),null);
 assert.equal(flag(run(changed),"Asset turnover improved"),null);
 assert.equal(flag(run(changed),"ROA improved"),false);
-console.log("NVIDIA FY26 3/9, accruals, opening balances, debt signs, legacy inputs and standalone cash checks passed.");
+console.log("NVIDIA FY26 3/9, accruals, opening balances, debt signs, issuer identity and standalone cash checks passed.");
