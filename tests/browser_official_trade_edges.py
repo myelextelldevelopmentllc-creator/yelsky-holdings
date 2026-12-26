@@ -1,5 +1,6 @@
 """Exercise the dated US trade tables, published cells and downloads without an import."""
 import csv
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -107,6 +108,41 @@ def check(browser, origin, width, captures):
     print(width, "Exhibit 18 import, export, original links, cutoffs and rounded cells passed", flush=True)
 
 
+def reject_damaged_report(instance, origin):
+    # Model a corrupt payload that still balances and keeps every country.
+    def swap(route):
+        result = route.fetch()
+        html = result.text()
+        start = html.index("const report=") + len("const report=")
+        data, length = json.JSONDecoder().raw_decode(html[start:])
+        rows = data["motor_trade"]["editions"][-1]["imports"]
+        rows["MEX"], rows["CAN"] = rows["CAN"], rows["MEX"]
+        body = json.dumps(data).replace("</", "<\\/")
+        route.fulfill(response=result, body=html[:start] + body + html[start+length:])
+
+    page = instance.new_page(viewport={"width": 1440, "height": 960}, service_workers="block")
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin) else r.abort())
+    page.route(origin, swap)
+    page.goto(origin+"#desk")
+    page.get_by_role("button", name="MACRO · Economy", exact=True).click()
+    panel = page.locator("#country-edges")
+    panel.get_by_text("Trade dependencies", exact=False).click()
+    expect(panel.get_by_text("Motor trade withheld.", exact=False)).to_be_visible()
+    expect(panel.locator("#census-motors")).to_have_count(0)
+    expect(panel.get_by_text("Export flows", exact=True)).to_have_count(0)
+    expect(panel.get_by_text("View published trade totals", exact=True)).to_be_visible()
+    page.unroute(origin, swap)
+    page.reload()
+    page.get_by_role("button", name="MACRO · Economy", exact=True).click()
+    panel.get_by_text("Trade dependencies", exact=False).click()
+    expect(panel.locator("#census-motors")).to_be_visible()
+    assert not errors, errors
+    page.close()
+    print("Damaged edition withheld, independent totals available and clean reload passed", flush=True)
+
+
 if __name__ == "__main__":
     base = sys.argv[1].rstrip("/") + "/"
     if urlsplit(base).hostname != "127.0.0.1":
@@ -118,4 +154,5 @@ if __name__ == "__main__":
         instance = pw.chromium.launch(executable_path=shutil.which("chromium"))
         for size in (1440, 320, 390, 1280, 1920, 2560, 3440):
             check(instance, base, size, folder)
+        reject_damaged_report(instance, base)
         instance.close()
