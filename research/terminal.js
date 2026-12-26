@@ -52,41 +52,15 @@ function terminalAnnualHistory(history,cik) {
     return values===period?.values?period:{...period,values};
   });
 }
-function guardAnnualCash(row) {
-  if (row.trailing?.status==="available" && typeof matchedCashReceipts==="function" &&
-      !matchedCashReceipts(row,report.as_of)) {
-    row.trailing={...row.trailing,status:"unavailable",reason:"incompatible_trailing_cash",free_cash_flow:null};
-  }
-  if (Array.isArray(row.history)) row.history = terminalAnnualHistory(row.history,row.cik);
-  const original=row.metrics;
-  if (!original) return;
-  row.metrics=terminalAnnualValues({period_end:row.period_end, values:original,
-    evidence:row.evidence, period_starts:row.period_starts},row.cik);
-  if (!negativeAnnualPayment(original) &&
-      (original.free_cash_flow==null || row.metrics.free_cash_flow!=null)) return;
-  // Preserve row identity for saved rankings and selections. Only replace
-  // derived presentation fields, never the source objects or saved runs.
-  row.metrics = {...row.metrics, free_cash_flow: null};
-  if (row.trailing?.status === "available" && row.period_end &&
-      row.trailing.annual_end === row.period_end) {
-    row.trailing = {...row.trailing, status: "unavailable",
-      reason: negativeAnnualPayment(row.metrics) ? "negative_annual_payment" : "incompatible_annual_cash",
-      free_cash_flow: null};
-  }
+function withholdScreenInputs(row,factors) {
   if (row.selection?.values) {
-    row.selection = {...row.selection, values: {...row.selection.values,
-      fcf: null, fcf_consistency: null}};
-  }
-  if (Array.isArray(row.accounting_checks)) {
-    row.accounting_checks = row.accounting_checks.map(check =>
-      check.name === "FCF = operating cash − capex"
-        ? {...check, status: "analyst_review", difference: null} : check);
+    const values={...row.selection.values};
+    for (const key of factors) if (Object.hasOwn(values,key)) values[key]=null;
+    row.selection={...row.selection,values};
   }
   // Keep saved scores and ranks. Do not offer unsupported inputs to a
   // fresh custom-weight scenario or repeat the number in company detail.
   if (row.screens) {
-    const factors = ["free_cash_flow", "free_cash_flow_yield", "fcf_consistency",
-      "fcf_growth_1y", "fcf_margin", "fcf_yield"];
     row.screens = {...row.screens};
     for (const [name, screen] of Object.entries(row.screens)) {
       if (!screen) continue;
@@ -100,6 +74,43 @@ function guardAnnualCash(row) {
       row.screens[name] = view;
     }
   }
+}
+function guardAnnualCash(row) {
+  if (row.trailing?.status==="available" && typeof matchedCashReceipts==="function" &&
+      !matchedCashReceipts(row,report.as_of)) {
+    row.trailing={...row.trailing,status:"unavailable",reason:"incompatible_trailing_cash",free_cash_flow:null};
+  }
+  if (Array.isArray(row.history)) row.history = terminalAnnualHistory(row.history,row.cik);
+  const original=row.metrics;
+  if (!original) return;
+  row.metrics=terminalAnnualValues({period_end:row.period_end, values:original,
+    evidence:row.evidence, period_starts:row.period_starts},row.cik);
+  // Old cash-only packets do not declare a margin. Leave their independent
+  // saved screen intact when neither a margin nor its inputs is supplied.
+  if (report.sec_issuers && (row.evidence || report.financial_history_root!==undefined) &&
+      (row.selection?.values?.operating_margin!=null || "revenue" in original ||
+        "operating_income" in original || report.financial_history_root!==undefined) &&
+      terminalMetric(row,"margin")==null)
+    withholdScreenInputs(row,["operating_margin","operating_margin_change","operating_margin_stability"]);
+  if (!negativeAnnualPayment(original) &&
+      (original.free_cash_flow==null || row.metrics.free_cash_flow!=null)) return;
+  // Preserve row identity for saved rankings and selections. Only replace
+  // derived presentation fields, never the source objects or saved runs.
+  row.metrics = {...row.metrics, free_cash_flow: null};
+  if (row.trailing?.status === "available" && row.period_end &&
+      row.trailing.annual_end === row.period_end) {
+    row.trailing = {...row.trailing, status: "unavailable",
+      reason: negativeAnnualPayment(row.metrics) ? "negative_annual_payment" : "incompatible_annual_cash",
+      free_cash_flow: null};
+  }
+  withholdScreenInputs(row,["fcf","free_cash_flow","free_cash_flow_yield","fcf_consistency",
+    "fcf_growth_1y","fcf_margin","fcf_yield"]);
+  if (Array.isArray(row.accounting_checks)) {
+    row.accounting_checks = row.accounting_checks.map(check =>
+      check.name === "FCF = operating cash − capex"
+        ? {...check, status: "analyst_review", difference: null} : check);
+  }
+
 }
 // Run once after all chunks load, before Scan, Brain or Graphite renders.
 if (typeof report !== "undefined" && report?.sec_issuers && Array.isArray(report.rows))
@@ -559,7 +570,9 @@ function renderTerminalFiling() {
   host.replaceChildren();
   const row = terminalState.selected;
   if (!row) { host.append(tn("p", "Select a company above to inspect its filing facts.")); return; }
-  const filing = eligibleQuarter(row) || {};
+  const quarter = eligibleQuarter(row);
+  const filing = report.sec_issuers && quarter && typeof modelFiling==="function"
+    ? modelFiling(row) || {} : quarter || {};
   host.append(tn("h2", row.ticker + " · latest eligible 10-Q facts"));
   const basis=row.market_cap_provenance;
   const reported = (basis?.estimated!==true || !shareReceiptMatches(row,basis) || !eligibleShares(basis))

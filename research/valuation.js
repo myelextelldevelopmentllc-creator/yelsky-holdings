@@ -208,7 +208,7 @@ function matchedCashReceipts(row,cutoff) {
   return true;
 }
 function interimModelEvidence(row) {
-  const filing = row.quarterly_filing;
+  const filing = modelFiling(row);
   const t=row.trailing, annual=publishedStatementFCF(row.metrics);
   const cutoff=typeof report==="undefined"?undefined:report.as_of;
   const trailing=t?.status==="available" && annual!==null && t.annual_end===row.period_end &&
@@ -237,13 +237,15 @@ function interimModelEvidence(row) {
     operating_cash: "Operating cash flow", capex: "Capital expenditures",
     cash: "Cash and equivalents", debt_current: "Current portion of long-term debt",
     debt_noncurrent: "Noncurrent long-term debt", shares_outstanding: "Common shares outstanding",
+    basic_weighted_average_shares: "Basic weighted-average shares (EPS basis)",
     diluted_weighted_average_shares: "Diluted weighted-average shares (EPS basis)",
   };
   const basisLabels = {
     three_months: "Three months", year_to_date: "Fiscal year to date",
     point_in_time: "Point in time",
   };
-  const facts = (filing.facts || []).filter(fact => Object.hasOwn(factLabels, fact.key));
+  const facts = filing.facts.filter(fact => Object.hasOwn(factLabels, fact.key));
+  if (!facts.length) return sections;
   sections.push({
     title: "Selected " + filing.form + " evidence",
     headers: ["Metric", "Basis", "Period / observation", "Amount (millions)", "SEC tag", "Filed", "Accession", "Source"],
@@ -624,7 +626,7 @@ function renderValuationStudio(){
       }
     }
     if (active === '10-Q & assumptions') {
-      const filing = row.quarterly_filing;
+      const filing = modelFiling(row);
       sectionsHost.append(valElement('h3', 'Interim evidence for your scenario'),
         valElement('p', filing?.status === 'available'
           ? filing.form + ' · period ended ' + (filing.period_end || 'unavailable') + ' · filed ' + filing.filed + ' · ' + filing.accession
@@ -1790,7 +1792,9 @@ function statementTags() {
     "debt_noncurrent":["LongTermDebtNoncurrent"]};
 }
 
-function periodBridge(row,cutoff) {
+// The quarterly table, spreadsheet and period bridge must use the same
+// receipt rules even for an issuer with no eligible annual statement.
+function interimReceipts(row,cutoff) {
   const tags=statementTags();
   const date=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) &&
     new Date(s).toISOString().startsWith(s);
@@ -1798,28 +1802,68 @@ function periodBridge(row,cutoff) {
   const validAcc=a=>typeof a==="string" && /^\d{10}-\d\d-\d{6}$/.test(a) && +a.slice(0,10)>0 && +a.slice(-6)>0;
   const issuer=id=>(typeof id==="string" || Number.isSafeInteger(id)) &&
     /^\d{1,10}$/.test(id) && Number(id)===Number(row.cik);
-  const q=row.quarterly_filing, year=annualReceipts(row,cutoff)[0];
-  if (!year || q?.status!=="available" || !["10-Q","10-Q/A"].includes(q.form) ||
+  const identity=x=>(x.cik===undefined || issuer(x.cik)) &&
+    (x.ticker===undefined || x.ticker===row.ticker) &&
+    (x.symbol===undefined || x.symbol===row.ticker) &&
+    (x.exchange===undefined || x.exchange===row.exchange);
+  const q=row.quarterly_filing;
+  if (!issuer(row.cik) || Number(row.cik)<=0 || !date(cutoff) ||
+      q?.status!=="available" || !["10-Q","10-Q/A"].includes(q.form) ||
       !date(q.period_end) || !date(q.filed) || q.filed<q.period_end || q.filed>=cutoff ||
-      !validAcc(q.accession) || !Array.isArray(q.facts) || (q.cik!=null && !issuer(q.cik)))
-    throw Error("Matching annual and interim filing records unavailable before this cutoff.");
-  const end=q.period_end, gap=days(year.period,end);
+      !validAcc(q.accession) || !Array.isArray(q.facts) || !identity(q)) return null;
+  const end=q.period_end;
   const quarterURL=a=>"https://www.sec.gov/Archives/edgar/data/"+Number(row.cik)+"/"+a.replaceAll("-","")+"/"+a+"-index.htm";
-  if (q.source_url!=null && ![quarterURL(q.accession),quarterURL(q.accession)+"l"].includes(q.source_url))
-    throw Error("The interim source does not match this issuer and accession.");
-  const compatible=x=>(x.cik==null || issuer(x.cik)) && (x.form==null || x.form===q.form) &&
+  const index=quarterURL(q.accession);
+  if (q.source_url!=null && ![index,index+"l"].includes(q.source_url)) return null;
+  const compatible=x=>identity(x) && (x.form==null || x.form===q.form) &&
     (x.taxonomy==null || x.taxonomy==="us-gaap") && (x.currency==null || x.currency==="USD");
+  const shareTags={shares_outstanding:"EntityCommonStockSharesOutstanding",
+    diluted_weighted_average_shares:"WeightedAverageNumberOfDilutedSharesOutstanding",
+    basic_weighted_average_shares:"WeightedAverageNumberOfSharesOutstandingBasic"};
+  const balance=new Set(["cash","debt_current","debt_noncurrent","assets","liabilities",
+    "current_assets","current_liabilities","property_plant_equipment","retained_earnings","equity"]);
   const facts=(key,basis)=>{
     const matches=q.facts.filter(x=>x?.key===key && x.basis===basis);
     if (matches.length!==1) return null;
     const x=matches[0];
-    if (x.accession!==q.accession || x.filed!==q.filed || x.end!==end || x.unit!=="USD" ||
-        !tags[key]?.includes(x.tag) || !Number.isFinite(x.value) || !compatible(x)) return null;
-    if (basis==="point_in_time") return x.start==null?x:null;
+    if (x.accession!==q.accession || x.filed!==q.filed || !identity(x) ||
+        (x.form!=null && x.form!==q.form) || (x.period_end!=null && x.period_end!==end) ||
+        (x.source_url!=null && ![index,index+"l"].includes(x.source_url)) ||
+        !Number.isFinite(x.value)) return null;
+    if (Object.hasOwn(shareTags,key)) {
+      if (x.unit!=="shares" || x.tag!==shareTags[key] || !Number.isSafeInteger(x.value) ||
+          x.value<=0 || x.currency!=null) return null;
+      if (key==="shares_outstanding") {
+        return basis==="point_in_time" && x.start==null && date(x.end) && x.end>=end &&
+          x.end<=q.filed && (x.taxonomy==null || x.taxonomy==="dei")?x:null;
+      }
+      if (x.taxonomy!=null && x.taxonomy!=="us-gaap") return null;
+    } else if (!Object.hasOwn(tags,key) || !tags[key].includes(x.tag) ||
+               x.unit!=="USD" || !compatible(x)) return null;
+    if (x.end!==end) return null;
+    if (balance.has(key)) return basis==="point_in_time" && x.start==null?x:null;
     if (!date(x.start)) return null;
     const length=days(end,x.start)+1;
-    return (basis==="three_months"?length>=75 && length<=105:length>=165 && length<=285)?x:null;
+    return (basis==="three_months" && length>=75 && length<=105 ||
+            basis==="year_to_date" && (length>=165 && length<=205 || length>=255 && length<=285))?x:null;
   };
+  return {tags,date,days,validAcc,issuer,q,end,quarterURL,compatible,facts};
+}
+
+function modelFiling(row) {
+  if (typeof report==="undefined") return null;
+  const input=interimReceipts(row,report.as_of);
+  if (!input || (!input.q.cik && !input.q.source_url)) return null;
+  const {q,facts,quarterURL}=input;
+  return {...q,source_url:q.source_url || quarterURL(q.accession),
+    facts:q.facts.filter(x=>x && facts(x.key,x.basis)===x)};
+}
+
+function periodBridge(row,cutoff) {
+  const year=annualReceipts(row,cutoff)[0], input=interimReceipts(row,cutoff);
+  if (!year || !input) throw Error("Matching annual and interim filing records unavailable before this cutoff.");
+  const {tags,date,days,validAcc,issuer,q,end,quarterURL,compatible,facts}=input;
+  const gap=days(year.period,end);
   const lines=year.lines.map(line=>{
     const balance=line.section==="Balance", key=line.key;
     const interim=facts(key,balance?"point_in_time":"three_months");
