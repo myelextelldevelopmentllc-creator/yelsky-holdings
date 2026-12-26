@@ -120,7 +120,8 @@ const UKScreen = (() => {
     return {rows,excluded};
   }
   function incomplete(c) {
-    return !c.sic.length || !c.status || !c.jurisdiction || !c.formed || (c.status==="dissolved" && !c.dissolved);
+    return !c.sic.length || !c.status || !c.jurisdiction || !c.formed || (c.status==="dissolved" && !c.dissolved) ||
+      (Object.hasOwn(c,"accounts") && (!c.accounts || !c.filed));
   }
   // Count each company once per dated event even when more than one SIC matches.
   function events(rows) {
@@ -286,7 +287,51 @@ const UKScreen = (() => {
         }))};
     });
   }
-  return {officialLink,evidenceState,registerEditions,publishedRegisters,fields,normalize,parse,filter,incomplete,events,
+  function companyReviews(through) {
+    const today=registerDate(Date.now());
+    return registerEditions(through).filter(date=>date<=today);
+  }
+
+  // A dated, bounded selection of company profiles. Only the filing histories
+  // checked in the charge review supply filing dates. Never use a due date.
+  function reviewedCompanies(through) {
+    const date=companyReviews(through).at(-1);
+    if (!date) return null;
+    const profiles=publishedRegisters(date).map(({id,name,type,status,formed,sic,accounts,filed})=>
+      ({id,name,type,status,formed,sic:[sic],accounts,filed}));
+    if (date==="2026-12-26") {
+      const guarantee="private-limited-guarant-nsc-limited-exemption";
+      for (const [id,name,type,status,formed,sic,accounts,dissolved] of [
+        ["SC259206","THE SCOTTISH SPORTS ASSOCIATION",guarantee,"Active","2003-11-13","93199","2026-03-31"],
+        ["SC334748","SCOTTISH ORIENTEERING ASSOCIATION",guarantee,"Active","2007-12-02","93199","2025-12-31"],
+        ["SC886053","AERO GROUND ROBOTICS LTD","ltd","Active","2026-04-13","72190",""],
+        ["NI026853","ASSET MANAGEMENT (NI) LIMITED","ltd","Active","1992-09-08","68320","2025-09-30"],
+        ["NI033057","ULSTER-NET (NI) LIMITED","ltd","Active","1997-10-08","62090","2026-03-31"],
+        ["NI656008","NORTHERN NANO LIMITED","ltd","Dissolved","2018-09-28","20301","2022-09-30","2024-03-12"],
+        ["00445790","TESCO PLC","Public limited company","Active","1947-11-27","47110","2026-02-28"]
+      ]) profiles.push({id,name,type,status,formed,sic:[sic],accounts,dissolved});
+    }
+    const rows=[], excluded=[], seen=new Set();
+    for (const p of profiles) {
+      if (seen.has(p.id)) throw Error("Repeated company in register review.");
+      seen.add(p.id);
+      // Only these three Companies House number series have been reviewed.
+      const jurisdiction=/^SC\d{6}$/.test(p.id) ? "Scotland" : /^NI\d{6}$/.test(p.id) ?
+        "Northern Ireland" : /^\d{8}$/.test(p.id) ? "England & Wales" : "";
+      const row=normalize({...p,jurisdiction},date,"Companies House");
+      if (!row) {
+        excluded.push({id:p.id,name:p.name,type:p.type});
+        continue;
+      }
+      const accounts=packetDate(p.accounts,date), filed=packetDate(p.filed,date);
+      if ((accounts && (accounts<row.formed || (row.dissolved && accounts>row.dissolved))) ||
+          (filed && (!accounts || filed<accounts))) throw Error("Check register review dates.");
+      rows.push({...row,accounts,filed});
+    }
+    return {date,rows,excluded};
+  }
+  return {officialLink,evidenceState,registerEditions,publishedRegisters,companyReviews,reviewedCompanies,
+    fields,normalize,parse,filter,incomplete,events,
     deadlines,registerDate,searchPacket,profilePacket,chargesPacket};
 })();
 
@@ -310,7 +355,13 @@ function createUKScreen(base) {
   const file=label(controls,"Company extract",tn("input"));
   file.type="file";
   file.accept=".csv,text/csv";
-  let rows=[], matched=[], offset=0, version=0, excluded=0;
+  let local={rows:[],excluded:0}, review=null, matched=[], offset=0, version=0;
+  const sources=tn("div",undefined,"uk-controls"), scope=tn("p",undefined,"val-note");
+  const selection=label(sources,"Company selection",tn("select"));
+  selection.add(new Option("My list",""));
+  const reviews=UKScreen.companyReviews(report.as_of);
+  for (const date of reviews.reverse()) selection.add(new Option("Companies House · "+date,date));
+  sources.hidden=!reviews.length;
   const pageSize=10;
   const query=label(filters,"Name or number",tn("input"));
   query.type="search";
@@ -331,7 +382,6 @@ function createUKScreen(base) {
   const view=label(filters,"View",tn("select"));
   view.add(new Option("Companies","companies"));
   view.add(new Option("Registry events","events"));
-  view.add(new Option("Filing deadlines","deadlines"));
   const context=tn("p",undefined,"val-note");
   const pages=tn("div",undefined,"uk-controls");
   pages.append(prev,pageText,next);
@@ -339,16 +389,19 @@ function createUKScreen(base) {
     results.replaceChildren();
     const counts=view.value==="events";
     const deadlines=view.value==="deadlines";
+    const periods=view.value==="periods";
     const data=counts ? UKScreen.events(matched) : deadlines ?
       matched.flatMap(c=>c.deadlines.map(d=>({...d,id:c.id,name:c.name,origin:c.source})))
         .sort((a,b)=>(a.due||"9999").localeCompare(b.due||"9999") || a.id.localeCompare(b.id)) : matched;
-    context.hidden=(!counts && !deadlines) || !matched.length;
+    context.hidden=(!counts && !deadlines && !periods) || !matched.length;
+    if (periods) context.textContent="Last accounts period on the profile. Filing dates require separate filing history evidence. "+
+      "Unknown means this review lacks the date.";
     if (deadlines) context.textContent="As of each extract or register check. Compare dates with registry flags. Check extensions, exemptions, filing history and recent status changes directly. No legal conclusion.";
     if (counts) {
       const missingDate=matched.filter(c=>!c.formed).length;
       const undated=matched.filter(c=>c.status==="dissolved"&&!c.dissolved).length;
       context.textContent="Selected registration records only · "+missingDate+" without incorporation date · "+
-        undated+" dissolved without date. Counts reflect supplied dates, not operational openings or closures. "+
+        undated+" dissolved without date. Registration and dissolution alone cannot establish operations or a security delisting. "+
         "Filters use snapshot classifications. Each company counts once per event.";
     }
     prev.disabled=offset===0;
@@ -356,6 +409,12 @@ function createUKScreen(base) {
     pages.hidden=data.length<=pageSize;
     if (!data.length) return;
     pageText.textContent=(offset+1)+"–"+Math.min(offset+pageSize,data.length)+" of "+data.length;
+    if (periods) {
+      results.append(terminalTable(["Company","Register","Accounts to","Filed","Filing history","Reviewed"],
+        data.slice(offset,offset+pageSize).map(c=>[c.name,connectedLink(c.id+" ↗",UKScreen.officialLink(c.id)),
+          c.accounts||"Unknown",c.filed||"Unknown",connectedLink("Filings ↗",UKScreen.officialLink(c.id,"filing-history")),c.asOf])));
+      return;
+    }
     if (deadlines) {
       results.append(terminalTable(["Company","Filing history","Source · as of","Return","Due","Register flag","Date check"],
         data.slice(offset,offset+pageSize).map(d=>[d.name,connectedLink(d.id+" ↗",base+"company/"+d.id+"/filing-history"),
@@ -369,6 +428,7 @@ function createUKScreen(base) {
     results.append(table);
   }
   function search() {
+    const rows=review ? review.rows : local.rows, excluded=review ? review.excluded.length : local.excluded;
     const f={query:query.value.trim(),sic:sic.value.trim(),missing:missing.checked};
     for (const [key,menu] of Object.entries(menus)) f[key]=menu.value;
     const invalid=!/^\d{0,5}$/.test(f.sic);
@@ -387,6 +447,23 @@ function createUKScreen(base) {
     search();
   }
   function update() {
+    const rows=review ? review.rows : local.rows;
+    selection.value=review?.date||"";
+    clearList.hidden=optional.hidden=!!review;
+    scope.replaceChildren();
+    scope.hidden=!review;
+    view.options[2]=review ? new Option("Accounts and filings","periods") : new Option("Filing deadlines","deadlines");
+    if (review) {
+      scope.append("Companies House · "+review.date+" · "+(rows.length+review.excluded.length)+
+        " profiles reviewed. This is a dated selection. It makes no live lookup. "+
+        "Jurisdiction follows the registration number. Business location may differ. "+
+        rows.filter(c=>c.accounts).length+" of "+rows.length+" private companies have a last accounts period here. "+
+        rows.filter(c=>c.filed).length+" have a verified filing date. Gaps include either missing date. ");
+      for (const c of review.excluded)
+        scope.append("Excluded ",connectedLink(c.name+" · "+c.id+" ↗",UKScreen.officialLink(c.id))," ("+c.type+"). ");
+      scope.append("Contains public sector information licensed under the ",
+        connectedLink("Open Government Licence v3.0","https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"),".");
+    }
     for(const key of ["form","status","jurisdiction"]) {
       const values=[...new Set(rows.map(c=>c[key]||"—"))].sort();
       menus[key].replaceChildren(new Option("All",""));
@@ -395,18 +472,19 @@ function createUKScreen(base) {
       menus[key].append(options);
     }
     filters.hidden=!rows.length;
-    summary.hidden=!rows.length&&!excluded;
+    summary.hidden=!rows.length&&!local.excluded&&!review;
     resetFilters();
   }
   function clear() {
     version++;
-    rows=[];
-    excluded=0;
+    local={rows:[],excluded:0};
+    review=null;
     stamp.value=file.value=note.textContent="";
     optional.open=false;
     update();
   }
   async function load() {
+    if (review) return;
     const pick=file.files[0], cutoff=stamp.value, current=++version;
     if (!pick || !cutoff) { note.textContent="Select a dated company CSV and its extract date."; return; }
     try {
@@ -414,8 +492,7 @@ function createUKScreen(base) {
       const text=await pick.text();
       if (current!==version) return;
       const parsed=UKScreen.parse(text,cutoff);
-      rows=parsed.rows;
-      excluded=parsed.excluded;
+      local=parsed;
       file.value="";
       note.textContent="Loaded local extract · "+cutoff+".";
       update();
@@ -427,11 +504,12 @@ function createUKScreen(base) {
     try {
       const row=UKScreen.normalize(profile,UKScreen.registerDate(checked),"Companies House");
       if (!row) throw Error("Legal form is outside the supported private company set.");
-      if (rows.some(c=>c.id===row.id)) throw Error("Number already present. No record replaced.");
-      if (rows.length>=5000) throw Error("Selection limit reached.");
+      if (local.rows.some(c=>c.id===row.id)) throw Error("Number already present in my list. No record replaced.");
+      if (local.rows.length>=5000) throw Error("Selection limit reached.");
       version++;
-      rows.push(row);
-      note.textContent="Added "+row.name+" from Companies House.";
+      local.rows.push(row);
+      review=null;
+      note.textContent="Added "+row.name+" from Companies House to my list.";
       update();
       if(events) {view.value="events";draw();}
     } catch(e) { note.textContent=e.message; }
@@ -441,6 +519,14 @@ function createUKScreen(base) {
   filters.oninput=search;
   filters.append(tb("Reset filters",resetFilters));
   const optional=tn("details");
+  const clearList=tb("Clear list",clear);
+  selection.onchange=()=>{
+    version++;
+    review=reviews.includes(selection.value) ? UKScreen.reviewedCompanies(selection.value) : null;
+    file.value=note.textContent="";
+    optional.open=false;
+    update();
+  };
   controls.append(tb("Load CSV",load),tb("CSV template",()=>terminalCSV([UKScreen.fields],"uk-company-template.csv")));
   optional.append(tn("summary","Optional UK extract"),controls);
   const find=tb("Find a register profile",()=>{
@@ -449,8 +535,9 @@ function createUKScreen(base) {
     input.scrollIntoView({block:"center"});
   });
   panel.append(tn("h2","Private company screener"),
-    tn("p","Use a connected Companies House profile to build a selection. The official register is available for direct review. Up to 5,000 companies in this view only.","val-note"),
-    find,tb("Clear list",clear),optional,note,filters,summary,context,results,pages,
+    tn("p",(reviews.length?"Choose a dated Companies House selection without a file or connection. ":"")+
+      "Build your own list from connected profiles or a local extract. Up to 5,000 companies in this view only.","val-note"),
+    sources,scope,find,clearList,optional,note,filters,summary,context,results,pages,
     tn("p","Years are measured at each record’s snapshot date. A dash means unavailable or not applicable. Coverage is limited to the selected records.","val-note"));
   update();
   return {panel,add,clear};
