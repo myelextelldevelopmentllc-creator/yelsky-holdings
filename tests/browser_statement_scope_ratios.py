@@ -37,7 +37,7 @@ def exercise(page):
     with file.value.path().open(encoding="utf-8-sig", newline="") as stream:
         data = list(csv.DictReader(stream))
     held = [r for r in data if r["Period"][:4] in {"2022", "2023", "2024"} and
-            (r["Statement"] == "Cash" or r["Line"] == "net_income")]
+            (r["Section"] == "Cash" or r["Line"] == "net_income")]
     assert len(held) == 18
     for r in held:
         assert r["% of base"] == r["Change pp"] == ""
