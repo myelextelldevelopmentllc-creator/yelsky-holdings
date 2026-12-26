@@ -98,7 +98,9 @@ function runDeskScan(event) {
       .filter((row) => !config.watchlist || isWatched(row))
       .map((row) => ({
         ...row,
-        screens: originalScreens.get(row) || row.screens,
+        // Saved rankings retain their original scores. Browser scenarios must use
+        // only reviewed factors, including the receipt checks applied on load.
+        screens: config.weights ? row.screens : (originalScreens.get(row) || row.screens),
       }));
     const result = localScan(candidates, config, spec);
     result.matches = result.matches.map((match) => ({
