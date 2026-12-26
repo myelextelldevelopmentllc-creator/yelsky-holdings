@@ -2262,6 +2262,143 @@ function issuerLookup(panel) {
   return clear;
 }
 
+// OpenFIGI FAQ, "How is the FIGI check digit calculated?" Check each
+// character's product separately. A valid check digit cannot prove assignment.
+function publicFigiField(raw) {
+  const issue="Use a 12-character FIGI with no vowels or internal spaces.";
+  if(typeof raw!=="string" || raw.length>64 || /[^ A-Za-z0-9]/.test(raw)) return {issue};
+  const id=raw.trim().toUpperCase();
+  if(!id) return {id:null};
+  if(!/^[BCDFGHJKLMNPQRSTVWXYZ]{2}G[BCDFGHJKLMNPQRSTVWXYZ0-9]{8}\d$/.test(id)) return {issue};
+  if(!/^(BB|KK)G/.test(id)) return {issue:"Provider prefix outside the BB and KK review."};
+  let sum=0;
+  for(let i=0;i<11;i++) {
+    const product=parseInt(id[i],36)*(1+i%2);
+    sum+=Math.floor(product/10)+product%10;
+  }
+  return (sum+Number(id[11]))%10===0 ? {id} : {issue:"Check digit mismatch."};
+}
+
+function publicFigiRoles(inputs,through) {
+  const roles=["instrument","composite","shareClass"];
+  const fields=roles.map(key=>publicFigiField(inputs?.[key]));
+  const valid=fields.every(f=>!f.issue);
+  const review="2026-12-26";
+  const known=typeof through==="string" && /^\d{4}-\d\d-\d\d$/.test(through) &&
+    through>=review && Number.isFinite(Date.parse(through)) && new Date(through).toISOString().slice(0,10)===through;
+  // Public identifiers only. Example nulls and fields omitted from a
+  // registry page have different meanings. Keep the source of each triple.
+  const rows=known ? [
+    {instrument:"BBG000BLNNH6",composite:"BBG000BLNNH6",shareClass:"BBG001S5S399",example:true,registry:true},
+    {instrument:"BBG000NHN466",composite:"BBG000NHN304",shareClass:"BBG001S5S399",example:true},
+    {instrument:"BBG000NRMJ71",composite:"BBG000NRMD01",shareClass:"BBG001S5S399",example:true},
+    {instrument:"BBG009R4CLR3",composite:null,shareClass:null,example:true},
+    {instrument:"BBG0002ZTPD8",composite:"BBG0002ZTPD8",shareClass:null,example:true},
+    {instrument:"BBG00W5FR2T5",composite:"BBG00W5FR2T5",shareClass:"BBG00W5FR3L1",registry:true},
+    {instrument:"BBG01X4QY3R1",composite:"BBG01X4QY3R1",shareClass:"BBG01X4QY4Q0",registry:true},
+    {instrument:"BBG000H4FSM0",registry:true}
+  ] : [];
+  const matches=valid ? rows.filter(row=>roles.every((key,i)=>!fields[i].id || fields[i].id===row[key])) : [];
+  const current=valid && rows.find(row=>row.instrument===fields[0].id);
+  const conflicts=current ? roles.filter((key,i)=>fields[i].id && current[key] && fields[i].id!==current[key]) : [];
+  return {review:known?review:null,fields,valid,total:rows.length,matches,conflicts};
+}
+
+function publicFigiPanel(panel) {
+  const group=tn("section",undefined,"health-section"), form=tn("form",undefined,"monitor-controls");
+  const state=tn("p",undefined,"val-note"), results=tn("div"), fields={};
+  group.id="public-figi-roles";
+  state.setAttribute("role","status");
+  const labels={instrument:"Instrument",composite:"Composite",shareClass:"Share class"};
+  for(const [key,title] of Object.entries(labels)) {
+    const label=tn("label",title+" FIGI "), input=tn("input");
+    input.setAttribute("aria-label",title+" FIGI");
+    input.autocomplete="off";
+    input.spellcheck=false;
+    input.size=15;
+    input.maxLength=64;
+    fields[key]=input;
+    label.append(input);
+    form.append(label," ");
+  }
+  function show() {
+    results.replaceChildren();
+    const inputs=Object.fromEntries(Object.entries(fields).map(([key,node])=>[key,node.value]));
+    const check=publicFigiRoles(inputs,report.as_of);
+    const entered=check.fields.filter(f=>f.id).map(f=>f.id);
+    check.fields.forEach((f,i)=>Object.values(fields)[i].setAttribute("aria-invalid",String(!!f.issue)));
+    if(!check.valid) {
+      state.textContent=check.fields.map((f,i)=>f.issue?Object.values(labels)[i]+" · "+f.issue:"").filter(Boolean).join(" ");
+      return;
+    }
+    const accepted=entered.length===1?"Format and check digit passed. ":entered.length?
+      "All "+entered.length+" entered FIGIs passed format and check digit checks. ":"";
+    const equal=new Set(entered).size<entered.length?"A FIGI occurs in more than one role. ":"";
+    if(!check.review) {
+      state.textContent=accepted+equal+"No dated role selection for this report. Format checks only.";
+      return;
+    }
+    const count=check.matches.length+" of "+check.total;
+    const status=check.conflicts.length ? "Different value in the selected source for "+
+      check.conflicts.map(key=>labels[key].toLowerCase()).join(" and ")+". Check the original. " :
+      !check.matches.length ? "No matching roles in this selection. Assignment remains unknown. " :
+      entered.length ? count+" records match every entered role. " : check.total+" public records. ";
+    state.textContent=accepted+equal+status+"OpenFIGI reviewed "+check.review+". The review date does not establish an effective date.";
+    if(!check.matches.length) return;
+    const parent=id=>id===null?"Null in example":id??"Not shown";
+    const table=terminalTable(["Instrument FIGI","Composite FIGI","Share class FIGI","Source"],
+      check.matches.map(row=>{
+        const links=tn("span");
+        if(row.example) links.append(connectedLink("Example ↗","https://www.openfigi.com/api/documentation"));
+        if(row.registry) {
+          if(row.example) links.append(" · ");
+          links.append(connectedLink("Registry ↗","https://www.openfigi.com/id/"+row.instrument));
+        }
+        return [row.instrument,parent(row.composite),parent(row.shareClass),links];
+      }));
+    table.tabIndex=0;
+    table.setAttribute("role","region");
+    table.setAttribute("aria-label","FIGI roles and sources");
+    results.append(table,tn("p","Example links open the public documentation. Registry links open the individual record. "+
+        "A null parent or an omitted field cannot establish that a relationship is absent.","val-note"));
+    if(table.scrollWidth>table.clientWidth) state.textContent+=" Scroll across for all roles and sources.";
+  }
+  function empty() {
+    state.textContent="";
+    results.replaceChildren();
+    for(const input of Object.values(fields)) input.removeAttribute("aria-invalid");
+  }
+  const clear=()=>{
+    form.reset();
+    empty();
+  };
+  const toggle=tb("Check FIGI roles",()=>{
+    group.hidden=!group.hidden;
+    toggle.setAttribute("aria-expanded",String(!group.hidden));
+    clear();
+    if(!group.hidden) show();
+  });
+  toggle.setAttribute("aria-controls",group.id);
+  const reset=()=>{
+    group.hidden=true;
+    toggle.setAttribute("aria-expanded","false");
+    clear();
+  };
+  const submit=tn("button","Check identifiers","btn secondary");
+  submit.type="submit";
+  form.oninput=()=>{empty();state.textContent="Check identifiers to compare the entered roles.";};
+  form.onsubmit=e=>{e.preventDefault();show();};
+  form.append(submit,tb("Clear FIGI fields",()=>{clear();show();}));
+  const note=tn("p","Check one or more public FIGIs locally. Leave unused roles blank. "+
+    "No provider request or issuer lookup. A check digit cannot establish assignment, an issuer or an ADR. ","val-note");
+  note.append(connectedLink("OpenFIGI format ↗","https://www.openfigi.com/about/faq")," · ",
+    connectedLink("Public domain dedication ↗","https://www.openfigi.com/docs/terms-of-service"));
+  group.append(note,form,state,results);
+  panel.append(toggle,group);
+  reset();
+  return reset;
+}
+
 function initIdentifierDesk() {
   if ($("identifier-desk")) return;
   const panel=tn("details",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
@@ -2382,7 +2519,7 @@ function initIdentifierDesk() {
   };
   controls.append(tb("Clear review",reset));
   panel.append(tn("summary","Identifier converter · SEC and OpenFIGI"));
-  const clearIssuer=issuerLookup(panel), clearADS=addexDisclosure(panel), optional=tn("div");
+  const clearIssuer=issuerLookup(panel), clearADS=addexDisclosure(panel), clearFigi=publicFigiPanel(panel), optional=tn("div");
   const toggle=tb("Optional OpenFIGI file review",()=>{
     optional.hidden=!optional.hidden;
     toggle.setAttribute("aria-expanded",String(!optional.hidden));
@@ -2392,11 +2529,13 @@ function initIdentifierDesk() {
   optional.append(tn("p","Review a permitted mapping file locally. Candidates alone establish no issuer, ADR or listing link. Review flags clear on leaving Identity.","val-note"),
     controls,receipt,status,results,pager);
   panel.append(toggle,optional);
+  panel.addEventListener("toggle",()=>{if(!panel.open) clearFigi();});
   $("bulk-match").before(panel);
   const leave=()=>{
     reset();
     clearIssuer();
     clearADS();
+    clearFigi();
     optional.hidden=true;
     toggle.setAttribute("aria-expanded","false");
   };
