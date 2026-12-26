@@ -707,6 +707,103 @@ function customsComparison(rows, first, last, filters) {
 }
 
 // Country evidence only. Select one product edition, period and reporting basis per file.
+// FT900 Exhibit 18 has a different country set in each direction.
+// A dash represents zero OR less than half the published unit. Keep it
+// separate from missing partners, the World denominator and the Other row.
+const motorClasses=["All vehicles and parts","Passenger cars",
+  "Trucks, buses, special purpose","Parts and accessories"];
+const motorPeriods=["Month","Previous month","Year to date"];
+const motorIssues=[
+  ["03-12",38,43,14],["04-02",37,58,18],["05-05",37,72,23],["06-09",37,87,26],
+  ["07-07",36,111,32],["08-04",36,125,37],["09-03",37,142,40],["10-06",36,160,44],
+  ["11-04",36,178,47],["12-08",38,196,53]
+];
+
+function motorPublications(book,through) {
+  const invalid=()=>{throw Error("Check Census Exhibit 18 receipts, date and country coverage.");};
+  if (typeof through!=="string" || !/^\d{4}-\d\d-\d\d$/.test(through) ||
+      !Number.isFinite(Date.parse(through)) || new Date(through).toISOString().slice(0,10)!==through) invalid();
+  if (!book || !Array.isArray(book.editions) || !book.editions.length ||
+      book.editions.length>motorIssues.length || !book.partners) invalid();
+  const result=[];
+  for (const [i,r] of book.editions.entries()) {
+    const [day,page,cb,bea]=motorIssues[i];
+    const month="2026-"+String(i+1).padStart(2,"0");
+    const published="2026-"+day+"T08:30-"+(i<8?"04":"05")+":00";
+    if (r?.month!==month || r.published!==published || r.page!==page || r.cb!==cb || r.bea!==bea) invalid();
+    if (published.slice(0,10)>through) continue;
+    const stride=i===0?2:3;
+    for (const [flow,ids] of [
+      ["imports","World AUT BRA CAN CHN DEU ITA JPN KOR MEX ZAF SWE TWN THA GBR Other"],
+      ["exports","World AUS BEL BRA CAN CHL CHN COL FRA DEU HKG JPN KOR KWT MEX NGA RUS SAU SGP ZAF ARE GBR VEN Other"]
+    ]) {
+      const rows=r[flow], keys=ids.split(" ");
+      if (!rows || Object.keys(rows).length!==keys.length) invalid();
+      for (const code of keys) {
+        const v=rows[code];
+        if (code!=="World" && code!=="Other" && (typeof book.partners[code]!=="string" ||
+            !/^[A-Za-z][A-Za-z, ]{1,35}$/.test(book.partners[code]))) invalid();
+        if (!Array.isArray(v) || v.length!==stride*4) invalid();
+        for (const n of v) if (n!==null && (!Number.isSafeInteger(n) || n<0 || n>=1e7)) invalid();
+        // Rounding check only. Never reconstruct an omitted or rounded cell.
+        for (let k=0;k<stride;k++)
+          if (Math.abs((v[k]??0)-(v[k+stride]??0)-(v[k+2*stride]??0)-(v[k+3*stride]??0))>2) invalid();
+      }
+      for(let j=0;j<stride*4;j++) {
+        const total=rows.World[j], sum=keys.slice(1).reduce((a,k)=>a+(rows[k][j]??0),0);
+        if (!(total>0) || 2*Math.abs(sum-total)>keys.length) invalid();
+      }
+    }
+    const source="https://www.bea.gov/sites/default/files/"+published.slice(0,7)+
+      "/trad"+month.slice(-2)+"26.pdf#page="+page;
+    result.push({...r,source,stride,issue:"CB 26-"+cb+" / BEA 26-"+bea+" · Exhibit 18"});
+  }
+  return result;
+}
+
+function motorFlows(book,through,month,flow,group,period) {
+  const available=motorPublications(book,through);
+  const issue=available.find(e=>e.month===month);
+  if (!issue) return null;
+  if (!["imports","exports"].includes(flow) || !Number.isInteger(group) || group<0 || group>=4 ||
+      !Number.isInteger(period) || period<0 || period>=issue.stride)
+    throw Error("Choose an available product, flow and reporting period.");
+  const basis=flow==="exports"?"F.A.S. incl. re-exports":"Customs value";
+  const index=group*issue.stride+period, product=motorClasses[group];
+  const end=new Date(Date.UTC(2026,Number(month.slice(-2))-(period===1?1:0),0)).toISOString().slice(0,10);
+  const start=period===2?"2026-01-01":end.slice(0,7)+"-01";
+  const known=issue.published.slice(0,10);
+  const records=issue[flow],total=records.World[index];
+  const keys=Object.keys(records).filter(code=>code!=="World" && code!=="Other");
+  const evidence=issue.issue, confidence="Reported · rounded";
+  const summary=countryEdges({reporter:"USA",product,edition:issue.issue,unit:"USD",start,end,
+    flow:flow==="exports"?"export":"import",total:{known,evidence,value:total*1e6},
+    edges:keys.filter(k=>records[k][index]!==null).map(partner=>({partner,known,evidence,confidence,
+      value:records[partner][index]*1e6,basis}))},through,new Set(["USA",...keys]));
+  const weights=new Map(summary.edges.map(r=>[r.partner,r.weight]));
+  const rows=keys.map(partner=>{
+    const [from,to]=flow==="exports"?["USA",partner]:[partner,"USA"];
+    return {partner,name:book.partners[partner],from,to,value:records[partner][index],
+      weight:weights.get(partner)??null};
+  });
+  rows.sort((a,b)=>(b.value??-1)-(a.value??-1) || a.partner.localeCompare(b.partner));
+  return {issue,flow,product,start,end,period:motorPeriods[period],through,basis,confidence,
+    total,other:records.Other[index],rows,quantified:summary.edges.length,
+    coverage:summary.coverage.partnerSharePct,known};
+}
+
+function motorFlowCSV(result,rows) {
+  const a=result;
+  return [["Reporter","Direction","Partner","Partner name","Origin","Destination","Product","Period",
+    "Start","End","Census basis","Unit","Partner value","Printed mark","World","Other aggregate",
+    "Other mark","Partner weight (%)","Coverage","Publisher","Release","Published","Source",
+    "Public through","Review day","Seasonal adjustment"],
+    ...rows.map(r=>["USA",a.flow,r.partner,r.name,r.from,r.to,a.product,a.period,a.start,a.end,
+      a.basis,"USD millions",r.value,r.value==null?"(-)":"",a.total,a.other,a.other==null?"(-)":"",
+      r.weight,a.confidence,"US Census Bureau and BEA",a.issue.issue,a.issue.published,
+      a.issue.source,a.through,"2026-12-26","Unadjusted"])];
+}
+
 function countryEdges(batch,cutoff,countries) {
   function check(ok) {if (!ok) throw Error("Check codes, dates, duplicate partners, units and reported totals.");}
   const day=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
@@ -2137,6 +2234,119 @@ function appendCensusGoodsRelease(host,edition,through) {
   host.append(body);
 }
 
+function appendMotorTrade(host,book,asOf) {
+  if (!book?.editions?.length) return;
+  const section=tn("details"), controls=tn("div",undefined,"monitor-controls");
+  section.id="census-motors";
+  const output=tn("div"), note=tn("p","","val-note"), detail=tn("div");
+  note.setAttribute("role","status");
+  const add=(name,input)=>{
+    const label=tn("label",name+" ");
+    input.setAttribute("aria-label",name);
+    label.append(input);controls.append(label);
+    return input;
+  };
+  function choose(name,options) {
+    const element=add(name,tn("select"));
+    for (const [value,text] of options) element.add(new Option(text,value));
+    return element;
+  }
+  const day=add("Public through",tn("input"));
+  day.type="date";day.max=day.value=asOf;
+  const issue=choose("Report month",[]);
+  const flow=choose("US flow",[["imports","Imports"],["exports","Exports"]]);
+  const group=choose("Product",motorClasses.map((text,i)=>[String(i),text]));
+  const period=choose("Period",motorPeriods.map((text,i)=>[String(i),text]));
+  const order=choose("Order",[["value","Largest value"],["name","Country A–Z"]]);
+  const search=add("Partner",tn("input"));search.type="search";search.placeholder="ISO3 or name";
+  const number=n=>n==null?"<0.5":n.toLocaleString("en-US");
+  const pct=n=>n==null?"—":n.toFixed(3)+"%";
+  let data=null, shown=[], picked="";
+  const csv=tb("Export flows",()=>{
+    if (data && shown.length) terminalCSV(motorFlowCSV(data,shown),
+      "us-motor-"+data.issue.month+"-"+data.flow+".csv");
+  });
+  controls.append(csv);
+  function tableRegion(label,table) {
+    table.tabIndex=0;
+    table.setAttribute("role","region");
+    table.setAttribute("aria-label",label);
+    return table;
+  }
+  function inspect(r) {
+    if (!data) return;
+    picked=r.partner;
+    const route=r.from+" → "+r.to;
+    const share=r.value==null?"No exact amount or weight.":number(r.value)+" / "+number(data.total)+
+      " = "+pct(r.weight)+" of the US "+data.flow+" total.";
+    detail.replaceChildren(tn("p",route+" · "+r.name+" · "+share,"val-note"));
+    const history=[];
+    for(const old of motorPublications(book,day.value)) {
+      for(const col of (period.value==="2"?[2]:[0,1])) {
+        if (col>=old.stride) continue;
+        const current=new Date(Date.UTC(2026,Number(old.month.slice(-2))-(col===1?1:0),0)).toISOString().slice(0,10);
+        if (current!==data.end) continue;
+        const i=Number(group.value)*old.stride+col, v=old[flow.value][r.partner][i];
+        history.push([connectedLink(old.issue+" ↗",old.source),old.published,motorPeriods[col],number(v),
+          number(old[flow.value].World[i]),v==null?"—":pct(100*v/old[flow.value].World[i])]);
+      }
+    }
+    detail.append(tableRegion("Published partner history",terminalTable(
+      ["Same period · release","Published ET","Column","USD m","World","Share"],history)));
+  }
+  function draw(reset=false) {
+    note.textContent="";output.replaceChildren();detail.replaceChildren();
+    csv.disabled=true;data=null;shown=[];
+    try {
+      if (!day.value || day.value>asOf || !day.validity.valid) throw Error("Choose a public date through "+asOf+".");
+      const editions=motorPublications(book,day.value);
+      if(reset) {
+        issue.replaceChildren();
+        for(const e of editions.slice().reverse()) issue.add(new Option(e.month,e.month));
+      }
+      if (!editions.length) {note.textContent="No Exhibit 18 edition available by this date.";return;}
+      const ytd=issue.value!=="2026-01";
+      if (!ytd && period.value==="2") period.value="0";
+      period.options[2].disabled=!ytd;
+      data=motorFlows(book,day.value,issue.value,flow.value,Number(group.value),Number(period.value));
+      if (!data) throw Error("Choose an eligible report month.");
+      const q=search.value.trim().toLowerCase();
+      shown=data.rows.filter(r=>!q || (r.partner+" "+r.name).toLowerCase().includes(q));
+      if(order.value==="name") shown.sort((a,b)=>a.name.localeCompare(b.name,"en"));
+      note.textContent=data.start+" – "+data.end+" · "+data.basis+" · USD millions · World "+number(data.total)+
+        " · Other "+number(data.other)+" · "+data.quantified+" quantified of "+data.rows.length+" named partners ("+
+        pct(data.coverage)+" of World) · "+shown.length+" shown";
+      output.append(connectedLink(data.issue.issue+" ↗",data.issue.source),
+        tn("span"," · "+data.issue.published+" · US Census Bureau and BEA · Unadjusted","val-note"));
+      if(!shown.length) {output.append(tn("p","No matching partner."));return;}
+      csv.disabled=false;
+      const table=terminalTable(["Direction · inspect","Partner","USD m","Share of World","Weight · 0–100%"],shown.map(r=>{
+        const line=tn("span",r.value==null?"<0.5m · no weight":"","motor-weight");
+        if(r.weight!=null) {
+          const bar=tn("span");
+          bar.style.width=r.weight+"%";line.append(bar);
+          line.setAttribute("aria-hidden","true");
+        }
+        return [tb(r.from+" → "+r.to,()=>inspect(r)),r.name,number(r.value),pct(r.weight),line];
+      }));
+      output.append(tableRegion("US trade by partner",table));
+      inspect(shown.find(r=>r.partner===picked)||shown[0]);
+    } catch(e) {
+      data=null;shown=[];csv.disabled=true;
+      issue.replaceChildren();output.replaceChildren();detail.replaceChildren();
+      note.textContent=e.message;
+    }
+  }
+  section.append(tn("summary","Motor vehicles and parts · US trade by partner"),controls,note,output,detail,
+    tn("p","Published figures are rounded. <0.5 denotes zero or less than half a million. Other is an aggregate. "+
+      "Weights use the published world total, including unnamed partners. No HHI, mirror flow or firm relationship is inferred. "+
+      "Public cutoff uses the release day. Reviewed 26 Dec 2026.","val-note"));
+  section.ontoggle=()=>{if(section.open) draw(!issue.options.length);};
+  day.oninput=()=>draw(true);search.oninput=()=>draw();
+  for (const control of [issue,flow,group,period,order]) control.onchange=()=>draw();
+  host.append(section);
+}
+
 function initCountryEdges(anchor,countries,viewTotals) {
   const panel=tn("section",undefined,"health-section"), controls=tn("div",undefined,"monitor-controls");
   panel.id="country-edges";
@@ -2251,6 +2461,7 @@ function initCountryEdges(anchor,countries,viewTotals) {
   body.append(tb("View published trade totals",viewTotals),
     tn("p","Compare World Bank country totals or inspect the dated US partner tables. Mirror reports require separate evidence.","val-note"));
   appendCensusGoodsRelease(body,report.census_goods,report.as_of);
+  appendMotorTrade(body,report.motor_trade,report.as_of);
   body.append(toggle,local);
   anchor.after(panel);
 }
