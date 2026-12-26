@@ -6,6 +6,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import sec_fact_versions
+
 
 def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -103,7 +105,7 @@ CREATE TABLE IF NOT EXISTS screen_results (
  PRIMARY KEY(run_id,security_id)
 );
 CREATE INDEX IF NOT EXISTS idx_screen_rank ON screen_results(run_id,rank);
-"""
+""" + sec_fact_versions.SCHEMA
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -232,7 +234,7 @@ def import_companyfacts(db: sqlite3.Connection, data: dict, metadata: dict) -> d
         record_source(db, metadata)
         db.execute("INSERT INTO issuers(cik,name,updated_at) VALUES(?,?,?) "
                    "ON CONFLICT(cik) DO NOTHING", (cik, str(data.get("entityName") or cik), utcnow()))
-        db.executemany("INSERT OR REPLACE INTO financial_facts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        sec_fact_versions.retain_companyfacts(db, cik, rows)
         db.executemany("INSERT OR IGNORE INTO share_fact_conflicts VALUES(?,?,?,?,?)",
                        [(cik,*group,metadata['sha256']) for group,values in share_groups.items() if len(values)>1])
     return {"cik": cik, "facts_imported": len(rows)}
