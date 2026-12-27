@@ -147,13 +147,15 @@ def _matches_latest(db, cached):
     rows = cached['latest_rows']
     if not vintage or vintage != cached['latest_vintage'] or not isinstance(rows, list) or not rows:
         return False
-    expected = db.execute('SELECT observation_date, value FROM gscpi_observations '
+    receipt = datetime.fromisoformat(cached['retrieved_at'])
+    expected = db.execute('SELECT observation_date, value, retrieved_at FROM gscpi_observations '
                           'WHERE vintage_date=? ORDER BY observation_date', (vintage,))
     for row in rows:
         stored = expected.fetchone()
         if (not stored or row['series'] != 'GSCPI' or row['vintage_date'] != vintage
                 or type(row['value']) not in (int, float) or not math.isfinite(row['value'])
-                or (row['observation_date'], row['value']) != tuple(stored)
+                or (row['observation_date'], row['value']) != tuple(stored[:2])
+                or datetime.fromisoformat(stored[2]) > receipt
                 or date.fromisoformat(row['observation_date']) > date.fromisoformat(vintage)):
             return False
     return expected.fetchone() is None
@@ -162,6 +164,9 @@ def _matches_latest(db, cached):
 def status(db, cache_path, *, now=None):
     source = 'New York Fed GSCPI'
     try:
+        if (POLICY.purpose != 'internal_research' or not isinstance(POLICY.rights_evidence, str)
+                or not POLICY.rights_evidence.strip()):
+            return {'status': 'blocked', 'source': source, 'reason': 'incomplete_policy'}
         if POLICY.enabled is not True or POLICY.free_access_verified is not True:
             return {'status': 'blocked', 'source': source, 'reason': 'policy_disabled'}
         current = datetime.now(timezone.utc) if now is None else now

@@ -22,8 +22,10 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def build_search_url(query, *, policy=POLICY, page_size=10):
+def build_search_url(query, *, policy=None, page_size=10):
     """Build only the exact reviewed name filter and page parameters."""
+    if policy is None:
+        policy = POLICY
     if not isinstance(query, str):
         raise ProviderBlocked('invalid_query')
     query = ' '.join(query.split())
@@ -83,10 +85,16 @@ def normalize(payload, *, query, retrieved_at, page_size=10):
             'linking_policy': 'Search results are candidates only; human confirmation is required before an LEI is linked to a YELSKY issuer.'}
 
 
-def fetch_candidates(db, query, *, policy=POLICY, opener=None, clock=None,
+def fetch_candidates(db, query, *, policy=None, opener=None, clock=None,
                      page_size=10):
     """One rights-gated, quota-reserved GET. No retries, redirects, or auto-linking."""
     now = clock() if clock else datetime.now(timezone.utc)
+    if policy is None:
+        policy = POLICY
+    if policy.enabled is not True:
+        raise ProviderBlocked('disabled')
+    if policy != POLICY:
+        raise ProviderBlocked('policy_mismatch')
     url = build_search_url(query, policy=policy, page_size=page_size)
     reserve_request(db, policy, url=policy.url, purpose='internal_research', now=now)
     opener = opener or build_opener(_NoRedirect()).open
@@ -143,6 +151,10 @@ def read_status(cache_path, *, now=None):
     if POLICY.enabled is not True:
         return {'status': 'disabled', 'source': 'GLEIF',
                 'reason': 'endpoint schema verification pending', 'candidate_count': 0}
+    if (POLICY.purpose != 'internal_research' or not isinstance(POLICY.rights_evidence, str)
+            or not POLICY.rights_evidence.strip()):
+        return {'status': 'blocked', 'source': 'GLEIF',
+                'reason': 'incomplete_policy', 'candidate_count': 0}
     if POLICY.free_access_verified is not True:
         return {'status': 'blocked', 'source': 'GLEIF',
                 'reason': 'free_access_unverified', 'candidate_count': 0}

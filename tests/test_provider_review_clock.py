@@ -127,6 +127,8 @@ class ReviewClockTests(unittest.TestCase):
                     lei.save_snapshot(lei.normalize({'data': []}, query='Empty',
                                                     retrieved_at=start.isoformat()), self.files[p])
                 else:
+                    self.db.execute('DELETE FROM gscpi_observations')
+                    self.db.commit()
                     self.save(CSV, start)
                 local = self.at.astimezone(timezone(timedelta(hours=9)))
                 self.assertEqual(self.status(p, local)['status'], 'available')
@@ -150,3 +152,33 @@ class ReviewClockTests(unittest.TestCase):
         for payload in (CSV.replace(b'Feb', b'Dec'), CSV.replace(b'01-Nov', b'31-Dec')):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 fed.parse_csv(payload, retrieved_at=self.at.isoformat())
+
+    def test_current_policy_wins_over_enabled_defaults_on_requests_and_cache(self):
+        for p in self.files:
+            original = p.POLICY
+            for change in (dict(enabled=False), dict(free_access_verified=False),
+                           dict(purpose='public'), dict(rights_evidence=' ')):
+                with self.subTest(policy=original.policy_id, change=change), patch.object(
+                        p, 'POLICY', replace(original, **change)):
+                    self.assertIn(self.status(p, self.at)['status'], ('disabled', 'blocked'))
+                    with self.assertRaises(ProviderBlocked):
+                        if p is lei:
+                            lei.fetch_candidates(self.db, 'Private', clock=lambda: self.at, opener=self.fail)
+                        else:
+                            fed.fetch_pilot(self.db, clock=lambda: self.at, opener=self.fail)
+                    if p is lei:
+                        with self.assertRaises(ProviderBlocked):
+                            lei.fetch_candidates(self.db, 'Private', clock=lambda: self.at,
+                                                 policy=original, opener=self.fail)
+
+    def test_cache_cannot_predate_an_observations_first_receipt(self):
+        path = self.files[fed]
+        early = self.at - timedelta(seconds=1)
+        previous = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'incomplete_or_old_vintage'):
+            self.save(CSV, early)
+        self.assertEqual(path.read_bytes(), previous)
+        data = json.loads(previous)
+        data['retrieved_at'] = early.isoformat()
+        path.write_text(json.dumps(data))
+        self.assertEqual(self.status(fed, early)['status'], 'unconfigured')
