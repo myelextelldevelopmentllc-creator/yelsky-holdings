@@ -1,4 +1,4 @@
-"""Desktop integration check against the local synthetic SEC report."""
+"""Market breadth integration check against the local synthetic SEC report."""
 import shutil
 import sys
 from urllib.parse import urlsplit
@@ -10,7 +10,7 @@ if urlsplit(url).hostname != "127.0.0.1":
     raise SystemExit("Run against the local Graphite fixture")
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
-    for width in (1440, 1280, 1920, 2560, 3440):
+    for width in (1440, 1280, 1920, 2560, 3440, 320, 390):
         page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
         page.set_default_timeout(4500)
         errors = []
@@ -44,6 +44,45 @@ with sync_playwright() as pw:
         for key,value in [("momentum","25"),("yieldRate","4"),("cap","50")]:
             menu.select_option(key)
             expect(panel.locator("tbody tr").first.locator("td").nth(3)).to_have_text(value)
+        menu.select_option("volume")
+        expect(panel).to_contain_text("No dated price or volume packet")
+        expect(panel.locator("table")).to_have_count(0)
+        def observation(value, day=as_of):
+            return dict(value=value, date=day, knownAt=day+"T20:05:00Z")
+        def load(data):
+            panel.get_by_label("Constituent JSON").set_input_files(
+                dict(name="moves.json", mimeType="application/json", buffer=json.dumps(data).encode()))
+        session = dict(session="XNYS regular", basis="split adjusted")
+        packet["movers"] = dict(session, observedAt=as_of+"T21:00:00Z")
+        moves = dict(session, priorShares=observation(600, previous), shares=observation(900),
+                     priorPrice=observation(50, previous), price=observation(45))
+        packet["rows"][0]["moves"] = moves
+        packet["rows"][1]["moves"] = dict(moves, shares=observation(0), price=observation(55))
+        packet["rows"][2]["moves"] = dict(moves, priorShares=observation(0, previous),
+                                          price=dict(observation(60), knownAt=as_of+"T21:00:01Z"))
+        load(packet)
+        expect(panel).to_contain_text("2 ranked · 1 excluded")
+        expect(panel).to_contain_text("Supplied cohort only")
+        expect(panel).to_contain_text("XNYS regular · 2025-05-02T21:00:00Z")
+        rows = panel.locator("tbody tr")
+        expect(rows).to_have_count(2)
+        expect(rows.first.locator("td").nth(3)).to_have_text("50")
+        expect(rows.last.locator("td").nth(3)).to_have_text("-100")
+        menu.select_option("gainers")
+        expect(rows.first.locator("td").nth(1)).to_have_text("B")
+        expect(rows.first.locator("td").nth(3)).to_have_text("10")
+        menu.select_option("decliners")
+        expect(rows.first.locator("td").nth(3)).to_have_text("-10")
+        menu.select_option("exclusions")
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("after cutoff")
+        expect(rows.first).to_contain_text("zero volume base")
+        load(dict(packet, movers=dict(session, observedAt="not a date")))
+        expect(panel).to_contain_text("Check movers session")
+        expect(panel.locator("table")).to_have_count(0)
+        menu.select_option("volume")
+        load(packet)
+        expect(rows).to_have_count(2)
         panel.get_by_text("Clear universe").click()
         expect(panel.locator("table")).to_have_count(0)
         assert not errors,errors
