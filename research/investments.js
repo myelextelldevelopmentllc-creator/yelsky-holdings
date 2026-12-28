@@ -1703,7 +1703,8 @@ function specifiedPanel(before){
 function initIssuerDisclosures() {
   const issuer=$("investment-security"), panel=tn("details"), grid=tn("div",undefined,"scan-grid");
   panel.id="issuer-disclosures";
-  grid.style.gridTemplateColumns="minmax(230px,1.4fr) minmax(160px,1fr) 1fr auto auto";
+  // Also reflow in a narrow panel on an otherwise wide desktop.
+  grid.style.gridTemplateColumns="repeat(auto-fit,minmax(min(100%,12rem),1fr))";
   grid.style.alignItems="center";
   const caption=tn("p","","val-note"), file=tn("input"), cutoff=tn("input"), history=tn("input"), filter=tn("input");
   file.type="file"; file.accept=".json"; cutoff.type="date"; history.type="checkbox"; filter.type="search";

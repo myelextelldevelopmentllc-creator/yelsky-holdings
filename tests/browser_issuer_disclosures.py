@@ -10,7 +10,7 @@ if urlsplit(url).hostname != "127.0.0.1":
     raise SystemExit("Run against the local Graphite fixture")
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
-    for width in (1440, 1280, 1920, 2560, 3440):
+    for width in (320, 390, 1280, 1440, 1920, 2560, 3440):
         page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
         page.set_default_timeout(4500)
         errors = []
@@ -22,6 +22,13 @@ with sync_playwright() as pw:
         import json
         panel=page.locator("#issuer-disclosures")
         panel.locator("summary").first.click()
+        for name in ("Disclosure JSON", "Known through", "Find disclosures", "Show earlier versions"):
+            control = panel.get_by_label(name, exact=True)
+            control.focus()
+            expect(control).to_be_focused()
+            expect(control).to_be_in_viewport(ratio=1)
+            assert control.evaluate("(el)=>el.getBoundingClientRect().right<=innerWidth"), (name, width)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
         file=panel.get_by_label("Disclosure JSON")
         def load(mode,rows):
             payload=dict(cik="0000320193",entity="EXAMPLE",linkSource="Synthetic",linkKnown="2024-01-01",
