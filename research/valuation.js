@@ -110,9 +110,14 @@ function reviewedStatementHistory(row,asOf=null){
 }
 // A downloaded detail is independent of the summary used by the screener.
 // A failed detail load cannot use the embedded summary to validate itself.
+function missingAnnualDetail(row) {
+  return typeof report!=="undefined" && report.sec_issuers &&
+    (row.history_path || report.row_chunks?.length) && (!Array.isArray(row.history) || !row.history.length);
+}
+const detailNotice="Embedded summary only. Annual detail unavailable for reconciliation. DCF withheld.";
 function dcfRevenueMatches(row,asOf,history) {
   if (typeof report==="undefined" || !report.sec_issuers) return true;
-  if ((row.history_path || report.row_chunks?.length) && (!Array.isArray(row.history) || !row.history.length)) return false;
+  if (missingAnnualDetail(row)) return false;
   const latest=history.at(-1);
   if (!latest || latest.period_end!==row.period_end || !(latest.values.revenue>0) ||
       latest.values.revenue!==row.metrics?.revenue) return false;
@@ -170,6 +175,10 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
     sections.push({title:'Market price',headers:['End-of-day price snapshot','Value'],rows:[['Last daily close',valueCell(quote.close,'price')],['Price date',quote.as_of],['Source',quote.source],['Currency',quote.currency],['Adjustment policy',quote.adjustment_policy],['Availability','End-of-day; not live or intraday. A downloaded workbook is a dated snapshot.']]});
   }
   const sources=[];
+  if(missingAnnualDetail(row)) {
+    for (const statement of sections.slice(0,3)) statement.note=[detailNotice,statement.note].filter(Boolean).join(" ");
+    sources.push(["Coverage",detailNotice]);
+  }
   for(const h of history)for(const [key,e] of Object.entries(h.evidence||{})){
     const accession=String(e.accession||'');
     const index=/^\d{10}-\d{2}-\d{6}$/.test(accession) && /^\d{1,10}$/.test(row.cik) && Number(row.cik)>0?
@@ -690,7 +699,8 @@ function renderValuationStudio(){
       output.append(valElement("p","Annual free cash flow requires operating cash and a nonnegative PP&E payment that reconcile to the snapshot. Historical statements preserve the signed payment. Check the original filing before entering scenario assumptions.","val-note"));
     if (eligible && allInputs.revenue_growth===null && !inputs.revenue_growth.value.trim())
       output.append(valElement("p","Revenue growth needs an analyst assumption. The published annual comparison is missing, inconsistent or uses different SEC concepts.","val-alert"));
-    if(row.history_warning)output.append(valElement('p',row.history_warning,'val-alert'));
+    if(missingAnnualDetail(row) || row.history_warning)
+      output.append(valElement('p',missingAnnualDetail(row)?detailNotice:row.history_warning,'val-alert'));
     if(active==='Model templates'){
       sectionsHost.append(valElement('h3','Choose a financial model'),valElement('p','Availability depends on this company’s business type and source data. Unavailable models remain disabled; no business is forced into an incompatible valuation.','val-note'));
       const grid=valElement('div',undefined,'val-templates');sectionsHost.append(grid);
