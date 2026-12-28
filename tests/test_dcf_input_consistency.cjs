@@ -36,3 +36,12 @@ test("summary and latest independent annual receipt must agree before DCF",()=>{
       assert.ok(!names.includes(key),String(change)+" leaked "+key);
   }
 });
+test("removing the history reference cannot make a chunk summary self-verifying",()=>{
+  ctx.report.row_chunks=["chunk-0000.json"];
+  const row=structuredClone(source);
+  delete row.history;
+  delete row.history_path;
+  assert.ok(!sections(row).some(s=>s.title==="DCF forecast"));
+  ctx.report.row_chunks=[];
+  assert.ok(sections(row).some(s=>s.title==="DCF forecast"));
+});

@@ -109,7 +109,7 @@ function reviewedStatementHistory(row,asOf=null){
 // A failed detail load cannot use the embedded summary to validate itself.
 function dcfRevenueMatches(row,asOf,history) {
   if (typeof report==="undefined" || !report.sec_issuers) return true;
-  if (row.history_path && (!Array.isArray(row.history) || !row.history.length)) return false;
+  if ((row.history_path || report.row_chunks?.length) && (!Array.isArray(row.history) || !row.history.length)) return false;
   const latest=history.at(-1);
   if (!latest || latest.period_end!==row.period_end || !(latest.values.revenue>0) ||
       latest.values.revenue!==row.metrics?.revenue) return false;
