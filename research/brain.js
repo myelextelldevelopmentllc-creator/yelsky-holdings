@@ -8,21 +8,20 @@ let brainFileSheet = "";
 let brainImportGeneration = 0;
 let brainPrivateSnapshot = false;
 let brainSnapshotDate = null;
-function brainLibraryStore(mode, operation) {
-  return new Promise((resolve, reject) => {
-    if (!globalThis.indexedDB) { reject(Error("Local library storage is unavailable.")); return; }
-    const request = indexedDB.open("yelsky-brain-library", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("indexes");
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const database = request.result;
-      const transaction = database.transaction("indexes", mode);
-      const item = operation(transaction.objectStore("indexes"));
-      let value;
-      item.onsuccess = () => { value = item.result; };
-      transaction.oncomplete = () => { database.close(); resolve(value); };
-      transaction.onerror = () => { database.close(); reject(transaction.error); };
-      transaction.onabort = () => { database.close(); reject(transaction.error); };
+// Private imports have no authenticated account binding. Do not read the
+// old shared IndexedDB slot. Retain explicit removal for existing users.
+const brainTabLibrary="yelsky.brain.library.tab.v1";
+function removeLegacyBrainLibrary() {
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open("yelsky-brain-library",1);
+    request.onupgradeneeded=()=>request.result.createObjectStore("indexes");
+    request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>{
+      const db=request.result;
+      const tx=db.transaction("indexes","readwrite");
+      tx.objectStore("indexes").delete("current");
+      tx.oncomplete=()=>{db.close();resolve();};
+      tx.onabort=()=>{db.close();reject(tx.error);};
     };
   });
 }
@@ -75,7 +74,8 @@ function currentBrainIndex(index) {
 function coherentBrainSources(index) {
   const manifest=new Map(), byDocument=new Map();
   const text=s=>typeof s==="string" && s.length>0 && s===s.trim() && !/[\u0000-\u001f]/.test(s);
-  const metadata=r=>r && [r.document_id,r.title,r.source_path].every(text) &&
+  const metadata=r=>r && !Object.hasOwn(r,"review_until") && r.retrieval!=="local-FTS5" &&
+    [r.document_id,r.title,r.source_path].every(text) &&
     (r.version_sha256==null || (typeof r.version_sha256==="string" && /^[a-f0-9]{64}$/.test(r.version_sha256))) &&
     (r.publication_date==null || validBrainReviewDate(r.publication_date)) &&
     (r.publication_year==null || (Number.isInteger(r.publication_year) && r.publication_year>=1000 &&
@@ -138,7 +138,7 @@ function validBrainIndex(index) {
 function clearBrainEvidenceViews() {
   lastBrainDecision = null;
   for (const id of ["brain-results", "brain-file-reader", "brain-sources", "brain-market-evidence",
-    "brain-market-answer", "brain-ai-result", "brain-evaluation-result"]) $(id)?.replaceChildren();
+    "brain-market-answer", "brain-ai-status", "brain-ai-result", "brain-evaluation-result"]) $(id)?.replaceChildren();
   if (typeof marketQuestionSources !== "undefined") marketQuestionSources = [];
 }
 function enforceBrainEligibility() {
@@ -378,35 +378,124 @@ function brainConceptRetrieve(question,passages,before,documentId="") {
     a.passage.chunk_id.localeCompare(b.passage.chunk_id)).slice(0,20);
 }
 
+// Reuse the app's full publication index. Standalone reports must supply
+// their own evidence. Never add a query's data to the shared date index.
+function brainFilingConflicts(snapshot) {
+  const disclosures=[snapshot.issuer_relationships,snapshot.digital_asset_filings,snapshot.filing_events]
+    .filter(Array.isArray).flat();
+  const current=typeof report!=="undefined" && snapshot===report && typeof publishedFilingDays!=="undefined";
+  const records=current?[]:(snapshot.rows||[]);
+  if(typeof filingDateConflicts==="function")
+    return filingDateConflicts([...records,{event_evidence:disclosures}],current?publishedFilingDays:undefined);
+  return new Set();
+}
+
+// Retain old three-field summary receipts for search. New bound receipts
+// must be complete. Arithmetic always requires the full binding.
+function brainAnnualProof(row,key,cik,period,index,instant,allowSummary) {
+  const p=row.evidence?.[key];
+  if(!p || Object.hasOwn(row.annual_exclusions||{},key) ||
+     (p.key!==undefined && p.key!==key) || (p.period_end!==undefined && p.period_end!==period) ||
+     (p.basis!==undefined && p.basis!==(instant?"point_in_time":"annual")) ||
+     (p.source_url!==undefined && ![index,index+"l"].includes(p.source_url))) return false;
+  if(allowSummary && !["value","end","taxonomy","unit","currency","cik","form"].some(k=>Object.hasOwn(p,k)))
+    return true;
+  return p.cik===cik && p.value===row.metrics[key] && p.end===period && p.taxonomy==="us-gaap" &&
+    p.currency==="USD" && p.unit==="USD" && ["10-K","10-K/A"].includes(p.form);
+}
+
+// Relationships are assertions by a filing issuer. Only reviewed CIKs can
+// connect across documents. Unidentified parties have filing-local IDs.
+function brainRelationships(snapshot,before,conflicts) {
+  const records=issuerRelationships(snapshot.issuer_relationships,before,before);
+  const edges=[];
+  for(const r of records) {
+    if(conflicts.has(r.accession)) throw Error("Conflicting relationship dates.");
+    const local=r.cik+"/"+r.accession+"/"+r.document+"/";
+    const add=(from,to,text,section=r.section,period=r.period)=>{
+      if(edges.length>=500) throw Error("Relationship limit.");
+      edges.push({r,from,to,text,section,period,party:to.slice(local.length)});
+    };
+    if(r.kind==="competition") {
+      add(r.cik,r.competitor,r.issuer+" · "+r.period+" · Competitor "+
+        relationshipIssuers[r.competitor]+" · "+r.scope);
+    } else if(r.kind==="auditor") {
+      for(const [day,action,firm] of r.events)
+        add(r.cik,local+firm,r.issuer+" · Auditor · "+action+" · "+firm+" · "+day,
+          r.section+" · "+action,day);
+    } else if(r.kind==="subsidiaries") {
+      add(r.cik,local+r.direct,r.issuer+" · "+r.period+" · Direct subsidiary "+r.direct+
+        " · Partnership subsidiaries "+r.domestic+" domestic and "+r.foreign+" foreign.");
+      for(const [name,place,group,count] of r.entities)
+        add(local+r.direct,local+name,r.issuer+" · "+r.period+" · Additional subsidiary of "+
+          r.direct+" · "+name+" · "+place+(group?" · "+group+" subsidiaries "+count:""),
+          r.section+" · "+name+(group?" · "+group:""));
+    } else {
+      for(const v of r.interests)
+        add(r.cik,local+v.name,r.issuer+" · "+r.period+" · Unconsolidated venture · "+
+          v.name+" · Ownership "+v.b.toFixed(1)+"% · Investment and advances "+r.unit+" "+v.amount,
+          r.section+" · "+v.name);
+    }
+  }
+  return edges;
+}
+
+// Current ticker associations select candidate rows only. Reconcile every
+// listing of the issuer before showing an annual amount. Never infer a
+// historical identity from today's ticker or use the last matching row.
+function brainAnnualSearch(snapshot,selected,question,before,add,conflicts) {
+  const terms=new Set(brainConceptWords(question)), symbols=new Map(), groups=new Map();
+  for(const row of snapshot.rows) {
+    if(typeof row?.cik!=="string" || !/^\d{1,10}$/.test(row.cik) || !Number(row.cik)) continue;
+    const cik=row.cik.padStart(10,"0");
+    if(!groups.has(cik)) groups.set(cik,[]);
+    groups.get(cik).push(row);
+    if(typeof row.ticker!=="string") continue;
+    const symbol=row.ticker.toLowerCase();
+    if(!/^[a-z0-9]{3,10}$/.test(symbol) || !terms.has(symbol)) continue;
+    if(symbols.has(symbol) && symbols.get(symbol)[0]!==cik) return;
+    symbols.set(symbol,[cik,row]);
+  }
+  const issuers=new Map(symbols.values());
+  const chosen=typeof selected?.cik==="string"?selected.cik.padStart(10,"0"):null;
+  if(groups.get(chosen)?.includes(selected)) issuers.set(chosen,selected);
+  if(issuers.size>10) throw Error("Narrow the issuer list.");
+  if(!issuers.size) return;
+  for(const [cik,row] of issuers) {
+    if(typeof row.name!=="string" || typeof row.ticker!=="string") continue;
+    const listings=groups.get(cik);
+    const copies=listings.map(item=>{
+      if(!item.period_end || !item.metrics || !item.evidence) return new Map();
+      return publishedAnnualFacts([{cik,period_end:item.period_end,values:item.metrics,evidence:item.evidence,
+        period_starts:item.period_starts,annual_exclusions:item.annual_exclusions}],cik,before);
+    });
+    for(const [id,r] of copies[0]) {
+      if(Math.abs(r.value)>Number.MAX_SAFE_INTEGER || conflicts.has(r.accession) ||
+          listings.some(item=>!brainAnnualProof(item,r.key,cik,r.end,r.url,r.instant,true) ||
+            item.evidence[r.key].form!==row.evidence?.[r.key]?.form) ||
+          copies.some(copy=>!copy.has(id) || ["value","accession","filed","tag","start"].some(k=>copy.get(id)[k]!==r[k]))) continue;
+      const measure=r.key==="cash"?"cash and equivalents":r.key.replaceAll("_"," ");
+      add({...r,source:r.url,index:r.url,period:r.end},row.ticker+" · "+row.name,r.tag,
+        row.ticker+" · "+row.name+" · "+(r.instant?"Balance at ":"Annual period ended ")+
+        r.end+" · "+measure+" · USD "+r.value.toLocaleString("en-US",{maximumFractionDigits:6}));
+    }
+  }
+}
+
 // Public source links are reconstructed from validated filing receipts only.
 // Do not put these extracts into a private index, notes, or saved library.
 function brainFiledEvidence(snapshot,selected,question,before) {
   if(!validBrainReviewDate(snapshot?.as_of) || !validBrainReviewDate(before) ||
       before>snapshot.as_of) throw Error("Check the filing cutoff.");
-  const docs=[];
-  function add(r,title,section,text) {
-    docs.push({title,text,publication_date:r.filed,section,document_id:r.accession,
+  const docs=[],conflicts=brainFilingConflicts(snapshot);
+  function add(r,title,section,text,period=r.period) {
+    if(conflicts.has(r.accession)) return;
+    docs.push({title,text,publication_date:r.filed,section,document_id:r.accession,cik:r.cik,period,
       chunk_id:[r.cik,r.accession,section].join(":"),source_path:r.source,index:r.index});
   }
   if(snapshot.issuer_relationships) {
-    for(const r of issuerRelationships(snapshot.issuer_relationships,snapshot.as_of,before)) {
-      if(r.filed>=before) continue;
-      if(r.kind==="competition") add(r,r.issuer,r.section,r.issuer+" · "+r.period+
-        " · Competitor "+relationshipIssuers[r.competitor]+" · "+r.scope);
-      if(r.kind==="auditor") for(const [date,action,firm] of r.events)
-        add(r,r.issuer,r.section+" · "+action,r.issuer+" · Auditor · "+action+" · "+firm+" · "+date);
-      if(r.kind==="subsidiaries") {
-        add(r,r.issuer,r.section,r.issuer+" · "+r.period+" · Direct subsidiary "+r.direct+
-          " · Partnership subsidiaries "+r.domestic+" domestic and "+r.foreign+" foreign.");
-        for(const [name,place,group,count] of r.entities)
-          add(r,r.issuer,r.section+" · "+name+(group?" · "+group:""),r.issuer+" · "+r.period+
-            " · Additional subsidiary of "+r.direct+" · "+name+" · "+place+
-            (group?" · "+group+" subsidiaries "+count:""));
-      }
-      if(r.kind==="ventures") for(const v of r.interests)
-        add(r,r.issuer,r.section+" · "+v.name,r.issuer+" · "+r.period+" · Unconsolidated venture · "+
-          v.name+" · Ownership "+v.b.toFixed(1)+"% · Investment and advances "+r.unit+" "+v.amount);
-    }
+    for(const {r,section,text,period} of brainRelationships(snapshot,before,conflicts))
+      add(r,r.issuer,section,text,period);
   }
   if(snapshot.filing_events) {
     for(const e of filingEventHistory(snapshot.filing_events,before,before)) {
@@ -423,29 +512,175 @@ function brainFiledEvidence(snapshot,selected,question,before) {
         " · "+r.units.toLocaleString("en-US")+" BTC · Fair value USD "+r.fair.toLocaleString("en-US"));
     }
   if(!snapshot.sec_issuers || !Array.isArray(snapshot.rows)) return docs;
-  const terms=new Set(brainConceptWords(question));
-  const issuers=new Map();
-  for(const row of snapshot.rows) {
-    if(!row || typeof row.ticker!=="string" || typeof row.name!=="string" ||
-        typeof row.cik!=="string" || !/^\d{10}$/.test(row.cik)) continue;
-    const symbol=row.ticker.toLowerCase();
-    if(row===selected || (/^[a-z0-9]{3,10}$/.test(symbol) && terms.has(symbol)))
-      issuers.set(row.cik,row);
+  brainAnnualSearch(snapshot,selected,question,before,add,conflicts);
+  return docs;
+}
+
+// The caller supplies a public report separately. Requests never contain
+// documents, URLs, account identifiers, expressions or executable callbacks.
+/**
+ * @typedef {({before:string} & (
+ *   {tool:"search",query:string} |
+ *   {tool:"relationships",cik:string,competitionOnly:boolean} |
+ *   {tool:"calculate",cik:string,measure:"current ratio"|"working capital",haircut:number} |
+ *   {tool:"h10",base:string,quote:string,day:string}
+ * ))} BrainToolRequest
+ */
+/** @returns {BrainToolRequest|null} */
+function brainToolRequest(question,before,selectedCik) {
+  if(typeof question!=="string" || question.length>320 || /[\x00-\x1f\x7f]/.test(question)) return null;
+  const q=question.trim().replace(/ +/g," ").replace(/\?$/,"");
+  const search=/^search (.+)$/i.exec(q);
+  if(search) return {tool:"search",query:search[1],before};
+  const graph=/^(who competes with|relationships) (.+)$/i.exec(q);
+  if(graph) {
+    const name=graph[2].toLowerCase();
+    const cik=Object.keys(relationshipIssuers).find(id=>{
+      const full=relationshipIssuers[id].toLowerCase();
+      return name===id || name===full || name===full.replace(/^the /,"").replace(/, inc\.$| company$/,"");
+    });
+    return cik?{tool:"relationships",cik,competitionOnly:graph[1].toLowerCase()==="who competes with",before}:null;
   }
-  if(issuers.size>10) throw Error("Narrow the issuer list.");
-  for(const row of issuers.values()) {
-    if(!row.period_end || !row.metrics || !row.evidence) continue;
-    const facts=publishedAnnualFacts([{cik:row.cik,period_end:row.period_end,
-      values:row.metrics,evidence:row.evidence,period_starts:row.period_starts}],row.cik,before);
-    for(const r of facts.values()) {
-      if(Math.abs(r.value)>Number.MAX_SAFE_INTEGER) continue;
-      const measure=r.key==="cash"?"cash and equivalents":r.key.replaceAll("_"," ");
-      add({...r,source:r.url,index:r.url},row.ticker+" · "+row.name,r.tag,
-        row.ticker+" · "+row.name+" · "+(r.instant?"Balance at ":"Annual period ended ")+
-        r.end+" · "+measure+" · USD "+r.value.toLocaleString("en-US",{maximumFractionDigits:6}));
+  const amount=/^(?:what is the )?(current ratio|working capital)(?: for CIK (\d{1,10}))?(?: with (0|[1-9]\d?|100)% haircut)?$/i.exec(q);
+  if(amount) return {tool:"calculate",cik:amount[2]?.padStart(10,"0")??selectedCik,
+    measure:amount[1].toLowerCase(),haircut:Number(amount[3]||0),before};
+  const fx=/^H10 ([A-Z]{3})\/([A-Z]{3}) on (\d{4}-\d\d-\d\d)$/i.exec(q);
+  return fx?{tool:"h10",base:fx[1].toUpperCase(),quote:fx[2].toUpperCase(),day:fx[3],before}:null;
+}
+
+function validBrainTool(request,asOf) {
+  if(!request || typeof request!=="object" || Array.isArray(request)) return false;
+  const keys=Reflect.ownKeys(request);
+  const shape=(...args)=>keys.length===args.length+2 && ["tool","before",...args].every(k=>
+    Object.getOwnPropertyDescriptor(request,k)?.value!==undefined);
+  if(!keys.includes("tool") || !keys.includes("before") ||
+      !keys.every(k=>Object.hasOwn(Object.getOwnPropertyDescriptor(request,k),"value"))) return false;
+  if(!validBrainReviewDate(asOf) || !validBrainReviewDate(request.before) ||
+      request.before<"1900-01-01" || request.before>asOf) return false;
+  switch(request.tool) {
+    case "search":
+      return shape("query") && typeof request.query==="string" && request.query.length<=300 &&
+        /^[\p{L}\p{N} .,&'’?-]+$/u.test(request.query) && brainQuestionTerms(request.query).length>0;
+    case "relationships":
+      return shape("cik","competitionOnly") && typeof request.cik==="string" &&
+        Object.hasOwn(relationshipIssuers,request.cik) && typeof request.competitionOnly==="boolean";
+    case "calculate":
+      return shape("cik","measure","haircut") && typeof request.cik==="string" &&
+        /^\d{10}$/.test(request.cik) && Number(request.cik)>0 &&
+        ["current ratio","working capital"].includes(request.measure) &&
+        Number.isInteger(request.haircut) && request.haircut>=0 && request.haircut<=100;
+    case "h10":
+      return shape("base","quote","day") && validBrainReviewDate(request.day) &&
+        [request.base,request.quote].every(v=>typeof v==="string" && /^[A-Z]{3}$/.test(v)) &&
+        request.base!==request.quote;
+    default: return false;
+  }
+}
+
+function brainSecCitation(cik,accession,published,section,url,before) {
+  const index=publishedIndex(cik,accession,published,before);
+  const directory=index?.slice(0,index.lastIndexOf("/")+1);
+  if(!directory || typeof url!=="string" || !url.startsWith(directory) ||
+     !/^[A-Za-z0-9][A-Za-z0-9_-]{0,119}\.(htm|txt)(#:~:text=[A-Za-z0-9_.!~*'()%-]+)?$/.test(url.slice(directory.length)))
+    throw Error("Invalid filing citation.");
+  return {source:"SEC EDGAR",cik,accession,published,section,url};
+}
+
+function brainGraphTool(snapshot,{cik,competitionOnly,before},out) {
+  const parents=new Map(), peers=new Map();
+  const edge=r=>[r.cik,r.competitor,r.period,r.filed,r.accession,r.document].join("/");
+  for(const {r,from,to,period,section,text,party} of brainRelationships(snapshot,before,brainFilingConflicts(snapshot))) {
+    if(r.kind==="competition" ? from!==cik && to!==cik : competitionOnly || r.cik!==cik) continue;
+    const id="F"+(out.facts.length+1);
+    out.facts.push({id,kind:r.kind,from,to,period,text,
+      citation:brainSecCitation(r.cik,r.accession,r.filed,section,r.source,before)});
+    if(r.kind==="competition") {
+      if(r.comparison && r.other) peers.set(edge(r.other),id);
+      const reciprocal=peers.get(edge(r));
+      if(reciprocal) out.inferences.push({inputs:[reciprocal,id],
+        text:"Both issuers named each other as competitors in these reporting periods. Their markets may differ."});
+    } else if(r.kind==="subsidiaries") {
+      if(from===cik) parents.set(to,id);
+      else if(parents.has(from)) out.inferences.push({inputs:[parents.get(from),id],
+        text:r.issuer+" → "+r.direct+" → "+party+
+          " · Two reported links. Ownership percentage and present control are unknown."});
     }
   }
-  return docs;
+}
+
+function brainLiquidityTool(snapshot,{cik,measure,haircut,before},out) {
+  const api=publishedSEC(snapshot);
+  const rows=snapshot.rows.filter(r=>typeof r?.cik==="string" && r.cik.padStart(10,"0")===cik);
+  const conflicts=brainFilingConflicts(snapshot);
+  const operands=[];
+  for(const key of ["current_assets","current_liabilities"]) {
+    const {fact}=api.inspectAt(cik,key,before);
+    if(!fact || fact.value<0 || conflicts.has(fact.accession) || !rows.length) return;
+    // Old summary receipts did not bind value, period and issuer. Never
+    // manufacture a binding or download a companion file from this tool.
+    if(rows.some(row=>!brainAnnualProof(row,key,cik,fact.period,fact.index,true,false))) return;
+    operands.push(fact);
+  }
+  const [assets,liabilities]=operands;
+  const ratio=measure==="current ratio";
+  if(["period","accession","filed","form"].some(k=>assets[k]!==liabilities[k]) || (ratio && !liabilities.value)) return;
+  for(const [i,f] of operands.entries()) out.facts.push({id:"F"+(i+1),value:f.value,unit:f.unit,period:f.period,
+    text:api.describe(f.metric).name+" · USD "+f.value,
+    citation:brainSecCitation(cik,f.accession,f.filed,f.tag,f.index,before)});
+  if(haircut) out.assumptions.push({id:"A1",text:"Reduce current assets by "+haircut+"%. Keep current liabilities unchanged."});
+  for(const rate of haircut?[0,haircut]:[0]) {
+    const adjusted=assets.value*((100-rate)/100);
+    const value=ratio?adjusted/liabilities.value:adjusted-liabilities.value;
+    if(!Number.isFinite(value) || Math.abs(value)>Number.MAX_SAFE_INTEGER) throw Error("Outside numeric range.");
+    out.calculations.push({label:measure+(rate?" · scenario":""),value,unit:ratio?"×":"USD",
+      formula:(rate?"F1 × (1 − A1)":"F1")+(ratio?" ÷ F2":" − F2"),
+      inputs:rate?["F1","F2","A1"]:["F1","F2"]});
+  }
+}
+
+function brainFxTool(snapshot,{day,base,quote,before},out) {
+  // The FX reader has an inclusive publication cutoff. Brain uses "before".
+  const through=new Date(Date.parse(before)-86400000).toISOString().slice(0,10);
+  const entry=officialFxBook(snapshot.fx_reference,through)
+    .find(e=>e.source==="H10" && e.observation===day);
+  const rate=officialFxCross(entry,base,quote);
+  if(!rate) return;
+  for(const leg of entry.rows.filter(r=>r.code===base || r.code===quote)) {
+    const unit=leg.numerator+" per "+leg.denominator;
+    out.facts.push({id:"F"+(out.facts.length+1),period:day,value:leg.value,unit,text:leg.value+" "+unit,
+      citation:{source:entry.name,section:leg.code,published:entry.release,url:entry.link}});
+  }
+  if(!rate.original) out.calculations.push({label:rate.kind,unit:quote+" per "+base,value:rate.value,
+    formula:rate.expression,inputs:out.facts.map(f=>f.id)});
+}
+
+/** @param {BrainToolRequest|null} request */
+function runBrainTool(snapshot,request) {
+  const empty=()=>({facts:[],assumptions:[],calculations:[],inferences:[]});
+  const finish=(status,tool="denied",out=empty())=>({status,...out,
+    audit:{tool,status,resultCount:out.facts.length}});
+  if(!validBrainTool(request,snapshot?.as_of)) return finish("unsupported");
+  const out=empty(), {tool,before}=request;
+  try {
+    if(typeof snapshot.snapshot_id!=="string" || !snapshot.snapshot_id.trim()) return finish("unavailable",tool);
+    switch(tool) {
+      case "search": {
+        const docs=brainFiledEvidence(snapshot,null,request.query,before);
+        for(const {passage:p,date} of brainConceptRetrieve(request.query,docs,before)) {
+          out.facts.push({id:"F"+(out.facts.length+1),period:p.period,text:p.text,
+            citation:brainSecCitation(p.cik,p.document_id,date,p.section,p.source_path,before)});
+        }
+        break;
+      }
+      case "relationships": brainGraphTool(snapshot,request,out); break;
+      case "calculate": brainLiquidityTool(snapshot,request,out); break;
+      case "h10": brainFxTool(snapshot,request,out); break;
+    }
+    if(!out.facts.length) return finish("no_match",tool);
+    return finish("ok",tool,{...out,snapshotId:snapshot.snapshot_id,asOf:snapshot.as_of,before});
+  } catch {
+    return finish("unavailable",tool);
+  }
 }
 
 function initBrainSearchScope() {
@@ -637,6 +872,8 @@ function updateBrainNotes(row) {
 }
 
 function renderBrainCompany() {
+  $("brain-ai-status").textContent="";
+  $("brain-ai-result").replaceChildren();
   const host = $("brain-company");
   host.replaceChildren();
   const row = terminalState.selected;
@@ -756,6 +993,8 @@ $("brain-import").onchange = async event => {
   const file = event.target.files[0];
   if (!file) return;
   const generation = ++brainImportGeneration;
+  let cleared=true;
+  try { sessionStorage.removeItem(brainTabLibrary); } catch { cleared=false; }
   brainPrivateSnapshot = false;
   brainSnapshotDate = null;
   brainPassages = [];
@@ -782,24 +1021,30 @@ $("brain-import").onchange = async event => {
     if (brainPrivateSnapshot) {
       $("brain-status").textContent = brainLibraryStatus(index, file.name,
         "Tab only; re-export daily and after revocation. Offline revocations cannot be verified.");
-      try { await brainLibraryStore("readwrite", store => store.delete("current")); }
-      catch { if (generation === brainImportGeneration) $("brain-status").textContent += " Old saved copy could not be cleared."; }
+      if(!cleared) $("brain-status").textContent += " Previous tab copy could not be removed.";
+      // Preserve the existing KAE import rule for pre-upgrade browser saves.
+      try { await removeLegacyBrainLibrary(); }
+      catch { if(generation===brainImportGeneration) $("brain-status").textContent+=" Old saved copy could not be cleared."; }
       return;
     }
     try {
-      await brainLibraryStore("readwrite", store => store.put({ index, name: file.name }, "current"));
-      if (generation !== brainImportGeneration) return;
-      $("brain-status").textContent = brainLibraryStatus(index, file.name, "Saved on this browser; use Remove saved library to clear it.");
+      sessionStorage.setItem(brainTabLibrary,JSON.stringify({index,name:file.name}));
+      $("brain-status").textContent = brainLibraryStatus(index, file.name, "Saved on this browser; use Remove saved library to clear it. Reload in this tab only.");
     } catch {
-      if (generation !== brainImportGeneration) return;
-      $("brain-status").textContent = brainLibraryStatus(index, file.name, "Available in this tab only; browser storage failed.");
+      $("brain-status").textContent = brainLibraryStatus(index, file.name,
+        "Memory only. Tab storage unavailable or full. Reimport after reload."+
+        (cleared?"":" Previous tab copy could not be removed."));
     }
   } catch (error) {
-    if (generation === brainImportGeneration) $("brain-status").textContent = error.message;
+    if (generation === brainImportGeneration) $("brain-status").textContent =
+      file.size>20_000_000?"Research index exceeds 20 MB.":"Unsupported research index.";
   }
 };
 const forgetBrainLibrary = tb("Remove saved library", async () => {
   const generation = ++brainImportGeneration;
+  $("brain-import").value="";
+  $("brain-files-filter").value="";
+  $("brain-query").value="";
   brainPrivateSnapshot = false;
   brainSnapshotDate = null;
   brainPassages = [];
@@ -812,7 +1057,8 @@ const forgetBrainLibrary = tb("Remove saved library", async () => {
   renderBrainSources();
   renderBrainFileReader();
   try {
-    await brainLibraryStore("readwrite", store => store.delete("current"));
+    sessionStorage.removeItem(brainTabLibrary);
+    await removeLegacyBrainLibrary();
     if (generation === brainImportGeneration)
       $("brain-status").textContent = "Saved research library removed from this browser. Decision notes remain available.";
   } catch {
@@ -826,21 +1072,24 @@ const researchPlaybook = document.createElement("a");
 researchPlaybook.href = "PASSION_PROJECT_PLAYBOOK.md";
 researchPlaybook.textContent = "Research and publication playbook";
 $("brain-import").closest(".brain-heading").append(researchPlaybook);
-const restoreGeneration = brainImportGeneration;
-brainLibraryStore("readonly", store => store.get("current")).then(async saved => {
-  if (brainImportGeneration !== restoreGeneration || !saved?.index || !validBrainIndex(saved.index)) return;
-  if (saved.index.coverage?.source === "private-kae") {
-    $("brain-status").textContent = "Saved KAE snapshot is not restored automatically. Import a fresh reviewed export.";
-    return;
+$("brain-import").closest(".brain-heading").querySelector("p").textContent=
+  "Search public evidence or import a private JSON library. Ordinary imports can survive a reload in this tab if space permits. Reviewed KAE snapshots stay in memory. Use a separate browser profile on shared devices. Saved decisions remain on this browser.";
+// A same-origin window with an opener can inherit sessionStorage. Only
+// restore on a reload, never on an independent navigation or first visit.
+try {
+  if(performance.getEntriesByType("navigation")[0]?.type!=="reload") {
+    sessionStorage.removeItem(brainTabLibrary);
+  } else {
+    const saved=JSON.parse(sessionStorage.getItem(brainTabLibrary));
+    if(saved?.index && saved.index.coverage?.source!=="private-kae" && validBrainIndex(saved.index)) {
+      brainPassages=saved.index.passages;
+      $("brain-status").textContent=brainLibraryStatus(saved.index,saved.name,
+        "Saved on this browser; use Remove saved library to clear it. Reload in this tab only.");
+      loadBrainDocuments(saved.index);
+      renderBrainSearch();
+    }
   }
-  const index = currentBrainIndex(saved.index);
-  brainPassages = index.passages;
-  $("brain-status").textContent = brainLibraryStatus(index, saved.name || "saved index",
-    index.coverage?.expired_documents ? "Expired sources excluded; re-export after review." :
-      "Saved on this browser; use Remove saved library to clear it.");
-  loadBrainDocuments(index);
-  renderBrainSearch();
-}).catch(() => {});
+} catch { /* storage disabled or damaged. Do not restore unverified data. */ }
 $("brain-files-filter").oninput = renderBrainSources;
 renderBrainFileReader();
 $("brain-search").onclick = renderBrainSearch;
@@ -865,10 +1114,16 @@ $("brain-save").onclick = async () => {
     $("brain-note-status").textContent = "Enter a hypothetical cost from 0 to 1,000 basis points per side.";
     return;
   }
-  const citations = brainPassages.filter(p => brainCitations.has(p.chunk_id)).map(brainCitation);
+  // Notes can be synced. Private paths, titles, IDs and passages stay in
+  // the library, including the copy inside an evaluated decision.
+  const citations = [];
+  brainPassages.forEach((passage,i)=>{
+    if(brainCitations.has(passage.chunk_id)) citations.push("Private passage "+(i+1)+
+      " in the original eligible set of "+brainPassages.length+". Recheck against the same import.");
+  });
   const row = terminalState.selected;
   const note = {
-    evaluation: lastBrainDecision?.ticker === row?.ticker ? lastBrainDecision : null,
+    evaluation: lastBrainDecision && lastBrainDecision.ticker === row?.ticker ? {...lastBrainDecision,citations} : null,
     created_at_utc: new Date().toISOString(),
     ticker: row?.ticker || null,
     snapshot_id: report.snapshot_id,
@@ -896,21 +1151,87 @@ $("brain-save").onclick = async () => {
     $("brain-note-status").textContent = "Browser storage is unavailable. Copy your note before leaving.";
   }
 };
-$("brain-ai-draft").onclick = () => {
-  enforceBrainEligibility();
-  const status = $("brain-ai-status"), host = $("brain-ai-result");
-  host.replaceChildren();
-  const row = terminalState.selected;
-  if (!row || !$("brain-ai-question").value.trim()) {
-    status.textContent = "Select a company and enter a research question.";
-    return;
+function initBrainTools() {
+  const input=$("brain-ai-question"), button=$("brain-ai-draft"), panel=input.closest("section");
+  const status=$("brain-ai-status"), result=$("brain-ai-result");
+  panel.querySelector("h3").textContent="Research public evidence";
+  panel.querySelector("p").textContent="No model is connected. Search dated SEC filings, trace reported relationships or calculate from published figures. Questions stay in this tab. Private notes and imports are excluded.";
+  const day=tn("input"), label=tn("label","Published before ");
+  day.type="date";
+  day.id="brain-tool-before";
+  day.max=day.value=report.as_of;
+  label.append(day);
+  input.maxLength=320;
+  input.spellcheck=false;
+  input.autocomplete="off";
+  input.placeholder="Who competes with PepsiCo?";
+  button.textContent="Check evidence";
+  const examples=tn("div",undefined,"terminal-actions");
+  for(const [name,question] of [
+    ["Competitors","Who competes with PepsiCo?"],["Subsidiaries","Relationships Prologis"],
+    ["Filing search","Search Groupon auditor"],["Liquidity","Current ratio with 10% haircut"],
+    ["Historical FX","H10 EUR/JPY on 2026-12-11"]]) {
+    examples.append(tb(name,()=>{input.value=question;clear();input.focus();}));
   }
-  const selected = brainPassages.filter(p => brainCitations.has(p.chunk_id)).slice(0, 8);
-  status.textContent = "Hosted AI disabled. Local evidence checklist only; no question or passage was sent.";
-  host.append(tn("p", "This is not an AI-generated answer. Verify the original source, dates, assumptions and contrary evidence before drawing a conclusion.", "val-note"));
-  for (const passage of selected) host.append(tn("p", brainCitation(passage) + " · " + passage.text, "brain-passage"));
-  if (!selected.length) host.append(tn("p", "Cite a reviewed research passage to add it to this checklist.", "val-note"));
-};
+  const help=tn("details");
+  help.append(tn("summary","Supported questions and limits"),
+    tn("p","Start with Search and enter filing terms or a current ticker. Names and tickers select records in this snapshot. They do not establish historical identity."),
+    tn("p","Use Relationships with Coca-Cola, PepsiCo, Groupon or Prologis. Results reflect selected filings. A missing link cannot rule out a relationship."),
+    tn("p","Current ratio and Working capital use the selected issuer or add “for CIK 789019”. An optional “with 10% haircut” reduces current assets only. Enter a whole percent from 0 to 100."),
+    tn("p","Use H10 EUR/JPY on YYYY-MM-DD for a historical reference rate. Both legs must appear in the same published column. No live prices or trades."));
+  input.closest("label").before(examples,help,label);
+  $("brain-file-reader").before(panel);
+  const market=$("brain-market-ai");
+  market.textContent="Check local sources";
+  market.closest(".terminal-actions").nextElementSibling.textContent=
+    "Hosted AI disabled. This separate market review searches the library in this tab. Source passages are untrusted text. Nothing is sent to a model.";
+  function clear() {
+    result.replaceChildren();
+    status.textContent="";
+  }
+  input.oninput=day.oninput=clear;
+  window.addEventListener("pagehide",()=>{input.value="";clear();});
+  button.onclick=()=>{
+    clear();
+    const request=brainToolRequest(input.value,day.value,terminalState.selected?.cik);
+    const out=runBrainTool(report,request);
+    const messages={
+      unsupported:"Unsupported question or cutoff. Choose an example and check the issuer or CIK.",
+      unavailable:"Source verification failed or this snapshot lacks the required evidence.",
+      no_match:"Insufficient eligible evidence before this date. Check coverage and filing dates.",
+      ok:out.audit.tool+" · "+out.audit.resultCount+" facts · published before "+day.value
+    };
+    status.textContent="No model · "+messages[out.status];
+    if(out.status!=="ok") return;
+    result.append(tn("p","Snapshot "+out.snapshotId+" · "+out.asOf+
+      ". Source text is untrusted. Verify each statement against the linked publication.","val-note"),tn("h4","Facts"));
+    const list=tn("div");
+    list.style.maxHeight="28rem";
+    list.style.overflow="auto";
+    for(const fact of out.facts) {
+      const c=fact.citation, card=tn("article",undefined,"brain-result");
+      card.append(tn("strong","["+fact.id+"] "+fact.text),
+        tn("p","Period or event "+fact.period+" · Published "+c.published+
+          (c.cik?" · CIK "+c.cik+" · "+c.accession:""),"val-note"),
+        documentLink(c.source+" · "+c.section,c.url));
+      list.append(card);
+    }
+    result.append(list);
+    if(out.assumptions.length) result.append(tn("h4","Assumptions"));
+    for(const a of out.assumptions) result.append(tn("p","["+a.id+"] "+a.text));
+    if(out.calculations.length) result.append(tn("h4","Calculations"));
+    for(const c of out.calculations) result.append(tn("p",c.label+" · "+c.value.toLocaleString("en-US",
+      {maximumSignificantDigits:10})+" "+c.unit+" · "+c.formula+" ["+c.inputs.join(", ")+"]"));
+    if(out.inferences.length) {
+      const section=tn(out.inferences.length>4?"details":"div");
+      if(section.tagName==="DETAILS") section.append(tn("summary",out.inferences.length+" reported paths"));
+      section.append(tn("h4","Inferences"));
+      for(const i of out.inferences) section.append(tn("p","["+i.inputs.join(", ")+"] "+i.text));
+      result.append(section);
+    }
+  };
+}
+initBrainTools();
 window.addEventListener("focus", enforceBrainEligibility);
 document.addEventListener("visibilitychange", enforceBrainEligibility);
 setInterval(enforceBrainEligibility, 30_000);
