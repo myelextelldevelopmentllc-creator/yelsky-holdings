@@ -2365,8 +2365,12 @@ function initInternationalAccounts() {
         const code = raw?.countryiso3code, id = raw?.indicator?.id;
         if (typeof id !== "string" || !Object.prototype.hasOwnProperty.call(indicators, id))
           throw Error("Unsupported indicator: use a documented WDI series");
+        // Use the report clock, even when replaying a prior edition after January.
+        // Private uploads may intentionally contain a longer history.
         if (publicData && (id!==rows[0].indicator.id || Object.hasOwn(countryFundamentals,id) ||
-            typeof code!=="string" || !/^[A-Z]{3}$/.test(code) || raw.date>=meta.lastupdated.slice(0,4)))
+            typeof code!=="string" || !/^[A-Z]{3}$/.test(code) ||
+            typeof raw.date!=="string" || !/^20\d{2}$/.test(raw.date) ||
+            Number(raw.date)<Number(report.as_of.slice(0,4))-10 || raw.date>=meta.lastupdated.slice(0,4)))
           throw Error("Inconsistent published WDI series");
         if (!publicData && !economies.has(code)) { skipped++; continue; }
         const name = raw.country?.value, period = raw.date, value = raw.value;

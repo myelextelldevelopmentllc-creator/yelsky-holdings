@@ -59,3 +59,14 @@ test("published metadata and observation identity must be unambiguous",()=>{
   assert.throws(()=>parseFiles([[{...p[0],total:2},[p[1][0],extra]]],true));
   assert.equal(parseFiles([p,page(pop,101,"WLD")],true).skipped,1);
 });
+test("the report year bounds the ten-year public window without clipping private history",()=>{
+  const prior=page(pop,42);
+  for (const year of ["1900","2015","2026"]) {
+    prior[1][0].date=year;
+    assert.throws(()=>parseFiles([prior],true));
+  }
+  prior[1][0].date="2016";
+  assert.equal(parseFiles([prior],true).rows[0].period,"2016");
+  prior[1][0].date="1997";
+  assert.equal(parseFiles([prior],false).rows[0].period,"1997");
+});
