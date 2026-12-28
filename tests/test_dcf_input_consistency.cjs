@@ -42,6 +42,8 @@ test("removing the history reference cannot make a chunk summary self-verifying"
   delete row.history;
   delete row.history_path;
   assert.ok(!sections(row).some(s=>s.title==="DCF forecast"));
+  assert.match(sections(row)[0].note,/Embedded summary only/);
+  assert.ok(sections(row).at(-1).rows.some(r=>r[0]==="Coverage"));
   ctx.report.row_chunks=[];
   assert.ok(sections(row).some(s=>s.title==="DCF forecast"));
 });

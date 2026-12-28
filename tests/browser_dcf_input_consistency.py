@@ -57,6 +57,8 @@ with sync_playwright() as pw:
             studio.get_by_role("button",name="Download formatted Excel (.xlsx)",exact=True).click()
         book = load_workbook(io.BytesIO(download.value.path().read_bytes()),data_only=True)
         assert "Income statement" in book.sheetnames
+        if fault == "missing":
+            assert "Embedded summary only" in book["Income statement"]["A4"].value
         if fault:
             assert not {"DCF forecast","Sensitivity","Valuation bridge","Time-period projections"} & set(book.sheetnames)
         else:
