@@ -414,7 +414,7 @@ function initGraphitePlots() {
   };
   const apply=tb("Apply bars",()=>{
     const kind=kindSelect.value, row=terminalState.selected;
-    const key=kind==="price"?entryKey:"benchmark";
+    const key=kind==="price"?entryKey:kind;
     if (kind!=="index" && (!row || entryKey!==securityKey(row))) {
       local.textContent="Select a ticker before entering data.";
       return;
@@ -439,7 +439,7 @@ function initGraphitePlots() {
   const remove=tb("Clear bars",()=>{
     const kind=kindSelect.value;
     revisions[kind]++;
-    const key=kind==="price"?entryKey:"benchmark";
+    const key=kind==="price"?entryKey:kind;
     inputs.delete(key);
     entry.value="";
     if(kind==="index"){

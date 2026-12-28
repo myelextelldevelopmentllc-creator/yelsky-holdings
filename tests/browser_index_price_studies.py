@@ -30,6 +30,9 @@ with sync_playwright() as pw:
         entry = page.locator("#gp-entry")
         entry.fill("2024-01-02,12,14,10,11,210")
         apply.click()
+        target.select_option("benchmark")
+        entry.fill("2024-01-02,44,45,42,43,812")
+        apply.click()
         target.select_option("index")
         for key,value in (("name","Sample"),("source","https://example.org/series"),
                           ("date","2024-01-16"),("publisher","Example <sample>")):
@@ -65,6 +68,7 @@ with sync_playwright() as pw:
         page.get_by_role("button",name="Clear bars",exact=True).click()
         expect(page.locator("#gp-instrument")).to_be_hidden()
         expect(page.locator("#gp-source")).to_contain_text("AAPL")
+        expect(page.locator("#gp-daily")).to_contain_text("Entered reference")
         assert not errors, errors
         page.close()
         print(width,"index studies, cursor, source, export and ticker isolation passed",flush=True)
