@@ -1,0 +1,70 @@
+"""Loopback-only DCF negative controls and numeric XLSX rate checks on issuer fixture."""
+import io
+import shutil
+import sys
+from urllib.parse import urlsplit
+
+from openpyxl import load_workbook
+from playwright.sync_api import expect, sync_playwright
+
+url = sys.argv[1].rstrip("/") + "/"
+if urlsplit(url).hostname != "127.0.0.1":
+    raise SystemExit("Supply the issuer fixture loopback address")
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+    for fault in ("amount", "receipt", "missing", None):
+        page = browser.new_page(service_workers="block", viewport={"width":1440,"height":960})
+        page.set_default_timeout(25000)
+        errors = []
+        page.on("pageerror",lambda exc: errors.append(str(exc)))
+        page.route("**/*",lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
+
+        def alter(route):
+            response = route.fetch()
+            data = response.json()
+            row = next(r for r in (data if isinstance(data,list) else data["rows"]) if r["ticker"]=="AAPL")
+            if fault == "amount":
+                row["metrics"]["revenue"] *= 2
+            if fault == "receipt":
+                row["evidence"]["revenue"]["accession"] = "0000320193-26-900009"
+            route.fulfill(response=response,json=data)
+
+        if fault == "missing":
+            page.route(url+"index-financials/0000320193.json",lambda r:r.abort())
+        elif fault:
+            page.route(url+"index-data/chunk-0000.json",alter)
+        page.goto(url+"#models")
+        page.wait_for_function("window.yelskyReportReady===true")
+        studio = page.locator("#valuation-studio")
+        studio.get_by_label("Find company for financial model",exact=True).fill("AAPL")
+        studio.get_by_role("button",name="Open model",exact=True).first.click()
+        panel = studio.locator("#financial-model-panel")
+        studio.get_by_role("tab",name="Assumptions & forecast",exact=True).click()
+        for label,value in [("Revenue growth (%)",6),("Operating margin (%)",23),("Tax rate on EBIT (%)",20),
+                            ("Discount rate / WACC (%)",3.04),("Terminal growth (%)",3.01),
+                            ("Forecast years",5),("FCFF proxy / NOPAT (×)",0.8)]:
+            panel.get_by_label(label,exact=True).fill(str(value))
+        studio.get_by_role("tab",name="Valuation & sensitivity",exact=True).click()
+        grid = panel.get_by_role("table",name="Sensitivity",exact=True)
+        if fault:
+            expect(panel).to_contain_text("DCF withheld")
+            expect(grid).to_have_count(0)
+        else:
+            expect(grid).to_contain_text("3.04%")
+            expect(grid).to_contain_text("3.01%")
+        with page.expect_download() as download:
+            studio.get_by_role("button",name="Download formatted Excel (.xlsx)",exact=True).click()
+        book = load_workbook(io.BytesIO(download.value.path().read_bytes()),data_only=True)
+        assert "Income statement" in book.sheetnames
+        if fault:
+            assert not {"DCF forecast","Sensitivity","Valuation bridge","Time-period projections"} & set(book.sheetnames)
+        else:
+            for address,rate in (("D6",.0301),("A9",.0304)):
+                cell = book["Sensitivity"][address]
+                assert abs(cell.value-rate)<1e-12 and cell.number_format=="0.0#########%"
+            assert book["Sensitivity"]["D9"].value>0 and book["Sensitivity"]["E9"].value is None
+        assert not errors, errors
+        page.close()
+        print(fault or "matched","passed",flush=True)
+    browser.close()
