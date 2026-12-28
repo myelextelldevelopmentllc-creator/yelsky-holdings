@@ -13,11 +13,12 @@ from pathlib import Path
 
 from .batch import ingest_batch, ingest_candidates
 from .bulk import import_bulk
-from .database import connect, import_companyfacts, import_submissions, import_tickers
+from .database import connect, has_table, import_companyfacts, import_submissions, import_tickers
 from .listings import build_universe, download_directories, export_universe
 from .model import build_model
 from .prices import POLICIES, import_price_csv
 from .report import build_report
+from .reviewed_temporal import register_utc_key
 from .screening import run_screens
 from .sec import SECClient, cik10
 
@@ -109,14 +110,26 @@ def parser() -> argparse.ArgumentParser:
 
 def export_snapshot(db, output: Path, snapshot: str | None) -> dict:
     if snapshot is None:
+        register_utc_key(db)
         row = db.execute("SELECT snapshot_id FROM security_observations WHERE exchange='' "
-                         "GROUP BY snapshot_id ORDER BY MAX(observed_at) DESC,snapshot_id DESC LIMIT 1").fetchone()
+                         "GROUP BY snapshot_id HAVING COUNT(yelsky_review_utc(observed_at))=COUNT(*) "
+                         "ORDER BY MAX(yelsky_review_utc(observed_at)) DESC,snapshot_id DESC LIMIT 1").fetchone()
         if not row:
             raise ValueError("No SEC ticker snapshot exists; run sync-tickers first")
         snapshot = row[0]
-    records = db.execute("SELECT s.cik,s.ticker,i.name,s.source,s.observed_at,s.classification "
-                         "FROM security_observations s JOIN issuers i USING(cik) "
-                         "WHERE s.snapshot_id=? AND s.exchange='' ORDER BY s.ticker,s.cik", (snapshot,)).fetchall()
+    # A pre-ledger snapshot or a disputed title still has an exportable
+    # ticker association. Leave its name blank instead of guessing.
+    title = "NULL"
+    if has_table(db, "issuer_name_observations"):
+        title = """(SELECT CASE WHEN COUNT(*)=1 THEN MIN(n.name) END
+                    FROM issuer_name_observations n
+                    WHERE n.cik=s.cik AND n.source_sha256=s.snapshot_id
+                      AND n.ticker=s.ticker AND n.observed_at=s.observed_at)"""
+    records = db.execute(f"""
+        SELECT s.cik,s.ticker,{title},s.source,s.observed_at,s.classification
+        FROM security_observations s
+        WHERE s.snapshot_id=? AND s.exchange='' ORDER BY s.ticker,s.cik
+    """, (snapshot,)).fetchall()
     if not records:
         raise ValueError("Snapshot has no SEC ticker observations")
     output.parent.mkdir(parents=True, exist_ok=True)

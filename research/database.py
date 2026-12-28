@@ -13,6 +13,18 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# The current issuer row cannot reconstruct an earlier name. Retain only
+# source observations, including conflicting names and repeat retrievals.
+ISSUER_NAME_SCHEMA = """
+CREATE TABLE IF NOT EXISTS issuer_name_observations (
+ cik TEXT NOT NULL REFERENCES issuers(cik),
+ source_sha256 TEXT NOT NULL REFERENCES sources(sha256),
+ ticker TEXT NOT NULL, observed_at TEXT NOT NULL, name TEXT NOT NULL,
+ PRIMARY KEY(cik,source_sha256,ticker,observed_at,name)
+) WITHOUT ROWID;
+"""
+
+
 SCHEMA = """
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS issuers (
@@ -105,7 +117,7 @@ CREATE TABLE IF NOT EXISTS screen_results (
  PRIMARY KEY(run_id,security_id)
 );
 CREATE INDEX IF NOT EXISTS idx_screen_rank ON screen_results(run_id,rank);
-""" + sec_fact_versions.SCHEMA
+""" + sec_fact_versions.SCHEMA + ISSUER_NAME_SCHEMA
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -124,6 +136,17 @@ def connect(path: Path) -> sqlite3.Connection:
 def record_source(db: sqlite3.Connection, metadata: dict) -> None:
     db.execute("INSERT OR IGNORE INTO sources VALUES (?,?,?,?)",
                (metadata["sha256"], metadata["url"], metadata["cache_path"], metadata["retrieved_at"]))
+
+
+def _observe_name(db, metadata, cik, name, ticker=""):
+    """Keep the ticker-specific title separate from filing and facts names."""
+    db.execute("INSERT OR IGNORE INTO issuer_name_observations VALUES (?,?,?,?,?)",
+               (cik, metadata["sha256"], ticker, metadata["retrieved_at"], name))
+
+
+def has_table(db, name):
+    """Support read-only historical databases without running migrations."""
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
 def sync_securities(db: sqlite3.Connection, snapshot_id: str) -> int:
@@ -151,7 +174,9 @@ def import_tickers(db: sqlite3.Connection, data: dict, metadata: dict) -> dict:
         if not isinstance(item, dict) or not {"cik_str", "ticker", "title"} <= item.keys():
             raise ValueError("Malformed SEC ticker entry")
         from .sec import cik10
-        rows.append((cik10(item["cik_str"]), str(item["ticker"]).strip().upper(), str(item["title"]).strip()))
+        if not isinstance(item["ticker"], str) or not isinstance(item["title"], str):
+            raise ValueError("Missing ticker or issuer name")
+        rows.append((cik10(item["cik_str"]), item["ticker"].strip().upper(), item["title"].strip()))
     if any(not ticker or not name for _, ticker, name in rows):
         raise ValueError("Missing ticker or issuer name")
     snapshot = metadata["sha256"]
@@ -161,6 +186,7 @@ def import_tickers(db: sqlite3.Connection, data: dict, metadata: dict) -> dict:
             db.execute("INSERT INTO issuers(cik,name,updated_at) VALUES(?,?,?) "
                        "ON CONFLICT(cik) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at",
                        (cik, name, utcnow()))
+            _observe_name(db, metadata, cik, name, ticker)
             db.execute("INSERT OR IGNORE INTO security_observations"
                        "(snapshot_id,cik,ticker,exchange,source,observed_at) VALUES(?,?,?,?,?,?)",
                        (snapshot, cik, ticker, "", metadata["url"], metadata["retrieved_at"]))
@@ -171,7 +197,7 @@ def import_tickers(db: sqlite3.Connection, data: dict, metadata: dict) -> dict:
 def import_submissions(db: sqlite3.Connection, data: dict, metadata: dict) -> dict:
     from .sec import cik10
     cik = cik10(data["cik"])
-    name = str(data["name"]).strip()
+    name = data["name"].strip() if isinstance(data.get("name"), str) else ""
     if not name:
         raise ValueError("SEC submission has no issuer name")
     tickers, exchanges = data.get("tickers", []), data.get("exchanges", [])
@@ -188,6 +214,7 @@ def import_submissions(db: sqlite3.Connection, data: dict, metadata: dict) -> di
                    "ON CONFLICT(cik) DO UPDATE SET name=excluded.name,sic=excluded.sic,"
                    "entity_type=excluded.entity_type,updated_at=excluded.updated_at",
                    (cik, name, str(data.get("sic") or ""), data.get("entityType"), utcnow()))
+        _observe_name(db, metadata, cik, name)
         for ticker, exchange in zip(tickers, exchanges):
             db.execute("INSERT OR IGNORE INTO security_observations"
                        "(snapshot_id,cik,ticker,exchange,source,observed_at) VALUES(?,?,?,?,?,?)",
@@ -232,8 +259,11 @@ def import_companyfacts(db: sqlite3.Connection, data: dict, metadata: dict) -> d
                                  metadata["sha256"]))
     with db:
         record_source(db, metadata)
+        name = data["entityName"].strip() if isinstance(data.get("entityName"), str) else ""
         db.execute("INSERT INTO issuers(cik,name,updated_at) VALUES(?,?,?) "
-                   "ON CONFLICT(cik) DO NOTHING", (cik, str(data.get("entityName") or cik), utcnow()))
+                   "ON CONFLICT(cik) DO NOTHING", (cik, name or cik, utcnow()))
+        if name:
+            _observe_name(db, metadata, cik, name)
         sec_fact_versions.retain_companyfacts(db, cik, rows)
         db.executemany("INSERT OR IGNORE INTO share_fact_conflicts VALUES(?,?,?,?,?)",
                        [(cik,*group,metadata['sha256']) for group,values in share_groups.items() if len(values)>1])

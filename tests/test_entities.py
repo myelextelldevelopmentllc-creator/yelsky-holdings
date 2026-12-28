@@ -212,7 +212,11 @@ class CanonicalInstrumentTests(unittest.TestCase):
         issuers=resolve_instrument_issuers(self.db,instrument,
             as_of_public='2025-06-01T00:00:00Z',as_of_known=self.review_time,
             as_of_valid='2025-06-01T00:00:00Z')
-        self.assertEqual([(row['cik'],row['issuer_name']) for row in issuers],[('0000000001','Issuer')])
+        # The link predates the only local label (2026-01-01).
+        self.assertEqual([(row['cik'],row['issuer_name']) for row in issuers],[('0000000001',None)])
+        later=resolve_instrument_issuers(self.db,instrument,
+            as_of_public=self.review_time,as_of_known=self.review_time,as_of_valid=self.review_time)
+        self.assertEqual([(row['cik'],row['issuer_name']) for row in later],[('0000000001','Issuer')])
 
     def test_validation_and_rollback_preserve_legacy_data(self):
         instrument=self.make_instrument()

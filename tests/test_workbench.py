@@ -125,6 +125,7 @@ class WorkbenchTests(unittest.TestCase):
         overrides = self.root / "assumptions.json"
         overrides.write_text(json.dumps({"revenue_growth": .07, "discount_rate": .11,
                                          "terminal_growth": .02, "shares": 50, "years": 3}))
+        self.db.execute("UPDATE listing_snapshots SET created_at='2026-11-15T17:00:00Z'")
         model = self.root / "aapl.xlsx"
         self.assertEqual(build_model(self.db, "AAPL", "2026-11-15", model, overrides)["ticker"], "AAPL")
         from openpyxl import load_workbook

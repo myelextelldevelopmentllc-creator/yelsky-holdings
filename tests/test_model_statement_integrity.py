@@ -112,3 +112,20 @@ class ModelStatementIntegrity(unittest.TestCase):
         self.db.execute("UPDATE financial_facts SET filed_date='2026-02-03' WHERE end_date='2024-12-31'")
         with self.assertRaises(ValueError):
             self.read()
+
+    def test_valuation_uses_the_directory_available_by_the_utc_decision_day(self):
+        self.db.execute("INSERT INTO listing_snapshots VALUES('future','2026-03-01T19:00:00-05:00','','','','','')")
+        self.db.execute("INSERT INTO listing_observations VALUES('future','TEST','N','Future Co',"
+                        "'N','N','candidate_common','test','0000001234','local')")
+        self.assertEqual(self.read()["Sources"]["D17"].value, "local")
+        self.assertEqual(self.read("2026-03-02")["Sources"]["D17"].value, "future")
+        with self.assertRaises(ValueError):
+            self.read("2026-02-27")
+        self.db.execute("UPDATE listing_snapshots SET created_at='2026-02-28' WHERE snapshot_id='future'")
+        with self.assertRaises(ValueError):
+            self.read()
+
+    def test_source_labels_cannot_become_spreadsheet_formulas(self):
+        self.db.execute("UPDATE listing_observations SET security_name='=1+1'")
+        cell = self.read()["Sources"]["B16"]
+        self.assertEqual((cell.data_type, cell.value), ("s", "=1+1"))

@@ -11,6 +11,7 @@ from .comparability import reviewed_statement_matches
 from .filing_notes import with_period_starts
 from .metrics import annual_metrics
 from .report import _disputed_filing_days, _sec_accession, _sec_comparison_omissions, _sec_sales_view
+from .reviewed_temporal import utc_key
 from .screening import classify_business
 from .sector_models import build_workbook as build_sector_workbook
 
@@ -136,15 +137,26 @@ def build_model(db, ticker: str, as_of: str, output: Path,
     except ImportError as exc:
         raise RuntimeError("Install Excel support: python3 -m pip install -e '.[modeling]'") from exc
     as_of = date.fromisoformat(as_of).isoformat()
-    snapshot = db.execute("SELECT snapshot_id FROM listing_snapshots "
-                          "ORDER BY created_at DESC,snapshot_id DESC LIMIT 1").fetchone()
-    if not snapshot:
-        raise ValueError("Build the universe before searching for a company")
+    # Directory availability is inclusive through the decision day in UTC.
+    # Annual filing eligibility retains the separate prior-day convention.
+    candidates = []
+    for key, observed in db.execute("SELECT snapshot_id,created_at FROM listing_snapshots"):
+        if isinstance(observed, str) and len(observed) == 10:
+            observed += "T23:59:59.999999Z"
+        stamp = utc_key(observed)
+        if stamp and stamp[:10] <= as_of:
+            candidates.append((stamp, key))
+    if not candidates:
+        raise ValueError("Build the universe for this decision date before searching for a company")
+    candidates.sort(reverse=True)
+    if len(candidates) > 1 and candidates[0][0] == candidates[1][0]:
+        raise ValueError("Ambiguous listing snapshots at the decision cutoff")
+    snapshot_id = candidates[0][1]
     matches = db.execute("SELECT l.ticker,l.exchange,l.security_name,l.cik,i.sic "
                          "FROM listing_observations l JOIN issuers i ON i.cik=l.cik "
                          "WHERE l.snapshot_id=? AND l.ticker=? AND l.classification='candidate_common' "
                          "AND (? IS NULL OR l.exchange=?)",
-                         (snapshot[0], ticker.strip().upper(), exchange, exchange)).fetchall()
+                         (snapshot_id, ticker.strip().upper(), exchange, exchange)).fetchall()
     if len(matches) != 1:
         raise ValueError("Ticker needs exactly one common-share listing; check --exchange or universe")
     listing = matches[0]
@@ -177,8 +189,14 @@ def build_model(db, ticker: str, as_of: str, output: Path,
         sources.append([key, values.get(key), metrics["period_end"], proof.get("tag"),
                         proof.get("filed"), proof.get("accession"), proof.get("start"), proof.get("form")])
     sources.append(["Issuer", str(listing["security_name"]), "CIK", listing["cik"]])
-    sources.append(["As of", as_of, "Universe snapshot", snapshot[0]])
+    sources.append(["As of", as_of, "Universe snapshot", snapshot_id])
     sources.append(["FCF definition", "Operating cash minus capex; cash flow is not FCFF"])
+    # The Sources sheet contains only data. Imported labels and accession
+    # strings must stay text even when the first character is an equals sign.
+    for row in sources.iter_rows():
+        for cell in row:
+            if cell.data_type == "f":
+                cell.data_type = "s"
     source_row = {key: idx + 2 for idx, key in enumerate(source_keys)}
 
     inputs = wb.create_sheet("Assumptions")
