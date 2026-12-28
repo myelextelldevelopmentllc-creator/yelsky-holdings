@@ -62,17 +62,19 @@ def check(page, origin, width):
     before = capture()
     assert before["CAN", POP] == "12345" and before["USA", POP] == ""
     assert before["CAN", TRADE] == "181.5" and before["CAN", GROWTH] == "-2.5"
+    out_of_window = series(POP, 42)
+    out_of_window[1][0]["date"] = "1900"
     bad_page = series(POP, 42)
     bad_page[0]["page"] = True
     for bad in ([series(POP, 1.5)], [series(TRADE, -0.01)], [series(GROWTH, 1e9)],
-                [series(POP, 1e21)], [good[0], good[0]], [bad_page]):
+                [series(POP, 1e21)], [good[0], good[0]], [bad_page], [out_of_window]):
         reload(bad, "Previous valid batch retained")
         expect(indicator).to_have_value(POP)
         assert capture() == before
     reload([series(POP, 0), *good[1:]], "6 unique annual observations")
     assert capture()["CAN", POP] == "0"
     assert not errors, errors
-    print(width, "initial refusal, six refusals on reload, retained exports and zero passed", flush=True)
+    print(width, "initial refusal, seven refusals on reload, retained exports and zero passed", flush=True)
 
 
 if __name__ == "__main__":
