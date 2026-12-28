@@ -64,6 +64,17 @@ with sync_playwright() as pw:
                 cell = book["Sensitivity"][address]
                 assert abs(cell.value-rate)<1e-12 and cell.number_format=="0.0#########%"
             assert book["Sensitivity"]["D9"].value>0 and book["Sensitivity"]["E9"].value is None
+        if fault:
+            studio.get_by_role("tab",name="Scenario analysis",exact=True).click()
+            expect(studio.get_by_role("button",name="Download formatted Excel (.xlsx)",exact=True)).to_be_disabled()
+            expect(panel.get_by_role("table",name="DCF scenario comparison")).to_have_count(0)
+        else:
+            studio.get_by_role("tab",name="Assumptions & forecast",exact=True).click()
+            panel.get_by_label("Terminal growth (%)",exact=True).fill("3")
+            panel.get_by_label("Discount rate / WACC (%)",exact=True).fill("3.00000000001")
+            expect(panel).to_contain_text("below display precision")
+            studio.get_by_role("tab",name="Valuation & sensitivity",exact=True).click()
+            expect(grid).to_have_count(0)
         assert not errors, errors
         page.close()
         print(fault or "matched","passed",flush=True)
