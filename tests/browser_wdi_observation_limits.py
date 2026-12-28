@@ -49,6 +49,7 @@ def check(page, origin, width):
     page.locator("#economy-country-a").select_option("CAN")
     page.locator("#economy-country-b").select_option("USA")
     page.locator("#economy-profile-year").select_option("2025")
+    page.locator("#economy-profile-receipts > summary").click()
 
     def capture():
         with page.expect_download() as item:
