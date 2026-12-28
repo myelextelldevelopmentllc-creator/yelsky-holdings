@@ -8,6 +8,8 @@ import statistics
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
+from decimal import Context, ROUND_HALF_UP
+from fractions import Fraction
 from pathlib import Path
 
 from .database import sync_securities, utcnow
@@ -172,6 +174,24 @@ def _percentile(value: float, peers: list[float], direction: str) -> float:
     return round(result if direction == "higher" else 100 - result, 2)
 
 
+def _relative_weights(weights):
+    # Match workbench.js weightedScenario: Number.toPrecision(15) rounds
+    # positive binary doubles to 15 significant digits, ties upward.
+    context = Context(prec=15, rounding=ROUND_HALF_UP)
+    exact = {k: Fraction(context.create_decimal_from_float(float(v))) for k, v in weights.items()}
+    total = sum(exact.values())
+    return {k: v / total for k, v in exact.items()}
+
+
+def _weighted_score(components, relative, minimum):
+    """Round once, using the saved decimal percentiles. Omitted factors stay absent."""
+    covered = sum(relative[k] for k in components)
+    if not covered or covered + Fraction(1, 100000000) < Fraction(str(minimum)):
+        return None
+    points = sum(relative[k] * Fraction(str(item["percentile"])) for k, item in components.items())
+    return math.floor(100 * points / covered + Fraction(1, 2)) / 100
+
+
 def run_screens(db, config_path: Path, as_of: str, output: Path,
                 market_caps: Path | None = None, strategy: str | None = None) -> dict:
     as_of = date.fromisoformat(as_of).isoformat()
@@ -227,6 +247,7 @@ def run_screens(db, config_path: Path, as_of: str, output: Path,
     for name in selected:
         spec = config["strategies"][name]
         weights = spec["weights"]
+        relative = _relative_weights(weights)
         all_categories = spec.get("scope", "operating") == "all"
         if all_categories:
             eligible = [row for row in candidates if row["event_evidence"]]
@@ -278,10 +299,9 @@ def run_screens(db, config_path: Path, as_of: str, output: Path,
                                       _percentile(factors[factor], peers, FACTORS[factor]),
                                       "weight": weight, "peers": len(peers)}
             covered = sum(item["weight"] for item in components.values())
-            if not reason and covered + 1e-8 < spec["min_weight_coverage"]:
+            score = None if reason else _weighted_score(components, relative, spec["min_weight_coverage"])
+            if not reason and score is None:
                 reason = "insufficient_factor_coverage"
-            score = (round(sum(item["weight"] * item["percentile"] for item in components.values()) /
-                           covered, 2) if not reason else None)
             result_rows.append(dict(row, factors=factors, score=score, reason=reason,
                                     cohort=cohort_name, components=components, available_weight=round(covered, 4)))
         ranked = sorted((r for r in result_rows if r["score"] is not None),
@@ -291,7 +311,8 @@ def run_screens(db, config_path: Path, as_of: str, output: Path,
         with db:
             db.execute("INSERT INTO screen_runs VALUES(?,?,?,?,?,?,?,?)",
                        (run_id, name, as_of, snapshot_id,
-                        json.dumps({"strategy": spec, "unavailable_strategies":
+                        json.dumps({"strategy": dict(spec, score_version="weighted-percentiles-half-up-v1"),
+                                    "unavailable_strategies":
                                     config.get("unavailable_strategies", {}),
                                     "min_peers": config["min_peers"],
                                     "factor_version": ("annual-us-gaap-v3-filing-recency-v1" if issuer_mode
