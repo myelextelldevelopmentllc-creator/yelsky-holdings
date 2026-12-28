@@ -67,6 +67,23 @@ const cohortDay=s=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
 
 const publishedCohortIds=["NY.GDP.MKTP.KD.ZG","FP.CPI.TOTL.ZG","SL.UEM.TOTL.ZS","SP.POP.TOTL","BN.CAB.XOKA.GD.ZS"];
 
+// Mirror the published domains in scripts/world_indicators.py before a
+// batch is visible to Macro, Atlas, chart studies, or any country export.
+function validWdiObservation(id,value) {
+  if(value===null) return true;
+  if(!Number.isFinite(value)) return false;
+  switch(id) {
+    case "SP.POP.TOTL": return Number.isSafeInteger(value) && value>=0;
+    case "SL.UEM.TOTL.ZS": return value>=0 && value<=100;
+    case "NY.GDP.MKTP.KD.ZG": case "FP.CPI.TOTL.ZG": case "BN.CAB.XOKA.GD.ZS":
+      return Math.abs(value)<=1e6;
+    case "NE.TRD.GNFS.ZS": case "TX.VAL.MRCH.CD.WT": case "TM.VAL.MRCH.CD.WT":
+    case "NY.GDP.MKTP.CD": case "NY.GDP.PCAP.CD":
+      return value>=0 && value<=1e17;
+    default: return Object.hasOwn(countryFundamentals,id); // Private domains checked separately.
+  }
+}
+
 function checkCohortDates(year,known,cutoff) {
   if (!cohortDay(known) || !cohortDay(cutoff) || known>cutoff || typeof year!=="string" ||
       !/^\d{4}$/.test(year) || Number(year)<1900 || Number(year)>2100 || year>=known.slice(0,4))
@@ -90,8 +107,11 @@ function publishedCohort(records,codes,year,known,cutoff,allowed) {
     if (!requested.has(r?.code) || !publishedCohortIds.includes(r.id) || (r.period!==year && r.period!==previous)) continue;
     // Apply the source-date cutoff before deriving both membership and labels.
     if (!cohortDay(r.updated) || r.updated>known || r.updated.slice(0,4)<=r.period) continue;
-    if (r.value!==null && (!Number.isFinite(r.value) || (r.id==="SP.POP.TOTL" && r.value<0) ||
-        (r.id==="SL.UEM.TOTL.ZS" && (r.value<0 || r.value>100)))) throw Error("Invalid annual observation.");
+    // Bound source magnitudes at ingestion. Direct arithmetic callers can
+    // still report an out-of-range difference between finite signed values.
+    if (r.value!==null && (!Number.isFinite(r.value) ||
+        (["SP.POP.TOTL","SL.UEM.TOTL.ZS"].includes(r.id) && !validWdiObservation(r.id,r.value))))
+      throw Error("Invalid annual observation.");
     const key=r.code+"/"+r.id+"/"+r.period;
     if (values.has(key)) throw Error("Duplicate annual measure.");
     values.set(key,r);
@@ -2316,14 +2336,24 @@ function initInternationalAccounts() {
     return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
       Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
   }
-  function parseFiles(payloads) {
+  function parseFiles(payloads,publicData=false) {
+    function count(n) {
+      if(typeof n==="string" && /^[1-9]\d{0,3}$/.test(n)) n=Number(n);
+      return Number.isInteger(n) && n>=1 && n<=5000?n:NaN;
+    }
     const byKey = new Map(), vintages = new Map();
     let skipped = 0, read = 0;
     for (const payload of payloads) {
       if (!Array.isArray(payload) || payload.length !== 2 ||
           !payload[0] || !Array.isArray(payload[1])) throw Error("Invalid WDI response format");
       const [meta, rows] = payload;
-      if (String(meta.sourceid) !== "2" || !validDate(meta.lastupdated))
+      if (publicData) {
+        const perPage=Object.hasOwn(meta,"per_page")?count(meta.per_page):rows.length;
+        if (count(meta.page)!==1 || count(meta.pages)!==1 || count(meta.total)!==rows.length ||
+            !Number.isInteger(perPage) || perPage<rows.length || meta.lastupdated>report.as_of)
+          throw Error("Invalid published WDI page");
+      }
+      if ((meta.sourceid!==2 && meta.sourceid!=="2") || !validDate(meta.lastupdated))
         throw Error("WDI source ID 2 and a valid source update date are required");
       const page = Number(meta.page), pages = Number(meta.pages), total = Number(meta.total);
       if (!Number.isSafeInteger(page) || !Number.isSafeInteger(pages) || page < 1 ||
@@ -2335,15 +2365,16 @@ function initInternationalAccounts() {
         const code = raw?.countryiso3code, id = raw?.indicator?.id;
         if (typeof id !== "string" || !Object.prototype.hasOwnProperty.call(indicators, id))
           throw Error("Unsupported indicator: use a documented WDI series");
-        if (!economies.has(code)) { skipped++; continue; }
+        if (publicData && (id!==rows[0].indicator.id || Object.hasOwn(countryFundamentals,id) ||
+            typeof code!=="string" || !/^[A-Z]{3}$/.test(code) || raw.date>=meta.lastupdated.slice(0,4)))
+          throw Error("Inconsistent published WDI series");
+        if (!publicData && !economies.has(code)) { skipped++; continue; }
         const name = raw.country?.value, period = raw.date, value = raw.value;
         if (typeof name !== "string" || !name.trim() || name.length > 200 ||
             typeof period !== "string" || !/^\d{4}$/.test(period) ||
             Number(period) < 1900 || Number(period) > 2100 ||
             !Object.prototype.hasOwnProperty.call(raw, "value") ||
-            (value !== null && (typeof value !== "number" || !Number.isFinite(value))) ||
-            (value !== null && ["TX.VAL.MRCH.CD.WT","TM.VAL.MRCH.CD.WT","NY.GDP.MKTP.CD","NY.GDP.PCAP.CD","SP.POP.TOTL","SL.UEM.TOTL.ZS"].includes(id) && value < 0) ||
-            (value !== null && id === "SL.UEM.TOTL.ZS" && value > 100))
+            !validWdiObservation(id,value))
           throw Error("Invalid annual observation");
         if (Object.hasOwn(countryFundamentals,id) && (meta.lastupdated>report.as_of ||
             period>=meta.lastupdated.slice(0,4) || (value!==null && (Math.abs(value)>1e15 ||
@@ -2355,13 +2386,15 @@ function initInternationalAccounts() {
         const key = JSON.stringify([code,id,period]);
         const row = {code, name:name.trim(), id, period, value, updated:meta.lastupdated};
         const previous = byKey.get(key);
-        if (previous && JSON.stringify(previous) !== JSON.stringify(row))
+        if (previous && (publicData || JSON.stringify(previous) !== JSON.stringify(row)))
           throw Error("Conflicting duplicate observation");
         byKey.set(key, row);
       }
     }
-    if (!byKey.size) throw Error("No supported economy observations found");
-    return {rows:[...byKey.values()], skipped};
+    // Validate public aggregates too, then exclude them from the country universe.
+    const rows=[...byKey.values()].filter(row=>economies.has(row.code));
+    if (!rows.length) throw Error("No supported economy observations found");
+    return {rows, skipped:skipped+byKey.size-rows.length};
   }
   function setOptions(select, options, preferred) {
     select.replaceChildren(...options.map(([v,l]) => new Option(l,v)));
@@ -2505,11 +2538,7 @@ function initInternationalAccounts() {
       if (body.length>10000000) throw Error();
       const pages=JSON.parse(body);
       if(!Array.isArray(pages)||pages.length>Object.keys(indicators).length) throw Error();
-      const batch=parseFiles(pages);
-      if (!batch.rows.length || batch.rows.some(r=>Object.hasOwn(countryFundamentals,r.id) ||
-          r.updated>report.as_of || r.period>=r.updated.slice(0,4))) throw Error();
-      if (pages.some(([m,rows])=>Number(m.page)!==1 || Number(m.pages)!==1 ||
-          Number(m.total)!==rows.length)) throw Error();
+      const batch=parseFiles(pages,true);
       if(published) {
         const dates=new Map(records.map(r=>[r.id,r.updated]));
         if(batch.rows.some(r=>dates.has(r.id) && r.updated<dates.get(r.id))) throw Error();
