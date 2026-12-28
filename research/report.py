@@ -165,12 +165,26 @@ def _valuation_script(companies: list[dict]) -> str:
         raise ValueError("Missing capitalization receipt table")
     # The reader also runs independently of the publisher. Check both copies
     # before filtering, rather than trusting IDs supplied by the report.
-    reviewed = set(json.loads(approved))
-    keys = [f"{firm['cik']}|{r['period']}|{r['filed']}|{r['accession']}|{r['page']}"
-            for firm in companies for r in firm["rows"]]
-    if len(keys) != len(set(keys)) or not reviewed.issuperset(keys):
-        raise ValueError("Unknown or duplicate capitalization receipt")
-    return before + json.dumps(keys, separators=(",", ":")) + after
+    reviewed = json.loads(approved)
+    visible = set()
+    for firm in companies:
+        cik = firm["cik"]
+        labels = [firm["name"], firm["otherClass"], firm["debtBasis"], firm["debtLabels"]]
+        if cik in visible or reviewed.get(cik) != labels:
+            raise ValueError("Unreviewed capitalization labels")
+        visible.add(cik)
+        for row in firm["rows"]:
+            key = f"{cik}|{row['period']}|{row['filed']}|{row['accession']}|{row['page']}"
+            amounts = [row.get(field) for field in (
+                "shares", "price", "otherShares", "debtParts", "common", "other", "equity", "debt",
+                "cash", "totalMarket", "enterprise", "summaryEquity", "summaryDebt", "summaryCash")]
+            if key in visible or reviewed.get(key) != amounts:
+                raise ValueError("Unreviewed capitalization receipt")
+            visible.add(key)
+    # Emit the independent reference copy and keep the script tag boundary intact.
+    evidence = {key: reviewed[key] for key in sorted(visible)}
+    return before + json.dumps(evidence, separators=(",", ":")).replace("<", "\\u003c") + after
+
 
 
 def _residential_electricity(as_of: str) -> list[dict]:

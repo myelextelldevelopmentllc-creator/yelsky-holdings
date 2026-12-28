@@ -192,3 +192,19 @@ for (const [i,issuer] of data.entries()) {
     if(value==="2026-11-01") assert.throws(()=>bridge(copy,issuer.cik,"2026-11-02"),/validation/);
   }
 }
+
+for (const firm of data) {
+  for (const mutate of [
+    f=>f.debtLabels.reverse(),
+    f=>f.name="Another issuer",
+    f=>f.otherClass="Different shares",
+    f=>f.debtBasis="Adjusted debt",
+    f=>f.rows.at(-1).debtParts.reverse(),
+    f=>{const parts=f.rows.at(-1).debtParts;parts[0]++;parts[1]--;},
+    f=>{const row=f.rows.at(-1);row.shares++;row.otherShares--;},
+  ]) {
+    const copy=JSON.parse(JSON.stringify(firm));
+    mutate(copy);
+    assert.throws(()=>bridge([copy],firm.cik,today),/validation/);
+  }
+}
