@@ -305,18 +305,22 @@ async function openValuation(row){
 // a third-party adjusted close, diluted EPS shares or a different issuer's debt.
 // Reference keys for the reviewed 8-K supplements only. The publisher
 // strips later keys before assembling a report. DOC uses a filing agent.
-const capitalizationKeys=new Set(/*CAPITALIZATION_KEYS*/[
-  "0000726728|2025-03-31|2025-05-05|0000726728-25-000093|19",
-  "0000726728|2025-06-30|2025-08-06|0000726728-25-000129|19",
-  "0000726728|2025-09-30|2025-11-03|0000726728-25-000146|19",
-  "0000726728|2025-12-31|2026-02-24|0000726728-26-000009|20",
-  "0000726728|2026-03-31|2026-05-06|0000726728-26-000028|24",
-  "0000726728|2026-06-30|2026-08-05|0000726728-26-000044|32",
-  "0000726728|2026-09-30|2026-11-02|0000726728-26-000056|32",
-  "0000765880|2026-03-31|2026-05-05|0001628280-26-030561|11",
-  "0000765880|2026-06-30|2026-08-04|0001628280-26-052608|11",
-  "0000765880|2026-09-30|2026-11-02|0001628280-26-068878|11"
-]/*END_CAPITALIZATION_KEYS*/);
+// Check components in printed order. Swapping two debt lines can preserve
+// the reconciled total while changing the meaning of each displayed value.
+const capitalizationReview=Object.freeze(/*CAPITALIZATION_KEYS*/{
+  "0000726728": ["Realty Income Corporation","Common units of Realty Income Limited Partnership held by third parties","Pro-rata debt",["Senior unsecured notes and bonds","Unsecured term loans","Revolvers and commercial paper","Mortgages payable"]],
+  "0000726728|2025-03-31|2025-05-05|0000726728-25-000093|19": [903062,58.01,2682,[23157503,2393940,1701896,702197],52386627,155583,52542210,27955536,319007,80498,80179,52542,27956,319],
+  "0000726728|2025-06-30|2025-08-06|0000726728-25-000129|19": [914285,57.61,2682,[25198035,1956659,1472185,697930],52671959,154510,52826469,29324809,800447,82151,81351,52826,29325,800],
+  "0000726728|2025-09-30|2025-11-03|0000726728-25-000146|19": [919893,60.79,2682,[25087.2,1637.4,1915.5,697.5],55920.3,163,56083.3,29337.6,417.2,85421,85004,56083,29338,417],
+  "0000726728|2025-12-31|2026-02-24|0000726728-26-000009|20": [933975,56.37,2682,[25343.8,1711,1967.8,697.1],52648.2,151.2,52799.4,29719.7,419.4,82519,82100,52799,29720,419],
+  "0000726728|2026-03-31|2026-05-06|0000726728-26-000028|24": [932474,61.18,2682,[25229,2383,2232,697],57049,164,57213,30541,388,87754,87366,57213,30541,388],
+  "0000726728|2026-06-30|2026-08-05|0000726728-26-000044|32": [946202,61.96,2682,[25416.1,2496.7,2556.5,696.2],58626.7,166.2,58792.9,31165.5,534.6,89959,89424,58793,31166,535],
+  "0000726728|2026-09-30|2026-11-02|0000726728-26-000056|32": [950964,54.3,2682,[26788.3,2494.8,1791.4,929.6],51637.3,145.6,51782.9,32004.1,355.8,83787,83431,51783,32004,356],
+  "0000765880": ["Healthpeak Properties, Inc.","Convertible partnership and OP units","Consolidated and joint venture debt",["Consolidated debt","Joint venture debt"]],
+  "0000765880|2026-03-31|2026-05-05|0001628280-26-030561|11": [695263,16.43,13945,[10422772,211936],null,null,11652287,null,null,null,22286995,null,null,null],
+  "0000765880|2026-06-30|2026-08-04|0001628280-26-052608|11": [689465,21.4,13852,[10032186,212248],null,null,15050984,null,null,null,25295418,null,null,null],
+  "0000765880|2026-09-30|2026-11-02|0001628280-26-068878|11": [689536,19.97,13821,[9382345,221768],null,null,14046039,null,null,null,23650152,null,null,null]
+}/*END_CAPITALIZATION_KEYS*/);
 
 function datedValueBridge(archive,cik,cutoff) {
   const iso=v=>typeof v==="string" && /^\d{4}-\d\d-\d\d$/.test(v) &&
@@ -332,11 +336,16 @@ function datedValueBridge(archive,cik,cutoff) {
   if(candidates.length!==1 || !["0000726728","0000765880"].includes(cik) ||
       company.currency!=="USD" || company.ticker!==(realty?"O":"DOC") ||
       !Array.isArray(company.rows) || company.rows.length>120 || !Array.isArray(company.debtLabels) ||
-      company.debtLabels.length!==(realty?4:2)) error();
+      company.debtLabels.length!==(realty?4:2) ||
+      JSON.stringify([company.name,company.otherClass,company.debtBasis,company.debtLabels])!==
+        JSON.stringify(capitalizationReview[cik])) error();
   const periods=new Set(),accessions=new Set(),points=[];
   for(const r of company.rows) {
-    if(!iso(r?.filed) || !iso(r.period) || typeof r.accession!=="string" || !Number.isInteger(r.page) ||
-        !capitalizationKeys.has([cik,r.period,r.filed,r.accession,r.page].join("|"))) error();
+    if(!iso(r?.filed) || !iso(r.period) || typeof r.accession!=="string" || !Number.isInteger(r.page)) error();
+    const key=[cik,r.period,r.filed,r.accession,r.page].join("|");
+    const amounts=[r.shares,r.price,r.otherShares,r.debtParts,r.common,r.other,r.equity,r.debt,r.cash,
+      r.totalMarket,r.enterprise,r.summaryEquity,r.summaryDebt,r.summaryCash];
+    if(JSON.stringify(amounts)!==JSON.stringify(capitalizationReview[key])) error();
     if(r.filed>=cutoff) continue;
     const {period,filed,accession,shares,price,otherShares}=r;
     if(period>filed || periods.has(period) || accessions.has(accession) ||
