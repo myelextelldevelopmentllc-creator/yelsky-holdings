@@ -1847,6 +1847,155 @@ function brokerIndustryCSV(id,through,asOf,measure) {
       v.secOnly && row[0]==="Published total"?v.secOnly:null,v.source,v.issued,v.published,v.reference,v.url,v.publication,v.definitionURL??"",v.definition,v.coverage,v.method,v.review])];
 }
 
+// A shared publication cutoff, with no implied overlap between the underlying
+// firms, instruments, trades or time intervals. Reuse the actual source rows.
+function venueConnections(through,asOf) {
+  const broker=brokerIndustryViews(through,asOf);
+  const studies=secMarketStudies(through,asOf);
+  const result=[];
+  for (const r of broker) {
+    if (!["orders","registered"].includes(r.id)) continue;
+    for(const [label,value] of r.rows) result.push({
+      id:r.id,group:"Broker populations",period:r.period,label,unit:"Firms",value,
+      issued:r.issued,available:r.published,url:r.url,publication:r.publication,
+      reference:r.source+" · "+r.reference,method:"SEC estimate",
+      note:[r.definition,r.coverage,r.method,r.review].join(" ")
+    });
+  }
+  for(const s of studies) {
+    const group=s.id==="quotes" || s.id==="events"?"OTC equities":
+      s.id==="venues"?"Listed off-exchange":"Overnight activity";
+    const scope=s.id==="venues"?
+      "Off-exchange trading in listed stocks. ATS volume is adjusted for odd lots and unidentified venues. The SEC printed levels to two decimal places.":s.note;
+    const add=(row,label,value,unit,method,extra="",period=s.period)=>{
+      result.push({id:s.id,group,period,label,value,unit,method,
+        available:row.available,issued:row.issued,url:row.url,
+        reference:row.reference,publication:row.proof??"",note:[extra,scope].filter(Boolean).join(" ")});
+    };
+    if(s.id==="venues") {
+      for(const [i,unit] of [[1,"Billion shares"],[2,"USD billion"]]) {
+        for(const row of s.rows) add(row,row.cells[0],row.cells[i],unit,"Printed");
+        // The table is printed to hundredths. Do the arithmetic in that scale.
+        const [total,ats,other]=s.rows.map(row=>Math.round(100*row.cells[i]));
+        add(s.rows[0],"Total less components",(total-ats-other)/100,unit,"Calculated",
+          "All off-exchange less ATS and non-ATS estimates. A rounding gap cannot identify unreported activity.");
+      }
+    } else if(s.id==="timing") {
+      for(const row of s.rows) {
+        const [time,shares,value,precision]=row.cells;
+        add(row,time,shares,"% of overnight ATS shares",precision);
+        add(row,time,value,"% of overnight ATS value",precision);
+      }
+    } else if(s.id==="overnight") {
+      for(const row of s.rows) {
+        const [name,unit,level]=row.cells;
+        add(row,name+" · daily average",level,unit,"Reported","All covered venues, including non-ATS.");
+      }
+    } else if(s.id==="quotes") {
+      for(const row of s.rows) {
+        const [name,pct,definition]=row.cells;
+        const bound=name==="Priced quote" || name==="Above $100,000";
+        add(row,name,pct,"% of quoted OTC securities",bound?"Lower bound":"SEC estimate",definition+".");
+      }
+    } else if(s.id==="events") {
+      for(const row of s.rows) {
+        const [date,issuer,event]=row.cells;
+        add(row,issuer,null,"Issuer notice","Filed",s.title+" · "+s.period+". "+event,date);
+      }
+    }
+  }
+  return result.sort((a,b)=>b.available.localeCompare(a.available));
+}
+
+function venueConnectionCSV(through,asOf,filter) {
+  const selected=venueConnections(through,asOf).filter(r=>filter==="All evidence" || r.group===filter);
+  if(!selected.length) throw Error("No eligible venue evidence for this selection.");
+  return [["Report date","Evidence through","Population","Period or event","Measure","Value","Unit",
+    "Basis","Issued or filed","Available","Source","Original","Filing or publication record","Scope"],
+    ...selected.map(r=>[asOf,through,r.group,r.period,r.label,r.value,r.unit,r.method,
+      r.issued,r.available,r.reference,r.url,r.publication,r.note])];
+}
+
+function mountVenueConnections(panel) {
+  const box=tn("details",undefined,"health-section");
+  box.id="venue-connections";
+  box.append(tn("summary","Compare SEC venue, broker and OTC evidence"));
+  panel.append(box);
+  box.ontoggle=()=>{
+    if(!box.open || box.childElementCount>1) return;
+    const controls=tn("div",undefined,"monitor-controls"), output=tn("div"),detail=tn("div");
+    const day=tn("input"),group=tn("select"),status=tn("p",undefined,"val-note");
+    day.type="date";
+    day.max=day.value=report.as_of;
+    for(const [input,label] of [[day,"Venue evidence through"],[group,"Evidence population"]]) {
+      const wrap=tn("label",label+" ");
+      wrap.append(input);
+      controls.append(wrap);
+    }
+    // Keep the chosen population through a rewind, even if the new day has no rows.
+    for(const name of ["All evidence","Broker populations","Listed off-exchange","Overnight activity","OTC equities"])
+      group.add(new Option(name,name));
+    status.setAttribute("role","status");
+    detail.setAttribute("aria-live","polite");
+    const save=tb("Export venue evidence",()=>{
+      draw();
+      if(!save.disabled) terminalCSV(venueConnectionCSV(day.value,report.as_of,group.value),
+        "venue-evidence-"+day.value+".csv");
+    });
+    function draw() {
+      save.disabled=true;
+      output.replaceChildren();
+      detail.replaceChildren();
+      let data;
+      try {
+        data=venueConnections(day.value,report.as_of).filter(r=>group.value==="All evidence" || r.group===group.value);
+      } catch(error) {status.textContent=error.message;return;}
+      if(!data.length) {
+        status.textContent="No published evidence for this population through "+day.value+".";
+        return;
+      }
+      status.textContent=data.length+" rows through "+day.value+" · Historical SEC samples. "+
+        "Firm counts can overlap. Order origins do not establish executions. ATS activity is not a measure of dark pools.";
+      function show(r,button) {
+        for(const item of output.querySelectorAll("button[aria-pressed]"))
+          item.setAttribute("aria-pressed",String(button===item));
+        detail.replaceChildren(tn("strong",r.label+" · "+r.period),tn("p",r.note,"val-note"));
+        const source=tn("p","Issued or filed "+r.issued+" · Eligible "+r.available+" · ","val-note");
+        source.append(documentLink(r.reference,r.url));
+        if(r.publication) source.append(" · ",documentLink(r.id==="events"?"Filing evidence":"Publication record",r.publication));
+        detail.append(source);
+      }
+      let first;
+      const rows=data.map(r=>{
+        const button=tb(r.label,()=>show(r,button));
+        button.setAttribute("aria-pressed","false");
+        button.style.whiteSpace="normal";
+        first??=button;
+        return [button,r.value===null?null:r.value.toLocaleString("en-US",{maximumFractionDigits:2}),
+          r.unit,r.group,r.period,r.method,r.available];
+      });
+      const region=terminalTable(["Measure","Value","Unit","Population","Period or event","Basis","Available"],rows);
+      region.tabIndex=0;
+      region.setAttribute("role","region");
+      region.setAttribute("aria-label","Venue evidence table");
+      region.style.maxHeight="22rem";
+      region.style.overflow="auto";
+      output.append(region);
+      show(data[0],first);
+      if(region.scrollWidth>region.clientWidth) status.textContent+=" Scroll for all columns.";
+      save.disabled=false;
+    }
+    controls.append(save,tb("Reset venue comparison",()=>{
+      day.value=report.as_of;
+      group.selectedIndex=0;
+      draw();
+    }));
+    day.oninput=group.onchange=draw;
+    box.append(controls,status,output,detail);
+    draw();
+  };
+}
+
 function mountBrokerIndustry(panel) {
   const box=tn("details",undefined,"health-section");
   box.id="broker-industry";
@@ -2575,6 +2724,7 @@ function initMarketActivity() {
   mountSECMarketStudies(panel);
   mountBondActivity(panel);
   mountBrokerIndustry(panel);
+  mountVenueConnections(panel);
   mountAgencyIssuance(panel);
   const sources=tn("p",undefined,"val-note"),local=tn("details");
   sources.append(documentLink("FINRA · ATS and non-ATS definitions","https://www.finra.org/filing-reporting/otc-transparency"),
