@@ -11,3 +11,11 @@ The daily studies panel uses observations through the last date in the displayed
 - No adjustment, interpolation, fabricated volume or provider redistribution occurs. The synthetic desktop vector is for reproducibility only. Price rights, source coverage and full live verification remain separate.
 
 Scope covers YEL-TERMINAL-032, 037–044, 046 and 047. See `tests/test_daily_desk.cjs`, `tests/test_price_window.cjs` and `tests/test_daily_studies_desktop.py`.
+
+## Price indices in points
+
+In Charts → Local market data choose Index points. Enter the index name, publisher credit, public HTTPS catalog URL and source edition date. Paste daily `date,open,high,low,close` rows, with or without this header. Values must be positive index points. The edition must cover the last observation and be no later than the report cutoff. Use only authorized observations and their required credit. The browser checks the supplied fields locally and never requests the URL. The citation is user supplied and does not verify publication history.
+
+Apply bars opens the independent index chart. The Series control switches between index and ticker on Candles, OHLC, Area, Line and Drawdown. Changing issuers restores ticker mode. The index has no linked company, benchmark or share volume. OBV and MFI stay blank. Index exports include edition, credit, source and interval. In Drawdown the value is a percentage and OHLC remains in points. Clear bars while targeting Index points to remove that input.
+
+YEL-TERMINAL-041 uses the first high minus low, then each day's maximum of high and previous close less the minimum of low and previous close. Wilder ATR starts at the mean of 14 true ranges. Later values use (13 × prior ATR + current true range) / 14. The cursor uses only daily history through its date, including warm-up before the visible window. A sparse prefix or fewer than 14 observations displays a dash. The main daily table stays at the visible end. No volume is inferred for YEL-TERMINAL-037 studies.

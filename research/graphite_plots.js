@@ -2,10 +2,10 @@
 const GraphitePlots = (() => {
   const finite = Number.isFinite;
   const fields = ["date", "open", "high", "low", "close", "volume"];
-  function parse(text, curve, cutoff) {
+  function parse(text, curve, cutoff, index=false) {
     const lines = text.trim().split(/\r?\n/);
     const columns = lines.shift().toLowerCase().trim();
-    const keys = curve ? ["date", "months", "yield_pct"] : fields;
+    const keys = curve ? ["date", "months", "yield_pct"] : index ? fields.slice(0,5) : fields;
     if (columns !== keys.join(",") || !lines.length || lines.length > 10000)
       throw Error("Expected " + keys.join(",") + " and 1–10,000 rows.");
     const seen = new Set();
@@ -15,7 +15,7 @@ const GraphitePlots = (() => {
       if (cells.length !== keys.length || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
           !finite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date || date > cutoff)
         throw Error("Check the ISO dates, column count and decision cutoff.");
-      const row = {date};
+      const row = index ? {date,volume:null} : {date};
       for (const [i,k] of keys.entries()) if (i) {
         if (!/^-?\d+(\.\d+)?$/.test(cells[i]) || !finite(+cells[i]) || Math.abs(+cells[i]) > 1e15)
           throw Error("Missing or invalid numeric value.");
@@ -25,7 +25,7 @@ const GraphitePlots = (() => {
         if (!Number.isInteger(row.months) || row.months < 1 || row.months > 1200)
           throw Error("Use positive maturities in months.");
       } else if (row.low <= 0 || row.low > Math.min(row.open,row.close) ||
-          row.high < Math.max(row.open,row.close) || row.volume < 0 || !Number.isInteger(row.volume))
+          row.high < Math.max(row.open,row.close) || (!index && (row.volume < 0 || !Number.isInteger(row.volume))))
         throw Error("Invalid OHLC range or share volume.");
       const key = curve ? row.months : date;
       if (seen.has(key)) throw Error("Duplicate observation.");
@@ -35,21 +35,44 @@ const GraphitePlots = (() => {
     if (curve && points.some(p => p.date !== points[0].date)) throw Error("Import one curve date at a time.");
     return points.sort((a,b) => curve ? a.months-b.months : a.date.localeCompare(b.date));
   }
-  function enterBars(text,through) {
+  function enterIndex(text, meta, through) {
+    const validDay=d=>typeof d==="string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && finite(Date.parse(d)) &&
+      new Date(d).toISOString().slice(0,10)===d;
+    if(!validDay(through) || !validDay(meta.date) || meta.date>through)
+      throw Error("Use a source edition date on or before the report cutoff.");
+    function credit(value,max) {
+      if(typeof value!=="string" || !value.trim() || value.length>max ||
+          /^[=+@-]/.test(value.trim()) || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(value))
+        throw Error("Supply a plain index name and publisher credit.");
+      return value.trim();
+    }
+    const name=credit(meta.name,80),publisher=credit(meta.publisher,512);
+    // A printed citation only. No requests, redirects or remote resources.
+    const source=credit(meta.source,512);
+    if(!/^https:\/\/[^\s?#\\]+$/.test(source) || source.includes("@"))
+      throw Error("Use a public HTTPS catalog URL without credentials, query or fragment.");
+    const link=new URL(source);
+    if(!link.hostname || link.username || link.password) throw Error("Check the public source URL.");
+    return {name,publisher,source,date:meta.date,unit:"index points",entered:true,
+      points:entered(text,meta.date,true)};
+  }
+  function enterBars(text,through) {return entered(text,through,false);}
+  function entered(text,through,index) {
+    const columns=index?fields.slice(0,5):fields;
     if (typeof text!=="string" || text.length>2000000 || !text.trim()) throw Error("Supply at most 2 million characters of daily bars.");
     const lines=text.replace(/\r\n?/g,"\n").replace(/\n+$/,"").split("\n");
     const header=lines[0].split(/[,\t]/).map(v=>v.trim().toLowerCase()).join(",");
-    if (header===fields.join(",")) lines.shift();
+    if (header===columns.join(",")) lines.shift();
     if (!lines.length) throw Error("Supply at least one bar.");
     const delimiter=lines[0].includes("\t")?"\t":",";
     const body=lines.map(line=>{
       const cells=line.split(delimiter);
-      if (cells.length!==6 || cells.some(c=>!c.trim() || (delimiter==="\t" && c.includes(","))))
-        throw Error("Use six nonempty columns and plain decimals.");
+      if (cells.length!==columns.length || cells.some(c=>!c.trim() || (delimiter==="\t" && c.includes(","))))
+        throw Error("Use "+columns.length+" nonempty columns and plain decimals.");
       return cells.map(c=>c.trim()).join(",");
     });
-    body.unshift(fields.join(","));
-    return parse(body.join("\n"),false,through);
+    body.unshift(columns.join(","));
+    return parse(body.join("\n"),false,through,index);
   }
   function resample(points, interval) {
     if (interval === "day") return points;
@@ -66,8 +89,8 @@ const GraphitePlots = (() => {
         item.high = Math.max(item.high,p.high);
         item.low = Math.min(item.low,p.low);
         item.close = p.close;
-        item.volume += p.volume;
-        if (!Number.isSafeInteger(item.volume)) throw Error("Volume exceeds precise numeric range.");
+        item.volume = item.volume==null || p.volume==null ? null : item.volume+p.volume;
+        if (item.volume!==null && !Number.isSafeInteger(item.volume)) throw Error("Volume exceeds precise numeric range.");
       }
       lastKey = key;
     }
@@ -87,7 +110,8 @@ const GraphitePlots = (() => {
     const high = window.reduce((a,b)=>a.high>b.high?a:b);
     const low = window.reduce((a,b)=>a.low<b.low?a:b);
     const months = new Map(), pairs = [];
-    let atr = 0;
+    let atr = 0, continuous = true;
+    const atrByDate = new Map(), firstDay=Date.parse(bars[0].date);
     const market = new Map();
     let firstPair=null, lastPair=null, referenceEnd=null;
     for(const point of reference) {
@@ -103,6 +127,10 @@ const GraphitePlots = (() => {
       const tr = Math.max(p.high,close)-Math.min(p.low,close);
       atr = i<14 ? atr+tr : (13*atr+tr)/14;
       if (i===13) atr /= 14;
+      // Same daily cadence as TerminalMath.dailyWindow, over each prefix in linear time.
+      const day=Date.parse(p.date);
+      if (prev && day-Date.parse(prev.date)>7*86400000) continuous=false;
+      atrByDate.set(p.date, i>=13 && continuous && day-firstDay<=i*2*86400000 ? atr : null);
       const r = prev && market.get(prev.date+"/"+p.date);
       if (Number.isFinite(r)) {
         firstPair ??= prev.date;
@@ -135,7 +163,7 @@ const GraphitePlots = (() => {
     const aligned=lastPair===end;
     const beta = aligned && n>=30 && variance>1e-15 ? cov/variance : null;
     return {end, start, high, low, observations:window.length, short:bars[0].date>start,
-      atr:bars.length>=14?atr:null, beta, n, season, seasonalYears, firstPair, lastPair, referenceEnd, aligned};
+      atr:bars.length>=14?atr:null, atrByDate, beta, n, season, seasonalYears, firstPair, lastPair, referenceEnd, aligned};
   }
   // One result per eligible day. The plot cursor reads this prefix, never a
   // shifted value from the future. Resampled bars are only used for display.
@@ -238,7 +266,7 @@ const GraphitePlots = (() => {
     }
     return rows;
   }
-  return {parse, resample, relative, dailyStudies, enterBars, datedIndicators};
+  return {parse, resample, relative, dailyStudies, enterBars, enterIndex, datedIndicators};
 })();
 
 // The public snapshot contains revised observations, not historical vintages.
@@ -334,7 +362,15 @@ function initGraphitePlots() {
   forward.onclick=()=>pan(-1);
   for (const view of ["Financials","Candles","OHLC","Line","Area","Volume","Relative","Sovereign curve",
     "Sector","Correlation","Drawdown","Allocation","Economics","Factors"]) mode.add(new Option(view, view));
-  const revisions={price:0,benchmark:0,curve:0};
+  const revisions={price:0,benchmark:0,curve:0,index:0};
+  const instrument=tn("select"), instrumentLabel=tn("label","Series");
+  instrument.id="gp-instrument";
+  instrument.append(new Option("Ticker","ticker"),new Option("Index","index"));
+  instrumentLabel.append(instrument);
+  mode.closest("label").after(instrumentLabel);
+  const indexViews=["Candles","OHLC","Area","Line","Drawdown"];
+  const indexActive=()=>instrument.value==="index" && indexViews.includes(mode.value);
+  instrument.onchange=()=>{offset=0; refreshGraphitePlots();};
   const local=$("gp-load"), entry=tn("textarea"), kindSelect=tn("select");
   const entryBar=tn("div",undefined,"gp-tools"), instructions=tn("p",undefined,"val-note");
   let entryKey;
@@ -345,30 +381,56 @@ function initGraphitePlots() {
   entry.style.width="100%";
   entry.setAttribute("aria-label","Daily price observations");
   kindSelect.setAttribute("aria-label","Daily price target");
-  kindSelect.append(new Option("Selected ticker","price"),new Option("Reference series","benchmark"));
+  kindSelect.append(new Option("Selected ticker","price"),new Option("Reference series","benchmark"),new Option("Index points","index"));
+  const metadata=tn("div",undefined,"gp-tools");
+  metadata.hidden=true;
+  function field(key,title,type="text") {
+    const label=tn("label",title), el=tn("input");
+    el.id="gp-index-"+key;
+    el.type=type;
+    el.autocomplete="off";
+    el.oninput=beginEntry;
+    label.append(el);
+    metadata.append(label);
+    return el;
+  }
+  const indexName=field("name","Index"), publisher=field("publisher","Attribution"),
+    catalog=field("source","Public catalog","url"), edition=field("date","Edition date","date");
+  edition.max=report.as_of;
   instructions.textContent="Paste USD bars with tabs or commas in date, open, high, low, close, volume order. "+
     "Optional header. Use matching price bases. No splitting, dividend adjustment or missing-day fill is applied.";
+  const priceGuide=instructions.textContent;
   function beginEntry(){
     revisions[kindSelect.value]++;
     local.textContent=entry.value?"Draft only. Apply bars to replace the active series.":"";
   }
   entry.oninput=beginEntry;
-  kindSelect.onchange=()=>{entry.value="";beginEntry();};
+  kindSelect.onchange=()=>{
+    entry.value="";
+    metadata.hidden=kindSelect.value!=="index";
+    instructions.textContent=metadata.hidden ? priceGuide :
+      "Paste daily price index points as date, open, high, low, close. No volume. Include publisher credit, a public HTTPS catalog URL without query and edition date. Private session only. No source fetch or adjustment.";
+    beginEntry();
+  };
   const apply=tb("Apply bars",()=>{
     const kind=kindSelect.value, row=terminalState.selected;
     const key=kind==="price"?entryKey:"benchmark";
-    if (!row || entryKey!==securityKey(row)) {
+    if (kind!=="index" && (!row || entryKey!==securityKey(row))) {
       local.textContent="Select a ticker before entering data.";
       return;
     }
     revisions[kind]++;
     try {
-      const points=GraphitePlots.enterBars(entry.value,report.as_of);
-      inputs.set(key,{name:kind==="price"?"Entered USD bars":"Entered reference",points,entered:true});
+      const input=kind==="index" ? GraphitePlots.enterIndex(entry.value,
+        {name:indexName.value,publisher:publisher.value,source:catalog.value,date:edition.value},report.as_of) :
+        {name:kind==="price"?"Entered USD bars":"Entered reference",
+          points:GraphitePlots.enterBars(entry.value,report.as_of),entered:true};
+      inputs.set(key,input);
+      if(kind!=="benchmark") instrument.value=kind==="index"?"index":"ticker";
       entry.value="";
-      local.textContent=points.length+" entered rows for "+key+".";
+      local.textContent=input.points.length+" entered rows for "+key+".";
       offset=0;
-      if (kind==="price") mode.value="Candles";
+      if (kind!=="benchmark") mode.value="Candles";
       refreshGraphitePlots();
     } catch (error) {
       local.textContent="Entry rejected. "+error.message+" Existing series unchanged.";
@@ -380,11 +442,15 @@ function initGraphitePlots() {
     const key=kind==="price"?entryKey:"benchmark";
     inputs.delete(key);
     entry.value="";
-    local.textContent=kind==="price"?"Selected ticker bars cleared.":"Reference bars cleared.";
+    if(kind==="index"){
+      for(const el of [indexName,publisher,catalog,edition]) el.value="";
+      instrument.value="ticker";
+    }
+    local.textContent=kind==="price"?"Selected ticker bars cleared.":kind==="index"?"Index cleared.":"Reference bars cleared.";
     refreshGraphitePlots();
   });
   entryBar.append(kindSelect,apply,remove);
-  local.before(instructions,entry,entryBar);
+  local.before(instructions,metadata,entry,entryBar);
   for (const kind of ["price","benchmark","curve"]) {
     const input = $("gp-" + kind);
     input.onchange = async () => {
@@ -405,7 +471,10 @@ function initGraphitePlots() {
           origin.value="private";
           mode.value="Sovereign curve";
         }
-        if (kind === "price" && row === terminalState.selected) mode.value = "Candles";
+        if (kind === "price" && row === terminalState.selected) {
+          instrument.value="ticker";
+          mode.value="Candles";
+        }
         refreshGraphitePlots();
       } catch (error) {
         if (id === revisions[kind]) $("gp-load").textContent = "Import rejected. " + error.message + " Existing series unchanged.";
@@ -483,7 +552,8 @@ function initGraphitePlots() {
   }
   let showSeason = false;
   function displayStudies(source,through) {
-    const ref = inputs.get("benchmark");
+    const unit=source.unit || "USD";
+    const ref = source.unit ? null : inputs.get("benchmark");
     const d = GraphitePlots.dailyStudies(source.points,ref?.points || [],through);
     if (!d) return;
     const block = tn("section");
@@ -498,10 +568,10 @@ function initGraphitePlots() {
     const rangeStart=closes.findIndex(p=>p.date>d.start);
     const rangeDense=TerminalMath.dailyWindow(closes,rangeStart);
     const extreme = (p,key) => num(p[key])+" · "+p.date;
-    block.append(tn("h3","Daily studies   /   USD · through "+d.end+" · "+source.name),
+    block.append(tn("h3","Daily studies   /   "+unit+" · through "+d.end+" · "+source.name),
       terminalTable(["Wilder ATR (14)", "52w high · date","52w low · date","Range coverage","Beta · daily","Paired intervals"],
         [[num(daily?d.atr:null),extreme(d.high,"high"),extreme(d.low,"low"),
-          d.observations+" bars"+(d.short?" · short history":"")+(!rangeDense?" · sparse":""),num(paired?d.beta:null),ref?d.n+" · "+ref.name:"Add reference"]]));
+          d.observations+" bars"+(d.short?" · short history":"")+(!rangeDense?" · sparse":""),num(paired?d.beta:null),source.unit?"No benchmark":ref?d.n+" · "+ref.name:"Add reference"]]));
     const latest=terminalTable(["SMA (20)","EMA (20)","RSI (14)","Band low (20)","Band high (20)"],
       [[study("sma",20),study("ema",20),study("rsi",14),study("bb-lower",20),study("bb-upper",20)].map(num)]);
     latest.id="gp-momentum";
@@ -514,9 +584,11 @@ function initGraphitePlots() {
     cursor.id="gp-dated-studies";
     const momentum=terminalTable(["Fast %K (14)","%D (3)","ADX (14)","OBV · shares","MFI (14)","ROC (12) · %"],
       [Array(6).fill(null)]);
-    const cloud=terminalTable(["Ichimoku · USD","Conversion (9)","Base (26)","Span A","Span B (52)","Lagging close"],
+    const cloud=terminalTable(["Ichimoku · "+unit,"Conversion (9)","Base (26)","Span A","Span B (52)","Lagging close"],
       [Array(6).fill(null)]);
-    cursor.append(label,momentum,cloud);
+    const reading=tn("output");
+    reading.id="gp-cursor-atr";
+    cursor.append(label,reading,momentum,cloud);
     block.append(cursor);
     const cells=cursor.querySelectorAll("td");
     let selectedDay;
@@ -524,6 +596,7 @@ function initGraphitePlots() {
       if(selectedDay===date) return;
       selectedDay=date;
       const r=byDay.get(date);
+      reading.textContent="ATR (14) · "+num(d.atrByDate.get(date))+" "+(source.unit?"points":"USD");
       label.textContent="Daily cursor · "+date+" · "+source.name+" · "+(r.from!==source.points[0].date?
         "Restarted after sparse dates · ":"")+"From "+r.from;
       const values=[r.k,r.d,r.adx,r.obv,r.mfi,r.roc,r.conversion,r.base,r.spanA,r.spanB,r.lagClose];
@@ -630,7 +703,7 @@ function initGraphitePlots() {
       return ["Local yield % · " + (curve ? curve.name + " · " + curve.points[0].date : ""),
         (curve?.points || []).map(p=>({date:p.months+" mo",value:p.yield_pct})), "Import one dated sovereign curve."];
     }
-    const source = row && inputs.get(securityKey(row));
+    const source = indexActive() ? inputs.get("index") : row && inputs.get(securityKey(row));
     if (!source) return ["No local price history",[],
       "Local studies and price exports use private OHLCV data."];
     const windowSize=Number(range.value);
@@ -660,7 +733,7 @@ function initGraphitePlots() {
     }
     const inspect=series.length ? displayStudies(source,series.at(-1).date) : null;
     let peak = 0;
-    return [unit + (view === "Volume" ? " · shares" : view === "Drawdown" ? " · security drawdown %" : " · USD"),
+    return [unit + (view === "Volume" ? " · shares" : view === "Drawdown" ? " · security drawdown %" : " · "+(source.unit || "USD")),
       series.map(p => {
         peak = Math.max(peak,p.close);
         return {...p, value:view === "Volume" ? p.volume : view === "Drawdown" ? 100*(p.close/peak-1) : p.close};
@@ -668,17 +741,22 @@ function initGraphitePlots() {
   }
   refreshGraphitePlots = () => {
     output.disabled = back.disabled = forward.disabled = true;
+    output.onclick=null;
     repaint=null;
     host.replaceChildren();
     const view = mode.value, row = terminalState.selected;
     const nextKey=row?securityKey(row):null;
     if (entryKey!==nextKey) {
       entryKey=nextKey;
+      instrument.value="ticker";
       entry.value=local.textContent="";
       revisions.price++;
       revisions.benchmark++;
       $("gp-price").value=$("gp-benchmark").value="";
     }
+    instrumentLabel.hidden=!inputs.has("index") || !indexViews.includes(view);
+    if(instrumentLabel.hidden) instrument.value="ticker";
+    const index=indexActive()?inputs.get("index"):null;
     tools.hidden=view!=="Sovereign curve";
     const published=!tools.hidden && origin.value==="public";
     dateLabel.hidden=reload.hidden=!published;
@@ -692,11 +770,20 @@ function initGraphitePlots() {
     if(key!==previousContext) offset=0;
     previousContext=key;
     average.disabled=!["Candles","OHLC","Line","Area"].includes(view);
-    renderEquityFacts(row);
+    renderEquityFacts(index?null:row);
+    if(index) {
+      const facts=$("gp-facts");
+      facts.hidden=false;
+      facts.append(tn("h3","Price index · points"),tn("strong",index.name),
+        tn("p","Private observations · edition "+index.date+" · unverified"),
+        tn("p",index.publisher),tn("p",index.source),
+        tn("p","No volume, issuer or reference linked. No conversions or dividend adjustment."));
+      for (const child of facts.children) child.style.overflowWrap="anywhere";
+    }
     interval.disabled = range.disabled = !["Candles","OHLC","Line","Area","Volume","Relative","Correlation","Drawdown"].includes(view);
     try {
       const [source,points,missing,inspect] = dataset(view,row);
-      const context = ["Sector","Allocation","Economics","Sovereign curve"].includes(view) ? "" : row?.ticker || "";
+      const context = index ? index.name : ["Sector","Allocation","Economics","Sovereign curve"].includes(view) ? "" : row?.ticker || "";
       status.textContent = [view,context,source,points.length+" observations",points.length ? "" : missing].filter(Boolean).join(" · ");
       if (!points.length) {
         if (["Candles","OHLC","Line","Area","Volume","Relative","Correlation","Drawdown"].includes(view) &&
@@ -736,6 +823,14 @@ function initGraphitePlots() {
         output.onclick=()=>terminalCSV([["observed","checked_utc","source","series","maturity","yield_pct_per_annum"],
           ...points.map(p=>[observed,checked,"https://fred.stlouisfed.org/series/"+p.id,p.id,p.date,p.value])],
           "us-treasury-"+observed+".csv");
+        return;
+      }
+      if(index) {
+        output.onclick=()=>terminalCSV([["cutoff","view","index","unit","edition","publisher","source","interval",
+          "date","value","open","high","low","close"],
+          ...points.map(p=>[report.as_of,view,index.name,view==="Drawdown"?"%":index.unit,
+            index.date,index.publisher,index.source,interval.value,p.date,p.value,p.open,p.high,p.low,p.close])],
+          "graphite-index-"+view.toLowerCase()+".csv");
         return;
       }
       output.onclick = () => terminalCSV([["cutoff","view","symbol","source","label","value","open","high","low","close","volume"],
@@ -830,7 +925,8 @@ function drawGraphitePlot(host, points, view, period, expanded, inspect) {
   const price=["Candles","OHLC","Area","Line"].includes(view);
   const ohlc=view==="Candles"||view==="OHLC";
   const columns=["Volume","Financials","Allocation","Economics","Factors","Sector","Correlation"].includes(view);
-  const base=price?Math.floor(height*.73):bottom;
+  const volume=price && points.every(p=>Number.isFinite(p.volume));
+  const base=volume?Math.floor(height*.73):bottom;
   const format=n=>n.toLocaleString("en-US",{maximumFractionDigits:6});
   const compact=new Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:3});
   svg.setAttribute("viewBox",[0,0,width,height].join(" "));
@@ -854,7 +950,7 @@ function drawGraphitePlot(host, points, view, period, expanded, inspect) {
   if(lo===hi){hi+=1;lo-=1;}
   if(price){const pad=(hi-lo)*.05;lo-=pad;hi+=pad;}
   const x=i=>left+step*(i+.5), y=n=>base-(base-top)*(n-lo)/(hi-lo);
-  const w=Math.min(34,step*.68), volMax=price?Math.max(...points.map(p=>p.volume)):0;
+  const w=Math.min(34,step*.68), volMax=volume?Math.max(...points.map(p=>p.volume)):0;
   const ticks=Math.min(8,Math.floor((base-top)/45));
   const lastY=price?y(points.at(-1).close):Infinity;
   for(let i=0;i<=ticks;i++){
@@ -872,7 +968,7 @@ function drawGraphitePlot(host, points, view, period, expanded, inspect) {
     label(!j?left:j===count-1?right:x(i),height-6,date.length>14?date.slice(0,12)+"…":date,
       !j?"start":j===count-1?"end":"middle","var(--muted)");
   }
-  if(price) {
+  if(volume) {
     rule(left,base+7,right,base+7);
     label(left,base+20,"Volume · shares","start","var(--muted)");
     label(width-4,base+26,compact.format(volMax),"end");
@@ -933,7 +1029,7 @@ function drawGraphitePlot(host, points, view, period, expanded, inspect) {
       const change=i?p.close-points[i-1].close:null;
       if(change!==null) text.append(tn("span",(change>0?"+":"")+format(change)+" vs prior close",
         change>0?"gain":change<0?"loss":""));
-      for(const key of ["open","high","low","close","volume"]) text.append(tn("span",key+" "+format(p[key])));
+      for(const key of ["open","high","low","close","volume"]) if(p[key]!=null) text.append(tn("span",key+" "+format(p[key])));
       if(period) text.append(tn("span","SMA ("+period+") "+(ma[i]===undefined?"—":format(ma[i])),"study"));
     }
     slider.setAttribute("aria-valuetext",Array.from(text.children,c=>c.textContent).join(" · "));
