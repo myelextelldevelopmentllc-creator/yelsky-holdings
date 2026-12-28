@@ -1937,12 +1937,15 @@ function mountVenueConnections(panel) {
       group.add(new Option(name,name));
     status.setAttribute("role","status");
     detail.setAttribute("aria-live","polite");
+    let renderedDay,renderedGroup;
     const save=tb("Export venue evidence",()=>{
-      draw();
+      if(day.value!==renderedDay || group.value!==renderedGroup) draw();
       if(!save.disabled) terminalCSV(venueConnectionCSV(day.value,report.as_of,group.value),
         "venue-evidence-"+day.value+".csv");
     });
     function draw() {
+      renderedDay=day.value;
+      renderedGroup=group.value;
       save.disabled=true;
       output.replaceChildren();
       detail.replaceChildren();

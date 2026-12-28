@@ -60,6 +60,7 @@ def review_width(page, panel, box, width):
     expect(box.locator("a")).to_have_attribute("href", original[-1]["Original"])
     expect(box).to_contain_text("rounding gap")
     spread = capture(8)
+    expect(last).to_have_attribute("aria-pressed", "true")
     assert [r["Value"] for r in spread if r["Basis"] == "Calculated"] == ["0", "0.01"]
     day.fill("2014-03-19")
     empty()
