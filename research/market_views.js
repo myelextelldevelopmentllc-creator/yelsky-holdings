@@ -21,24 +21,29 @@ function macroGroupFor(id) {
       ? "credit"
       : "economy";
 }
+function macroDay(day) {
+  return typeof day === "string" && /^\d{4}-\d\d-\d\d$/.test(day) &&
+    Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
+}
+
 function normalizedMacroPoints(series, mode, range, anchor) {
-  const source =
-      mode === "yoy"
-        ? series.year_over_year_observations || []
-        : series.observations || [],
+  if (typeof anchor !== "string" || !macroDay(anchor.slice(0, 10)) ||
+      (anchor.length !== 10 && !/^.{10}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(anchor)))
+    return [];
+  const end = Date.parse(anchor),
+    start = end - (MACRO_WINDOWS[range] || MACRO_WINDOWS["5y"]) * 86400000,
+    source = mode === "yoy" ? series.year_over_year_observations : series.observations,
     byDate = new Map();
-  for (const point of source)
-    if (
-      /^\d{4}-\d{2}-\d{2}$/.test(point.date) &&
-      Number.isFinite(Date.parse(point.date)) &&
-      Number.isFinite(point.value)
-    )
-      byDate.set(point.date, { date: point.date, value: point.value });
-  for (const date of series.missing_dates || [])
-    if (!byDate.has(date) && /^\d{4}-\d{2}-\d{2}$/.test(date))
-      byDate.set(date, { date, value: null });
-  const end = Date.parse(anchor) || Date.now(),
-    start = end - (MACRO_WINDOWS[range] || MACRO_WINDOWS["5y"]) * 86400000;
+  if (!Number.isFinite(end) || !Array.isArray(source)) return [];
+  for (const point of source) {
+    if (!macroDay(point?.date) || !Number.isFinite(point.value)) continue;
+    const {date, value} = point;
+    const conflict = byDate.has(date) && byDate.get(date).value !== value;
+    byDate.set(date, {date, value: conflict ? null : value});
+  }
+  if (Array.isArray(series.missing_dates))
+    for (const date of series.missing_dates)
+      if (macroDay(date)) byDate.set(date, {date, value: null});
   return [...byDate.values()]
     .filter((p) => Date.parse(p.date) >= start && Date.parse(p.date) <= end)
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -80,7 +85,7 @@ function drawMacroChart(host, series, points, mode) {
     host.append(
       interfaceNode(
         "p",
-        "Too few observations to show a meaningful trend in this range. The latest published value is shown above; choose a longer period for a chart.",
+        "Too few observations in this range. Choose a longer period to check for earlier data.",
         "chart-empty",
       ),
     );
@@ -285,7 +290,416 @@ function drawMacroChart(host, series, points, mode) {
   table.append(wrap);
   host.append(table);
 }
+// End-of-day publisher replay. Only private, explicitly dated observations
+// can support a local-knowledge claim. A service check is never a release.
+const macroReplay = (() => {
+  const definitions = {
+    CUUR0000SA0: ["CPI-U, all items", "1982-84=100", "NSA", "monthly", "cpi"],
+    WPU00000000: ["PPI, all commodities", "1982=100", "NSA", "monthly", "ppi"],
+    CES0000000001: ["Nonfarm payrolls", "thousand jobs", "SA", "monthly", "empsit"],
+    LNS14000000: ["Unemployment", "%", "SA", "monthly", "empsit"],
+    "bea:nipa:real_gdp:qoq_saar": ["Real GDP growth, quarter over quarter", "%", "SAAR", "quarterly", "BEA"],
+    "GC.DOD.TOTL.GD.ZS": ["Central government debt", "% GDP", "Annual", "annual", "WDI"],
+    "GC.BAL.CASH.GD.ZS": ["Cash surplus or deficit", "% GDP", "Annual", "annual", "WDI"],
+    "FP.CPI.TOTL.ZG": ["CPI inflation", "%", "Annual", "annual", "WDI"],
+    "NY.GDP.MKTP.KD.ZG": ["Real GDP growth", "%", "Annual", "annual", "WDI"],
+    "SL.UEM.TOTL.ZS": ["Unemployment · modeled ILO estimate", "%", "Annual", "annual", "WDI"],
+  };
+  for (const [key, maturity] of [["DGS3MO","3M"],["DGS2","2Y"],["DGS10","10Y"],["DGS30","30Y"],["DFF",null]])
+    definitions[key] = [maturity ? "Treasury constant maturity · "+maturity : "Effective federal funds",
+      "%", "NSA", "daily", "H.15"];
+
+  const days = (to, from) => (Date.parse(to) - Date.parse(from)) / 86400000;
+  const maxAge = {daily:7, monthly:75, quarterly:150, annual:730, decision:90};
+  const key = r => [r.code,r.series,r.period].join("|");
+
+  function periodEnd(period, frequency) {
+    if (typeof period !== "string") return null;
+    if (frequency === "daily" || frequency === "decision") return macroDay(period) ? period : null;
+    if (frequency === "annual") return /^(19|20)\d\d$/.test(period) ? period+"-12-31" : null;
+    const match = (frequency === "monthly" ? /^((?:19|20)\d\d)-(0[1-9]|1[0-2])$/ :
+      /^((?:19|20)\d\d)-Q([1-4])$/).exec(period);
+    if (!match) return null;
+    const month = Number(match[2]) * (frequency === "monthly" ? 1 : 3);
+    return new Date(Date.UTC(Number(match[1]),month,0)).toISOString().slice(0,10);
+  }
+
+  function validSource({series, citation, published}, source) {
+    if (typeof citation !== "string" || citation.length > 400) return false;
+    if (source === "WDI") return citation === "https://data.worldbank.org/indicator/"+series;
+    if (source === "H.15") {
+      const root = "https://www.federalreserve.gov/releases/h15/";
+      return citation === root || citation === root+published.replaceAll("-","")+"/";
+    }
+    if (source === "BEA") {
+      const news = "https://www.bea.gov/news/"+published.slice(0,4)+"/";
+      const pdf = "https://www.bea.gov/sites/default/files/"+published.slice(0,7)+"/";
+      return (citation.startsWith(news) && /^gross-domestic-product-[a-z0-9-]+$/.test(citation.slice(news.length))) ||
+        (citation.startsWith(pdf) && /^gdp[a-z0-9-]+\.pdf(?:#page=\d+)?$/.test(citation.slice(pdf.length)));
+    }
+    const stamp = published.slice(5,7)+published.slice(8)+published.slice(0,4);
+    return citation === "https://www.bls.gov/news.release/archives/"+source+"_"+stamp+".htm";
+  }
+
+  function validValue(series, value, source) {
+    if (value === null) return true;
+    if (!Number.isFinite(value) || Math.abs(value) > 1e12) return false;
+    if (Number(value.toFixed(8)) !== value) return false;
+    if (source === "H.15") return Math.abs(value) <= 100 && Math.round(value*100)/100 === value;
+    if (source === "cpi" || source === "ppi") return value > 0;
+    if (series === "CES0000000001" || series === "GC.DOD.TOTL.GD.ZS") return value >= 0;
+    if (series === "LNS14000000" || series === "SL.UEM.TOTL.ZS") return value >= 0 && value <= 100;
+    if (series === "GC.BAL.CASH.GD.ZS") return true;
+    return value >= -100;
+  }
+
+  function parse(text, economies) {
+    const raw = JSON.parse(text);
+    // Flat records have nine scalar fields. Count separators outside strings
+    // to detect duplicate keys that JSON.parse would silently collapse.
+    const tokens = text.replace(/"(?:[^"\\]|\\.)*"/g,"");
+    if (!Array.isArray(raw) || (tokens.match(/:/g) || []).length !== 9*raw.length)
+      throw Error("Use nine distinct fields per release.");
+    // No conversion of tiny values to reported zeros or rounded yield inputs.
+    for (const [literal] of tokens.matchAll(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+      const precision = literal.split(".")[1]?.length ?? 0;
+      if (/[eE]/.test(literal) || precision > 8 ||
+          Number(literal).toFixed(precision) !== literal)
+        throw Error("Use plain numbers with up to eight decimal places and no rounding.");
+    }
+    return read(raw,economies);
+  }
+
+  function read(rows, economies) {
+    if (!Array.isArray(rows) || !rows.length || rows.length > 10000)
+      throw Error("Supply 1–10,000 authorized release rows.");
+    const seen = new Set();
+    return rows.map((r,i) => {
+      const fail = () => { throw Error("Check the series, geography, units, dates and source in row "+(i+1)+"."); };
+      if (typeof r?.series !== "string" || !Object.hasOwn(definitions,r.series) ||
+          Object.keys(r).length !== 9) fail();
+      const [title,unit,adjustment,frequency,source] = definitions[r.series];
+      const end = periodEnd(r.period,frequency);
+      if ((source === "WDI" ? !economies.has(r.code) : r.code !== "USA") ||
+          r.unit !== unit || r.adjustment !== adjustment || !end ||
+          !macroDay(r.published) || !macroDay(r.known) || r.known < r.published ||
+          end > r.published || ((frequency !== "daily" || r.series === "DFF") && end === r.published) ||
+          !validValue(r.series,r.value,source) || !validSource(r,source)) fail();
+      const id = key(r)+"|"+r.published;
+      if (seen.has(id)) throw Error("Duplicate publication for one observation.");
+      seen.add(id);
+      return {...r,title,frequency,end,stage:"Supplied edition"};
+    });
+  }
+
+  function select(book,{through,published,known}) {
+    if (![through,published,known].every(macroDay)) throw Error("Choose valid cutoff days.");
+    const groups = new Map();
+    for (const row of book) {
+      if (row.end > through || row.published > published || (row.known && row.known > known)) continue;
+      const id = key(row);
+      if (!groups.has(id)) groups.set(id,[]);
+      groups.get(id).push(row);
+    }
+    const result = [];
+    for (const history of groups.values()) {
+      history.sort((a,b)=>a.published.localeCompare(b.published));
+      const row = history.at(-1), prior = history.at(-2);
+      const related = (series,period) => groups.get(key({...row,series,period}))
+        ?.reduce((a,b)=>a.published>b.published?a:b).value;
+      const age = days(through,row.end);
+      const revision = row.value != null && prior?.value != null ?
+        Number((row.value-prior.value).toFixed(10)) : null;
+      let slope = null, yoy = null;
+      if (row.series === "DGS10" && row.value !== null) {
+        const two = related("DGS2",row.period);
+        if (two != null) slope = Math.round(100*row.value)-Math.round(100*two);
+      }
+      if (["CUUR0000SA0","WPU00000000"].includes(row.series) && row.value !== null) {
+        const base = related(row.series,(Number(row.period.slice(0,4))-1)+row.period.slice(4));
+        const change = base > 0 ? 100*(row.value/base-1) : NaN;
+        if (Number.isFinite(change)) yoy = Number(change.toFixed(8));
+      }
+      result.push({...row,history,revision,slope,yoy,age,stale:age > maxAge[row.frequency],
+        lag:days(row.published,row.end)});
+    }
+    return result.sort((a,b)=>b.end.localeCompare(a.end) || a.code.localeCompare(b.code) ||
+      a.series.localeCompare(b.series));
+  }
+
+  async function archive(report) {
+    const cutoff = report.as_of, rows = [], issues = [];
+    if (!macroDay(cutoff)) throw Error("Missing report cutoff.");
+    function add(row) {
+      if (row.published > cutoff) return;
+      const end = periodEnd(row.period,row.frequency);
+      rows.push({known:null,code:"USA",...row,end});
+    }
+    // The selected Table 1 contains both levels in one edition. The
+    // November column is not evidence of its first publication date.
+    for (const [period,value] of [["2025-11",324.122],["2025-12",324.054]])
+      add({series:"CUUR0000SA0",title:"BLS CPI-U, all items",unit:"1982-84=100",adjustment:"NSA",
+        frequency:"monthly",stage:"Table 1",published:"2026-01-13",period,value,
+        citation:"https://www.bls.gov/news.release/archives/cpi_01132026.htm"});
+
+    const study = publishedLaborReleases("Total nonfarm",cutoff);
+    for (const line of study.historyView?.rows ?? []) {
+      const [period,measure,stage,value] = line, published = line[9];
+      if (measure !== "Hires") continue;
+      const source = study.sources.get(published);
+      add({series:"JTS000000000000000HIL",title:"BLS nonfarm hires · monthly flow",
+        unit:"thousand hires",adjustment:"SA",frequency:"monthly",period,value,published,
+        stage:source.edition+" · Table 2 · "+stage,citation:source.source});
+    }
+
+    try {
+      const book = await reviewedStateReleases(report.state_releases,cutoff);
+      const {releases,benchmark} = stateQuarterly(cutoff,cutoff,"gdp","","high",stateRates,book);
+      const gdp = {series:"bea:nipa:real_gdp:qoq_saar",title:"BEA real GDP growth, quarter over quarter",
+        unit:"%",adjustment:"SAAR",frequency:"quarterly"};
+      for (const [i,r] of releases.entries()) {
+        add({...gdp,period:r.period.replace(" ","-"),value:benchmark[i],published:r.date,
+          stage:r.issue+" · US benchmark",citation:r.link});
+        // The national revision is printed separately from the state table.
+        if (r.issue === "BEA 26-42")
+          add({...gdp,period:"2026-Q1",value:2.5,published:r.date,
+            stage:r.issue+" · Annual revision",citation:r.source+"#page=8"});
+      }
+    } catch { issues.push("BEA archive unavailable"); }
+
+    for (const r of bankDecisions2025()) {
+      if (r.published >= cutoff) continue;
+      const code = {"ECB":"Euro area","Federal Reserve":"USA","Bank of England":"GBR"}[r.bank];
+      const printed = (r.after/100).toFixed(2)+(r.width ? "–"+((r.after+r.width)/100).toFixed(2) : "");
+      add({code,series:r.bank+":"+r.measure,title:r.bank+" · "+r.measure,frequency:"decision",
+        unit:"%",adjustment:"N/A",period:r.meeting,published:r.published,effective:r.effective,
+        value:r.after/100,printed,stage:"Announcement",citation:r.source});
+    }
+    try {
+      for (const r of officialFxBook(report.fx_reference,cutoff))
+        for (const leg of r.rows) {
+          const pair = leg.denominator+"/"+leg.numerator;
+          add({code:"FX",series:r.source+":"+leg.numerator+"_per_"+leg.denominator,title:r.name+" · "+pair,frequency:"daily",
+            unit:leg.numerator+" per "+leg.denominator,adjustment:"N/A",period:r.observation,
+            value:leg.value === null ? null : Number(leg.value),printed:leg.value,
+            published:r.release,stage:"Reference fixing",citation:r.link});
+        }
+    } catch { issues.push("FX archive unavailable"); }
+    return {rows,issues};
+  }
+
+  // Reuse the validated display rows. Never refetch, cache or export the
+  // FRED-backed diagnostic, and never infer a release from the check time.
+  function snapshot(entries,through) {
+    if (!macroDay(through)) throw Error("Choose a valid snapshot day.");
+    const ids = {CPI:"CUUR0000SA0",PPI:"WPU00000000",payroll:"CES0000000001",
+      unemployment:"LNS14000000",gdp:"bea:nipa:real_gdp:qoq_saar",t3m:"DGS3MO",
+      t2y:"DGS2",t10y:"DGS10",t30y:"DGS30",fedFunds:"DFF"};
+    const rows = [];
+    for (const entry of entries) {
+      if (!Object.hasOwn(ids,entry.id) || !publicSeriesClock(entry.checked) ||
+          entry.checked.slice(0,10) > through) continue;
+      const series = ids[entry.id];
+      const [title,unit,adjustment,frequency,source] = definitions[series];
+      const period = entry.observation.replace("Q","-Q"), end = periodEnd(period,frequency);
+      if (!end || end > entry.checked.slice(0,10) || entry.value === null ||
+          !validValue(series,entry.value,source)) continue;
+      const age = days(through,end);
+      rows.push({series,code:"USA",period,title,unit,adjustment,frequency,age,
+        stale:age > maxAge[frequency],value:entry.value,checked:entry.checked,
+        citation:entry.link,stage:entry.source,slope:null});
+    }
+    const ten = rows.find(r=>r.series==="DGS10");
+    const two = rows.find(r=>r.series==="DGS2");
+    if (ten && two && ten.period === two.period && ten.checked === two.checked)
+      ten.slope = Math.round(100*ten.value)-Math.round(100*two.value);
+    return rows;
+  }
+
+  return {read,parse,select,archive,snapshot};
+})();
+
+function mountMacroReplay(host) {
+  const panel = tn("details",undefined,"connected-panel"), controls = tn("div",undefined,"monitor-controls");
+  panel.id = "macro-replay";
+  panel.style.minWidth = "0";
+  panel.style.overflowWrap = "anywhere";
+  Object.assign(controls.style,{display:"flex",flexWrap:"wrap",alignItems:"end",gap:"8px"});
+  function field(label,tag,type) {
+    const input = tn(tag), wrap = tn("label",label+" ");
+    if (type) input.type = type;
+    input.setAttribute("aria-label",label);
+    wrap.style.maxWidth = input.style.maxWidth = "100%";
+    input.style.display = "block";
+    wrap.append(input);
+    controls.append(wrap);
+    return input;
+  }
+  const mode = field("Replay source","select"), measure = field("Replay series","select");
+  for (const [key,label] of [["archive","Official releases"],["receipt","US indicator check"],
+      ["private","Private release history"]]) mode.add(new Option(label,key));
+  const through = field("Period through","input","date"), published = field("Published by","input","date"),
+    known = field("Known by","input","date");
+  const local = tn("div"), rights = tn("input"), consent = tn("label"), file = tn("input");
+  rights.type = "checkbox";
+  file.type = "file";
+  file.accept = ".json";
+  file.style.maxWidth = "100%";
+  file.setAttribute("aria-label","Private macro releases");
+  consent.append(rights," I have permission to use these aggregate releases.");
+  local.append(tn("p","Use a JSON array of dated editions up to 2 MB. For WDI, first load the economy list in Global Economy. Files stay in this tab. Uncheck to clear.","val-note"),consent,file);
+  const note = tn("p",undefined,"val-note"), status = tn("p",undefined,"val-note"),
+    output = tn("div",undefined,"macro-replay-output");
+  status.setAttribute("role","status");
+  panel.append(tn("summary","Macro release history · dates, lags and revisions"),controls,local,note,status,output);
+  host.append(panel);
+  let book, supplied = [], version = 0, page = 0;
+  const perPage = 20;
+  const number = n => n == null ? "—" : n.toLocaleString("en-US",{maximumFractionDigits:8});
+  const deltaUnit = r => ["%","% GDP"].includes(r.unit) ? "pp" :
+    r.unit.endsWith("=100") ? "index points" : r.unit;
+
+  function observation(r) {
+    const name = tn("div");
+    name.append(tn("strong",r.period+" · "+r.code),tn("div",r.title));
+    name.append(tn("div",r.series,"val-note"));
+    const amount = tn("div",(r.printed ?? number(r.value))+" "+r.unit);
+    amount.append(tn("div",r.frequency+" · "+r.adjustment,"val-note"));
+    if (r.effective) amount.append(tn("div","Effective "+r.effective));
+    if (r.series === "DGS10") amount.append(tn("div","10Y − 2Y · "+(r.slope == null ?
+      "—" : String(r.slope).replace("-","−")+" bp")));
+    if (!r.checked && ["CUUR0000SA0","WPU00000000"].includes(r.series))
+      amount.append(tn("div","Year over year · "+number(r.yoy)+(r.yoy == null ? "" : "%")));
+    const age = (r.stale ? "Stale · " : "Age ")+r.age+" d";
+    const link = connectedLink(r.stage+" ↗",r.citation);
+    name.append(amount);
+    const history = tn("div");
+    history.append(tn("strong",r.checked ? r.checked.slice(0,10) : r.published));
+    if (r.checked) {
+      history.append(tn("div",r.checked.slice(11,19)+" UTC","val-note"),tn("div",age),link);
+      return [name,history];
+    }
+    history.append(tn("div","Lag "+r.lag+" d · "+age,"val-note"));
+    if (r.known) history.append(tn("div","Known "+r.known));
+    if (r.history.length > 1) {
+      const revisions = tn("details");
+      revisions.append(tn("summary",r.history.length+" editions · Δ "+
+        (r.revision == null ? "—" : number(r.revision)+" "+deltaUnit(r))));
+      for (const h of r.history.slice(0,-1)) {
+        const line = tn("div",h.published+" · "+number(h.value)+" "+h.unit+(h.known?" · Known "+h.known:"")+" · ");
+        line.append(connectedLink(h.stage+" ↗",h.citation));
+        revisions.append(line);
+      }
+      history.append(revisions);
+    }
+    history.append(link);
+    return [name,history];
+  }
+
+  function draw(reset = true) {
+    output.replaceChildren();
+    if (reset) page = 0;
+    const receipt = mode.value === "receipt", privateFile = mode.value === "private";
+    const dates = receipt ? [through] : privateFile ? [through,published,known] : [through,published];
+    if (dates.some(d=>!macroDay(d.value) || d.value>d.max)) {
+      status.textContent = "Choose valid days through "+through.max+".";
+      return;
+    }
+    if (mode.value === "archive" && !book) return;
+    const rows = receipt ? macroReplay.snapshot(publicSeriesEvidence,through.value) :
+      macroReplay.select(privateFile ? supplied : book.rows,
+        {through:through.value,published:published.value,known:known.value});
+    const labels = new Map(rows.map(r=>[r.series,r.title]));
+    const previous = measure.value;
+    if (previous && !labels.has(previous)) labels.set(previous,measure.selectedOptions[0].text);
+    measure.replaceChildren(new Option("All eligible series",""));
+    for (const [id,title] of [...labels].sort((a,b)=>a[1].localeCompare(b[1])))
+      measure.add(new Option(title,id));
+    if (labels.has(previous)) measure.value = previous;
+    const result = rows.filter(r=>!measure.value || r.series === measure.value);
+    const warnings = mode.value === "archive" ? book.issues.join(" · ") : "";
+    if (!result.length) {
+      status.textContent = (privateFile && !supplied.length ? "No private release history loaded." :
+        receipt ? "No eligible indicator check. Load indicators or change the date." :
+        "No eligible releases by these dates.")+" "+warnings;
+      return;
+    }
+    const start = page*perPage, visible = result.slice(start,start+perPage);
+    status.textContent = (start+1)+"–"+(start+visible.length)+" of "+result.length+" observations · "+
+      result.filter(r=>r.value == null).length+" missing · "+result.filter(r=>r.stale).length+" stale · "+
+      (receipt ? "No release dates inferred" : "Δ vs previous eligible edition")+" "+warnings;
+    if (result.length > perPage) {
+      const earlier = tb("Older rows",()=>{page++;draw(false);});
+      const later = tb("Newer rows",()=>{page--;draw(false);});
+      earlier.disabled = start+visible.length >= result.length;
+      later.disabled = !page;
+      output.append(later,earlier);
+    }
+    const table = terminalTable(["Observation",receipt ? "Checked" : "Published"],visible.map(observation));
+    table.querySelector("table").style.tableLayout = "fixed";
+    output.append(table);
+  }
+
+  function clearFile() {
+    version++;
+    file.value = "";
+    measure.replaceChildren();
+    supplied = [];
+    file.disabled = !rights.checked;
+    draw();
+  }
+  rights.onchange = clearFile;
+  file.onchange = async () => {
+    const selected = file.files[0];
+    clearFile();
+    const token = version;
+    if (!selected || !rights.checked) return;
+    try {
+      if (selected.size > 2000000) throw Error("Choose a file up to 2 MB.");
+      const text = await selected.text();
+      if (token !== version) return;
+      const economies = new Set(Array.from($("economy-country-a").options,o=>o.value).filter(Boolean));
+      supplied = macroReplay.parse(text,economies);
+      draw();
+    } catch (error) {
+      if (token !== version) return;
+      status.textContent = error instanceof SyntaxError ? "Invalid release JSON." : error.message;
+    }
+  };
+  function resetMode() {
+    const receipt = mode.value === "receipt", privateFile = mode.value === "private";
+    through.max = through.value = receipt ? new Date().toISOString().slice(0,10) : report.as_of;
+    for (const field of [published,known]) field.max = field.value = report.as_of;
+    published.parentElement.hidden = receipt;
+    known.parentElement.hidden = local.hidden = !privateFile;
+    note.textContent = (receipt ?
+      "Latest displayed US series, checked independently of the SEC report. The check must precede the end of the selected UTC day. Effective funds and Treasury yields are reference rates." :
+      privateFile ? "User-supplied dates and attribution are unverified. Apply period end, publication and local knowledge separately. A database update alone cannot date a release." :
+      "Selected publisher history through "+report.as_of+". Cutoffs include the selected day. BEA and policy archives end before the report day. Earlier local knowledge is unknown. Policy decisions use meeting dates. FX is a reference fixing.")+
+      " Age runs from period end. Stale after 7 days for daily series, 75 monthly, 150 quarterly, 730 annual and 90 for decisions.";
+    rights.checked = false;
+    clearFile();
+  }
+  mode.onchange = resetMode;
+  measure.onchange = () => draw();
+  through.oninput = published.oninput = known.oninput = () => draw();
+  document.addEventListener("yelsky-series-evidence",()=>{
+    if (panel.open && mode.value === "receipt") draw();
+  });
+  panel.ontoggle = async () => {
+    if (!panel.open) return;
+    if (book) { draw(); return; }
+    status.textContent = "Checking publisher history…";
+    try {
+      book = await macroReplay.archive(report);
+      if (mode.value === "archive") draw();
+    } catch { status.textContent = "Publisher history unavailable."; }
+  };
+  resetMode();
+}
+
 function renderMacroDashboard() {
+  if ($("official-series") && !$("macro-replay")) mountMacroReplay($("official-series"));
   const host = $("macro-panel"),
     macro = report.macro || { status: "unconfigured" };
   host.replaceChildren();
@@ -367,7 +781,7 @@ function renderMacroDashboard() {
         macro.retrieved_at_utc || report.as_of,
       ),
       valid = points.filter((p) => Number.isFinite(p.value)),
-      latest = valid.at(-1) || [...(mode === "yoy" ? series.year_over_year_observations || [] : series.observations || [])].filter(p => Number.isFinite(p.value)).at(-1),
+      latest = valid.at(-1),
       suffix = macroUnitSuffix(series, mode),
       card = interfaceNode("article", undefined, "macro-chart-card");
     card.dataset.series = series.id;
