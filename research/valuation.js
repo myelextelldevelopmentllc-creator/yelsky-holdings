@@ -10,6 +10,9 @@ function modelProjection(revenue,a,mode='proxy'){
   // The explicit bridge uses the validated revenue path, then replaces every
   // proxy cash flow. A blank, unused proxy never becomes an analyst input.
   const projection=mode==="bridge" && a.fcff_to_nopat==null?{...a,fcff_to_nopat:0}:a;
+  if (a.discount_rate-a.terminal_growth>Number.EPSILON &&
+      showValue(modelRate(a.discount_rate))===showValue(modelRate(a.terminal_growth)))
+    throw Error("The spread is below display precision. Use distinct discount and growth rates.");
   let result=scenarioDCF(revenue,projection);
   const forecast=[];let prior=revenue,pv=0;
   if(mode==='bridge')for(const k of ['da_ratio','capex_ratio','nwc_ratio'])if(!Number.isFinite(a[k])||a[k]<-1||a[k]>2)throw Error('Complete the D&A, capex and incremental working-capital assumptions (−100% to 200%).');
@@ -754,6 +757,7 @@ function renderValuationStudio(){
       sectionsHost.append(valElement('h3','Bull / base / bear DCF scenarios'),valElement('p','Illustrative analyst shifts around your current DCF assumptions: growth ±2 percentage points, operating margin ±2 points, WACC ∓1 point. Terminal growth stays fixed. These are scenarios, not probabilities or return forecasts. Edit base assumptions in Assumptions & forecast.','val-note'));
       const scenarios=result?dcfScenarioSet(row.metrics.revenue,a,mode):[];
       sections=[{title:'DCF scenario comparison',headers:['Scenario','Growth','Operating margin','WACC','Enterprise value ($m)','Equity value ($m)','Per share ($)'],rows:scenarios.map(s=>[s.name,valueCell(s.assumptions.revenue_growth,'percent'),valueCell(s.assumptions.operating_margin,'percent'),modelRate(s.assumptions.discount_rate),valueCell(s.result?.enterprise),valueCell(debtKnown&&s.result?s.result.enterprise-a.net_debt:null),valueCell(debtKnown&&sharesKnown&&s.result?(s.result.enterprise-a.net_debt)/a.shares:null,'price')])},...sections.filter(s=>s.title==='Sensitivity')];
+      if(!scenarios.length) sections=[];
       for(const s of sections)sectionsHost.append(renderFinancialTable(s));for(const s of scenarios.filter(s=>s.error))sectionsHost.append(valElement('p',s.name+': '+s.error,'val-alert'));if(!result)sectionsHost.append(valElement('p','Complete valid DCF assumptions for an eligible company.','val-alert'));
     }
     if(active==='Factor analysis'){

@@ -45,3 +45,10 @@ test("removing the history reference cannot make a chunk summary self-verifying"
   ctx.report.row_chunks=[];
   assert.ok(sections(row).some(s=>s.title==="DCF forecast"));
 });
+test("a spread hidden at the display precision cannot support a terminal value",()=>{
+  for(const mode of ["proxy","bridge"]){
+    const input={...a,discount_rate:3.00000000001/100,terminal_growth:.03,da_ratio:.03,capex_ratio:.05,nwc_ratio:.13};
+    assert.throws(()=>ctx.modelProjection(1000,input,mode),/display precision/);
+    assert.ok(Number.isFinite(ctx.modelProjection(1000,{...input,discount_rate:3.000001/100},mode).enterprise));
+  }
+});
