@@ -1,0 +1,38 @@
+"use strict";
+const assert=require("node:assert/strict"), test=require("node:test");
+const fs=require("node:fs"),vm=require("node:vm");
+const ctx=vm.createContext({TextEncoder, report:{sec_issuers:true,as_of:"2026-11-18"}});
+vm.runInContext(["workbench","valuation"].map(file=>fs.readFileSync("research/"+file+".js","utf8")).join("\n"),ctx);
+const receipt={tag:"Revenues",filed:"2026-11-01",accession:"0000000123-26-000123"};
+const source={cik:"123",period_end:"2026-09-30",metrics:{revenue:1000},history_path:"index-financials/0000000123.json",
+  evidence:{revenue:receipt},model:{warnings:[]},history:[{period_end:"2026-09-30",values:{revenue:1000},evidence:{revenue:{...receipt}}}]};
+const a={revenue_growth:.06,operating_margin:.23,tax_rate:.2,fcff_to_nopat:.8,discount_rate:.0304,
+  terminal_growth:.0301,net_debt:0,shares:100,years:5,ev_ebitda_multiple:10,ebitda_margin:.25};
+const project=ctx.modelProjection(1000,a,"proxy");
+const sections=row=>ctx.financialSections(row,a,project,"proxy",true,true,ctx.report.as_of);
+test("show accurate discount and growth axes including a sub-tenth spread",()=>{
+  const grid=sections(source).find(x=>x.title==="Sensitivity");
+  assert.equal(ctx.showValue(grid.headers[3]),"3.01%");
+  assert.equal(ctx.showValue(grid.rows[2][0]),"3.04%");
+  assert.equal(grid.rows[2][3].v,project.enterprise);
+  assert.equal(grid.rows[2][4].v,null);
+  assert.equal(ctx.showValue(ctx.modelRate(.03000001)),"3.000001%");
+  assert.equal(ctx.showValue(ctx.valueCell(.1,"percent")),"10.0%");
+});
+test("summary and latest independent annual receipt must agree before DCF",()=>{
+  assert.ok(sections(source).some(x=>x.title==="DCF forecast"));
+  for (const change of [
+    r=>r.metrics.revenue*=2,r=>r.history[0].values.revenue--,r=>r.history=[],
+    r=>delete r.history,r=>delete r.evidence,r=>r.history.push({...r.history[0]}),
+    r=>r.period_end="2025-09-30",r=>r.history[0].evidence.revenue.filed="2026-11-18",
+    ...Object.entries({filed:"2026-11-03",accession:"0000000123-26-000124",tag:"SalesRevenueNet",
+      cik:"124",unit:"EUR",currency:"EUR",taxonomy:"ifrs-full",value:1001}).map(([k,v])=>r=>r.evidence.revenue[k]=v)
+  ]){
+    const r=structuredClone(source);
+    change(r);
+    const names=sections(r).map(s=>s.title);
+    assert.ok(names.includes("Income statement"));
+    for (const key of ["DCF forecast","Valuation bridge","Sensitivity","Time-period projections"])
+      assert.ok(!names.includes(key),String(change)+" leaked "+key);
+  }
+});
