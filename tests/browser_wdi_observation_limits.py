@@ -42,7 +42,7 @@ def check(page, origin, width):
 
     expect(status).to_contain_text("snapshot unavailable")
     expect(indicator).to_be_disabled()
-    expect(export).to_be_disabled()
+    expect(export).to_have_count(0)
     good = [series(POP, 12345), series(TRADE, 181.5), series(GROWTH, -2.5)]
     reload(good, "6 unique annual observations")
     indicator.select_option(POP)
