@@ -134,7 +134,8 @@ class WorkbenchTests(unittest.TestCase):
         self.assertAlmostEqual(wb["Assumptions"]["B12"].value, 23 / 120)
         self.assertEqual(wb["Forecast"]["E6"].value, "=E5*Assumptions!$B$5")
         self.assertEqual(wb["Forecast"]["E9"].value, "=E2*Assumptions!$B$12")
-        self.assertEqual(wb["Valuation"]["B9"].value, '=IF(B8>0,B7/B8,"Enter shares")')
+        self.assertEqual(wb["Valuation"]["B9"].value,
+                         '=IF(ISNUMBER(B7),IF(B8>0,B7/B8,"Enter shares"),"Enter net debt")')
         self.assertIn("Assumptions!B11", wb["Valuation"]["B10"].value)
         self.assertEqual(wb["Sources"]["F2"].value, "accession-2026")
         overrides.write_text(json.dumps({"discount_rate": .01, "terminal_growth": .02}))

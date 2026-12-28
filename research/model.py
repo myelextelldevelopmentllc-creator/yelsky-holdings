@@ -6,7 +6,11 @@ import math
 from datetime import date
 from pathlib import Path
 
+from .annual_source_review import bind_annual_observations
+from .comparability import reviewed_statement_matches
+from .filing_notes import with_period_starts
 from .metrics import annual_metrics
+from .report import _disputed_filing_days, _sec_accession, _sec_comparison_omissions, _sec_sales_view
 from .screening import classify_business
 from .sector_models import build_workbook as build_sector_workbook
 
@@ -20,7 +24,7 @@ RANGES = {
 }
 
 
-def _assumptions(values: dict, overrides: Path | None) -> tuple[dict, list[str]]:
+def _assumptions(values: dict, overrides: Path | None, *, workbook=False) -> tuple[dict, list[str]]:
     warnings = []
     revenue, ebit = values["revenue"], values["operating_income"]
     growth = values.get("revenue_growth", .05)
@@ -46,7 +50,8 @@ def _assumptions(values: dict, overrides: Path | None) -> tuple[dict, list[str]]
         net_debt = debt[0] + debt[1] - debt[2]
     else:
         net_debt = 0
-        warnings.append("Net debt defaults to zero; verify debt and cash before interpreting equity value")
+        if not workbook:
+            warnings.append("Net debt defaults to zero; verify debt and cash before interpreting equity value")
     defaults = {"revenue_growth": max(-.2, min(.2, growth)),
                 "operating_margin": ebit / revenue, "tax_rate": effective_tax,
                 "fcff_to_nopat": conversion, "discount_rate": .10,
@@ -54,6 +59,7 @@ def _assumptions(values: dict, overrides: Path | None) -> tuple[dict, list[str]]
                 "ebitda_margin": ebitda_margin,
                 "net_debt": net_debt, "shares": 0, "years": 5}
     warnings.append("Growth, discount rate and terminal growth are editable scenario assumptions")
+    user = {}
     if overrides:
         user = json.loads(Path(overrides).read_text(encoding="utf-8"))
         if not isinstance(user, dict) or set(user) - set(RANGES):
@@ -69,7 +75,55 @@ def _assumptions(values: dict, overrides: Path | None) -> tuple[dict, list[str]]
         raise ValueError("terminal_growth must be lower than discount_rate")
     if defaults["shares"] == 0:
         warnings.append("Per-share value is blank until verified diluted shares are entered")
+    if workbook and None in debt and "net_debt" not in user:
+        defaults["net_debt"] = None
+        warnings.append("Enter verified net debt to calculate equity and per-share values")
     return defaults, warnings
+
+
+def _operating_inputs(db, cik, as_of, metrics):
+    """Reconcile the CLI workbook against retained facts, including local imports."""
+    years = with_period_starts(db, cik, metrics["history"], as_of)
+    years = _sec_sales_view(db, cik, as_of, years)
+    years = bind_annual_observations(db, cik, as_of, years)
+    if not years:
+        raise ValueError("No annual observations available at this cutoff")
+    current = years[0]
+    evidence = current["evidence"]
+    values = current["values"]
+    anchor = evidence.get("revenue", {})
+
+    def aligned(key, *, instant=False):
+        receipt = evidence.get(key)
+        fields = ("accession", "filed", "form") if instant else ("accession", "filed", "form", "start")
+        return (receipt is not None and bool(receipt.get("accession")) and values.get(key) is not None
+                and all(receipt.get(k) == anchor.get(k) for k in fields))
+
+    required = ("revenue", "operating_income", "operating_cash", "capex")
+    if (not all(aligned(key) for key in required) or not anchor.get("start") or values["revenue"] <= 0
+            or values["capex"] < 0 or values.get("free_cash_flow") != values["operating_cash"] - values["capex"]
+            or anchor["accession"] in _disputed_filing_days(years, as_of)):
+        raise ValueError("Model needs matching annual revenue, operating income, cash and nonnegative PP&E payments")
+    start = date.fromisoformat(anchor["start"])
+    if (not 350 <= (date.fromisoformat(current["period_end"]) - start).days + 1 <= 380
+            or not reviewed_statement_matches(cik, current, required, start, as_of)):
+        raise ValueError("Model needs a comparable full fiscal year")
+
+    # Keep separately reported lines visible on Sources. Only supported
+    # combinations can establish an assumption for this statement.
+    inputs = dict(values)
+    for key in ("depreciation_amortization", "pretax_income", "tax_expense"):
+        if (not aligned(key) or not reviewed_statement_matches(cik, current, (key,), start, as_of)
+                or (key == "depreciation_amortization" and values[key] < 0)):
+            inputs.pop(key, None)
+    for key in ("debt_current", "debt_noncurrent", "cash"):
+        if not aligned(key, instant=True):
+            inputs.pop(key, None)
+    omit = _sec_comparison_omissions({"cik": cik, "history": years}, as_of)
+    prior = years[1]["values"].get("revenue") if len(years) > 1 else None
+    if "revenue_growth" not in omit and prior is not None and prior > 0:
+        inputs["revenue_growth"] = values["revenue"] / prior - 1
+    return current, inputs
 
 
 def build_model(db, ticker: str, as_of: str, output: Path,
@@ -104,25 +158,24 @@ def build_model(db, ticker: str, as_of: str, output: Path,
     if category != "operating":
         return build_sector_workbook(listing["ticker"], category, as_of, metrics["period_end"],
                                      values, metrics["evidence"], output, overrides, metrics["prior"])
-    if any(values.get(key) is None for key in
-           ("revenue", "operating_income", "free_cash_flow")) or values["revenue"] <= 0:
-        raise ValueError("Model needs SEC revenue, operating income and cash flow/capex facts")
-    previous_revenue = metrics["prior"].get("revenue")
-    if previous_revenue and previous_revenue > 0:
-        values["revenue_growth"] = values["revenue"] / previous_revenue - 1
-    assumptions, warnings = _assumptions(values, overrides)
+    current, model_inputs = _operating_inputs(db, listing["cik"], as_of, metrics)
+    values = current["values"]
+    assumptions, warnings = _assumptions(model_inputs, overrides, workbook=True)
+    if not _sec_accession(current["evidence"]["revenue"]["accession"]):
+        warnings.append("Local filing identifier. Verify against the SEC filing before use")
     wb = Workbook()
     wb.calculation = CalcProperties(calcMode="auto", fullCalcOnLoad=True)
     sources = wb.active
     sources.title = "Sources"
-    sources.append(["YELSKY HOLDINGS — SEC source facts", "Value / USD", "Period", "SEC tag", "Filed", "Accession"])
+    sources.append(["YELSKY HOLDINGS — SEC source facts", "Value / USD", "Period", "SEC tag", "Filed", "Accession",
+                    "Fiscal start", "Form"])
     source_keys = ["revenue", "operating_income", "net_income", "operating_cash", "capex",
                    "depreciation_amortization", "free_cash_flow", "assets", "liabilities", "cash", "debt_current",
                    "debt_noncurrent", "pretax_income", "tax_expense"]
     for key in source_keys:
-        proof = metrics["evidence"].get(key, {})
+        proof = current["evidence"].get(key, {})
         sources.append([key, values.get(key), metrics["period_end"], proof.get("tag"),
-                        proof.get("filed"), proof.get("accession")])
+                        proof.get("filed"), proof.get("accession"), proof.get("start"), proof.get("form")])
     sources.append(["Issuer", str(listing["security_name"]), "CIK", listing["cik"]])
     sources.append(["As of", as_of, "Universe snapshot", snapshot[0]])
     sources.append(["FCF definition", "Operating cash minus capex; cash flow is not FCFF"])
@@ -131,13 +184,14 @@ def build_model(db, ticker: str, as_of: str, output: Path,
     inputs = wb.create_sheet("Assumptions")
     inputs.append(["Editable scenario inputs", "Value", "Basis"])
     labels = [
-        ("revenue_growth", "Revenue growth", "Prior year change, capped at ±20% by default"),
+        ("revenue_growth", "Revenue growth", "Prior year change, capped at ±20% by default"
+         if "revenue_growth" in model_inputs else "Illustrative 5% default or analyst input. No comparable prior sales"),
         ("operating_margin", "Operating margin", "Latest SEC year"),
         ("tax_rate", "Tax rate", "SEC effective rate or illustrative default"),
         ("fcff_to_nopat", "FCFF / NOPAT", "Proxy from SEC FCF; excludes working capital and financing adjustments"),
         ("discount_rate", "Discount rate", "Editable illustrative scenario"),
         ("terminal_growth", "Terminal growth", "Editable illustrative scenario"),
-        ("net_debt", "Net debt USD", "SEC balances if complete, otherwise zero placeholder"),
+        ("net_debt", "Net debt USD", "Matched SEC balances or analyst input. Enter zero only if verified"),
         ("shares", "Diluted shares", "Enter verified share count for per-share scenario"),
         ("years", "Forecast years", "Generated at workbook creation"),
         ("ev_ebitda_multiple", "Exit EV / EBITDA", "Editable analyst scenario; not a sourced peer multiple"),
@@ -178,19 +232,20 @@ def build_model(db, ticker: str, as_of: str, output: Path,
         ("Terminal value", f"=Forecast!{end}6*(1+Assumptions!B7)/(Assumptions!B6-Assumptions!B7)"),
         ("PV terminal value", f"=B3*Forecast!{end}7"),
         ("Enterprise value scenario", "=B2+B4"),
-        ("Less net debt", "=Assumptions!B8"),
-        ("Equity value scenario", "=B5-B6"),
+        ("Less net debt", '=IF(ISNUMBER(Assumptions!B8),Assumptions!B8,"Enter net debt")'),
+        ("Equity value scenario", '=IF(ISNUMBER(B6),B5-B6,"Enter net debt")'),
         ("Verified diluted shares", "=Assumptions!B9"),
-        ("Scenario value per share", '=IF(B8>0,B7/B8,"Enter shares")'),
+        ("Scenario value per share", '=IF(ISNUMBER(B7),IF(B8>0,B7/B8,"Enter shares"),"Enter net debt")'),
     ]
     valuation.append(["Scenario DCF (USD)", "Formula / value"])
     for item in rows:
         valuation.append(list(item))
     valuation.append(["Exit EV / EBITDA enterprise value",
                       f'=IF(Forecast!{end}9>0,Forecast!{end}9*Assumptions!B11,"EBITDA unavailable")'])
-    valuation.append(["Exit EV / EBITDA equity value", '=IF(ISNUMBER(B10),B10-Assumptions!B8,"")'])
+    valuation.append(["Exit EV / EBITDA equity value",
+                      '=IF(ISNUMBER(B10),IF(ISNUMBER(B6),B10-B6,"Enter net debt"),"EBITDA unavailable")'])
     valuation.append(["Exit EV / EBITDA per share",
-                      '=IF(AND(ISNUMBER(B11),Assumptions!B9>0),B11/Assumptions!B9,"Enter verified shares")'])
+                      '=IF(ISNUMBER(B11),IF(B8>0,B11/B8,"Enter shares"),B11)'])
     valuation.append(["Method", "FCFF proxy = NOPAT × editable conversion ratio; review cash, debt and shares"])
     valuation.append(["Source cutoff", as_of])
 
@@ -218,6 +273,7 @@ def build_model(db, ticker: str, as_of: str, output: Path,
                     cell.number_format = "0.0x"
         if sheet == sources:
             sheet.column_dimensions["F"].width = 28
+            sheet.column_dimensions["G"].width = 16
     for sheet in (forecast, valuation):
         for row in sheet.iter_rows(min_row=2, min_col=2):
             for cell in row:

@@ -58,7 +58,7 @@ def _observations(db, cik, as_of, periods):
         "s.sha256,s.url,s.retrieved_at FROM financial_facts f "
         "LEFT JOIN sources s ON f.source_sha256=s.sha256 "
         "WHERE f.cik=? AND f.taxonomy='us-gaap' AND f.unit='USD' "
-        "AND f.form IN ('10-K','10-K/A') AND f.filed_date<? "
+        "AND f.filed_date<? "
         f"AND f.tag IN ({','.join('?' for _ in tags)}) "
         f"AND f.end_date IN ({','.join('?' for _ in ends)})"
     )
@@ -73,7 +73,7 @@ def _observations(db, cik, as_of, periods):
     ):
         key = (tag, end, accession)
         retained = selected_days.get((tag, end))
-        if retained is None:
+        if retained is None or (key not in selected and form != "10-K/A"):
             continue
         try:
             last = _day(end)
@@ -83,6 +83,12 @@ def _observations(db, cik, as_of, periods):
                 if not start or not 330 <= (last - _day(start)).days <= 380:
                     continue  # A quarter or YTD for the same end is a different duration.
             elif start:
+                continue
+            # Another frame can contradict the form even if the importer
+            # stored it under a distinct key. It may disprove an annual
+            # receipt, but can never supply one.
+            if form not in ("10-K", "10-K/A"):
+                facts[key].add(None)
                 continue
             if key not in selected:
                 # A nonnumeric projection of a conflicting later amendment
