@@ -133,6 +133,24 @@ class IdentityHistoryTests(unittest.TestCase):
         self.assertEqual(self.issuer_name(AFTER), "Correction")
         self.assertEqual(self.issuer_name(), "Original")
 
+    def test_ingest_and_directory_match_export_after_source_reversion(self):
+        from research.batch import latest_candidates
+        from research.listings import build_universe
+
+        revised = {"0": {"ticker": "ABC", "title": "Other issuer", "cik_str": NEW}}
+        database.import_tickers(self.db, revised, receipt(revised, "2026-12-20T00:00:00Z"))
+        self.tickers(AFTER, "Original")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nasdaq, other = root / "nasdaq.txt", root / "other.txt"
+            nasdaq.write_text("Symbol|Security Name|Test Issue|ETF\nABC|ABC Common Stock|N|N\n"
+                              "File Creation Time: 1219202612:00|||\n")
+            other.write_text("ACT Symbol|Security Name|Exchange|ETF|Test Issue\n"
+                             "XYZ|XYZ Common Stock|N|N|N\nFile Creation Time: 1219202612:00||||\n")
+            result = build_universe(self.db, nasdaq, other, root / "universe.csv")
+        self.assertEqual((latest_candidates(self.db, 100), result["sec_snapshot_id"]),
+                         ([OLD, NEW], self.first))
+
     def test_reobserved_ticker_payload_selects_latest_receipt_without_redating_original(self):
         self.tickers(SECOND, "Revised")
         self.assertEqual(self.tickers(AFTER, "Original"), self.first)

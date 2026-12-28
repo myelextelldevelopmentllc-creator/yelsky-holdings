@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import sec_fact_versions
+from .reviewed_temporal import register_utc_key
 
 
 def utcnow() -> str:
@@ -163,6 +164,23 @@ def sync_securities(db: sqlite3.Connection, snapshot_id: str) -> int:
               "provisional_common" if r["classification"] == "candidate_common" else "unverified",
               r["classification"], snapshot_id) for r in rows])
     return len(rows)
+
+
+def latest_ticker_receipt(db):
+    """Resolve the same latest SEC directory across ingestion, listing joins and CSV."""
+    has_names = has_table(db, "issuer_name_observations")
+    register_utc_key(db)
+    # security_observations keeps first sight of a payload. The name ledger
+    # also sees later, byte-identical directory receipts after a revision.
+    repeats = ("""UNION ALL SELECT source_sha256,observed_at
+                  FROM issuer_name_observations WHERE ticker<>''""" if has_names else "")
+    return db.execute(f"""
+        SELECT snapshot_id, observed_at FROM (
+            SELECT snapshot_id,observed_at FROM security_observations WHERE exchange=''
+            {repeats}
+        ) WHERE yelsky_review_utc(observed_at) IS NOT NULL
+        ORDER BY yelsky_review_utc(observed_at) DESC,snapshot_id DESC,observed_at DESC LIMIT 1
+    """).fetchone()
 
 
 def import_tickers(db: sqlite3.Connection, data: dict, metadata: dict) -> dict:

@@ -13,12 +13,11 @@ from pathlib import Path
 
 from .batch import ingest_batch, ingest_candidates
 from .bulk import import_bulk
-from .database import connect, has_table, import_companyfacts, import_submissions, import_tickers
+from .database import connect, has_table, latest_ticker_receipt, import_companyfacts, import_submissions, import_tickers
 from .listings import build_universe, download_directories, export_universe
 from .model import build_model
 from .prices import POLICIES, import_price_csv
 from .report import build_report
-from .reviewed_temporal import register_utc_key
 from .screening import run_screens
 from .sec import SECClient, cik10
 
@@ -112,18 +111,7 @@ def export_snapshot(db, output: Path, snapshot: str | None) -> dict:
     has_names = has_table(db, "issuer_name_observations")
     received = None
     if snapshot is None:
-        register_utc_key(db)
-        # security_observations keeps first sight of a payload. The name ledger
-        # also sees later, byte-identical directory receipts after a revision.
-        repeats = ("""UNION ALL SELECT source_sha256,observed_at
-                      FROM issuer_name_observations WHERE ticker<>''""" if has_names else "")
-        row = db.execute(f"""
-            SELECT snapshot_id, observed_at FROM (
-                SELECT snapshot_id,observed_at FROM security_observations WHERE exchange=''
-                {repeats}
-            ) WHERE yelsky_review_utc(observed_at) IS NOT NULL
-            ORDER BY yelsky_review_utc(observed_at) DESC,snapshot_id DESC,observed_at DESC LIMIT 1
-        """).fetchone()
+        row = latest_ticker_receipt(db)
         if not row:
             raise ValueError("No SEC ticker snapshot exists; run sync-tickers first")
         snapshot, received = row

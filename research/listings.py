@@ -15,7 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-from .database import utcnow, sync_securities
+from .database import utcnow, sync_securities, latest_ticker_receipt
 
 DIRECTORIES = {
     "nasdaq": "https://www.nasdaqtrader.com/dynamic/symdir/nasdaqlisted.txt",
@@ -178,8 +178,7 @@ def classify(row: dict) -> tuple[str, str]:
 
 
 def build_universe(db, nasdaq_path: Path, other_path: Path, output: Path) -> dict:
-    sec = db.execute("SELECT snapshot_id FROM security_observations WHERE exchange='' "
-                     "GROUP BY snapshot_id ORDER BY MAX(observed_at) DESC,snapshot_id DESC LIMIT 1").fetchone()
+    sec = latest_ticker_receipt(db)
     if not sec:
         raise ValueError("Run sync-tickers before build-universe")
     nasdaq, n_hash, n_time = read_directory(nasdaq_path, "nasdaq")
