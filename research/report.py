@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import math
 import os
@@ -135,6 +136,11 @@ def _issuer_capitalization(as_of: str) -> list[dict]:
     """Issuer supplements are an archive, independent of today's eligible stock list."""
     cutoff = date.fromisoformat(as_of)
     archive = json.loads(Path(__file__).with_name("issuer_capitalization.json").read_text(encoding="utf-8"))
+    # Fixed, manually reviewed 8-K exhibits. A change to any source column,
+    # including an earlier filed date, requires review before any cutoff runs.
+    encoded = json.dumps(archive, sort_keys=True, separators=(",", ":")).encode()
+    if hashlib.sha256(encoded).hexdigest() != "93845c231f0f1a13194f8f6dba31ef3d8490c4c982d7eda4f29745388d0c9a18":
+        raise ValueError("Expected the reviewed capitalization archive")
     result = []
     for company in archive:
         rows = []
@@ -148,6 +154,23 @@ def _issuer_capitalization(as_of: str) -> list[dict]:
         if rows:
             result.append({**company, "rows": rows})
     return result
+
+
+def _valuation_script(companies: list[dict]) -> str:
+    """Include only eligible filing identities, even in the reader's reference table."""
+    script = Path(__file__).with_name("valuation.js").read_text(encoding="utf-8")
+    before, begin, body = script.partition("/*CAPITALIZATION_KEYS*/")
+    approved, end, after = body.partition("/*END_CAPITALIZATION_KEYS*/")
+    if not begin or not end:
+        raise ValueError("Missing capitalization receipt table")
+    # The reader also runs independently of the publisher. Check both copies
+    # before filtering, rather than trusting IDs supplied by the report.
+    reviewed = set(json.loads(approved))
+    keys = [f"{firm['cik']}|{r['period']}|{r['filed']}|{r['accession']}|{r['page']}"
+            for firm in companies for r in firm["rows"]]
+    if len(keys) != len(set(keys)) or not reviewed.issuperset(keys):
+        raise ValueError("Unknown or duplicate capitalization receipt")
+    return before + json.dumps(keys, separators=(",", ":")) + after
 
 
 def _residential_electricity(as_of: str) -> list[dict]:
@@ -1034,7 +1057,7 @@ def build_report(db, output: Path, as_of: str, price_csv: Path | None = None,
     template = template.replace("/*GRAPHITE_CODE*/", graphite.replace("/*ATLAS_DATA*/null", atlas))
     template = template.replace("/*INTERFACE_CODE*/", (Path(__file__).parent / "interface.js").read_text(encoding="utf-8"))
     template = template.replace("/*WORKBENCH_CODE*/", (Path(__file__).parent / "workbench.js").read_text(encoding="utf-8"))
-    template = template.replace("/*VALUATION_CODE*/", (Path(__file__).parent / "valuation.js").read_text(encoding="utf-8"))
+    template = template.replace("/*VALUATION_CODE*/", _valuation_script(data.get("issuer_capitalization", [])))
     template = template.replace("/*BRAIN_CODE*/", (Path(__file__).parent / "brain.js").read_text(encoding="utf-8"))
     template = template.replace("/*BRAIN_DECISION_CODE*/", (Path(__file__).parent / "brain_decision.js").read_text(encoding="utf-8"))
     template = template.replace("/*MARKET_QUESTIONS_CODE*/", (Path(__file__).parent / "market_questions.js").read_text(encoding="utf-8"))

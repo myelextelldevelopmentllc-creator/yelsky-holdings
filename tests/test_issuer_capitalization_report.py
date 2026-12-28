@@ -3,11 +3,24 @@ import json
 from pathlib import Path
 import tomllib
 import unittest
+from unittest.mock import patch
 
-from research.report import build_report
+from research.report import _issuer_capitalization, build_report
 
 
 class IssuerCapitalizationReport(unittest.TestCase):
+    def test_unreviewed_receipt_is_not_published(self):
+        src = Path(__file__).resolve().parents[1] / "research/issuer_capitalization.json"
+        for i in (0, 1):
+            for key, value in [("filed", "2026-11-01"), ("page", 5), ("price", 24.02),
+                               ("accession", "0000000000-26-000023")]:
+                with self.subTest(company=i, field=key):
+                    raw = json.loads(src.read_text(encoding="utf-8"))
+                    raw[i]["rows"][-1][key] = value
+                    with patch.object(Path, "read_text", return_value=json.dumps(raw)):
+                        with self.assertRaisesRegex(ValueError, "reviewed capitalization"):
+                            _issuer_capitalization("2026-11-02")
+
     def test_exclusive_filing_dates(self):
         from test_research import ResearchTests
         case = ResearchTests()
@@ -43,6 +56,10 @@ class IssuerCapitalizationReport(unittest.TestCase):
                         self.assertLessEqual(point["period"], point["filed"])
                         self.assertIn(f"/data/{int(firm['cik'])}/", point["index"])
                         self.assertIn(point["accession"].replace("-", ""), point["exhibit"])
+                # The script must not leak the reviewed key for a later disclosure.
+                if day <= "2026-11-02":
+                    self.assertNotIn("0000726728-26-000056", html)
+                    self.assertNotIn("0001628280-26-068878", html)
                 if day == "2026-12-20":
                     self.assertEqual(records[0]["rows"][-1]["enterprise"], 83431)
                     self.assertEqual(records[1]["rows"][-1]["enterprise"], 23650152)

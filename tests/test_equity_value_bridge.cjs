@@ -163,3 +163,32 @@ for (const model of [{ticker:"AAPL",cik:"0000320193"},{ticker:"MSFT",cik:"000078
   assert.equal(view[5].children.length,0);
 }
 console.log("Dated SEC equity, pro-rata cash, debt, partnership units, rounding and issuer changes passed.");
+
+// These are reviewed supplements, not an arbitrary collection of plausible EDGAR URLs.
+for (const [i,issuer] of data.entries()) {
+  const last=issuer.rows.at(-1);
+  for (const row of issuer.rows) {
+    const offset=issuer.rows.indexOf(row);
+    assert.equal(eligible(issuer.cik,row.filed).length,offset);
+    const after=new Date(Date.parse(row.filed)+86400000).toISOString().slice(0,10);
+    assert.equal(eligible(issuer.cik,after).at(-1).accession,row.accession);
+  }
+  for (const alt of ["0000000000"+last.accession.slice(10),last.accession.slice(0,-6)+"000000",
+      data[1-i].rows.at(-1).accession,last.accession.slice(0,-6)+"950222"]) {
+    const copy=JSON.parse(JSON.stringify(data));
+    const r=copy[i].rows.at(-1);
+    for(const field of ["index","exhibit"])
+      r[field]=r[field].replace(r.accession.replaceAll("-",""),alt.replaceAll("-","")).replace(r.accession,alt);
+    r.accession=alt;
+    assert.throws(()=>bridge(copy,issuer.cik,today),/validation/);
+    assert.throws(()=>bridge([copy[i]],issuer.cik,today),/validation/);
+  }
+  for(const [key,value] of [["filed","2026-11-01"],["filed","2026-11-03"],["page",last.page+1]]) {
+    const copy=JSON.parse(JSON.stringify(data));
+    const row=copy[i].rows.at(-1);
+    row[key]=value;
+    if(key==="page") row.exhibit=row.exhibit.replace(/#page=\d+$/,"#page="+value);
+    assert.throws(()=>bridge(copy,issuer.cik,today),/validation/);
+    if(value==="2026-11-01") assert.throws(()=>bridge(copy,issuer.cik,"2026-11-02"),/validation/);
+  }
+}

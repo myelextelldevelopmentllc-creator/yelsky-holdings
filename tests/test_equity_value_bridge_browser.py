@@ -1,4 +1,5 @@
 """Check actual filed issuer tables in a built report over loopback."""
+import json
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -29,6 +30,17 @@ class EquityValueBridgeBrowser(unittest.TestCase):
         folder = case.path / "site"
         folder.mkdir()
         build_report(case.db, folder / "index.html", "2026-12-20", external_data=True)
+        # Corrupt only the archived input. Leave the published reference keys intact.
+        html = (folder / "index.html").read_text(encoding="utf-8")
+        before, tail = html.split("const report=", 1)
+        payload, after = tail.split(";\nconst $", 1)
+        altered = json.loads(payload)
+        latest = next(f for f in altered["issuer_capitalization"] if f["ticker"] == "DOC")["rows"][-1]
+        self.assertEqual(latest["filed"], "2026-11-02")
+        latest["filed"] = "2026-11-01"
+        packet = json.dumps(altered, separators=(",", ":")).replace("<", "\\u003c")
+        (folder / "backdated.html").write_text(before + "const report=" + packet + ";\nconst $" + after,
+                                              encoding="utf-8")
         with sync_playwright() as pw:
             if not Path(pw.chromium.executable_path).exists():
                 self.skipTest("requires Playwright Chromium")
@@ -37,7 +49,7 @@ class EquityValueBridgeBrowser(unittest.TestCase):
                 thread.start()
                 try:
                     browser = pw.chromium.launch()
-                    for width in (390, 1280, 1440, 1920, 2560, 3440):
+                    for width in (320, 390, 1280, 1440, 1920, 2560, 3440):
                         with self.subTest(width=width):
                             self.check(browser, f"http://127.0.0.1:{server.server_port}/", width)
                     browser.close()
@@ -100,6 +112,13 @@ class EquityValueBridgeBrowser(unittest.TestCase):
                 expect(panel.get_by_role("status")).to_contain_text(cik)
                 expect(panel.locator("a")).to_have_count(0)
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+2"))
+            page.goto(origin + "backdated.html#models")
+            page.wait_for_function("window.yelskyReportReady === true")
+            panel.locator("summary").click()
+            date.fill("2026-11-02")
+            expect(panel.get_by_role("status")).to_contain_text("failed validation")
+            expect(panel.locator("table, a")).to_have_count(0)
+            expect(issuer).to_be_disabled()
             self.assertEqual(errors, [])
         finally:
             page.close()

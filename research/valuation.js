@@ -303,6 +303,21 @@ async function openValuation(row){
 }
 // Filed supplemental tables only. No series is backfilled with a later release,
 // a third-party adjusted close, diluted EPS shares or a different issuer's debt.
+// Reference keys for the reviewed 8-K supplements only. The publisher
+// strips later keys before assembling a report. DOC uses a filing agent.
+const capitalizationKeys=new Set(/*CAPITALIZATION_KEYS*/[
+  "0000726728|2025-03-31|2025-05-05|0000726728-25-000093|19",
+  "0000726728|2025-06-30|2025-08-06|0000726728-25-000129|19",
+  "0000726728|2025-09-30|2025-11-03|0000726728-25-000146|19",
+  "0000726728|2025-12-31|2026-02-24|0000726728-26-000009|20",
+  "0000726728|2026-03-31|2026-05-06|0000726728-26-000028|24",
+  "0000726728|2026-06-30|2026-08-05|0000726728-26-000044|32",
+  "0000726728|2026-09-30|2026-11-02|0000726728-26-000056|32",
+  "0000765880|2026-03-31|2026-05-05|0001628280-26-030561|11",
+  "0000765880|2026-06-30|2026-08-04|0001628280-26-052608|11",
+  "0000765880|2026-09-30|2026-11-02|0001628280-26-068878|11"
+]/*END_CAPITALIZATION_KEYS*/);
+
 function datedValueBridge(archive,cik,cutoff) {
   const iso=v=>typeof v==="string" && /^\d{4}-\d\d-\d\d$/.test(v) &&
     Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0,10)===v;
@@ -320,11 +335,12 @@ function datedValueBridge(archive,cik,cutoff) {
       company.debtLabels.length!==(realty?4:2)) error();
   const periods=new Set(),accessions=new Set(),points=[];
   for(const r of company.rows) {
-    if(!iso(r?.filed)) error();
+    if(!iso(r?.filed) || !iso(r.period) || typeof r.accession!=="string" || !Number.isInteger(r.page) ||
+        !capitalizationKeys.has([cik,r.period,r.filed,r.accession,r.page].join("|"))) error();
     if(r.filed>=cutoff) continue;
     const {period,filed,accession,shares,price,otherShares}=r;
-    if(!iso(period) || period>filed || periods.has(period) || accessions.has(accession) ||
-        typeof accession!=="string" || !/^\d{10}-\d{2}-\d{6}$/.test(accession) ||
+    if(period>filed || periods.has(period) || accessions.has(accession) ||
+        !/^\d{10}-\d{2}-\d{6}$/.test(accession) ||
         accession.slice(11,13)!==filed.slice(2,4) || r.form!=="8-K" || r.attachment!=="99.2") error();
     periods.add(period);
     accessions.add(accession);
