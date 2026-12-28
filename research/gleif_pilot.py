@@ -22,8 +22,10 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def build_search_url(query, *, policy=POLICY, page_size=10):
+def build_search_url(query, *, policy=None, page_size=10):
     """Build only the exact reviewed name filter and page parameters."""
+    if policy is None:
+        policy = POLICY
     if not isinstance(query, str):
         raise ProviderBlocked('invalid_query')
     query = ' '.join(query.split())
@@ -83,10 +85,16 @@ def normalize(payload, *, query, retrieved_at, page_size=10):
             'linking_policy': 'Search results are candidates only; human confirmation is required before an LEI is linked to a YELSKY issuer.'}
 
 
-def fetch_candidates(db, query, *, policy=POLICY, opener=None, clock=None,
+def fetch_candidates(db, query, *, policy=None, opener=None, clock=None,
                      page_size=10):
     """One rights-gated, quota-reserved GET. No retries, redirects, or auto-linking."""
     now = clock() if clock else datetime.now(timezone.utc)
+    if policy is None:
+        policy = POLICY
+    if policy.enabled is not True:
+        raise ProviderBlocked('disabled')
+    if policy != POLICY:
+        raise ProviderBlocked('policy_mismatch')
     url = build_search_url(query, policy=policy, page_size=page_size)
     reserve_request(db, policy, url=policy.url, purpose='internal_research', now=now)
     opener = opener or build_opener(_NoRedirect()).open
@@ -140,24 +148,62 @@ def save_snapshot(result, cache_path):
 
 def read_status(cache_path, *, now=None):
     """Return safe status only; cached entity candidates remain private."""
-    if not POLICY.enabled:
+    if POLICY.enabled is not True:
         return {'status': 'disabled', 'source': 'GLEIF',
                 'reason': 'endpoint schema verification pending', 'candidate_count': 0}
-    path = Path(cache_path)
+    if (POLICY.purpose != 'internal_research' or not isinstance(POLICY.rights_evidence, str)
+            or not POLICY.rights_evidence.strip()):
+        return {'status': 'blocked', 'source': 'GLEIF',
+                'reason': 'incomplete_policy', 'candidate_count': 0}
+    if POLICY.free_access_verified is not True:
+        return {'status': 'blocked', 'source': 'GLEIF',
+                'reason': 'free_access_unverified', 'candidate_count': 0}
     try:
-        if path.stat().st_size > POLICY.max_bytes:
+        current = datetime.now(timezone.utc) if now is None else now
+        if not isinstance(current, datetime) or current.utcoffset() is None:
+            raise ValueError('timezone_required')
+        current = current.astimezone(timezone.utc)
+        if current >= POLICY.expires_at:
+            return {'status': 'blocked', 'source': 'GLEIF',
+                    'reason': 'review_expired', 'candidate_count': 0}
+        with Path(cache_path).open('rb') as stream:
+            raw = stream.read(POLICY.max_bytes + 1)
+        if len(raw) > POLICY.max_bytes:
             return {'status': 'unavailable', 'source': 'GLEIF', 'reason': 'cache_size_limit'}
-        data = json.loads(path.read_text(encoding='utf-8'))
+        data = json.loads(raw.decode('utf-8'))
         retrieved = datetime.fromisoformat(data['retrieved_at'])
-        current = now or datetime.now(timezone.utc)
-        if retrieved.tzinfo is None or current.tzinfo is None:
-            raise ValueError()
-        age_hours = (current.astimezone(timezone.utc)-retrieved.astimezone(timezone.utc)).total_seconds()/3600
-        return {'status': 'available' if 0 <= age_hours <= POLICY.max_cache_age_hours else 'stale',
-                'source': 'GLEIF', 'candidate_count': len(data['candidates']),
-                'retrieved_at': data['retrieved_at'], 'source_updated': data.get('source_updated'),
-                'attribution': data['attribution'], 'terms_url': data['terms_url']}
-    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+        if retrieved.utcoffset() is None or retrieved > current:
+            raise ValueError('invalid_receipt')
+        updated = data.get('source_updated')
+        if updated is not None:
+            if not isinstance(updated, str):
+                raise ValueError('invalid_update')
+            stamp = datetime.fromisoformat(updated.replace('Z', '+00:00'))
+            if (stamp.utcoffset() is None or stamp > retrieved
+                    or not re.fullmatch(r'[0-9T:.+Z -]{19,35}', updated)):
+                raise ValueError('invalid_update')
+        # Public health must never echo unverified cache text or the query.
+        expected = normalize({'data': []}, query='', retrieved_at=data['retrieved_at'])
+        for field in ('attribution', 'source', 'source_url', 'terms_url'):
+            if data[field] != expected[field]:
+                raise ValueError('unexpected_source')
+        candidates = data['candidates']
+        if not isinstance(candidates, list) or len(candidates) > POLICY.max_page_size:
+            raise ValueError('invalid_candidates')
+        seen = set()
+        for row in candidates:
+            if (not re.fullmatch(r'[A-Z0-9]{20}', row['lei']) or row['lei'] in seen
+                    or row['retrieved_at'] != data['retrieved_at'] or row['query'] != data['query']
+                    or row['source_url'] != SOURCE_PAGE
+                    or not isinstance(row['legal_name'], str) or not row['legal_name'].strip()):
+                raise ValueError('invalid_candidate')
+            seen.add(row['lei'])
+        age = current - retrieved.astimezone(timezone.utc)
+        return {'status': 'available' if age.total_seconds() <= POLICY.max_cache_age_hours * 3600 else 'stale',
+                'source': 'GLEIF', 'candidate_count': len(candidates),
+                'retrieved_at': retrieved.isoformat(), 'source_updated': updated,
+                'attribution': expected['attribution'], 'terms_url': TERMS_URL}
+    except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
         return {'status': 'unconfigured', 'source': 'GLEIF', 'candidate_count': 0}
 
 

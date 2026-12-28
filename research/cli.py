@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .batch import ingest_batch, ingest_candidates
 from .bulk import import_bulk
-from .database import connect, import_companyfacts, import_submissions, import_tickers
+from .database import connect, has_table, latest_ticker_receipt, import_companyfacts, import_submissions, import_tickers
 from .listings import build_universe, download_directories, export_universe
 from .model import build_model
 from .prices import POLICIES, import_price_csv
@@ -108,15 +108,26 @@ def parser() -> argparse.ArgumentParser:
 
 
 def export_snapshot(db, output: Path, snapshot: str | None) -> dict:
+    has_names = has_table(db, "issuer_name_observations")
+    received = None
     if snapshot is None:
-        row = db.execute("SELECT snapshot_id FROM security_observations WHERE exchange='' "
-                         "GROUP BY snapshot_id ORDER BY MAX(observed_at) DESC,snapshot_id DESC LIMIT 1").fetchone()
+        row = latest_ticker_receipt(db)
         if not row:
             raise ValueError("No SEC ticker snapshot exists; run sync-tickers first")
-        snapshot = row[0]
-    records = db.execute("SELECT s.cik,s.ticker,i.name,s.source,s.observed_at,s.classification "
-                         "FROM security_observations s JOIN issuers i USING(cik) "
-                         "WHERE s.snapshot_id=? AND s.exchange='' ORDER BY s.ticker,s.cik", (snapshot,)).fetchall()
+        snapshot, received = row
+    # Explicit hashes retain their original observation. Do not backfill a
+    # pre-ledger snapshot or a disputed title with today's issuer name.
+    title = "NULL"
+    if has_names:
+        title = """(SELECT CASE WHEN COUNT(*)=1 THEN MIN(n.name) END
+                    FROM issuer_name_observations n
+                    WHERE n.cik=s.cik AND n.source_sha256=s.snapshot_id
+                      AND n.ticker=s.ticker AND n.observed_at=COALESCE(:stamp,s.observed_at))"""
+    records = db.execute(f"""
+        SELECT s.cik,s.ticker,{title},s.source,COALESCE(:stamp,s.observed_at),s.classification
+        FROM security_observations s
+        WHERE s.snapshot_id=:snapshot AND s.exchange='' ORDER BY s.ticker,s.cik
+    """, {"stamp": received, "snapshot": snapshot}).fetchall()
     if not records:
         raise ValueError("Snapshot has no SEC ticker observations")
     output.parent.mkdir(parents=True, exist_ok=True)

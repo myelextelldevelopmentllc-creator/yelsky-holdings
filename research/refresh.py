@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -33,19 +35,71 @@ def _promote(staging: Path, site: Path) -> None:
         raise
 
 
-def validate_site_assets(site: Path, max_bytes: int = 25 * 1024 * 1024) -> dict:
-    """Reject an undeployable snapshot before replacing the last good local site."""
-    largest = 0
-    count = 0
-    for path in site.rglob("*"):
-        if not path.is_file():
+_ISSUER_FILES = frozenset({
+    "_headers", "index.html", "index.csv", "design.css", "filing-index.json",
+    "market-evidence.json", "relationship-candidates.json", "world-indicators.json",
+    "openfigi-review.html", "openfigi-review.js", "AI_USER_GUIDE.md",
+    "INVESTMENT_DECISION_TEMPLATE.md", "PASSION_PROJECT_PLAYBOOK.md",
+    "PROJECT_OVERVIEW.md", "SAMPLE_RESEARCH_CASE.md",
+})
+
+
+def _inventory(site, max_bytes, *, issuer_only=False):
+    """Digest sorted relative names and file bytes, excluding the manifest itself."""
+    if site.is_symlink() or not site.is_dir():
+        raise ValueError("Invalid publication directory")
+    digest = hashlib.sha256()
+    largest = count = 0
+    for path in sorted(site.rglob("*")):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise ValueError("Only regular files and directories may be published")
+        if path.is_dir():
             continue
         size = path.stat().st_size
         if size > max_bytes:
             raise ValueError(f"Asset {path.relative_to(site)} is {size} bytes; maximum is {max_bytes}. Keeping previous site")
         largest = max(largest, size)
         count += 1
-    return {"file_count": count, "largest_file_bytes": largest, "max_file_bytes": max_bytes}
+        if path != site / "refresh.json":
+            name = path.relative_to(site).as_posix()
+            if issuer_only and name not in _ISSUER_FILES and not re.fullmatch(
+                    r"(?:index-data/chunk-[0-9]{4,5}|index-financials/[0-9]{10})\.json", name):
+                raise ValueError("Unexpected file in SEC-only publication")
+            digest.update(name.encode("utf-8") + b"\0")
+            with path.open("rb") as stream:
+                digest.update(hashlib.file_digest(stream, "sha256").digest())
+    return digest.hexdigest(), {"file_count": count, "largest_file_bytes": largest, "max_file_bytes": max_bytes}
+
+
+def seal_publication(site: Path) -> None:
+    """Bind the final static tree after World Bank enrichment, before staging."""
+    digest, sizes = _inventory(site, 25 * 1024 * 1024, issuer_only=True)
+    path = site / "refresh.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    required = ("index.html", "index.csv", "_headers", "world-indicators.json")
+    if (manifest.get("release_policy") != "sec_issuers_v1" or "assets_sha256" in manifest
+            or sizes["file_count"] > 20000 or not all((site / name).is_file() for name in required)):
+        raise ValueError("Expected a newly built SEC publication with its final assets")
+    manifest["assets_sha256"] = digest
+    stream = tempfile.NamedTemporaryFile("w", dir=site.parent, encoding="utf-8", delete=False)
+    staging = Path(stream.name)
+    try:
+        with stream:
+            json.dump(manifest, stream, allow_nan=False, indent=2)
+        staging.replace(path)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def validate_site_assets(site: Path, max_bytes: int = 25 * 1024 * 1024) -> dict:
+    """Check both upload limits and SEC artifact parity with the staged manifest."""
+    digest, sizes = _inventory(site, max_bytes)
+    path = site / "refresh.json"
+    if path.is_file():
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        if manifest.get("release_policy") == "sec_issuers_v1" and manifest.get("assets_sha256") != digest:
+            raise ValueError("SEC publication assets differ from the manifest")
+    return sizes
 
 
 def build_contained_report(db, staging: Path, as_of: str) -> dict:

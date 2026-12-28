@@ -22,7 +22,7 @@ class FakeResponse:
 
 class GscpiPilotTests(unittest.TestCase):
     def test_vintages_are_preserved_and_missing_values_skipped(self):
-        result = parse_csv(FIXTURE, retrieved_at=datetime.now(timezone.utc).isoformat())
+        result = parse_csv(FIXTURE, retrieved_at=NOW.isoformat())
         self.assertEqual(result['latest_vintage'], '2026-11-01')
         self.assertEqual(len(result['rows']), 3)
         self.assertEqual(len(result['latest_rows']), 2)
@@ -47,12 +47,12 @@ class GscpiPilotTests(unittest.TestCase):
         db.close()
 
     def test_private_snapshot_round_trip(self):
-        result = parse_csv(FIXTURE, retrieved_at=datetime.now(timezone.utc).isoformat())
+        result = parse_csv(FIXTURE, retrieved_at=NOW.isoformat())
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'cache.json'
             db = sqlite3.connect(':memory:')
             store_snapshot(db, result, path)
-            health = status(db, path)
+            health = status(db, path, now=NOW)
             self.assertEqual(health['status'], 'available')
             self.assertEqual(health['latest_value'], 1.2)
             self.assertEqual(health['vintage_observations'], 3)
@@ -60,13 +60,13 @@ class GscpiPilotTests(unittest.TestCase):
 
     def test_cache_status_turns_stale_at_registry_age_limit(self):
         from datetime import timedelta
-        retrieved = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+        retrieved = (NOW - timedelta(days=8)).isoformat()
         snapshot = parse_csv(FIXTURE, retrieved_at=retrieved)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'cache.json'
             db = sqlite3.connect(':memory:')
             store_snapshot(db, snapshot, path)
-            self.assertEqual(status(db, path)['status'], 'stale')
+            self.assertEqual(status(db, path, now=NOW)['status'], 'stale')
             db.close()
 
 

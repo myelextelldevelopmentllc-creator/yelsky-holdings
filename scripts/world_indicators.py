@@ -44,7 +44,7 @@ def _check_value(code, value):
         raise ValueError("Invalid WDI domain")
 
 
-def normalize(payload, code):
+def normalize(payload, code, *, recovery=False):
     if (code not in INDICATORS or not isinstance(payload, list) or len(payload) != 2
             or not isinstance(payload[0], dict) or not isinstance(payload[1], list)):
         raise ValueError("Unexpected WDI response")
@@ -59,6 +59,9 @@ def normalize(payload, code):
     edition = date.fromisoformat(updated)
     if edition > TODAY:
         raise ValueError("Future WDI edition")
+    # A valid December backup still contains the year that rolled out on Jan 1.
+    # Validate the original window before trimming, never accept it from the live API.
+    first_year = (edition.year if recovery else TODAY.year) - 10
     unique = {}
     for raw in rows:
         if (not isinstance(raw, dict) or not isinstance(raw.get("country"), dict)
@@ -70,7 +73,7 @@ def normalize(payload, code):
         # An unreported cell still has a year. A source update cannot supply
         # any part of the calendar year in which it was published.
         if (not isinstance(period, str) or not re.fullmatch("20[0-9]{2}", period)
-                or not TODAY.year - 10 <= int(period) < edition.year):
+                or not first_year <= int(period) < edition.year):
             raise ValueError("Invalid annual WDI period")
         # Retain aggregate codes for the existing geography filter in Macro.
         if (not isinstance(iso, str) or not re.fullmatch("[A-Z]{3}", iso)
@@ -79,6 +82,8 @@ def normalize(payload, code):
         _check_value(code, value)
         unique[iso,period] = {"indicator":{"id":code},"country":{"value":name.strip()},
                               "countryiso3code":iso,"date":period,"value":value}
+    if recovery:
+        unique = {k: v for k, v in unique.items() if int(k[1]) >= TODAY.year - 10}
     if not any(r["value"] is not None for r in unique.values()):
         raise ValueError("Empty series")
     return [{"page":1,"pages":1,"total":len(unique),"sourceid":"2","lastupdated":updated},list(unique.values())]
@@ -189,7 +194,7 @@ def previous(path):
         result={}
         for page in pages:
             code=page[1][0]["indicator"]["id"]
-            checked = normalize(page, code)
+            checked = normalize(page, code, recovery=True)
             if code in result or not _recoverable(checked):
                 return {}
             result[code] = checked
@@ -222,7 +227,9 @@ def build(path,backup=None):
                     page = None
                     print("WDI rejected", code, "invalid edition")
             if code in cached and (not page or not _recoverable(page)
-                                   or page[0]["lastupdated"] < cached[code][0]["lastupdated"]):
+                                   or page[0]["lastupdated"] <= cached[code][0]["lastupdated"]):
+                if page and page[0]["lastupdated"] == cached[code][0]["lastupdated"] and page != cached[code]:
+                    print("WDI changed without a new edition", code, "retaining reviewed observations")
                 page=cached[code]
                 print("WDI retained",code,page[0]["lastupdated"])
             if page:
@@ -239,4 +246,14 @@ def build(path,backup=None):
 
 
 if __name__ == "__main__":
-    build(Path("data/site/world-indicators.json"),Path("data/wdi-backup/world-indicators.json"))
+    from research.refresh import seal_publication, validate_site_assets
+    from scripts.site_health import validate_manifest
+
+    site = Path("data/site")
+    build(site / "world-indicators.json", Path("data/wdi-backup/world-indicators.json"))
+    if (site / "refresh.json").is_file():
+        manifest = json.loads((site / "refresh.json").read_text())
+        if manifest.get("release_policy") == "sec_issuers_v1":
+            validate_manifest(manifest)
+            seal_publication(site)
+            validate_site_assets(site)

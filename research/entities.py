@@ -8,10 +8,10 @@ from __future__ import annotations
 from .reviewed_temporal import register_utc_key, reviewed_instant, utc_key
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from .database import utcnow
+from .database import ISSUER_NAME_SCHEMA, has_table, utcnow
 
 TABLES = (
     "entity_registry",
@@ -23,8 +23,11 @@ TABLES = (
     "listing_identifier_assignments",
     "instrument_listing_assignments",
     "instrument_issuer_assignments",
+    "listing_review_slots",
+    "issuer_review_labels",
 )
 DDL = (
+    ISSUER_NAME_SCHEMA,
     "CREATE TABLE IF NOT EXISTS entity_registry ("
     "entity_id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('issuer','listing')), "
     "created_at TEXT NOT NULL)",
@@ -96,6 +99,33 @@ DDL = (
     "UNIQUE(instrument_id,issuer_entity_id,valid_from,valid_until,first_known_at,source))",
     "CREATE INDEX IF NOT EXISTS idx_instrument_issuer_lookup ON "
     "instrument_issuer_assignments(instrument_id,public_available_at,first_known_at)",
+    # Freeze the slot when a new assignment is first reviewed. A legacy
+    # slot-only CIK is a review label, never a replacement for a directory.
+    """CREATE TABLE IF NOT EXISTS listing_review_slots (
+         assignment_id TEXT PRIMARY KEY REFERENCES listing_identifier_assignments(assignment_id),
+         ticker TEXT NOT NULL, exchange TEXT NOT NULL, snapshot_id TEXT NOT NULL, legacy_cik TEXT)""",
+    """CREATE TRIGGER IF NOT EXISTS capture_listing_review_slot
+       AFTER INSERT ON listing_identifier_assignments BEGIN
+         INSERT INTO listing_review_slots
+         SELECT NEW.assignment_id, s.ticker, s.exchange, s.last_seen_snapshot_id,
+                CASE WHEN NOT EXISTS (
+                    SELECT 1 FROM listing_observations WHERE snapshot_id=s.last_seen_snapshot_id
+                ) THEN s.cik END
+         FROM securities s WHERE s.security_id=NEW.security_id;
+       END""",
+    # No backfill from today's issuer or security projections. A retry of an
+    # existing assignment must never change what was captured at review.
+    """CREATE TABLE IF NOT EXISTS issuer_review_labels (
+         assignment_id TEXT PRIMARY KEY REFERENCES instrument_issuer_assignments(assignment_id),
+         name TEXT NOT NULL, updated_at TEXT NOT NULL)""",
+    """CREATE TRIGGER IF NOT EXISTS capture_issuer_review_label
+       AFTER INSERT ON instrument_issuer_assignments BEGIN
+         INSERT INTO issuer_review_labels
+         SELECT NEW.assignment_id, i.name, i.updated_at
+         FROM entity_issuer_links l JOIN issuers i USING(cik)
+         WHERE l.entity_id=NEW.issuer_entity_id AND i.name<>i.cik
+           AND NOT EXISTS (SELECT 1 FROM issuer_name_observations n WHERE n.cik=i.cik);
+       END""",
 )
 
 
@@ -431,6 +461,73 @@ def resolve_instrument_identifier(db: sqlite3.Connection, scheme: str, value: st
     return [dict(row) for row in db.execute(query + ' ORDER BY a.assignment_id', params)]
 
 
+def _valid_cik(value):
+    return (isinstance(value, str) and len(value) == 10 and value.isascii()
+            and value.isdigit() and value != "0000000000")
+
+
+def _listing_context(db, row, cutoff):
+    """Require the same observed CIK from the review to the query snapshot.
+
+    A slot gap, tied contradictory snapshots or an intervening reuse cannot
+    transfer an old FIGI to a different issuer. Keep the assignment itself.
+    """
+    row["cik_snapshot_ids"] = []
+    row["cik_observed_at"] = None
+    slot = None
+    if has_table(db, "listing_review_slots"):
+        slot = db.execute("SELECT ticker,exchange,snapshot_id,legacy_cik FROM listing_review_slots "
+                          "WHERE assignment_id=?", (row["assignment_id"],)).fetchone()
+    if slot:
+        row["ticker"], row["exchange"], legacy_snapshot, legacy_cik = slot
+    else:
+        # Older assignments predate review labels. Recover only a unique
+        # immutable ticker/venue observation, never the current security.
+        slots = db.execute("""
+            SELECT DISTINCT value,scope FROM entity_identifiers
+            JOIN entity_listing_links USING(entity_id)
+            WHERE security_id=? AND scheme='TICKER' AND yelsky_review_utc(observed_at)<=?
+        """, (row["security_id"], cutoff)).fetchall()
+        if len(slots) != 1:
+            row["ticker"] = row["exchange"] = None
+            return None, "missing_slot"
+        row["ticker"], row["exchange"] = slots[0]
+        legacy_snapshot = legacy_cik = None
+    # Compare the last snapshot available by the review with all later
+    # snapshots through the cutoff. A retrospective review cannot extend it.
+    early = min(cutoff, utc_key(row["reviewed_at"]))
+    observations = db.execute("""
+        SELECT yelsky_review_utc(s.created_at) AS stamp, s.snapshot_id, o.cik
+        FROM listing_snapshots s LEFT JOIN listing_observations o
+          ON s.snapshot_id=o.snapshot_id AND o.ticker=? AND o.exchange=?
+        WHERE yelsky_review_utc(s.created_at)<=?
+        ORDER BY stamp DESC,s.snapshot_id
+    """, (row["ticker"], row["exchange"], cutoff))
+    boundary = None
+    candidates = set()
+    legacy = False
+    for stamp, snapshot, cik in observations:
+        if boundary and stamp < boundary:
+            break
+        if row["cik_observed_at"] is None:
+            row["cik_observed_at"] = stamp
+        if stamp == row["cik_observed_at"]:
+            row["cik_snapshot_ids"].append(snapshot)
+        if stamp <= early:
+            boundary = stamp
+        if snapshot == legacy_snapshot and legacy_cik and cik is None:
+            cik, legacy = legacy_cik, True
+        candidates.add(cik)
+    if not boundary or None in candidates:
+        return None, "missing_observation"
+    if len(candidates) != 1:
+        return None, "conflicting_ciks"
+    cik = candidates.pop()
+    if not _valid_cik(cik):
+        return None, "invalid_cik"
+    return cik, "review_label" if legacy else "observed"
+
+
 def resolve_listing_identifier(db: sqlite3.Connection, scheme: str, value: str, *,
                                as_of_public: str, as_of_known: str, as_of_valid: str,
                                scope: str | None = None) -> list[dict]:
@@ -438,15 +535,23 @@ def resolve_listing_identifier(db: sqlite3.Connection, scheme: str, value: str, 
     public = utc_key(_timestamp(as_of_public, required=True))
     known = utc_key(_timestamp(as_of_known, required=True))
     valid = utc_key(_timestamp(as_of_valid, required=True))
-    query = ('SELECT a.*,s.ticker,s.exchange,s.cik FROM listing_identifier_assignments a '
-        'JOIN securities s USING(security_id) WHERE a.scheme=? AND a.value=? '
-        'AND yelsky_review_utc(a.public_available_at)<=? AND yelsky_review_utc(a.first_known_at)<=?  AND yelsky_review_utc(a.public_available_at)<=yelsky_review_utc(a.first_known_at) AND yelsky_review_utc(a.first_known_at)<=yelsky_review_utc(a.first_known_at) AND yelsky_review_utc(a.first_known_at)<=yelsky_review_utc(a.reviewed_at) AND yelsky_review_utc(a.reviewed_at)<=? '
+    query = ('SELECT a.* FROM listing_identifier_assignments a '
+        'WHERE a.scheme=? AND a.value=? '
+        'AND yelsky_review_utc(a.public_available_at)<=? AND yelsky_review_utc(a.first_known_at)<=? '
+        'AND yelsky_review_utc(a.public_available_at)<=yelsky_review_utc(a.first_known_at) '
+        'AND yelsky_review_utc(a.first_known_at)<=yelsky_review_utc(a.reviewed_at) '
+        'AND yelsky_review_utc(a.reviewed_at)<=? '
         "AND ((a.valid_from_status='open') OR (a.valid_from_status='known' AND yelsky_review_utc(a.valid_from)<=?)) "
         "AND ((a.valid_until_status='open') OR (a.valid_until_status='known' AND yelsky_review_utc(a.valid_until)>?))")
     params: list = [scheme, value.strip().upper(), public, known, known, valid, valid]
     if scope is not None:
         query += ' AND a.scope=?'; params.append(scope)
-    return [dict(row) for row in db.execute(query + ' ORDER BY a.assignment_id', params)]
+    results = []
+    for record in db.execute(query + ' ORDER BY a.assignment_id', params):
+        row = dict(record)
+        row["cik"], row["cik_basis"] = _listing_context(db, row, min(public, known, valid))
+        results.append(row)
+    return results
 
 
 def resolve_listing_instruments(db: sqlite3.Connection, security_id: int, *,
@@ -470,6 +575,49 @@ def resolve_listing_instruments(db: sqlite3.Connection, security_id: int, *,
         (security_id,known,public,known,known,valid,valid))]
 
 
+def _issuer_label(db, row, cutoff):
+    """Names are source observations, not intervals of legal validity."""
+    records = ()
+    if has_table(db, "issuer_name_observations"):
+        records = db.execute("""
+            SELECT yelsky_review_utc(observed_at) AS stamp, name, source_sha256
+            FROM issuer_name_observations WHERE cik=? AND yelsky_review_utc(observed_at)<=?
+            ORDER BY stamp DESC,source_sha256
+        """, (row["cik"], cutoff))
+    stamp = None
+    names, sources = set(), set()
+    for observed, name, source in records:
+        if stamp and observed != stamp:
+            break
+        stamp = observed
+        names.add(name)
+        sources.add(source)
+    row["issuer_name_observed_at"] = stamp
+    row["issuer_name_source_sha256s"] = sorted(sources)
+    if len(names) == 1:
+        return names.pop(), "observed"
+    if names:
+        return None, "conflicting_names"
+    captured = None
+    if has_table(db, "issuer_review_labels"):
+        captured = db.execute("SELECT name,updated_at FROM issuer_review_labels WHERE assignment_id=?",
+                              (row["assignment_id"],)).fetchone()
+    if captured:
+        label, updated = captured
+        # Legacy date-only labels are local annotations of the reviewed
+        # link. Do not invent a source publication or an intraday time.
+        through = min(utc_key(row["reviewed_at"]), cutoff)
+        if len(updated) == 10:
+            try:
+                if date.fromisoformat(updated).isoformat() == updated and updated < through[:10]:
+                    return label, "review_label"
+            except ValueError:
+                pass
+        elif (instant := utc_key(updated)) and instant <= through:
+            return label, "review_label"
+    return None, "missing_observation"
+
+
 def resolve_instrument_issuers(db: sqlite3.Connection, instrument_id: str, *,
                                as_of_public: str, as_of_known: str, as_of_valid: str) -> list[dict]:
     """Return reviewed issuer links at separate public, known, and validity cutoffs."""
@@ -477,10 +625,11 @@ def resolve_instrument_issuers(db: sqlite3.Connection, instrument_id: str, *,
     public = utc_key(_timestamp(as_of_public, required=True))
     known = utc_key(_timestamp(as_of_known, required=True))
     valid = utc_key(_timestamp(as_of_valid, required=True))
-    query = ('SELECT a.*,l.cik,i.name AS issuer_name FROM instrument_issuer_assignments a '
+    query = ('SELECT a.*,l.cik '
+        'FROM instrument_issuer_assignments a '
         'JOIN instrument_registry r USING(instrument_id) '
         'JOIN entity_issuer_links l ON l.entity_id=a.issuer_entity_id '
-        'JOIN issuers i ON i.cik=l.cik WHERE a.instrument_id=? '
+        'WHERE a.instrument_id=? '
         'AND yelsky_review_utc(r.created_at)<=? '
         'AND yelsky_review_utc(a.public_available_at)<=? '
         'AND yelsky_review_utc(a.first_known_at)<=? '
@@ -489,6 +638,13 @@ def resolve_instrument_issuers(db: sqlite3.Connection, instrument_id: str, *,
         'AND yelsky_review_utc(a.reviewed_at)<=? '
         "AND ((a.valid_from_status='open') OR (a.valid_from_status='known' AND yelsky_review_utc(a.valid_from)<=?)) "
         "AND ((a.valid_until_status='open') OR (a.valid_until_status='known' AND yelsky_review_utc(a.valid_until)>?))")
-    return [dict(row) for row in db.execute(query + ' ORDER BY a.assignment_id',
-        (instrument_id,known,public,known,known,valid,valid))]
+    results = []
+    for record in db.execute(query + ' ORDER BY a.assignment_id',
+                             (instrument_id, known, public, known, known, valid, valid)):
+        row = dict(record)
+        if not _valid_cik(row["cik"]) or _entity_id("issuer", row["cik"]) != row["issuer_entity_id"]:
+            continue  # A reassigned bridge cannot redirect an existing review.
+        row["issuer_name"], row["issuer_name_basis"] = _issuer_label(db, row, min(public, known, valid))
+        results.append(row)
+    return results
 

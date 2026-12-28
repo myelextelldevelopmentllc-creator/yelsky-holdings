@@ -5,14 +5,45 @@ monitor. A denial is never evidence of freshness. No credentials are accepted.
 """
 import json
 import math
+import re
 import os
 import sys
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 MAX_MANIFEST = 1024 * 1024
+
+
+def _validate_issuer_receipts(data, generated):
+    """Check provenance independently of the age of the rendered HTML."""
+    for key in ("snapshot_id", "ticker_map_sha256", "submissions_zip_sha256",
+                "companyfacts_zip_sha256", "source_commit", "build_commit"):
+        length = 40 if key.endswith("_commit") else 64
+        value = data.get(key)
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{%d}" % length, value):
+            raise ValueError("Invalid SEC input or revision identity")
+    try:
+        cutoff = date.fromisoformat(data["as_of"])
+        retrieved = datetime.fromisoformat(data["retrieved_at"])
+        latest = data["latest"]
+        days = [date.fromisoformat(latest[k]) for k in ("filings", "financial_facts")]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Missing SEC source dates") from exc
+    if (cutoff.isoformat() != data["as_of"] or retrieved.utcoffset() is None
+            or retrieved.astimezone(timezone.utc).date() != cutoff or retrieved > generated
+            or generated.astimezone(timezone.utc).date() != cutoff
+            or any(not 1 <= (cutoff - day).days <= 5 for day in days)):
+        raise ValueError("Invalid SEC receipt chronology")
+    symbols, counts = data.get("symbols"), data.get("screened_counts")
+    if (type(symbols) is not int or not 3000 <= data["sec_issuers"] <= symbols
+            or not isinstance(counts, dict) or counts.keys() != data["screen_runs"].keys()
+            or any(type(n) is not int or not 0 <= n <= symbols for n in counts.values())
+            or min(counts.get("growth", 0), counts.get("quality", 0)) < 100
+            or counts.get("value") != 0 or data.get("market_prices", False) is not None
+            or data.get("news_status") != "unavailable"):
+        raise ValueError("Invalid SEC-only publication coverage")
 
 
 def validate_manifest(data, now=None, max_hours=3):
@@ -41,6 +72,8 @@ def validate_manifest(data, now=None, max_hours=3):
                    or not v.strip() for k, v in runs.items())
             or type(count) is not int or count < 1):
         raise ValueError("Published snapshot is incomplete")
+    if key == "sec_issuers":
+        _validate_issuer_receipts(data, stamp)
     return {"status": "healthy", "generated_at_utc": stamp.isoformat(),
             key: count}
 

@@ -7,6 +7,7 @@ function privateRecordKey(key) {
 async function privateRequest(path, options = {}) {
   const response = await fetch("/api/" + path, {
     credentials: "same-origin",
+    cache: "no-store",
     redirect: "error",
     ...options,
   });
@@ -16,6 +17,8 @@ async function privateRequest(path, options = {}) {
     throw Error(
       "Private storage is not configured yet. Your browser records remain available.",
     );
+  if (response.status === 412)
+    throw Error("Private account changed. Sign back in with the original account.");
   if (response.status === 409)
     throw Error(
       "Another device changed this record. Download and review before uploading.",
@@ -24,20 +27,103 @@ async function privateRequest(path, options = {}) {
     throw Error("Private sync failed (" + response.status + ").");
   return response.json();
 }
+const privateCheckpoint = "yelsky.sync.revisions";
+
+async function withPrivateAccount(run) {
+  async function begin() {
+    const { authenticated, account } = await privateRequest("session");
+    if (authenticated !== true || typeof account !== "string" || !/^[a-f0-9]{64}$/.test(account))
+      throw Error("Unable to verify the private account. Sync stopped.");
+    const saved = JSON.parse(localStorage.getItem(privateCheckpoint) || "{}");
+    if (saved.account !== undefined && saved.account !== account)
+      throw Error("This browser is linked to another private account. Use a separate browser profile.");
+    // Legacy checkpoints have no account binding. Never use their revision
+    // numbers to overwrite an existing remote record.
+    const revisions = saved.account === account ? saved : { account };
+    const headers = { "X-Yelsky-Account": account };
+    return run(revisions, headers);
+  }
+  // Serialize manual account operations across tabs when Web Locks is available.
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request("yelsky-account-sync", begin) : begin();
+}
+
 async function privateSaveRecord(key) {
   if (!privateRecordKey(key)) throw Error("This record cannot be synced.");
-  const revisions = JSON.parse(localStorage.getItem("yelsky.sync.revisions") || "{}");
-  const remote = await privateRequest("records/" + encodeURIComponent(key));
-  if (remote.revision !== 0 && revisions[key] !== remote.revision)
-    throw Error("A saved server version exists. Download and review it before uploading.");
-  const result = await privateRequest("records/" + encodeURIComponent(key), {
-    method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ revision: remote.revision, value: localStorage.getItem(key) }),
+  return withPrivateAccount((revisions, headers) => uploadPrivateRecord(key, revisions, headers));
+}
+
+async function uploadPrivateRecord(key, revisions, headers) {
+  const path = "records/" + encodeURIComponent(key);
+  const remote = await privateRequest(path, { headers });
+  if (!Number.isSafeInteger(remote.revision) || remote.revision !== (revisions[key] ?? 0))
+    throw Error("A saved server version changed. Download and review it before uploading.");
+  const value = localStorage.getItem(key);
+  if (value === null) throw Error("Local record changed. Review before uploading.");
+  // Bind before sending. A lost acknowledgment must not leave the browser
+  // free to retry against a different account.
+  localStorage.setItem(privateCheckpoint, JSON.stringify(revisions));
+  const result = await privateRequest(path, {
+    method: "PUT", headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ revision: remote.revision, value }),
   });
+  if (result.revision !== remote.revision + 1)
+    throw Error("Save not confirmed. Download and review before retrying.");
   revisions[key] = result.revision;
-  localStorage.setItem("yelsky.sync.revisions", JSON.stringify(revisions));
+  localStorage.setItem(privateCheckpoint, JSON.stringify(revisions));
   return result;
 }
+
+function downloadPrivateRecords() {
+  const before = new Map(Object.keys(localStorage).filter(privateRecordKey)
+    .map(key => [key, localStorage.getItem(key)]));
+  before.set(privateCheckpoint, localStorage.getItem(privateCheckpoint));
+  return withPrivateAccount(async ({ account }, headers) => {
+    const values = new Map(), revisions = { account };
+    let after = "", count = 0;
+    while (true) {
+      const path = "records" + (after ? "?after=" + encodeURIComponent(after) : "");
+      const { records, next } = await privateRequest(path, { headers });
+      if (!Array.isArray(records) || records.length > 50 || (count += records.length) > 10000)
+        throw Error("Invalid or oversized private download.");
+      for (const { key, value, revision } of records) {
+        if (typeof key !== "string" || key <= after || !Number.isSafeInteger(revision) || revision < 1)
+          throw Error("Invalid private record. Download stopped.");
+        after = key;
+        if (!privateRecordKey(key) || typeof value !== "string") continue;
+        values.set(key, value);
+        revisions[key] = revision;
+      }
+      if (next === null) break;
+      if (!records.length || next !== after) throw Error("Invalid private download cursor.");
+    }
+    const restored = values.size;
+    values.set(privateCheckpoint, JSON.stringify(revisions));
+    for (const key of values.keys()) {
+      if (localStorage.getItem(key) !== (before.get(key) ?? null))
+        throw Error("Local research changed during download. Review before retrying.");
+    }
+    // Write smaller values first, including when rolling back a quota failure.
+    function apply(source) {
+      const grow = [];
+      for (const key of values.keys()) {
+        const value = source.get(key), current = localStorage.getItem(key);
+        if (value == null) localStorage.removeItem(key);
+        else if (current === null || value.length > current.length) grow.push(key);
+        else if (current !== value) localStorage.setItem(key, value);
+      }
+      for (const key of grow) localStorage.setItem(key, source.get(key));
+    }
+    try {
+      apply(values);
+    } catch {
+      apply(before);
+      throw Error("Could not save the download. Previous browser records restored.");
+    }
+    return restored;
+  });
+}
+
 function initPrivateSync() {
   const panel = interfaceNode("section", undefined, "health-section"),
     status = interfaceNode(
@@ -47,7 +133,7 @@ function initPrivateSync() {
     );
   panel.id = "private-storage";
   panel.append(interfaceNode("h2", "Private research storage"));
-  panel.append(interfaceNode("p", "Your browser saves notes, Brain decisions, watchlists, scan presets, model drafts and the paper ledger locally. Sign in and choose Upload browser research to copy eligible records to your private account. Download private research copies server records into this browser and replaces matching local records. The imported Brain library stays on this device; private storage does not contain its research text, connect to a broker or place trades.", "val-note"));
+  panel.append(interfaceNode("p", "Use a separate browser profile for each account. Local research remains readable in this profile after sign-out. Sign in and choose Upload browser research to copy eligible records to your private account. Download private research copies server records into this browser and replaces matching local records. The imported Brain library stays on this device; private storage does not contain its research text, connect to a broker or place trades.", "val-note"));
   const filesLink = interfaceNode("a", "Open Brain source files →");
   filesLink.href = "#brain";
   panel.append(filesLink);
@@ -63,7 +149,7 @@ function initPrivateSync() {
   panel.append(action("Check account storage", async () => {
     status.textContent = "Checking private account storage…";
     try {
-      await privateRequest("records");
+      await withPrivateAccount((_, headers) => privateRequest("records", { headers }));
       status.textContent = "Private account storage is available for this signed-in browser. Upload and download remain manual.";
     } catch (error) {
       status.textContent = error.message;
@@ -72,36 +158,11 @@ function initPrivateSync() {
   const upload = action("Upload browser research", async () => {
     upload.disabled = true;
     try {
-      const revisions = JSON.parse(
-        localStorage.getItem("yelsky.sync.revisions") || "{}",
-      );
-      let count = 0;
-      for (const key of Object.keys(localStorage).filter(privateRecordKey)) {
-        const remote = await privateRequest(
-          "records/" + encodeURIComponent(key),
-        );
-        if (remote.revision !== 0 && revisions[key] !== remote.revision)
-          throw Error(
-            "Download existing private research before replacing " + key + ".",
-          );
-        const result = await privateRequest(
-          "records/" + encodeURIComponent(key),
-          {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              revision: remote.revision,
-              value: localStorage.getItem(key),
-            }),
-          },
-        );
-        revisions[key] = result.revision;
-        localStorage.setItem(
-          "yelsky.sync.revisions",
-          JSON.stringify(revisions),
-        );
-        count++;
-      }
+      const count = await withPrivateAccount(async (revisions, headers) => {
+        const keys = Object.keys(localStorage).filter(privateRecordKey);
+        for (const key of keys) await uploadPrivateRecord(key, revisions, headers);
+        return keys.length;
+      });
       status.textContent =
         count +
         " private records uploaded. Up to 20 server versions are retained per record.";
@@ -120,27 +181,10 @@ function initPrivateSync() {
       return;
     download.disabled = true;
     try {
-      const records = [];
-      let after = "";
-      do {
-        const result = await privateRequest(
-          "records" + (after ? "?after=" + encodeURIComponent(after) : ""),
-        );
-        records.push(...result.records);
-        after = result.next || "";
-        if (records.length > 10000)
-          throw Error("Too many records; contact support.");
-      } while (after);
-      const revisions = {};
-      for (const record of records)
-        if (privateRecordKey(record.key) && typeof record.value === "string") {
-          localStorage.setItem(record.key, record.value);
-          revisions[record.key] = record.revision;
-        }
-      localStorage.setItem("yelsky.sync.revisions", JSON.stringify(revisions));
+      const count = await downloadPrivateRecords();
       status.textContent =
         "Downloaded " +
-        records.length +
+        count +
         " records. Reload to apply watchlists and presets.";
       const reload = action("Reload saved research", () => location.reload());
       panel.append(reload);

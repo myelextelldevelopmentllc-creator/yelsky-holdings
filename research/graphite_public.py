@@ -62,8 +62,9 @@ def render(root, site):
     manifest = {**source, "generated_at_utc": utcnow(), "screen_runs": result["run_ids"],
                 "screened_counts": result["screened_counts"], "build_commit": result["build_commit"],
                 "market_prices": None, "news_status": "unavailable"}
-    (site / "refresh.json").write_text(json.dumps(manifest, indent=2))
+    # The World Bank step seals the complete tree before staging.
     assets = validate_site_assets(site)
+    (site / "refresh.json").write_text(json.dumps(manifest, indent=2))
     if assets["file_count"] > 20000:
         raise ValueError("Too many static assets")
     print(json.dumps(manifest), assets)

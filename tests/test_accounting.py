@@ -122,6 +122,30 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(result["fact"]["public_available_at"], "2026-01-02T00:00:00.000000+00:00")
         self.assertEqual(result["canonical_concept"], "cash")
 
+    def test_as_reported_facts_cannot_end_after_publication_in_utc(self):
+        # The offset timestamp is still Jan 2 in the pilot's UTC calendar.
+        evidence = self.evidence | dict(public_available_at="2026-01-03T01:00:00+02:00")
+        for standard, basis, start in (("US-GAAP", "duration", "2025-01-01"),
+                                       ("IFRS", "instant", None)):
+            scope = self.scope | dict(standard=standard, period_basis=basis)
+            with self.subTest(standard=standard):
+                with self.assertRaises(ValueError):
+                    self.fact(scope=scope, period_start=start, period_end="2026-01-03", evidence=evidence)
+                self.fact(scope=scope, period_start=start, period_end="2026-01-02", evidence=evidence)
+        self.assertEqual([r["fact"]["period_end"] for r in self.query()], ["2026-01-02"] * 2)
+
+    def test_preexisting_forward_dated_fact_is_preserved_but_never_normalized(self):
+        original = self.fact()
+        bad = self.fact(filing_id="impossible")
+        self.mapping()
+        # Simulate a pre-upgrade row. A later cutoff cannot repair its chronology.
+        self.db.execute("UPDATE accounting_fact_observations SET period_end='2026-12-31' WHERE fact_id=?",
+                        (bad,))
+        for cutoff in ("2026-01-05T00:00:00Z", "2027-03-01T00:00:00Z"):
+            rows = self.query(as_of_public=cutoff, as_of_known=cutoff)
+            self.assertEqual([r["fact"]["fact_id"] for r in rows], [original])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM accounting_fact_observations").fetchone()[0], 2)
+
     def test_reversible_migration_and_legacy_parity(self):
         self.db.execute("CREATE TABLE caller_work (value TEXT)")
         self.db.execute("INSERT INTO caller_work VALUES ('preserve')")

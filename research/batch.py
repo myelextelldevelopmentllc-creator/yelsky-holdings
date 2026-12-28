@@ -1,7 +1,7 @@
 """Bounded, resumable discovery from the current SEC ticker snapshot."""
 from __future__ import annotations
 
-from .database import import_companyfacts, import_submissions
+from .database import import_companyfacts, import_submissions, latest_ticker_receipt
 from .sec import cik10
 
 
@@ -10,10 +10,7 @@ def latest_candidates(db, limit: int, offset: int = 0) -> list[str]:
         raise ValueError("--limit must be between 1 and 1000")
     if offset < 0:
         raise ValueError("--offset must be zero or greater")
-    snapshot = db.execute(
-        "SELECT snapshot_id FROM security_observations WHERE exchange='' "
-        "GROUP BY snapshot_id ORDER BY MAX(observed_at) DESC,snapshot_id DESC LIMIT 1"
-    ).fetchone()
+    snapshot = latest_ticker_receipt(db)
     if not snapshot:
         raise ValueError("Run sync-tickers before batch-ingest")
     return [row[0] for row in db.execute(

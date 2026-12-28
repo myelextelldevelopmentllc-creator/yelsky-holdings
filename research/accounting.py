@@ -169,6 +169,10 @@ def record_fact(db: sqlite3.Connection, *, entity_id: str, source_record_id: str
     scope = _scope(**scope)
     evidence = _evidence(**evidence)
     end = _date(period_end, "period_end")
+    # As-reported observations use the UTC publication day. A forecast
+    # cannot be normalized as a completed fiscal period.
+    if end > evidence["public_available_at"][:10]:
+        raise ValueError("period_after_publication")
     if scope["period_basis"] == "instant":
         if period_start is not None:
             raise ValueError("instant_start_forbidden")
@@ -212,7 +216,9 @@ def normalize_as_of(db: sqlite3.Connection, *, entity_id: str, mapping_version: 
     entity = _required(entity_id, "entity_id")
     eligible = "public_available_at<=? AND first_known_at<=? AND observed_at<=? AND reviewed_at<=?"
     cutoffs = (public, known, known, known)
-    facts = _read(db, "SELECT * FROM accounting_fact_observations WHERE entity_id=? AND " +
+    # Keep earlier imports intact, but apply the chronology check to them too.
+    facts = _read(db, "SELECT * FROM accounting_fact_observations WHERE entity_id=? "
+                  "AND period_end<=substr(public_available_at,1,10) AND " +
                   eligible + " ORDER BY period_end, source, source_record_id, fact_id",
                   (entity, *cutoffs))
     matches = " AND ".join(k + "=?" for k in _SCOPE)
