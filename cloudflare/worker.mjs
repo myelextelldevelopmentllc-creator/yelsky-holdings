@@ -41,9 +41,11 @@ export async function authenticate(request, env, fetcher = fetch) {
     claims.exp <= now ||
     !Number.isFinite(claims.iat) ||
     claims.iat > now + 60 ||
-    (claims.nbf && claims.nbf > now + 60) ||
+    claims.iat >= claims.exp ||
+    (claims.nbf !== undefined && (!Number.isFinite(claims.nbf) ||
+      claims.nbf > now + 60 || claims.nbf >= claims.exp)) ||
     typeof claims.sub !== "string" ||
-    !claims.sub ||
+    !claims.sub.trim() ||
     typeof claims.email !== "string" ||
     claims.email.toLowerCase() !== env.PRIVATE_RESEARCH_EMAIL.toLowerCase()
   )
@@ -53,6 +55,7 @@ export async function authenticate(request, env, fetcher = fetch) {
   if (!cached || cached.until < Date.now()) {
     const response = await fetcher(issuer + "/cdn-cgi/access/certs", {
       signal: AbortSignal.timeout(5000),
+      redirect: "error",
     });
     if (!response.ok) throw Error("unauthorized");
     const body = await response.text();
@@ -83,6 +86,15 @@ export async function authenticate(request, env, fetcher = fetch) {
     throw Error("unauthorized");
   return issuer + "|" + claims.sub;
 }
+
+// A continuity check for manual sync only. Authentication and every SQL owner
+// binding still come exclusively from the verified Cloudflare Access token.
+async function accountTag(owner) {
+  const bytes = new TextEncoder().encode("yelsky-account-v1/" + owner);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, (v) => v.toString(16).padStart(2, "0")).join("");
+}
+
 export async function handle(request, env) {
   const url = new URL(request.url);
   // Link to EDGAR directly. Never proxy or serve cached filing documents.
@@ -106,11 +118,11 @@ export async function handle(request, env) {
   if (url.pathname === "/api/login" && request.method === "GET")
     return Response.redirect(url.origin + "/#desk", 303);
   if (url.pathname === "/api/session" && request.method === "GET")
-    return reply({ authenticated: true });
+    return reply({ authenticated: true, account: await accountTag(owner) });
   if (["PUT", "DELETE", "POST"].includes(request.method)) {
     if (request.headers.get("origin") !== url.origin)
       return reply({ error: "Origin rejected" }, 403);
-    if (!request.headers.get("content-type")?.startsWith("application/json"))
+    if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
       return reply({ error: "JSON required" }, 415);
   }
   if (url.pathname === "/api/ai/research" && request.method === "POST")
@@ -123,36 +135,40 @@ export async function handle(request, env) {
     return reply({ error: "Private storage is not configured" }, 503);
   if (url.pathname === "/api/fmp/transcript" && request.method === "GET")
     return privateTranscript(request, env, owner);
-  if (url.pathname === "/api/records" && request.method === "GET") {
-    const after = url.searchParams.get("after") || "";
-    if (after.length > 220) return reply({ error: "Invalid cursor" }, 400);
-    const rows = await env.RESEARCH_DB.prepare(
-      "SELECT record_key,payload,revision FROM research_records WHERE owner=? AND record_key>? ORDER BY record_key LIMIT 51",
+  // Preserve existing clients that do not yet send a precondition.
+  const account = request.headers.get("X-Yelsky-Account");
+  if (account !== null && account !== await accountTag(owner))
+    return reply({ error: "Private account changed" }, 412);
+  try {
+    if (url.pathname === "/api/records" && request.method === "GET") {
+      const after = url.searchParams.get("after") || "";
+      if (after.length > 220) return reply({ error: "Invalid cursor" }, 400);
+      const rows = await env.RESEARCH_DB.prepare(
+        "SELECT record_key,payload,revision FROM research_records WHERE owner=? AND record_key>? ORDER BY record_key LIMIT 51",
+      )
+        .bind(owner, after)
+        .all();
+      const visible = rows.results.slice(0, 50);
+      return reply({
+        records: visible.map((r) => ({
+          key: r.record_key,
+          value: JSON.parse(r.payload),
+          revision: r.revision,
+        })),
+        next: rows.results.length > 50 ? visible.at(-1).record_key : null,
+      });
+    }
+    let key;
+    try {
+      key = decodeURIComponent(url.pathname.slice("/api/records/".length));
+    } catch {
+      return reply({ error: "Invalid record key" }, 400);
+    }
+    if (
+      !url.pathname.startsWith("/api/records/") ||
+      !/^yelsky\.[a-zA-Z0-9_.:\-]{1,200}$/.test(key)
     )
-      .bind(owner, after)
-      .all();
-    const visible = rows.results.slice(0, 50);
-    return reply({
-      records: visible.map((r) => ({
-        key: r.record_key,
-        value: JSON.parse(r.payload),
-        revision: r.revision,
-      })),
-      next: rows.results.length > 50 ? visible.at(-1).record_key : null,
-    });
-  }
-  let key;
-  try {
-    key = decodeURIComponent(url.pathname.slice("/api/records/".length));
-  } catch {
-    return reply({ error: "Invalid record key" }, 400);
-  }
-  if (
-    !url.pathname.startsWith("/api/records/") ||
-    !/^yelsky\.[a-zA-Z0-9_.:\-]{1,200}$/.test(key)
-  )
-    return reply({ error: "Unknown record" }, 404);
-  try {
+      return reply({ error: "Unknown record" }, 404);
     if (request.method === "GET") {
       const row = await env.RESEARCH_DB.prepare(
         "SELECT payload,revision,updated_at FROM research_records WHERE owner=? AND record_key=?",
@@ -198,7 +214,8 @@ export async function handle(request, env) {
         return reply({ error: "Invalid JSON" }, 400);
       }
       if (
-        !Number.isInteger(body.revision) ||
+        !Number.isSafeInteger(body?.revision) ||
+        body.revision >= Number.MAX_SAFE_INTEGER ||
         body.revision < 0 ||
         !Object.hasOwn(body, "value")
       )
