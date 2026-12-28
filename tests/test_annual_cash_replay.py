@@ -1,10 +1,12 @@
 """Replay evidence from the real report writer, with isolated adverse controls."""
 import csv
+from copy import deepcopy
 import hashlib
 import json
 import unittest
 
 from scripts.audits.annual_cash_replay import replay, compare_period
+from scripts.audits.issuer_evidence import read_site
 
 
 class AnnualCashReplayTests(unittest.TestCase):
@@ -121,3 +123,46 @@ class AnnualCashReplayTests(unittest.TestCase):
         self.chunk.write_text(json.dumps(packet))
         with self.assertRaisesRegex(ValueError, "annual file"):
             replay(self.root)
+
+    def change_report(self, change):
+        path = self.root / 'index.html'
+        left, right = path.read_text().split('const report=', 1)
+        metadata, stop = json.JSONDecoder().raw_decode(right)
+        change(metadata)
+        path.write_text(left + 'const report=' + json.dumps(metadata) + right[stop:])
+
+    def test_declared_edition_requires_its_explicit_history_root(self):
+        self.change_report(lambda report: report.pop('financial_history_root'))
+        for audit in (replay, read_site):
+            with self.subTest(audit=audit.__name__), self.assertRaisesRegex(ValueError, 'history root'):
+                audit(self.root)
+
+    def test_second_listing_cannot_replace_annual_evidence(self):
+        chunk = json.loads(self.chunk.read_bytes())
+        second = deepcopy(chunk['rows'][0])
+        second['ticker'] = 'ALT'
+        chunk['rows'].append(second)
+        self.chunk.write_text(json.dumps(chunk))
+        def grow(report):
+            report['row_count'] += 1
+            report['row_chunks'][0]['count'] += 1
+        self.change_report(grow)
+        manifest = self.root / 'refresh.json'
+        record = json.loads(manifest.read_bytes())
+        record['symbols'] += 1
+        manifest.write_text(json.dumps(record))
+        path = self.root / 'index.csv'
+        with path.open(newline='') as stream:
+            listing = next(csv.DictReader(stream))
+        listing['ticker'] = 'ALT'
+        with path.open('a', newline='') as stream:
+            csv.DictWriter(stream, fieldnames=listing).writerow(listing)
+        for audit in (replay, read_site):
+            audit(self.root)
+        for key, value in (('annual_exclusions', {'operating_cash': 'contradiction'}),
+                           ('annual_sources', [{'source': 'invalid'}])):
+            chunk['rows'][-1] = {**second, key: value}
+            self.chunk.write_text(json.dumps(chunk))
+            for audit in (replay, read_site):
+                with self.subTest(audit=audit.__name__, field=key), self.assertRaisesRegex(ValueError, 'Conflicting'):
+                    audit(self.root)

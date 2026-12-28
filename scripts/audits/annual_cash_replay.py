@@ -8,7 +8,7 @@ import re
 
 from research.report import _sec_cash_view
 from scripts.audits.issuer_evidence import (
-    DECODER, _annual_cash, annual, check_export, day, evidence, number, require,
+    DECODER, _annual_cash, annual, check_export, day, evidence, issuer_signature, number, require,
 )
 
 
@@ -75,8 +75,9 @@ def replay(root):
     edition = "financial_build_id" in report
     if edition:
         require(report["financial_build_id"] == build, "Financial build mismatch")
-    require(report.get("financial_history_root", "index-financials") == "index-financials",
-            "Unexpected financial history root")
+    if edition or "financial_history_root" in report:
+        require(report.get("financial_history_root") == "index-financials",
+                "Unexpected financial history root")
     symbols, issuers, outcomes = set(), {}, Counter()
     affected, exports = set(), []
     impacted = Counter()
@@ -102,7 +103,7 @@ def replay(root):
                 evidence(row, cutoff)
                 name = f"index-financials/{cik}.json"
                 require(row["history_path"] == name, "Incorrect annual file")
-                signature = (row["period_end"], row["metrics"], row["evidence"], row.get("period_starts"))
+                signature = issuer_signature(row)
                 require(isinstance(row["metrics"], dict) and isinstance(row["evidence"], dict),
                         "Invalid annual row")
                 if cik in issuers:
@@ -122,7 +123,9 @@ def replay(root):
                     require(all(row.get(k) == latest.get(k) for k in ("annual_sources", "annual_exclusions")),
                             "Annual source selection mismatch")
                     require((latest.get("period_end"), latest["values"], latest["evidence"],
-                             latest.get("period_starts")) == signature, "Issuer row disagrees with annual file")
+                             latest.get("period_starts")) == (row["period_end"], row["metrics"], row["evidence"],
+                                                              row.get("period_starts")),
+                            "Issuer row disagrees with annual file")
                     decisions = []
                     last = cutoff
                     for period in history:

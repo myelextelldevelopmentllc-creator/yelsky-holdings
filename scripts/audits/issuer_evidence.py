@@ -250,6 +250,13 @@ def check_export(row, line, report):
         require(line[field] == ("" if value is None else str(value)), f"CSV mismatch in {field}")
 
 
+def issuer_signature(row):
+    """All listing copies must agree before an issuer history can be reused."""
+    return (row["reported_shares"], row["quarterly_filing"], row["period_end"],
+            row["metrics"], row["evidence"], row.get("period_starts"),
+            row.get("annual_sources"), row.get("annual_exclusions"))
+
+
 def read_site(root):
     html = (root / "index.html").read_text(encoding="utf-8")
     marker = "const report="
@@ -298,8 +305,7 @@ def read_site(root):
                     evidence(row, cutoff)
                     filename = f"index-financials/{cik}.json"
                     require(row["history_path"] == filename, "Incorrect history path")
-                    signature = (row["reported_shares"], row["quarterly_filing"], row["period_end"],
-                                 row["metrics"], row["evidence"], row.get("period_starts"))
+                    signature = issuer_signature(row)
                     if cik in issuers:
                         require(issuers[cik] == signature, "Conflicting issuer facts across tickers")
                         continue
