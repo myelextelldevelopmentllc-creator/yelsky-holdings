@@ -118,7 +118,7 @@ def _operating_inputs(db, cik, as_of, metrics):
                 or (key == "depreciation_amortization" and values[key] < 0)):
             inputs.pop(key, None)
     for key in ("debt_current", "debt_noncurrent", "cash"):
-        if not aligned(key, instant=True):
+        if not aligned(key, instant=True) or values.get(key) is None or values[key] < 0:
             inputs.pop(key, None)
     omit = _sec_comparison_omissions({"cik": cik, "history": years}, as_of)
     prior = years[1]["values"].get("revenue") if len(years) > 1 else None

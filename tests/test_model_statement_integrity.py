@@ -129,3 +129,15 @@ class ModelStatementIntegrity(unittest.TestCase):
         self.db.execute("UPDATE listing_observations SET security_name='=1+1'")
         cell = self.read()["Sources"]["B16"]
         self.assertEqual((cell.data_type, cell.value), ("s", "=1+1"))
+
+    def test_gross_debt_and_cash_must_be_nonnegative_but_net_cash_is_valid(self):
+        balances = {"LongTermDebtCurrent": 0, "LongTermDebtNoncurrent": 2,
+                    "CashAndCashEquivalentsAtCarryingValue": 10}
+        self.add(balances, start="")
+        self.assertEqual(self.read()["Assumptions"]["B8"].value, -8)
+        for tag, value in balances.items():
+            self.db.execute("UPDATE financial_facts SET value_json='-1' WHERE tag=?", (tag,))
+            with self.subTest(tag=tag):
+                self.assertIsNone(self.read()["Assumptions"]["B8"].value)
+                self.assertEqual(self.read(net_debt=-9)["Assumptions"]["B8"].value, -9)
+            self.db.execute("UPDATE financial_facts SET value_json=? WHERE tag=?", (str(value), tag))
