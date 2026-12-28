@@ -7,11 +7,13 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, timezone
 from fractions import Fraction
 import hashlib
 import json
 import re
+
+from .reviewed_temporal import reviewed_instant
 
 METHOD = "reviewed-issuer-midrank-v1"
 SCOPES = {"sector_country", "sector", "country", "category"}
@@ -24,12 +26,8 @@ def _day(value):
 
 
 def _time(value):
-    if not isinstance(value, str):
-        raise ValueError("expected offset-aware timestamp")
-    result = datetime.fromisoformat(value)
-    if result.utcoffset() is None:
-        raise ValueError("timestamp needs an offset")
-    return result
+    return reviewed_instant(value, invalid="expected offset-aware timestamp",
+                            naive="timestamp needs an offset")
 
 
 def _number(value):
