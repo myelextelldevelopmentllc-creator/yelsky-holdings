@@ -1,8 +1,11 @@
 """Render a verified SEC import in an isolated public report directory."""
+from base64 import b64encode
 from contextlib import closing
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import shutil
 
 from .database import connect, utcnow
@@ -34,19 +37,7 @@ def render(root, site):
     for name in ("PROJECT_OVERVIEW", "SAMPLE_RESEARCH_CASE", "PASSION_PROJECT_PLAYBOOK",
                  "AI_USER_GUIDE", "INVESTMENT_DECISION_TEMPLATE"):
         shutil.copyfile(Path("docs") / (name + ".md"), site / (name + ".md"))
-    for name in ("openfigi-review.html", "openfigi-review.js", "design.css"):
-        shutil.copyfile(Path("research") / name, site / name)
-    shutil.copyfile("docs/blueprint/examples/lucid-relationship-candidates.json",
-                    site / "relationship-candidates.json")
-    page = site / "index.html"
-    page.write_text(page.read_text().replace("../docs/blueprint/examples/lucid-relationship-candidates.json",
-                                             "relationship-candidates.json"))
-    (site / "_headers").write_text("""/*
-  X-Content-Type-Options: nosniff
-  Referrer-Policy: no-referrer
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; frame-src https://mobility.portal.geops.io https://yelsky-connected.myel-extelldevelopmentllc.workers.dev; connect-src 'self' https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev wss://ws.finnhub.io https://finnhub.io/api/v1/ https://yelsky-connected.myel-extelldevelopmentllc.workers.dev; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
-  Cache-Control: no-cache
-""")
+    publish_pages(site)
     anchors = set()
     for chunk in (site / "index-data").glob("*.json"):
         for row in json.loads(chunk.read_text())["rows"]:
@@ -67,6 +58,68 @@ def render(root, site):
     if assets["file_count"] > 20000:
         raise ValueError("Too many static assets")
     print(json.dumps(manifest), assets)
+
+
+def _integrity(content: bytes) -> str:
+    return "sha256-" + b64encode(sha256(content).digest()).decode("ascii")
+
+
+def _report_script(html: str, sources: Path) -> str:
+    """Only serialized report data may differ from the checked-in JavaScript."""
+    if re.findall(r"</?script\b[^>]*>", html, re.I) != ["<script>", "</script>"]:
+        raise ValueError("Expected exactly one inline dashboard script")
+    script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+    template = (sources / "dashboard.html").read_text(encoding="utf-8")
+    inline = template.split("<script>", 1)[1].split("</script>", 1)[0]
+    prefix, body = inline.split("/*REPORT_DATA*/null")
+    if not script.startswith(prefix):
+        raise ValueError("Unexpected dashboard script prefix")
+    data, end = json.JSONDecoder().raw_decode(script, len(prefix))
+    if not isinstance(data, dict) or not data.get("row_chunks") or "<" in script[:end]:
+        raise ValueError("Expected escaped external report data")
+
+    def module(match):
+        name = match[1].lower()
+        if name != "graphite":
+            return (sources / (name + ".js")).read_text(encoding="utf-8")
+        # Review additions to the report.py bundle before extending this allowlist.
+        bundle = ("graphite_plots", "graphite", "connected", "vault", "uk_screen", "uk_trade",
+                  "indicators", "economic_accounts", "release_analysis", "nass_yields")
+        code = "\n".join((sources / (part + ".js")).read_text(encoding="utf-8") for part in bundle)
+        return code.replace("/*ATLAS_DATA*/null", (sources / "atlas_data.json").read_text(encoding="utf-8"))
+
+    if script[end:] != re.sub(r"/\*([A-Z_]+)_CODE\*/", module, body):
+        raise ValueError("Unexpected executable dashboard content")
+    return script
+
+
+def publish_pages(site: Path) -> None:
+    """Bind both public pages to their final scripts with CSP and subresource integrity."""
+    sources = Path(__file__).parent
+    page = site / "index.html"
+    html = page.read_text(encoding="utf-8")
+    script = _report_script(html, sources)
+    old = "../docs/blueprint/examples/lucid-relationship-candidates.json"
+    new = "relationship-candidates.json"
+    dashboard_hash = _integrity(script.replace(old, new).encode("utf-8"))
+    review = (sources / "openfigi-review.html").read_text(encoding="utf-8")
+    tag = '<script src="openfigi-review.js" defer>'
+    if re.findall(r"</?script\b[^>]*>", review, re.I) != [tag, "</script>"] or tag + "</script>" not in review:
+        raise ValueError("Unexpected OpenFIGI script")
+    for name in ("openfigi-review.js", "design.css"):
+        shutil.copyfile(sources / name, site / name)
+    review_hash = _integrity((site / "openfigi-review.js").read_bytes())
+    (site / "openfigi-review.html").write_text(
+        review.replace(tag, tag[:-1] + f' integrity="{review_hash}">'), encoding="utf-8")
+    shutil.copyfile("docs/blueprint/examples/lucid-relationship-candidates.json",
+                    site / "relationship-candidates.json")
+    page.write_text(html.replace(old, new), encoding="utf-8")
+    (site / "_headers").write_text(f"""/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Content-Security-Policy: default-src 'self'; script-src '{dashboard_hash}' '{review_hash}'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; frame-src https://mobility.portal.geops.io https://yelsky-connected.myel-extelldevelopmentllc.workers.dev; connect-src 'self' https://yelsky-quotes.myel-extelldevelopmentllc.workers.dev wss://ws.finnhub.io https://finnhub.io/api/v1/ https://yelsky-connected.myel-extelldevelopmentllc.workers.dev; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+  Cache-Control: no-cache
+""", encoding="utf-8")
 
 
 if __name__ == "__main__":

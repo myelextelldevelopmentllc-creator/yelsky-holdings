@@ -38,6 +38,40 @@ async function privateSaveRecord(key) {
   localStorage.setItem("yelsky.sync.revisions", JSON.stringify(revisions));
   return result;
 }
+// Validate the complete download before replacing browser records. Writes are
+// synchronous. Restore successful writes in reverse order if storage fills up.
+function applyPrivateRecords(records) {
+  const revisions = {};
+  for (const row of records) {
+    if (!row || typeof row.key !== "string" || !privateRecordKey(row.key) ||
+        Object.hasOwn(revisions, row.key) || typeof row.value !== "string" ||
+        !Number.isSafeInteger(row.revision) || row.revision < 1)
+      throw Error("Invalid private download. Browser records were kept.");
+    revisions[row.key] = row.revision;
+  }
+  const written = [];
+  try {
+    for (const { key, value } of records) {
+      const previous = localStorage.getItem(key);
+      localStorage.setItem(key, value);
+      written.push([key, previous]);
+    }
+    localStorage.setItem("yelsky.sync.revisions", JSON.stringify(revisions));
+  } catch (error) {
+    let failed = false;
+    for (const [key, previous] of written.reverse()) {
+      try {
+        if (previous === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, previous);
+      } catch {
+        failed = true;
+      }
+    }
+    if (failed) throw Error("Restore incomplete. Check browser records before syncing.");
+    throw error;
+  }
+  return records.length;
+}
 function initPrivateSync() {
   const panel = interfaceNode("section", undefined, "health-section"),
     status = interfaceNode(
@@ -126,21 +160,19 @@ function initPrivateSync() {
         const result = await privateRequest(
           "records" + (after ? "?after=" + encodeURIComponent(after) : ""),
         );
+        if (!Array.isArray(result?.records) || result.records.length > 50 ||
+            (result.next !== null && (typeof result.next !== "string" ||
+              result.next <= after || result.next !== result.records.at(-1)?.key)))
+          throw Error("Invalid private download. Browser records were kept.");
         records.push(...result.records);
-        after = result.next || "";
+        after = result.next;
         if (records.length > 10000)
           throw Error("Too many records; contact support.");
       } while (after);
-      const revisions = {};
-      for (const record of records)
-        if (privateRecordKey(record.key) && typeof record.value === "string") {
-          localStorage.setItem(record.key, record.value);
-          revisions[record.key] = record.revision;
-        }
-      localStorage.setItem("yelsky.sync.revisions", JSON.stringify(revisions));
+      const count = applyPrivateRecords(records);
       status.textContent =
         "Downloaded " +
-        records.length +
+        count +
         " records. Reload to apply watchlists and presets.";
       const reload = action("Reload saved research", () => location.reload());
       panel.append(reload);

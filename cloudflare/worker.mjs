@@ -17,6 +17,21 @@ const decode = (value) =>
   Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
     c.charCodeAt(0),
   );
+async function readCertificates(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let size = 0, body = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return JSON.parse(body + decoder.decode());
+    size += value.byteLength;
+    if (size > 100000) {
+      await reader.cancel();
+      throw Error("unauthorized");
+    }
+    body += decoder.decode(value, { stream: true });
+  }
+}
 export async function authenticate(request, env, fetcher = fetch) {
   if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD || !env.PRIVATE_RESEARCH_EMAIL)
     throw Error("unconfigured");
@@ -41,9 +56,11 @@ export async function authenticate(request, env, fetcher = fetch) {
     claims.exp <= now ||
     !Number.isFinite(claims.iat) ||
     claims.iat > now + 60 ||
-    (claims.nbf && claims.nbf > now + 60) ||
+    claims.iat >= claims.exp ||
+    (claims.nbf !== undefined &&
+      (!Number.isFinite(claims.nbf) || claims.nbf > now + 60 || claims.nbf >= claims.exp)) ||
     typeof claims.sub !== "string" ||
-    !claims.sub ||
+    !claims.sub.trim() ||
     typeof claims.email !== "string" ||
     claims.email.toLowerCase() !== env.PRIVATE_RESEARCH_EMAIL.toLowerCase()
   )
@@ -52,12 +69,11 @@ export async function authenticate(request, env, fetcher = fetch) {
   let cached = keyCache.get(cacheId);
   if (!cached || cached.until < Date.now()) {
     const response = await fetcher(issuer + "/cdn-cgi/access/certs", {
+      redirect: "error",
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) throw Error("unauthorized");
-    const body = await response.text();
-    if (body.length > 100000) throw Error("unauthorized");
-    const jwk = JSON.parse(body).keys?.find(
+    const jwk = (await readCertificates(response)).keys?.find(
       (k) => k.kid === header.kid && k.kty === "RSA",
     );
     if (!jwk) throw Error("unauthorized");
@@ -105,12 +121,16 @@ export async function handle(request, env) {
   }
   if (url.pathname === "/api/login" && request.method === "GET")
     return Response.redirect(url.origin + "/#desk", 303);
+  // Allow direct Access login navigation, never cross-site API reads.
+  if (request.headers.get("sec-fetch-site") === "cross-site" ||
+      (request.headers.has("origin") && request.headers.get("origin") !== url.origin))
+    return reply({ error: "Origin rejected" }, 403);
   if (url.pathname === "/api/session" && request.method === "GET")
     return reply({ authenticated: true });
   if (["PUT", "DELETE", "POST"].includes(request.method)) {
     if (request.headers.get("origin") !== url.origin)
       return reply({ error: "Origin rejected" }, 403);
-    if (!request.headers.get("content-type")?.startsWith("application/json"))
+    if (request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json")
       return reply({ error: "JSON required" }, 415);
   }
   if (url.pathname === "/api/ai/research" && request.method === "POST")
@@ -124,22 +144,26 @@ export async function handle(request, env) {
   if (url.pathname === "/api/fmp/transcript" && request.method === "GET")
     return privateTranscript(request, env, owner);
   if (url.pathname === "/api/records" && request.method === "GET") {
-    const after = url.searchParams.get("after") || "";
-    if (after.length > 220) return reply({ error: "Invalid cursor" }, 400);
-    const rows = await env.RESEARCH_DB.prepare(
-      "SELECT record_key,payload,revision FROM research_records WHERE owner=? AND record_key>? ORDER BY record_key LIMIT 51",
-    )
-      .bind(owner, after)
-      .all();
-    const visible = rows.results.slice(0, 50);
-    return reply({
-      records: visible.map((r) => ({
-        key: r.record_key,
-        value: JSON.parse(r.payload),
-        revision: r.revision,
-      })),
-      next: rows.results.length > 50 ? visible.at(-1).record_key : null,
-    });
+    try {
+      const after = url.searchParams.get("after") || "";
+      if (after.length > 220) return reply({ error: "Invalid cursor" }, 400);
+      const rows = await env.RESEARCH_DB.prepare(
+        "SELECT record_key,payload,revision FROM research_records WHERE owner=? AND record_key>? ORDER BY record_key LIMIT 51",
+      )
+        .bind(owner, after)
+        .all();
+      const visible = rows.results.slice(0, 50);
+      return reply({
+        records: visible.map((r) => ({
+          key: r.record_key,
+          value: JSON.parse(r.payload),
+          revision: r.revision,
+        })),
+        next: rows.results.length > 50 ? visible.at(-1).record_key : null,
+      });
+    } catch {
+      return reply({ error: "Private storage request failed" }, 503);
+    }
   }
   let key;
   try {

@@ -57,6 +57,7 @@ export async function privateTranscript(request, env, owner, fetcher = fetch) {
         new URLSearchParams({ symbol, year, quarter, apikey: env.FMP_API_KEY }),
       {
         headers: { Accept: "application/json" },
+        redirect: "error",
         signal: AbortSignal.timeout(15000),
       },
     );
