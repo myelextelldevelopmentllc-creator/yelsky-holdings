@@ -133,6 +133,17 @@ class IdentityHistoryTests(unittest.TestCase):
         self.assertEqual(self.issuer_name(AFTER), "Correction")
         self.assertEqual(self.issuer_name(), "Original")
 
+    def test_reobserved_ticker_payload_selects_latest_receipt_without_redating_original(self):
+        self.tickers(SECOND, "Revised")
+        self.assertEqual(self.tickers(AFTER, "Original"), self.first)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snap.csv"
+            for choice, stamp in [(None, AFTER), (self.first, FIRST)]:
+                self.assertEqual(export_snapshot(self.db, path, choice)["snapshot_id"], self.first)
+                with path.open() as stream:
+                    row = next(csv.DictReader(stream))
+                self.assertEqual((row["issuer_name"], row["observed_at_utc"]), ("Original", stamp))
+
     def test_snapshot_csv_retains_source_name_and_utc_order_across_revisions(self):
         self.tickers("2026-12-19T07:00:00.000001-05:00", "Revised")
         self.tickers("2026-12-19T11:00:00.1234567Z", "Invalid precision")

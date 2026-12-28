@@ -109,27 +109,37 @@ def parser() -> argparse.ArgumentParser:
 
 
 def export_snapshot(db, output: Path, snapshot: str | None) -> dict:
+    has_names = has_table(db, "issuer_name_observations")
+    received = None
     if snapshot is None:
         register_utc_key(db)
-        row = db.execute("SELECT snapshot_id FROM security_observations WHERE exchange='' "
-                         "GROUP BY snapshot_id HAVING COUNT(yelsky_review_utc(observed_at))=COUNT(*) "
-                         "ORDER BY MAX(yelsky_review_utc(observed_at)) DESC,snapshot_id DESC LIMIT 1").fetchone()
+        # security_observations keeps first sight of a payload. The name ledger
+        # also sees later, byte-identical directory receipts after a revision.
+        repeats = ("""UNION ALL SELECT source_sha256,observed_at
+                      FROM issuer_name_observations WHERE ticker<>''""" if has_names else "")
+        row = db.execute(f"""
+            SELECT snapshot_id, observed_at FROM (
+                SELECT snapshot_id,observed_at FROM security_observations WHERE exchange=''
+                {repeats}
+            ) WHERE yelsky_review_utc(observed_at) IS NOT NULL
+            ORDER BY yelsky_review_utc(observed_at) DESC,snapshot_id DESC,observed_at DESC LIMIT 1
+        """).fetchone()
         if not row:
             raise ValueError("No SEC ticker snapshot exists; run sync-tickers first")
-        snapshot = row[0]
-    # A pre-ledger snapshot or a disputed title still has an exportable
-    # ticker association. Leave its name blank instead of guessing.
+        snapshot, received = row
+    # Explicit hashes retain their original observation. Do not backfill a
+    # pre-ledger snapshot or a disputed title with today's issuer name.
     title = "NULL"
-    if has_table(db, "issuer_name_observations"):
+    if has_names:
         title = """(SELECT CASE WHEN COUNT(*)=1 THEN MIN(n.name) END
                     FROM issuer_name_observations n
                     WHERE n.cik=s.cik AND n.source_sha256=s.snapshot_id
-                      AND n.ticker=s.ticker AND n.observed_at=s.observed_at)"""
+                      AND n.ticker=s.ticker AND n.observed_at=COALESCE(:stamp,s.observed_at))"""
     records = db.execute(f"""
-        SELECT s.cik,s.ticker,{title},s.source,s.observed_at,s.classification
+        SELECT s.cik,s.ticker,{title},s.source,COALESCE(:stamp,s.observed_at),s.classification
         FROM security_observations s
-        WHERE s.snapshot_id=? AND s.exchange='' ORDER BY s.ticker,s.cik
-    """, (snapshot,)).fetchall()
+        WHERE s.snapshot_id=:snapshot AND s.exchange='' ORDER BY s.ticker,s.cik
+    """, {"stamp": received, "snapshot": snapshot}).fetchall()
     if not records:
         raise ValueError("Snapshot has no SEC ticker observations")
     output.parent.mkdir(parents=True, exist_ok=True)
