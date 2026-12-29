@@ -307,7 +307,8 @@ function decisionReport(row, snapshot) {
         typeof accession !== "string" || !/^\d{10}-\d{2}-\d{6}$/.test(accession) ||
         !Number(accession.slice(0,10)) || !Number(accession.slice(-6)) ||
         accession.slice(11,13) !== filed.slice(2,4) ||
-        (receipt.cik !== undefined && identity(receipt.cik) !== cik)) return null;
+        (receipt.cik !== undefined && identity(receipt.cik) !== cik) ||
+        (typeof filingIdentity === "function" && !filingIdentity(row, receipt))) return null;
     const url = "https://www.sec.gov/Archives/edgar/data/" + Number(cik) + "/" +
       accession.replaceAll("-", "") + "/" + accession + "-index.htm";
     // A missing or unsuitable share-count link leaves the count unlinked.
@@ -320,8 +321,18 @@ function decisionReport(row, snapshot) {
   if (typeof annualReceipts === "function") {
     reviewed = new Map();
     try {
-      const year = annualReceipts(row, cutoff).find(entry => entry.period === row.period_end);
-      for (const line of year?.lines || []) if (line.comparable) reviewed.set(line.key, line);
+      const current = packet => annualReceipts(packet, cutoff).find(entry => entry.period === row.period_end);
+      const year = current(row);
+      // A history receipt cannot override exclusions or different fiscal
+      // starts on the summary used by this screen.
+      const summary = row.history?.length ? current({...row, history:undefined}) : year;
+      for (const line of year?.lines || []) {
+        if (!line.comparable) continue;
+        const other = summary?.lines.find(item => item.key === line.key);
+        if (other?.comparable && (other.start == null || line.start == null || other.start === line.start) &&
+            (other.form == null || line.form == null || other.form === line.form))
+          reviewed.set(line.key, line);
+      }
     } catch {
       // Bad history cannot authorize a summary. Other independent sections
       // (quarterly filings, share counts and events) can still be reviewed.
@@ -357,9 +368,11 @@ function decisionReport(row, snapshot) {
     facts.push([label, value, "USD", row.period_end, proof.filed, proof.tag, proof.accession, url]);
   }
   const count = facts.length;
-  const cap = row.reported_shares || (row.market_cap_provenance?.estimated && row.market_cap_provenance);
+  const cap = row.reported_shares ?? (row.market_cap_provenance?.estimated === true && row.market_cap_provenance);
   const index = source(cap?.shares_date, cap?.shares_filed, cap, true);
-  if (index && Number.isSafeInteger(cap.shares) && cap.shares > 0) {
+  if (index && Number.isSafeInteger(cap.shares) && cap.shares > 0 && cap.shares <= 1e13 &&
+      (cap.unit === undefined || cap.unit === "shares") &&
+      (typeof shareReceiptMatches !== "function" || shareReceiptMatches(row,cap))) {
     const link = [index, index + "l"].includes(cap.filing_url) ? cap.filing_url : "";
     facts.push(["Common outstanding", cap.shares, "Shares", cap.shares_date,
       cap.shares_filed, "Issuer count", cap.accession, link]);
@@ -373,7 +386,8 @@ function decisionReport(row, snapshot) {
     ["425", "Transaction communication · verify terms against the registration or proxy."]
   ]);
   const q = row.quarterly_filing;
-  if (q?.status === "available" && ["10-Q", "10-Q/A"].includes(q.form)) {
+  if (q?.status === "available" && ["10-Q", "10-Q/A"].includes(q.form) &&
+      (typeof quarterSource !== "function" || q.cik !== undefined || quarterSource(row,q))) {
     const url = source(q.period_end, q.filed, q);
     if (url) events.push([q.filed, q.form, "Quarter ended " + q.period_end +
       " · review liquidity and changes to risk factors.", q.accession, url]);
@@ -531,6 +545,15 @@ function initDecisionReport() {
       actions.append(tb("Report CSV", () => {
         const rows = files.flatMap(f => f.rows.length ? [f.headers, ...f.rows, []] : []);
         terminalCSV(rows, base + ".csv");
+      }));
+      actions.append(tb("Report XLSX", () => {
+        const tabs = files.filter(file => file.rows.length).map(file => ({
+          ...file,
+          units: file === files[0] ? "USD in dollars. Shares in individual units." : "SEC filing dates and event types.",
+          note: data.coverage
+        }));
+        saveDownload(financialWorkbook(tabs, "SEC " + data.cik, data.cutoff, true),
+          base + "-report.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
       }));
       if (data.count) actions.append(tb("Annual XLSX", () => {
         const annual = {...files[0], rows: files[0].rows.slice(0, data.count)};

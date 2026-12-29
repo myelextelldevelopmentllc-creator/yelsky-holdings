@@ -62,3 +62,30 @@ test("exact CIK and ticker match first and ambiguous selections require a choice
   assert.equal(find([...rows,{...issuer,cik:"999"}],"msft").choose,true);
   assert.equal(find(rows,"zzzzz").rows.length,0);
 });
+test("history and summary have to agree before an annual amount is exported",()=>{
+  const history=[{period_end:issuer.period_end, values:issuer.metrics,evidence:issuer.evidence}];
+  assert.equal(build({...issuer,history},snapshot).count,1);
+  for(const change of [{annual_exclusions:{revenue:"conflicting_annual_observations"}},
+    {period_starts:{revenue:"2026-04-01"}},{evidence:{revenue:{...proof,ticker:"AAPL"}}},
+    {evidence:{revenue:{...proof,symbol:"AAPL"}}},{evidence:{revenue:{...proof,exchange:"NYSE"}}}]) {
+    const report=build({...issuer,history,...change},snapshot);
+    assert.equal(report.count,0,JSON.stringify(change));
+    assert.equal(report.facts[0][1],7426194552);
+  }
+});
+test("share fallback, events and quarters must have consistent issuer and publication evidence",()=>{
+  const fallback={...issuer.reported_shares,estimated:true};
+  const reportWith = cap=>build({...issuer,reported_shares:null,market_cap_provenance:cap},snapshot);
+  assert.equal(reportWith(fallback).facts.length,2);
+  for (const change of [{unit:"USD"},{ticker:"OTHER"},{exchange:"LSE"},{symbol:"APPL"},
+      {filing_url:index.replace("789019","320193")},{shares:1e13+1},{estimated:"true"}]) {
+    assert.equal(reportWith({...fallback,...change}).facts.length,1,JSON.stringify(change));
+  }
+  for(const change of [{source_url:undefined},{ticker:"AAPL"},{symbol:"OTHER"},{exchange:"NYSE"}]){
+    const report=build({...issuer,quarterly_filing:{...issuer.quarterly_filing,...change}},snapshot);
+    assert.equal(report.events.length,0);
+    assert.equal(report.facts.at(-1)[7],index);
+  }
+  const event={ticker:"AAPL",form:"8-K",accession:"0001193125-26-000001",filing_date:"2026-12-21"};
+  assert.equal(build({...issuer,event_evidence:[event]},snapshot).events.length,1);
+});

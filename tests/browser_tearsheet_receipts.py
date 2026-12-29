@@ -23,7 +23,7 @@ def change_one_receipt(route):
     route.fulfill(response=response, json=package)
 
 
-def check(page, altered):
+def load(page, altered):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url) else route.abort())
@@ -32,7 +32,13 @@ def check(page, altered):
     page.goto(url + "#brain")
     panel = page.locator("#decision-report")
     search = panel.get_by_label("Search SEC reports")
-    expect(search).to_be_visible(timeout=60000)
+    expect(search).to_be_visible(timeout=180000 if archived else 60000)
+    return errors
+
+
+def check(page, altered, errors):
+    panel = page.locator("#decision-report")
+    search = panel.get_by_label("Search SEC reports")
     search.fill("320193")
     search.press("Enter")
     article = panel.locator("article")
@@ -71,15 +77,35 @@ def check(page, altered):
         expect(article.locator('a[href*="data/320193/"]')).to_have_count(0)
         expect(article.locator("tr").filter(has_text="Common outstanding").locator("a")).to_have_attribute(
             "href", "https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/0001193125-26-436133-index.htm")
+        with page.expect_download() as complete:
+            panel.get_by_text("Report XLSX", exact=True).click()
+        with complete.value.path().open("rb") as handle:
+            full = load_workbook(handle)
+        assert full.sheetnames == ["SEC receipts", "Filing review"]
+        facts = list(full["SEC receipts"].values)[6:]
+        shares = [r for r in facts if r[0] == "Common outstanding"]
+        assert len(shares) == 1
+        assert shares[0][1:7] == (7426194552, "Shares", "2026-10-22", "2026-10-28",
+                                 "Issuer count", "0001193125-26-436133")
+        assert shares[0][7] == article.locator("tr").filter(has_text="Common outstanding").locator("a").get_attribute("href")
+        events = list(full["Filing review"].values)[6:]
+        assert any(e[0] == "2026-10-28" and e[1] == "10-Q" and "2026-09-30" in e[2] and
+                   e[3] == shares[0][6] for e in events)
+        assert "Private research marker" not in str(facts + events)
+        search.fill("8504")
+        search.press("Enter")
+        expect(article).to_contain_text("CIK 0000008504")
     assert not errors, errors
 
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
-    for width in (1280, 1440, 1920, 2560, 3440, 320, 390):
-        for altered in (False, True):
-            page = browser.new_page(viewport={"width": width, "height": 960}, service_workers="block")
-            check(page, altered)
-            page.close()
-        print(width, "issuer selection and export parity, clean and conflicting receipts passed", flush=True)
+    for altered in (False, True):
+        page = browser.new_page(viewport={"width": 1280, "height": 960}, service_workers="block")
+        errors = load(page, altered)
+        for width in (1280, 1440, 1920, 2560, 3440, 320, 390):
+            page.set_viewport_size({"width": width, "height": 960})
+            check(page, altered, errors)
+            print(width, "altered" if altered else "original", "issuer and export parity passed", flush=True)
+        page.close()
     browser.close()
