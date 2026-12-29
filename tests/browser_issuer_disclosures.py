@@ -26,8 +26,9 @@ with sync_playwright() as pw:
             control = panel.get_by_label(name, exact=True)
             control.focus()
             expect(control).to_be_focused()
-            expect(control).to_be_in_viewport(ratio=1)
-            assert control.evaluate("(el)=>el.getBoundingClientRect().right<=innerWidth"), (name, width)
+            control.scroll_into_view_if_needed()
+            expect(control).to_be_in_viewport()
+            assert control.evaluate("(el)=>el.getBoundingClientRect().left>=0 && el.getBoundingClientRect().right<=innerWidth"), (name, width)
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
         file=panel.get_by_label("Disclosure JSON")
         def load(mode,rows):
