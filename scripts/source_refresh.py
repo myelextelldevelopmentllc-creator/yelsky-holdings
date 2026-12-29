@@ -108,7 +108,7 @@ def _agency_pairs(items):
     return record
 
 
-def fetch(url, params=None, headers=None, body=None, stream=False):
+def fetch(url, params=None, headers=None, body=None, stream=False, *, decode_json=None):
     agency = url in ("https://api.eia.gov/v2/electricity/retail-sales/data/",
                      "https://api.wto.org/timeseries/v1/indicators")
     if params:
@@ -126,7 +126,9 @@ def fetch(url, params=None, headers=None, body=None, stream=False):
         raw = response.read(2097153)
         if len(raw) > 2097152:
             raise ValueError()
-        return json.loads(raw, object_pairs_hook=_agency_pairs) if agency else json.loads(raw)
+        if agency:
+            return json.loads(raw, object_pairs_hook=_agency_pairs)
+        return decode_json(raw) if decode_json is not None else json.loads(raw)
 
 
 def validate_series(metric, rows, as_of):

@@ -82,6 +82,13 @@ def normalize(payload, code, *, recovery=False):
         if (not isinstance(iso, str) or not re.fullmatch("[A-Z]{3}", iso)
                 or not isinstance(name, str) or not 0 < len(name.strip()) <= 200 or (iso, period) in unique):
             raise ValueError("Invalid economy or duplicate")
+        if isinstance(value, Decimal):
+            if code == "SP.POP.TOTL":
+                value = _people(value)
+            else:
+                # Return ordinary JSON numbers for rates and amounts in a
+                # recovered multi-indicator cache, as for a fresh API call.
+                value = float(value)
         _check_value(code, value)
         unique[iso,period] = {"indicator":{"id":code},"country":{"value":name.strip()},
                               "countryiso3code":iso,"date":period,"value":value}
@@ -90,6 +97,12 @@ def normalize(payload, code, *, recovery=False):
     if not any(r["value"] is not None for r in unique.values()):
         raise ValueError("Empty series")
     return [{"page":1,"pages":1,"total":len(unique),"sourceid":"2","lastupdated":updated},list(unique.values())]
+
+
+def _people(exact):
+    if not exact.is_finite() or not 0 <= exact <= MAX_SAFE_PERSONS or exact != exact.to_integral_value():
+        raise ValueError("Invalid WDI population")
+    return int(exact)
 
 
 def _csv_number(text, code=None):
@@ -106,9 +119,7 @@ def _csv_number(text, code=None):
             exact = Decimal(text)
         except InvalidOperation as exc:
             raise ValueError("Invalid WDI population") from exc
-        if not 0 <= exact <= MAX_SAFE_PERSONS or exact != exact.to_integral_value():
-            raise ValueError("Invalid WDI population")
-        return int(exact)
+        return _people(exact)
     return value
 
 
@@ -152,8 +163,9 @@ def archive(code):
 
 
 def query(code):
+    options = {"decode_json": _decode_observations} if code == "SP.POP.TOTL" else {}
     data = fetch("https://api.worldbank.org/v2/country/all/indicator/"+code,
-                 {"format":"json","date":f"{TODAY.year-10}:{TODAY.year-1}","per_page":5000})
+                 {"format":"json","date":f"{TODAY.year-10}:{TODAY.year-1}","per_page":5000}, **options)
     return normalize(data,code)
 
 
@@ -188,6 +200,14 @@ def _unique_fields(items):
     return record
 
 
+def _decode_observations(raw):
+    # Preserve wire precision until the indicator and its unit are known.
+    try:
+        return json.loads(raw, object_pairs_hook=_unique_fields, parse_float=Decimal)
+    except InvalidOperation as exc:
+        raise ValueError("Invalid WDI decimal") from exc
+
+
 def _recoverable(page):
     meta, rows = page
     return ((TODAY - date.fromisoformat(meta["lastupdated"])).days <= 90
@@ -200,7 +220,7 @@ def previous(path):
     try:
         if path is None or not path.is_file() or path.stat().st_size > MAX_BYTES:
             return {}
-        pages = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+        pages = _decode_observations(path.read_text(encoding="utf-8"))
         if not isinstance(pages,list) or len(pages)!=len(INDICATORS):
             return {}
         result={}
