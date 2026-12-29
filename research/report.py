@@ -158,7 +158,7 @@ def _issuer_capitalization(as_of: str) -> list[dict]:
 
 def _valuation_script(companies: list[dict]) -> str:
     """Include only eligible filing identities, even in the reader's reference table."""
-    script = Path(__file__).with_name("valuation.js").read_text(encoding="utf-8")
+    script = (Path(__file__).parent / "valuation.js").read_text(encoding="utf-8")
     before, begin, body = script.partition("/*CAPITALIZATION_KEYS*/")
     approved, end, after = body.partition("/*END_CAPITALIZATION_KEYS*/")
     if not begin or not end:
