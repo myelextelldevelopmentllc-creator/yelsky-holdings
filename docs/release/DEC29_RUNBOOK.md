@@ -1,10 +1,10 @@
 # YELSKY · December 29 engineering review
 
-**NOT RELEASE READY** · 2026-12-29 00:13 UTC
+**NOT RELEASE READY** · 2026-12-29 00:22 UTC
 
-[Candidate](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/1a6d05e79e2e47a4e7a9185ddac5793e3adf8b9f) `1a6d05e79e2e47a4e7a9185ddac5793e3adf8b9f` has **3/528 independent acceptances**, 525 outstanding and **0/528 production verifications**. There is no release approval on this revision. Main at the audit was `1404e8518814e44c7eace4f42d16ac24e991f2b6`. No deployment was performed. No new billable action was requested.
+[Candidate](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/1a6d05e79e2e47a4e7a9185ddac5793e3adf8b9f) `1a6d05e79e2e47a4e7a9185ddac5793e3adf8b9f` has **9/528 independent acceptances**, 519 outstanding and **0/528 production verifications**. There is no release approval on this revision. Main at the audit was `1404e8518814e44c7eace4f42d16ac24e991f2b6`. No deployment was performed. No new billable action was requested.
 
-The [528-row ledger](DEC29_FEATURE_EVIDENCE.csv) lists every ID exactly once with implementation mapping, dependencies and scope. Filter “Independent approval on this candidate” to No for the exact outstanding IDs. The original totals are 35 P0, 186 P1, 299 P2 and eight P3. Remaining counts are 35 P0, 185 P1, 297 P2 and 8 P3. Gate assignments for outstanding work are 2 Deferred access, 243 Provider review, 30 Security review, 20 Service access, 215 Standard, 15 Visual review. These indicate routing, not that all implementation work is complete.
+The [528-row ledger](DEC29_FEATURE_EVIDENCE.csv) lists every ID exactly once with implementation mapping, dependencies and scope. Filter “Independent approval on this candidate” to No for the exact outstanding IDs. The original totals are 35 P0, 186 P1, 299 P2 and eight P3. Remaining counts are 35 P0, 183 P1, 293 P2 and 8 P3. Gate assignments for outstanding work are 2 Deferred access, 243 Provider review, 30 Security review, 20 Service access, 209 Standard, 15 Visual review. These indicate routing, not that all implementation work is complete.
 
 | Department | P0 left | P1 left | P2 left | P3 left | Accepted |
 |---|---:|---:|---:|---:|---:|
@@ -15,19 +15,25 @@ The [528-row ledger](DEC29_FEATURE_EVIDENCE.csv) lists every ID exactly once wit
 | Digital assets | 0 | 0 | 0 | 8 | 0 |
 | Equity intelligence | 3 | 3 | 36 | 0 | 0 |
 | Global macro | 0 | 12 | 62 | 0 | 0 |
-| Interface and Lab | 5 | 24 | 1 | 0 | 1 |
+| Interface and Lab | 5 | 23 | 1 | 0 | 2 |
 | News and alternative intelligence | 0 | 4 | 46 | 0 | 0 |
-| Portfolio and risk | 0 | 0 | 25 | 0 | 0 |
+| Portfolio and risk | 0 | 0 | 19 | 0 | 6 |
 | Quantitative research | 2 | 25 | 0 | 0 | 0 |
-| Terminal and financial research | 0 | 54 | 11 | 0 | 0 |
-| Valuation and deals | 4 | 3 | 28 | 0 | 2 |
+| Terminal and financial research | 0 | 53 | 11 | 0 | 1 |
+| Valuation and deals | 4 | 3 | 30 | 0 | 0 |
 
 ## Independent acceptance on this revision
 
 | Permanent ID | Feature | Verified scope |
 |---|---|---|
-| YEL-DEALS-001 | DCF | Operating-company DCF forecasts and enterprise-to-equity bridge with editable scenarios, reconciled annual revenue and financial model XLSX. |
-| YEL-DEALS-012 | Sensitivity tables | DCF enterprise-value sensitivity tables, WACC and perpetual-growth axes, edited assumptions and formatted workbook parity. |
+| YEL-TERMINAL-041 | ATR | Wilder average true range (14 sessions) in GP, using dated index-point observations through the inspected day. |
+| YEL-RISK-003 | VaR | VaR on historical return paths, as registered |
+| YEL-RISK-004 | CVaR | CVaR on historical return paths, as registered |
+| YEL-RISK-006 | Monte Carlo | Monte Carlo on historical return paths, as registered |
+| YEL-RISK-007 | Sharpe | Sharpe on historical return paths, as registered |
+| YEL-RISK-008 | Sortino | Sortino on historical return paths, as registered |
+| YEL-RISK-009 | Drawdown | Drawdown on historical return paths, as registered |
+| YEL-UI-005 | Linked ticker context | Linked ticker context within a report and between same-origin windows on one snapshot |
 | YEL-UI-023 | Function favorites and pins | YEL-UI-023 function and issuer pins with browser persistence per registry |
 
 The [earlier review](DEC27_RUNBOOK.md) had 26 independent acceptances on `7ef071d67aa97459281080a337f318a3f8e96c2a` after strict review. Current decisions require fresh behavior checks. Names, code references, historical approvals and passing mapped suites do not transfer acceptance.
@@ -47,16 +53,29 @@ The [commit comparison](DEC29_COMMITS.csv) traces all 32 later commits. The firs
 | JavaScript files | passed (323 JS files) |
 | Python modules outside browser and change groups | passed (925 unittest cases) |
 | Selected accounting, custody, source and simulation modules | passed (169 unittest cases) |
-| Archival SEC browser comparison | pending |
-| Altered SEC receipt controls | pending |
-| model ticker lookup | pending |
-| dcf input consistency | pending |
+| Archival SEC browser comparison | passed |
+| Altered SEC receipt controls | passed |
+| model ticker lookup | passed |
+| dcf input consistency | passed |
 | issuer disclosures | pending |
 | index price studies | pending |
 | wdi observation limits | pending |
 | financials | pending |
 
-The [invocation ledger](DEC29_CHECKS.csv) contains 29 completed attempts as of this record. Browser-based unittest modules have 14/90 recorded results in the separate module group. Last nonzero exits on this SHA include test_command_desktop. No completion claim for suites without a result. Preserve initial failures in the invocation history and review any later rechecks. The installed-package test uses isolated Python and checks RECORD sizes and SHA-256 values outside the source checkout.
+The [invocation ledger](DEC29_CHECKS.csv) contains 52 completed attempts as of this record. Browser-based unittest modules have 33/90 recorded results in the separate module group. Last nonzero exits on this SHA include test_command_desktop. No completion claim for suites without a result. Preserve initial failures in the invocation history and review any later rechecks. The installed-package test uses isolated Python and checks RECORD sizes and SHA-256 values outside the source checkout.
+
+### Reopened valuation review
+
+Two provisional decisions from [the first checkpoint](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/blob/d66705d5e2204de755b125b1b8a5f8b1d6939041/docs/release/DEC29_RUNBOOK.md) are withdrawn. On YEL-DEALS-001 and YEL-DEALS-012 the 24,224 independent DCF comparisons matched analyst projections, but the untouched model could use a conversion from historical free cash flow with no verified fiscal starts. On MSFT the initial sensitivity center persisted even after changing the payment duration. A separate review branch has no effect on these decisions. Check the corrected Overview, historical statements, interim values, assumption labels, workbook and forecast before counting either feature.
+
+### Critical controls and source replay
+
+* The registry has 35 P0, 186 P1, 299 P2 and eight P3 entries. Of the 35 P0 checks, 13 have standard gates, 12 require provider review, nine service access and one security review. The dated comparison maps 59 JS, 29 Python and 20 browser paths to critical controls. A mapped test cannot establish a whole feature.
+* Historical listing replay preserved all five prior issuer names across ten renamed symbols at earlier public, known and valid cutoffs. A separate controlled ticker reassignment retained the former CIK at the earlier cutoff and withheld the ambiguous later mapping. These checks cannot establish global coverage.
+* Two dated runs of `python -m scripts.audits.annual_cash_replay` against the Dec 25 and 26 publications returned exit 1. Both have the same source snapshot. On each, 15,744 of 22,391 periods require fresh inputs across 2,994 issuers. Missing duration proof accounts for 15,333 periods, differing filings for 406 and negative payments for five. Of the latest exported rows, 2,958 need review, including 1,514 operating model rows. Do not add the two runs together.
+* The expired GLEIF and NY Fed pilots denied reservations at the UTC boundary, and the OpenFIGI pilot stayed disabled. A local contention control reserved seven of 32 requests, refused timezone-based resets and recovered at the next UTC day. Deployed account-wide byte and storage limits are unverified.
+* The seven-width historical browser checks passed the issuer switch and 29-column export comparisons. MSFT displayed 7,426,194,552 common shares observed October 22, 2026, filed October 28 for the September 30 quarter with [its own filing index](https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/0001193125-26-436133-index.htm). All 17 filing-link tests passed. Separate in-memory missing, same-day and wrong-issuer controls passed. The archive was replayed locally without replacing its main-branch metadata.
+* Risk calculations were reviewed independently of layout. Worker 09 retains the Risk date control. Its 90 px box hides the year at standard scale, against 120 px intrinsic on desktop and 117 px on narrow screens. Verify the loss table width and Macro publication-date visibility before visual sign-off.
 
 ### Earlier failures and corrections
 
