@@ -13,7 +13,7 @@ if urlsplit(url).hostname != "127.0.0.1":
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
-    for fault in ("amount", "receipt", "missing", "cash", None):
+    for fault in ("amount", "receipt", "missing", "empty-detail", "cash", None):
         page = browser.new_page(service_workers="block", viewport={"width":1440,"height":960})
         page.set_default_timeout(25000)
         errors = []
@@ -37,6 +37,13 @@ with sync_playwright() as pw:
 
         if fault == "missing":
             page.route(url+"index-financials/0000320193.json",lambda r:r.abort())
+        elif fault == "empty-detail":
+            def empty_detail(route):
+                response = route.fetch()
+                packet = response.json()
+                packet["history"] = []
+                route.fulfill(response=response, json=packet)
+            page.route(url+"index-financials/0000320193.json", empty_detail)
         elif fault:
             page.route(url+"index-data/chunk-0000.json",alter)
         page.goto(url+"#models")
@@ -71,7 +78,7 @@ with sync_playwright() as pw:
             panel.get_by_label(label,exact=True).fill(str(value))
         studio.get_by_role("tab",name="Valuation & sensitivity",exact=True).click()
         grid = panel.get_by_role("table",name="Sensitivity",exact=True)
-        if fault in ("amount","receipt","missing"):
+        if fault in ("amount","receipt","missing","empty-detail"):
             expect(panel).to_contain_text("DCF withheld")
             expect(grid).to_have_count(0)
         else:
@@ -81,7 +88,7 @@ with sync_playwright() as pw:
             studio.get_by_role("button",name="Download formatted Excel (.xlsx)",exact=True).click()
         book = load_workbook(io.BytesIO(download.value.path().read_bytes()),data_only=True)
         assert "Income statement" in book.sheetnames
-        if fault == "missing":
+        if fault in ("missing", "empty-detail"):
             for warning in ("Historical detail could not be loaded", "Embedded summary only", "DCF withheld"):
                 expect(panel).to_contain_text(warning)
                 for statement in ("Income statement", "Balance sheet", "Cash flow statement"):
@@ -89,7 +96,7 @@ with sync_playwright() as pw:
                 assert any(r[0] == "Coverage" and warning in r[1] for r in book["Sources and notes"].values)
         else:
             expect(panel).not_to_contain_text("Historical detail could not be loaded")
-        if fault in ("amount","receipt","missing"):
+        if fault in ("amount","receipt","missing","empty-detail"):
             assert not {"DCF forecast","Sensitivity","Valuation bridge","Time-period projections"} & set(book.sheetnames)
         else:
             notes = list(book["Sources and notes"].values)
@@ -99,7 +106,7 @@ with sync_playwright() as pw:
                 cell = book["Sensitivity"][address]
                 assert abs(cell.value-rate)<1e-12 and cell.number_format=="0.0#########%"
             assert book["Sensitivity"]["D9"].value>0 and book["Sensitivity"]["E9"].value is None
-        if fault in ("amount","receipt","missing"):
+        if fault in ("amount","receipt","missing","empty-detail"):
             studio.get_by_role("tab",name="Scenario analysis",exact=True).click()
             expect(studio.get_by_role("button",name="Download formatted Excel (.xlsx)",exact=True)).to_be_disabled()
             expect(panel.get_by_role("table",name="DCF scenario comparison")).to_have_count(0)
@@ -110,7 +117,7 @@ with sync_playwright() as pw:
             expect(panel).to_contain_text("below display precision")
             studio.get_by_role("tab",name="Valuation & sensitivity",exact=True).click()
             expect(grid).to_have_count(0)
-        if fault == "missing":
+        if fault in ("missing", "empty-detail"):
             page.unroute(url+"index-financials/0000320193.json")
             studio.get_by_label("Find company for financial model", exact=True).fill("AAPL")
             studio.get_by_role("button", name="Open model", exact=True).first.click()

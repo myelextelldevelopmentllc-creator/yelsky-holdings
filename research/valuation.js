@@ -359,13 +359,46 @@ function interimModelEvidence(row) {
   return sections;
 }
 
+// The wrapper CIK alone cannot establish ownership of a legacy history.
+// Validate the raw shape before retaining any year or caching its notes.
+function modelHistoryMatches(row, packet) {
+  const years=packet?.history;
+  if (!Array.isArray(years)) return false;
+  if (!years.length) return row.period_end==null && row.prior_end==null &&
+    !Object.keys(row.evidence||{}).length;
+  if (years[0]?.period_end!==row.period_end ||
+      (row.prior_end!=null && years[1]?.period_end!==row.prior_end)) return false;
+  const isRecord=value=>value && typeof value==="object" && !Array.isArray(value);
+  const accessions=new Set();
+  for (const [i,h] of years.entries()) {
+    if (!isRecord(h) || !terminalFilingDay(h.period_end) || h.period_end>=report.as_of ||
+        (i && h.period_end>=years[i-1].period_end) ||
+        !isRecord(h.values) || !isRecord(h.evidence) ||
+        !Object.keys(h.evidence).some(key=>Number.isFinite(h.values[key]))) return false;
+    for (const receipt of Object.values(h.evidence)) {
+      if (!filingIdentity(row,receipt)) return false;
+      if (receipt.accession) accessions.add(receipt.accession);
+    }
+  }
+  if (report.financial_history_root===undefined && !legacyAnnualOwner(row,years,false)) return false;
+  // Accessions, not their prefixes, identify submissions. Another listing
+  // of the same CIK is fine. A different issuer claiming one is a conflict.
+  for (const other of report.rows||[]) {
+    if (!filingRowCik(other) || Number(other.cik)===Number(row.cik)) continue;
+    if (Object.values(other.evidence||{}).some(r=>accessions.has(r?.accession))) return false;
+  }
+  return true;
+}
+
 async function openValuation(row){
   if(typeof navigateWorkspace==='function')navigateWorkspace('models');
   valuationCompany=row;valuationState=null;
-  if(row.history_path&&!row.history){
+  if(row.history_path && (!row.history || (report.sec_issuers && missingAnnualDetail(row) && row.period_end))){
     $('valuation-studio').replaceChildren(valElement('div','Loading financial statements…','val-body'));
     try{
       const data=await verifiedAnnualHistory(row);
+      if (report.sec_issuers && !modelHistoryMatches(row,originalAnnualPackets.get(data)||data))
+        throw Error("Annual history cannot be reconciled to the issuer summary.");
       row.history=data.history;
       row.annual_notes=data.annual_notes;
       row.history_warning=null;
