@@ -208,3 +208,17 @@ for (const firm of data) {
     assert.throws(()=>bridge([copy],firm.cik,today),/validation/);
   }
 }
+
+// A net label is disclosed only on the reviewed DOC receipt. The O bridge
+// already subtracts cash, so no DOC label field belongs on those rows.
+for (const firm of data) {
+  for (const [index,row] of firm.rows.entries()) {
+    const badLabels=firm.ticker==="O"?[true,false,null,"false",1]:[!row.debtNetLabel,null,0];
+    for (const label of badLabels) {
+      const copy=JSON.parse(JSON.stringify(firm));
+      copy.rows[index].debtNetLabel=label;
+      assert.throws(()=>bridge([copy],firm.cik,today),/validation/,
+        firm.ticker+" "+row.period+" unexpected debt label "+label);
+    }
+  }
+}

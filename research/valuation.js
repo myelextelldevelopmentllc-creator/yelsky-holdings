@@ -445,7 +445,7 @@ function datedValueBridge(archive,cik,cutoff) {
       const digits=thousands || period==="2026-03-31"?0:1;
       const tolerance=0.5/scale/10**digits+1e-7;
       const basis=period<"2025-12-31"?"Cash and cash equivalents":"Pro-rata cash and cash equivalents";
-      if(![r.cash,r.common,r.other,r.debt,r.totalMarket].every(amount) ||
+      if(r.debtNetLabel!==undefined || ![r.cash,r.common,r.other,r.debt,r.totalMarket].every(amount) ||
           r.amountDigits!==digits || r.cashBasis!==basis || !matches(debt,r.debt/scale) ||
           !matches(calculated,r.common/scale,tolerance) || !matches(units,r.other/scale,tolerance) ||
           !matches(equity,(r.common+r.other)/scale) || Math.round(equity)!==r.summaryEquity ||

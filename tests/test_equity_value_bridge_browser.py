@@ -41,6 +41,12 @@ class EquityValueBridgeBrowser(unittest.TestCase):
         packet = json.dumps(altered, separators=(",", ":")).replace("<", "\\u003c")
         (folder / "backdated.html").write_text(before + "const report=" + packet + ";\nconst $" + after,
                                               encoding="utf-8")
+        altered = json.loads(payload)
+        realty = next(f for f in altered["issuer_capitalization"] if f["ticker"] == "O")
+        realty["rows"][-1]["debtNetLabel"] = True
+        packet = json.dumps(altered, separators=(",", ":")).replace("<", "\\u003c")
+        (folder / "mislabeled.html").write_text(before + "const report=" + packet + ";\nconst $" + after,
+                                               encoding="utf-8")
         with sync_playwright() as pw:
             if not Path(pw.chromium.executable_path).exists():
                 self.skipTest("requires Playwright Chromium")
@@ -112,13 +118,15 @@ class EquityValueBridgeBrowser(unittest.TestCase):
                 expect(panel.get_by_role("status")).to_contain_text(cik)
                 expect(panel.locator("a")).to_have_count(0)
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+2"))
-            page.goto(origin + "backdated.html#models")
-            page.wait_for_function("window.yelskyReportReady === true")
-            panel.locator("summary").click()
-            date.fill("2026-11-02")
-            expect(panel.get_by_role("status")).to_contain_text("failed validation")
-            expect(panel.locator("table, a")).to_have_count(0)
-            expect(issuer).to_be_disabled()
+            for document, cutoff in [("backdated", "2026-11-02"), ("mislabeled", "2026-12-20")]:
+                page.goto(origin + document + ".html#models")
+                page.wait_for_function("window.yelskyReportReady === true")
+                panel.locator("summary").click()
+                date.fill(cutoff)
+                expect(panel.get_by_role("status")).to_contain_text("failed validation")
+                expect(panel.locator("table, a")).to_have_count(0)
+                expect(issuer).to_be_disabled()
+                expect(measure).to_be_disabled()
             self.assertEqual(errors, [])
         finally:
             page.close()
