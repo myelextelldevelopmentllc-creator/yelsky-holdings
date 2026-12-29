@@ -204,3 +204,43 @@ class CountryEdition(TestCase):
                 wdi.build(current, backup)
         self.assertEqual(backup.read_text(), previous)
         self.assertEqual(set(root.iterdir()), {current, backup})
+
+
+class PopulationJson(TestCase):
+    """Use exact wire tokens, bypassing both network and float round trips."""
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(wdi, "TODAY", date(2026, 12, 25)))
+        self.opener = self.enterContext(mock.patch("scripts.source_refresh.build_opener"))
+        self.response = self.opener.return_value.open.return_value.__enter__.return_value
+        self.response.status = 200
+        self.cache = Path(self.enterContext(TemporaryDirectory())) / "cache.json"
+
+    def population(self, token):
+        code = "SP.POP.TOTL"
+        pages = [page(c) for c in wdi.INDICATORS]
+        population = pages[wdi.INDICATORS.index(code)]
+        population[1][0]["value"] = "persons"
+        pages[0][1][0]["value"] = 15.25
+        self.response.read.return_value = json.dumps(population).replace('"persons"', token).encode()
+        self.cache.write_text(json.dumps(pages).replace('"persons"', token))
+        return code
+
+    def test_reject_fractional_person_even_if_json_would_round_it_to_an_integer(self):
+        for text in ["0.99999999999999999", "9007199254740991.1", "1e-500", "-1e-500",
+                     "9007199254740992", "1e9999999999999999999999"]:
+            code = self.population(text)
+            with self.subTest(source="API", text=text), self.assertRaises(ValueError):
+                wdi.query(code)
+            with self.subTest(source="recovery", text=text):
+                self.assertEqual(wdi.previous(self.cache), {})
+
+    def test_valid_counts_and_non_population_decimals_remain_json_numbers(self):
+        for token, expected in [("0.00", 0), ("8.216360214e9", 8216360214),
+                                ("9007199254740991.00", 2**53 - 1)]:
+            code = self.population(token)
+            current = wdi.query(code)
+            saved = wdi.previous(self.cache)
+            self.assertEqual(saved[code], current)
+            self.assertEqual(json.loads(json.dumps(current))[1][0]["value"], expected)
+            self.assertEqual(json.loads(json.dumps(saved))[wdi.INDICATORS[0]][1][0]["value"], 15.25)
