@@ -194,6 +194,8 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
   sources.push(['Historical FCF','Operating cash less a nonnegative PP&E payment. Signed payments stay as filed. Missing or unreconciled free cash flow is blank.']);
   if(typeof report!=="undefined" && report.sec_issuers) sources.push(['SEC coverage','Blank historical values include rejected filing receipts. Cash flow requires matching filings and consistent fiscal starts.']);
   sources.push(['Projection convention','Smooth annual growth, no seasonality; months use months/12 and the week uses 7/365.25 years. Not price forecasts or company guidance.']);
+  if (mode==="proxy" && row.model?.defaults && cashConversionDefault(row,row.model.defaults)===null)
+    sources.push(["FCFF conversion",Number.isFinite(a.fcff_to_nopat)?"Analyst input. No verified historical default.":"No verified historical default."]);
   sources.push(['Cash-flow method',mode==='bridge'?'NOPAT + D&A - capex - change in working capital; analyst assumptions':'FCFF proxy; CFO minus capex is not unlevered FCFF.']);
   if(!debtKnown)sources.push(['Missing input','Net debt is unknown; equity value is unavailable.']);
   if(!sharesKnown)sources.push(['Missing input','Verified diluted shares are unknown; per-share value is unavailable.']);
@@ -728,6 +730,10 @@ function renderValuationStudio(){
     }
     if (publishedStatementFCF(row.metrics)===null && ["Overview","Historical statements","Assumptions & forecast","10-Q & assumptions"].includes(active))
       output.append(valElement("p","Annual free cash flow requires operating cash and a nonnegative PP&E payment that reconcile to the snapshot. Historical statements preserve the signed payment. Check the original filing before entering scenario assumptions.","val-note"));
+    if (eligible && mode==="proxy" && allInputs.fcff_to_nopat===null)
+      output.append(valElement("p",inputs.fcff_to_nopat.value.trim()?
+        "Using an analyst FCFF conversion. The filing evidence does not support a historical default.":
+        "No verified historical FCFF conversion. Check the cash and earnings periods, then enter an assumption or choose the explicit bridge.","val-note"));
     if (eligible && allInputs.revenue_growth===null && !inputs.revenue_growth.value.trim())
       output.append(valElement("p","Revenue growth needs an analyst assumption. The published annual comparison is missing, inconsistent or uses different SEC concepts.","val-alert"));
     if(missingAnnualDetail(row) || row.history_warning)
@@ -1592,6 +1598,35 @@ function sourcedGrowth(row) {
   return supplied;
 }
 
+// A historical conversion uses posted operating cash, capex and EBIT.
+// A valid revenue receipt alone cannot authenticate those three amounts.
+function cashConversionDefault(row,inputs) {
+  const cash=publishedStatementFCF(row.metrics), supplied=inputs.fcff_to_nopat;
+  if (cash===null || !Number.isFinite(supplied)) return null;
+  if (typeof report==="undefined" || !report.sec_issuers) return supplied;
+  if (missingAnnualDetail(row)) return null;
+  const detail=reviewedStatementHistory(row,report.as_of).at(-1);
+  const summary=reviewedStatementHistory({...row,history:undefined},report.as_of)[0];
+  if (!detail || !summary || detail.period_end!==row.period_end ||
+      detail.values.free_cash_flow!==cash || summary.values.free_cash_flow!==cash) return null;
+  const base=detail.evidence.operating_cash;
+  if (!base?.start || (row.prior_end && !adjacentFiscalStart(base,row.prior_end))) return null;
+  for (const key of ["operating_cash","capex","operating_income","revenue"]) {
+    if (summary.values[key]!==detail.values[key]) return null;
+    for (const year of [detail,summary]) {
+      const r=year.evidence[key];
+      if (!r || r.start!==base.start || r.accession!==base.accession || r.filed!==base.filed ||
+          r.form!==base.form || r.tag!==detail.evidence[key].tag) return null;
+    }
+  }
+  const {operating_income:ebit,revenue}=detail.values;
+  const tax=inputs.tax_rate;
+  if (!(revenue>0 && ebit>0) || !Number.isFinite(tax) || tax<0 || tax>.6 ||
+      !Number.isFinite(inputs.operating_margin) || Math.abs(inputs.operating_margin-ebit/revenue)>1e-12) return null;
+  const ratio=cash/(ebit*(1-tax));
+  return Number.isFinite(ratio) && Math.abs(supplied-Math.max(-5,Math.min(5,ratio)))<=1e-12?supplied:null;
+}
+
 function statementDefaults(row) {
   const v=row.metrics, inputs={...row.model.defaults};
   if (Object.hasOwn(inputs,"revenue_growth")) inputs.revenue_growth=sourcedGrowth(row);
@@ -1599,7 +1634,7 @@ function statementDefaults(row) {
     ?v.depreciation_amortization/v.revenue:null;
   inputs.capex_ratio=Number.isFinite(v.capex) && v.capex>=0 && Number.isFinite(v.revenue) && v.revenue>0
     ?v.capex/v.revenue:null;
-  if (publishedStatementFCF(v)===null) inputs.fcff_to_nopat=null;
+  inputs.fcff_to_nopat=cashConversionDefault(row,inputs);
   if (typeof report!=="undefined" && report.sec_issuers &&
       typeof annualPresentationColumns==="function" && annualPresentationColumns(row.cik)) {
     let year;

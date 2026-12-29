@@ -54,3 +54,58 @@ test("a spread hidden at the display precision cannot support a terminal value",
     assert.ok(Number.isFinite(ctx.modelProjection(1000,{...input,discount_rate:3.000001/100},mode).enterprise));
   }
 });
+
+function cashIssuer(){
+  const row=structuredClone(source);
+  const h=row.history[0];
+  const values={revenue:1000,operating_income:100,operating_cash:92,capex:20,free_cash_flow:72};
+  const keys=["revenue","operating_income","operating_cash","capex"];
+  h.values=values;
+  h.evidence=Object.fromEntries(keys.map(k=>[k,{...receipt,tag:ctx.statementTags()[k][0],
+    start:"2025-10-01",end:h.period_end,value:values[k],cik:row.cik,
+    unit:"USD",currency:"USD",taxonomy:"us-gaap",form:"10-K"}]));
+  h.period_starts=Object.fromEntries(keys.map(k=>[k,"2025-10-01"]));
+  row.period_starts={...h.period_starts};
+  row.evidence=structuredClone(h.evidence);
+  row.metrics={...values};
+  row.model.defaults={operating_margin:.1,tax_rate:.2,fcff_to_nopat:.9};
+  return row;
+}
+test("cash conversion is a reconciled default, not a trusted number in a model payload",()=>{
+  const proxy=r=>ctx.statementDefaults(r).fcff_to_nopat;
+  assert.equal(proxy(cashIssuer()),.9);
+  for(const change of [
+    r=>delete r.history,
+    r=>delete r.evidence.capex,
+    r=>delete r.history[0].evidence.operating_cash,
+    r=>r.history[0].evidence.capex.accession="0000000123-26-000124",
+    r=>r.evidence.operating_cash.filed="2026-11-02",
+    r=>r.history[0].evidence.operating_income.unit="EUR",
+    r=>r.model.defaults.fcff_to_nopat=.95,
+    r=>r.model.defaults.tax_rate=null,
+    r=>r.model.defaults.operating_margin=.2,
+    r=>r.metrics.free_cash_flow=71,
+    r=>r.history[0].values.free_cash_flow=71,
+    r=>r.history[0].annual_exclusions={free_cash_flow:"different_receipts"},
+    r=>r.history[0].period_starts.capex="2026-01-01",
+    r=>{for(const packet of [r,r.history[0]]){
+      packet.evidence.capex.start=packet.period_starts.capex="2025-10-02";
+    }},
+    r=>{for(const packet of [r,r.history[0]]){
+      delete packet.period_starts;
+      for(const [k,e] of Object.entries(packet.evidence))packet.evidence[k]={tag:e.tag,accession:e.accession,filed:e.filed};
+    }}
+  ]){
+    const row=cashIssuer();
+    change(row);
+    assert.equal(proxy(row),null,String(change));
+  }
+  const zero=cashIssuer();
+  for(const x of [zero,zero.history[0]]){
+    const v=x.values||x.metrics;
+    v.operating_cash=x.evidence.operating_cash.value=20;
+    v.free_cash_flow=0;
+  }
+  zero.model.defaults.fcff_to_nopat=0;
+  assert.equal(proxy(zero),0);
+});

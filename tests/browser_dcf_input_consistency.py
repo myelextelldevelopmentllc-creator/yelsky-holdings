@@ -13,7 +13,7 @@ if urlsplit(url).hostname != "127.0.0.1":
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
-    for fault in ("amount", "receipt", "missing", None):
+    for fault in ("amount", "receipt", "missing", "cash", None):
         page = browser.new_page(service_workers="block", viewport={"width":1440,"height":960})
         page.set_default_timeout(25000)
         errors = []
@@ -24,6 +24,11 @@ with sync_playwright() as pw:
             response = route.fetch()
             data = response.json()
             row = next(r for r in (data if isinstance(data,list) else data["rows"]) if r["ticker"]=="AAPL")
+            if fault == "cash":
+                # Summary and history still agree on CFO minus capex, but
+                # the summary lost its evidence of the payment duration.
+                del row["period_starts"]["capex"]
+                del row["evidence"]["capex"]["start"]
             if fault == "amount":
                 row["metrics"]["revenue"] *= 2
             if fault == "receipt":
@@ -41,13 +46,24 @@ with sync_playwright() as pw:
         studio.get_by_role("button",name="Open model",exact=True).first.click()
         panel = studio.locator("#financial-model-panel")
         studio.get_by_role("tab",name="Assumptions & forecast",exact=True).click()
+        proxy = panel.get_by_label("FCFF proxy / NOPAT (×)", exact=True)
+        if fault == "cash":
+            expect(proxy).to_have_value("")
+            expect(panel).to_contain_text("No verified historical FCFF conversion")
+            expect(panel.get_by_role("table",name="DCF forecast",exact=True)).to_have_count(0)
+            with page.expect_download() as download:
+                studio.get_by_role("button",name="Download formatted Excel (.xlsx)",exact=True).click()
+            held = load_workbook(io.BytesIO(download.value.path().read_bytes()),data_only=True)
+            assert {"DCF forecast","Sensitivity","Valuation bridge"}.isdisjoint(held.sheetnames)
+        if fault is None:
+            assert abs(float(proxy.input_value())-16/15)<1e-8
         for label,value in [("Revenue growth (%)",6),("Operating margin (%)",23),("Tax rate on EBIT (%)",20),
                             ("Discount rate / WACC (%)",3.04),("Terminal growth (%)",3.01),
                             ("Forecast years",5),("FCFF proxy / NOPAT (×)",0.8)]:
             panel.get_by_label(label,exact=True).fill(str(value))
         studio.get_by_role("tab",name="Valuation & sensitivity",exact=True).click()
         grid = panel.get_by_role("table",name="Sensitivity",exact=True)
-        if fault:
+        if fault in ("amount","receipt","missing"):
             expect(panel).to_contain_text("DCF withheld")
             expect(grid).to_have_count(0)
         else:
@@ -59,14 +75,17 @@ with sync_playwright() as pw:
         assert "Income statement" in book.sheetnames
         if fault == "missing":
             assert "Embedded summary only" in book["Income statement"]["A4"].value
-        if fault:
+        if fault in ("amount","receipt","missing"):
             assert not {"DCF forecast","Sensitivity","Valuation bridge","Time-period projections"} & set(book.sheetnames)
         else:
+            if fault == "cash":
+                notes = list(book["Sources and notes"].values)
+                assert any(r[:2] == ("FCFF conversion","Analyst input. No verified historical default.") for r in notes)
             for address,rate in (("D6",.0301),("A9",.0304)):
                 cell = book["Sensitivity"][address]
                 assert abs(cell.value-rate)<1e-12 and cell.number_format=="0.0#########%"
             assert book["Sensitivity"]["D9"].value>0 and book["Sensitivity"]["E9"].value is None
-        if fault:
+        if fault in ("amount","receipt","missing"):
             studio.get_by_role("tab",name="Scenario analysis",exact=True).click()
             expect(studio.get_by_role("button",name="Download formatted Excel (.xlsx)",exact=True)).to_be_disabled()
             expect(panel.get_by_role("table",name="DCF scenario comparison")).to_have_count(0)
