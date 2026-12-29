@@ -580,11 +580,42 @@ function mountDatedValueBridge(root,archive,model,through) {
   panel.ontoggle=()=>{if(panel.open && !company.options.length) update(model?.cik);};
 }
 
+// Preserve the actual listing object. An issuer name containing a ticker
+// does not establish a security match, especially across report chunks.
+function modelLookup(all,query,current) {
+  const q=query.trim().toLowerCase();
+  const exact=q?all.filter(r=>r.ticker?.toLowerCase()===q):[];
+  if(exact.length>1) return {rows:exact,selected:null};
+  const rows=all.filter(r=>(r.ticker+" "+r.name).toLowerCase().includes(q)).slice(0,150);
+  const preferred=exact[0] || (!q && all.includes(current)?current:null);
+  if(preferred && !rows.includes(preferred)) rows.unshift(preferred);
+  return {rows,selected:preferred || (rows.includes(current)?current:rows[0]) || null};
+}
 function renderValuationStudio(){
   const root=$('valuation-studio');root.replaceChildren();const top=valElement('div',undefined,'val-top');root.append(top);top.append(valElement('span','YELSKY HOLDINGS / FINANCIAL MODEL WORKSPACE','eyebrow'),valElement('h2',valuationCompany?valuationCompany.ticker+' · '+valuationCompany.name:'From filings to a financial model.'),valElement('p','Review historical statements, edit assumptions, and inspect the forecast and valuation in one place. USD in millions unless stated. Decision cutoff: '+report.as_of+'.'));
   const controls=valElement('div',undefined,'val-controls'),searchLabel=valElement('label','Find a company'),search=document.createElement('input'),selectLabel=valElement('label','Company'),select=document.createElement('select');search.type='search';search.placeholder='Ticker or company name';search.setAttribute('aria-label','Find company for financial model');select.setAttribute('aria-label','Select company for financial model');searchLabel.append(search);selectLabel.append(select);controls.append(searchLabel,selectLabel);top.append(controls);
-  function fill(){const q=search.value.trim().toLowerCase();select.replaceChildren();const rows=report.rows.filter(r=>(r.ticker+' '+r.name).toLowerCase().includes(q));const visible=rows.slice(0,150);if(!q&&valuationCompany&&!visible.includes(valuationCompany))visible.unshift(valuationCompany);for(const r of visible){const opt=document.createElement('option');opt.value=String(report.rows.indexOf(r));opt.textContent=r.ticker+' · '+r.name+' / '+r.exchange;opt.selected=r===valuationCompany;select.append(opt);}if(!rows.length){const opt=valElement('option','No matching companies');opt.value='';select.append(opt);}}
-  fill();search.oninput=fill;select.onchange=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};const open=valElement('button','Open model','val-button');open.type='button';open.onclick=()=>{if(select.value!=='')openValuation(report.rows[Number(select.value)]);};controls.append(open);
+  const open=valElement('button','Open model','val-button');
+  open.type='button';
+  function fill(){
+    const {rows,selected}=modelLookup(report.rows,search.value,valuationCompany);
+    select.replaceChildren();
+    if(!selected) select.append(new Option(rows.length?"Select a listing":"No matching companies",""));
+    for(const r of rows){
+      const label=r.ticker+" · "+r.name+" / "+r.exchange+(!selected && r.cik?" · CIK "+r.cik:"");
+      const opt=new Option(label,String(report.rows.indexOf(r)));
+      opt.selected=r===selected;
+      select.append(opt);
+    }
+    open.disabled=!selected;
+  }
+  function openSelected(){
+    if(select.value!=="")openValuation(report.rows[Number(select.value)]);
+  }
+  fill();
+  search.oninput=fill;
+  select.onchange=openSelected;
+  open.onclick=openSelected;
+  controls.append(open);
   bondWorkbench(root);
   if(report.sec_issuers) mountDatedValueBridge(root,report.issuer_capitalization,valuationCompany,report.as_of);
   if(!valuationCompany){root.append(valElement('div','Search for a company and choose Open model. Historical figures remain available even when valuation inputs are incomplete.','val-body'));return;}
