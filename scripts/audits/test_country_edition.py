@@ -25,14 +25,15 @@ def page(code, count=100, updated=EDITION):
     return [fields, rows]
 
 
-def csv_archive(updated=EDITION, years=None, last=""):
+def csv_archive(updated=EDITION, years=None, last="", code=GDP):
     labels = years if years is not None else [str(n) for n in range(2016, 2026)]
+    earlier = "1,2,3,4,0,6,7,8,9," if code == "SP.POP.TOTL" else "1,2,3,4,0,-6.5,7,8,9,"
     raw = io.BytesIO()
     with ZipFile(raw, "w") as archive:
-        archive.writestr("API_" + GDP + "_DS2.csv",
+        archive.writestr("API_" + code + "_DS2.csv",
                          f"Data Source,World Development Indicators\n\nLast Updated Date,{updated}\n\n"
                          "Country Name,Country Code,Indicator Name,Indicator Code," + ",".join(labels) +
-                         "\nCanada,CAN,Growth," + GDP + ",1,2,3,4,0,-6.5,7,8,9," + last + "\n")
+                         "\nCanada,CAN,Indicator," + code + "," + earlier + last + "\n")
     return raw.getvalue()
 
 
@@ -97,6 +98,38 @@ class CountryEdition(TestCase):
             sample[1][0]["value"] = number
             with self.subTest(code=code, number=number), self.assertRaises(ValueError):
                 wdi.normalize(sample, code)
+
+    def test_population_must_round_trip_as_a_whole_person(self):
+        code = "SP.POP.TOTL"
+        for number in (0, 8_216_360_214, 2**53 - 1):
+            sample = page(code, 2)
+            sample[1][0]["value"] = number
+            self.assertEqual(wdi.normalize(sample, code), sample)
+            data = wdi.from_csv(csv_archive(last=str(number), code=code), code)
+            self.assertEqual(data[1][-1]["value"], number)
+        for number in (2**53, 2**53 + 1, 10**17, float(2**53)):
+            sample = page(code, 2)
+            sample[1][0]["value"] = number
+            with self.subTest(number=number), self.assertRaises(ValueError):
+                wdi.normalize(sample, code)
+        # Float conversion alone would round a fractional person up to one.
+        for raw in ("0.99999999999999999", "9007199254740992", "1e17"):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                wdi.from_csv(csv_archive(last=raw, code=code), code)
+        actual = wdi.from_csv(csv_archive(last="8216360214.00", code=code), code)
+        self.assertEqual(actual[1][-1]["value"], 8_216_360_214)
+        money = page("NY.GDP.MKTP.CD", 2)
+        money[1][0]["value"] = 10**17
+        self.assertEqual(wdi.normalize(money, "NY.GDP.MKTP.CD"), money)
+
+    def test_unrepresentable_population_is_never_restored(self):
+        cache = Path(self.enterContext(TemporaryDirectory())) / "previous.json"
+        pages = [page(code) for code in wdi.INDICATORS]
+        cache.write_text(json.dumps(pages))
+        self.assertEqual(len(wdi.previous(cache)), len(pages))
+        pages[wdi.INDICATORS.index("SP.POP.TOTL")][1][0]["value"] = 2**53
+        cache.write_text(json.dumps(pages))
+        self.assertEqual(wdi.previous(cache), {})
 
     def test_duplicate_rows_and_csv_years_are_not_resolved_by_input_order(self):
         for amount in (0, 1):

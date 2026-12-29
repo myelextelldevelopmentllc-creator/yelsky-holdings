@@ -1,6 +1,7 @@
 """Build a bounded, attributed subset of World Bank WDI including WTO trade."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from decimal import Decimal, InvalidOperation
 import csv
 import io
 import json
@@ -22,6 +23,8 @@ NONNEGATIVE = {"TX.VAL.MRCH.CD.WT", "TM.VAL.MRCH.CD.WT", "NY.GDP.MKTP.CD",
 # Match the domains of the four rates used in the public country-cycle comparison.
 CYCLE = {"NY.GDP.MKTP.KD.ZG", "FP.CPI.TOTL.ZG", "SL.UEM.TOTL.ZS", "BN.CAB.XOKA.GD.ZS"}
 MAX_BYTES = 10_000_000
+# Population is a count in the browser. Monetary series have different units.
+MAX_SAFE_PERSONS = 2**53 - 1
 
 
 def _count(value):
@@ -40,7 +43,7 @@ def _check_value(code, value):
         raise ValueError("Invalid WDI number")
     if ((code in NONNEGATIVE and value < 0) or
             (code == "SL.UEM.TOTL.ZS" and not 0 <= value <= 100) or
-            (code == "SP.POP.TOTL" and value != int(value))):
+            (code == "SP.POP.TOTL" and (value > MAX_SAFE_PERSONS or value != int(value)))):
         raise ValueError("Invalid WDI domain")
 
 
@@ -89,7 +92,7 @@ def normalize(payload, code, *, recovery=False):
     return [{"page":1,"pages":1,"total":len(unique),"sourceid":"2","lastupdated":updated},list(unique.values())]
 
 
-def _csv_number(text):
+def _csv_number(text, code=None):
     if not text:
         return None
     if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
@@ -97,6 +100,15 @@ def _csv_number(text):
     value = float(text)
     if not math.isfinite(value) or (value == 0 and re.search(r"[1-9]", text.lower().split("e")[0])):
         raise ValueError("WDI CSV number outside supported precision")
+    if code == "SP.POP.TOTL":
+        # Inspect the original token before binary rounding can hide a fraction.
+        try:
+            exact = Decimal(text)
+        except InvalidOperation as exc:
+            raise ValueError("Invalid WDI population") from exc
+        if not 0 <= exact <= MAX_SAFE_PERSONS or exact != exact.to_integral_value():
+            raise ValueError("Invalid WDI population")
+        return int(exact)
     return value
 
 
@@ -124,7 +136,7 @@ def from_csv(raw, code):
     if any(row and len(row) <= last for row in table[5:]):
         raise ValueError("Truncated WDI CSV row")
     rows = [{"country":{"value":r[0]},"countryiso3code":r[1],"indicator":{"id":r[3]},
-             "date":year,"value":_csv_number(r[i])}
+             "date":year,"value":_csv_number(r[i], code)}
             for r in table[5:] if r for i,year in columns]
     return normalize([dict(sourceid="2",page=1,pages=1,total=len(rows),lastupdated=table[2][1]),rows],code)
 
