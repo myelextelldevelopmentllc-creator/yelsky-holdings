@@ -1,10 +1,10 @@
 # YELSKY · December 29 engineering review
 
-**NOT RELEASE READY** · 2026-12-29 00:22 UTC
+**NOT RELEASE READY** · 2026-12-29 00:43 UTC
 
-[Candidate](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/1a6d05e79e2e47a4e7a9185ddac5793e3adf8b9f) `1a6d05e79e2e47a4e7a9185ddac5793e3adf8b9f` has **9/528 independent acceptances**, 519 outstanding and **0/528 production verifications**. There is no release approval on this revision. Main at the audit was `1404e8518814e44c7eace4f42d16ac24e991f2b6`. No deployment was performed. No new billable action was requested.
+[Candidate](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/1a6d05e79e2e47a4e7a9185ddac5793e3adf8b9f) `1a6d05e79e2e47a4e7a9185ddac5793e3adf8b9f` has **13/528 independent acceptances**, 515 outstanding and **0/528 production verifications**. There is no release approval on this revision. Main at the audit was `1404e8518814e44c7eace4f42d16ac24e991f2b6`. No deployment was performed. No new billable action was requested.
 
-The [528-row ledger](DEC29_FEATURE_EVIDENCE.csv) lists every ID exactly once with implementation mapping, dependencies and scope. Filter “Independent approval on this candidate” to No for the exact outstanding IDs. The original totals are 35 P0, 186 P1, 299 P2 and eight P3. Remaining counts are 35 P0, 183 P1, 293 P2 and 8 P3. Gate assignments for outstanding work are 2 Deferred access, 243 Provider review, 30 Security review, 20 Service access, 209 Standard, 15 Visual review. These indicate routing, not that all implementation work is complete.
+The [528-row ledger](DEC29_FEATURE_EVIDENCE.csv) lists every ID exactly once with implementation mapping, dependencies and scope. Filter “Independent approval on this candidate” to No for the exact outstanding IDs. The original totals are 35 P0, 186 P1, 299 P2 and eight P3. Remaining counts are 35 P0, 182 P1, 290 P2 and 8 P3. Gate assignments for outstanding work are 2 Deferred access, 243 Provider review, 30 Security review, 20 Service access, 205 Standard, 15 Visual review. These indicate routing, not that all implementation work is complete.
 
 | Department | P0 left | P1 left | P2 left | P3 left | Accepted |
 |---|---:|---:|---:|---:|---:|
@@ -14,8 +14,8 @@ The [528-row ledger](DEC29_FEATURE_EVIDENCE.csv) lists every ID exactly once wit
 | Corporate exposure | 1 | 25 | 9 | 0 | 0 |
 | Digital assets | 0 | 0 | 0 | 8 | 0 |
 | Equity intelligence | 3 | 3 | 36 | 0 | 0 |
-| Global macro | 0 | 12 | 62 | 0 | 0 |
-| Interface and Lab | 5 | 23 | 1 | 0 | 2 |
+| Global macro | 0 | 12 | 59 | 0 | 3 |
+| Interface and Lab | 5 | 22 | 1 | 0 | 3 |
 | News and alternative intelligence | 0 | 4 | 46 | 0 | 0 |
 | Portfolio and risk | 0 | 0 | 19 | 0 | 6 |
 | Quantitative research | 2 | 25 | 0 | 0 | 0 |
@@ -27,6 +27,9 @@ The [528-row ledger](DEC29_FEATURE_EVIDENCE.csv) lists every ID exactly once wit
 | Permanent ID | Feature | Verified scope |
 |---|---|---|
 | YEL-TERMINAL-041 | ATR | Wilder average true range (14 sessions) in GP, using dated index-point observations through the inspected day. |
+| YEL-MACRO-001 | Country profiles | Public country profiles with annual WDI observations, merchandise balances, trend charts, sources, exports and Atlas linkage. |
+| YEL-MACRO-002 | Country comparison | Annual WDI comparison of countries and territories, trends, signed changes, source-dated cohort and CSV. |
+| YEL-MACRO-003 | Economic screening | Annual economic screening on one or two inclusive criteria, absolute values or changes, missingness, drilldown and JSON export. |
 | YEL-RISK-003 | VaR | VaR on historical return paths, as registered |
 | YEL-RISK-004 | CVaR | CVaR on historical return paths, as registered |
 | YEL-RISK-006 | Monte Carlo | Monte Carlo on historical return paths, as registered |
@@ -35,6 +38,7 @@ The [528-row ledger](DEC29_FEATURE_EVIDENCE.csv) lists every ID exactly once wit
 | YEL-RISK-009 | Drawdown | Drawdown on historical return paths, as registered |
 | YEL-UI-005 | Linked ticker context | Linked ticker context within a report and between same-origin windows on one snapshot |
 | YEL-UI-023 | Function favorites and pins | YEL-UI-023 function and issuer pins with browser persistence per registry |
+| YEL-UI-024 | Navigation and entity history | Per-browser navigation and recent issuer history with unsaved model retention |
 
 The [earlier review](DEC27_RUNBOOK.md) had 26 independent acceptances on `7ef071d67aa97459281080a337f318a3f8e96c2a` after strict review. Current decisions require fresh behavior checks. Names, code references, historical approvals and passing mapped suites do not transfer acceptance.
 
@@ -57,12 +61,14 @@ The [commit comparison](DEC29_COMMITS.csv) traces all 32 later commits. The firs
 | Altered SEC receipt controls | passed |
 | model ticker lookup | passed |
 | dcf input consistency | passed |
-| issuer disclosures | pending |
-| index price studies | pending |
-| wdi observation limits | pending |
-| financials | pending |
+| issuer disclosures | passed |
+| index price studies | passed |
+| wdi observation limits | passed |
+| financials | passed |
 
-The [invocation ledger](DEC29_CHECKS.csv) contains 52 completed attempts as of this record. Browser-based unittest modules have 33/90 recorded results in the separate module group. Last nonzero exits on this SHA include test_command_desktop. No completion claim for suites without a result. Preserve initial failures in the invocation history and review any later rechecks. The installed-package test uses isolated Python and checks RECORD sizes and SHA-256 values outside the source checkout.
+The [invocation ledger](DEC29_CHECKS.csv) contains 115 completed attempts as of this record. Browser-based unittest modules have 87/90 recorded results in the separate module group. Last nonzero exits on this SHA include test_command_desktop, test_filing_layout. No completion claim for suites without a result. Preserve initial failures in the invocation history and review any later rechecks. The installed-package test uses isolated Python and checks RECORD sizes and SHA-256 values outside the source checkout.
+
+The Python discovery groups have 1186 cases in successful invocations. Separate browser scripts have 10 successful entries out of 221 distinct entry points, 0 unresolved nonzero exits and 211 with no result. Three helper files run through their parents. The standalone unittest invocation of test_filing_layout returned 5 with zero discovered tests. Its actual parent browser_terminal is pending. Timeouts on the command desktop suite and the issuer disclosure suite remain in the log even if subsequent attempts pass.
 
 ### Reopened valuation review
 
@@ -90,9 +96,35 @@ Two provisional decisions from [the first checkpoint](https://github.com/myelext
 * The [provider check](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/52403908078) is historical evidence on main. EIA and WTO direct access still need successful dated response checks. Keep permitted fallback series distinct from direct integration. Respect rate limits, rights and account-wide budgets. Global price, news, company, transport and other licensed coverage is incomplete. Full private continuity needs an authorized second identity, device and conflict/revocation tests. Keep the original-document proxy closed.
 * Worker 04 owns corrections to the paper ledger for YEL-RISK-001/015/021. Test insufficient cash, inventory, numerical range and stale marks. Resolve remaining Worker 01/10 implementation differences and inspect pending role branches with #132 before reuse. No production access change or new agreement is implied.
 
+### Independent challenge and separate implementation branches
+
+These branches have not been staged or promoted. Their results do not change the acceptance count above.
+
+| Focus | Exact commit | Scoped tests | All JavaScript files | Browser or publisher |
+|---|---|---|---|---|
+| YEL-DEALS-001/012 and YEL-TERMINAL-020 | [Cash assumptions](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/d7bc321d2e3828cfbceaacd517a14b082936c2d4) `d7bc321d2e3828cfbceaacd517a14b082936c2d4` | passed (36) | nonzero exit 1 (295) | passed |
+| Annual forms on the same three plus YEL-TERMINAL-014/015/016/018/019/021/023/024/025/030/031 | [Filing form checks](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/abdffddaa0baa769418719a659694ad91b233e7e) `abdffddaa0baa769418719a659694ad91b233e7e` | passed (46) | nonzero exit 1 (296) | passed |
+| YEL-TERMINAL-017/020 and YEL-DEALS-001/012 | [Standalone cash disclosures](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/a59a990a4543f18e0e9c5dd44abf05569599e34e) `a59a990a4543f18e0e9c5dd44abf05569599e34e` | passed (56) | passed (324) | passed |
+| Same IDs with malformed filing protections | [Standalone annual line](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/529e500012d9432dadb5898f4a1a756bd4122b72) `529e500012d9432dadb5898f4a1a756bd4122b72` | passed (57) | passed (324) | passed |
+| YEL-TERMINAL-058 | [Debt label guard](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/7ca187c70ec3c42fbf40eece787625f959e07d84) `7ca187c70ec3c42fbf40eece787625f959e07d84` | passed (57) | pending | passed (3) |
+
+* On the comparison SHA all ten archived capitalization observations reconciled, including eight changes in enterprise value. The altered Realty Income payload incorrectly marked four gross debt components as net and still showed a separate cash deduction. The reviewer reproduced the issue for seven receipts. The corrected branch tests net label changes on all ten rows and altered browser reports. On `7ca187c7` the unchanged independent reader challenge passed 10/10. There were 70 clean receipt views across all seven widths and both mutated issuer packets were rejected. The existing historical shell lacks the bridge panel, so the original feature decision stays open.
+* Standalone cash correction on `529e500012d9432dadb5898f4a1a756bd4122b72` · installed wheel passed (2), audits passed (73), general Python passed (925), selected Python pending, SEC passed (17). The independent controls covered 17 adverse standalone cases, prior-year checks and 12 workbook comparisons. These do not resolve the shared statement handling below.
+* Four existing tests of cash-only disclosures exposed a regression on the intermediate model branch. The follow-up separates non-model cash disclosures from historical defaults. The subsequent review revealed a malformed standalone annual line. The latest correction passed 17 independent isolated challenges, 12 workbook checks, three earlier-year scenarios and 21 focused regression tests. Legacy statements without dates cannot justify forecast inputs.
+* The initial `52871a6e` correction withheld the cash default but still exposed mismatched KPI amounts. `b703dba9` aligned current-year cash, leaving an older-year mismatch. Rechecked the corrected formulas and analyst labels using 12 independently examined workbooks and three prior-period controls on `d7bc321d`.
+* The second branch includes the first. Four positive controls and 22 injected conflicts passed at the whole-packet annual model step on `abdffdda`. The full application challenge still **failed**. All 22 conflicts remained in the shared historical response, six reached the issuer panel and ten reached diagnostics. See [Worker 02 handoff](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/issues/132#issuecomment-8169169145). The adversarial observations are test mutations only.
+* Repository artifact inventory on Dec 29 showed two source-check entries totaling 2,825 bytes, with no SEC build input or release archive. Storage headroom is unconfirmed. Use a valid, authorized main build within its 24-hour retention period, and keep the scheduled publication path separate. No Actions dispatch or quota changes for these checks.
+
 ## Engineering artifacts and release operations
 
 * `equity_research_lab-0.2.0-py3-none-any.whl` · SHA-256 `e49480a01ea78fe880693e6028de94fee2745dccc99aea068aa68f4c1ecd7397`
 * `yelsky-source-1a6d05e79e2e47a4e7a9185ddac5793e3adf8b9f.tar.gz` · SHA-256 `266c2f795ce8b3edece48d7b2527255bb52cc506ce3bd14312f6143ad2fe8f50`
 
-Both artifacts are source or Python engineering outputs. No deployable site package with approved new data has been issued. [Release and rollback procedure](DEC27_RUNBOOK.md#controlled-release-and-rollback) remains applicable. The [historical deployment log](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/51970554856) records Worker version `e1f3bf29-3045-40a3-b6a4-c21b5b73c966` on December 26. Recapture live identity and binding state before identifying the actual rollback target. Confirm the exact candidate and get explicit owner authorization before staging, merging or deploying. Rehearse source cutoffs, browser and account isolation, asset hashes and rollback on that same approved artifact. Verify the [original Worker](https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev/) and monitor the next authorized refresh.
+Separate correction builds, excluded from acceptance
+
+* 529e500012d9 · `equity_research_lab-0.2.0-py3-none-any.whl` · SHA-256 `c13760cf25616a7483bae93bd87c776f91081e91c588cb7db887d2a2d4701ace`
+* 529e500012d9 · `yelsky-source-529e500012d9432dadb5898f4a1a756bd4122b72.tar.gz` · SHA-256 `051001e5ff1f37261882154aca3d380df4c744b07a5b7c6f9dd11cb5ff22d4d5`
+* 7ca187c70ec3 · `equity_research_lab-0.2.0-py3-none-any.whl` · SHA-256 `005dbf0811cb2d62b23e6f0cee3eb390285e713b8c72eb05cb1af3410dcf3c9a`
+* 7ca187c70ec3 · `yelsky-source-7ca187c70ec3c42fbf40eece787625f959e07d84.tar.gz` · SHA-256 `09c4bc41b9b48a62c8728d4d508c8f812a75a22beb95186d979425152fb210a1`
+
+These artifacts are source or Python engineering outputs. No deployable site package with approved new data has been issued. [Release and rollback procedure](DEC27_RUNBOOK.md#controlled-release-and-rollback) remains applicable. The [historical deployment log](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/51970554856) records Worker version `e1f3bf29-3045-40a3-b6a4-c21b5b73c966` on December 26. Recapture live identity and binding state before identifying the actual rollback target. Confirm the exact candidate and get explicit owner authorization before staging, merging or deploying. Rehearse source cutoffs, browser and account isolation, asset hashes and rollback on that same approved artifact. Verify the [original Worker](https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev/) and monitor the next authorized refresh.
