@@ -1,6 +1,7 @@
 """Read-only provider checks. Only a fixed set of public observations leaves the runner."""
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import json
@@ -487,7 +488,18 @@ def run(name, *, diagnostics=None):
     except HTTPError as err:
         # Never expose error payloads, URLs or headers. Distinguish a gateway
         # page from a documented API key rejection when handling an outage.
-        raw = err.read(16384).lower()
+        # The status is authoritative even if the optional diagnostic stream
+        # times out. Failure here must not discard other sources in refresh().
+        raw = b""
+        try:
+            payload = err.read(16384)
+            if isinstance(payload, bytes):
+                raw = payload.lower()
+        except Exception:
+            pass
+        finally:
+            with suppress(Exception):
+                err.close()
         kind = ("key rejected" if any(v in raw for v in
                 (b"api_key_invalid", b"api_key_disabled", b"invalid subscription key"))
                 else "gateway page" if b"<html" in raw or b"<!doctype html" in raw

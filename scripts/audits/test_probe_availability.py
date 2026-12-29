@@ -59,6 +59,61 @@ class ProbeAvailability(unittest.TestCase):
                 self.assertEqual(issues, {} if reason is None else {"EIA": reason})
                 self.assertNotIn("private", output.getvalue())
 
+    def test_interrupted_error_body_does_not_cancel_other_sources(self):
+        class Interrupted(BytesIO):
+            def read(self, limit):
+                reads.append(limit)
+                raise TimeoutError("private diagnostic")
+
+        for status in (403, 429, 503):
+            reads = []
+            body = Interrupted(b"API_KEY_INVALID")
+            error = HTTPError("https://example.invalid/private", status, "private", {}, body)
+            observations = self.legacy["series"]
+
+            def public(name, key):
+                if name == "EIA":
+                    raise error
+                self.assertEqual(name, "BLS")
+                return observations
+
+            output = StringIO()
+            with self.subTest(status=status), patch.dict(os.environ, {
+                    "BLS_API_KEY": "local-test", "EIA_API_KEY": "local-test"}, clear=True), \
+                    patch.object(feed, "public", side_effect=public) as probe, redirect_stdout(output):
+                result = feed.refresh()
+                self.assertEqual(result["sources"]["EIA"], str(status))
+                self.assertEqual(result["sources"]["BLS"], "series")
+                self.assertEqual(result["series"], observations)
+                self.assertNotIn("issues", result)
+                self.assertEqual(reads, [16384])
+                self.assertTrue(body.closed)
+                self.assertCountEqual([c.args[0] for c in probe.call_args_list], ["BLS","EIA"])
+                self.assertNotIn("private", output.getvalue())
+                self.assertNotIn("local-test", output.getvalue())
+                self.assertNotIn("key rejected", output.getvalue())
+                self.assertIn("rate limited" if status == 429 else "unspecified", output.getvalue())
+
+    def test_unreadable_optional_evidence_and_broken_cleanup(self):
+        class Broken(BytesIO):
+            def read(self, limit):
+                return None
+
+            def close(self):
+                super().close()
+                raise OSError("private shutdown")
+
+        body = Broken()
+        failure = HTTPError("https://example.invalid/private", 503, "private", {}, body)
+        output = StringIO()
+        with patch.dict(os.environ, {"WTO_API_KEY":"local-test"}, clear=True), \
+                patch.object(feed, "provider", side_effect=failure) as provider, redirect_stdout(output):
+            status, values, elapsed, issues = feed.measure("WTO")
+            self.assertEqual((status, values, issues), ("503", {}, {}))
+            self.assertTrue(body.closed)
+            self.assertNotIn("private", output.getvalue())
+            provider.assert_called_once()
+
     def test_no_fake_times_or_unapproved_metadata(self):
         validate(self.legacy)
         validate(self.report)
