@@ -547,9 +547,9 @@ function partsValuation(segments, cash, debt, overhead) {
     if (typeof name !== "string" || !name.trim() || names.has(name.trim().toLowerCase()))
       throw Error("Enter a distinct name for each segment.");
     names.add(name.trim().toLowerCase());
-    return dealNumber(ebitda, "segment EBITDA") *
-      dealNumber(multiple, "segment multiple", 0, 100) *
-      dealNumber(stake, "ownership", 0, 1);
+    if (!Number.isFinite(multiple) || multiple <= 0 || multiple > 100)
+      throw Error("Enter a positive segment multiple up to 100×.");
+    return dealNumber(ebitda, "segment EBITDA") * multiple * dealNumber(stake, "ownership", 0, 1);
   });
   const enterprise = values.reduce((a, b) => a + b, 0) - dealNumber(overhead, "PV of overhead");
   return { values, enterprise, equity: enterprise + dealNumber(cash, "cash") - dealNumber(debt, "debt") };

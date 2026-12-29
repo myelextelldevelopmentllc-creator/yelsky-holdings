@@ -57,6 +57,13 @@ close(parts.enterprise,145);
 close(parts.equity,130);
 assert.throws(() => partsValuation([a,{...b,name:" a "}],10,25,5));
 assert.throws(() => partsValuation([a,{...b,stake:2}],10,25,5));
+for (const multiple of [0,-0,-1,100.001,NaN,null,"10"]) {
+  assert.throws(()=>partsValuation([a,{...b,multiple}],10,25,5),/segment multiple/i);
+}
+close(partsValuation([a,{...b,multiple:0.25}],10,25,5).equity,35);
+close(partsValuation([a,{...b,multiple:100}],10,25,5).equity,2030);
+close(partsValuation([a,{...b,stake:0}],10,25,5).equity,30);
+close(partsValuation([a,{...b,ebitda:0}],10,25,5).equity,30);
 const capital = {equity:60,debt:40,riskFree:0.04,beta:1.2,premium:0.05,borrowing:0.06,tax:0.25};
 close(componentWacc(capital).wacc,0.078);
 close(componentWacc({...capital, debt:0}).wacc,0.10);
