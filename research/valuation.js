@@ -124,12 +124,14 @@ function missingAnnualDetail(row) {
     (row.history_path || report.row_chunks?.length) && (!Array.isArray(row.history) || !row.history.length);
 }
 function annualDetailNotice(row) {
+  if (row.unlinked_model_years) return "Older annual periods omitted: "+row.unlinked_model_years+
+    ". The filing evidence does not link them to the selected issuer. DCF withheld.";
   const failed = row.history_warning ? "Historical detail could not be loaded. " : "";
   return failed + "Embedded summary only. Annual detail unavailable for reconciliation. DCF withheld.";
 }
 function dcfRevenueMatches(row,asOf,history) {
   if (typeof report==="undefined" || !report.sec_issuers) return true;
-  if (missingAnnualDetail(row)) return false;
+  if (missingAnnualDetail(row) || row.unlinked_model_years) return false;
   const latest=history.at(-1);
   if (!latest || latest.period_end!==row.period_end || !(latest.values.revenue>0) ||
       latest.values.revenue!==row.metrics?.revenue) return false;
@@ -187,7 +189,7 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
     sections.push({title:'Market price',headers:['End-of-day price snapshot','Value'],rows:[['Last daily close',valueCell(quote.close,'price')],['Price date',quote.as_of],['Source',quote.source],['Currency',quote.currency],['Adjustment policy',quote.adjustment_policy],['Availability','End-of-day; not live or intraday. A downloaded workbook is a dated snapshot.']]});
   }
   const sources=[];
-  if(missingAnnualDetail(row)) {
+  if(missingAnnualDetail(row) || row.unlinked_model_years) {
     const detailNotice = annualDetailNotice(row);
     for (const statement of sections.slice(0,3)) statement.note=[detailNotice,statement.note].filter(Boolean).join(" ");
     sources.push(["Coverage",detailNotice]);
@@ -369,14 +371,15 @@ function modelHistoryMatches(row, packet) {
   if (years[0]?.period_end!==row.period_end ||
       (row.prior_end!=null && years[1]?.period_end!==row.prior_end)) return false;
   const isRecord=value=>value && typeof value==="object" && !Array.isArray(value);
+  const bound=report.financial_build_id!==undefined;
   const accessions=new Set();
   for (const [i,h] of years.entries()) {
-    if (!isRecord(h) || !terminalFilingDay(h.period_end) || h.period_end>=report.as_of ||
+    if (!isRecord(h) || !filingIdentity(row,h) || (bound && h.cik===undefined) || !terminalFilingDay(h.period_end) || h.period_end>=report.as_of ||
         (i && h.period_end>=years[i-1].period_end) ||
         !isRecord(h.values) || !isRecord(h.evidence) ||
         !Object.keys(h.evidence).some(key=>Number.isFinite(h.values[key]))) return false;
     for (const receipt of Object.values(h.evidence)) {
-      if (!filingIdentity(row,receipt)) return false;
+      if (!filingIdentity(row,receipt) || (bound && receipt.cik===undefined)) return false;
       if (receipt.accession) accessions.add(receipt.accession);
     }
   }
@@ -390,20 +393,62 @@ function modelHistoryMatches(row, packet) {
   return true;
 }
 
+// Old packets lack issuer fields. A restated annual filing can support
+// multiple fiscal years. Follow the same accession and filing date from
+// the summary to its comparatives, in either order, until no links remain.
+function linkedModelYears(row, years) {
+  if (!years.length || report.financial_build_id!==undefined) return years;
+  function citations(year) {
+    const keys=[];
+    for (const [key,r] of Object.entries(year.evidence||{})) {
+      if (!filingIdentity(row,r) || !Number.isFinite(year.values?.[key]) || year.annual_exclusions?.[key] ||
+          typeof r?.accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(r.accession) ||
+          !terminalFilingDay(r.filed) || r.filed<year.period_end || r.filed>=report.as_of) continue;
+      keys.push(r.accession+"|"+r.filed);
+    }
+    return keys;
+  }
+  const known=new Set(citations({...row,values:row.metrics})), linked=new Set();
+  // A second listing of this issuer can carry a different cited filing.
+  for (const peer of report.rows||[]) {
+    if (peer===row || !filingRowCik(peer) || Number(peer.cik)!==Number(row.cik) ||
+        !terminalFilingDay(peer.period_end)) continue;
+    for (const key of citations({...peer,values:peer.metrics})) known.add(key);
+  }
+  const keys=years.map(citations);
+  let before;
+  do {
+    before=linked.size;
+    keys.forEach((entries,i)=>{
+      if (linked.has(i) || !entries.some(key=>known.has(key))) return;
+      linked.add(i);
+      for (const key of entries) known.add(key);
+    });
+  } while (linked.size!==before);
+  return years.filter((_,i)=>linked.has(i));
+}
+
 async function openValuation(row){
   if(typeof navigateWorkspace==='function')navigateWorkspace('models');
   valuationCompany=row;valuationState=null;
-  if(row.history_path && (!row.history || (report.sec_issuers && missingAnnualDetail(row) && row.period_end))){
+  if(row.history_path && (!row.history || (report.sec_issuers && ((missingAnnualDetail(row) && row.period_end) || row.unlinked_model_years)))){
     $('valuation-studio').replaceChildren(valElement('div','Loading financial statements…','val-body'));
     try{
       const data=await verifiedAnnualHistory(row);
       if (report.sec_issuers && !modelHistoryMatches(row,originalAnnualPackets.get(data)||data))
         throw Error("Annual history cannot be reconciled to the issuer summary.");
-      row.history=data.history;
-      row.annual_notes=data.annual_notes;
+      const visible=report.sec_issuers ? linkedModelYears(row,data.history) : data.history;
+      row.unlinked_model_years=data.history.length-visible.length;
+      row.history=visible;
+      row.annual_notes=row.unlinked_model_years ? undefined : data.annual_notes;
       row.history_warning=null;
     }
-    catch{row.history_warning='Historical detail could not be loaded. Showing the latest embedded annual figures only. For the full report, open the published site with its financial-data files.';}
+    catch {
+      delete row.history;
+      delete row.annual_notes;
+      delete row.unlinked_model_years;
+      row.history_warning='Historical detail could not be loaded.';
+    }
   }
   if(valuationCompany===row)renderValuationStudio();
 }
@@ -807,8 +852,8 @@ function renderValuationStudio(){
         "No verified historical FCFF conversion. Check the cash and earnings periods, then enter an assumption or choose the explicit bridge.","val-note"));
     if (eligible && allInputs.revenue_growth===null && !inputs.revenue_growth.value.trim())
       output.append(valElement("p","Revenue growth needs an analyst assumption. The published annual comparison is missing, inconsistent or uses different SEC concepts.","val-alert"));
-    if(missingAnnualDetail(row) || row.history_warning)
-      output.append(valElement('p',missingAnnualDetail(row)?annualDetailNotice(row):row.history_warning,'val-alert'));
+    if(missingAnnualDetail(row) || row.history_warning || row.unlinked_model_years)
+      output.append(valElement('p',missingAnnualDetail(row) || row.unlinked_model_years ? annualDetailNotice(row) : row.history_warning,'val-alert'));
     if(active==='Model templates'){
       sectionsHost.append(valElement('h3','Choose a financial model'),valElement('p','Availability depends on this company’s business type and source data. Unavailable models remain disabled; no business is forced into an incompatible valuation.','val-note'));
       const grid=valElement('div',undefined,'val-templates');sectionsHost.append(grid);
@@ -1711,7 +1756,7 @@ function publishedOperatingModel(row) {
 // Compare the independently validated summary and detail lines. A shared
 // fiscal end does not prove that two flows cover the same duration.
 function matchingModelPeriod(row,keys,cutoff,year) {
-  if (missingAnnualDetail(row)) return false;
+  if (missingAnnualDetail(row) || row.unlinked_model_years) return false;
   try {
     const detail=year || annualReceipts(row,cutoff)[0];
     const summary=annualReceipts({...row,history:undefined},cutoff)[0];

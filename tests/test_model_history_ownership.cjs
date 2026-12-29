@@ -78,3 +78,39 @@ test("same fiscal end does not authorize a prior year claimed by another issuer"
   await api.openValuation(row);
   assert.equal(row.history.length,2);
 });
+
+test("an older year from an unrelated filing cannot borrow the issuer's CIK",async()=>{
+  const row=structuredClone(original);
+  const alien={...foreign,period_end:"2024-06-30"};
+  const {api,send,requests}=create(packet([latest,older,alien]));
+  await api.openValuation(row);
+  assert.equal(row.history.length,2);
+  assert.equal(row.unlinked_model_years,1);
+  assert.match(api.annualDetailNotice(row),/DCF withheld/);
+  assert.equal(api.dcfRevenueMatches(row,report.as_of,api.reviewedStatementHistory(row,report.as_of)),false);
+  const dated={...older,period_end:"2024-06-30"};
+  send(packet([latest,older,dated]));
+  await api.openValuation(row);
+  assert.equal(requests(),2);
+  assert.equal(row.history.length,3);
+  assert.equal(row.unlinked_model_years,0);
+});
+
+test("published identifier fields cannot be stripped from a modern report",async()=>{
+  const build_id="b".repeat(32);
+  const meta={financial_build_id:build_id,financial_history_root:"index-financials"};
+  const annual=h=>({...h,cik,evidence:{revenue:{...h.evidence.revenue,cik}}});
+  const modern=[annual(latest),annual(older)];
+  for(const mutate of [h=>delete h.cik,h=>delete h.evidence.revenue.cik,
+      h=>h.evidence.revenue.cik=other]){
+    const invalid=structuredClone(modern);
+    mutate(invalid[1]);
+    const row=structuredClone(original);
+    const {api,send}=create({...packet(invalid),build_id,cik},meta);
+    await api.openValuation(row);
+    assert.equal(row.history,undefined);
+    send({...packet(modern),build_id,cik});
+    await api.openValuation(row);
+    assert.equal(row.history.length,2);
+  }
+});

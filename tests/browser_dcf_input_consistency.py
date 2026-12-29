@@ -47,7 +47,7 @@ with sync_playwright() as pw:
         elif fault:
             page.route(url+"index-data/chunk-0000.json",alter)
         page.goto(url+"#models")
-        page.wait_for_function("window.yelskyReportReady===true")
+        expect(page.locator("html:not([data-preparing])")).to_have_count(1, timeout=30000)
         studio = page.locator("#valuation-studio")
         studio.get_by_label("Find company for financial model",exact=True).fill("AAPL")
         studio.get_by_role("button",name="Open model",exact=True).first.click()
