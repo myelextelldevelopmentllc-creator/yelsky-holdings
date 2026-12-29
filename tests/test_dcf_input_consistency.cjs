@@ -133,3 +133,26 @@ test("a damaged cash receipt cannot survive in the KPI, statements or bridge def
     assert.equal(fcf.cells[1].v,null);
   }
 });
+test("prior-year model cash uses a single annual filing and starts after the preceding year",()=>{
+  const row=cashIssuer();
+  for (const y of [2025,2024]) {
+    const h=structuredClone(row.history[0]);
+    h.period_end=y+"-09-30";
+    for (const [key,e] of Object.entries(h.evidence)) {
+      e.end=h.period_end;
+      e.start=h.period_starts[key]=(y-1)+"-10-01";
+      e.filed=y+"-11-01";
+      e.accession="0000000123-"+String(y).slice(-2)+"-000456";
+    }
+    row.history.push(h);
+  }
+  const read=()=>ctx.reviewedStatementHistory(row,ctx.report.as_of).at(-2).values.free_cash_flow;
+  const prior=row.history[1];
+  assert.equal(read(),72);
+  prior.evidence.capex.form="10-K/A";
+  assert.equal(read(),null);
+  prior.evidence.capex.form="10-K";
+  for (const key of ["operating_cash","capex"]) prior.evidence[key].start=prior.period_starts[key]="2024-10-02";
+  assert.equal(read(),null);
+  assert.equal(ctx.modelAnnualCash(row),72);
+});

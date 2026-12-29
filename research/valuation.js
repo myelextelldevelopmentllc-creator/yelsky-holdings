@@ -103,11 +103,14 @@ function reviewedStatementHistory(row,asOf=null){
       }
       const fcf=year?.calculations.find(c=>c.name==="Free cash flow")?.value;
       if (Number.isFinite(fcf) && fcf===h.values?.free_cash_flow) {
-        const published=publishedOperatingModel(row);
-        const dated=evidence.operating_cash?.start && evidence.capex?.start;
+        const cash=evidence.operating_cash, payment=evidence.capex;
+        const dated=cash?.start && cash.start===payment?.start && cash.form===payment.form &&
+          (!year.prior || adjacentFiscalStart(cash,year.prior));
         const current=h.period_end===row.period_end;
-        if (!published || dated && (!current || fcf===publishedStatementFCF(row.metrics) &&
-            matchingModelPeriod(row,["operating_cash","capex"],cutoff,year))) values.free_cash_flow=fcf;
+        if (!publishedOperatingModel(row) || dated && (!current ||
+            fcf===publishedStatementFCF(row.metrics) && matchingModelPeriod(row,["operating_cash","capex"],cutoff,year))) {
+          values.free_cash_flow=fcf;
+        }
       }
       return {period_end:h.period_end,values,evidence,origins,period_starts:h.period_starts};
     });
