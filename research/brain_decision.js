@@ -471,7 +471,7 @@ function initDecisionReport() {
   search.placeholder = "Ticker, issuer or CIK";
   search.setAttribute("aria-label", "Search SEC reports");
   pick.setAttribute("aria-label", "Matching SEC issuer");
-  let matches = [];
+  let matches = [], pending = false, opened = null;
   function filter() {
     const found = reportMatches(report.rows, search.value);
     matches = found.rows;
@@ -485,20 +485,24 @@ function initDecisionReport() {
   const choiceHint = tn("span", "", "val-note");
   choiceHint.setAttribute("role", "status");
   pick.onchange = () => {
+    pending = true;
+    result.replaceChildren();
     open.disabled = !matches[pick.selectedIndex];
     choiceHint.textContent = "";
   };
   const open = tb("Open issuer report", () => {
     const row = matches[pick.selectedIndex];
     if (row) {
+      pending = false;
+      opened = row;
       terminalSelect(row);
       draw();
     }
   });
   search.oninput = () => {
     filter();
-    result.replaceChildren();
-    if (!search.value.trim()) draw();
+    pending = !!search.value.trim();
+    draw();
   };
   search.onkeydown = event => {
     if (event.key === "Enter") { event.preventDefault(); open.click(); }
@@ -511,6 +515,14 @@ function initDecisionReport() {
     status.textContent = "Private library search is optional. The SEC report uses published filings.";
   function draw() {
     result.replaceChildren();
+    // Returning to Brain refreshes the linked company asynchronously. A
+    // pending or unmatched query must never restore the previous download.
+    if (pending) return;
+    if (opened && opened !== terminalState.selected) {
+      search.value = "";
+      opened = null;
+      filter();
+    }
     const data = decisionReport(terminalState.selected, report);
     if (!data) {
       result.append(tn("p", "Choose an issuer to inspect published filings. No import required.", "val-note"));

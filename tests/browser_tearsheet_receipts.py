@@ -67,6 +67,12 @@ def check(page, altered, errors):
     search.fill("unmatched-company-xx")
     expect(panel.get_by_text("Open issuer report", exact=True)).to_be_disabled()
     expect(panel.locator("article, a")).to_have_count(0)
+    # A linked company redraw previously reactivated the stale report even
+    # while a user was looking for someone else.
+    page.evaluate("() => renderBrainCompany()")
+    expect(search).to_have_value("unmatched-company-xx")
+    expect(panel.locator("article, a")).to_have_count(0)
+    expect(panel.get_by_text("Report XLSX", exact=True)).to_have_count(0)
     search.fill("AAPL")
     search.press("Enter")
     expect(article).to_contain_text("CIK 0000320193")
