@@ -69,7 +69,9 @@ def check(page, altered, errors):
     expect(panel.locator("article, a")).to_have_count(0)
     # A linked company redraw previously reactivated the stale report even
     # while a user was looking for someone else.
-    page.evaluate("() => renderBrainCompany()")
+    for route in ("terminal", "brain"):
+        page.evaluate("(route) => location.hash = route", route)
+        page.locator(f'[data-route="{route}"][aria-current="page"]').wait_for(state="attached")
     expect(search).to_have_value("unmatched-company-xx")
     expect(panel.locator("article, a")).to_have_count(0)
     expect(panel.get_by_text("Report XLSX", exact=True)).to_have_count(0)
