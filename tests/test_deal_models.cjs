@@ -13,6 +13,23 @@ assert.equal(sponsorReturns(100,[0,0]).irr,null);
 assert.throws(() => sponsorReturns(100,[10,-2,100]));
 assert.throws(() => sponsorReturns(0,[1]));
 assert.throws(() => sponsorReturns(1,[]));
+assert.equal(sponsorReturns(100,[100]).irr,0);
+assert.equal(sponsorReturns(100,[40,0,60]).irr,0);
+for (const [investment,payout,periods] of [[1e15,0.001,1],[1e15,0.001,30],
+  [1e-6,1e15,1],[1e15,Number.MIN_VALUE,1],[1e15,Number.MIN_VALUE,30]]) {
+  const result=sponsorReturns(investment,[...new Array(periods-1).fill(0),payout]);
+  assert.ok(Number.isFinite(result.irr));
+  const expected=(Math.log(payout)-Math.log(investment))/periods;
+  close(result.logGross,expected);
+  assert.ok(Math.abs(result.irr-Math.expm1(expected))<=1e-12*Math.max(1,Math.abs(result.irr)));
+}
+// An extreme first payment followed by a later positive receipt still
+// gives a finite solution. Reprice in log space to avoid underflow.
+const small=sponsorReturns(1e15,[0.001,0,1e-9]);
+const logValue=(amount,year)=>Math.exp(Math.log(amount)-year*small.logGross);
+close((logValue(0.001,1)+logValue(1e-9,3))/1e15,1);
+assert.ok(sponsorReturns(100,[99.999]).irr<0);
+assert.ok(sponsorReturns(100,[100.001]).irr>0);
 const terms = {entry:100,fees:5,senior:40,junior:10,seniorRate:0.05,juniorRate:0.1,
   cashFlows:[33,31.5],exitEbitda:10,exitMultiple:10};
 const result = buyoutCase(terms);

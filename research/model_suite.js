@@ -474,16 +474,30 @@ function sponsorReturns(invested, payouts) {
   const moic = total / invested;
   // A total loss has no finite rate satisfying the NPV equation.
   if (!total) return { moic, irr: null };
-  // One outflow followed by nonnegative inflows gives a unique IRR.
-  let lo = -1, hi = Math.max(1, moic);
-  for (let i = 0; i < 160; i++) {
-    const r = (lo + hi) / 2;
-    const pv = payouts.reduceRight((v, p) => (v + p) / (1 + r), 0);
-    if (pv > invested) lo = r;
-    else hi = r;
+  if (total === invested) return {moic, irr:0, logGross:0};
+  // Solve for log(1 + IRR). Small positive recoveries can round to
+  // exactly -1 when expressed as a rate. Keep their finite log factor.
+  const terms = [];
+  payouts.forEach((payment, index) => {
+    if (!payment) return;
+    const difference = (payment - invested) / invested;
+    const logRatio = Math.abs(difference) < 0.5 ? Math.log1p(difference) :
+      Math.log(payment) - Math.log(invested);
+    terms.push({year:index + 1, logRatio});
+  });
+  // At this lower bound one discounted payment covers the outlay.
+  // At the upper bound each contributes at most 1 / terms.length.
+  let lo = Math.max(...terms.map(t => t.logRatio / t.year));
+  let hi = lo + Math.log(terms.length);
+  for (let i = 0; i < 100; i++) {
+    const mid = (lo + hi) / 2;
+    if (mid === lo || mid === hi) break;
+    const pv = terms.reduce((sum,t) => sum + Math.exp(t.logRatio - t.year * mid),0);
+    if (pv > 1) lo = mid;
+    else hi = mid;
   }
-  const irr = (lo + hi) / 2;
-  return { moic, irr: irr > -1 ? irr : null };
+  const logGross = (lo + hi) / 2;
+  return {moic, irr:Math.expm1(logGross), logGross};
 }
 
 function buyoutCase({ entry, fees, senior, junior, seniorRate, juniorRate,
@@ -565,7 +579,13 @@ function renderDealModels(host, row) {
     " · Analyst scenario only · USD millions · Local to this view, excluded from linked exports.", "val-note"), body);
   const money = (n) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
   const pct = (n) => n === null ? "No finite IRR" : (100 * n).toFixed(3) + "%";
-  const mult = (n) => n.toFixed(4) + "×";
+  const returnRate = ({irr}) => {
+    if (irr === null) return "No finite IRR";
+    const display = pct(irr);
+    if (display === "-100.000%") return "-100% < IRR < -99.999%";
+    return display === "-0.000%" ? "0.000%" : display;
+  };
+  const mult = ({moic,irr}) => irr !== null && moic < 0.00005 ? "<0.0001×" : moic.toFixed(4) + "×";
   const table = (title, headers, rows) => renderFinancialTable({ title, headers, rows });
   function render() {
     const grid = valElement("div", undefined, "scan-grid"), output = valElement("div");
@@ -586,7 +606,9 @@ function renderDealModels(host, row) {
       const read = field(name, true);
       return () => read().split(",").map((s) => {
         if (!/^\d+(\.\d+)?$/.test(s.trim())) throw Error("Use comma-separated amounts with no grouping marks.");
-        return Number(s);
+        const amount = Number(s);
+        if (amount === 0 && /[1-9]/.test(s)) throw Error("Amount too small for the calculator.");
+        return amount;
       });
     };
     const basis = field("Source and date or scenario label", true);
@@ -605,7 +627,7 @@ function renderDealModels(host, row) {
         return [table("Sponsor equity " + money(r.invested) + " · exit multiple ±10%",
           ["Case", "Multiple", "Exit EV", "Equity proceeds", "Unpaid debt", "MOIC", "Annual IRR"],
           r.scenarios.map((s,i) => [["Low","Base","High"][i], mult(s.multiple), money(s.ev),
-            money(s.exit), money(s.shortfall), mult(s.moic), pct(s.irr)])),
+            money(s.exit), money(s.shortfall), mult(s), returnRate(s)])),
           table("Annual waterfall · USD millions",
           ["Year", "Cash flow", "Interest", "Senior paid", "Junior paid", "Senior left", "Junior left", "Distribution"],
           r.periods.map(p => [String(p.year), ...[p.cash,p.interest,p.first,p.second,p.senior,p.junior,p.distribution].map(money)]))];
@@ -652,7 +674,7 @@ function renderDealModels(host, row) {
       const invested = field("Initial equity"), payouts = series("Annual distributions, comma separated");
       calculate = () => {
         const r = sponsorReturns(invested(), payouts());
-        return [table("Sponsor returns", ["MOIC", "Annual IRR"], [[mult(r.moic), pct(r.irr)]])];
+        return [table("Sponsor returns", ["MOIC", "Annual IRR"], [[mult(r), returnRate(r)]])];
       };
     }
     grid.oninput = () => output.replaceChildren();
