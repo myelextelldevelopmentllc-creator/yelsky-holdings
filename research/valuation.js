@@ -93,7 +93,10 @@ function reviewedStatementHistory(row,asOf=null){
       // Keep unrelated scenario controls usable without exporting rejected facts.
       eligible.clear();
     }
-    history=history.filter(h=>h && typeof h.period_end==="string").map(h=>{
+    // Keep dated trend slots when a user moves the analytical cutoff.
+    // The one-row fallback must still have a real published fiscal date.
+    history=history.filter(h=>h && typeof h.period_end==="string" &&
+      (row.history?.length || eligible.has(h.period_end))).map(h=>{
       const year=eligible.get(h.period_end), values={}, evidence={}, origins={};
       for(const line of year?.lines||[]) {
         if(!line.url || !tags[line.key]?.includes(line.tag)) continue;
@@ -124,7 +127,8 @@ function missingAnnualDetail(row) {
     (row.history_path || report.row_chunks?.length) && (!Array.isArray(row.history) || !row.history.length);
 }
 function annualDetailNotice(row) {
-  if (limitedModelHistory(row)) return "Legacy detail omitted: "+row.unlinked_model_fields+
+  if (limitedModelHistory(row)) return (!row.history?.length ? "Embedded summary only. " : "")+
+    "Legacy detail omitted: "+row.unlinked_model_fields+
     " observations, "+row.unlinked_model_years+" entire periods. "+
     "The issuer summary cannot validate all filing evidence. DCF withheld.";
   const failed = row.history_warning ? "Historical detail could not be loaded. " : "";
@@ -366,7 +370,7 @@ function interimModelEvidence(row) {
 // Validate the raw shape before retaining any year or caching its notes.
 function modelHistoryMatches(row, packet) {
   const years=packet?.history;
-  if (!Array.isArray(years)) return false;
+  if (!Array.isArray(years) || !filingIdentity(row,packet)) return false;
   if (!years.length) return row.period_end==null && row.prior_end==null &&
     !Object.keys(row.evidence||{}).length;
   if (years[0]?.period_end!==row.period_end ||
@@ -394,19 +398,41 @@ function modelHistoryMatches(row, packet) {
   return true;
 }
 
+// Model views clone rows for period comparisons but retain the original
+// summary evidence object. Never revive a rejected receipt on fallback.
+const modelSummaryConflicts=new WeakMap();
+function reviewModelSummary(row, history) {
+  const evidence=row.evidence;
+  if (!evidence || typeof evidence!=="object") return;
+  const subject={...row,history};
+  const bad=annualFormConflicts([subject]);
+  for (const acc of filingDateConflicts([subject])) bad.add(acc);
+  const ids=new Set(Object.values(evidence).map(r=>r?.accession).filter(Boolean));
+  for (const peer of report.rows||[]) {
+    if (!filingRowCik(peer) || Number(peer.cik)===Number(row.cik)) continue;
+    for (const receipt of Object.values(peer.evidence||{})) {
+      if (ids.has(receipt?.accession)) bad.add(receipt.accession);
+    }
+  }
+  modelSummaryConflicts.set(evidence,bad);
+}
+
 // Historical publications have no per-fact issuer. Only a validated
 // issuer summary can bind a filing. A trusted field in a mixed year must
 // never authorize another receipt or extend trust to a different filing.
-function linkedModelYears(row, years) {
+function linkedModelYears(row, years, original=years) {
   if (!years.length || report.financial_build_id!==undefined)
     return {history:years,omitted:0};
-  const tags=statementTags(), known=new Set();
+  const tags=statementTags(), known=new Set(), currentKeys=new Set();
   const reviewed=line=>line.url && line.comparable && tags[line.key]?.includes(line.tag);
   const pair=line=>line.accession+"|"+line.filed;
   function addSummary(peer) {
     const current=annualReceipts({...peer,history:undefined},report.as_of)[0];
     for (const line of current?.lines||[]) {
-      if (reviewed(line) && filingIdentity(peer,peer.evidence?.[line.key])) known.add(pair(line));
+      if (reviewed(line) && filingIdentity(peer,peer.evidence?.[line.key])) {
+        known.add(pair(line));
+        if (peer===row) currentKeys.add(line.key);
+      }
     }
   }
   addSummary(row);
@@ -424,14 +450,12 @@ function linkedModelYears(row, years) {
       const key=line.key;
       if (year.period_end===row.period_end) {
         const anchor=row.evidence?.[key];
-        if (row.metrics?.[key]!==line.value || anchor?.tag!==line.tag || pair(anchor)!==pair(line)) continue;
+        if (!currentKeys.has(key) || row.metrics?.[key]!==line.value ||
+            anchor?.tag!==line.tag || pair(anchor)!==pair(line)) continue;
       }
       values[key]=line.value;
       evidence[key]=year.evidence[key];
       if (year.period_starts?.[key]) period_starts[key]=year.period_starts[key];
-    }
-    for (const key of Object.keys(year.evidence)) {
-      if (!Object.hasOwn(evidence,key) && Number.isFinite(year.values[key])) omitted++;
     }
     if (!Object.keys(evidence).length) continue;
     // Retain a conflicting stored result for the existing FCF check only
@@ -440,6 +464,18 @@ function linkedModelYears(row, years) {
       values.free_cash_flow=year.values.free_cash_flow;
     history.push({period_end:year.period_end,values,evidence,period_starts,
       annual_exclusions:year.annual_exclusions});
+  }
+  // Count before any conflict, scope or unit filter. A missing key,
+  // its orphaned amount and its receipt are one observation, not three.
+  const retained=new Map(history.map(h=>[h.period_end,h.evidence]));
+  for (const raw of original) {
+    const expected=new Set(Object.keys(raw.evidence));
+    for (const key of Object.keys(raw.values)) {
+      if (Object.hasOwn(tags,key) && raw.values[key]!=null) expected.add(key);
+    }
+    if (raw.period_end===row.period_end) for (const key of currentKeys) expected.add(key);
+    const actual=retained.get(raw.period_end)||{};
+    for (const key of expected) if (!Object.hasOwn(actual,key)) omitted++;
   }
   return {history,omitted};
 }
@@ -450,16 +486,21 @@ function limitedModelHistory(row) {
 async function openValuation(row){
   if(typeof navigateWorkspace==='function')navigateWorkspace('models');
   valuationCompany=row;valuationState=null;
+  if (report.sec_issuers) reviewModelSummary(row,row.history);
   if(row.history_path && (!row.history || (report.sec_issuers && ((missingAnnualDetail(row) && row.period_end) || limitedModelHistory(row))))){
     $('valuation-studio').replaceChildren(valElement('div','Loading financial statements…','val-body'));
     try{
       const data=await verifiedAnnualHistory(row);
-      if (report.sec_issuers && !modelHistoryMatches(row,originalAnnualPackets.get(data)||data))
-        throw Error("Annual history cannot be reconciled to the issuer summary.");
-      const {history:visible,omitted}=report.sec_issuers ? linkedModelYears(row,data.history) :
+      const raw=originalAnnualPackets.get(data)||data;
+      if (report.sec_issuers) {
+        if (!modelHistoryMatches(row,raw))
+          throw Error("Annual history cannot be reconciled to the issuer summary.");
+        reviewModelSummary(row,raw.history);
+      }
+      const {history:visible,omitted}=report.sec_issuers ? linkedModelYears(row,data.history,raw.history) :
         {history:data.history,omitted:0};
       row.unlinked_model_fields=omitted;
-      row.unlinked_model_years=data.history.length-visible.length;
+      row.unlinked_model_years=raw.history.length-visible.length;
       row.history=visible;
       row.annual_notes=limitedModelHistory(row) ? undefined : data.annual_notes;
       row.history_warning=null;
@@ -1502,6 +1543,9 @@ function annualReceipts(row,cutoff) {
     annualPresentationReview(row.cik,cutoff) : null;
   const tags=statementTags(), knownTags=new Set(Object.values(tags).flat());
   const bad=annualFormConflicts([row]);
+  if (typeof modelSummaryConflicts!=="undefined") {
+    for (const id of modelSummaryConflicts.get(row.evidence)||[]) bad.add(id);
+  }
   if (typeof filingDateConflicts==="function") {
     const disputed=filingDateConflicts([row],typeof publishedFilingDays!=="undefined"?publishedFilingDays:undefined);
     for (const accession of disputed) bad.add(accession);

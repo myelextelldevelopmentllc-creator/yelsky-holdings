@@ -174,3 +174,61 @@ test("a filing cannot have two publication days even under the same CIK",async()
   assert.equal(row.unlinked_model_years,2);
   assert.match(api.annualDetailNotice(row),/DCF withheld/);
 });
+
+test("count raw observations before date conflicts strip the entire detail",async()=>{
+  const row=structuredClone(original);
+  const bad={...older,evidence:{revenue:{...older.evidence.revenue,filing_date:"2026-07-31"}}};
+  const {api,send}=create(packet([latest,bad]));
+  await api.openValuation(row);
+  assert.equal(row.unlinked_model_fields,2);
+  assert.equal(row.unlinked_model_years,2);
+  assert.match(api.annualDetailNotice(row),/Embedded summary only/);
+  assert.equal(api.reviewedStatementHistory(row,report.as_of)[0].values.revenue,undefined);
+  send(packet([latest,older]));
+  await api.openValuation(row);
+  assert.equal(row.unlinked_model_fields,0);
+  assert.equal(api.reviewedStatementHistory(row,report.as_of).at(-1).values.revenue,110);
+});
+test("a missing or failed detail cannot relabel another company's summary receipt",async()=>{
+  for (const history_path of [undefined,original.history_path]) {
+    const row=structuredClone({...original,history_path,evidence:foreign.evidence});
+    const {api}=create(packet([]),{rows:[{cik:other,evidence:foreign.evidence}]});
+    await api.openValuation(row);
+    const prior=api.reviewedStatementHistory(row,report.as_of)[0];
+    assert.equal(prior.values.revenue,undefined);
+    assert.equal(prior.evidence.revenue,undefined);
+  }
+});
+test("invalid and future summary periods cannot become statement headers",async()=>{
+  for(const period_end of ["2026-02-31",report.as_of,"2027-06-30"]) {
+    const row=structuredClone({...original,period_end});
+    const {api}=create(packet([]));
+    await api.openValuation(row);
+    assert.equal(api.reviewedStatementHistory(row,report.as_of).length,0);
+  }
+});
+test("each available identifier on a packet must match the selected listing",async()=>{
+  for(const meta of [{ticker:"BAD"},{symbol:"OTHER"},{exchange:"OTHER"}]) {
+    const row=structuredClone(original);
+    const {api}=create({...packet([latest,older]),...meta});
+    await api.openValuation(row);
+    assert.equal(row.history,undefined);
+    assert.match(row.history_warning,/could not be loaded/);
+  }
+});
+test("missing latest lines and incompatible summary units remain visible as omissions",async()=>{
+  for(const fault of ["both","amount","receipt","string","unit"]) {
+    const head=structuredClone({...latest,values:{assets:900,...latest.values},evidence:{assets:asset,...latest.evidence}});
+    const row=structuredClone({...original,metrics:head.values,evidence:head.evidence});
+    if (fault==="unit") row.evidence.assets.unit="EUR";
+    if (fault==="string") head.values.assets="900";
+    if (fault==="both"||fault==="amount") delete head.values.assets;
+    if (fault==="both"||fault==="receipt") delete head.evidence.assets;
+    const {api}=create(packet([head,older]));
+    await api.openValuation(row);
+    assert.equal(row.unlinked_model_fields,1,fault);
+    assert.equal(row.history[0].values.assets,undefined);
+    assert.equal(row.history[0].values.revenue,110);
+    assert.match(api.annualDetailNotice(row),/DCF withheld/);
+  }
+});
