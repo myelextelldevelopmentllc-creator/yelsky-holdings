@@ -585,7 +585,8 @@ function renderDealModels(host, row) {
     if (display === "-100.000%") return "-100% < IRR < -99.999%";
     return display === "-0.000%" ? "0.000%" : display;
   };
-  const mult = ({moic,irr}) => irr !== null && moic < 0.00005 ? "<0.0001×" : moic.toFixed(4) + "×";
+  const mult = n => n.toFixed(4) + "×";
+  const recovery = ({moic,irr}) => irr !== null && moic < 0.00005 ? "<0.0001×" : mult(moic);
   const table = (title, headers, rows) => renderFinancialTable({ title, headers, rows });
   function render() {
     const grid = valElement("div", undefined, "scan-grid"), output = valElement("div");
@@ -627,7 +628,7 @@ function renderDealModels(host, row) {
         return [table("Sponsor equity " + money(r.invested) + " · exit multiple ±10%",
           ["Case", "Multiple", "Exit EV", "Equity proceeds", "Unpaid debt", "MOIC", "Annual IRR"],
           r.scenarios.map((s,i) => [["Low","Base","High"][i], mult(s.multiple), money(s.ev),
-            money(s.exit), money(s.shortfall), mult(s), returnRate(s)])),
+            money(s.exit), money(s.shortfall), recovery(s), returnRate(s)])),
           table("Annual waterfall · USD millions",
           ["Year", "Cash flow", "Interest", "Senior paid", "Junior paid", "Senior left", "Junior left", "Distribution"],
           r.periods.map(p => [String(p.year), ...[p.cash,p.interest,p.first,p.second,p.senior,p.junior,p.distribution].map(money)]))];
@@ -674,7 +675,7 @@ function renderDealModels(host, row) {
       const invested = field("Initial equity"), payouts = series("Annual distributions, comma separated");
       calculate = () => {
         const r = sponsorReturns(invested(), payouts());
-        return [table("Sponsor returns", ["MOIC", "Annual IRR"], [[mult(r), returnRate(r)]])];
+        return [table("Sponsor returns", ["MOIC", "Annual IRR"], [[recovery(r), returnRate(r)]])];
       };
     }
     grid.oninput = () => output.replaceChildren();

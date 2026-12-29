@@ -35,6 +35,7 @@ with sync_playwright() as pw:
         fill([100, 5, 40, 5, 10, 10, "33,31.5", 10, 10])
         expect(panel).to_contain_text("41.421%")
         expect(panel).to_contain_text("2.0000×")
+        expect(panel).to_contain_text("10.0000×")
         if width == 1440 and len(sys.argv) > 2:
             panel.evaluate("node=>node.scrollIntoView({block:'center'})")
             panel.screenshot(path=sys.argv[2])
