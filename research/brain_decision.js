@@ -294,15 +294,55 @@ function decisionReport(row, snapshot) {
   const day = d => typeof d === "string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
     Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d;
   const cutoff = snapshot?.as_of;
-  if (!snapshot?.sec_issuers || !day(cutoff) || !/^\d{1,10}$/.test(row?.cik) || !Number(row.cik) ||
+  const identity = v => (typeof v === "string" || Number.isSafeInteger(v)) &&
+    /^\d{1,10}$/.test(v) && Number(v) ? String(v).padStart(10, "0") : null;
+  const cik = identity(row?.cik);
+  if (!snapshot?.sec_issuers || !day(cutoff) || !cik ||
       typeof snapshot.snapshot_id !== "string" || !snapshot.snapshot_id.trim()) return null;
-  const cik = String(row.cik).padStart(10, "0");
-  const source = (period, filed, accession) => {
+  // The accession prefix can be a filing agent. Bind the index to the issuer
+  // and check the supplied evidence before constructing a public citation.
+  const source = (period, filed, receipt, share = false) => {
+    const accession = receipt?.accession;
     if (!day(period) || !day(filed) || filed < period || filed >= cutoff ||
-        typeof accession !== "string" || !/^\d{10}-\d{2}-\d{6}$/.test(accession)) return null;
-    return "https://www.sec.gov/Archives/edgar/data/" + Number(cik) + "/" +
+        typeof accession !== "string" || !/^\d{10}-\d{2}-\d{6}$/.test(accession) ||
+        !Number(accession.slice(0,10)) || !Number(accession.slice(-6)) ||
+        accession.slice(11,13) !== filed.slice(2,4) ||
+        (receipt.cik !== undefined && identity(receipt.cik) !== cik)) return null;
+    const url = "https://www.sec.gov/Archives/edgar/data/" + Number(cik) + "/" +
       accession.replaceAll("-", "") + "/" + accession + "-index.htm";
+    // A missing or unsuitable share-count link leaves the count unlinked.
+    const references = share ? [receipt.source_url] : [receipt.source_url,receipt.filing_url];
+    return references.every(v => v === undefined || v === url || v === url + "l") ? url : null;
   };
+  // Reuse the statement reader's issuer, unit, duration, presentation and
+  // amendment checks. Never substitute a similarly named historical value.
+  let reviewed = null;
+  if (typeof annualReceipts === "function") {
+    reviewed = new Map();
+    try {
+      const year = annualReceipts(row, cutoff).find(entry => entry.period === row.period_end);
+      for (const line of year?.lines || []) if (line.comparable) reviewed.set(line.key, line);
+    } catch {
+      // Bad history cannot authorize a summary. Other independent sections
+      // (quarterly filings, share counts and events) can still be reviewed.
+      reviewed.clear();
+    }
+  }
+  function annual(key, proof, value) {
+    if (!reviewed) {
+      // Older standalone reports carried only the three receipt fields.
+      return Object.keys(proof).every(k => ["tag","filed","accession"].includes(k));
+    }
+    const line = reviewed.get(key);
+    return line?.value === value && line.tag === proof.tag && line.filed === proof.filed &&
+      line.accession === proof.accession && (proof.value === undefined || proof.value === value) &&
+      (proof.end === undefined || proof.end === row.period_end) &&
+      (proof.form === undefined || proof.form === line.form) &&
+      (proof.start === undefined || proof.start === line.start) &&
+      (proof.currency === undefined || proof.currency === "USD") &&
+      (proof.unit === undefined || proof.unit === "USD") &&
+      (proof.taxonomy === undefined || proof.taxonomy === "us-gaap");
+  }
   const facts = [], events = [];
   const metrics = {
     revenue:"Revenue", gross_profit:"Gross profit", operating_income:"Operating income",
@@ -311,14 +351,14 @@ function decisionReport(row, snapshot) {
   };
   for (const [key, label] of Object.entries(metrics)) {
     const proof = row.evidence?.[key], value = row.metrics?.[key];
-    const url = source(row.period_end, proof?.filed, proof?.accession);
-    if (!url || !Number.isFinite(value) || !/^[a-zA-Z][\w.-]*$/.test(proof.tag) ||
+    const url = source(row.period_end, proof?.filed, proof);
+    if (!url || !Number.isFinite(value) || !annual(key, proof, value) || !/^[a-zA-Z][\w.-]*$/.test(proof.tag) ||
         typeof proof.tag !== "string") continue;
     facts.push([label, value, "USD", row.period_end, proof.filed, proof.tag, proof.accession, url]);
   }
   const count = facts.length;
   const cap = row.reported_shares || (row.market_cap_provenance?.estimated && row.market_cap_provenance);
-  const index = source(cap?.shares_date, cap?.shares_filed, cap?.accession);
+  const index = source(cap?.shares_date, cap?.shares_filed, cap, true);
   if (index && Number.isSafeInteger(cap.shares) && cap.shares > 0) {
     const link = [index, index + "l"].includes(cap.filing_url) ? cap.filing_url : "";
     facts.push(["Common outstanding", cap.shares, "Shares", cap.shares_date,
@@ -334,22 +374,24 @@ function decisionReport(row, snapshot) {
   ]);
   const q = row.quarterly_filing;
   if (q?.status === "available" && ["10-Q", "10-Q/A"].includes(q.form)) {
-    const url = source(q.period_end, q.filed, q.accession);
+    const url = source(q.period_end, q.filed, q);
     if (url) events.push([q.filed, q.form, "Quarter ended " + q.period_end +
       " · review liquidity and changes to risk factors.", q.accession, url]);
   }
-  const seen = new Set(events.map(e => e[3]));
+  const signals = [], seen = new Set(events.map(e => e[3]));
   for (const item of Array.isArray(row.event_evidence) ? row.event_evidence : []) {
     if (typeof item?.form !== "string") continue;
     const { form, filing_date: filed, accession } = item;
     const signal = rules.get(form.replace(/\/A$/, ""));
-    const url = source(filed, filed, accession);
+    const url = source(filed, filed, item);
     if (!url || !signal || seen.has(accession) || daysSince(filed, cutoff) > 90) continue;
     seen.add(accession);
-    events.push([filed, form, (form.endsWith("/A") ? "Amendment · compare prior version. " : "") +
+    signals.push([filed, form, (form.endsWith("/A") ? "Amendment · compare prior version. " : "") +
       signal, accession, url]);
   }
-  events.sort((a,b) => b[0].localeCompare(a[0]) || b[3].localeCompare(a[3]));
+  const newest = (a,b) => b[0].localeCompare(a[0]) || b[3].localeCompare(a[3]);
+  events.push(...signals.sort(newest).slice(0,10));
+  events.sort(newest);
   const clean = text => typeof text === "string" ? text.replace(/[\x00-\x1f]/g, " ").trim() : "";
   const title = [clean(row.ticker), clean(row.name), "CIK " + cik].filter(Boolean).join(" · ");
   const coverage = count + "/10 annual USD fields with receipts. Up to 10 selected event filings in 90 days" +
@@ -391,6 +433,19 @@ function printDecisionReport(body) {
   return true;
 }
 
+function reportMatches(rows, text) {
+  const query = text.trim().toLowerCase();
+  if (!query) return {rows:[], choose:false};
+  const isCik = /^\d{1,10}$/.test(query) && Number(query) > 0;
+  const exact = [], other = [];
+  for (const row of rows) {
+    const ticker = String(row.ticker).toLowerCase();
+    if (query && (ticker === query || (isCik && Number(query) === Number(row.cik)))) exact.push(row);
+    else if ((ticker + " " + row.name + " " + row.cik).toLowerCase().includes(query)) other.push(row);
+  }
+  return {rows:exact.concat(other), choose:exact.length > 1 || (!exact.length && other.length > 1)};
+}
+
 function initDecisionReport() {
   const company = $("brain-company"), status = $("brain-status");
   if (!company || !status || !report.sec_issuers) return;
@@ -404,27 +459,37 @@ function initDecisionReport() {
   pick.setAttribute("aria-label", "Matching SEC issuer");
   let matches = [];
   function filter() {
-    const query = search.value.trim().toLowerCase();
-    const exact = [], other = [];
-    for (const row of report.rows) {
-      const ticker = String(row.ticker).toLowerCase();
-      if (query && ticker === query) exact.push(row);
-      else if ((ticker + " " + row.name + " " + row.cik).toLowerCase().includes(query)) other.push(row);
-    }
-    matches = exact.concat(other).slice(0, 40);
+    const found = reportMatches(report.rows, search.value);
+    matches = found.rows;
     pick.replaceChildren(...matches.map(row => new Option(row.ticker + " · " + row.name + " · " + row.cik)));
-    if (!matches.length) pick.add(new Option("No matching issuer"));
-    open.disabled = pick.disabled = !matches.length;
+    if (!matches.length) pick.add(new Option(search.value.trim() ? "No matching issuer" : "Search by ticker, issuer or CIK"));
+    if (found.choose) pick.selectedIndex = -1;
+    pick.disabled = !matches.length;
+    open.disabled = !matches[pick.selectedIndex];
+    choiceHint.textContent = found.choose ? "Choose a matching issuer." : "";
   }
+  const choiceHint = tn("span", "", "val-note");
+  choiceHint.setAttribute("role", "status");
+  pick.onchange = () => {
+    open.disabled = !matches[pick.selectedIndex];
+    choiceHint.textContent = "";
+  };
   const open = tb("Open issuer report", () => {
     const row = matches[pick.selectedIndex];
-    if (row) terminalSelect(row);
+    if (row) {
+      terminalSelect(row);
+      draw();
+    }
   });
-  search.oninput = filter;
+  search.oninput = () => {
+    filter();
+    result.replaceChildren();
+    if (!search.value.trim()) draw();
+  };
   search.onkeydown = event => {
     if (event.key === "Enter") { event.preventDefault(); open.click(); }
   };
-  controls.append(tn("h3", "SEC research · issuer tearsheet"), search, pick, open);
+  controls.append(tn("h3", "SEC research · issuer tearsheet"), search, pick, open, choiceHint);
   panel.append(controls, result);
   status.before(panel);
   mountNtrsCitations(status);
