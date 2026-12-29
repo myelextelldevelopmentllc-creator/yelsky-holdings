@@ -123,7 +123,10 @@ function missingAnnualDetail(row) {
   return typeof report!=="undefined" && report.sec_issuers &&
     (row.history_path || report.row_chunks?.length) && (!Array.isArray(row.history) || !row.history.length);
 }
-const detailNotice="Embedded summary only. Annual detail unavailable for reconciliation. DCF withheld.";
+function annualDetailNotice(row) {
+  const failed = row.history_warning ? "Historical detail could not be loaded. " : "";
+  return failed + "Embedded summary only. Annual detail unavailable for reconciliation. DCF withheld.";
+}
 function dcfRevenueMatches(row,asOf,history) {
   if (typeof report==="undefined" || !report.sec_issuers) return true;
   if (missingAnnualDetail(row)) return false;
@@ -185,6 +188,7 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
   }
   const sources=[];
   if(missingAnnualDetail(row)) {
+    const detailNotice = annualDetailNotice(row);
     for (const statement of sections.slice(0,3)) statement.note=[detailNotice,statement.note].filter(Boolean).join(" ");
     sources.push(["Coverage",detailNotice]);
   }
@@ -771,7 +775,7 @@ function renderValuationStudio(){
     if (eligible && allInputs.revenue_growth===null && !inputs.revenue_growth.value.trim())
       output.append(valElement("p","Revenue growth needs an analyst assumption. The published annual comparison is missing, inconsistent or uses different SEC concepts.","val-alert"));
     if(missingAnnualDetail(row) || row.history_warning)
-      output.append(valElement('p',missingAnnualDetail(row)?detailNotice:row.history_warning,'val-alert'));
+      output.append(valElement('p',missingAnnualDetail(row)?annualDetailNotice(row):row.history_warning,'val-alert'));
     if(active==='Model templates'){
       sectionsHost.append(valElement('h3','Choose a financial model'),valElement('p','Availability depends on this company’s business type and source data. Unavailable models remain disabled; no business is forced into an incompatible valuation.','val-note'));
       const grid=valElement('div',undefined,'val-templates');sectionsHost.append(grid);
