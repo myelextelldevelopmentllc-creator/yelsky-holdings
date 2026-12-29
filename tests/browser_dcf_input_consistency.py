@@ -87,15 +87,6 @@ with sync_playwright() as pw:
                 for statement in ("Income statement", "Balance sheet", "Cash flow statement"):
                     assert warning in book[statement]["A4"].value
                 assert any(r[0] == "Coverage" and warning in r[1] for r in book["Sources and notes"].values)
-            page.unroute(url+"index-financials/0000320193.json")
-            studio.get_by_label("Find company for financial model", exact=True).fill("AAPL")
-            studio.get_by_role("button", name="Open model", exact=True).first.click()
-            expect(studio.locator("#annual-receipts")).to_be_visible()
-            expect(studio).not_to_contain_text("Historical detail could not be loaded")
-            with page.expect_download() as retry:
-                studio.get_by_role("button",name="Download formatted Excel (.xlsx)",exact=True).click()
-            recovered = load_workbook(io.BytesIO(retry.value.path().read_bytes()),data_only=True)
-            assert "Embedded summary only" not in str(recovered["Income statement"]["A4"].value)
         else:
             expect(panel).not_to_contain_text("Historical detail could not be loaded")
         if fault in ("amount","receipt","missing"):
@@ -119,6 +110,16 @@ with sync_playwright() as pw:
             expect(panel).to_contain_text("below display precision")
             studio.get_by_role("tab",name="Valuation & sensitivity",exact=True).click()
             expect(grid).to_have_count(0)
+        if fault == "missing":
+            page.unroute(url+"index-financials/0000320193.json")
+            studio.get_by_label("Find company for financial model", exact=True).fill("AAPL")
+            studio.get_by_role("button", name="Open model", exact=True).first.click()
+            expect(studio.locator("#annual-receipts")).to_be_visible()
+            expect(studio).not_to_contain_text("Historical detail could not be loaded")
+            with page.expect_download() as retry:
+                studio.get_by_role("button",name="Download formatted Excel (.xlsx)",exact=True).click()
+            recovered = load_workbook(io.BytesIO(retry.value.path().read_bytes()),data_only=True)
+            assert "Embedded summary only" not in str(recovered["Income statement"]["A4"].value)
         assert not errors, errors
         page.close()
         print(fault or "matched","passed",flush=True)
