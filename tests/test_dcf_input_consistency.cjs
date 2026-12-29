@@ -109,3 +109,27 @@ test("cash conversion is a reconciled default, not a trusted number in a model p
   zero.model.defaults.fcff_to_nopat=0;
   assert.equal(proxy(zero),0);
 });
+test("a damaged cash receipt cannot survive in the KPI, statements or bridge default",()=>{
+  const read=r=>ctx.financialSections(r,{},null,"proxy",false,false,ctx.report.as_of);
+  const valid=cashIssuer();
+  assert.equal(ctx.modelAnnualCash(valid),72);
+  assert.equal(ctx.statementDefaults(valid).capex_ratio,.02);
+  for (const change of [
+    r=>r.history[0].evidence.capex.start="2025-10-02",
+    r=>r.history[0].values.free_cash_flow=73,
+    r=>r.metrics.capex=r.evidence.capex.value=19,
+    r=>r.period_starts.operating_cash="2026-01-01",
+    r=>r.history[0].evidence.operating_cash.filed="2026-11-04",
+    r=>delete r.evidence.operating_cash.start,
+    r=>delete r.history
+  ]) {
+    const r=cashIssuer();
+    change(r);
+    assert.equal(ctx.modelAnnualCash(r),null,String(change));
+    assert.equal(ctx.statementDefaults(r).capex_ratio,null);
+    assert.equal(ctx.reviewedStatementHistory(r,ctx.report.as_of).at(-1).values.free_cash_flow,null);
+    assert.equal(ctx.interimModelEvidence(r)[0].rows[0][2].v,null);
+    const fcf=read(r).flatMap(s=>s.rows).find(entry=>entry.cells?.[0].startsWith("Free cash flow (CFO"));
+    assert.equal(fcf.cells[1].v,null);
+  }
+});

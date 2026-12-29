@@ -102,7 +102,13 @@ function reviewedStatementHistory(row,asOf=null){
         if(line.origin) origins[line.key]=line.origin;
       }
       const fcf=year?.calculations.find(c=>c.name==="Free cash flow")?.value;
-      if (Number.isFinite(fcf) && fcf===h.values?.free_cash_flow) values.free_cash_flow=fcf;
+      if (Number.isFinite(fcf) && fcf===h.values?.free_cash_flow) {
+        const published=publishedOperatingModel(row);
+        const dated=evidence.operating_cash?.start && evidence.capex?.start;
+        const current=h.period_end===row.period_end;
+        if (!published || dated && (!current || fcf===publishedStatementFCF(row.metrics) &&
+            matchingModelPeriod(row,["operating_cash","capex"],cutoff,year))) values.free_cash_flow=fcf;
+      }
       return {period_end:h.period_end,values,evidence,origins,period_starts:h.period_starts};
     });
   }
@@ -194,8 +200,14 @@ function financialSections(row,a,result,mode,debtKnown,sharesKnown,asOf=null){
   sources.push(['Historical FCF','Operating cash less a nonnegative PP&E payment. Signed payments stay as filed. Missing or unreconciled free cash flow is blank.']);
   if(typeof report!=="undefined" && report.sec_issuers) sources.push(['SEC coverage','Blank historical values include rejected filing receipts. Cash flow requires matching filings and consistent fiscal starts.']);
   sources.push(['Projection convention','Smooth annual growth, no seasonality; months use months/12 and the week uses 7/365.25 years. Not price forecasts or company guidance.']);
-  if (mode==="proxy" && row.model?.defaults && cashConversionDefault(row,row.model.defaults)===null)
-    sources.push(["FCFF conversion",Number.isFinite(a.fcff_to_nopat)?"Analyst input. No verified historical default.":"No verified historical default."]);
+  if (mode==="proxy" && row.model?.defaults) {
+    const proxy=cashConversionDefault(row,row.model.defaults);
+    const basis=!Number.isFinite(a.fcff_to_nopat)?"No conversion supplied.":
+      proxy===null?"Analyst input. No verified historical default.":
+      publishedOperatingModel(row) && a.fcff_to_nopat===Number(proxy.toPrecision(9))?
+        "Matches the dated annual cash conversion default.":"Analyst input.";
+    sources.push(["FCFF conversion",basis]);
+  }
   sources.push(['Cash-flow method',mode==='bridge'?'NOPAT + D&A - capex - change in working capital; analyst assumptions':'FCFF proxy; CFO minus capex is not unlevered FCFF.']);
   if(!debtKnown)sources.push(['Missing input','Net debt is unknown; equity value is unavailable.']);
   if(!sharesKnown)sources.push(['Missing input','Verified diluted shares are unknown; per-share value is unavailable.']);
@@ -260,7 +272,7 @@ function matchedCashReceipts(row,cutoff) {
 }
 function interimModelEvidence(row) {
   const filing = modelFiling(row);
-  const t=row.trailing, annual=publishedStatementFCF(row.metrics);
+  const t=row.trailing, annual=modelAnnualCash(row);
   const cutoff=typeof report==="undefined"?undefined:report.as_of;
   const trailing=t?.status==="available" && annual!==null && t.annual_end===row.period_end &&
     matchedCashReceipts(row,cutoff) &&
@@ -271,7 +283,7 @@ function interimModelEvidence(row) {
     title: "Annual and trailing free cash flow",
     headers: ["Cash flow measure", "Period end", "USD millions"],
     rows: [
-      ["Annual CFO less capex", annualPeriod, valueCell(publishedStatementFCF(row.metrics))],
+      ["Annual CFO less capex", annualPeriod, valueCell(annual)],
       ["Trailing CFO less capex", trailing?.period_end || "Unavailable",
         valueCell(trailing?.status === "available" ? trailing.free_cash_flow : null)],
     ],
@@ -711,7 +723,7 @@ function renderValuationStudio(){
     sections=financialSections(row,a,result,mode,debtKnown,sharesKnown,report.as_of);current={a,result};sectionsHost.replaceChildren();output.replaceChildren();
     if(active==='Overview'){
       sectionsHost.append(valElement('h3','Investment model summary'),valElement('p','SEC annual period: '+(row.period_end||'Unavailable')+' · '+row.exchange+' · '+(row.category||'Unknown category').replaceAll('_',' '),'val-note'));
-      const kpis=valElement('div',undefined,'val-kpis');for(const [label,value] of [['Annual revenue ($m)',valueCell(reconciled?row.metrics.revenue:null)],['Operating margin',valueCell(reconciled&&row.metrics.revenue>0&&Number.isFinite(row.metrics.operating_income)?row.metrics.operating_income/row.metrics.revenue:null,'percent')],['Free cash flow ($m)',valueCell(publishedStatementFCF(row.metrics))],['DCF enterprise value ($m)',valueCell(result?.enterprise)]]){const card=valElement('div',undefined,'val-kpi');card.append(valElement('span',label),valElement('strong',showValue(value)));kpis.append(card);}sectionsHost.append(kpis);
+      const kpis=valElement('div',undefined,'val-kpis');for(const [label,value] of [['Annual revenue ($m)',valueCell(reconciled?row.metrics.revenue:null)],['Operating margin',valueCell(reconciled&&row.metrics.revenue>0&&Number.isFinite(row.metrics.operating_income)?row.metrics.operating_income/row.metrics.revenue:null,'percent')],['Free cash flow ($m)',valueCell(modelAnnualCash(row))],['DCF enterprise value ($m)',valueCell(result?.enterprise)]]){const card=valElement('div',undefined,'val-kpi');card.append(valElement('span',label),valElement('strong',showValue(value)));kpis.append(card);}sectionsHost.append(kpis);
       if(row.market_price){const quote=row.market_price;sectionsHost.append(valElement('p','Last daily close: $'+showValue(valueCell(quote.close,'price'))+' · '+quote.as_of+' · '+quote.source+' · End-of-day, not live.','val-note'));}
       else sectionsHost.append(valElement('p','Market price unavailable. Financial modeling remains available without invented prices.','val-note'));
       sectionsHost.append(valElement('p','Historical statements are selected standardized SEC facts, not complete reproduced audited statements. A dash means unavailable, never zero. The DCF forecast uses valuation assumptions. Open Three-statement model for the linked accounting forecast.','val-note'));
@@ -728,7 +740,7 @@ function renderValuationStudio(){
         ". Check the fiscal periods, filing receipts and cash outlay in Historical statements.","val-note"));
       appendFinancialTrend(sectionsHost,{...row,history});
     }
-    if (publishedStatementFCF(row.metrics)===null && ["Overview","Historical statements","Assumptions & forecast","10-Q & assumptions"].includes(active))
+    if (modelAnnualCash(row)===null && ["Overview","Historical statements","Assumptions & forecast","10-Q & assumptions"].includes(active))
       output.append(valElement("p","Annual free cash flow requires operating cash and a nonnegative PP&E payment that reconcile to the snapshot. Historical statements preserve the signed payment. Check the original filing before entering scenario assumptions.","val-note"));
     if (eligible && mode==="proxy" && allInputs.fcff_to_nopat===null)
       output.append(valElement("p",inputs.fcff_to_nopat.value.trim()?
@@ -1598,28 +1610,48 @@ function sourcedGrowth(row) {
   return supplied;
 }
 
-// A historical conversion uses posted operating cash, capex and EBIT.
-// A valid revenue receipt alone cannot authenticate those three amounts.
-function cashConversionDefault(row,inputs) {
-  const cash=publishedStatementFCF(row.metrics), supplied=inputs.fcff_to_nopat;
-  if (cash===null || !Number.isFinite(supplied)) return null;
-  if (typeof report==="undefined" || !report.sec_issuers) return supplied;
-  if (missingAnnualDetail(row)) return null;
-  const detail=reviewedStatementHistory(row,report.as_of).at(-1);
-  const summary=reviewedStatementHistory({...row,history:undefined},report.as_of)[0];
-  if (!detail || !summary || detail.period_end!==row.period_end ||
-      detail.values.free_cash_flow!==cash || summary.values.free_cash_flow!==cash) return null;
-  const base=detail.evidence.operating_cash;
-  if (!base?.start || (row.prior_end && !adjacentFiscalStart(base,row.prior_end))) return null;
-  for (const key of ["operating_cash","capex","operating_income","revenue"]) {
-    if (summary.values[key]!==detail.values[key]) return null;
-    for (const year of [detail,summary]) {
-      const r=year.evidence[key];
-      if (!r || r.start!==base.start || r.accession!==base.accession || r.filed!==base.filed ||
-          r.form!==base.form || r.tag!==detail.evidence[key].tag) return null;
+// Only published SEC forecasts claim a historical calibration. A stand-alone
+// worksheet may supply analyst assumptions without an issuer model.
+function publishedOperatingModel(row) {
+  return typeof report!=="undefined" && report.sec_issuers &&
+    (row.model?.model_type==="operating_dcf" || row.history_path || report.row_chunks?.length);
+}
+
+// Compare the independently validated summary and detail lines. A shared
+// fiscal end does not prove that two flows cover the same duration.
+function matchingModelPeriod(row,keys,cutoff,year) {
+  if (missingAnnualDetail(row)) return false;
+  try {
+    const detail=year || annualReceipts(row,cutoff)[0];
+    const summary=annualReceipts({...row,history:undefined},cutoff)[0];
+    if (detail?.period!==row.period_end || summary?.period!==row.period_end) return false;
+    const lines=[], prior=row.prior_end || detail.prior;
+    for (const key of keys) {
+      const a=detail.lines.find(r=>r.key===key), b=summary.lines.find(r=>r.key===key);
+      if (!a?.start || !b?.start || a.tag!==b.tag || a.value!==b.value ||
+          !Number.isFinite(a.value) || (prior && !adjacentFiscalStart(a,prior))) return false;
+      lines.push(a,b);
     }
+    return sameAnnualFiling(...lines) && new Set(lines.map(r=>r.form)).size===1 &&
+      (!keys.includes("operating_cash") || (!summary.fcfConflict && !detail.fcfConflict));
+  } catch {
+    return false;
   }
-  const {operating_income:ebit,revenue}=detail.values;
+}
+
+function modelAnnualCash(row) {
+  const cash=publishedStatementFCF(row.metrics);
+  if (cash===null || !publishedOperatingModel(row)) return cash;
+  const year=reviewedStatementHistory(row,report.as_of).at(-1);
+  return year?.period_end===row.period_end && year.values.free_cash_flow===cash?cash:null;
+}
+
+function cashConversionDefault(row,inputs,cash=modelAnnualCash(row)) {
+  const supplied=inputs.fcff_to_nopat;
+  if (cash===null || !Number.isFinite(supplied)) return null;
+  if (!publishedOperatingModel(row)) return supplied;
+  if (!matchingModelPeriod(row,["operating_cash","capex","operating_income","revenue"],report.as_of)) return null;
+  const {operating_income:ebit,revenue}=row.metrics;
   const tax=inputs.tax_rate;
   if (!(revenue>0 && ebit>0) || !Number.isFinite(tax) || tax<0 || tax>.6 ||
       !Number.isFinite(inputs.operating_margin) || Math.abs(inputs.operating_margin-ebit/revenue)>1e-12) return null;
@@ -1634,7 +1666,12 @@ function statementDefaults(row) {
     ?v.depreciation_amortization/v.revenue:null;
   inputs.capex_ratio=Number.isFinite(v.capex) && v.capex>=0 && Number.isFinite(v.revenue) && v.revenue>0
     ?v.capex/v.revenue:null;
-  inputs.fcff_to_nopat=cashConversionDefault(row,inputs);
+  const cash=modelAnnualCash(row);
+  inputs.fcff_to_nopat=cashConversionDefault(row,inputs,cash);
+  if (publishedOperatingModel(row)) {
+    if (cash===null || !matchingModelPeriod(row,["capex","revenue"],report.as_of)) inputs.capex_ratio=null;
+    if (!matchingModelPeriod(row,["depreciation_amortization","revenue"],report.as_of)) inputs.da_ratio=null;
+  }
   if (typeof report!=="undefined" && report.sec_issuers &&
       typeof annualPresentationColumns==="function" && annualPresentationColumns(row.cik)) {
     let year;

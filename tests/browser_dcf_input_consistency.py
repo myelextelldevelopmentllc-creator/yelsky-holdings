@@ -45,6 +45,9 @@ with sync_playwright() as pw:
         studio.get_by_label("Find company for financial model",exact=True).fill("AAPL")
         studio.get_by_role("button",name="Open model",exact=True).first.click()
         panel = studio.locator("#financial-model-panel")
+        if fault == "cash":
+            cell = panel.locator(".val-kpi").filter(has_text="Free cash flow ($m)").locator("strong")
+            expect(cell).to_have_text("—")
         studio.get_by_role("tab",name="Assumptions & forecast",exact=True).click()
         proxy = panel.get_by_label("FCFF proxy / NOPAT (×)", exact=True)
         if fault == "cash":
@@ -55,6 +58,11 @@ with sync_playwright() as pw:
                 studio.get_by_role("button",name="Download formatted Excel (.xlsx)",exact=True).click()
             held = load_workbook(io.BytesIO(download.value.path().read_bytes()),data_only=True)
             assert {"DCF forecast","Sensitivity","Valuation bridge"}.isdisjoint(held.sheetnames)
+            flows = {r[0]: r[1:] for r in held["Cash flow statement"].values}
+            assert flows["Free cash flow (CFO − capex)"][-1] is None
+            panel.get_by_label("Cash-flow method").select_option("bridge")
+            expect(panel.get_by_label("Capex / revenue (%)")).to_have_value("")
+            panel.get_by_label("Cash-flow method").select_option("proxy")
         if fault is None:
             assert abs(float(proxy.input_value())-16/15)<1e-8
         for label,value in [("Revenue growth (%)",6),("Operating margin (%)",23),("Tax rate on EBIT (%)",20),
@@ -78,9 +86,9 @@ with sync_playwright() as pw:
         if fault in ("amount","receipt","missing"):
             assert not {"DCF forecast","Sensitivity","Valuation bridge","Time-period projections"} & set(book.sheetnames)
         else:
-            if fault == "cash":
-                notes = list(book["Sources and notes"].values)
-                assert any(r[:2] == ("FCFF conversion","Analyst input. No verified historical default.") for r in notes)
+            notes = list(book["Sources and notes"].values)
+            origin = "Analyst input. No verified historical default." if fault == "cash" else "Analyst input."
+            assert any(r[:2] == ("FCFF conversion",origin) for r in notes)
             for address,rate in (("D6",.0301),("A9",.0304)):
                 cell = book["Sensitivity"][address]
                 assert abs(cell.value-rate)<1e-12 and cell.number_format=="0.0#########%"
