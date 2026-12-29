@@ -273,14 +273,29 @@ function matchedCashReceipts(row,cutoff) {
     return false;
   }
 }
+function standaloneAnnualCash(row,cutoff) {
+  const amount=publishedStatementFCF(row.metrics);
+  if (amount===null) return null;
+  try {
+    const year=annualReceipts(row,cutoff)[0];
+    if (!year || year.period!==row.period_end || year.fcfConflict) return null;
+    const pair=["operating_cash","capex"].map(key=>year.lines.find(line=>line.key===key));
+    if (!sameAnnualFiling(...pair) || pair.some(line=>row.prior_end && !adjacentFiscalStart(line,row.prior_end))) return null;
+    return statementFCF(pair[0].value,pair[1].value)===amount?amount:null;
+  } catch {
+    return null;
+  }
+}
+
 function interimModelEvidence(row) {
   const filing = modelFiling(row);
   // Standalone cash-only packets have no forecast or history detail. Their
   // trailing bridge still validates the annual and two interim receipts.
   const cashOnly=!row.model && row.history===undefined && row.metrics?.revenue===undefined;
-  const annual=cashOnly?publishedStatementFCF(row.metrics):modelAnnualCash(row);
-  const t=row.trailing;
   const cutoff=typeof report==="undefined"?undefined:report.as_of;
+  const annual=cashOnly && typeof report!=="undefined" && report.sec_issuers?
+    standaloneAnnualCash(row,cutoff):modelAnnualCash(row);
+  const t=row.trailing;
   const trailing=t?.status==="available" && annual!==null && t.annual_end===row.period_end &&
     matchedCashReceipts(row,cutoff) &&
     publishedStatementFCF(t)!==null && Number.isFinite(t.current_ytd_fcf) && Number.isFinite(t.prior_ytd_fcf) &&

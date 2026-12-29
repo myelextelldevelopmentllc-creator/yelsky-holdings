@@ -166,3 +166,26 @@ test("a missing detail cannot turn an issuer model into a stand-alone historical
   delete r.model;
   assert.equal(ctx.interimModelEvidence(r)[0].rows[0][2].v,72);
 });
+test("cash-only annual disclosures still require an eligible annual receipt",()=>{
+  const annual=r=>ctx.interimModelEvidence(r)[0].rows[0][2].v;
+  const source=cashIssuer();
+  delete source.model;
+  delete source.history;
+  delete source.metrics.revenue;
+  assert.equal(annual(source),72);
+  for(const edit of [
+    r=>r.evidence.capex.filed=ctx.report.as_of,
+    r=>r.evidence.capex.accession="wrong",
+    r=>r.evidence.capex.form="10-K/A",
+    r=>r.evidence.capex.start="2026-01-01",
+    r=>r.evidence.capex.start=r.period_starts.capex="2025-10-02",
+    r=>r.evidence.capex.unit="EUR",
+    r=>r.metrics.capex=17,
+    r=>r.evidence.operating_cash.cik="124",
+    r=>delete r.evidence.operating_cash
+  ]){
+    const row=structuredClone(source);
+    edit(row);
+    assert.equal(annual(row),null,String(edit));
+  }
+});
