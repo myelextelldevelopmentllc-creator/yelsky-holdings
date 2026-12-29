@@ -1378,8 +1378,11 @@ function annualReceipts(row,cutoff) {
   const scope=row.history?.length>1 && typeof annualPresentationReview==="function" ?
     annualPresentationReview(row.cik,cutoff) : null;
   const tags=statementTags(), knownTags=new Set(Object.values(tags).flat());
-  const bad=typeof filingDateConflicts==="function"?filingDateConflicts([row],
-    typeof publishedFilingDays!=="undefined"?publishedFilingDays:undefined):null;
+  const bad=annualFormConflicts([row]);
+  if (typeof filingDateConflicts==="function") {
+    const disputed=filingDateConflicts([row],typeof publishedFilingDays!=="undefined"?publishedFilingDays:undefined);
+    for (const accession of disputed) bad.add(accession);
+  }
   const series=(row.history?.length?row.history:[{period_end:row.period_end,values:row.metrics,evidence:row.evidence,period_starts:row.period_starts,annual_sources:row.annual_sources,annual_exclusions:row.annual_exclusions}])
     .filter(h=>day(h?.period_end) && h.period_end<cutoff).sort((a,b)=>b.period_end.localeCompare(a.period_end));
   if(new Set(series.map(h=>h.period_end)).size!==series.length) throw Error("Duplicate fiscal years. Check filing versions.");
@@ -1408,7 +1411,7 @@ function annualReceipts(row,cutoff) {
     const period=h.period_end, lines=[], values={};
     for(const [section,items] of Object.entries(groups)) for(const key of items.split(" ")) {
       const receipt=h.evidence?.[key], value=h.values?.[key];
-      const ok=!bad?.has(receipt?.accession) && Number.isFinite(value) && day(receipt?.filed) && receipt.filed>=period && receipt.filed<cutoff &&
+      const ok=!bad.has(receipt?.accession) && Number.isFinite(value) && day(receipt?.filed) && receipt.filed>=period && receipt.filed<cutoff &&
         typeof receipt.tag==="string" && /^[a-zA-Z][a-zA-Z0-9]*$/.test(receipt.tag) &&
         typeof receipt.accession==="string" && /^\d{10}-\d\d-\d{6}$/.test(receipt.accession) &&
         Number(receipt.accession.slice(0,10))>0 && Number(receipt.accession.slice(-6))>0;
@@ -1533,6 +1536,35 @@ function annualReceipts(row,cutoff) {
     }
     return result;
   });
+}
+
+// An amendment has its own accession. Check the entire annual packet before
+// selecting a period, so field order, aliases and omitted rows cannot decide
+// which filing type wins. Absent legacy forms make no competing claim.
+function annualFormConflicts(records) {
+  const forms=new Map(), conflicts=new Set();
+  function inspect(group) {
+    for (const value of Object.values(group||{})) {
+      for (const receipt of Array.isArray(value)?value:[value]) {
+        const {form,accession}=receipt||{};
+        if ((form!=="10-K" && form!=="10-K/A") || typeof accession!=="string") continue;
+        if (forms.has(accession) && forms.get(accession)!==form) conflicts.add(accession);
+        else forms.set(accession,form);
+      }
+    }
+  }
+  function annual(year) {
+    inspect(year?.evidence);
+    inspect(year?.comparative_facts);
+    inspect(year?.other_observations);
+    inspect(year?.conflicting_observations);
+    inspect(year?.revenue_review?.observations);
+  }
+  for (const record of records) {
+    annual(record);
+    if (Array.isArray(record?.history)) record.history.forEach(annual);
+  }
+  return conflicts;
 }
 
 // The two filings operate on different bases for the documented years.
