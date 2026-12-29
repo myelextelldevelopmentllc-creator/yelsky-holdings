@@ -156,3 +156,13 @@ test("prior-year model cash uses a single annual filing and starts after the pre
   assert.equal(read(),null);
   assert.equal(ctx.modelAnnualCash(row),72);
 });
+test("a missing detail cannot turn an issuer model into a stand-alone historical cash receipt",()=>{
+  const r=cashIssuer();
+  delete r.history;
+  assert.equal(ctx.interimModelEvidence(r)[0].rows[0][2].v,null);
+  delete r.metrics.revenue;
+  assert.equal(ctx.interimModelEvidence(r)[0].rows[0][2].v,null);
+  assert.equal(ctx.statementDefaults(r).fcff_to_nopat,null);
+  delete r.model;
+  assert.equal(ctx.interimModelEvidence(r)[0].rows[0][2].v,72);
+});

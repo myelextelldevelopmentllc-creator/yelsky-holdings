@@ -275,7 +275,11 @@ function matchedCashReceipts(row,cutoff) {
 }
 function interimModelEvidence(row) {
   const filing = modelFiling(row);
-  const t=row.trailing, annual=modelAnnualCash(row);
+  // Standalone cash-only packets have no forecast or history detail. Their
+  // trailing bridge still validates the annual and two interim receipts.
+  const cashOnly=!row.model && row.history===undefined && row.metrics?.revenue===undefined;
+  const annual=cashOnly?publishedStatementFCF(row.metrics):modelAnnualCash(row);
+  const t=row.trailing;
   const cutoff=typeof report==="undefined"?undefined:report.as_of;
   const trailing=t?.status==="available" && annual!==null && t.annual_end===row.period_end &&
     matchedCashReceipts(row,cutoff) &&
