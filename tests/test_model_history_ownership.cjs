@@ -114,3 +114,63 @@ test("published identifier fields cannot be stripped from a modern report",async
     assert.equal(row.history.length,2);
   }
 });
+
+const asset={tag:"Assets",filed:"2026-07-30",accession:"0001193125-26-000001"};
+const mixed={...older,values:{assets:900,revenue:70321},evidence:{assets:asset,revenue:foreign.evidence.revenue}};
+test("one valid legacy line cannot authorize other years or different filing receipts",async()=>{
+  const row=structuredClone(original);
+  const {api,send,requests}=create({...packet([latest,mixed]),annual_notes:["unrelated filing"]});
+  await api.openValuation(row);
+  assert.equal(row.history.length,2);
+  assert.equal(row.history[1].values.assets,900);
+  assert.equal(row.history[1].values.revenue,undefined);
+  assert.equal(row.history[1].evidence.revenue,undefined);
+  assert.equal(row.annual_notes,undefined);
+  assert.equal(row.unlinked_model_fields,1);
+  assert.equal(row.unlinked_model_years,0);
+  assert.match(api.annualDetailNotice(row),/DCF withheld/);
+  assert.equal(api.dcfRevenueMatches(row,report.as_of,api.reviewedStatementHistory(row)),false);
+  assert.ok(!JSON.stringify(api.annualReceipts(row,report.as_of)).includes("70321"));
+  send(packet([latest,older]));
+  await api.openValuation(row);
+  assert.equal(requests(),2);
+  assert.equal(row.unlinked_model_fields,0);
+  assert.equal(row.history[1].values.revenue,100);
+});
+test("excluded, unknown and non-USD lines cannot establish ownership",async()=>{
+  for(const change of [
+    h=>h.annual_exclusions={assets:"segment_only"},
+    h=>h.evidence.assets.unit="EUR",
+    h=>h.evidence.assets.tag="Unmapped",
+    h=>{h.values.unknown=900;h.evidence.unknown=h.evidence.assets;delete h.evidence.assets;}
+  ]) {
+    const h=structuredClone(mixed);
+    change(h);
+    const row=structuredClone(original);
+    const {api}=create(packet([latest,h]));
+    await api.openValuation(row);
+    assert.equal(row.history.length,1,String(change));
+    assert.equal(row.unlinked_model_years,1);
+    assert.ok(!JSON.stringify(row.history).includes("70321"));
+  }
+});
+test("a matching legacy accession cannot excuse a changed latest amount",async()=>{
+  const head={...latest,values:{assets:900,revenue:70321},evidence:{assets:asset,...latest.evidence}};
+  const row=structuredClone({...original,metrics:{assets:900,...original.metrics},evidence:head.evidence});
+  const {api}=create(packet([head,older]));
+  await api.openValuation(row);
+  assert.equal(row.history[0].values.assets,900);
+  assert.equal(row.history[0].values.revenue,undefined);
+  assert.equal(row.unlinked_model_fields,1);
+});
+
+test("a filing cannot have two publication days even under the same CIK",async()=>{
+  const bad=structuredClone(mixed);
+  bad.evidence.assets.filed="2026-07-31";
+  const row=structuredClone(original);
+  const {api}=create(packet([latest,bad]));
+  await api.openValuation(row);
+  assert.equal(row.history.length,0);
+  assert.equal(row.unlinked_model_years,2);
+  assert.match(api.annualDetailNotice(row),/DCF withheld/);
+});
