@@ -23,7 +23,7 @@ SAMPLE_POLICY = EndpointPolicy(
     'One-off bounded development sample; source rights pending; no production storage or redistribution',
     datetime(2026, 12, 28, tzinfo=timezone.utc), 1,
     enabled=True, free_access_verified=True,
-    allowed_query_parameters=('format', 'per_page', 'page'))
+    allowed_query_parameters=('format', 'per_page', 'page'), max_page_size=10)
 REVIEW = RequestReview(SAMPLE_POLICY.policy_id, SAMPLE_POLICY.source, 'sample-v1',
                        ('format', 'per_page', 'page'), 32768, 5, 1)
 QUERY = {'format': 'json', 'per_page': '10', 'page': '1'}
@@ -44,7 +44,7 @@ def normalize(payload, *, retrieved_at):
             return int(raw)
         raise ValueError('incomplete_page')
     if (count('page') != 1 or count('pages') < 1 or not records
-            or len(records) > 10):
+            or len(records) > SAMPLE_POLICY.max_page_size):
         raise ValueError('incomplete_page')
     output = []
     for row in records:

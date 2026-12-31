@@ -107,6 +107,7 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
     if (type(review.max_bytes) is not int or not 0 < review.max_bytes <= 2_000_000
             or type(review.timeout_seconds) not in (int, float) or not 0 < review.timeout_seconds <= 15
             or type(policy.max_bytes) is not int or policy.max_bytes <= 0
+            or type(policy.max_page_size) is not int or not 1 <= policy.max_page_size <= 100
             or type(policy.timeout_seconds) is not int or policy.timeout_seconds <= 0
             or type(review.max_attempts) is not int or not 1 <= review.max_attempts <= 3):
         raise ProviderBlocked('invalid_transport_limits')
@@ -126,6 +127,13 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
             len(v) > 256 or any(ord(c) < 32 for c in v)
             for k, v in query.items()) or len(query) > 12):
         raise ProviderBlocked('query_not_reviewed')
+    # WDI and GLEIF spell the requested page size differently.
+    for name in ('per_page', 'page[size]'):
+        if name in query:
+            size = query[name]
+            if (not size.isascii() or not size.isdigit() or size.startswith('0')
+                    or int(size) > policy.max_page_size):
+                raise ProviderBlocked('invalid_page_size')
     body_bytes = None
     body_hash = None
     if method == 'GET':

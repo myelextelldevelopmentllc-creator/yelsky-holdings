@@ -82,6 +82,20 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(calls, [1])
         self.assertEqual(self.used(), 1)
 
+    def test_page_size_must_be_a_reviewed_positive_integer(self):
+        for name in ('per_page', 'page[size]'):
+            policy = replace(POLICY, max_page_size=10, allowed_query_parameters=(name,))
+            review = replace(REVIEW, query_keys=(name,))
+            for value in ('0', '-1', '+2', '01', '2.0', '11', ' 2', '３', '1e2'):
+                with self.subTest(key=name, value=value), self.assertRaisesRegex(
+                        ProviderBlocked, 'invalid_page_size'):
+                    fetch_json(self.db, policy, review, query={name: value},
+                               source_names={'Fixture'}, opener=lambda *a, **k: self.fail('dispatch'),
+                               clock=lambda: NOW)
+            fetch_json(self.db, policy, review, query={name: '10'}, source_names={'Fixture'},
+                       opener=lambda *a, **k: Response(), clock=lambda: NOW)
+        self.assertEqual(self.used(), 2)
+
     def test_no_implicit_query_permission_or_invalid_limits(self):
         for limits in (dict(allowed_query_parameters=()), dict(allowed_query_parameters='year'),
                        dict(max_bytes=True), dict(max_bytes=0), dict(timeout_seconds=False),

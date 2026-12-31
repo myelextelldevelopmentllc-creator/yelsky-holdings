@@ -54,8 +54,13 @@ class PilotTests(unittest.TestCase):
     def test_synthetic_sample_and_missing_value(self):
         from research.world_bank_pilot import sample_policy
         policy = sample_policy()
+        self.assertEqual(policy.max_page_size, 10)
+        def one_page(request, timeout):
+            self.assertTrue(request.full_url.endswith('?format=json&page=1&per_page=10'))
+            return Response(json.dumps(SAMPLE).encode())
+
         result = run_pilot(self.db, policy=policy,
-                           opener=lambda *a, **k: Response(json.dumps(SAMPLE).encode()),
+                           opener=one_page,
                            clock=lambda: NOW)
         self.assertEqual(result['status'], 'available')
         self.assertEqual([r['status'] for r in result['rows']], ['available', 'missing'])
