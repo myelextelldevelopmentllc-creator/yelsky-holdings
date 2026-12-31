@@ -772,6 +772,34 @@ function publicSeriesRetryTime(value,now) {
   return Number.isFinite(until) && until>now && new Date(until).toUTCString()===text?until:null;
 }
 
+// The latest feed has its own clock. An optional historical view may only use
+// a whole eligible receipt or an independently dated, published table.
+function indicatorThrough(today,asOf,historical) {
+  if(!publicDateOnOrAfter(today,"2000-01-01") ||
+     (historical && (!publicDateOnOrAfter(asOf,"2000-01-01") || asOf>today)))
+    throw Error("Invalid indicator cutoff.");
+  return historical?asOf:today;
+}
+
+function indicatorReceiptView(raw,checked,today,asOf,historical) {
+  const through=indicatorThrough(today,asOf,historical);
+  const stamp=publicSeriesClock(checked);
+  if(!stamp) throw Error("Invalid publication date.");
+  const received=stamp.toISOString().slice(0,10),table=residentialIssue(through);
+  if(received>through) {
+    return {through,table,excluded:true,series:{},withheld:{},
+      power:residentialDisplay(null,checked,through,table)};
+  }
+  const view=publicSeriesSnapshot(raw,checked,through,table,asOf);
+  // In a vintage comparison the later table may revise the same month.
+  if(historical && table && table.release>received &&
+      view.series.power?.at(-1)?.[0]===table.points.at(-1)[0]) {
+    view.power={reference:true,rows:table.points};
+    delete view.series.power;
+  }
+  return {...view,table,through,excluded:false};
+}
+
 function initSourceDesk() {
   initUkRegister();
   const metrics=publicSeriesCatalog;
@@ -910,6 +938,25 @@ function initSourceDesk() {
       panel.replaceChildren();
     }
   }
+  let historical=false;
+  const cutoffControls=[];
+  function cutoffControl() {
+    const label=tn("label","Public data "),menu=tn("select");
+    menu.append(new Option("Latest checks","latest"),new Option("Through report · "+report.as_of,"report"));
+    menu.setAttribute("aria-label","Public indicator dates");
+    cutoffControls.push(menu);
+    menu.onchange=()=>{
+      historical=menu.value==="report";
+      for(const other of cutoffControls) other.value=menu.value;
+      clearMetrics();
+      clear();
+      const day=historical?"through "+report.as_of:"from the latest check";
+      status.textContent="Load indicators "+day+".";
+      info.textContent="Check published sources "+day+".";
+    };
+    label.append(menu);
+    return label;
+  }
   let seriesHold=null;
   const holdMessage=()=>seriesHold && Date.now()<seriesHold?
     "Indicator refresh waiting. Try after "+new Date(seriesHold).toISOString().slice(0,19).replace("T"," ")+" UTC.":"";
@@ -937,12 +984,21 @@ function initSourceDesk() {
       }
       const {checked,series:raw}=await res.json(), stamp=when(checked);
       const today=new Date().toISOString().slice(0,10);
-      const table=residentialIssue(today);
-      const {series,power:choice,withheld}=publicSeriesSnapshot(raw,checked,today,table,report.as_of??null);
+      const {series,power:choice,withheld,table,through,excluded}=
+        indicatorReceiptView(raw,checked,today,report.as_of,historical);
+      if(excluded) {
+        status.textContent="Receipt after "+through+" withheld. No earlier automated snapshot retained.";
+        if(table) {
+          addMetric("power",table.points,table,through);
+          grid.setAttribute("aria-label","EIA historical reference");
+          status.textContent+=" Showing the separately dated EIA table.";
+        }
+        return;
+      }
       let count=0;
       for(const id of Object.keys(metrics)) {
         const reference=id==="power" && choice.reference?table:null;
-        if(addMetric(id,id==="power"?choice.rows:series[id],reference,today,checked,withheld[id])) count++;
+        if(addMetric(id,id==="power"?choice.rows:series[id],reference,through,checked,withheld[id])) count++;
       }
       renderCurve(series);
       showDailySpreads(rates,series,true,stamp);
@@ -963,9 +1019,10 @@ function initSourceDesk() {
       clearMetrics();
       status.textContent="Indicator refresh unavailable. "+(holdMessage()||"Try again later.");
       const today=new Date().toISOString().slice(0,10);
-      const table=residentialIssue(today);
+      const through=historical?report.as_of:today;
+      const table=through<=today?residentialIssue(through):null;
       if(table) {
-        addMetric("power",table.points,table,today);
+        addMetric("power",table.points,table,through);
         grid.setAttribute("aria-label","EIA historical reference");
         status.textContent+=" Showing only the dated EIA residential table. No automated series loaded.";
       }
@@ -976,7 +1033,7 @@ function initSourceDesk() {
     }
   });
   load.id="load-series";
-  wrap.append(tn("div","MACRO / UNITED STATES","eyebrow"),tn("h2","Economic and environmental indicators"),load,filter,status,
+  wrap.append(tn("div","MACRO / UNITED STATES","eyebrow"),tn("h2","Economic and environmental indicators"),cutoffControl(),load,filter,status,
     tn("p","This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.","val-note"),
     labor,rates,moves,energy,curve,grid);
   wrap.addEventListener("published-labor",()=>{
@@ -1105,8 +1162,14 @@ function initSourceDesk() {
         }
         const {checked,series:raw}=await published.json();
         if(request.signal.aborted) return;
-        const today=new Date().toISOString().slice(0,10),table=residentialIssue(today);
-        const {series,power,withheld}=publicSeriesSnapshot(raw,checked,today,table,report.as_of??null);
+        const today=new Date().toISOString().slice(0,10);
+        const {series,power,withheld,table,through,excluded}=
+          indicatorReceiptView(raw,checked,today,report.as_of,historical);
+        if(excluded) {
+          info.textContent="Receipt after "+through+" withheld. No earlier automated snapshot retained."+
+            (table?" Macro has a separate EIA table released "+table.release+".":"");
+          return;
+        }
         const visible={...metrics};
         const {byKey}=publicLaborSnapshot(series,checked);
         for (const [key,title,code] of publicLaborMeasures) {
@@ -1146,7 +1209,7 @@ function initSourceDesk() {
   });
   panel.append(tn("summary","Provider connections"),
     tn("p","These checks cover individual requests. Access to a sample does not establish a live feed or publishing rights."),
-    inspect,filters,info,detail,lines,privateFeedSettings(clear));
+    cutoffControl(),inspect,filters,info,detail,lines,privateFeedSettings(clear));
   $("private-storage").append(panel);
   panel.ontoggle=()=>{
     if(!panel.open) {clear();$("private-feed-settings").open=false;}
