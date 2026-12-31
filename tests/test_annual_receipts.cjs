@@ -13,6 +13,9 @@ assert.equal(calc().lines.length,25);
 assert.equal(calc().lines[0].value,0);
 assert.equal(calc().lines[0].url,"https://www.sec.gov/Archives/edgar/data/123/000119312526000001/0001193125-26-000001-index.htm");
 const values=()=>calc().calculations.map(x=>x.value);
+// Prove that the shared accession alone cannot establish coverage.
+assert.equal(values().join("/"),"15/10/20/25/0.3333333333333333//");
+current.period_starts={operating_income:"2025-10-01",interest_expense:"2025-10-01"};
 assert.equal(values().join("/"),"15/10/20/25/0.3333333333333333//10");
 assert.equal(calc(period(2024,prior.values)).calculations[1].value,null);
 assert.throws(()=>calc(current),/Duplicate/);
