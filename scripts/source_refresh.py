@@ -109,7 +109,8 @@ def _agency_pairs(items):
 
 
 def fetch(url, params=None, headers=None, body=None, stream=False, *, decode_json=None):
-    agency = url in ("https://api.eia.gov/v2/electricity/retail-sales/data/",
+    agency = url in ("https://api.nasa.gov/DONKI/CME",
+                     "https://api.eia.gov/v2/electricity/retail-sales/data/",
                      "https://api.wto.org/timeseries/v1/indicators")
     if params:
         url += "?" + urlencode(params)
@@ -275,6 +276,29 @@ def _trade_descriptor(data):
     return found
 
 
+def donki_count(events, start, end):
+    """Count only unambiguous CME reports within the requested UTC dates."""
+    if not isinstance(events, list):
+        raise ValueError("Expected a DONKI event list")
+    seen = set()
+    for event in events:
+        if not isinstance(event, dict):
+            raise ValueError("Malformed DONKI event")
+        identifier, stamp = event.get("activityID"), event.get("startTime")
+        if (not isinstance(stamp, str) or not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?Z", stamp)):
+            raise ValueError("Invalid DONKI start time")
+        instant = datetime.fromisoformat(stamp[:-1])
+        prefix = instant.isoformat(timespec="seconds") + "-CME-"
+        if (not start <= instant.date() <= end or not isinstance(identifier, str)
+                or not re.fullmatch(re.escape(prefix) + r"[0-9]{3}", identifier)
+                or identifier in seen):
+            # Do not silently pick one version of a revised or duplicated event.
+            raise ValueError("Inconsistent DONKI activity")
+        seen.add(identifier)
+    return len(seen)
+
+
 def public(name, key):
     year = TODAY.year
     if name == "BLS":
@@ -361,11 +385,10 @@ def public(name, key):
         return {k: sample([("2024", v)], metric=k) for k,v in zip(HOUSEHOLDS.values(),row[:-1])}
     if name == "DONKI":
         end = TODAY-timedelta(days=1)
+        start = end-timedelta(days=6)
         events = fetch("https://api.nasa.gov/DONKI/CME", {"api_key": key,
-                       "startDate": str(end-timedelta(days=6)), "endDate": str(end)})
-        if not isinstance(events, list) or not all(r.get("activityID") for r in events):
-            raise ValueError()
-        return {"cme": sample([(str(end),len(events))], metric="cme")}
+                       "startDate": str(start), "endDate": str(end)})
+        return {"cme": sample([(str(end), donki_count(events, start, end))], metric="cme")}
     raise ValueError()
 
 

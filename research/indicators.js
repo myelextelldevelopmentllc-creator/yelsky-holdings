@@ -660,10 +660,13 @@ function addMacroComparison(host,series,title,number) {
 // Census public release date for the 2020–2024 ACS five-year estimates.
 // https://www.census.gov/programs-surveys/acs/news/data-releases/2024/release.html
 const acsFiveYearRelease="2026-01-29";
-function acsAvailableOn(day) {
+function publicDateOnOrAfter(day, earliest) {
   return typeof day==="string" && /^20\d\d-\d\d-\d\d$/.test(day) &&
     Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day) &&
-    day>=acsFiveYearRelease;
+    day>=earliest;
+}
+function acsAvailableOn(day) {
+  return publicDateOnOrAfter(day,acsFiveYearRelease);
 }
 function publicSeriesSnapshot(raw,checked,today,table,asOf=today) {
   const stamp=publicSeriesClock(checked);
@@ -687,11 +690,13 @@ function publicSeriesSnapshot(raw,checked,today,table,asOf=today) {
        Number.isSafeInteger(item[1]) && item[1]>0 && item[1]<=1e12) series[key]=list;
   }
   const cme=raw.cme,through=stamp.toISOString().slice(0,10);
-  if(Array.isArray(cme) && cme.length===1 && Array.isArray(cme[0]) && cme[0].length===2) {
+  // A receipt on a later date cannot backfill a prior view. The query always
+  // ends on the last full UTC day, even across leap days and year boundaries.
+  const previous=new Date(stamp.getTime()-86400000).toISOString().slice(0,10);
+  if(publicDateOnOrAfter(asOf,through) && publicDateOnOrAfter(today,through) &&
+     Array.isArray(cme) && cme.length===1 && Array.isArray(cme[0]) && cme[0].length===2) {
     const [day,count]=cme[0];
-    if(typeof day==="string" && /^20\d\d-\d\d-\d\d$/.test(day) && day<through &&
-       Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day) &&
-       Number.isSafeInteger(count) && count>=0 && count<=1e12) series.cme=cme;
+    if(day===previous && Number.isSafeInteger(count) && count>=0 && count<=1e12) series.cme=cme;
   }
   const power=residentialDisplay(series.power,checked,today,table);
   if(power.reference) delete series.power;
