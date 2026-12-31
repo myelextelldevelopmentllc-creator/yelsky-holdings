@@ -42,6 +42,9 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
     for width in (1440, 320, 390, 1280, 1920, 2560, 3440):
         page = browser.new_page(viewport={"width": width, "height": 980}, service_workers="block")
+        if archive:
+            # The full issuer archive can take longer than the small local fixture to hydrate.
+            page.set_default_timeout(120_000)
         exchanged, errors, wrong = [], [], True
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
@@ -55,7 +58,7 @@ with sync_playwright() as pw:
             choose(name)
             warnings = ("Historical detail could not be loaded", "Embedded summary only", "DCF withheld")
             for warning in warnings:
-                expect(studio).to_contain_text(warning, timeout=30000)
+                expect(studio).to_contain_text(warning, timeout=120_000 if archive else 30_000)
             assert any(cik == a and a != b for a, b in exchanged)
             page.get_by_role("tab", name="Historical statements", exact=True).click()
             income = page.locator("table.val-table").filter(has=page.get_by_text("Income statement", exact=True))
@@ -80,7 +83,30 @@ with sync_playwright() as pw:
         page.get_by_role("tab", name="Historical statements", exact=True).click()
         expect(studio).not_to_contain_text("Historical detail could not be loaded")
         expect(studio).not_to_contain_text("Embedded summary only")
-        expect(income.locator("th")).to_have_count(6)
+        if archive:
+            # Only these revenue observations share the summary's verified receipt.
+            # Do not treat a recovery as permission to display the older filings.
+            dates = ["2024-06-30", "2025-06-30", "2026-06-30"]
+            warnings = ("Legacy detail omitted", "3 entire periods", "DCF withheld")
+            for warning in warnings:
+                expect(studio).to_contain_text(warning)
+            expect(income.locator("th")).to_have_text(["USD in millions", *dates])
+            with page.expect_download() as download:
+                page.get_by_role("button", name="Download formatted Excel (.xlsx)", exact=True).click()
+            recovered = load_workbook(BytesIO(download.value.path().read_bytes()), data_only=True)
+            for sheet in ("Income statement", "Balance sheet", "Cash flow statement"):
+                assert all(warning in recovered[sheet]["A4"].value for warning in warnings)
+            assert not {"DCF forecast", "Sensitivity", "Valuation bridge", "Time-period projections"} & set(recovered.sheetnames)
+            income_rows = list(recovered["Income statement"].values)
+            assert list(income_rows[5][1:4]) == dates
+            assert list(income_rows[6][1:4]) == [245122, 281724, 331839]
+            receipts = [r for r in recovered["Sources and notes"].values if r[0] == "revenue"]
+            accession = "0001193125-26-323660"
+            index = f"https://www.sec.gov/Archives/edgar/data/789019/{accession.replace('-', '')}/{accession}-index.htm"
+            assert [r[1] for r in receipts] == dates
+            assert all(r[3:6] == ("2026-07-29", accession, index) for r in receipts)
+        else:
+            expect(income.locator("th")).to_have_count(6)
         expect(income.locator("th").last).to_have_text(companies[try_names[0]][1])
         assert not errors, errors
         print(width, try_names, "wrong responses rejected, summary preserved, good history recovered", flush=True)
