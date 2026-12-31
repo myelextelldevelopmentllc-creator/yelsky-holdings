@@ -59,6 +59,9 @@ with sync_playwright() as pw:
         expect(panel.locator("table")).to_have_count(0)
         fill([10, 25, 5, "Retail", 10, 10, 50, "Service", 20, 5, 100])
         expect(panel).to_contain_text("130.00")
+        fill([0, 0, 0.3, "Retail", 0.1, 1, 100, "Service", 0.2, 1, 100])
+        for row in ("Enterprise value", "Equity bridge"):
+            expect(panel.get_by_role("row").filter(has_text=row).get_by_text("0.00", exact=True)).to_have_count(1)
         panel.get_by_text("Add segment").click()
         expect(panel.locator("table")).to_have_count(0)
         select.select_option(label="Cost of capital")

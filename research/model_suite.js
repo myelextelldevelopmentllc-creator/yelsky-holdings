@@ -593,16 +593,21 @@ function partsValuation(segments, cash, debt, overhead) {
   if (!Array.isArray(segments) || segments.length < 2 || segments.length > 30)
     throw Error("Enter 2 to 30 segments.");
   const names = new Set();
+  const decimal = DealDecimal.from;
   const values = segments.map(({ name, ebitda, multiple, stake }) => {
     if (typeof name !== "string" || !name.trim() || names.has(name.trim().toLowerCase()))
       throw Error("Enter a distinct name for each segment.");
     names.add(name.trim().toLowerCase());
     if (!Number.isFinite(multiple) || multiple <= 0 || multiple > 100)
       throw Error("Enter a positive segment multiple up to 100×.");
-    return dealNumber(ebitda, "segment EBITDA") * multiple * dealNumber(stake, "ownership", 0, 1);
+    return decimal(dealNumber(ebitda, "segment EBITDA")).times(decimal(multiple))
+      .times(decimal(dealNumber(stake, "ownership", 0, 1)));
   });
-  const enterprise = values.reduce((a, b) => a + b, 0) - dealNumber(overhead, "PV of overhead");
-  return { values, enterprise, equity: enterprise + dealNumber(cash, "cash") - dealNumber(debt, "debt") };
+  const enterprise = values.reduce((a, b) => a.plus(b), decimal(0))
+    .minus(decimal(dealNumber(overhead, "PV of overhead")));
+  const netCash = decimal(dealNumber(cash, "cash")).minus(decimal(dealNumber(debt, "debt")));
+  return {values: values.map(amount => amount.number()), enterprise: enterprise.number(),
+          netCash: netCash.number(), equity: enterprise.plus(netCash).number()};
 }
 
 function componentWacc({ equity, debt, riskFree, premium, beta, borrowing, tax }) {
@@ -663,6 +668,8 @@ function renderDealModels(host, row) {
       });
     };
     const basis = field("Source and date or scenario label", true);
+    const percentRate = (value, label = "interest rate (%)") => DealDecimal.from(dealNumber(value, label, 0, 100))
+      .times(DealDecimal.from(0.01)).number();
     let calculate, note;
     if (selector.selectedIndex === 0) {
       note = "Debt-free, cash-free acquisition. Cash flow after taxes before debt service. Pay opening interest, sweep senior then junior principal and distribute surplus. Exit after final sweep.";
@@ -671,8 +678,6 @@ function renderDealModels(host, row) {
         junior = field("Junior debt"), juniorRate = field("Junior rate (%)"),
         cashFlows = series("Annual cash flows, comma separated"),
         exitEbitda = field("Exit EBITDA"), exitMultiple = field("Exit EV / EBITDA (×)");
-      const percentRate = value => DealDecimal.from(dealNumber(value, "interest rate (%)", 0, 100))
-        .times(DealDecimal.from(0.01)).number();
       calculate = () => {
         const r = buyoutCase({ entry: entry(), fees: fees(), senior: senior(), seniorRate: percentRate(seniorRate()),
           junior: junior(), juniorRate: percentRate(juniorRate()), cashFlows: cashFlows(),
@@ -693,7 +698,7 @@ function renderDealModels(host, row) {
         const id = "Segment " + (segments.length + 1) + " ";
         const name = field(id + "name", true), ebitda = field(id + "EBITDA"),
           multiple = field(id + "EV / EBITDA (×)"), stake = field(id + "owned (%)");
-        segments.push(() => ({ name: name(), ebitda: ebitda(), multiple: multiple(), stake: stake()/100 }));
+        segments.push(() => ({ name: name(), ebitda: ebitda(), multiple: multiple(), stake: percentRate(stake(), "ownership (%)") }));
       }
       add(); add();
       const more = action("Add segment", () => {
@@ -707,7 +712,7 @@ function renderDealModels(host, row) {
         return [table("Sum of parts", ["Segment / bridge", "USD millions"],
           [...parts.map((s,i) => ["Segment · " + s.name, money(r.values[i])]),
            ["Less shared costs", money(-overhead())], ["Enterprise value", money(r.enterprise)],
-           ["Net cash", money(cash()-debt())], ["Equity bridge", money(r.equity)]])];
+           ["Net cash", money(r.netCash)], ["Equity bridge", money(r.equity)]])];
       };
       grid.append(more);
     } else if (selector.selectedIndex === 2) {

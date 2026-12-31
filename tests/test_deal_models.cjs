@@ -113,3 +113,17 @@ assert.equal(rollover.periods[1].distribution,0);
 assert.equal(rollover.scenarios[1].irr,null);
 assert.equal(sponsorReturns(0.3,[0.1,0.2]).irr,0);
 console.log("Exact debt service, break-even, high balances and genuine small payouts passed.");
+
+const tenths=[{name:"One",ebitda:0.1,multiple:1,stake:1},{name:"Two",ebitda:0.2,multiple:1,stake:1}];
+const neutral=partsValuation(tenths,0,0,0.3);
+assert.equal(neutral.enterprise,0);
+assert.equal(neutral.equity,0);
+assert.equal(partsValuation(tenths,0,0.3,0).equity,0);
+assert.equal(partsValuation(tenths,0.3,0.2,0.4).equity,0);
+assert.equal(partsValuation(tenths,0.3,0.2,0.4).netCash,0.1);
+assert.equal(partsValuation(tenths,0.3,0.2,0.400000000000001).equity,-1e-15);
+const fraction=partsValuation(tenths.map(row=>({...row,stake:0.07})),0,0,0.021);
+assert.equal(fraction.enterprise,0);
+assert.equal(fraction.values[0],0.007);
+assert.equal(fraction.values[1],0.014);
+console.log("Segment ownership, expense and net cash cancellation checks passed.");
