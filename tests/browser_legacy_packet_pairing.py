@@ -53,7 +53,9 @@ with sync_playwright() as pw:
         for name in try_names:
             cik, end, amount = companies[name]
             choose(name)
-            expect(studio).to_contain_text("Showing the latest embedded annual figures only", timeout=30000)
+            warnings = ("Historical detail could not be loaded", "Embedded summary only", "DCF withheld")
+            for warning in warnings:
+                expect(studio).to_contain_text(warning, timeout=30000)
             assert any(cik == a and a != b for a, b in exchanged)
             page.get_by_role("tab", name="Historical statements", exact=True).click()
             income = page.locator("table.val-table").filter(has=page.get_by_text("Income statement", exact=True))
@@ -62,6 +64,11 @@ with sync_playwright() as pw:
             with page.expect_download() as download:
                 page.get_by_role("button", name="Download formatted Excel (.xlsx)", exact=True).click()
             book = load_workbook(BytesIO(download.value.path().read_bytes()), data_only=True)
+            for warning in warnings:
+                for sheet in ("Income statement", "Balance sheet", "Cash flow statement"):
+                    assert warning in book[sheet]["A4"].value
+                assert any(r[0] == "Coverage" and warning in r[1] for r in book["Sources and notes"].values)
+            assert not {"DCF forecast", "Sensitivity", "Valuation bridge", "Time-period projections"} & set(book.sheetnames)
             assert book["Income statement"]["B7"].value == amount
             source = [row for row in book["Sources and notes"].values if row[0] == "revenue"]
             assert len(source) == 1 and source[0][1] == end
@@ -71,7 +78,8 @@ with sync_playwright() as pw:
             choose("MSFT")
         choose(try_names[0])
         page.get_by_role("tab", name="Historical statements", exact=True).click()
-        expect(studio).not_to_contain_text("Showing the latest embedded annual figures only")
+        expect(studio).not_to_contain_text("Historical detail could not be loaded")
+        expect(studio).not_to_contain_text("Embedded summary only")
         expect(income.locator("th")).to_have_count(6)
         expect(income.locator("th").last).to_have_text(companies[try_names[0]][1])
         assert not errors, errors
