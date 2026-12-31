@@ -472,13 +472,48 @@ function dealAmount(value) {
   return value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 }
 
+// Finite decimal amounts for the debt waterfall. Preserve exact products and
+// differences until the display or the numerical IRR solver needs a Number.
+// In particular, do not round a fully repaid loan into a tiny distribution.
+class DealDecimal {
+  constructor(units, exponent) {
+    this.units = units;
+    this.exponent = units === 0n ? 0 : exponent;
+  }
+  static from(value) {
+    const [digits, power = "0"] = String(value).split("e");
+    const [integer, fraction = ""] = digits.split(".");
+    return new DealDecimal(BigInt(integer + fraction), Number(power) - fraction.length);
+  }
+  plus(other) {
+    const exponent = Math.min(this.exponent, other.exponent);
+    const atScale = amount => amount.units * 10n ** BigInt(amount.exponent - exponent);
+    return new DealDecimal(atScale(this) + atScale(other), exponent);
+  }
+  minus(other) {
+    return this.plus(new DealDecimal(-other.units, other.exponent));
+  }
+  times(other) {
+    return new DealDecimal(this.units * other.units, this.exponent + other.exponent);
+  }
+  min(other) {
+    return this.minus(other).units < 0n ? this : other;
+  }
+  number() {
+    const value = Number(this.units + "e" + this.exponent);
+    if (!Number.isFinite(value) || (this.units !== 0n && value === 0))
+      throw Error("Cash amount outside calculator precision.");
+    return value;
+  }
+}
+
 function sponsorReturns(invested, payouts) {
   dealNumber(invested, "equity investment", 0.000001, 1e15);
   if (!Array.isArray(payouts) || !payouts.length || payouts.length > 30)
     throw Error("Enter 1 to 30 annual distributions, including exit proceeds.");
   const total = payouts.reduce(
-    (sum, p) => sum + dealNumber(p, "distribution", 0, 1e15), 0,
-  );
+    (sum, p) => sum.plus(DealDecimal.from(dealNumber(p, "distribution", 0, 1e15))), DealDecimal.from(0),
+  ).number();
   const moic = total / invested;
   // A total loss has no finite rate satisfying the NPV equation.
   if (!total) return { moic, irr: null };
@@ -520,32 +555,36 @@ function buyoutCase({ entry, fees, senior, junior, seniorRate, juniorRate,
   dealNumber(exitMultiple, "exit multiple", 0, 100);
   if (!Array.isArray(cashFlows) || !cashFlows.length || cashFlows.length > 30)
     throw Error("Supply 1 to 30 years of cash flows.");
-  const invested = entry + fees - senior - junior;
+  const decimal = DealDecimal.from;
+  let seniorLeft = decimal(senior), juniorLeft = decimal(junior);
+  const invested = decimal(entry).plus(decimal(fees)).minus(seniorLeft).minus(juniorLeft).number();
   dealNumber(invested, "sponsor equity", 0.000001, 1e15);
+  const distributions = [];
   const periods = cashFlows.map((cash, i) => {
     dealNumber(cash, "year " + (i + 1) + " free cash flow");
-    const interest = senior * seniorRate + junior * juniorRate;
-    // Permit only roundoff on the products and their sum (e.g. 3 × 0.1).
-    // Never increase the historical cap at large balances.
-    const roundoff = Math.min(1e-10, 2 * Number.EPSILON * interest);
-    if (interest - cash > roundoff)
+    const interest = seniorLeft.times(decimal(seniorRate)).plus(juniorLeft.times(decimal(juniorRate)));
+    const available = decimal(cash).minus(interest);
+    if (available.units < 0n)
       throw Error("Year " + (i + 1) + " cannot cover interest. Revise financing.");
-    const available = Math.max(0, cash - interest);
-    const first = Math.min(available, senior);
-    const second = Math.min(available - first, junior);
-    senior -= first;
-    junior -= second;
-    const distribution = available - first - second;
-    return { year: i + 1, cash, interest, first, second, senior, junior, distribution };
+    const first = available.min(seniorLeft);
+    const second = available.minus(first).min(juniorLeft);
+    seniorLeft = seniorLeft.minus(first);
+    juniorLeft = juniorLeft.minus(second);
+    const distribution = available.minus(first).minus(second);
+    distributions.push(distribution);
+    return {year: i + 1, cash, interest: interest.number(), first: first.number(), second: second.number(),
+            senior: seniorLeft.number(), junior: juniorLeft.number(), distribution: distribution.number()};
   });
+  const debt = seniorLeft.plus(juniorLeft);
   const scenarios = [0.9, 1, 1.1].map((factor) => {
-    const multiple = exitMultiple * factor;
-    const ev = exitEbitda * multiple;
-    const exit = Math.max(0, ev - senior - junior);
-    const payouts = periods.map((p) => p.distribution);
-    payouts[payouts.length - 1] += exit;
-    return { multiple, ev, exit, shortfall: Math.max(0, senior + junior - ev),
-             ...sponsorReturns(invested, payouts) };
+    const multiple = decimal(exitMultiple).times(decimal(factor));
+    const ev = decimal(exitEbitda).times(multiple);
+    const net = ev.minus(debt);
+    const exit = net.units > 0n ? net : decimal(0);
+    const payouts = periods.map(p => p.distribution);
+    payouts[payouts.length - 1] = distributions.at(-1).plus(exit).number();
+    return {multiple: multiple.number(), ev: ev.number(), exit: exit.number(),
+            shortfall: net.units < 0n ? -net.number() : 0, ...sponsorReturns(invested, payouts)};
   });
   return { invested, periods, scenarios };
 }
@@ -632,9 +671,11 @@ function renderDealModels(host, row) {
         junior = field("Junior debt"), juniorRate = field("Junior rate (%)"),
         cashFlows = series("Annual cash flows, comma separated"),
         exitEbitda = field("Exit EBITDA"), exitMultiple = field("Exit EV / EBITDA (×)");
+      const percentRate = value => DealDecimal.from(dealNumber(value, "interest rate (%)", 0, 100))
+        .times(DealDecimal.from(0.01)).number();
       calculate = () => {
-        const r = buyoutCase({ entry: entry(), fees: fees(), senior: senior(), seniorRate: seniorRate()/100,
-          junior: junior(), juniorRate: juniorRate()/100, cashFlows: cashFlows(),
+        const r = buyoutCase({ entry: entry(), fees: fees(), senior: senior(), seniorRate: percentRate(seniorRate()),
+          junior: junior(), juniorRate: percentRate(juniorRate()), cashFlows: cashFlows(),
           exitEbitda: exitEbitda(), exitMultiple: exitMultiple() });
         return [table("Sponsor equity " + money(r.invested) + " · exit multiple ±10%",
           ["Case", "Multiple", "Exit EV", "Equity proceeds", "Unpaid debt", "MOIC", "Annual IRR"],

@@ -85,3 +85,31 @@ assert.equal(context.dealAmount(0.0001),"0.0001");
 assert.equal(context.dealAmount(1200.70),"1,200.70");
 assert.equal(context.dealAmount(5e-324),"4.941e-324");
 console.log("Deal cash scale, signed nonzero display and interest shortfalls passed.");
+
+// Interest and repayment use decimal inputs. Binary residues at payoff must
+// never turn a total loss into a finite return or invent principal payments.
+for (const [senior,seniorRate,cash] of [[60,0.09,65.4],[59,0.1,64.9],[0.3,0.2,0.36]]) {
+  const paid=buyoutCase({...terms,fees:0,senior,seniorRate,junior:0,cashFlows:[cash],exitEbitda:0});
+  assert.equal(paid.periods[0].distribution,0);
+  assert.equal(paid.periods[0].senior,0);
+  for (const exit of paid.scenarios) {
+    assert.equal(exit.irr,null);
+    assert.equal(exit.moic,0);
+  }
+}
+for (const [senior,seniorRate,cash] of [[100,0.29,29],[10000000,0.07,700000]]) {
+  const interestOnly=buyoutCase({...terms,entry:senior+20,fees:0,senior,seniorRate,junior:0,cashFlows:[cash]});
+  assert.equal(interestOnly.periods[0].interest,cash);
+  assert.equal(interestOnly.periods[0].first,0);
+  assert.equal(interestOnly.periods[0].senior,senior);
+}
+const exactTerms={...terms,senior:60,seniorRate:0.09,junior:0,exitEbitda:0};
+assert.equal(buyoutCase({...exactTerms,cashFlows:[65.4000000000001]}).periods[0].distribution,1e-13);
+assert.throws(()=>buyoutCase({...exactTerms,cashFlows:[5.399999999999999]}),/cover interest/);
+const rollover=buyoutCase({...terms,senior:60,seniorRate:0.09,junior:5,juniorRate:0.08,
+  cashFlows:[50.8,21.75],exitEbitda:0});
+assert.equal(rollover.periods[1].interest,1.75);
+assert.equal(rollover.periods[1].distribution,0);
+assert.equal(rollover.scenarios[1].irr,null);
+assert.equal(sponsorReturns(0.3,[0.1,0.2]).irr,0);
+console.log("Exact debt service, break-even, high balances and genuine small payouts passed.");
