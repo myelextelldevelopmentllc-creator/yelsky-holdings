@@ -165,7 +165,7 @@ def validate_series(metric, rows, as_of):
             if not re.fullmatch(MONTH + r"-[0-9]{2}", period) or date.fromisoformat(period) > as_of:
                 raise ValueError("Invalid daily observation")
             if metric == "cme":
-                if period == as_of.isoformat() or value < 0 or not float(value).is_integer():
+                if period != (as_of - timedelta(days=1)).isoformat() or value < 0 or not float(value).is_integer():
                     raise ValueError("Invalid DONKI count")
             else:
                 # Match checkedDailySeries in indicators.js. No change threshold or price floor.
@@ -564,7 +564,16 @@ def refresh(recovery=False):
             timings[name] = elapsed
             issues.update(result)
             series.update(values)
-    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    completed = datetime.now(timezone.utc)
+    # A refresh may cross UTC midnight. Do not re-date an earlier observation
+    # or reject the entire report just because the CME window has rolled.
+    if "cme" in series:
+        try:
+            validate_series("cme", series["cme"], completed.date())
+        except ValueError:
+            del series["cme"]
+            sources["DONKI"] = "check"
+    stamp = completed.isoformat(timespec="seconds")
     report = {"checked":stamp, "sources":sources, "series":series,
               "elapsed_ms":[timings.get(key) for key in sorted(sources)]}
     if issues:

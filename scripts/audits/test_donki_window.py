@@ -1,8 +1,8 @@
 """Offline NASA DONKI response and publication controls, no live requests."""
-from datetime import date
+from datetime import date, datetime
 from unittest import TestCase, mock
 
-from scripts import source_refresh as feed
+from scripts import publish_sources, source_refresh as feed
 
 
 LEFT = {"activityID": "2024-02-24T00:00:00-CME-001", "startTime": "2024-02-24T00:00Z"}
@@ -50,3 +50,29 @@ class DonkiWindow(TestCase):
             response.read.return_value = b'[{"activityID":"a","activityID":"b"}]'
             with self.assertRaises(ValueError):
                 feed.fetch("https://api.nasa.gov/DONKI/CME")
+
+    def test_publisher_requires_the_previous_full_utc_day(self):
+        receipt = datetime.fromisoformat("2024-03-01T00:15:00+00:00")
+        sources = dict.fromkeys(feed.KEYS, "absent")
+        sources.update(AISStream="retiring", GFW="rights", DONKI="series", BLS="check")
+        monthly = {key: [["2024-01", 5]] for key in ("CPI", "payroll", "unemployment")}
+        report = {"checked": receipt.isoformat(), "sources": sources,
+                  "series": {**monthly, "cme": [["2024-02-29", 0]]}}
+        with mock.patch.object(publish_sources, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = receipt
+            publish_sources.validate(report)
+            for invalid in ("2023-03-01", "2024-02-28", "2024-03-01"):
+                report["series"]["cme"] = [[invalid, 0]]
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    publish_sources.validate(report)
+
+    def test_midnight_rollover_drops_only_the_stale_window(self):
+        results = {"DONKI": ("series", {"cme": [["2024-02-28", 1]]}, 120, {}),
+                   "FRED": ("check", {"wti": [["2024-02-28", 79]]}, 100, {})}
+        with mock.patch.object(feed, "KEYS", results), \
+                mock.patch.object(feed, "measure", side_effect=results.__getitem__), \
+                mock.patch.object(feed, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.fromisoformat("2024-03-01T00:00:01+00:00")
+            report = feed.refresh()
+        self.assertEqual(report["sources"]["DONKI"], "check")
+        self.assertEqual(report["series"], results["FRED"][1])

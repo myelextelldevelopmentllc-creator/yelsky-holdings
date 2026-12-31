@@ -35,7 +35,7 @@ test("malformed rows invalidate just their metric without exposing diagnostics",
 test("realistic negative daily prices, rate moves and GDP are not floored or capped to daily changes",async()=>{
   const good={wti:[["2020-04-20",-36.98]],t10y:[["2026-12-18",-100],[day,100]],
     fedFunds:[[day,0]],power:[["2026-10",18.64]],cityPower:[[month,0.194]],
-    gdp:[["2026Q2",-2.3],["2026Q3",1.4]],cme:[[day,0]],openingsRate:[[month,0]],
+    gdp:[["2026Q2",-2.3],["2026Q3",1.4]],cme:[["2026-12-24",0]],openingsRate:[[month,0]],
     population:[["2024",1]],CPI:[[month,130.75]]};
   const out=await (await read(good)).json();
   assert.deepEqual(out.series,good);
@@ -45,9 +45,19 @@ test("release boundaries for ACS, DONKI, expired residential power and closed ma
   assert.deepEqual((await (await read(acs,"2026-01-28T23:59:59Z")).json()).series,{});
   assert.deepEqual((await (await read(acs,"2026-01-29T00:00:00Z")).json()).series,acs);
   for(const partial of [{power:[["2025-11",12]]},{power:[["2026-01",1000]]},
-     {cme:[[day,-1]]},{cme:[[day,0.3]]},{m2:[[month,1],[month,2]]},{gdp:[["2026-07",3]]},
+     {cme:[["2026-12-24",-1]]},{cme:[["2026-12-24",0.3]]},{m2:[[month,1],[month,2]]},{gdp:[["2026-07",3]]},
      {payroll:[["2026-10",5],["2026-09",1]]},{otherSeparations:[[month,"0"]]},
      {t2y:[]},{PPI:[[month,1],[month,null]]}]) {
     assert.deepEqual((await (await read(partial)).json()).series,{},JSON.stringify(partial));
+  }
+});
+
+test("DONKI freshness uses the report receipt day, not the Worker clock",async()=>{
+  const unchanged={wti:[["2024-02-28",79]]};
+  for(const day of ["2023-12-30","2024-02-28","2024-02-29","2024-03-01"]){
+    const series={...unchanged,cme:[[day,0]]};
+    const res=await read(series,"2024-03-01T00:00:00Z");
+    assert.equal(res.status,200);
+    assert.deepEqual((await res.json()).series,day==="2024-02-29"?series:unchanged);
   }
 });

@@ -39,7 +39,8 @@ function publishable(id,rows,day) {
       if(!/^20\d\d-\d\d-\d\d$/.test(period)||period>day||!Number.isFinite(Date.parse(period))||
          !new Date(period).toISOString().startsWith(period)) return false;
       if(id==="cme") {
-        if(period===day||!Number.isSafeInteger(value)||value<0) return false;
+        const end=new Date(Date.parse(day)-86400000).toISOString().slice(0,10);
+        if(period!==end||!Number.isSafeInteger(value)||value<0) return false;
       } else if((dailyRates.has(id)&&Math.abs(value)>100)||Math.round(value*100)/100!==value) return false;
     } else if(!/^20\d\d-(?:0[1-9]|1[012])$/.test(period)||period>=day.slice(0,7)||
         value<0||(positiveMonthly.has(id)&&value===0)||
