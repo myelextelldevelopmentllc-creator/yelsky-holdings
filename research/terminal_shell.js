@@ -1654,6 +1654,10 @@ function publishedBoundaries(day,cutoff) {
 }
 function linkPublishedField(field,choices,reset) {
   const original=field.value, locked=field.readOnly, resetDisabled=reset?.disabled;
+  // Lazy panels such as Official FX populate their choices on first input.
+  // Snapshot the independent defaults before a linked cutoff can replace them.
+  if(choices.length && choices.every(el=>!el.options.length))
+    field.dispatchEvent(new Event("input",{bubbles:false}));
   const controls=choices.map(el=>[el,el.value]);
   const hint=tn("span"," · Linked in Inspector","val-note");
   field.after(hint);

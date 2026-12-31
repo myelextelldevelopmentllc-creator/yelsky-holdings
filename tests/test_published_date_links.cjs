@@ -43,3 +43,24 @@ reset.disabled=true;
 link(field,[],reset).restore();
 assert.ok(reset.disabled);
 assert.ok(field.readOnly);
+
+// A closed FX panel has no options yet. During a historical cutoff the
+// renderer retains the prior observation whenever it is still eligible.
+const newest="ECB-2026-12-18", historical="H10-2026-10-23";
+const source={value:"",options:[],dispatchEvent(e){assert.equal(e.type,"change");}};
+const cutoff={value:"2026-12-20",readOnly:false,after(){},dispatchEvent(e){
+  assert.equal(e.type,"input");
+  const editions=this.value==="2026-12-20"?[newest,historical]:[historical];
+  source.options=editions.map(value=>({value}));
+  if(!editions.includes(source.value)) source.value=editions[0];
+}};
+const cold=link(cutoff,[source]);
+cold.apply("2026-10-28");
+assert.equal(source.value,historical);
+cold.restore();
+assert.equal(source.value,newest);
+source.value=historical;
+const warm=link(cutoff,[source]);
+warm.apply("2026-10-27");
+warm.restore();
+assert.equal(source.value,historical);

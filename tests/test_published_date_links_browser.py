@@ -69,6 +69,11 @@ class PublishedDateLinksBrowser(unittest.TestCase):
             dates = [credit.get_by_label("Credit data through"), stress.get_by_label("Fed editions through"),
                      payments.get_by_label("BEA known through ET"), fx.get_by_label("FX release cutoff")]
             old = [el.input_value() for el in dates]
+            source = fx.get_by_label("Official FX observation")
+            base = fx.get_by_label("FX base currency")
+            quote = fx.get_by_label("FX quote currency")
+            # Leave the FX disclosure closed during the first link cycle.
+            self.assertFalse(fx.evaluate("el => el.open"))
             before = page.locator("#shell-filing-clock input").input_value()
             apply = hub.get_by_role("button", name="Apply publication dates")
             apply.press("Enter")
@@ -86,11 +91,25 @@ class PublishedDateLinksBrowser(unittest.TestCase):
             apply.click()
             expect(dates[0]).to_have_value(old[0])
             expect(dates[1]).to_have_value("2026-10-28")
+            expect(source).to_have_value("H10-2026-10-23")
             hub.get_by_role("button", name="Restore publication dates").click()
             for el, original in zip(dates, old):
                 expect(el).to_have_value(original)
                 self.assertFalse(el.evaluate("el => el.readOnly"))
             expect(payments.get_by_text("Latest release", exact=True)).to_be_enabled()
+            self.assertEqual(source.input_value(), source.locator("option").first.get_attribute("value"))
+            self.assertNotEqual(source.input_value(), "H10-2026-10-23")
+            # A deliberate independent edition and pair must survive a second link.
+            source.select_option("H10-2026-12-11", force=True)
+            base.select_option("USD", force=True)
+            quote.select_option("EUR", force=True)
+            day.fill("2026-10-28")
+            apply.click()
+            expect(source).to_have_value("H10-2026-10-23")
+            hub.get_by_role("button", name="Restore publication dates").click()
+            expect(source).to_have_value("H10-2026-12-11")
+            expect(base).to_have_value("USD")
+            expect(quote).to_have_value("EUR")
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+2"))
             self.assertEqual(errors, [])
         finally:
