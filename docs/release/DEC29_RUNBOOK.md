@@ -1,6 +1,58 @@
-# YELSKY · December 29 engineering review
+# YELSKY · December 31 engineering review
 
-**NOT RELEASE READY** · 2026-12-29 01:12 UTC
+**NOT RELEASE READY** · 2026-12-31 23:22 UTC
+
+## Current integrated review
+
+[`a954d5f5d2827c88289480454ee4ea43faf9a38d`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/a954d5f5d2827c88289480454ee4ea43faf9a38d) is the current integrated engineering build on `global/dec29-wdi-population`. It includes the financial, provider, report and population corrections described below. Filter the [528-row ledger](DEC29_FEATURE_EVIDENCE.csv) by **Follow-up decision** to reproduce its current numbers. Only exact-head independent results count. No merge, staging or release authorization.
+
+| Review status on this later build | IDs |
+|---|---:|
+| Independent acceptance | 29 |
+| Reviewed and withheld | 26 |
+| No sealed decision | 473 |
+| Still outstanding | 499 |
+| Production verified | 0 |
+
+Accepted IDs on this build · YEL-BRAIN-019, YEL-DEALS-005, YEL-DEALS-014, YEL-DEALS-019, YEL-DEALS-020, YEL-DEALS-021, YEL-MACRO-001, YEL-MACRO-002, YEL-MACRO-003, YEL-MACRO-027, YEL-MACRO-066, YEL-RISK-003, YEL-RISK-004, YEL-RISK-006, YEL-RISK-007, YEL-RISK-008, YEL-RISK-009, YEL-TERMINAL-038, YEL-TERMINAL-039, YEL-TERMINAL-040, YEL-TERMINAL-041, YEL-TERMINAL-042, YEL-TERMINAL-043, YEL-UI-002, YEL-UI-003, YEL-UI-005, YEL-UI-017, YEL-UI-023, YEL-UI-024.
+
+| Department | P0 left | P1 left | P2 left | P3 left | Accepted |
+|---|---:|---:|---:|---:|---:|
+| AI and knowledge graph | 0 | 28 | 1 | 0 | 1 |
+| Atlas and transport | 0 | 4 | 78 | 0 | 0 |
+| Core platform | 20 | 2 | 0 | 0 | 0 |
+| Corporate exposure | 1 | 25 | 9 | 0 | 0 |
+| Digital assets | 0 | 0 | 0 | 8 | 0 |
+| Equity intelligence | 3 | 3 | 36 | 0 | 0 |
+| Global macro | 0 | 11 | 58 | 0 | 5 |
+| Interface and Lab | 5 | 19 | 1 | 0 | 6 |
+| News and alternative intelligence | 0 | 4 | 46 | 0 | 0 |
+| Portfolio and risk | 0 | 0 | 19 | 0 | 6 |
+| Quantitative research | 2 | 25 | 0 | 0 | 0 |
+| Terminal and financial research | 0 | 48 | 11 | 0 | 6 |
+| Valuation and deals | 4 | 3 | 25 | 0 | 5 |
+
+Still outstanding by original route · Deferred access 2, Provider review 243, Security review 30, Service access 20, Standard 189, Visual review 15. These routes are review requirements. They do not mean every item is externally blocked. See the latest combined review and post-review corrections below for SHA-specific tests and limitations.
+
+## December 31 source and regression evidence
+
+The scheduled [main release](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/53008070581) used `1404e8518814e44c7eace4f42d16ac24e991f2b6`. The log identifies staging version `d59077f3-abd1-46dc-a97b-096bc57eaa88` and production version `05a8c892-2525-4489-b3e9-a305c40846cd`. Reconfirm the current [live site](https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev/) and its bindings before treating this as a rollback target. No change in this review was staged or deployed.
+
+* Verified archive 18348331646, SHA-256 `bd38d00867b7b1c48707a4289883fdd6b6b94efa4cb405ef5529846ce0e25a33`, snapshot `0e7ca77d0a48fdbe0ce7828f77011b116632c1de150076119aa0b0bf0b57ae16`. Source retrieval on December 31 at 17:26 UTC. The latest facts and filings are December 30. The historical HTML rebuild matched byte for byte. The later comparison embeds the same payload in the review UI. It cannot demonstrate a full independent SEC rebuild.
+* The archive matched 4,460 issuers, 5,807 ticker associations, 4,325 share indexes, 5,806 quarterly indexes and 5,208 dated event calculations. Microsoft reported 7,426,194,552 shares on October 22 in [the filing](https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/0001193125-26-436133-index.htm) filed October 28, period ending September 30. Market prices were null and news unavailable.
+* [Provider report](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/53031465070) 18357236752, SHA-256 `ceec89575b57ba9481ded9e33129f4678892847191c65fb60da5309bd4218e04`. December 31 at 20:14 UTC. 34 series. Direct EIA returned 403, WTO 400. Neither proves a rejected credential. A sample or API response does not grant redistribution rights.
+* Input 18348345362 is 363,950,110 bytes, larger than the 32 MiB cloud file importer limit. The separate staged file was unreachable. The recorded expiry is January 1 at 17:30 UTC. Do not assume artifact retention or delete prior release evidence. Obtain the approved source snapshot in an authorized environment capable of reading the full package. Retain source and filing cutoffs.
+* [Invocation history](DEC29_CHECKS.csv) on `a954d5f5d2827c88289480454ee4ea43faf9a38d` has 235 attempts, 221 distinct successful checks on the latest invocation and 12 nonzero. 109 of 222 distinct standalone browser checks or enclosing test groups passed, 103 outstanding without an exit. Multiple scripts share some enclosing groups. The feature decisions above count independent evidence only.
+* Latest nonzero checks · browser_forecast_review, browser_fund_disclosures, browser_generation_mix, browser_grant_review, browser_hedge_candidates, browser_innovation_records, browser_intraday_sample, browser_issuer_coverage, browser_issuer_directory, browser_issuer_journal, test_command_desktop, test_filing_layout. Review initial load timeouts and original failure logs. The filing layout helper also runs under the terminal browser suite. A standalone discovery exit 5 remains visible.
+* Independent Risk replay covered seven widths, 154 transactions and 1,069 monetary comparisons, plus 2,272 FX checks in a separate H.10 projection. YEL-RISK-001/015 remain open with Worker 04 for overspending, overselling and numeric overflow. The unmodified report lacks the H.10 packet.
+
+### Branch-only corrections after the combined review
+
+* `6ecfcce2826e781a57fa47f02b633299220c19bc` on audit/dec29-segment-multiple. Reject zero segment multiples without conflating them with zero EBITDA or ownership. Independent browser checks covered 37 SOTP edits, 14 zero boundaries, seven zero-multiple rejections, 32 LBO cases and 28 direct return cases across seven widths. Very small proceeds may round to 0.00 in millions. No acceptance transferred to YEL-DEALS-003 or 004.
+* `09e8999f9045ff022172f8c7227f6e14a9a7d06f` on global/dec31-cme-window. YEL-ATLAS-055, YEL-CORE-009/010. Reject duplicate and malformed activity records, withhold dates before receipt and prevent old windows being published under fresh timestamps. 19 Python tests, five Worker cases, two JS files, 23 response controls, 33 display checks and 36 Worker path checks passed independently. The retained value was 40 through December 30. Raw event validation and service disruption evidence are still required.
+* `db7501e4e013c3fde891755caf6dc39ea2500363` on global/dec31-customs-identity. YEL-ATLAS-059 and YEL-CORE-008/009/010. Customs row identity, USD, HS and as-of controls. Both customs and Schedule D JavaScript suites passed. The 46-district directory is not a dated merchandise series. Real DataWeb flows and source reconciliation remain open.
+
+## Earlier frozen candidate · original QA columns
 
 [Candidate](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/1a6d05e79e2e47a4e7a9185ddac5793e3adf8b9f) `1a6d05e79e2e47a4e7a9185ddac5793e3adf8b9f` has **22/528 independent acceptances**, 506 outstanding and **0/528 production verifications**. Of the remaining IDs, 21 have independent decisions withholding approval and 485 have no sealed independent decision on this SHA. There is no release approval on this revision. Main at the audit was `1404e8518814e44c7eace4f42d16ac24e991f2b6`. No deployment was performed. No new billable action was requested.
 
@@ -21,20 +73,6 @@ The [528-row ledger](DEC29_FEATURE_EVIDENCE.csv) lists every ID exactly once wit
 | Quantitative research | 2 | 25 | 0 | 0 | 0 |
 | Terminal and financial research | 0 | 48 | 11 | 0 | 6 |
 | Valuation and deals | 4 | 3 | 30 | 0 | 0 |
-
-## Newer integrated review branch
-
-[`0692680f4d237e43768d908af57e106bf58e4ef0`](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/0692680f4d237e43768d908af57e106bf58e4ef0) is a separate integrated build on `audit/dec29-model-history-owner`. It includes the post-freeze changes and the single-field correction. Filter the same ledger by **Follow-up decision** to reproduce its current numbers. Only exact-head independent results count. No merge, staging or release authorization.
-
-| Review status on this later build | IDs |
-|---|---:|
-| Independent acceptance | 6 |
-| Reviewed and withheld | 0 |
-| No sealed decision | 522 |
-| Still outstanding | 522 |
-| Production verified | 0 |
-
-Accepted IDs on this build · YEL-TERMINAL-038, YEL-TERMINAL-039, YEL-TERMINAL-040, YEL-TERMINAL-041, YEL-TERMINAL-042, YEL-TERMINAL-043.
 
 ## Independent acceptance on the frozen candidate
 
@@ -89,9 +127,9 @@ The [commit comparison](DEC29_COMMITS.csv) traces all 32 later commits. The firs
 | wdi observation limits | passed |
 | financials | passed |
 
-The [invocation ledger](DEC29_CHECKS.csv) contains 183 completed attempts as of this record. Browser-based unittest modules have 90/90 recorded results in the separate module group. Last nonzero exits on this SHA include test_filing_layout, browser_openfigi_review. No completion claim for suites without a result. Preserve initial failures in the invocation history and review any later rechecks. The installed-package test uses isolated Python and checks RECORD sizes and SHA-256 values outside the source checkout.
+The [invocation ledger](DEC29_CHECKS.csv) includes 311 attempts on the earlier revision and 235 on the current review revision, separated by Candidate SHA. Browser-based unittest modules have 90/90 recorded results in the separate module group. Last nonzero exits on this SHA include test_filing_layout, browser_openfigi_review, browser_evidence_lab, browser_filed_comparison, browser_legacy_packet_pairing, browser_packet_vintages. No completion claim for suites without a result. Preserve initial failures in the invocation history and review any later rechecks. The installed-package test uses isolated Python and checks RECORD sizes and SHA-256 values outside the source checkout.
 
-The Python discovery groups have 1190 cases in successful invocations. Separate browser scripts have 71 successful entries out of 221 distinct entry points, 1 unresolved nonzero exits and 149 with no result. Three helper files run through their parents. The standalone unittest invocation of test_filing_layout returned 5 with zero discovered tests. Its actual parent browser_terminal is passed. The venue export check requires the December 25 report. Its initial run used December 26 and failed the hard-coded date assertion. The rerun against the specified edition passed. Timeouts on the command desktop suite and the issuer disclosure suite remain in the log even if subsequent attempts pass.
+The Python discovery groups have 1190 cases in successful invocations. Separate browser scripts have 195 successful entries out of 221 distinct entry points, 5 unresolved nonzero exits and 21 with no result. Three helper files run through their parents. The standalone unittest invocation of test_filing_layout returned 5 with zero discovered tests. Its actual parent browser_terminal is passed. The venue export check requires the December 25 report. Its initial run used December 26 and failed the hard-coded date assertion. The rerun against the specified edition passed. Timeouts on the command desktop suite and the issuer disclosure suite remain in the log even if subsequent attempts pass.
 
 ### Reopened valuation review
 
@@ -118,7 +156,7 @@ Two provisional decisions from [the first checkpoint](https://github.com/myelext
 ## Sources and gates
 
 * [Registry of 224 sources](DEC27_SOURCE_EVIDENCE.csv), [654 extension rows](DEC27_EXTENSIONS.csv), [historical escalation map](DEC27_BLOCKERS.csv). The source registry and approved map inputs have no changes between the two review commits. Historical operational findings and extension decisions refer to their own dates and SHA. The three registered endpoint reviews have expired. Keep provider reviews and operational entitlement checks distinct. Owner and provider custodians must supply valid field-level display and reuse evidence before opening restricted data.
-* Last observed SEC site package dated December 26, 2026, snapshot `ef9e15bdc4956ffe110902e1a16c15936619fc7898cbc3fbdf1df49232f4bc74`. The retained historical package has 4,464 issuers, 5,804 ticker associations, 4,334 share indexes and 5,803 quarterly rows. Latest filing coverage through December 23, market prices null and news unavailable. The WDI December 16 edition has 19,719 numerical observations and 1,881 missing cells across 216 economies and territories. SEC Companyfacts bulk input and the expiring site archive are absent from current repository artifacts. No remaining account quota can be inferred from the two small artifacts listed. Obtain fresh, authorized input with the original workflow only after capacity, trigger and release guards are confirmed.
+* Earlier SEC site package dated December 26, 2026, snapshot `ef9e15bdc4956ffe110902e1a16c15936619fc7898cbc3fbdf1df49232f4bc74`. The retained historical package has 4,464 issuers, 5,804 ticker associations, 4,334 share indexes and 5,803 quarterly rows. Latest filing coverage through December 23, market prices null and news unavailable. The WDI December 16 edition has 19,719 numerical observations and 1,881 missing cells across 216 economies and territories. SEC Companyfacts bulk input and the expiring site archive are absent from current repository artifacts. No remaining account quota can be inferred from the two small artifacts listed. Obtain fresh, authorized input with the original workflow only after capacity, trigger and release guards are confirmed.
 * The [provider check](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/52403908078) is historical evidence on main. EIA and WTO direct access still need successful dated response checks. Keep permitted fallback series distinct from direct integration. Respect rate limits, rights and account-wide budgets. Global price, news, company, transport and other licensed coverage is incomplete. Full private continuity needs an authorized second identity, device and conflict/revocation tests. Keep the original-document proxy closed.
 * Worker 04 owns corrections to the paper ledger for YEL-RISK-001/015/021. Test insufficient cash, inventory, numerical range and stale marks. Resolve remaining Worker 01/10 implementation differences and inspect pending role branches with #132 before reuse. No production access change or new agreement is implied.
 
@@ -174,16 +212,34 @@ On the frozen comparison, 22 of 4,464 unpadded issuer IDs opened the wrong first
 
 * YEL-DEALS-001 and YEL-TERMINAL-014/015/016/020. The first revision rejected empty and conflicting packets. A 4,464-issuer replay on that revision preserved 22,391 annual periods and 378 legitimate empty histories, with exact workbook recovery after 28 retries. An independent swap of an older foreign filing having the same period end still passed. The browser check also failed an inline wait under CSP. The second revision uses a visible readiness selector, requires modern year and receipt CIKs, and shows a count of legacy years without a matching accession and filing date linked to the summary. Such years are omitted from Models. Forecast output is withheld and retry remains available. A shared submission agent prefix is never proof of ownership.
 * On `02e5074bd2f1ef737db43aa8cad2e3ee49149d90` the ownership suite passed (14), browser DCF cases passed, comparison passed, tearsheet fixture passed, archived tearsheet passed, decision fixture passed, archived decision passed.
-* Same revision · source passed (25), audits passed (75), SEC passed (17), model regressions passed (57), receipt regressions passed (29), XLSX passed (1), isolated assets passed (2), Python passed (925), selected Python pending, JavaScript files pending.
+* Same revision · source passed (25), audits passed (75), SEC passed (17), model regressions passed (57), receipt regressions passed (29), XLSX passed (1), isolated assets passed (2), Python passed (925), selected Python nonzero exit 1 (169), JavaScript files passed (326).
 * A real SEC rebuild with period starts and field-level evidence is still needed. Older red checks and prior successful checks belong to their respective revisions. No live acquisition, new independent acceptance or production claim follows from these developer checks.
 
 ### Field-level correction
 
 An independent reviewer could still insert another issuer’s historical revenue into an otherwise genuine year on `02e5074bd2f1ef737db43aa8cad2e3ee49149d90`. Unsupported units or unknown fields could link whole years. On `0692680f4d237e43768d908af57e106bf58e4ef0` legacy Models uses only supported, comparable filing accession and day pairs from an independently matched summary for the same issuer. It cross-checks latest amounts and tags, keeps unrelated valid fields, counts withheld fields and periods, and retains retry. The modern publisher path retains the per-year and per-line issuer requirements. This does not independently verify every filing or reconstruct missing historical receipts. See [coordination](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/issues/132#issuecomment-8170035162).
 
-* Developer checks on this later head · ownership passed (18), DCF browser passed, comparison passed, archive pending, fault injection pending, SEC passed (17), models passed (57), receipts passed (29), spreadsheet passed (1), publisher passed (25), audits passed (75), installed assets passed (2), Python pending, selected Python pending, JavaScript files pending.
-* All 18 model ownership cases passed and an independent issuer replay stopped seven substitutions including a foreign revenue receipt in an otherwise valid year. For the December 26 MSFT history, 57 of 136 observations and three of six periods had summary corroboration. An inconsistent publication date revealed a warning problem. Upstream filtering dropped some evidence before the omitted-field calculation. In that control the workbook said 79 omitted when 136 were omitted. The displayed amounts came from the embedded summary. This correction remains open. The intermediate `2aaa6ecee67d13c4eebbeaa380bc0600457cdcf8` run also recorded a timeout in the Brain browser test among 169 cases. Standalone replay on the same revision passed (1).
+* Developer checks on this later head · ownership passed (18), DCF browser passed, comparison passed, archive passed, fault injection passed, SEC passed (17), models passed (57), receipts passed (29), spreadsheet passed (1), publisher passed (25), audits passed (75), installed assets passed (2), Python passed (925), selected Python nonzero exit 1 (169), JavaScript files passed (326).
+* All 18 model ownership cases passed and an independent issuer replay stopped seven substitutions including a foreign revenue receipt in an otherwise valid year. For the December 26 MSFT history, 57 of 136 observations and three of six periods had summary corroboration. An inconsistent publication date revealed a warning problem. Upstream filtering dropped some evidence before the omitted-field calculation. In that control the workbook said 79 omitted when 136 were omitted. The displayed amounts came from the embedded summary. This was an open failure on that revision. The subsequent result is recorded below. The intermediate `2aaa6ecee67d13c4eebbeaa380bc0600457cdcf8` run also recorded a timeout in the Brain browser test among 169 cases. Standalone replay on the same revision passed (1).
 * Scope is Models only. Shared readers require separate owner review. Do not release historical coverage reductions without resolving the missing issuer and period evidence. No new live source input was acquired.
+
+### Latest combined review · a954d5f5d2827c88289480454ee4ea43faf9a38d
+
+* The review branch includes 19 serial commits after the original test cut. The previous SHA was `774472ea603619983fc2feb654ec959262cf8fd3` on `audit/dec29-model-omissions`. That revision corrected missing line counts before filtering, invalid and future fiscal headers, summary-only cross-issuer citations, incompatible summary units, wrapper identity and disclosure of fallback after all periods are excluded. All 23 ownership controls passed. Independent replay checked 197 workbook outputs, 49 exact recovery pairs, 686 MSFT comparisons, 62 AEBI receipts and 25 numerical AEBI scenarios. This verifies selected amounts, not the entire contract.
+* Archived source continuity is a release blocker. The Dec 26 archive contains 4,464 issuer histories including 378 legitimate empty histories. The `0692680f4d237e43768d908af57e106bf58e4ef0` replay matched 175,172 of 408,511 historical observations to dated filing pairs from a summary of the selected issuer. 233,339 were omitted. Of 22,391 periods, 12,992 remained, including 5,602 partial periods. No current period was lost. BALY, DIN and DTCX lost a prior period. A total of 3,782 issuer histories and 4,512 listing rows had reduced coverage. This withholds historical-input DCF for 1,390 previously revenue-eligible operating issuers. Rebuilding with authorized, issuer-bound annual source receipts and dates is necessary before release. The fallback revision matched the same coverage on all 4,464 histories and repaired the real CHE omission count from 68 to 73. Altering an older amount without changing its original legacy accession, date and tag can still evade the ownership filter. Out-of-schema header properties are not independent source evidence.
+* YEL-MACRO-001/002/003/015 · Python previously accepted unsafe population counts, including 2^53. Enforce the browser integer limit on acquisition and recovery and inspect the CSV token before binary rounding. Monetary amounts retain their own domain. Pre-fix controls failed in eight subcases. No new provider call or cache publication.
+* On the **exact combined SHA**, registry passed, source tests passed (25), audits passed (77), filing links passed (17), ownership passed (23), model tests passed (57), receipt tests passed (29), workbook passed (1), Python WDI passed (13), JS WDI passed (7), agency passed. Some targeted tests also run in larger groups.
+* Packaging passed, isolated asset verification passed (2), Python unit suite passed (925), selected additional Python passed (169), JS files passed (326). Archived data assembly passed, seven-width scan and issuer replay passed, corrupted-input controls passed, DCF passed, comparison passed. These are not production runs. Full browser acceptance remains open.
+* Same-head independent proof files and the SHA-256 digest of each are recorded per ID. The original 528 rows and older acceptance columns are unchanged in meaning. Historical decisions on `0692680f4d237e43768d908af57e106bf58e4ef0` remain separate in [the earlier record](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/blob/abe2a3e7a7d5ac1dd787f3d05e7713febd2161b0/docs/release/DEC29_FEATURE_EVIDENCE.csv).
+
+### Exact-head controls and later changes
+
+The [WDI population review](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/pull/333) targets the preceding engineering head. Its two changed files do not represent the entire integrated delta. [Source-check isolation](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/pull/335) separately reviews the earlier provider change. These are draft reviews. No dispatch or deployment has been requested.
+
+* On `a954d5f5d2827c88289480454ee4ea43faf9a38d` independent Models replay matched all 4,464 distinct issuer histories using the issuer index. All 3,782 affected issuers remain subject to the coverage issue above. Across 197 workbooks and 49 retries there were no foreign citations. Independent source checks compared 65 disclosed numbers from MSFT, NVDA and VIRC. Two incompatible NVIDIA capital-expenditure cells were withheld. Partial coverage still blocks YEL-TERMINAL-014/015/016 and YEL-DEALS-001.
+* YEL-MACRO-001/002/003/015 and YEL-CORE-010. The original JSON decoder can round malformed population tokens before validation. [Follow-up #334](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/pull/334) at `28f042ae2a9ae3dd942ab4450f2acdfb1f585e00` retains decimal precision. WDI Python passed (15), JS passed (7), audits passed (79), source passed (25). Independent controls passed 33/33 over three paths. Offline recovery matched 26,600 cells, 24,027 nonempty, across 10 series including aggregate geographies. Retained December 16 data SHA-256 `19bd55b710b1e9d08c997ddaaceb44bd675932e69ac7dc90ca45c0fb73871a83`. This review does not establish direct WTO or EIA service access.
+* YEL-DEALS-013. The freeze showed negative zero at break-even and called small positive recoveries a total loss. On later `875d57a9a0580823174c18d27bead9c4bc0be6e6` the numerical fix exposed an LBO column error. A five-width rerun on [audit/dec29-sponsor-irr](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/commit/ac2ca494b3e9b4e558db7423cdee6cd8de607b68) `ac2ca494b3e9b4e558db7423cdee6cd8de607b68` passed. Three JS files passed (3). Independent checks repriced 55 conventional schedules, ten invalid schedules, 21 buyout exits and four invalid buyouts. Explicitly distinguish positive recovery very near total loss from no recovery. Small positive LBO amounts can still round to zero at money display precision. This branch includes the raw-JSON follow-up. No credit for these later fixes in the current review.
+* Old result retained · on `02e5074bd2f1ef737db43aa8cad2e3ee49149d90` an earlier 169-test run had two browser timeouts. The latest combined test results above are separate. Earlier failures and narrower passes are preserved in revision-specific records.
 
 ## Engineering artifacts and release operations
 
@@ -204,5 +260,9 @@ Separate correction builds, excluded from acceptance
 * 02e5074bd2f1 · `yelsky-source-02e5074bd2f1ef737db43aa8cad2e3ee49149d90.tar.gz` · SHA-256 `9bc8c19f2f6bbb2631e4cae116a0aeab98d2b91ad443527f6beed812c77f2b46`
 * 0692680f4d23 · `equity_research_lab-0.2.0-py3-none-any.whl` · SHA-256 `12661fe2d2c8d732ae37f5b7272cffbdd08a1a19babc7a7f3a3a31dc02e26166`
 * 0692680f4d23 · `yelsky-source-0692680f4d237e43768d908af57e106bf58e4ef0.tar.gz` · SHA-256 `b0347badb540989b14b49feb53c6cacc64e2c879abc453553a09aebb1c2b8008`
+* 774472ea6036 · `equity_research_lab-0.2.0-py3-none-any.whl` · SHA-256 `d7b620e7ab6eab270dd2e4a3cc762e3a70a5164b7fcacdef07d2e7c033374fa9`
+* 774472ea6036 · `yelsky-source-774472ea603619983fc2feb654ec959262cf8fd3.tar.gz` · SHA-256 `fd5d9b47d7566912578f2b3d9ec4587fa59536e9076f3fc1a4c367a4844eb173`
+* a954d5f5d282 · `equity_research_lab-0.2.0-py3-none-any.whl` · SHA-256 `d3efb1b67a5ca3ab9f8363a85ada71c4ae2c9f66cbb74dc15e5177fa055b785f`
+* a954d5f5d282 · `yelsky-source-a954d5f5d2827c88289480454ee4ea43faf9a38d.tar.gz` · SHA-256 `340f0386d4e63925c8700412df629837bc9f60457473a6cd0a6af01bc30d2061`
 
 These artifacts are source or Python engineering outputs. No deployable site package with approved new data has been issued. [Release and rollback procedure](DEC27_RUNBOOK.md#controlled-release-and-rollback) remains applicable. The [historical deployment log](https://github.com/myelextelldevelopmentllc-creator/yelsky-holdings/actions/runs/51970554856) records Worker version `e1f3bf29-3045-40a3-b6a4-c21b5b73c966` on December 26. Recapture live identity and binding state before identifying the actual rollback target. Confirm the exact candidate and get explicit owner authorization before staging, merging or deploying. Rehearse source cutoffs, browser and account isolation, asset hashes and rollback on that same approved artifact. Verify the [original Worker](https://yelsky-holdings-research.myel-extelldevelopmentllc.workers.dev/) and monitor the next authorized refresh.
