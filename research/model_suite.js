@@ -464,6 +464,14 @@ function dealNumber(n, label, min = 0, max = 1e12) {
   return n;
 }
 
+// Amounts are USD millions. Small real proceeds must remain distinct from
+// a total loss, and small negative bridge entries must retain their sign.
+function dealAmount(value) {
+  if (value === 0) return "0.00";
+  if (Math.abs(value) < 0.00005) return value.toExponential(3);
+  return value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+}
+
 function sponsorReturns(invested, payouts) {
   dealNumber(invested, "equity investment", 0.000001, 1e15);
   if (!Array.isArray(payouts) || !payouts.length || payouts.length > 30)
@@ -517,7 +525,10 @@ function buyoutCase({ entry, fees, senior, junior, seniorRate, juniorRate,
   const periods = cashFlows.map((cash, i) => {
     dealNumber(cash, "year " + (i + 1) + " free cash flow");
     const interest = senior * seniorRate + junior * juniorRate;
-    if (cash + 1e-10 < interest)
+    // Permit only roundoff on the products and their sum (e.g. 3 × 0.1).
+    // Never increase the historical cap at large balances.
+    const roundoff = Math.min(1e-10, 2 * Number.EPSILON * interest);
+    if (interest - cash > roundoff)
       throw Error("Year " + (i + 1) + " cannot cover interest. Revise financing.");
     const available = Math.max(0, cash - interest);
     const first = Math.min(available, senior);
@@ -577,7 +588,7 @@ function renderDealModels(host, row) {
   box.append(valElement("summary", "Deal models · LBO / sum of parts / WACC / IRR / MOIC"),
     selector, valElement("p", row.ticker + " · " + report.as_of +
     " · Analyst scenario only · USD millions · Local to this view, excluded from linked exports.", "val-note"), body);
-  const money = (n) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  const money = dealAmount;
   const pct = (n) => n === null ? "No finite IRR" : (100 * n).toFixed(3) + "%";
   const returnRate = ({irr}) => {
     if (irr === null) return "No finite IRR";

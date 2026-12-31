@@ -70,3 +70,18 @@ close(componentWacc({...capital, debt:0}).wacc,0.10);
 assert.throws(() => componentWacc({...capital, tax:25}));
 assert.throws(() => componentWacc({...capital, riskFree:null}));
 console.log("Sponsor returns, buyout waterfall, shortfalls, sum of parts, CAPM WACC and invalid inputs passed.");
+
+// A fixed USD-million tolerance must not finance an entire interest payment.
+const smallDebt={...terms,senior:1e-9,seniorRate:0.05,junior:0,fees:0,cashFlows:[0]};
+assert.throws(()=>buyoutCase(smallDebt),/cover interest/);
+assert.throws(()=>buyoutCase({...smallDebt,cashFlows:[4.99999e-11]}),/cover interest/);
+assert.equal(buyoutCase({...smallDebt,senior:3,seniorRate:0.1,cashFlows:[0.3]}).periods[0].first,0);
+assert.equal(buyoutCase({...smallDebt,seniorRate:0}).periods[0].interest,0);
+assert.equal(context.dealAmount(0),"0.00");
+assert.equal(context.dealAmount(-0),"0.00");
+assert.equal(context.dealAmount(1e-6),"1.000e-6");
+assert.equal(context.dealAmount(-1e-6),"-1.000e-6");
+assert.equal(context.dealAmount(0.0001),"0.0001");
+assert.equal(context.dealAmount(1200.70),"1,200.70");
+assert.equal(context.dealAmount(5e-324),"4.941e-324");
+console.log("Deal cash scale, signed nonzero display and interest shortfalls passed.");
