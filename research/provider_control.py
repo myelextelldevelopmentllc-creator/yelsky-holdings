@@ -117,6 +117,28 @@ def load_endpoint_policy(policy_id, *, root=None):
         raise ProviderBlocked('invalid_policy_registry') from None
 
 
+def _cooldown_table(db):
+    db.execute('CREATE TABLE IF NOT EXISTS provider_retry_after ('
+               'policy_id TEXT PRIMARY KEY, until_utc TEXT NOT NULL)')
+
+
+def defer_requests(db, policy_id, until):
+    """Share the longest known cooldown with all callers on this budget DB."""
+    if db.in_transaction:
+        raise ProviderBlocked('dedicated_connection_required')
+    deadline = _utc(until).isoformat(timespec='microseconds')
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        _cooldown_table(db)
+        db.execute('INSERT INTO provider_retry_after (policy_id, until_utc) VALUES (?, ?) '
+                   'ON CONFLICT(policy_id) DO UPDATE SET until_utc=max(until_utc,excluded.until_utc)',
+                   (policy_id, deadline))
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
 def reserve_request(db, policy, *, url, purpose, method='GET', request_hash=None, now=None):
     """Reserve one exact GET or reviewed POST request before any provider call.
 
@@ -159,6 +181,11 @@ def reserve_request(db, policy, *, url, purpose, method='GET', request_hash=None
         db.execute('CREATE TABLE IF NOT EXISTS provider_request_audit ('
                    'id INTEGER PRIMARY KEY, policy_id TEXT NOT NULL, day TEXT NOT NULL, '
                    'method TEXT NOT NULL, request_hash TEXT, reserved_at_utc TEXT NOT NULL)')
+        _cooldown_table(db)
+        hold = db.execute('SELECT until_utc FROM provider_retry_after WHERE policy_id=?',
+                          (policy.policy_id,)).fetchone()
+        if hold and now.isoformat(timespec='microseconds') < hold[0]:
+            raise ProviderBlocked('retry_after')
         day = now.date().isoformat()
         db.execute('INSERT OR IGNORE INTO provider_request_budget VALUES (?,?,0)',
                    (policy.policy_id, day))

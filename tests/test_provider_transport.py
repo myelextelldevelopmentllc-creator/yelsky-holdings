@@ -1,5 +1,7 @@
 """Synthetic transport checks; never contact a provider."""
 from datetime import datetime, timedelta, timezone
+from dataclasses import replace
+from tempfile import TemporaryDirectory
 import io
 import sqlite3
 import unittest
@@ -11,7 +13,7 @@ from research.provider_transport import RequestReview, TransportFailure, fetch_j
 NOW = datetime(2026, 11, 28, tzinfo=timezone.utc)
 POLICY = EndpointPolicy('pilot-v1', 'Fixture', 'https://example.invalid/data',
                         'internal_research', 'review record', NOW + timedelta(days=1),
-                        2, True, True)
+                        2, True, True, allowed_query_parameters=("year",))
 REVIEW = RequestReview('pilot-v1', 'Fixture', 'review-1', ('year',), 64, 2, 2)
 
 
@@ -58,6 +60,106 @@ class TransportTests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderBlocked, 'unreviewed_source'):
             fetch_json(self.db, POLICY, REVIEW, source_names=set())
         self.assertEqual(self.used(), 0)
+
+    def test_policy_limits_win_over_request_review(self):
+        policy = replace(POLICY, max_bytes=12, timeout_seconds=1)
+        review = replace(REVIEW, query_keys=("year", "extra"))
+        calls = []
+
+        def reply(request, timeout):
+            calls.append(timeout)
+            return Response(b'{"large":1234}')
+
+        def request(**kwargs):
+            return fetch_json(self.db, policy, review, source_names={'Fixture'},
+                              opener=reply, clock=lambda: NOW, **kwargs)
+
+        with self.assertRaisesRegex(ProviderBlocked, 'query_not_reviewed'):
+            request(query={'extra': '1'})
+        self.assertEqual(self.used(), 0)
+        with self.assertRaisesRegex(TransportFailure, 'response_too_large'):
+            request(query={'year': '2026'})
+        self.assertEqual(calls, [1])
+        self.assertEqual(self.used(), 1)
+
+    def test_no_implicit_query_permission_or_invalid_limits(self):
+        for limits in (dict(allowed_query_parameters=()), dict(allowed_query_parameters='year'),
+                       dict(max_bytes=True), dict(max_bytes=0), dict(timeout_seconds=False),
+                       dict(timeout_seconds=float('nan'))):
+            with self.subTest(limits=limits), self.assertRaises(ProviderBlocked):
+                fetch_json(self.db, replace(POLICY, **limits), REVIEW, query={'year': '2026'},
+                           opener=lambda *a, **k: self.fail("dispatch"), source_names={'Fixture'},
+                           clock=lambda: NOW)
+        self.assertEqual(self.used(), 0)
+
+    def test_conflicting_keys_and_nonfinite_numbers_are_not_retried(self):
+        for body in (b'{"rows":[{"x":1,"x":2}]}', b'{"x":NaN}', b'[Infinity]', b'[1e400]'):
+            with self.subTest(body=body), sqlite3.connect(':memory:') as db:
+                self.addCleanup(db.close)
+                with self.assertRaisesRegex(TransportFailure, 'invalid_json'):
+                    fetch_json(db, POLICY, REVIEW, opener=lambda *a, **k: Response(body),
+                               clock=lambda: NOW, source_names={'Fixture'},
+                               pause=lambda _: self.fail('retry'))
+                self.assertEqual(db.execute('SELECT used FROM provider_request_budget').fetchone(), (1,))
+
+    def test_throttle_shared_between_connections_without_charging_denials(self):
+        for header, seconds in [('120', 120), ('Sat, 28 Nov 2026 00:02:00 GMT', 120),
+                                ('unknown', 60), (None, 60)]:
+            with self.subTest(header=header), TemporaryDirectory() as folder:
+                path = folder + '/budget.sqlite'
+                first = sqlite3.connect(path)
+                second = sqlite3.connect(path)
+                self.addCleanup(first.close)
+                self.addCleanup(second.close)
+
+                def limited(request, timeout):
+                    headers = {} if header is None else {'Retry-After': header}
+                    raise HTTPError(request.full_url, 429, 'hidden', headers, None)
+
+                def attempt(db, when, opener):
+                    return fetch_json(db, POLICY, REVIEW, opener=opener, source_names={'Fixture'},
+                                      clock=lambda: when, pause=lambda _: self.fail("retry"))
+
+                with self.assertRaisesRegex(TransportFailure, 'rate_limited'):
+                    attempt(first, NOW, limited)
+                first.close()
+                boundary = NOW + timedelta(seconds=seconds)
+                with self.assertRaisesRegex(ProviderBlocked, 'retry_after'):
+                    attempt(second, boundary-timedelta(microseconds=1), lambda *a, **k: self.fail("dispatch"))
+                self.assertEqual(attempt(second, boundary, lambda *a, **k: Response())['data'], {'value': 1})
+                self.assertEqual(second.execute('SELECT used FROM provider_request_budget').fetchone(), (2,))
+                second.close()
+
+    def test_delayed_response_longest_hold_survives_day_change(self):
+        from research.provider_control import defer_requests, reserve_request
+        start = NOW + timedelta(hours=23, minutes=59)
+        timing = iter([start, start + timedelta(seconds=7)])
+        policy = replace(POLICY, expires_at=NOW + timedelta(days=2))
+
+        def throttle(request, timeout):
+            raise HTTPError(request.full_url, 429, 'hidden', {'Retry-After': '120'}, None)
+
+        with self.assertRaisesRegex(TransportFailure, 'rate_limited'):
+            fetch_json(self.db, policy, REVIEW, opener=throttle,
+                       source_names={'Fixture'}, clock=lambda: next(timing))
+        # Another in-flight response must not shorten the first hold.
+        defer_requests(self.db, policy.policy_id, start + timedelta(seconds=15))
+
+        def reserve(seconds, p=policy):
+            return reserve_request(self.db, p, url=p.url, purpose=p.purpose,
+                                   now=start + timedelta(seconds=seconds))
+
+        with self.assertRaisesRegex(ProviderBlocked, 'retry_after'):
+            reserve(126)
+        self.assertEqual(reserve(126, replace(policy, policy_id="other"))["used"], 1)
+        self.assertEqual(reserve(127)["used"], 1)
+
+    def test_returned_429_blocks_later_calls(self):
+        with self.assertRaisesRegex(TransportFailure, 'rate_limited'):
+            self.fetch(lambda *a, **k: Response(status=429))
+        with self.assertRaisesRegex(ProviderBlocked, 'retry_after'):
+            self.fetch(lambda *a, **k: self.fail('dispatch'))
+        self.assertEqual(self.used(), 1)
 
     def test_success_and_provenance(self):
         calls = []

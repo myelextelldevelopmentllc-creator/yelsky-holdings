@@ -22,7 +22,8 @@ SAMPLE_POLICY = EndpointPolicy(
     'internal_research',
     'One-off bounded development sample; source rights pending; no production storage or redistribution',
     datetime(2026, 12, 28, tzinfo=timezone.utc), 1,
-    enabled=True, free_access_verified=True)
+    enabled=True, free_access_verified=True,
+    allowed_query_parameters=('format', 'per_page', 'page'))
 REVIEW = RequestReview(SAMPLE_POLICY.policy_id, SAMPLE_POLICY.source, 'sample-v1',
                        ('format', 'per_page', 'page'), 32768, 5, 1)
 QUERY = {'format': 'json', 'per_page': '10', 'page': '1'}
@@ -74,7 +75,7 @@ def normalize(payload, *, retrieved_at):
 
 def run_pilot(db, *, policy=POLICY, opener=None, clock=None):
     """Return internal status. No raw payload or upstream exception is exported."""
-    if policy.policy_id != SAMPLE_POLICY.policy_id or policy.url != ENDPOINT or not policy.enabled:
+    if policy != SAMPLE_POLICY:
         return {'status': 'blocked', 'reason': 'policy_mismatch', 'source': 'World Bank'}
     try:
         if clock is None:

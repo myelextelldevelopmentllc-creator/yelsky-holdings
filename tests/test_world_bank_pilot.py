@@ -42,6 +42,15 @@ class PilotTests(unittest.TestCase):
     def test_default_blocked_before_request(self):
         self.assertEqual(run_pilot(self.db, opener=lambda *a, **k: self.fail('network'))['status'], 'blocked')
 
+    def test_sample_cannot_extend_its_expiry(self):
+        from dataclasses import replace
+        from research.world_bank_pilot import sample_policy
+        sample = sample_policy()
+        for policy in (sample, replace(sample, expires_at=sample.expires_at + timedelta(days=2))):
+            result = run_pilot(self.db, policy=policy, clock=lambda: sample.expires_at,
+                               opener=lambda *a, **k: self.fail('network'))
+            self.assertEqual(result['status'], 'blocked')
+
     def test_synthetic_sample_and_missing_value(self):
         from research.world_bank_pilot import sample_policy
         policy = sample_policy()

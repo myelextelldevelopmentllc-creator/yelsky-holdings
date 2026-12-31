@@ -4,17 +4,19 @@ No policies are enabled by this module. Callers supply a dedicated budget DB and
 an explicit policy for each endpoint; existing connectors do not use this yet.
 """
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 import csv
 import hashlib
 import json
+import math
 from pathlib import Path
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from research.provider_control import ProviderBlocked, reserve_request
+from research.provider_control import ProviderBlocked, defer_requests, reserve_request
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -53,6 +55,43 @@ def registered_sources(path=None):
     return frozenset(names)
 
 
+def _retry_deadline(headers, observed):
+    """Honor delta seconds or HTTP date. Use one minute if no usable hint."""
+    now = observed.astimezone(timezone.utc)
+    value = (headers or {}).get('Retry-After', '')
+    value = value.strip() if isinstance(value, str) else ''
+    if value.isascii() and value.isdigit():
+        digits = value.lstrip('0') or '0'
+        try:
+            if len(digits) <= 12:
+                return now + timedelta(seconds=int(digits))
+        except OverflowError:
+            pass
+        # Do not shorten an explicit hold beyond the datetime range.
+        return datetime.max.replace(tzinfo=timezone.utc)
+    try:
+        deadline = parsedate_to_datetime(value)
+        if deadline.tzinfo is not None and deadline > now:
+            return deadline
+    except (OverflowError, TypeError, ValueError):
+        pass
+    return now + timedelta(minutes=1)
+
+
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise TransportFailure('invalid_json')
+    return result
+
+
+def _finite_number(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise TransportFailure('invalid_json')
+    return value
+
+
 def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', purpose=None, source_names=None,
                opener=None, clock=None, pause=None):
     """Fetch small JSON over a reviewed GET or POST; return data and provenance.
@@ -66,21 +105,27 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
             or not review.version.strip() or policy.source not in source_names):
         raise ProviderBlocked('unreviewed_source')
     if (type(review.max_bytes) is not int or not 0 < review.max_bytes <= 2_000_000
-            or not 0 < review.timeout_seconds <= 15
+            or type(review.timeout_seconds) not in (int, float) or not 0 < review.timeout_seconds <= 15
+            or type(policy.max_bytes) is not int or policy.max_bytes <= 0
+            or type(policy.timeout_seconds) is not int or policy.timeout_seconds <= 0
             or type(review.max_attempts) is not int or not 1 <= review.max_attempts <= 3):
         raise ProviderBlocked('invalid_transport_limits')
     method = method.upper() if isinstance(method, str) else ''
     if method not in ('GET', 'POST') or method != policy.method:
         raise ProviderBlocked('method_not_allowed')
+    max_bytes = min(review.max_bytes, policy.max_bytes)
+    timeout = min(review.timeout_seconds, policy.timeout_seconds)
+    for keys in (policy.allowed_query_parameters, review.query_keys):
+        if (not isinstance(keys, tuple) or any(not isinstance(k, str) or not k
+                                               or any(ord(c) < 32 for c in k) for k in keys)):
+            raise ProviderBlocked('invalid_review')
     query = {} if query is None else query
     if (not isinstance(query, dict) or any(k not in review.query_keys or
+            k not in policy.allowed_query_parameters or
             not isinstance(k, str) or not isinstance(v, str) or
             len(v) > 256 or any(ord(c) < 32 for c in v)
             for k, v in query.items()) or len(query) > 12):
         raise ProviderBlocked('query_not_reviewed')
-    if any(not isinstance(k, str) or not k or any(ord(c) < 32 for c in k)
-           for k in review.query_keys):
-        raise ProviderBlocked('invalid_review')
     body_bytes = None
     body_hash = None
     if method == 'GET':
@@ -124,23 +169,37 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
             if body_bytes is not None:
                 headers['Content-Type'] = 'application/json'
             with opener(Request(url, data=body_bytes, headers=headers, method=method),
-                        timeout=review.timeout_seconds) as response:
+                        timeout=timeout) as response:
                 status = response.getcode()
+                if status == 429:
+                    defer_requests(db, policy.policy_id, _retry_deadline(response.headers, clock()))
+                    raise TransportFailure('rate_limited')
                 if status != 200:
                     raise TransportFailure('http_status')
-                body = response.read(review.max_bytes + 1)
-                if len(body) > review.max_bytes:
+                body = response.read(max_bytes + 1)
+                if len(body) > max_bytes:
                     raise TransportFailure('response_too_large')
                 if response.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/json':
                     raise TransportFailure('content_type')
-                data = json.loads(body.decode('utf-8'))
+                try:
+                    data = json.loads(body.decode('utf-8'), object_pairs_hook=_unique_fields,
+                                      parse_constant=_finite_number, parse_float=_finite_number)
+                except (TransportFailure, json.JSONDecodeError, UnicodeError):
+                    raise
+                except (RecursionError, ValueError):
+                    raise TransportFailure('invalid_json') from None
                 return {'data': data, 'source': policy.source, 'policy_id': policy.policy_id,
                         'review_version': review.version, 'retrieved_at': observed.isoformat(),
                         'bytes': len(body)}
         except HTTPError as error:
-            reason = 'rate_limited' if error.code == 429 else (
-                'payload_too_large' if error.code == 413 else 'http_status')
-            raise TransportFailure(reason) from None
+            try:
+                if error.code == 429:
+                    defer_requests(db, policy.policy_id, _retry_deadline(error.headers, clock()))
+                    raise TransportFailure('rate_limited') from None
+                reason = 'payload_too_large' if error.code == 413 else 'http_status'
+                raise TransportFailure(reason) from None
+            finally:
+                error.close()
         except (URLError, TimeoutError, OSError, UnicodeError,
                 json.JSONDecodeError, TransportFailure) as error:
             reason = error.args[0] if isinstance(error, TransportFailure) else 'request_failed'
