@@ -685,18 +685,25 @@ function customsDistricts(packet, through, countries) {
     Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
   const text = s => typeof s==="string" && s.trim() && s.length<=200;
   if (!valid(through) || packet?.source!=="USITC DataWeb" || packet.unit!=="USD" ||
+      (Object.hasOwn(packet,"currency") && packet.currency!=="USD") ||
       !["general imports","imports for consumption","domestic exports","total exports"].includes(packet.flow) ||
       !text(packet.basis) || !text(packet.edition) || !Array.isArray(packet.rows) ||
       !packet.rows.length || packet.rows.length>20000)
     throw Error("Check source, flow, valuation basis, product edition, USD and monthly rows.");
+  const identity=["source","unit","flow","basis","edition","district","product","partner"];
   const latest=new Map(), seen=new Set();
   for (const row of packet.rows) {
     if (!valid(row?.known)) throw Error("Each observation requires a publication date.");
     if (row.known>through) continue;
+    // Retain one consistent definition for every eligible vintage. A source
+    // can repeat packet fields per row or limit the packet to a single slice.
+    if ((Object.hasOwn(row,"currency") && row.currency!=="USD") ||
+        identity.some(key=>Object.hasOwn(packet,key) && Object.hasOwn(row,key) && packet[key]!==row[key]))
+      throw Error("Trade row conflicts with the extract source, units, flow, basis, edition or scope.");
     if (typeof row.month!=="string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month) ||
         row.month>=row.known.slice(0,7) || typeof row.district!=="string" ||
         !/^\d{2}$/.test(row.district) || ["00","99"].includes(row.district) ||
-        typeof row.product!=="string" || !/^\d{6}$/.test(row.product) ||
+        typeof row.product!=="string" || !/^\d{6}$/.test(row.product) || row.product.startsWith("00") ||
         !countries.has(row.partner) || row.partner==="USA" || !text(row.citation) ||
         !(row.value===null || (Number.isSafeInteger(row.value) && row.value>=0)))
       throw Error("Check completed month, two-digit district, HS6, partner, citation and whole USD or null.");

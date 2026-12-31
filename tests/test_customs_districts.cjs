@@ -24,3 +24,22 @@ assert.throws(()=>customsComparison(get(),b.month,a.month,{}));
 for(const patch of [{district:"0001"},{partner:"USA"},{product:"1234"},{value:-10},{value:1.1},{known:"2025-02-31"},{known:"2025-01-31"}])
   assert.throws(()=>get([{...a,...patch}]));
 console.log("District pairing, HS6, revisions, incomplete coverage, filters, leading zeros and invalid rows passed.");
+
+// Row-level descriptors must never contradict the metadata attached to an export.
+const identity={source:packet.source,basis:packet.basis,edition:packet.edition,flow:packet.flow,
+  unit:"USD",currency:"USD",district:"01",partner:"CAN",product:"010101"};
+assert.equal(compare(get([{...a,...identity},b])).after,130);
+for (const conflict of [{source:"Other"}, {unit:"CAD"}, {unit:null}, {currency:"CAD"},
+  {flow:"total exports"}, {basis:"FAS"}, {edition:"HS2017"}, {district:"02"},
+  {product:"100001"}, {partner:"MEX"}]) {
+  const packetFor=(rows)=>({...packet,...identity,rows});
+  const read=rows=>customsDistricts(packetFor(rows),"2025-04-01",new Set(["CAN","MEX"]));
+  assert.throws(()=>read([{...a,...conflict}]),/conflict/i,JSON.stringify(conflict));
+  // A contradictory later release must not change the earlier view.
+  assert.equal(read([a,{...a,...conflict,known:"2025-05-01"}])[0].value,100);
+}
+assert.throws(()=>get([{...a,product:"000000"}]),/HS6/);
+assert.throws(()=>get([{...a,product:"000010"}]),/HS6/);
+assert.throws(()=>customsDistricts({...packet,currency:"CAD"},"2025-05-01",new Set(["CAN","MEX"])),/USD/);
+assert.throws(()=>get([a,b,{...a,known:"2025-04-30",basis:"FAS"}]),/conflict/i);
+console.log("District packet and row identity, currency, HS chapter and point-in-time controls passed.");
