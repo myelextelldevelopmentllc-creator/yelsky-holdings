@@ -1,6 +1,6 @@
 const assert=require("node:assert/strict"), vm=require("node:vm"), fs=require("node:fs");
 const src=["valuation","terminal","funnel"].map(name=>fs.readFileSync("research/"+name+".js","utf8")).join("\n");
-const calc=vm.runInNewContext(src+";annualDiagnostics",{TextEncoder});
+const {annualDiagnostics:calc,annualReceipts}=vm.runInNewContext(src+";({annualDiagnostics,annualReceipts})",{TextEncoder});
 const cik="0000000123";
 const tags={net_income:"NetIncomeLoss",operating_cash:"NetCashProvidedByUsedInOperatingActivities",
   revenue:"Revenues",gross_profit:"GrossProfit",assets:"Assets",equity:"StockholdersEquity",
@@ -18,7 +18,39 @@ const run=(data=history)=>calc(data,"2026-02-02","no",100,true,cik);
 const a=run();
 assert.equal(a.score,9);
 assert.equal(a.values.at(-1)[1],.2);
-assert.equal(a.values[2][1],4);
+// Absent durations cannot establish that a yearly numerator and denominator
+// cover the same period. Preserve the underlying reported USD values.
+const coverage=(data,expected)=>{
+  const year=annualReceipts({cik,history:data},"2026-02-02")[0];
+  assert.equal(year.calculations.find(r=>r.name==="Interest coverage").value,expected);
+  assert.equal(run(data).values[2][1],expected);
+  return year;
+};
+const legacy=coverage(history,null);
+assert.equal(legacy.lines.find(r=>r.key==="interest_expense").value,5);
+assert.equal(legacy.lines.find(r=>r.key==="operating_income").value,20);
+const dated=JSON.parse(JSON.stringify(history));
+dated[0].period_starts={operating_income:"2025-01-01",interest_expense:"2025-01-01"};
+coverage(dated,4);
+const signed=JSON.parse(JSON.stringify(dated));
+signed[0].values.operating_income=-20;
+coverage(signed,-4);
+for(const edit of [
+  r=>delete r.period_starts.operating_income,
+  r=>delete r.period_starts.interest_expense,
+  r=>r.period_starts.interest_expense="2025-01-02",
+  r=>r.period_starts.interest_expense="2025-02-30",
+  r=>r.period_starts={operating_income:"2025-10-01",interest_expense:"2025-10-01"},
+  r=>r.evidence.interest_expense.accession="0001193125-26-654321",
+  r=>r.evidence.interest_expense.filed="2026-02-02",
+  r=>{r.evidence.operating_income.form="10-K";r.evidence.interest_expense.form="10-K/A";},
+  r=>r.values.interest_expense=0,
+  r=>r.values.interest_expense=-5
+]) {
+  const changed=JSON.parse(JSON.stringify(dated));
+  edit(changed[0]);
+  coverage(changed,null);
+}
 assert.equal(a.values[3][1],-.02);
 assert.ok(Math.abs(a.z-3.24)<1e-10);
 assert.equal(calc(history,"2026-02-02","",100,false,cik).score,null);

@@ -1771,6 +1771,14 @@ function presentationNote(review) {
 // Only combine same-period inputs from the same filing. Opening balances
 // come from the adjacent year and are checked separately.
 function sameAnnualFiling(...items) {
+  // Interest coverage divides two flows. A shared accession does not prove
+  // annual duration. annualReceipts already checks each dated line against
+  // the fiscal end, including the 350–380 day range. Keep undated amounts
+  // visible individually without deriving a ratio from them.
+  const operating=items.find(r=>r?.key==="operating_income");
+  const interest=items.find(r=>r?.key==="interest_expense");
+  if(operating && interest && (!operating.start || !interest.start ||
+      (operating.form && interest.form && operating.form!==interest.form))) return false;
   return items.every(r=>r?.url && r.accession===items[0].accession && r.filed===items[0].filed) &&
     new Set(items.map(r=>r.start).filter(d=>d!=null)).size<=1;
 }
