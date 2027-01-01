@@ -10,7 +10,12 @@
 +    if not isinstance(value, str) or re.search(r"[.,][0-9]{7}", value):
 +        raise ValueError('unsupported_timestamp_precision')
      parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
-@@ -164,8 +168,18 @@
+@@ -100,2 +104,4 @@
+         reviewed_at = _time(reviewed)
++        if _time(observed) > reviewed_at:
++            raise ValueError('review_before_observation')
+         evidence_url, evidence_label = item.get('evidence_url'), item.get('evidence_label')
+@@ -164,8 +170,20 @@
          'JOIN disclosed_graph_nodes t ON t.node_id=e.target_node '
 -        f'WHERE e.{col}=? AND e.observed_at<=? AND (e.valid_from IS NULL OR e.valid_from<=?) '
 +        f'WHERE e.{col}=? AND e.observed_at<=? AND e.reviewed_at<=? AND (e.valid_from IS NULL OR e.valid_from<=?) '
@@ -25,7 +30,9 @@
 +        # The import stores canonical UTC. Fail closed for legacy rows with
 +        # missing or unparseable review times instead of inferring approval.
 +        try:
-+            if _time(row['reviewed_at']) != row['reviewed_at']:
++            if (_time(row['reviewed_at']) != row['reviewed_at'] or
++                    _time(row['observed_at']) != row['observed_at'] or
++                    row['observed_at'] > row['reviewed_at']):
 +                continue
 +        except (AttributeError, TypeError, ValueError, OverflowError):
 +            continue

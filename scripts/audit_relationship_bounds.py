@@ -26,6 +26,13 @@ class RelationshipBounds(unittest.TestCase):
                     for at,count in [('2026-11-28T11:59:59.999999Z',0),(NOW,1),('2026-11-28T07:00:00-05:00',1)]:
                         with self.subTest(kind=kind,at=at):
                             self.assertEqual(len(neighbors(db,node,as_of=at,direction=direction,kind=kind)),count)
+                bad=ledger()
+                bad['decisions'][0].update(observed_at="2026-11-28T12:00:00.000001Z",reviewed_at=NOW)
+                with self.assertRaisesRegex(ValueError,"review_before_observation"):
+                    import_review_ledger(db,bad)
+                self.assertEqual(neighbors(db,issuer,as_of=NOW),own)
+                db.execute("UPDATE disclosed_relationship_edges SET reviewed_at='2020-01-01T00:00:00+00:00'")
+                self.assertFalse(neighbors(db,issuer,as_of=NOW))
                 db.execute('UPDATE disclosed_relationship_edges SET reviewed_at=NULL')
                 self.assertFalse(neighbors(db,issuer,as_of=NOW))
                 db.execute("UPDATE disclosed_relationship_edges SET reviewed_at='0000'")
