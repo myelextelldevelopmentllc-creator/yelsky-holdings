@@ -1,6 +1,16 @@
 --- a/research/disclosed_relationships.py
 +++ b/research/disclosed_relationships.py
-@@ -164,8 +164,18 @@
+@@ -3,2 +3,3 @@
+ import json
++import re
+ from pathlib import Path
+@@ -11,2 +12,5 @@
+ def _time(value):
++    # datetime silently truncates longer fractions to six digits.
++    if not isinstance(value, str) or re.search(r"[.,][0-9]{7}", value):
++        raise ValueError('unsupported_timestamp_precision')
+     parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+@@ -164,8 +168,18 @@
          'JOIN disclosed_graph_nodes t ON t.node_id=e.target_node '
 -        f'WHERE e.{col}=? AND e.observed_at<=? AND (e.valid_from IS NULL OR e.valid_from<=?) '
 +        f'WHERE e.{col}=? AND e.observed_at<=? AND e.reviewed_at<=? AND (e.valid_from IS NULL OR e.valid_from<=?) '
@@ -55,3 +65,62 @@
 -        if total > denominator:
 -            raise ValueError("aggregate_exceeds_denominator")
          result["observed_share"] = total / denominator
+--- a/research/relationship_review.js
++++ b/research/relationship_review.js
+@@ -33,2 +33,13 @@
+   }
++  // Compare the sub-millisecond digits separately. Rounding either party to
++  // Date precision can make a decision appear earlier than human review.
++  function timeOrder(a, b) {
++    const millis = t => typeof t === "string" ? instant(t) : Math.floor(t);
++    const delta = millis(a) - millis(b);
++    if (delta) return delta;
++    const micros = t => typeof t === "string"
++      ? Number((/\.(\d+)/.exec(t)?.[1] || "").padEnd(6, "0").slice(3))
++      : (t - Math.floor(t)) * 1000;
++    return micros(a) - micros(b);
++  }
+   function nodeId(node, edge) {
+@@ -41,6 +52,6 @@
+     return edge.decision === "confirmed" && reviewedDecision(edge) &&
+-      instant(edge.observed_at) <= cutoff && instant(edge.reviewed_at) <= reviewedThrough &&
+-      instant(edge.reviewed_at) >= instant(edge.observed_at) &&
+-      (!edge.valid_from || instant(edge.valid_from) <= cutoff) &&
+-      (!edge.valid_until || instant(edge.valid_until) > cutoff);
++      timeOrder(edge.observed_at, cutoff) <= 0 && timeOrder(edge.reviewed_at, reviewedThrough) <= 0 &&
++      timeOrder(edge.reviewed_at, edge.observed_at) >= 0 &&
++      (!edge.valid_from || timeOrder(edge.valid_from, cutoff) <= 0) &&
++      (!edge.valid_until || timeOrder(edge.valid_until, cutoff) > 0);
+   }
+@@ -91,4 +102,4 @@
+     if (start > end || Date.parse(end) > cutoff ||
+-        (edge.valid_from && instant(edge.valid_from) >= Date.parse(end) + 86400000) ||
+-        (edge.valid_until && instant(edge.valid_until) <= Date.parse(start)))
++        (edge.valid_from && timeOrder(edge.valid_from, Date.parse(end) + 86400000) >= 0) ||
++        (edge.valid_until && timeOrder(edge.valid_until, Date.parse(start)) <= 0))
+       throw new Error("Check period order, relationship dates and cutoff.");
+@@ -155,3 +166,3 @@
+       throw new Error("Invalid relationship weight.");
+-    if (row.valid_from && row.valid_until && Date.parse(row.valid_from) >= Date.parse(row.valid_until))
++    if (row.valid_from && row.valid_until && timeOrder(row.valid_from, row.valid_until) >= 0)
+       throw new Error("invalid_relationship_interval");
+@@ -174,3 +185,3 @@
+   function reviewedDecision(row) {
+-    try { if (instant(row.reviewed_at) < instant(row.observed_at)) return false; }
++    try { if (timeOrder(row.reviewed_at, row.observed_at) < 0) return false; }
+     catch { return false; }
+@@ -574,3 +585,3 @@
+     const saved = decisions.get(edge.candidate_id);
+-    return saved && reviewedDecision(saved) && instant(saved.reviewed_at) <= Date.now() &&
++    return saved && reviewedDecision(saved) && timeOrder(saved.reviewed_at, Date.now()) <= 0 &&
+       evidenceKey(saved) === evidenceKey(edge) ? saved : null;
+@@ -1314,3 +1325,3 @@
+     const list = rows.filter(r=>(label(r.party)+" "+r.lane+" "+r.edge.evidence_label).toLowerCase().includes(needle));
+-    list.sort((a,b)=>sort.value==="recent" ? instant(b.edge.observed_at)-instant(a.edge.observed_at) :
++    list.sort((a,b)=>sort.value==="recent" ? timeOrder(b.edge.observed_at, a.edge.observed_at) :
+       sort.value==="share" ? (b.measure?.ratio??-1)-(a.measure?.ratio??-1) : partyName(a.party).localeCompare(partyName(b.party)));
+@@ -1508,3 +1519,3 @@
+     }
+-    if (instant(edge.observed_at) > Date.now()) {
++    if (timeOrder(edge.observed_at, Date.now()) > 0) {
+       $("exposure-status").textContent = "Cannot review a future observation.";

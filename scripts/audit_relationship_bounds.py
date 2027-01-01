@@ -33,6 +33,31 @@ class RelationshipBounds(unittest.TestCase):
             finally:
                 db.close()
 
+    def test_date_precision_import(self):
+        from research.disclosed_relationships import _time
+        self.assertEqual(_time("2026-03-03T12:00:00.000001Z"),"2026-03-03T12:00:00.000001+00:00")
+        for sep in ('.', ','):
+            with self.assertRaisesRegex(ValueError, 'unsupported_timestamp_precision'):
+                _time("2026-03-03T12:00:00"+sep+"0000001Z")
+
+    def test_submillisecond_review_in_browser_module(self):
+        import subprocess
+        subprocess.run(['node', '-e', """
+            const assert=require('node:assert/strict');
+            const q=require('./research/relationship_review.js');
+            const party=cik=>({kind:'issuer',cik,name:'Synthetic '+cik});
+            const e=q.parseEdge({candidate_id:'x', kind:'supplies', source:party('0000000001'),
+              target:party('0000000002'),decision:'confirmed',note:'Review',reviewer:'Test',
+              evidence_label:'Test',evidence_url:'https://example.invalid/',
+              observed_at:'2026-03-03T11:00:00Z',reviewed_at:'2026-03-03T07:00:00.000001-05:00'});
+            const at=Date.parse('2026-03-03T12:00:00Z');
+            const state={focal:e.target.cik,depth:1,direction:'in',cutoff:at};
+            const size=reviewedThrough=>q.snapshot([e],{...state,reviewedThrough}).size;
+            assert.equal(size(at),0);
+            assert.equal(size(at+1),1);
+            assert.equal(q.reviewedDecision({...e, observed_at:'2026-03-03T12:00:00.000002Z'}),false);
+        """], check=True)
+
     def test_exact_before_rounding(self):
         for kind in ('revenue','procurement'):
             for size in (34,65,256):
