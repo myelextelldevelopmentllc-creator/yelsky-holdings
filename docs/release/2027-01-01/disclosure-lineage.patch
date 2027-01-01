@@ -1,0 +1,49 @@
+--- a/research/investments.js
++++ b/research/investments.js
+@@ -1244,2 +1244,12 @@
+         "Verify link availability and chronological receipt order.");
++      if(analysis==="Audit fees" || analysis==="Funding") {
++        // A replacement changes a measure or status, never the party,
++        // reporting window or award that the original version identified.
++        const identity=analysis==="Audit fees"
++          ? ["auditor","engagement","start","end","currency"]
++          : ["kind","agency","recipientId","program","awarded","currency"];
++        check((r.cik===undefined || r.cik===cik) && (!prev || prev.known<=r.known &&
++          identity.every(key=>prev[key]===r[key])),
++          "Verify the disclosure identity and knowledge dates. Use a separate ID for a different record.");
++      }
+       if(analysis==="Appointments") {
+@@ -1832,9 +1842,17 @@
+   const items=new Map();
++  const owner=v=>(typeof v==="string" || Number.isSafeInteger(v)) &&
++    /^\d{1,10}$/.test(v) && Number(v)>0 ? String(v).padStart(10,"0") : null;
++  const date=d=>typeof d==="string" && /^\d{4}-\d\d-\d\d$/.test(d) &&
++    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
++  if (!date(through)) return [];
+   for(const row of rows){
+-    const cik=String(row.cik).padStart(10,"0");
+-    if(!/^\d{10}$/.test(cik)||!Number(cik)||!ciks.includes(cik)) continue;
+-    const add=(acc,day)=>{
++    const cik=owner(row?.cik);
++    if(!cik || !ciks.includes(cik)) continue;
++    const add=(receipt,day)=>{
++      if(!receipt || typeof receipt!=="object" || Array.isArray(receipt) ||
++          (receipt.cik!==undefined && owner(receipt.cik)!==cik)) return;
++      const acc=receipt.accession;
+       if(typeof acc!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(acc) || !Number(acc.slice(0,10)) ||
+-         !Number(acc.slice(-6)) || !/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(Date.parse(day)) ||
+-         !new Date(day).toISOString().startsWith(day) || day>through) return;
++         !Number(acc.slice(-6)) || !date(day) || day>through ||
++         ["filed","filing_date","shares_filed"].some(k=>receipt[k]!==undefined && receipt[k]!==day)) return;
+       const key=cik+"/"+acc, old=items.get(key);
+@@ -1845,6 +1863,6 @@
+     };
+-    add(row.reported_shares?.accession,row.reported_shares?.shares_filed);
+-    add(row.quarterly_filing?.accession,row.quarterly_filing?.filed);
+-    for(const e of [...Object.values(row.evidence||{}),...(row.event_evidence||[])])
+-      add(e?.accession,e?.filed||e?.filing_date);
++    add(row.reported_shares,row.reported_shares?.shares_filed);
++    add(row.quarterly_filing,row.quarterly_filing?.filed);
++    for(const e of [...Object.values(row.evidence||{}),...(Array.isArray(row.event_evidence)?row.event_evidence:[])])
++      add(e,e?.filed??e?.filing_date);
+   }
