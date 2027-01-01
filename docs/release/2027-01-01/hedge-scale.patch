@@ -1,0 +1,46 @@
+--- a/research/graphite.js
++++ b/research/graphite.js
+@@ -1085,9 +1085,23 @@
+   });
+-  const mean=v=>v.reduce((a,b)=>a+b,0)/v.length;
+-  const centered=v=>{const m=mean(v);return v.map(a=>a-m);};
++  // Subtract an observed level first so a constant series has exactly
++  // zero dispersion. Normalize each sleeve before products can underflow.
++  function centered(values) {
++    const delta=values.map(x=>x-values[0]);
++    const scale=delta.reduce((m,x)=>Math.max(m,Math.abs(x)),0);
++    if (!Number.isFinite(scale)) throw Error("Hedge returns exceed numeric limits.");
++    if (scale===0) return {scale,values:delta};
++    const scaled=delta.map(x=>x/scale);
++    const mean=scaled.reduce((sum,x)=>sum+x,0)/values.length;
++    return {scale,values:scaled.map(x=>x-mean)};
++  }
+   const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+   const portfolio=data.map(d=>d.r), base=centered(portfolio.slice(0,train)), test=centered(portfolio.slice(train));
+-  const variance=dot(base,base), later=dot(test,test);
+-  if (variance<1e-18) throw Error("Portfolio has no measurable calibration variation.");
+-  const improvement=(v,c,w)=>1-dot(v.map((x,i)=>x+w*c[i]),v.map((x,i)=>x+w*c[i]))/dot(v,v);
++  if (base.scale===0) throw Error("Portfolio has no measurable calibration variation.");
++  function improvement(v,c,w) {
++    const ratio=w*c.scale/v.scale;
++    const residual=v.values.map((x,i)=>x+ratio*c.values[i]);
++    const result=1-dot(residual,residual)/dot(v.values,v.values);
++    if (!Number.isFinite(result)) throw Error("Hedge result exceeds numeric limits.");
++    return result;
++  }
+   const ranked=[], excluded=[];
+@@ -1096,7 +1110,10 @@
+     if (col.slice(0,train).includes(null)) return excluded.push([name,"Incomplete calibration"]);
+-    const overlay=centered(col.slice(0,train)), power=dot(overlay,overlay);
+-    if (power<1e-18) return excluded.push([name,"Constant calibration"]);
+-    const raw=-dot(base,overlay)/power, weight=Math.max(-1,Math.min(1,raw));
++    const overlay=centered(col.slice(0,train));
++    if (overlay.scale===0) return excluded.push([name,"Constant calibration"]);
++    const slope=-dot(base.values,overlay.values)/dot(overlay.values,overlay.values);
++    const raw=slope*base.scale/overlay.scale, weight=Math.max(-1,Math.min(1,raw));
++    if (Number.isNaN(raw) || (raw===0 && slope!==0))
++      throw Error("Hedge weight exceeds numeric limits.");
+     const future=col.slice(train);
+-    const reason=future.includes(null)?"Incomplete test":later<1e-18?"Flat test portfolio":"";
++    const reason=future.includes(null)?"Incomplete test":test.scale===0?"Flat test portfolio":"";
+     const after=reason?null:improvement(test,centered(future),weight);
