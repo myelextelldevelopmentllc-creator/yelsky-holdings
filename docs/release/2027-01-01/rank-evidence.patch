@@ -27,8 +27,8 @@
 +  // vectors. Published runs are bound to both the row and the strategy.
 +  const attributed=Object.hasOwn(screen,"run_id") || Object.hasOwn(screen,"peer_cohort") ||
 +    Object.hasOwn(screen,"min_peers") || spec?.run_id!==undefined || spec?.score_version!==undefined ||
-+    entries.some(([,c])=>c && ["value","weight","peers"].some(key=>Object.hasOwn(c,key)));
-+  if (!attributed) return true;
++    entries.some(([,c])=>c && ["weight","peers"].some(key=>Object.hasOwn(c,key)));
++  if (!attributed) return entries.every(([,c])=>c && (!Object.hasOwn(c,"value") || Number.isFinite(c.value)));
 +  if (typeof screen.run_id!=="string" || !screen.run_id.trim() ||
 +      !Number.isSafeInteger(screen.min_peers) || screen.min_peers<5 ||
 +      typeof screen.peer_cohort!=="string" || !screen.peer_cohort.trim() ||
