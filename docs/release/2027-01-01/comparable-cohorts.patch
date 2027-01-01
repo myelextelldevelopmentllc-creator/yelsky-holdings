@@ -1,0 +1,122 @@
+--- a/research/model_suite.js
++++ b/research/model_suite.js
+@@ -121,36 +121,51 @@
+ }
+-function comparableCompanies(subject, rows) {
+-  const seen = new Set([subject.cik]);
+-  const peers = rows.filter((row) => {
+-    if (
+-      row.cik === subject.cik ||
+-      seen.has(row.cik) ||
+-      row.category !== "operating" ||
+-      !subject.sic ||
+-      row.sic?.slice(0, 2) !== subject.sic.slice(0, 2)
+-    )
+-      return false;
+-    seen.add(row.cik);
+-    return true;
+-  });
+-  const median = (key) => {
+-    const values = peers
+-      .map((r) => r.selection?.values?.[key])
+-      .filter((v) => Number.isFinite(v) && v > 0)
+-      .sort((a, b) => a - b);
+-    return {
+-      count: values.length,
+-      value: values.length
+-        ? (values[Math.floor((values.length - 1) / 2)] +
+-            values[Math.ceil((values.length - 1) / 2)]) /
+-          2
+-        : null,
+-    };
++function comparableCompanies(subject, rows, asOf) {
++  const keys = ["pe", "ev_ebitda", "ev_sales"];
++  const day = s => typeof s === "string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
++    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10) === s;
++  const recent = (s, days) => day(asOf) && day(s) && s <= asOf &&
++    Date.parse(asOf) - Date.parse(s) <= days * 86400000;
++  const cik = row => typeof row.cik === "string" && /^[0-9]{1,10}$/.test(row.cik) &&
++    Number(row.cik) > 0 ? row.cik.padStart(10, "0") : null;
++  const valid = row => recent(row.period_end, 540) && recent(row.market_cap_date, 30) &&
++    row.selection?.fresh === true && Number.isFinite(row.market_cap_usd) && row.market_cap_usd > 0 &&
++    (row.market_price == null || (day(row.market_price.as_of) && row.market_price.as_of === row.market_cap_date));
++  const project = row => ({...row, selection:{values:Object.fromEntries(keys.map(k => {
++    const x = row.selection?.values?.[k];
++    return [k, valid(row) && Number.isFinite(x) && x > 0 ? x : null];
++  }))}});
++  const groups = new Map(), focal = cik(subject);
++  for (const row of rows) {
++    const id = cik(row);
++    if (!id || !focal || id === focal || row.category !== "operating" ||
++        typeof subject.sic !== "string" || !/^[0-9]{2}/.test(subject.sic) ||
++        typeof row.sic !== "string" || row.sic.slice(0,2) !== subject.sic.slice(0,2)) continue;
++    if (!groups.has(id)) groups.set(id, []);
++    groups.get(id).push(row);
++  }
++  const peers = [];
++  let conflicts = 0, unavailable = 0;
++  const label = r => JSON.stringify([r.ticker,r.exchange,r.period_end,r.market_cap_date,r.market_cap_provenance?.estimated]);
++  for (const id of [...groups.keys()].sort()) {
++    const candidates = groups.get(id).filter(valid).map(project);
++    if (!candidates.length) { unavailable++; continue; }
++    const newest = candidates.reduce((best,r) => r.market_cap_date > best ? r.market_cap_date : best,"");
++    const latest = candidates.filter(r => r.market_cap_date === newest);
++    const signatures = new Set(latest.map(r => JSON.stringify([
++      r.period_end,r.market_cap_usd,r.market_cap_provenance?.estimated === true,r.selection.values
++    ])));
++    if (signatures.size !== 1) { conflicts++; continue; }
++    const best = latest.sort((a,b)=>label(a)<label(b)?-1:label(a)>label(b)?1:0)[0];
++    if (!keys.some(k => best.selection.values[k] !== null)) { unavailable++; continue; }
++    peers.push(best);
++  }
++  const median = key => {
++    const values=peers.map(r=>r.selection.values[key]).filter(Number.isFinite).sort((a,b)=>a-b);
++    const count=values.length;
++    if (!count) return {count,value:null};
++    const lo=values[Math.floor((count-1)/2)], hi=values[Math.floor(count/2)];
++    return {count,value:lo+(hi-lo)/2};
+   };
+-  return {
+-    peers,
+-    medians: Object.fromEntries(
+-      ["pe", "ev_ebitda", "ev_sales"].map((key) => [key, median(key)]),
+-    ),
+-  };
++  return {subject:project(subject),peers,conflicts,unavailable,
++    medians:Object.fromEntries(keys.map(key => [key,median(key)]))};
+ }
+--- a/research/valuation.js
++++ b/research/valuation.js
+@@ -976,5 +976,6 @@
+     if(active==='Comparable companies'&&row.category==='operating'){
+-      const comps=comparableCompanies(row,report.rows);
++      const comps=comparableCompanies(row,report.rows,report.as_of);
++      sectionsHost.append(valElement('p','Report '+report.as_of+' · '+comps.conflicts+' issuers with conflicting current marks · '+comps.unavailable+' without usable dated multiples.','val-note'));
+       sectionsHost.append(valElement('h3','Comparable-company analysis'),valElement('p','Operating peers in the same two-digit SIC group, one security per issuer. The table shows up to 50 peers; medians use all eligible peers. Validate business mix, fiscal dates and accounting comparability before using medians. Multiples require recent financials and a market cap dated within 30 days. EV uses the disclosed debt/cash proxy.','val-note'));
+-      sections=[{title:'Comparable company multiples',headers:['Company / period','P/E proxy','EV / EBITDA proxy','EV / sales proxy'],rows:[row,...comps.peers.slice(0,50)].map(r=>[r.ticker+' · '+(r.period_end||'No annual facts')+(r.market_cap_provenance?.estimated?' · cap estimate':''),...['pe','ev_ebitda','ev_sales'].map(k=>valueCell(r.selection?.values?.[k],'multiple'))])},{title:'Peer medians',headers:['Metric','Median','Usable peers'],rows:Object.entries(comps.medians).map(([k,v])=>[k,valueCell(v.value,'multiple'),String(v.count)])}];
++      sections=[{title:'Comparable company multiples',headers:['Company / period','P/E proxy','EV / EBITDA proxy','EV / sales proxy'],rows:[comps.subject,...comps.peers.slice(0,50)].map(r=>[r.ticker+' · '+(r.period_end||'No annual facts')+(r.market_cap_date?' · cap '+r.market_cap_date:' · no cap date')+(r.market_cap_provenance?.estimated?' · cap estimate':''),...['pe','ev_ebitda','ev_sales'].map(k=>valueCell(r.selection?.values?.[k],'multiple'))])},{title:'Peer medians',headers:['Metric','Median','Usable peers'],rows:Object.entries(comps.medians).map(([k,v])=>[k,valueCell(v.value,'multiple'),String(v.count)])}];
+       for(const s of sections)sectionsHost.append(renderFinancialTable(s));if(!comps.peers.length)sectionsHost.append(valElement('p','No eligible operating peers found.','val-alert'));
+--- a/tests/test_model_suite_js.cjs
++++ b/tests/test_model_suite_js.cjs
+@@ -93,3 +93,4 @@
+     category: "operating",
+-    selection: { values: { pe, ev_ebitda: 10, ev_sales: 2 } },
++    period_end: "2026-06-30", market_cap_date: "2026-12-01", market_cap_usd: 100,
++    selection: { fresh: true, values: { pe, ev_ebitda: 10, ev_sales: 2 } },
+   });
+@@ -98,3 +99,3 @@
+   peer("2", 10),
+-  peer("2", 999),
++  { ...peer("2", 999), market_cap_date: "2027-01-01" },
+   peer("3", 20),
+@@ -102,3 +103,9 @@
+   { ...peer("5", 5), sic: "1000" },
+-]);
++], "2026-12-31");
++const conflict = [peer("2", 10), peer("2", 999)];
++for (const order of [conflict, conflict.slice().reverse()]) {
++  const replay = c.comparableCompanies(subject, order, "2026-12-31");
++  assert.equal(replay.medians.pe.value, null);
++  assert.equal(replay.conflicts, 1);
++}
+ assert.equal(comps.peers.length, 3);
