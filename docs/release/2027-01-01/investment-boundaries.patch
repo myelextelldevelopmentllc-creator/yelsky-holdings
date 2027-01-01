@@ -1,0 +1,30 @@
+--- a/research/investments.js
++++ b/research/investments.js
+@@ -22,2 +22,6 @@
+ // or accounts. Existing records keep their buy-only fills array unchanged.
++function investmentConfirmationReady(entry) {
++  // Older local confirmations used an implicit USD-only schema.
++  return entry && !entry.deleted && !entry.tombstone && (entry.currency==null || entry.currency==="USD");
++}
+ function investmentLots(record, now) {
+@@ -28,2 +32,4 @@
+     throw Error("Review this decision before reconciling.");
++  if (!investmentConfirmationReady(record) || !buys.every(investmentConfirmationReady) ||
++      !sales.every(investmentConfirmationReady)) throw Error("Check confirmation status and currency.");
+   const seen=new Set(), lots=[], closed=[];
+@@ -121,3 +127,5 @@
+       try { position=investmentLots(record,now); }
+-      catch { notices.push("Reconcile fills"); }
++      catch (error) {
++        notices.push(error.message==="Check confirmation status and currency." ? error.message : "Reconcile fills");
++      }
+     }
+@@ -152,6 +160,6 @@
+     }
+-    if(!listed || !position || record.deleted || record.tombstone || (record.currency!=null && record.currency!=="USD"))
++    if(!listed || !position || !investmentConfirmationReady(record))
+       throw Error("Reconcile the selected decisions before comparing cash flows.");
+     const add=(fill,sale)=>{
+-      if(fill.deleted || fill.tombstone || (fill.currency!=null && fill.currency!=="USD"))
++      if(!investmentConfirmationReady(fill))
+         throw Error("Check confirmation status and currency.");
