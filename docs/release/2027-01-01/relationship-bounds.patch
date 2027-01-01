@@ -1,0 +1,57 @@
+--- a/research/disclosed_relationships.py
++++ b/research/disclosed_relationships.py
+@@ -164,8 +164,18 @@
+         'JOIN disclosed_graph_nodes t ON t.node_id=e.target_node '
+-        f'WHERE e.{col}=? AND e.observed_at<=? AND (e.valid_from IS NULL OR e.valid_from<=?) '
++        f'WHERE e.{col}=? AND e.observed_at<=? AND e.reviewed_at<=? AND (e.valid_from IS NULL OR e.valid_from<=?) '
+         'AND (e.valid_until IS NULL OR e.valid_until>?)')
+-    params = [node_id, cutoff, cutoff, cutoff]
++    params = [node_id, cutoff, cutoff, cutoff, cutoff]
+     if kind:
+         query += ' AND e.kind=?'; params.append(kind)
+-    return [dict(row) for row in db.execute(query + ' ORDER BY e.edge_id', params)]
++    visible = []
++    for row in db.execute(query + ' ORDER BY e.edge_id', params):
++        # The import stores canonical UTC. Fail closed for legacy rows with
++        # missing or unparseable review times instead of inferring approval.
++        try:
++            if _time(row['reviewed_at']) != row['reviewed_at']:
++                continue
++        except (AttributeError, TypeError, ValueError, OverflowError):
++            continue
++        visible.append(dict(row))
++    return visible
+
+--- a/research/relationship_dependency.py
++++ b/research/relationship_dependency.py
+@@ -7,3 +7,3 @@
+ from datetime import date
+-from decimal import Decimal, InvalidOperation, localcontext
++from decimal import Decimal, Inexact, InvalidOperation, localcontext
+ from .relationship_evidence import required
+@@ -93,7 +93,22 @@
+     denominator = _amount(known[0].denominator)
++    # Compare exact nonnegative amounts before rounding the published share.
++    # Count digits from the highest place to the smallest occupied fraction,
++    # plus enough carry positions for every known party. Refuse pathological
++    # exponent spans before allocating a huge intermediate coefficient.
++    amounts = [value for row in known if (value := _amount(row.numerator))]
++    if not amounts:
++        result["observed_share"] = Decimal(0)
++        return result
++    places = (max(x.adjusted() for x in amounts) -
++              min(x.as_tuple().exponent for x in amounts) + 1 + len(str(len(amounts))))
++    if places > 10000:
++        raise ValueError("unsupported_aggregate_precision")
++    with localcontext() as context:
++        context.prec = max(34, places)
++        context.traps[Inexact] = True
++        total = sum(amounts[1:], amounts[0])
++    if total > denominator:
++        raise ValueError("aggregate_exceeds_denominator")
+     with localcontext() as context:
+         context.prec = 34
+-        total = sum((_amount(row.numerator) for row in known), Decimal(0))
+-        if total > denominator:
+-            raise ValueError("aggregate_exceeds_denominator")
+         result["observed_share"] = total / denominator
