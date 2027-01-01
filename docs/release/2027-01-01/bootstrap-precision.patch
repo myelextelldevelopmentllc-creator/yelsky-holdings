@@ -1,0 +1,71 @@
+--- a/research/graphite.js
++++ b/research/graphite.js
+@@ -527,7 +527,8 @@
+       worst=draw;
+       episode={peak:peakDate || null,trough:day,recovered:null};
+     }
+-    return {day,r,b,draw};
++    // Retain the entered decimal in this tab only. Keep exports and public row keys unchanged.
++    return Object.defineProperty({day,r,b,draw}, "inputPercent", {value:fields[1]});
+   });
+   const benchmarkReturn=paired?benchmarkWealth-1:null;
+   const cadence={longest,unobserved,sparse:longest>4 || span>2*intervals};
+@@ -962,20 +963,54 @@
+   clear();
+ }
+
++// A binary product just below 1 can be exactly flat in decimal. For ambiguous
++// paths subtract the initial capital in integer units before rounding once.
++// The replay uses the same rows and consumes no additional random numbers.
++function bootstrapFactor(row) {
++  const entered=typeof row.inputPercent==="string" && Number(row.inputPercent)/100===row.r;
++  const [raw,exp="0"]=(entered?row.inputPercent:String(row.r)).split("e");
++  const [whole,part=""]=raw.split(".");
++  let end=part.length;
++  while(end && part[end-1]==="0") end--;
++  const digits=end+(entered?2:0)-Number(exp);
++  if (digits>340 || end>340) throw Error("Simulation requires at most 338 decimal places per percentage.");
++  const units=BigInt(whole+part.slice(0,end));
++  const scale=Math.max(0,digits);
++  return {amount:10n**BigInt(scale)+units*10n**BigInt(scale-digits),scale};
++}
++
+ // Session bootstrap of the supplied portfolio. Deterministic seed for replay.
+ function returnBootstrap(data, horizon, seed) {
+   if (!Number.isInteger(seed) || seed<1 || seed>4294967295 ||
+       !Number.isInteger(horizon) || horizon<1 || horizon>252)
+     throw Error("Use 1–252 sessions and an integer seed from 1 to 4294967295.");
+-  const samples=[];
++  const samples=[], path=new Array(horizon), factors=new Map();
+   for(let i=0;i<2000;i++) {
+-    let wealth=1;
++    let wealth=1, uncertainty=0;
+     for(let j=0;j<horizon;j++) {
+       seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+-      wealth*=1+data[Math.floor(seed*data.length/4294967296)].r;
++      const row=data[Math.floor(seed*data.length/4294967296)];
++      path[j]=row;
++      const gross=1+row.r;
++      wealth*=gross;
++      // Widen the recomputation band for cancellation near a full loss.
++      uncertainty+=8*Number.EPSILON*(1+Math.abs(row.r))/gross;
+     }
+     if(!(wealth>0 && Number.isFinite(100*wealth))) throw Error("Simulation exceeds numeric range.");
+-    samples.push(wealth-1);
++    let change=wealth-1;
++    if(Math.abs(change)<=uncertainty) {
++      let amount=1n, scale=0;
++      for(const row of path) {
++        if(!factors.has(row)) factors.set(row,bootstrapFactor(row));
++        const factor=factors.get(row);
++        amount*=factor.amount;
++        scale+=factor.scale;
++      }
++      const difference=amount-10n**BigInt(scale);
++      change=Number(String(difference)+"e-"+scale);
++      if(difference!==0n && change===0) throw Error("Simulation change is too small to represent.");
++    }
++    samples.push(change);
+   }
+   samples.sort((a,b)=>a-b);
+   return {p05:samples[99],p50:samples[999],p95:samples[1899],loss:samples.filter(x=>x<0).length/2000};

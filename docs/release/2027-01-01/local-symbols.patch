@@ -1,0 +1,72 @@
+--- a/research/interface.js
++++ b/research/interface.js
+@@ -1205,14 +1205,26 @@
+
+
+ // Preview one column. Do not guess the identifier type, exchange or share class.
+-function bulkSymbols(text) {
++function bulkSymbols(text,directory=[]) {
+   const rows = text.replace(/^\uFEFF/,"").replace(/\r?\n$/,"").split(/\r?\n/);
+   if (!/^ticker$/i.test(rows.shift()?.trim()) || !rows.length || rows.length>100)
+     throw Error("Use a ticker header followed by 1–100 US equity tickers, one per row.");
++  // A requested SEC class can be valid locally while outside the vendor
++  // format. Do not translate punctuation or silently send another class.
++  const local=new Set(directory.map(r=>r.ticker));
+   return rows.map((raw,i)=>{
+     const value=raw.trim().toUpperCase();
+-    return {line:i+2,raw,symbol:/^[A-Z][A-Z0-9.]{0,11}$/.test(value)?value:null};
++    const exact=/^[A-Z][A-Z0-9.-]{0,14}$/.test(value) && local.has(value);
++    return {line:i+2,raw,symbol:exact || bulkProviderSymbol(value)?value:null};
+   });
++}
++
++function bulkProviderSymbol(value) {
++  return typeof value==="string" && /^[A-Z][A-Z0-9.]{0,11}$/.test(value);
++}
++
++function bulkExternalSymbols(rows) {
++  return [...new Set(rows.map(r=>r.symbol).filter(bulkProviderSymbol))];
+ }
+
+ function bulkCandidates(data,symbol) {
+@@ -1267,7 +1279,8 @@
+       const ids=result?.candidates;
+       const list=tn("div");
+       for(const id of ids || []) list.append(tn("div",id));
+-      const state=!symbol?"Invalid · excluded":!ids?"Local only":ids.length>1?
++      const state=!symbol?"Invalid · excluded":!bulkProviderSymbol(symbol)?"SEC only · excluded from lookup":
++        !ids?"Local only":ids.length>1?
+         ids.length+" · ambiguous":ids.length?"1 candidate":"No match";
+       return [line,raw,symbol||"—",local.map(r=>r.exchange+" "+r.cik).join(", ")||"—",
+         state,ids?.length?list:"—",result?.checked||"—"];
+@@ -1275,16 +1288,17 @@
+     output.replaceChildren(terminalTable(["Row","Input","Ticker","Local venue / CIK","Outcome",
+       "Instrument / composite / share class","Checked UTC"],table));
+   }
+-  const symbols=()=>[...new Set(rows.map(r=>r.symbol).filter(Boolean))];
++  const symbols=()=>bulkExternalSymbols(rows);
+   function read() {
+     reset();
+     try {
+-      rows=bulkSymbols(input.value);
++      rows=bulkSymbols(input.value,report.rows);
+       render();
+       const n=symbols().length;
+       consent.disabled=!marketDevice() || !n || n>10;
+-      status.textContent=rows.length+" rows · "+n+" distinct valid tickers · SEC snapshot "+report.as_of+
+-        (n>10?" · Limit external lookup to 10 distinct tickers.":!marketDevice()?" · Local matches only on this device.":"");
++      status.textContent=rows.length+" rows · "+n+" distinct tickers eligible for lookup · SEC snapshot "+report.as_of+
++        (!n?" · No external lookups.":n>10?" · Limit external lookup to 10 distinct tickers.":
++          !marketDevice()?" · Local matches only on this device.":"");
+     } catch(e) { status.textContent=e.message; }
+   }
+   async function lookup() {
+@@ -2339,7 +2353,7 @@
+       link.href=r.issuer;
+       link.target="_blank";
+       link.rel="noopener noreferrer";
+-      return [r.ticker,r.name,r.exchange,link,/^[A-Z][A-Z0-9.]{0,11}$/.test(r.ticker)?
++      return [r.ticker,r.name,r.exchange,link,/^[A-Z][A-Z0-9.-]{0,14}$/.test(r.ticker)?
+         tb("Preview "+r.ticker,()=>preview(r.ticker)):"Unsupported ticker"];
+     })),tn("p","SEC issuer directory · "+report.as_of+" report cutoff. This is a listing association. "+
+       "The listing start date, share class, depositary ratio and FIGI are not inferred. "+

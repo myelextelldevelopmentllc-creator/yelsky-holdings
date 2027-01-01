@@ -1,0 +1,50 @@
+--- a/research/terminal.js
++++ b/research/terminal.js
+@@ -74,9 +74,46 @@
+   return copy;
+ }
+
++// Ordinary reads share a summary and a publication. One matching receipt
++// establishes an issuer link but cannot authorize a contradictory amount.
++// Keep matching siblings, the raw packet and deliberate vintage comparisons.
++function reconcileSummaryLines(row,year) {
++  if(!report.sec_issuers || !row?.metrics || !row.evidence || !year?.values ||
++      !terminalFilingDay(row.period_end) || year.period_end!==row.period_end) return year;
++  let result=year;
++  for(const [key,receipt] of Object.entries(row.evidence)) {
++    if(!Object.hasOwn(year.values,key) || !Number.isFinite(row.metrics[key])) continue;
++    const proof=year.evidence?.[key], amount=row.metrics[key];
++    // A later amendment may restate an unchanged line. A new accession
++    // does not authorize different amounts inside this same publication.
++    const amendment=proof?.form==="10-K/A" && proof.accession!==receipt?.accession &&
++      typeof proof.accession==="string" && /^[0-9]{10}-[0-9]{2}-[0-9]{6}$/.test(proof.accession) &&
++      Number(proof.accession.slice(0,10))>0 && Number(proof.accession.slice(-6))>0 &&
++      terminalFilingDay(proof.filed) && terminalFilingDay(receipt?.filed) &&
++      proof.filed>receipt.filed && proof.filed<report.as_of;
++    if(proof && receipt && year.values[key]===amount && receipt.tag===proof.tag &&
++        (amendment || receipt.accession===proof.accession && receipt.filed===proof.filed) &&
++        [proof,receipt].every(r=>(r.value===undefined || r.value===amount) &&
++          (r.end===undefined || r.end===year.period_end))) continue;
++    if(result===year) result={...year,values:{...year.values},evidence:{...year.evidence}};
++    result.values[key]=null;
++    delete result.evidence[key];
++    if(key==="operating_cash" || key==="capex") result.values.free_cash_flow=null;
++    if(key==="revenue") delete result.revenue_review;
++  }
++  return result;
++}
++
+ function consistentFilingHistory(row,history) {
+   const bad=filingDateConflicts([row,...history],publishedFilingDays);
+-  return bad.size ? history.map(h=>withoutConflictingYear(h,bad)) : history;
++  let result=history;
++  for(const [i,year] of history.entries()) {
++    const clean=reconcileSummaryLines(row,bad.size?withoutConflictingYear(year,bad):year);
++    if(clean===year) continue;
++    if(result===history) result=history.slice();
++    result[i]=clean;
++  }
++  return result;
+ }
+
+ // Late peer histories can disclose an accession absent from both summaries.
