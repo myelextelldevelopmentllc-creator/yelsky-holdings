@@ -332,6 +332,55 @@ class SharedBudgetTests(unittest.TestCase):
             self.dispatch(self.other, self.b, self.never, replace(POLICY, policy_id='four'))
         self.assertEqual(self.other.execute('SELECT count(*) FROM provider_request_audit').fetchone()[0], 1)
 
+    def test_autocommit_cannot_lose_reservation(self):
+        if not hasattr(sqlite3.Connection, 'autocommit'):
+            # Older sqlite3 uses legacy isolation even with isolation_level=None.
+            self.a.connection.isolation_level = None
+            self.dispatch(self.first, self.a, self.ok)
+            self.assertFalse(self.a.connection.in_transaction)
+            return
+        for connection in (self.a.connection, self.first):
+            connection.autocommit = True
+            with self.assertRaisesRegex(ProviderBlocked, 'dedicated_connection_required'):
+                self.dispatch(self.first, self.a, self.never)
+            self.assertFalse(connection.in_transaction)
+            connection.autocommit = sqlite3.LEGACY_TRANSACTION_CONTROL
+        self.dispatch(self.first, self.a, self.ok)
+
+    def test_nonpersistent_authority_disallowed(self):
+        for pragma in ('journal_mode=MEMORY', 'journal_mode=OFF', 'synchronous=OFF'):
+            meter = self.connection(self.path)
+            meter.execute('PRAGMA ' + pragma).fetchone()
+            with self.assertRaisesRegex(ProviderBlocked, 'invalid_shared_budget'):
+                self.dispatch(self.first, replace(self.a, connection=meter), self.never)
+            self.assertFalse(meter.in_transaction)
+            meter.close()
+
+    def test_backward_response_clock_keeps_guard(self):
+        def throttle(request, timeout):
+            self.clock -= timedelta(seconds=121)
+            raise HTTPError(request.full_url, 429, 'hidden', {'Retry-After': '120'}, None)
+        with self.assertRaisesRegex(ProviderBlocked, 'clock_regression'):
+            self.dispatch(self.first, self.a, throttle)
+        self.a.connection.close()
+        self.clock = NOW + timedelta(seconds=119, microseconds=999999)
+        with self.assertRaisesRegex(ProviderBlocked, 'request_pending'):
+            self.dispatch(self.other, self.b, self.never)
+
+    def test_failed_response_clock_cannot_trigger_retry(self):
+        def throttle(request, timeout):
+            return Response(status=429)
+        def clock():
+            if not hasattr(clock, 'started'):
+                clock.started = True
+                return NOW
+            raise OSError('clock unavailable')
+        with self.assertRaisesRegex(ProviderBlocked, 'response_clock_unavailable'):
+            fetch_json(self.first, POLICY, REVIEW, clock=clock, opener=throttle,
+                       shared_budget=self.a, source_names={'Fixture'}, pause=self.never)
+        with self.assertRaisesRegex(ProviderBlocked, 'request_pending'):
+            self.dispatch(self.other, self.b, self.never)
+
     def test_invalid_ledgers_do_not_fall_back(self):
         for budget in [replace(self.a, account_id=''), replace(self.a, connection=self.connection()),
                        replace(self.a, daily_requests=True), replace(self.a, daily_requests=0)]:

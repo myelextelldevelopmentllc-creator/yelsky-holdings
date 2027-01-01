@@ -131,6 +131,13 @@ class SharedBudget:
     daily_requests: int
 
 
+def _require_transaction_control(db):
+    # Python 3.12 autocommit=True makes DB-API commit()/rollback() no-ops
+    # even after an explicit BEGIN IMMEDIATE. Never dispatch on that basis.
+    if db.in_transaction or getattr(db, 'autocommit', None) is True:
+        raise ProviderBlocked('dedicated_connection_required')
+
+
 @contextmanager
 def _account_transaction(shared, local=None):
     if (not isinstance(shared, SharedBudget)
@@ -142,10 +149,15 @@ def _account_transaction(shared, local=None):
         raise ProviderBlocked('invalid_shared_budget')
     meter = shared.connection
     try:
-        if meter is local or meter.in_transaction:
+        _require_transaction_control(meter)
+        if meter is local:
             raise ProviderBlocked('dedicated_connection_required')
         path = meter.execute('PRAGMA database_list').fetchone()[2]
         if not path or (local is not None and path == local.execute('PRAGMA database_list').fetchone()[2]):
+            raise ProviderBlocked('invalid_shared_budget')
+        journal = meter.execute('PRAGMA main.journal_mode').fetchone()[0]
+        sync = meter.execute('PRAGMA main.synchronous').fetchone()[0]
+        if journal not in ('delete', 'truncate', 'persist', 'wal') or sync < 2:
             raise ProviderBlocked('invalid_shared_budget')
         meter.execute('BEGIN IMMEDIATE')
         try:
@@ -224,8 +236,7 @@ def _cooldown_table(db):
 
 def defer_requests(db, policy_id, until):
     """Share the longest known cooldown with all callers on this budget DB."""
-    if db.in_transaction:
-        raise ProviderBlocked('dedicated_connection_required')
+    _require_transaction_control(db)
     deadline = _utc(until).isoformat(timespec='microseconds')
     db.execute('BEGIN IMMEDIATE')
     try:
@@ -271,8 +282,7 @@ def reserve_request(db, policy, *, url, purpose, method='GET', request_hash=None
         raise ProviderBlocked('purpose_not_allowed')
     if type(policy.daily_requests) is not int or not 0 < policy.daily_requests <= 2**63-1:
         raise ProviderBlocked('invalid_budget')
-    if db.in_transaction:
-        raise ProviderBlocked('dedicated_connection_required')
+    _require_transaction_control(db)
     # BEGIN IMMEDIATE serializes competing reservations across connections.
     db.execute('BEGIN IMMEDIATE')
     try:
