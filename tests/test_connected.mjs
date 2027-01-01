@@ -53,15 +53,23 @@ globalThis.fetch=async(url,options)=>{
   return Response.json([train]);
 };
 const traffic=new Request("https://example.org/trains");
-const [r1,r2]=await Promise.all([store.fetch(traffic),store.fetch(traffic)]);
-assert.equal((await r1.json()).rows.length,1);
-assert.equal((await r2.json()).rows.length,1);
-assert.equal((await store.fetch(traffic)).status,200);
-assert.equal(calls,1);
 const clock=Date.now;
 try {
+  // Start the fake clock before the first reservation. Otherwise a slow
+  // startup shifts the 60-second hold relative to the simulated deadline.
+  Date.now=()=>now;
+  const [r1,r2]=await Promise.all([store.fetch(traffic),store.fetch(traffic)]);
+  assert.equal((await r1.json()).rows.length,1);
+  assert.equal((await r2.json()).rows.length,1);
+  assert.equal((await store.fetch(traffic)).status,200);
+  assert.equal(calls,1);
   db.delete("cache");
-  Date.now=()=>now+61000;
+  Date.now=()=>now+59999;
+  const pendingTrain=await store.fetch(traffic);
+  assert.equal(pendingTrain.headers.get("X-Feed-Status"),"pending");
+  assert.equal(pendingTrain.headers.get("Retry-After"),"1");
+  assert.equal(calls,1);
+  Date.now=()=>now+60000;
   globalThis.fetch=async()=>new Response(null,{status:429,headers:{"Retry-After":"400"}});
   const busy=await store.fetch(traffic);
   assert.equal(busy.status,503);
@@ -77,7 +85,12 @@ try {
   const heldTrain=await restarted.fetch(traffic);
   assert.equal(heldTrain.headers.get("X-Feed-Status"),"http-429");
   assert.equal(redirects,0);
-  Date.now=()=>now+461000;
+  Date.now=()=>now+459999;
+  const lastHeld=await restarted.fetch(traffic);
+  assert.equal(lastHeld.headers.get("X-Feed-Status"),"http-429");
+  assert.equal(lastHeld.headers.get("Retry-After"),"1");
+  assert.equal(redirects,0);
+  Date.now=()=>now+460000;
   const redirected=await restarted.fetch(traffic);
   assert.equal(redirected.status,503);
   assert.equal(redirected.headers.get("X-Feed-Status"),"http-302");
