@@ -4,7 +4,7 @@
  // or accounts. Existing records keep their buy-only fills array unchanged.
 +function investmentConfirmationReady(entry) {
 +  // Older local confirmations used an implicit USD-only schema.
-+  return entry && !entry.deleted && !entry.tombstone && (entry.currency==null || entry.currency==="USD");
++  return entry && !entry.deleted && !entry.tombstone && (!Object.prototype.hasOwnProperty.call(entry,"currency") || entry.currency==="USD");
 +}
  function investmentLots(record, now) {
 @@ -28,2 +32,4 @@

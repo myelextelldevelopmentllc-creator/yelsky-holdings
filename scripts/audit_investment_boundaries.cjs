@@ -11,7 +11,7 @@ const item={...issuer,key:securityKey(issuer),id:'paper',choice:'invest',created
 let count=0;
 for (const target of ['decision','buy','sale']) {
   for (const [change,allow] of [[{},true],[{currency:'USD'},true],[{deleted:false,tombstone:false},true],
-    [{currency:'EUR'},false],[{currency:''},false],[{currency:'usd'},false],[{currency:0},false],
+    [{currency:null},false],[{currency:'EUR'},false],[{currency:''},false],[{currency:'usd'},false],[{currency:0},false],
     [{deleted:true},false],[{tombstone:true},false]]) {
     const row=structuredClone(item);
     Object.assign(target==='decision'?row:target==='buy'?row.fills[0]:row.sales[0],change);
@@ -33,4 +33,4 @@ for (const target of ['decision','buy','sale']) {
     count++;
   }
 }
-console.log(JSON.stringify({synthetic:true,cases:count,legacyAndUSD:9,withheld:18}));
+console.log(JSON.stringify({synthetic:true,cases:count,legacyAndUSD:9,withheld:21}));
