@@ -1,0 +1,8 @@
+--- a/research/global_economy.js
++++ b/research/global_economy.js
+@@ -4193,3 +4193,4 @@
+         r.cargoClass!==null && numeric(r.low) && numeric(r.high) && r.low>=0 && r.high>=r.low &&
+-        ["tonnes","TEU","m³"].includes(r.cargoUnit) && text(r.cargoMethod)),
++        ["tonnes","TEU","m³"].includes(r.cargoUnit) && text(r.cargoMethod) &&
++        (r.capacity===null || r.cargoUnit!==unit || r.high<=r.capacity)),
+         "Check disclosed cargo class, units and supplied quantity bounds.");
