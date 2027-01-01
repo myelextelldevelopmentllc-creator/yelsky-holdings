@@ -1,0 +1,18 @@
+--- a/research/market_views.js
++++ b/research/market_views.js
+@@ -1304,4 +1304,13 @@
+       if(valid(day) && day>=cutoff) continue;
+-      if(!valid(day) || typeof cik!=="string" || !/^\d{1,10}$/.test(cik) || !Number(cik) ||
+-        !forms.has(item.form) || typeof item.accession!=="string" || !/^\d{10}-\d\d-\d{6}$/.test(item.accession)) {
++      // A submitting agent can own the accession prefix. Only the issuer
++      // row supplies the index path, and an explicit event CIK must agree.
++      const explicit=item?.cik;
++      const matches=item!=null && (!Object.hasOwn(item,"cik") ||
++        (typeof explicit==="string" || Number.isSafeInteger(explicit)) &&
++        /^[0-9]{1,10}$/.test(String(explicit)) && Number(explicit)===Number(cik));
++      const accessionOK=typeof item?.accession==="string" &&
++        /^[0-9]{10}-[0-9]{2}-[0-9]{6}$/.test(item.accession) &&
++        Number(item.accession.slice(0,10))>0 && Number(item.accession.slice(-6))>0;
++      if(!valid(day) || typeof cik!=="string" || !/^[0-9]{1,10}$/.test(cik) || !Number(cik) ||
++        !matches || !forms.has(item.form) || !accessionOK) {
+         rejected++;
