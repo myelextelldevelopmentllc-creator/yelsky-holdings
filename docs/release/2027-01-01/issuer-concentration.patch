@@ -1,0 +1,40 @@
+--- a/research/terminal.js
++++ b/research/terminal.js
+@@ -2179,9 +2179,25 @@
+       const holdingsValue = priced.reduce((sum, position) => sum + position.value, 0);
+-      const groups = new Map();
++      // Group exposure by SEC issuer. A listing remains the unit for marks,
++      // scenario quantities and liquidity. An ambiguous join cannot name a leader.
++      const groups = new Map(), issuers = new Map(), listings = new Map();
++      for (const row of report.rows) {
++        const key = securityKey(row);
++        listings.set(key, listings.has(key) ? null : row);
++      }
++      let complete = true;
+       for (const position of priced) {
+-        const issuer = report.rows.find(row => securityKey(row) === position.key);
++        const issuer = listings.get(position.key);
+         const sector = issuer?.sic?.slice(0, 2) || "Unknown";
+         groups.set(sector, (groups.get(sector) || 0) + position.value);
++        const id = issuer?.cik;
++        if (!(typeof id === "string" || Number.isSafeInteger(id)) ||
++            !/^[0-9]{1,10}$/.test(String(id)) || !Number(id)) {
++          complete = false;
++          continue;
++        }
++        const cik = String(id).padStart(10, "0");
++        issuers.set(cik, (issuers.get(cik) || 0) + position.value);
+       }
+-      const largest = priced.reduce((best, position) => position.value > (best?.value || 0) ? position : best, null);
++      const known = [...issuers].sort(([a,x],[b,y]) => y - x || a.localeCompare(b))[0];
++      const largest = complete && known ? {key:"CIK " + known[0],value:known[1]} : null;
+       const section = tn("section", undefined, "health-section");
+@@ -2194,4 +2210,6 @@
+             [sector, value, (value / book.equity * 100).toFixed(1) + "%"])));
+-      if (largest && largest.value / book.equity > .25)
+-        section.append(tn("p", "The largest issuer exceeds 25% of marked equity. Review your own concentration limit.", "val-alert"));
++      if (!complete)
++        section.append(tn("p", "Issuer ranking withheld. Check unmatched or duplicate listings and CIKs.", "val-note"));
++      if (known && known[1] / book.equity > .25)
++        section.append(tn("p", "At least one issuer exceeds 25% of marked equity. Review your own concentration limit.", "val-alert"));
+       let scenarioValue = 0, scenarioMarked = 0, scenarioCount = 0;
