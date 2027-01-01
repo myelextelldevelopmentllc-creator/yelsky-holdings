@@ -1,0 +1,27 @@
+--- a/tests/test_connected.mjs
++++ b/tests/test_connected.mjs
+@@ -62,5 +62,13 @@
+ try {
+   db.delete("cache");
+-  Date.now=()=>now+61000;
++  // Setup may take more than a second on a busy runner. Check the
++  // persisted hold immediately before and at expiry, irrespective of load.
++  const expiry=db.get("hold:trains").until;
++  assert.ok(Number.isSafeInteger(expiry) && expiry>=now+60000);
++  Date.now=()=>expiry-1;
++  const waiting=await store.fetch(traffic);
++  assert.equal(waiting.headers.get("X-Feed-Status"),"pending");
++  assert.equal(calls,1);
++  Date.now=()=>expiry;
+   globalThis.fetch=async()=>new Response(null,{status:429,headers:{"Retry-After":"400"}});
+   const busy=await store.fetch(traffic);
+@@ -78,5 +86,8 @@
+   assert.equal(heldTrain.headers.get("X-Feed-Status"),"http-429");
+   assert.equal(redirects,0);
+-  Date.now=()=>now+461000;
++  Date.now=()=>expiry+399999;
++  assert.equal((await restarted.fetch(traffic)).headers.get("X-Feed-Status"),"http-429");
++  assert.equal(redirects,0);
++  Date.now=()=>expiry+400000;
+   const redirected=await restarted.fetch(traffic);
+   assert.equal(redirected.status,503);
