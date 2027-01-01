@@ -1,0 +1,47 @@
+--- a/research/model_suite.js
++++ b/research/model_suite.js
+@@ -774,2 +774,18 @@
+   const list=[], league=new Map(), multiples=[];
++  // Decimal amounts and equal role splits need exact comparison. Every
++  // possible group size divides 30!, and 324 places cover finite JS inputs.
++  // Keep the internal integer units out of the return value and CSV.
++  const units=new Map();
++  let divisor=1n;
++  for(let n=2n;n<=30n;n++) divisor*=n;
++  function scaled(amount) {
++    const [mantissa,exponent="0"]=String(amount).split("e");
++    const [whole,tail=""]=mantissa.split(".");
++    return BigInt(whole+tail)*10n**BigInt(324+Number(exponent)-tail.length);
++  }
++  function compare(a,b) {
++    if(a.missing || b.missing) return Number(!!a.missing)-Number(!!b.missing);
++    const x=units.get(a),y=units.get(b);
++    return x===y?0:x>y?-1:1;
++  }
+   for(const versions of groups.values()) {
+@@ -820,2 +836,4 @@
+     if(r.status!=="Completed") continue;
++    const credit=amount===null?null:kind==="IPO" || kind==="Secondary"
++      ? scaled(r.price)*(BigInt(r.primary)+BigInt(r.selling)) : scaled(amount);
+     for(const p of r.parties) {
+@@ -826,3 +844,3 @@
+       if(amount===null) g.missing++;
+-      else g.value+=amount/roles.get(p.role).size;
++      else units.set(g,(units.get(g)??0n)+credit*(divisor/BigInt(roles.get(p.role).size)));
+     }
+@@ -831,5 +849,8 @@
+   const scores=[...league.values()];
+-  for(const g of scores) if(g.missing) g.value=null;
++  for(const g of scores) {
++    // Keep extra digits for correctly scaled partial credits at the low end.
++    g.value=g.missing?null:Number(String(units.get(g)*10n**24n/divisor)+"e-348");
++  }
+   scores.sort((a,b)=>a.role.localeCompare(b.role) || a.currency.localeCompare(b.currency) ||
+-    (b.value??-1)-(a.value??-1) || a.id.localeCompare(b.id));
++    compare(a,b) || a.id.localeCompare(b.id));
+   let previous,position=0;
+@@ -838,3 +859,3 @@
+     position++;
+-    g.rank=g.value===null?null:position>1 && g.value===previous.value?previous.rank:position;
++    g.rank=g.value===null?null:position>1 && compare(g,previous)===0?previous.rank:position;
+     previous=g;
