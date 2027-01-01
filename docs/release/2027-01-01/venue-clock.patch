@@ -1,0 +1,22 @@
+--- a/research/desk.js
++++ b/research/desk.js
+@@ -2763,2 +2763,9 @@
+   } catch { throw Error("Use a supported IANA venue time zone."); }
++  // The retained NYSE cash-equity schedule is expressed in US Eastern
++  // time. Matching a UTC offset alone cannot establish venue identity.
++  if (venue==="XNYS") {
++    const eastern=new Intl.DateTimeFormat("en-GB",{timeZone:"America/New_York"});
++    check(clock.resolvedOptions().timeZone===eastern.resolvedOptions().timeZone ||
++      zone==="US/Eastern","XNYS requires America/New_York venue time.");
++  }
+   const local=t=>{
+@@ -2822,3 +2829,3 @@
+   }
+-  return {dates,intervals,volumes:[...totals.values()]};
++  return {calendarVerified:false,dates,intervals,volumes:[...totals.values()]};
+ }
+@@ -2854,3 +2861,3 @@
+       status.textContent=data.venue+" · "+data.zone+" · "+visible.length+" of "+dates.length+
+-        " days · "+dates.filter(r=>r.kind==="Missing").length+" missing · "+t;
++        " days · "+dates.filter(r=>r.kind==="Missing").length+" missing · "+t+" · Supplied schedule · calendar unverified";
+       if (visible.length) output.append(terminalTable(["Venue day","Schedule","Regular hours · local","Version","Published UTC","Known UTC","Source"],
