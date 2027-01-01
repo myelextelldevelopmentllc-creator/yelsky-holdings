@@ -1,0 +1,65 @@
+--- a/research/desk.js
++++ b/research/desk.js
+@@ -2709,4 +2709,4 @@
+     "Digital object · permitted true, universe, method, digital and rows. Each has id, end, published, known and source. All dates YYYY-MM-DD. No wallet data.",
+-    "Supply · asset, chain, contract, kind (Native or Bridged), circulating, start, minted, burned. Dilution · asset, circulating, total, maximum, priceUSD, unlock, units, terms.",
+-    "Markets · asset, wrapped, capUSD. Venues · asset, venue, market Spot, coverage, reportedUSD, adjustedUSD. Protocol · chain, start, protocol, deduplicated, tvlUSD, liquidUSD, feesUSD, revenueUSD, distributedUSD. Pools · chain, start, pool, base, quote, baseReserve, quoteReserve, tvlUSD, ohlc, basis.",
++    "Supply · asset, chain, contract, kind (Native or Bridged), circulating, start, minted, burned. Dilution · asset, circulating, total, maximum, priceUSD (same-day, priceDate if supplied must equal end), unlock, units, terms.",
++    "Markets · asset, wrapped, capUSD. Venues · asset, venue, market Spot, coverage, start (defaults to end), reportedUSD, adjustedUSD. Protocol · chain, start, protocol, deduplicated, tvlUSD, liquidUSD, feesUSD, revenueUSD, distributedUSD. Pools · chain, start, pool, base, quote, baseReserve, quoteReserve, tvlUSD, ohlc, basis.",
+     "Use an array with kind, source, id, universe, end, published and known. Dates use YYYY-MM-DD. Keep revisions separate. Use null for suppressed counts.",
+@@ -2948,2 +2948,10 @@
+   if(p.digital==="Dilution") {
++    const snapshots=new Map();
++    // Evaluate the supplied decimal amounts exactly at the maximum boundary.
++    // 324 fractional places cover every nonnegative finite JS input here.
++    const units=value=>{
++      const [number,exponent="0"]=String(value).split("e");
++      const fraction=number.split(".")[1] || "";
++      return BigInt(number.replace(".","")) * 10n**BigInt(324 + Number(exponent) - fraction.length);
++    };
+     return table(["Date","Asset","Circulating","Total","Maximum","USD per token","Max FDV USD","Unlock","Units","Terms",receipt],
+@@ -2954,2 +2962,12 @@
+           "Check supply bounds, price and dated unlock evidence.");
++        check(r.priceDate===undefined || (r.priceUSD===null && r.priceDate===null) || r.priceDate===r.end,
++          "Use a price dated on the supply observation day.");
++        const id=JSON.stringify([r.end,r.asset]);
++        const facts=JSON.stringify([r.chain,r.contract,r.total,r.circulating,r.maximum,r.priceUSD]);
++        const snapshot=snapshots.get(id) ?? {facts,scheduled:0n};
++        check(snapshot.facts===facts,"Reconcile the token identity, price and supply for this observation.");
++        once(id,r.unlock);
++        if(r.unlock!==null) snapshot.scheduled+=units(r.units);
++        check(r.maximum===null || snapshot.scheduled<=units(r.maximum),"Scheduled unlocks exceed maximum supply.");
++        snapshots.set(id,snapshot);
+         return [r.end,r.asset,r.circulating,r.total,r.maximum,r.priceUSD,
+@@ -2964,2 +2982,3 @@
+         typeof r.wrapped==="boolean" && amount(r.capUSD)),"Check market coverage, amounts and wrapper flags.");
++      if(venue && r.start!==undefined) check(day(r.start) && r.start<=r.end,"Check venue volume interval.");
+       once(r.end,r.asset,venue?r.venue:null);
+@@ -2972,3 +2991,3 @@
+       const key=venue?"adjustedUSD":"capUSD";
+-      const sameBasis=!venue || new Set(group.map(r=>r.coverage)).size===1;
++      const sameBasis=!venue || new Set(group.map(r=>JSON.stringify([r.coverage,r.start ?? r.end]))).size===1;
+       const sum=sameBasis && group.every(r=>r[key]!==null)?group.reduce((s,r)=>s+r[key],0):null;
+@@ -2979,3 +2998,3 @@
+     return table(["Date","Asset",...venue?["Spot venue","Coverage","Reported USD"]:[],venue?"Adjusted USD":"Cap USD","Share %","HHI",receipt],
+-      values,venue?"Per asset and day. Missing adjusted volume or mixed coverage withholds comparison.":"Per supplied market day. Wrapped assets excluded.");
++      values,venue?"Per asset and interval ending on the shown date. Missing adjusted volume, mixed periods or mixed coverage withhold comparison.":"Per supplied market day. Wrapped assets excluded.");
+   }
+@@ -2992,2 +3011,17 @@
+   check(p.digital==="Pools","Choose Supply, Dilution, Protocol, Pools, Markets or Venues.");
++  const calendars=new Map();
++  for(const row of rows) {
++    check(day(row.start) && row.start<=row.end,"Check pool interval.");
++    const id=JSON.stringify([row.chain,row.pool]);
++    if(!calendars.has(id)) calendars.set(id,[]);
++    calendars.get(id).push(row);
++  }
++  for(const series of calendars.values()) {
++    series.sort((a,b)=>a.start.localeCompare(b.start));
++    for(let i=1;i<series.length;i++) {
++      const prev=series[i-1],current=series[i];
++      check(prev.base===current.base && prev.quote===current.quote && prev.end<current.start,
++        "Resolve pool identity or overlapping dates before comparing trade bars.");
++    }
++  }
+   return table(["From","Through","Chain","Pool","Base","Quote","Base reserve","Quote reserve","TVL USD","Open","High","Low","Close",receipt],
