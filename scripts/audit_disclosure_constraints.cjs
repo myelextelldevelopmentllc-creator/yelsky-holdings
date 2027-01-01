@@ -19,7 +19,7 @@ for(const flag of ["permitted","publicOnly"])for(const val of [false,null,0,"tru
   count+=3;
 }
 assert.ok(run("Interests",congress,permitted).rows[0].join(" ").includes("USD 1001"));
-for(const currency of [undefined,null,"",["USD"],"usd","US","USD1"]){
+for(const currency of [undefined,null,"",["USD"],"usd","US","USD1","ZZZ","EUR"]){
   assert.throws(()=>run("Interests",{...congress,currency},permitted));count++;
 }
 console.log(JSON.stringify({count,failed:0}));
