@@ -866,6 +866,21 @@ function activityRows(rows,cutoff) {
   const number=x=>Number.isFinite(x)?x.toLocaleString("en-US",{maximumFractionDigits:4}):"—";
   if(!day(cutoff) || !Array.isArray(rows) || !rows.length || rows.length>250)
     throw Error("Use a cutoff and 1–250 JSON records.");
+  // Exact half-up rounding for share ratios. Form both products as
+  // integers before dividing, including when interest × sessions > 2^53.
+  function shortRatio(n,d) {
+    if(n===0n) return "0";
+    let exponent=0;
+    if(n*10000n<d) {
+      while(n<d) { n*=10n; exponent--; }
+    }
+    let scaled=(n*20000n+d)/(2n*d);
+    if(exponent && scaled===100000n) { scaled=10000n; exponent++; }
+    const fraction=String(scaled%10000n).padStart(4,"0");
+    if(exponent) return String(scaled/10000n)+"."+fraction+"e"+exponent;
+    const suffix=fraction.replace(/0+$/,"");
+    return (scaled/10000n).toLocaleString("en-US")+(suffix?"."+suffix:"");
+  }
   // A vendor label and an equal row count cannot prove the trading dates
   // or the share basis. Compare each dated input before averaging.
   function shortWindow(r) {
@@ -910,6 +925,7 @@ function activityRows(rows,cutoff) {
     return null;
   }
   const result={ats:[],otc:[],short:[],debt:[],block:[],registrations:[],structured:[],shortSales:[],failures:[],positions:[]}, seen=new Set();
+  const shortEditions=new Map();
   const published=new Map();
   for(const [i,r] of rows.entries()) {
     const check=ok=>{if (!ok) throw Error("Check dates, units, coverage or duplicates on row "+(i+1)+".");};
@@ -950,7 +966,7 @@ function activityRows(rows,cutoff) {
         Array.isArray(r.volumes) && r.volumes.length<=r.sessions && typeof r.comparable==="boolean");
       let last="", sum=0, missing=false;
       for(const v of r.volumes) {
-        check(day(v.date) && v.date>=r.start && v.date<=r.end && v.date>last && (v.shares===null || count(v.shares)));
+        check(v && day(v.date) && v.date>=r.start && v.date<=r.end && v.date>last && (v.shares===null || count(v.shares)));
         last=v.date;
         missing ||= v.shares===null;
         sum+=v.shares??0;
@@ -958,12 +974,13 @@ function activityRows(rows,cutoff) {
       check(count(sum));
       const reason=!r.comparable?"Incompatible basis":missing || r.volumes.length!==r.sessions?
         "Incomplete window":sum===0?"Zero volume":shortWindow(r);
-      const adv=reason?null:sum/r.sessions;
+      const adv=reason?"—":shortRatio(BigInt(sum),BigInt(r.sessions));
+      const days=reason?"—":shortRatio(BigInt(r.interest)*BigInt(r.sessions),BigInt(sum));
       const evidence=e=>e.source+" · known "+e.known;
-      const days=adv?r.interest/adv:null;
-      const shown=days>0 && days<0.0001?days.toExponential(4):number(days);
-      result.short.push([...base,number(r.interest),r.start,r.volumes.length+"/"+r.sessions,r.calendar,r.basis,
-        number(adv),shown,reason ||
+      const series=JSON.stringify([r.source,r.id,r.universe,r.start,r.end]);
+      if(!shortEditions.has(series)) shortEditions.set(series,[]);
+      shortEditions.get(series).push([...base,number(r.interest),r.start,r.volumes.length+"/"+r.sessions,r.calendar,r.basis,
+        adv,days,reason ||
           "Local inputs reconciled · sessions "+evidence(r.sessionEvidence)+" · splits "+evidence(r.splitEvidence)]);
     } else if(r.kind==="otc") {
       check(["OTC equity","Listed off-exchange"].includes(r.market) && text(r.venue) &&
@@ -974,6 +991,24 @@ function activityRows(rows,cutoff) {
         && (r.volume===null || (Number.isFinite(r.volume) && r.volume>=0)) &&
         (r.issues===null || count(r.issues)));
       result.debt.push([...base,r.product,r.category,number(r.issues),number(r.volume),r.unit,r.sentiment??"Unreported"]);
+    }
+  }
+  // Preserve every disclosed edition. Arrival order is not publication
+  // order, and same-day records have no intraday revision identifier.
+  for(const versions of shortEditions.values()) {
+    versions.sort((a,b)=>b[3].localeCompare(a[3]) || b[4].localeCompare(a[4]));
+    const dates=new Set(), ambiguous=new Set();
+    for(const row of versions) {
+      if(dates.has(row[3])) ambiguous.add(row[3]);
+      dates.add(row[3]);
+    }
+    for(const row of versions) {
+      if(ambiguous.has(row[3])) {
+        row.splice(-3,3,"—","—","Unresolved publication · repeated date");
+      } else if(versions.length>1) {
+        row[row.length-1]=(row===versions[0]?"Latest supplied publication":"Earlier publication")+" · "+row.at(-1);
+      }
+      result.short.push(row);
     }
   }
   for (const versions of published.values()) {

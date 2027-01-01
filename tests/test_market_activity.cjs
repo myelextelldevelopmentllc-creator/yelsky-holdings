@@ -69,8 +69,8 @@ assert.throws(()=>calc({...ats,facilities:[ats.facilities[0],ats.facilities[0]]}
 assert.throws(()=>parse([ats,ats],base.known));
 ats.facilities[0].shares=null;
 assert.equal(calc(ats).at(-2),"—");
-short.volumes.forEach(v=>v.shares=0);
-assert.equal(calc(short).at(-1),"Zero volume");
+const zeroVolumes=short.volumes.map(v=>({...v,shares:0}));
+assert.equal(calc({...short,volumes:zeroVolumes}).at(-1),"Zero volume");
 assert.throws(()=>calc({...base,kind:"otc",market:"ATS"}));
 assert.throws(()=>calc({...base,kind:"debt",volume:-10}));
 console.log("ATS concentration, suppressed fields, volume windows, cutoffs, duplicates and market validation passed");
@@ -83,3 +83,35 @@ for (const [shares,trades,expected] of [
   assert.equal(row.at(-1),shares===null || trades===null?"Suppressed · partial":"Complete per input");
 }
 assert.deepEqual(Array.from(calc(ats).slice(7,10)),["200","6","—"]);
+
+// Keep the four-place display exact for ties, large counts and tiny ratios.
+function volumeWindow(interest, shares) {
+  return calc({...many, interest, basis:"raw", splitEvidence:{...many.splitEvidence,events:[]},
+    volumes:many.volumes.map(({date},i)=>({date,shares:shares[i]}))});
+}
+assert.deepEqual(Array.from(volumeWindow(70000,[10000000,13000000,17000000]).slice(-3,-1)),
+  ["13,333,333.3333","0.0053"]);
+assert.equal(volumeWindow(Number.MAX_SAFE_INTEGER,[2,3,9]).at(-2),"1,930,114,126,015,926.6429");
+assert.equal(volumeWindow(1,[1,1,Number.MAX_SAFE_INTEGER-2]).at(-3),"3,002,399,751,580,330.3333");
+assert.equal(volumeWindow(1,[40000,40000,40000]).at(-2),"2.5000e-5");
+assert.equal(volumeWindow(1,[10000,10000,10000]).at(-2),"0.0001");
+assert.throws(()=>calc({...short,volumes:[null]}),/Check dates, units, coverage or duplicates on row 1/);
+
+// Known date gates availability. A late copy cannot displace a newer publication.
+const revision={...short,published:"2026-01-06",known:"2026-01-06",interest:1200};
+const lagged={...short,known:"2026-01-07",interest:800};
+for(const rows of [[revision,lagged],[lagged,revision]]){
+  const early=parse(rows,"2026-01-06").short;
+  assert.equal(early.length,1);
+  assert.equal(early[0].at(-2),"6");
+  const all=parse(rows,"2026-01-07").short;
+  assert.equal(all[0][3],revision.published);
+  assert.match(all[0].at(-1),/Latest supplied publication/);
+  assert.match(all[1].at(-1),/Earlier publication/);
+}
+const collision=parse([short,lagged],"2026-01-07").short;
+assert.equal(collision.length,2);
+for(const row of collision){
+  assert.equal(row.at(-2),"—");
+  assert.match(row.at(-1),/Unresolved publication/);
+}
