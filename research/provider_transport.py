@@ -253,6 +253,8 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
                     raise TransportFailure('rate_limited') from None
                 reason = 'payload_too_large' if error.code == 413 else 'http_status'
                 raise TransportFailure(reason) from None
+            except (OSError, UnicodeError):
+                raise ProviderBlocked('response_incomplete') from None
             finally:
                 error.close()
         except (URLError, TimeoutError, OSError, UnicodeError,

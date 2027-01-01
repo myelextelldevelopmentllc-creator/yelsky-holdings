@@ -367,6 +367,17 @@ class SharedBudgetTests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderBlocked, 'request_pending'):
             self.dispatch(self.other, self.b, self.never)
 
+    def test_interrupted_http_error_headers_are_sanitized(self):
+        class Fault(dict):
+            def items(self):
+                raise OSError('private upstream detail')
+        def fail(request, timeout):
+            raise HTTPError(request.full_url, 429, 'private', Fault({'Retry-After':'20'}), None)
+        with self.assertRaisesRegex(ProviderBlocked, '^response_incomplete$'):
+            self.dispatch(self.first, self.a, fail)
+        with self.assertRaisesRegex(ProviderBlocked, 'request_pending'):
+            self.dispatch(self.other, self.b, self.never)
+
     def test_interrupted_response_enter_never_releases_account(self):
         class Fault(Response):
             def __enter__(self):
