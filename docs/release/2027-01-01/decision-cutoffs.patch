@@ -1,0 +1,84 @@
+--- a/research/brain_decision.js
++++ b/research/brain_decision.js
+@@ -3,3 +3,8 @@
+ let brainModelSource = null;
++function decisionDay(value) {
++  return typeof value==="string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
++    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
++}
+ function daysSince(date, asOf) {
++  if(!decisionDay(date) || !decisionDay(asOf)) return Infinity;
+   const current = Date.parse(asOf + "T00:00:00Z");
+@@ -73,3 +78,5 @@
+   const baseline = note.evaluation?.facts?.find(fact => fact.label === "Dated close");
+-  if (!note.review_date || !baseline?.date || !Number.isFinite(close?.close) || close.close <= 0 ||
++  if (![note.review_date,baseline?.date,close?.as_of,snapshot?.as_of].every(decisionDay) ||
++      close.as_of>snapshot.as_of || !Number.isFinite(baseline.value) || baseline.value<=0 ||
++      !Number.isFinite(close.close) || close.close<=0 ||
+       close.as_of < note.review_date || close.as_of <= baseline.date ||
+@@ -89,2 +96,14 @@
+
++// Use the entered decimals for the inclusive margin boundary. In binary
++// floating point 1 - 80/100 is smaller than 0.20.
++function decisionLimit(base,minimum) {
++  function decimal(n) {
++    const [mantissa,e="0"]=String(n).split("e");
++    const [whole,tail=""]=mantissa.split(".");
++    return [BigInt(whole+tail),tail.length-Number(e)];
++  }
++  const [b,bp]=decimal(base), [m,mp]=decimal(minimum);
++  const value=b*(10n**BigInt(mp)-m);
++  return Number(String(value)+"e"+String(-bp-mp));
++}
+ function brainFinancialCalculations(row, inputs) {
+@@ -102,3 +121,3 @@
+       Number.isFinite(inputs.minimumMargin) && inputs.minimumMargin >= 0 && inputs.minimumMargin <= 1
+-      ? inputs.base * (1 - inputs.minimumMargin) : null,
++      ? decisionLimit(inputs.base, inputs.minimumMargin) : null,
+     annualFcfYield: validCap ? ratio(annual.free_cash_flow, cap) : null,
+@@ -122,3 +141,3 @@
+   const price = row.market_price;
+-  if (!Number.isFinite(price?.close) || price.close <= 0 ||
++  if (!Number.isFinite(price?.close) || price.close <= 0 || price.as_of>snapshot.as_of ||
+       daysSince(price.as_of, inputs.today) > 5 || daysSince(price.as_of, inputs.today) < 0)
+@@ -128,6 +147,8 @@
+     gaps.push("The selected annual SEC period needs review.");
+-  if (row.quarterly_filing?.status !== "available" ||
+-      daysSince(row.quarterly_filing.period_end, snapshot.as_of) > 200)
++  const q=row.quarterly_filing;
++  if (q?.status !== "available" || !decisionDay(q.filed) ||
++      q.filed>=snapshot.as_of || q.period_end>q.filed || daysSince(q.period_end,snapshot.as_of)>200)
+     gaps.push("A recent eligible 10-Q must be reviewed for intervening changes.");
+-  if (row.trailing?.status !== "available")
++  if (row.trailing?.status !== "available" || !decisionDay(row.trailing.period_end) ||
++      row.trailing.period_end!==q?.period_end || !Number.isFinite(row.trailing.free_cash_flow))
+     gaps.push("Matching current and prior interim cash-flow periods are unavailable.");
+@@ -172,3 +193,3 @@
+       state = "WATCHLIST";
+-    else if (margin >= inputs.minimumMargin) state = "LONG_CANDIDATE";
++    else if (priceValue <= decisionLimit(inputs.base, inputs.minimumMargin)) state = "LONG_CANDIDATE";
+     else state = "WATCHLIST";
+--- a/tests/test_brain_decision.cjs
++++ b/tests/test_brain_decision.cjs
+@@ -16,5 +16,5 @@
+   ticker: 'TEST', period_end: '2026-09-30',
+   market_price: { close: 100, as_of: '2026-11-19', source: 'Fixture' },
+-  quarterly_filing: { status: 'available', period_end: '2026-09-30', accession: 'test-accession' },
++  quarterly_filing: { status: 'available', period_end: '2026-09-30', filed: '2026-10-28', accession: 'test-accession' },
+   trailing: { status: 'available', free_cash_flow: 1000000, period_end: '2026-09-30' },
+   metrics: { revenue: 10000000, operating_income: 2000000, free_cash_flow: 900000 },
+@@ -71,8 +71,10 @@
+ assert.equal(outcome(historical, row, snapshot).status, 'pending');
+ const later = { ...row, market_price: { close: 120, as_of: '2026-12-02', source: 'Fixture', adjustment_policy: 'unadjusted' } };
+-assert.equal(outcome(historical, later, { snapshot_id: 'later' }).status, 'observed');
+-assert.equal(outcome(historical, later, { snapshot_id: 'later' }).base_error_pct, -20);
+-assert.equal(outcome(historical, later, { snapshot_id: 'later' }).net_change_pct, 19.8);
+-assert.equal(outcome(historical, { ...later, market_price: { ...later.market_price, adjustment_policy: 'split_adjusted' } }, { snapshot_id: 'later' }).status, 'pending');
++assert.equal(outcome(historical, later, { snapshot_id: 'later' }).status, 'pending');
++assert.equal(outcome(historical, later, snapshot).status, 'pending');
++assert.equal(outcome(historical, later, { snapshot_id: 'later', as_of: '2026-12-03' }).status, 'observed');
++assert.equal(outcome(historical, later, { snapshot_id: 'later', as_of: '2026-12-03' }).base_error_pct, -20);
++assert.equal(outcome(historical, later, { snapshot_id: 'later', as_of: '2026-12-03' }).net_change_pct, 19.8);
++assert.equal(outcome(historical, { ...later, market_price: { ...later.market_price, adjustment_policy: 'split_adjusted' } }, { snapshot_id: 'later', as_of: '2026-12-03' }).status, 'pending');
+
+ assert.equal(learn(outcomes, .6).value, .6);
