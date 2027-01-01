@@ -1,0 +1,12 @@
+--- a/research/design.css
++++ b/research/design.css
+@@ -3619,2 +3619,9 @@
+ [data-graphite] .main .tablewrap {border-radius:1px;max-width:100%;overflow:auto}
++[data-graphite] #evidence-tables .tablewrap {max-height:min(58vh,40rem);overflow:auto}
++[data-graphite] #evidence-tables .terminal-table :is(th,td):nth-child(4) {text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
++[data-graphite] #evidence-tables .terminal-table th {position:sticky;top:0;z-index:2;background:var(--surface-2)}
++@media print {
++  [data-graphite] #evidence-tables .tablewrap {max-height:none;overflow:visible}
++  [data-graphite] #evidence-tables .terminal-table th {position:static}
++}
+ [data-graphite] .main a:not(.identity,.btn,.active) {color:var(--accent)}
