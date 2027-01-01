@@ -1,0 +1,9 @@
+--- a/research/global_economy.js
++++ b/research/global_economy.js
+@@ -22,2 +22,6 @@
+       seen.add(key);
++      // A disclosed future change cannot retire today's relationship.
++      // Apply the exclusive end only after choosing the latest effective
++      // revision, so an expired correction never revives an older claim.
++      if (r.start>through) continue;
+       if (!groups.has(r.id)||groups.get(r.id).known<r.known) groups.set(r.id,r);
