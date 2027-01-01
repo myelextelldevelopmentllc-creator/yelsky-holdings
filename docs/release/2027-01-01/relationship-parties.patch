@@ -1,32 +1,64 @@
 --- a/research/terminal.js
 +++ b/research/terminal.js
-@@ -3723,2 +3723,15 @@
+@@ -3715,2 +3715,14 @@
+
++// Only reviewed accession/document pairs in issuer_relationships.json
++// carry an issuer and a relationship type. Joint filers and filing agents
++// make accession prefixes unsuitable for that purpose.
++const relationshipDocuments=new Map([
++  ["0001628280-26-010047/ko-20251231.htm","0000021344/competition"],
++  ["0000077476-26-000007/pep-20251227.htm","0000077476/competition"],
++  ["0001490281-17-000081/form8-kxauditorchange.htm","0001490281/auditor"],
++  ["0001490281-18-000018/groupon201710-k.htm","0001490281/auditor"],
++  ["0000950170-25-021272/pld-ex21_1.htm","0001045609/subsidiaries"],
++  ["0001193125-26-051453/pld-ex21_1.htm","0001045609/subsidiaries"],
++  ["0001193125-26-051453/R17.htm","0001045609/ventures"],
++]);
+ function issuerRelationships(records,before,through) {
+@@ -3723,2 +3735,3 @@
    const percent=x=>Number.isFinite(x) && x>=0 && x<=100;
-+  // Reviewed document identities in issuer_relationships.json. The filing
-+  // agent is not the issuer. Joint filings can include multiple documents,
-+  // so never assign a document on the basis of an accession prefix alone.
-+  const owners=new Map([
-+    ["0001628280-26-010047/ko-20251231.htm","0000021344"],
-+    ["0000077476-26-000007/pep-20251227.htm","0000077476"],
-+    ["0001490281-17-000081/form8-kxauditorchange.htm","0001490281"],
-+    ["0001490281-18-000018/groupon201710-k.htm","0001490281"],
-+    ["0000950170-25-021272/pld-ex21_1.htm","0001045609"],
-+    ["0001193125-26-051453/pld-ex21_1.htm","0001045609"],
-+    ["0001193125-26-051453/R17.htm","0001045609"]
-+  ]);
 +  const legalName=value=>value.normalize("NFKC").toLowerCase().replace(/[.,\s]+/g,"");
    const unique=new Set(), prior=new Map();
-@@ -3729,2 +3742,4 @@
+@@ -3729,2 +3742,7 @@
        day(period) && period<=r.filed && (r.form==="10-K" || (kind==="auditor" && r.form==="8-K")));
-+    const owner=owners.get(r.accession+"/"+r.document);
-+    valid(!owner || owner===cik);
++    const owner=relationshipDocuments.get(r.accession+"/"+r.document);
++    // An unseen filing cannot authorize a new edge. Preserve other filings
++    // and the existing unmatched-comparison notice for a missing edition.
++    if(!owner) continue;
++    valid(owner===cik+"/"+kind);
      const key=[cik,kind,period].join("/");
-@@ -3778,3 +3793,3 @@
+@@ -3778,3 +3796,3 @@
      } else if(kind==="subsidiaries") {
 -      valid(text(r.direct) && r.direct!==item.issuer && count(r.domestic) && count(r.foreign) &&
 +      valid(text(r.direct) && legalName(r.direct)!==legalName(item.issuer) && count(r.domestic) && count(r.foreign) &&
          Array.isArray(r.entities) && r.entities.length>0);
-@@ -3784,2 +3799,3 @@
+@@ -3784,2 +3802,3 @@
            (e.length===4 && ["domestic","foreign","all"].includes(e[2]) && count(e[3]))));
 +        valid(![r.direct,item.issuer].some(parent=>legalName(parent)===legalName(e[0])));
          const group=e[2]||"named",old=groups.get(e[0]);
+--- a/tests/test_brain_tools.cjs
++++ b/tests/test_brain_tools.cjs
+@@ -18,5 +18,5 @@
+   read("fmp_research.js"),read("terminal_shell.js"),read("indicators.js"),
+   brain.slice(brain.indexOf("function validBrainReviewDate("),brain.indexOf("function initBrainSearchScope(")),
+-  "({citation:brainSecCitation,valid:validBrainIndex,corpus:brainFiledEvidence, run:typeof runBrainTool==='function' && runBrainTool," +
++  "({documents:relationshipDocuments,citation:brainSecCitation,valid:validBrainIndex,corpus:brainFiledEvidence, run:typeof runBrainTool==='function' && runBrainTool," +
+     "parse:typeof brainToolRequest==='function' && brainToolRequest})"
+ ].join("\n"), context);
+@@ -207,4 +207,10 @@
+     document:"secondary.htm",period:"2025-12-28"};
+   data.issuer_relationships.push(extra);
++  // An additional document cannot authorize itself. Only the synthetic
++  // test registry gains this reviewed joint-filer entry for the positive case.
++  const beforeReview=ask("Relationships Coca-Cola",before,data);
++  assert.equal(beforeReview.facts.length,2);
++  assert.equal(beforeReview.inferences.length,1);
++  api.documents.set(extra.accession+"/"+extra.document,extra.cik+"/"+extra.kind);
+   const graph=ask("Relationships Coca-Cola",before,data);
+   assert.equal(graph.facts.length,3);
+@@ -215,4 +221,5 @@
+   extra.filed="2026-01-28";
+   assert.equal(ask("Relationships Coca-Cola",before,data).status,"unavailable");
++  api.documents.delete(extra.accession+"/"+extra.document);
+   data.issuer_relationships.pop();
+   data.rows.push({reported_shares:{accession:extra.accession,filed:"2026-01-28"}});

@@ -11,6 +11,8 @@ for(const record of records) {
   for(const cik of Object.keys(api.relationshipIssuers).filter(c=>c!==record.cik)){
     assert.throws(()=>run([{...record,cik}]));count++;
   }
+  assert.equal(run([{...record,document:"replacement.htm",cik:"0001490281"}]).length,0);count++;
+  assert.throws(()=>run([{...record,kind:record.kind==="ventures"?"competition":"ventures"}]));count++;
   if(record.kind!=="subsidiaries") continue;
   for(const parent of [record.direct,api.relationshipIssuers[record.cik]]){
     for(const alias of [parent,parent.toUpperCase(),parent.toLowerCase().replace(/[.,]/g,"")]){
