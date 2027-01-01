@@ -71,7 +71,17 @@ def audit(browser, mode, sheet):
         start = read()
         links = wrap.get_by_role('link')
         expect(links.first).to_be_visible()
-        links.first.focus()
+        panel.get_by_text("Export SEC table", exact=True).focus()
+        page.keyboard.press("Tab")
+        expect(links.first).to_be_focused()
+        page.keyboard.press("ArrowDown")
+        page.wait_for_timeout(240)
+        page.keyboard.press("Tab")
+        page.keyboard.press("Shift+Tab")
+        expect(links.first).to_be_focused()
+        gap = links.first.evaluate("""a=>a.getBoundingClientRect().top-
+            a.closest('table').querySelector('thead th:last-child').getBoundingClientRect().bottom""")
+        start["focusGap"] = gap
         for _ in range(links.count()-1):
             page.keyboard.press('Tab')
         expect(links.last).to_be_focused()
@@ -100,5 +110,5 @@ for before, after in zip(receipt['baseline']['widths'],receipt['proposal']['widt
     assert a['label']=='Value' and a['values']==b['values']==before['start']['values']
     assert a['align'] and not a['overflow'] and not b['overflow']
     assert a['position']==b['position']=='sticky' and abs(a['top']-b['top'])<=1
-    assert a['limit']>0 and b['scroll']>0
+    assert a['limit']>0 and b['scroll']>0 and a['focusGap']>=0
     assert p['position']=='static' and p['max']=='none'
