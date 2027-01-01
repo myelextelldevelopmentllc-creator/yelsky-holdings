@@ -61,12 +61,15 @@ class RelationshipBounds(unittest.TestCase):
             const state={focal:e.target.cik,depth:1,direction:'in',cutoff:at};
             const size=reviewedThrough=>q.snapshot([e],{...state,reviewedThrough}).size;
             for (const key of ['observed_at','reviewed_at','valid_from','valid_until']) {
-              for (const value of [at,[at],{},false]) {
+              for (const value of [at,[at],{},false,"","malformed"]) {
                 const invalid={...e,[key]:value};
                 assert.equal(q.reviewedDecision(invalid),false);
                 assert.equal(q.snapshot([invalid],{...state,reviewedThrough:at+1}).size,0);
               }
             }
+            const inverted={...e,valid_from:e.reviewed_at,valid_until:e.observed_at};
+            assert.equal(q.reviewedDecision(inverted),false);
+            assert.equal(q.snapshot([inverted],{...state,reviewedThrough:at+1}).size,0);
             assert.equal(size(at),0);
             assert.equal(size(at+1),1);
             assert.equal(q.reviewedDecision({...e, observed_at:'2026-03-03T12:00:00.000002Z'}),false);
