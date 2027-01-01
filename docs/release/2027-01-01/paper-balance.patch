@@ -1,0 +1,123 @@
+--- a/research/terminal_math.js
++++ b/research/terminal_math.js
+@@ -188,54 +188,76 @@
+   function ledger(trades, quotes) {
+     const holdings = new Map();
+-    let cash = 0;
++    // Preserve the recorded decimals. A fixed absolute epsilon can authorize
++    // sales out of an empty account, and can hide a small fee on a large buy.
++    function decimal(value) {
++      const [digits, exponent = "0"] = String(value).split("e");
++      const fraction = digits.split(".")[1] || "";
++      return { units: BigInt(digits.replace(".", "")), scale: fraction.length - Number(exponent) };
++    }
++    const rows = [];
++    let sharesScale = 0, priceScale = 0;
+     for (const t of trades) {
+       if (
+         !["buy", "sell", "deposit", "withdraw"].includes(t.side) ||
+-        !finite(t.price) ||
+-        t.price <= 0 ||
+-        !finite(t.quantity) ||
+-        t.quantity <= 0 ||
+-        !finite(t.fee) ||
+-        t.fee < 0
+-      )
+-        throw Error("Invalid paper transaction.");
+-      if (t.side === "deposit") {
+-        cash += t.price;
++        !finite(t.price) || t.price <= 0 ||
++        !finite(t.quantity) || t.quantity <= 0 ||
++        !finite(t.fee) || t.fee < 0
++      ) throw Error("Invalid paper transaction.");
++      const q = decimal(t.quantity), p = decimal(t.price), f = decimal(t.fee);
++      rows.push({side:t.side, key:t.key, q, p, f});
++      sharesScale = Math.max(sharesScale, q.scale);
++      priceScale = Math.max(priceScale, p.scale, f.scale);
++    }
++    // A partial sale allocates average cost to the nearest subunit, with
++    // 18 extra places beyond the finest product. A final sale clears it.
++    const moneyScale = sharesScale + priceScale + 18;
++    const at = (x, scale) => x.units * 10n ** BigInt(scale - x.scale);
++    function number(units, scale = moneyScale) {
++      const value = Number(units + "e-" + scale);
++      if (!finite(value) || (value === 0 && units !== 0n))
++        throw Error("Transaction amount exceeds numeric limits.");
++      return value;
++    }
++    let balance = 0n;
++    for (const {side, key, q, p, f} of rows) {
++      if (side === "deposit" || side === "withdraw") {
++        const amount = at(p, moneyScale);
++        if (side === "withdraw" && amount > balance) throw Error("Withdrawal exceeds cash.");
++        balance += side === "deposit" ? amount : -amount;
++        number(balance);
+         continue;
+       }
+-      if (t.side === "withdraw") {
+-        if (t.price > cash) throw Error("Withdrawal exceeds cash.");
+-        cash -= t.price;
+-        continue;
+-      }
+-      const h = holdings.get(t.key) || { quantity: 0, cost: 0, realized: 0 };
+-      if (t.side === "buy") {
+-        const cost = t.quantity * t.price + t.fee;
+-        if (!finite(cost))
+-          throw Error("Transaction amount exceeds numeric limits.");
+-        if (cost > cash + 1e-8) throw Error("Insufficient paper cash.");
+-        cash -= cost;
+-        h.quantity += t.quantity;
+-        h.cost += cost;
++      const h = holdings.get(key) || { quantity: 0n, cost: 0n, realized: 0n };
++      const quantity = at(q, sharesScale), fee = at(f, moneyScale);
++      const gross = quantity * at(p, moneyScale - sharesScale);
++      number(gross);
++      if (side === "buy") {
++        if (gross + fee > balance) throw Error("Insufficient paper cash.");
++        balance -= gross + fee;
++        h.quantity += quantity;
++        h.cost += gross + fee;
+       } else {
+-        if (t.quantity > h.quantity + 1e-8)
+-          throw Error("Sell exceeds paper holdings.");
+-        const basis = h.cost * (t.quantity / h.quantity),
+-          proceeds = t.quantity * t.price - t.fee;
+-        if (!finite(proceeds) || proceeds < 0)
+-          throw Error("Invalid net paper proceeds.");
++        if (quantity > h.quantity) throw Error("Sell exceeds paper holdings.");
++        if (fee > gross) throw Error("Invalid net paper proceeds.");
++        const basis = (h.cost * quantity + h.quantity / 2n) / h.quantity;
+         h.cost -= basis;
+-        h.quantity -= t.quantity;
+-        h.realized += proceeds - basis;
+-        cash += proceeds;
+-      }
+-      holdings.set(t.key, h);
+-    }
++        h.quantity -= quantity;
++        h.realized += gross - fee - basis;
++        balance += gross - fee;
++      }
++      number(balance);
++      number(h.quantity, sharesScale);
++      holdings.set(key, h);
++    }
++    const cash = number(balance);
+     let knownValue = 0,
+       missing = 0;
+-    const positions = [...holdings].map(([key, h]) => {
++    const positions = [...holdings].map(([key, raw]) => {
++      const h = {quantity:number(raw.quantity, sharesScale), cost:number(raw.cost), realized:number(raw.realized)};
+       const q = quotes.get(key),
+         price = finite(q?.close) && q.close > 0 ? q.close : null,
+         value = price === null ? null : price * h.quantity;
++      if (value !== null && (!finite(value) || (h.quantity > 0 && value === 0)))
++        throw Error("Position value exceeds numeric limits.");
+       if (h.quantity > 0) {
+         if (value === null) missing++;
+@@ -251,4 +273,5 @@
+       };
+     });
++    if (!finite(cash + knownValue)) throw Error("Paper equity exceeds numeric limits.");
+     return {
+       cash,

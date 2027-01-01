@@ -1,0 +1,61 @@
+--- a/research/graphite.js
++++ b/research/graphite.js
+@@ -991,18 +991,45 @@
+   let wealth=1, unhedged=1, hedge=1, drift=1, portfolio=0, benchmark=0, costs=0, turns=0;
+   const path=[];
++  // Subtracting nearly equal floating moments can erase a genuine spread.
++  // Use the exact represented decimals at one common scale. Rolling sums
++  // avoid a 252-session rescan on each of up to 10,000 observations.
++  let scale = 0;
++  function decimal(x) {
++    if (!Number.isFinite(x)) throw Error("Invalid return.");
++    const [mantissa, exponent = "0"] = String(x).split("e");
++    const places = (mantissa.split(".")[1] || "").length - Number(exponent);
++    scale = Math.max(scale, places);
++    return {units:BigInt(mantissa.replace(".", "")), places};
++  }
++  const values = data.map(p => [decimal(p.r), decimal(p.b)]);
++  const units = x => x.units * 10n ** BigInt(scale-x.places);
++  const points = values.map(([r,b]) => [units(r),units(b)]);
++  function ratio(n,d) {
++    if (n === 0n) return 0;
++    const magnitude = n < 0n ? -n : n;
++    const shift = 19 + String(d).length - String(magnitude).length;
++    const digits = shift >= 0 ? magnitude * 10n ** BigInt(shift) / d :
++      magnitude / (d * 10n ** BigInt(-shift));
++    const value = Number(digits + "e" + (-shift));
++    if (!Number.isFinite(value) || value === 0) throw Error("Return ratio exceeds numeric range.");
++    return n < 0n ? -value : value;
++  }
++  const n = BigInt(lookback);
++  let sr=0n, sb=0n, srr=0n, sbb=0n, srb=0n;
++  function update([r,b], sign) {
++    sr+=sign*r; sb+=sign*b;
++    srr+=sign*r*r; sbb+=sign*b*b; srb+=sign*r*b;
++  }
++  for(let k=0;k<lookback;k++) update(points[k],1n);
+   for(let i=lookback;i<data.length;i++) {
+-    let mr=0, mb=0, cov=0, vr=0, vb=0;
+-    for(let k=i-lookback;k<i;k++) {mr+=data[k].r;mb+=data[k].b;}
+-    mr/=lookback;
+-    mb/=lookback;
+-    for(let k=i-lookback;k<i;k++) {
+-      const ar=data[k].r-mr, ab=data[k].b-mb;
+-      cov+=ar*ab;
+-      vr+=ar*ar;
+-      vb+=ab*ab;
+-    }
+-    const spread=vr+vb-2*cov;
+-    const pct=spread>1e-16?Math.max(0,Math.min(1,(vb-cov)/spread)):null;
+-    const beta=vb>1e-16?cov/vb:null;
++    if(i>lookback) {
++      update(points[i-lookback-1],-1n);
++      update(points[i-1],1n);
++    }
++    const vr=n*srr-sr*sr, vb=n*sbb-sb*sb, cov=n*srb-sr*sb;
++    const spread=vr+vb-2n*cov;
++    const numerator=vb-cov;
++    const pct=spread===0n ? null : numerator<=0n ? 0 : numerator>=spread ? 1 : ratio(numerator,spread);
++    const beta=vb===0n ? null : ratio(cov,vb);
+     // If the spread has zero variance all weights tie. Avoid hypothetical trading.
+     const w=pct??drift, turn=Math.abs(w-drift);
