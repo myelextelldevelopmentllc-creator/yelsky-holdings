@@ -268,5 +268,103 @@ class TransportTests(unittest.TestCase):
                 self.assertEqual(calls, ['POST'])
 
 
+class SharedBudgetTests(unittest.TestCase):
+    def setUp(self):
+        from research.provider_control import SharedBudget
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = tmp.name + '/authority.sqlite'
+        self.first, self.other = self.connection(), self.connection()
+        self.a = SharedBudget(self.connection(self.path), 'group-a', 4)
+        self.b = SharedBudget(self.connection(self.path), 'group-a', 4)
+        self.clock = NOW
+
+    def connection(self, name=':memory:'):
+        db = sqlite3.connect(name)
+        self.addCleanup(db.close)
+        return db
+
+    def dispatch(self, db, budget, opener, policy=POLICY):
+        review = replace(REVIEW, policy_id=policy.policy_id)
+        return fetch_json(db, policy, review, clock=lambda: self.clock, opener=opener,
+                          shared_budget=budget, source_names={'Fixture'}, pause=lambda _: None)
+
+    def never(self, *args, **kwargs):
+        self.fail('unexpected callback')
+
+    def ok(self, *args, **kwargs):
+        return Response()
+
+    def test_cross_store_hold_until_response_time_deadline(self):
+        def throttle(request, timeout):
+            self.clock += timedelta(seconds=3)
+            raise HTTPError(request.full_url, 429, 'hidden', {'Retry-After': '9'}, None)
+        policy = replace(POLICY, expires_at=NOW + timedelta(days=3))
+        self.clock = NOW + timedelta(days=1, seconds=-2)
+        with self.assertRaisesRegex(TransportFailure, 'rate_limited'):
+            self.dispatch(self.first, self.a, throttle, policy)
+        deadline = self.clock + timedelta(seconds=9)
+        self.clock = deadline - timedelta(microseconds=1)
+        for candidate in [policy, replace(policy, policy_id='another-endpoint')]:
+            with self.assertRaisesRegex(ProviderBlocked, 'retry_after'):
+                self.dispatch(self.other, self.b, self.never, candidate)
+        self.assertFalse(self.other.in_transaction)
+        self.assertFalse(self.b.connection.in_transaction)
+        self.dispatch(self.other, replace(self.b, account_id='group-b'), self.ok, policy)
+        self.clock = deadline
+        self.dispatch(self.other, self.b, self.ok, policy)
+        self.assertEqual(self.other.execute('SELECT count(*) FROM provider_request_audit').fetchone()[0], 2)
+
+    def test_retry_charged_across_stores_and_account_limit(self):
+        calls = []
+        def retry_once(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                raise TimeoutError()
+            return Response()
+        self.dispatch(self.first, self.a, retry_once)
+        self.assertEqual(len(calls), 2)
+        with self.assertRaisesRegex(ProviderBlocked, 'daily_budget_exhausted'):
+            self.dispatch(self.other, self.b, self.never)
+        self.dispatch(self.other, self.b, self.ok, replace(POLICY, policy_id='two'))
+        self.dispatch(self.first, self.a, self.ok, replace(POLICY, policy_id='three'))
+        with self.assertRaisesRegex(ProviderBlocked, 'daily_budget_exhausted'):
+            self.dispatch(self.other, self.b, self.never, replace(POLICY, policy_id='four'))
+        self.assertEqual(self.other.execute('SELECT count(*) FROM provider_request_audit').fetchone()[0], 1)
+
+    def test_invalid_ledgers_do_not_fall_back(self):
+        for budget in [replace(self.a, account_id=''), replace(self.a, connection=self.connection()),
+                       replace(self.a, daily_requests=True), replace(self.a, daily_requests=0)]:
+            with self.assertRaises(ProviderBlocked):
+                self.dispatch(self.first, budget, self.never)
+        self.a.connection.execute('BEGIN')
+        with self.assertRaises(ProviderBlocked):
+            self.dispatch(self.first, self.a, self.never)
+        self.assertTrue(self.a.connection.in_transaction)
+        self.a.connection.rollback()
+        self.a.connection.close()
+        with self.assertRaises(ProviderBlocked):
+            self.dispatch(self.first, self.a, self.never)
+        self.assertFalse(self.first.in_transaction)
+
+    def test_clock_and_ceiling_changes_do_not_reset_group(self):
+        self.dispatch(self.first, self.a, self.ok)
+        self.clock -= timedelta(microseconds=1)
+        with self.assertRaisesRegex(ProviderBlocked, 'clock_regression'):
+            self.dispatch(self.other, self.b, self.never)
+        self.clock = NOW
+        with self.assertRaisesRegex(ProviderBlocked, 'budget_limit_changed'):
+            self.dispatch(self.other, replace(self.b, daily_requests=5), self.never)
+        self.dispatch(self.other, self.b, self.ok)
+        with self.assertRaisesRegex(ProviderBlocked, 'daily_budget_exhausted'):
+            self.dispatch(self.first, self.a, self.never)
+
+    def test_no_default_network_path_without_meter(self):
+        from unittest.mock import patch
+        with patch('research.provider_transport.build_opener', side_effect=self.never):
+            with self.assertRaisesRegex(ProviderBlocked, 'shared_budget_required'):
+                self.dispatch(self.first, None, None)
+
+
 if __name__ == '__main__':
     unittest.main()

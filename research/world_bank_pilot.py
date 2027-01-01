@@ -73,7 +73,7 @@ def normalize(payload, *, retrieved_at):
     return output
 
 
-def run_pilot(db, *, policy=POLICY, opener=None, clock=None):
+def run_pilot(db, *, policy=POLICY, opener=None, clock=None, shared_budget=None):
     """Return internal status. No raw payload or upstream exception is exported."""
     if policy != SAMPLE_POLICY:
         return {'status': 'blocked', 'reason': 'policy_mismatch', 'source': 'World Bank'}
@@ -84,7 +84,7 @@ def run_pilot(db, *, policy=POLICY, opener=None, clock=None):
         review = REVIEW
         result = fetch_json(db, policy, review,
                             query={'format':'json','per_page':'10','page':'1'},
-                            opener=opener, clock=clock)
+                            opener=opener, clock=clock, shared_budget=shared_budget)
         rows = normalize(result, retrieved_at=result['retrieved_at'])
         return {'status': 'available', 'source': 'World Bank', 'rows': rows,
                 'retrieved_at': result['retrieved_at'], 'review_version': result['review_version'],
@@ -96,9 +96,9 @@ def run_pilot(db, *, policy=POLICY, opener=None, clock=None):
                 'source': 'World Bank'}
 
 
-def refresh_pilot(db, cache_path, *, policy=POLICY, opener=None, clock=None):
+def refresh_pilot(db, cache_path, *, policy=POLICY, opener=None, clock=None, shared_budget=None):
     """Refresh one page into private research cache; failures preserve prior cache."""
-    result = run_pilot(db, policy=policy, opener=opener, clock=clock)
+    result = run_pilot(db, policy=policy, opener=opener, clock=clock, shared_budget=shared_budget)
     if result['status'] != 'available' or policy.policy_id != SAMPLE_POLICY.policy_id:
         return result
     meta_rows = db.execute('PRAGMA table_info(provider_pilot_observations)').fetchall()

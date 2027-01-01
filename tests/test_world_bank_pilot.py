@@ -51,6 +51,19 @@ class PilotTests(unittest.TestCase):
                                opener=lambda *a, **k: self.fail('network'))
             self.assertEqual(result['status'], 'blocked')
 
+    def test_shared_meter_never_extends_scoped_review(self):
+        from research.provider_control import SharedBudget
+        from research.world_bank_pilot import sample_policy
+        from tempfile import TemporaryDirectory
+        from contextlib import closing
+        policy = sample_policy()
+        with TemporaryDirectory() as folder, closing(sqlite3.connect(folder+'/ledger.db')) as meter:
+            group = SharedBudget(meter, 'official-series', 3)
+            result = run_pilot(self.db, policy=policy, shared_budget=group, clock=lambda: policy.expires_at,
+                               opener=lambda *a, **k: self.fail('expired review'))
+            self.assertEqual(result['reason'], 'review_expired')
+            self.assertFalse(meter.execute('SELECT name FROM sqlite_master').fetchall())
+
     def test_synthetic_sample_and_missing_value(self):
         from research.world_bank_pilot import sample_policy
         policy = sample_policy()

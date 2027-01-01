@@ -93,12 +93,14 @@ def _finite_number(text):
 
 
 def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', purpose=None, source_names=None,
-               opener=None, clock=None, pause=None):
+               opener=None, clock=None, pause=None, shared_budget=None):
     """Fetch small JSON over a reviewed GET or POST; return data and provenance.
 
     source_names defaults to the canonical on-disk registry. Redirects are
     disabled in the default opener. Injected openers are
     for isolated tests and must implement the same no-redirect contract.
+    Default transport requires a shared quota meter. Passing an opener with
+    no shared meter is the original synthetic test harness only.
     """
     source_names = registered_sources() if source_names is None else source_names
     if (review.policy_id != policy.policy_id or review.source != policy.source
@@ -165,13 +167,16 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
             raise ProviderBlocked('body_too_large')
         body_hash = hashlib.sha256(body_bytes).hexdigest()
     url = policy.url + ('?' + urlencode(sorted(query.items())) if query else '')
-    opener = opener or build_opener(_NoRedirect()).open
+    if opener is None:
+        if shared_budget is None:
+            raise ProviderBlocked('shared_budget_required')
+        opener = build_opener(_NoRedirect()).open
     clock = clock or (lambda: datetime.now(timezone.utc))
     pause = pause or time.sleep
     for attempt in range(review.max_attempts):
         observed = clock()
         reserve_request(db, policy, url=policy.url, purpose=purpose or policy.purpose,
-                        method=method, request_hash=body_hash, now=observed)
+                        method=method, request_hash=body_hash, now=observed, shared_budget=shared_budget)
         try:
             headers = {'Accept': 'application/json'}
             if body_bytes is not None:
@@ -180,7 +185,8 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
                         timeout=timeout) as response:
                 status = response.getcode()
                 if status == 429:
-                    defer_requests(db, policy.policy_id, _retry_deadline(response.headers, clock()))
+                    defer_requests(db, policy.policy_id, _retry_deadline(response.headers, clock()),
+                                   shared_budget=shared_budget)
                     raise TransportFailure('rate_limited')
                 if status != 200:
                     raise TransportFailure('http_status')
@@ -202,7 +208,8 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
         except HTTPError as error:
             try:
                 if error.code == 429:
-                    defer_requests(db, policy.policy_id, _retry_deadline(error.headers, clock()))
+                    defer_requests(db, policy.policy_id, _retry_deadline(error.headers, clock()),
+                                   shared_budget=shared_budget)
                     raise TransportFailure('rate_limited') from None
                 reason = 'payload_too_large' if error.code == 413 else 'http_status'
                 raise TransportFailure(reason) from None

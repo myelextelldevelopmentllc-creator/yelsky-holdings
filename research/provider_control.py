@@ -3,6 +3,7 @@
 Reservations must use a dedicated SQLite connection, commit before dispatch and
 remain charged after failures. Existing legacy connectors do not use this yet.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 import csv
 from datetime import datetime, timezone
@@ -117,16 +118,100 @@ def load_endpoint_policy(policy_id, *, root=None):
         raise ProviderBlocked('invalid_policy_registry') from None
 
 
+@dataclass(frozen=True)
+class SharedBudget:
+    """Private, persistent meter shared by every client of a quota group.
+
+    The service supplies a stable non-secret account alias and a dedicated
+    SQLite connection to the same ledger in all processes. The alias is
+    independent of the endpoint and never comes from a browser request.
+    """
+    connection: sqlite3.Connection
+    account_id: str
+    daily_requests: int
+
+
+@contextmanager
+def _account_transaction(shared, local):
+    if (not isinstance(shared, SharedBudget)
+            or not isinstance(shared.connection, sqlite3.Connection)
+            or not isinstance(shared.account_id, str)
+            or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', shared.account_id)
+            or type(shared.daily_requests) is not int
+            or not 0 < shared.daily_requests <= 2**63-1):
+        raise ProviderBlocked('invalid_shared_budget')
+    meter = shared.connection
+    try:
+        if meter is local or meter.in_transaction:
+            raise ProviderBlocked('dedicated_connection_required')
+        path = meter.execute('PRAGMA database_list').fetchone()[2]
+        if not path or path == local.execute('PRAGMA database_list').fetchone()[2]:
+            raise ProviderBlocked('invalid_shared_budget')
+        meter.execute('BEGIN IMMEDIATE')
+        try:
+            meter.execute('CREATE TABLE IF NOT EXISTS provider_account_gate ('
+                          'account TEXT PRIMARY KEY, until_utc TEXT, last_utc TEXT)')
+            meter.execute('CREATE TABLE IF NOT EXISTS provider_account_usage ('
+                          'account TEXT NOT NULL, day TEXT NOT NULL, policy TEXT NOT NULL, '
+                          'ceiling INTEGER NOT NULL, used INTEGER NOT NULL, '
+                          'PRIMARY KEY(account,day,policy))')
+            yield meter
+            meter.commit()
+        except BaseException:
+            meter.rollback()
+            raise
+    except sqlite3.Error:
+        raise ProviderBlocked('shared_budget_unavailable') from None
+
+
+def _reserve_shared(shared, local, policy, now):
+    stamp, day = now.isoformat(timespec='microseconds'), now.date().isoformat()
+    with _account_transaction(shared, local) as meter:
+        key = shared.account_id
+        gate = meter.execute('SELECT until_utc,last_utc FROM provider_account_gate '
+                             'WHERE account=?', (key,)).fetchone()
+        if gate:
+            if gate[0] is not None and stamp < gate[0]:
+                raise ProviderBlocked('retry_after')
+            if gate[1] is not None and stamp < gate[1]:
+                raise ProviderBlocked('clock_regression')
+        # The empty policy ID is the account total. Policy IDs have already
+        # passed validation and cannot collide with this sentinel.
+        for code, ceiling in (('', shared.daily_requests), (policy.policy_id, policy.daily_requests)):
+            meter.execute('INSERT OR IGNORE INTO provider_account_usage VALUES (?,?,?,?,0)',
+                          (key, day, code, ceiling))
+            recorded, used = meter.execute(
+                'SELECT ceiling,used FROM provider_account_usage WHERE account=? AND day=? AND policy=?',
+                (key, day, code)).fetchone()
+            if recorded != ceiling:
+                raise ProviderBlocked('budget_limit_changed')
+            if used >= ceiling:
+                raise ProviderBlocked('daily_budget_exhausted')
+            meter.execute('UPDATE provider_account_usage SET used=used+1 '
+                          'WHERE account=? AND day=? AND policy=?', (key, day, code))
+        meter.execute('INSERT INTO provider_account_gate(account,last_utc) VALUES (?,?) '
+                      'ON CONFLICT(account) DO UPDATE SET last_utc=excluded.last_utc', (key, stamp))
+
+
+def _defer_shared(shared, local, deadline):
+    with _account_transaction(shared, local) as meter:
+        meter.execute("INSERT INTO provider_account_gate(account,until_utc) VALUES (?,?) "
+                      "ON CONFLICT(account) DO UPDATE SET until_utc="
+                      "max(coalesce(until_utc,''),excluded.until_utc)", (shared.account_id, deadline))
+
+
 def _cooldown_table(db):
     db.execute('CREATE TABLE IF NOT EXISTS provider_retry_after ('
                'policy_id TEXT PRIMARY KEY, until_utc TEXT NOT NULL)')
 
 
-def defer_requests(db, policy_id, until):
+def defer_requests(db, policy_id, until, *, shared_budget=None):
     """Share the longest known cooldown with all callers on this budget DB."""
     if db.in_transaction:
         raise ProviderBlocked('dedicated_connection_required')
     deadline = _utc(until).isoformat(timespec='microseconds')
+    if shared_budget is not None:
+        _defer_shared(shared_budget, db, deadline)
     db.execute('BEGIN IMMEDIATE')
     try:
         _cooldown_table(db)
@@ -139,13 +224,14 @@ def defer_requests(db, policy_id, until):
         raise
 
 
-def reserve_request(db, policy, *, url, purpose, method='GET', request_hash=None, now=None):
+def reserve_request(db, policy, *, url, purpose, method='GET', request_hash=None, now=None,
+                    shared_budget=None):
     """Reserve one exact GET or reviewed POST request before any provider call.
 
     Endpoint URL includes no query or credentials. A future transport must build
     only reviewed query parameters, disable redirects, bound bytes/time, and
     reserve every retry. This function alone is not a transport or activation.
-    The daily limit is per policy ID in this database, not account-wide metering.
+    The optional shared ledger adds account and policy caps across client databases.
     """
     now = _utc(now if now is not None else datetime.now(timezone.utc))
     if policy.enabled is not True:
@@ -168,7 +254,7 @@ def reserve_request(db, policy, *, url, purpose, method='GET', request_hash=None
         raise ProviderBlocked('request_hash_not_allowed')
     if purpose != policy.purpose:
         raise ProviderBlocked('purpose_not_allowed')
-    if type(policy.daily_requests) is not int or policy.daily_requests <= 0:
+    if type(policy.daily_requests) is not int or not 0 < policy.daily_requests <= 2**63-1:
         raise ProviderBlocked('invalid_budget')
     if db.in_transaction:
         raise ProviderBlocked('dedicated_connection_required')
@@ -199,6 +285,10 @@ def reserve_request(db, policy, *, url, purpose, method='GET', request_hash=None
         db.execute('INSERT INTO provider_request_audit '
                    '(policy_id, day, method, request_hash, reserved_at_utc) VALUES (?,?,?,?,?)',
                    (policy.policy_id, day, method, request_hash, now.isoformat()))
+        # Denials undo the provisional local charge. Commit the shared meter
+        # first so a subsequent local disk failure cannot refund quota.
+        if shared_budget is not None:
+            _reserve_shared(shared_budget, db, policy, now)
         db.commit()
         return {'status': 'reserved', 'used': used, 'remaining': policy.daily_requests-used}
     except BaseException:
