@@ -9,6 +9,58 @@ const calc=r=>parse([r],base.known)[r.kind][0];
 assert.equal(parse([ats],base.published).ats.length,0);
 assert.equal(calc(ats).at(-2),"5,000");
 assert.equal(calc({...ats,complete:false}).at(-2),"—");
+// A label and a true boolean do not establish a comparable window.
+assert.equal(calc(short).at(-2),"—");
+assert.equal(calc({...short,calendar:"Unverified calendar",basis:"No matching split history"}).at(-3),"—");
+const span={...base,source:"Dated fixture",start:short.start,complete:true};
+const calendar={...span,calendar:short.calendar,dates:short.volumes.map(v=>v.date)};
+const splits={...span,events:[]};
+Object.assign(short,{sessionEvidence:calendar,splitEvidence:splits});
+assert.equal(calc(short).at(-2),"3");
+assert.equal(calc(short).at(-3),"200");
+assert.equal(calc({...short,interest:0}).at(-2),"0");
+const withheld=r=>{
+  const x=calc(r);
+  assert.deepEqual(Array.from(x.slice(-3,-1)),["—","—"]);
+};
+for(const key of ["sessionEvidence","splitEvidence"]){
+  for(const change of [{id:"Other"},{universe:"Other"},{start:base.end},{end:short.start},
+      {complete:false},{source:" "},{published:"not dated"},{known:"2026-01-04",published:"2026-01-05"},
+      {known:"2026-01-06"},{published:"2026-01-01"}]){
+    withheld({...short,[key]:{...short[key],...change}});
+  }
+  withheld({...short,[key]:null});
+}
+for(const dates of [[],[base.end,short.start],[short.start,short.start],[short.start,"2026-01-03"]])
+  withheld({...short,sessionEvidence:{...calendar,dates}});
+withheld({...short,sessionEvidence:{...calendar,calendar:"Another schedule"}});
+withheld({...short,basis:"No matching split history"});
+const event={date:base.end,numerator:2,denominator:1};
+const adjusted={...short,basis:"end-date shares",splitEvidence:{...splits,events:[event]},
+  volumes:[{date:short.start,rawShares:100,shares:200},{date:base.end,rawShares:300,shares:300}]};
+assert.equal(calc(adjusted).at(-2),"2.4");
+assert.equal(calc(adjusted).at(-3),"250");
+withheld({...adjusted,basis:"raw"});
+withheld({...adjusted,volumes:short.volumes});
+withheld({...adjusted,volumes:[adjusted.volumes[0],{...adjusted.volumes[1],shares:600}]});
+for(const events of [null,[event,event],[{...event,date:"2025-12-31"}],[{...event,numerator:0}],
+   [{...event,denominator:0}],[{...event,numerator:3}],[{...event,numerator:1.5}]])
+  withheld({...adjusted,splitEvidence:{...splits,events}});
+const reverse={...adjusted,splitEvidence:{...splits,events:[{...event,numerator:1,denominator:2}]},
+  volumes:[{date:short.start,rawShares:800,shares:400},adjusted.volumes[1]]};
+assert.equal(calc(reverse).at(-3),"350");
+const tiny={...short,interest:1,volumes:short.volumes.map(v=>({...v,shares:10**9}))};
+assert.equal(Number(calc(tiny).at(-2)),1e-9);
+const many={...short,sessions:3,start:"2025-12-31",basis:"end-date shares",
+  volumes:[{date:"2025-12-31",rawShares:180,shares:120},{date:short.start,rawShares:180,shares:60},
+    {date:base.end,rawShares:300,shares:300}],
+  sessionEvidence:{...calendar,start:"2025-12-31",dates:["2025-12-31",short.start,base.end]},
+  splitEvidence:{...splits,start:"2025-12-31",events:[{...event,date:short.start},{...event,numerator:1,denominator:3}]}};
+assert.equal(calc(many).at(-2),"3.75");
+withheld({...many,splitEvidence:{...many.splitEvidence,events:[...many.splitEvidence.events].reverse()}});
+const delayed={...short,splitEvidence:{...splits,known:"2026-01-06"}};
+withheld(delayed);
+assert.equal(parse([delayed],"2026-01-06").short[0].at(-2),"3");
 assert.equal(calc(short).at(-2),"3");
 assert.equal(calc({...short,sessions:3}).at(-2),"—");
 assert.equal(calc({...short,comparable:false}).at(-2),"—");

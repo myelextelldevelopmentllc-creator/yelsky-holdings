@@ -65,3 +65,15 @@ For these three kinds, provide a stable id for each source cell, source, univers
 * **structured** · YEL-DEALS-036. Supply product (TBA, Specified pool, ARM, Hybrid ARM, CMO, CMBS, ABS, CBO, CDO or CLO), issuerClass, vintage, rating, term, couponPct, price, priceBasis, volume, volumeUnit, volumeStatus and frequency (Daily, Weekly or Monthly). Use text for term, issuer class, rating and vintage. Give unknown characteristics, price and coupon a null value. Suppressed volume requires null. Reported and Capped require a published numeric value. Do not uncap, sum across conventions, extrapolate individual pools or infer executable quotes.
 
 [Desktop fixture](design/review/published-markets.png) · `node tests/test_published_markets.cjs` · `python3 tests/browser_published_markets.py http://127.0.0.1:8765/`. Remaining work includes actual source mappings, historical coverage, revision reconciliation with published data and independent QA.
+
+### Local short-interest worksheet · YEL-EQUITY-008 and YEL-QUANT-027
+
+Open Desk → Off-exchange activity → Optional private aggregates. Existing local records still show the submitted interest, dates, calendar and share basis. A comparable flag alone cannot establish the denominator. Blank ADV and days to cover carry a reason. No lookup, transmission or change to the historical SEC tables occurs.
+
+Use one listed instrument per id and universe. Supply interest in end-date shares, an inclusive start and end, expected sessions, calendar, basis, comparable and daily volumes with date and shares. Two further records must independently describe the same id, universe, start and end. Each needs a source label, complete set to true, publication date in published and availability date in known. Both must be available by the selected cutoff. The local check validates consistency of supplied evidence. It cannot authenticate the source or prove complete coverage.
+
+* sessionEvidence supplies the same calendar and its ordered dates. Volumes must match every date exactly, including observed zeroes. A missing day, null observation or zero denominator withholds both statistics.
+* splitEvidence supplies events in effective-date order. Use an empty array only for a checked interval with no events. Each event requires date, numerator and denominator in new shares per old shares. The event applies before trading on its date.
+* With raw basis every observation must already be on the end share scale. With end-date shares basis provide rawShares as well as shares per volume. Each reported count times all later split factors must exactly match the adjusted count. The check uses integer products and rejects rounding, invalid factors and out-of-window events.
+
+The arithmetic mean of daily share counts is ADV. Days to cover divides reported short interest by ADV. A very small positive ratio uses scientific notation. No borrow availability, future price, executable liquidity or alert is inferred. Dated FINRA settlement feeds, provider rights, calendar authentication and revision-aware alerts remain open.

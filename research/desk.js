@@ -866,6 +866,49 @@ function activityRows(rows,cutoff) {
   const number=x=>Number.isFinite(x)?x.toLocaleString("en-US",{maximumFractionDigits:4}):"—";
   if(!day(cutoff) || !Array.isArray(rows) || !rows.length || rows.length>250)
     throw Error("Use a cutoff and 1–250 JSON records.");
+  // A vendor label and an equal row count cannot prove the trading dates
+  // or the share basis. Compare each dated input before averaging.
+  function shortWindow(r) {
+    const eligible=e=>e && e.complete===true && text(e.source) &&
+      e.id===r.id && e.universe===r.universe && e.start===r.start && e.end===r.end &&
+      day(e.published) && day(e.known) && e.end<=e.published &&
+      e.published<=e.known && e.known<=cutoff;
+    const calendar=r.sessionEvidence, splits=r.splitEvidence;
+    if(!calendar && !splits) return "Comparable per input only · session and split evidence missing";
+    if(!eligible(calendar) || calendar.calendar!==r.calendar || !Array.isArray(calendar.dates) ||
+        calendar.dates.length!==r.sessions || r.volumes.some((v,i)=>v.date!==calendar.dates[i]))
+      return "Session evidence missing or inconsistent";
+    if(!eligible(splits) || !Array.isArray(splits.events) || splits.events.length>r.sessions)
+      return "Split evidence missing or inconsistent";
+    const basis=r.basis.trim().toLowerCase();
+    if(!["raw","end-date shares"].includes(basis)) return "Unsupported share basis";
+    const events=new Map();
+    let last="";
+    for(const event of splits.events) {
+      if(!event || !day(event.date) || event.date<=last || !calendar.dates.includes(event.date) ||
+          !count(event.numerator) || !event.numerator || !count(event.denominator) || !event.denominator ||
+          event.numerator===event.denominator) return "Invalid split history";
+      events.set(event.date,event);
+      last=event.date;
+    }
+    // Effective before trading on the event date. Adjust earlier sessions
+    // only, with exact integer arithmetic across multiple or reverse splits.
+    let numerator=1n, denominator=1n;
+    for(let i=r.volumes.length-1;i>=0;i--) {
+      const v=r.volumes[i];
+      if(basis==="raw") {
+        if(numerator!==denominator || (v.rawShares!==undefined && v.rawShares!==v.shares))
+          return "Incompatible raw share basis";
+      } else if(!count(v.rawShares) || BigInt(v.rawShares)*numerator!==BigInt(v.shares)*denominator)
+        return "Adjusted shares do not reconcile";
+      const event=events.get(v.date);
+      if(event) {
+        numerator*=BigInt(event.numerator);
+        denominator*=BigInt(event.denominator);
+      }
+    }
+    return null;
+  }
   const result={ats:[],otc:[],short:[],debt:[],block:[],registrations:[],structured:[],shortSales:[],failures:[],positions:[]}, seen=new Set();
   const published=new Map();
   for(const [i,r] of rows.entries()) {
@@ -914,10 +957,14 @@ function activityRows(rows,cutoff) {
       }
       check(count(sum));
       const reason=!r.comparable?"Incompatible basis":missing || r.volumes.length!==r.sessions?
-        "Incomplete window":sum===0?"Zero volume":"Comparable per input";
-      const adv=reason==="Comparable per input"?sum/r.sessions:null;
+        "Incomplete window":sum===0?"Zero volume":shortWindow(r);
+      const adv=reason?null:sum/r.sessions;
+      const evidence=e=>e.source+" · known "+e.known;
+      const days=adv?r.interest/adv:null;
+      const shown=days>0 && days<0.0001?days.toExponential(4):number(days);
       result.short.push([...base,number(r.interest),r.start,r.volumes.length+"/"+r.sessions,r.calendar,r.basis,
-        number(adv),adv?number(r.interest/adv):"—",reason]);
+        number(adv),shown,reason ||
+          "Local inputs reconciled · sessions "+evidence(r.sessionEvidence)+" · splits "+evidence(r.splitEvidence)]);
     } else if(r.kind==="otc") {
       check(["OTC equity","Listed off-exchange"].includes(r.market) && text(r.venue) &&
         (r.event===null || text(r.event)) && (r.shares===null || count(r.shares)));
@@ -2718,7 +2765,8 @@ function initMarketActivity() {
     "For adjacent ATS or OTC comparisons also provide a stable id, definition, frequency (Weekly or Monthly) and start. Use full seven-day windows or calendar months. Missing prior periods, changed ATS rosters and suppressed shares prevent comparison.",
     "ats · Supply complete (boolean) and facilities with name, shares and trades. Use comparable ATS only. HHI sums squared percentage volume shares across fully reported facilities. ATS designation alone does not identify dark pools.",
     "otc · Include market (OTC equity or Listed off-exchange), venue, shares and event (text or null).",
-    "short · Include interest in shares, start, calendar, expected sessions (count), adjustment basis, comparable (boolean) and ordered volumes with date and shares. Use field names sessions and basis. Days to cover uses short interest divided by average daily volume. Verify sessions and splits. No borrow or squeeze forecast.",
+    "short · Include interest (period-end shares), start, calendar, sessions (expected count), basis, comparable (boolean) and ordered volumes with date and shares. Days to cover divides interest by average daily share volume. Local checks do not verify a provider or forecast a squeeze.",
+    "Add sessionEvidence and splitEvidence with the same id, universe, start and end, plus source, published, known and complete. Supply calendar and ordered dates in sessionEvidence. In splitEvidence supply events with date, numerator and denominator, or an empty list for confirmed no splits. Use raw when share units agree or end-date shares with rawShares on every volume.",
     "debt · Supply product, category, issues, volume, unit and sentiment. Use provider labels and null for absent measures. Keep 144A separate. No quotes or trade-level access."
   ]) help.append(tn("p",line,"val-note"));
   controls.append(tb("Clear activity",clear));
