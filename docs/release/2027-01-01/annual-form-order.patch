@@ -1,0 +1,22 @@
+--- a/research/terminal.js
++++ b/research/terminal.js
+@@ -48,2 +48,7 @@
+     group(r?.cash_basis?.periods);
++  }
++  // Resolve the original packet and summary together, before a tag or
++  // currency check can discard one side of a contradictory form claim.
++  if (typeof annualFormConflicts==="function") {
++    for (const accession of annualFormConflicts(records)) conflicts.add(accession);
+   }
+--- a/research/funnel.js
++++ b/research/funnel.js
+@@ -293,2 +293,5 @@
+     throw Error("Annual facts unavailable.");
++  // A malformed sibling must not make a disputed filing usable again.
++  // Direct diagnostic calls may arrive without the terminal packet guard.
++  const disputed=annualFormConflicts(history);
+   const tags=statementTags(), periods=[];
+@@ -307,2 +310,3 @@
+     for (const [key,proof] of Object.entries(p.evidence||{})) {
++      if (disputed.has(proof?.accession)) continue;
+       if (!Object.hasOwn(tags,key) || !tags[key].includes(proof?.tag) ||
