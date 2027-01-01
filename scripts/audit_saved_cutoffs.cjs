@@ -19,3 +19,19 @@ const errors=[null,{},...[
 ].map(part=>({...valid,...part}))];
 for (const input of errors) assert.throws(()=>check(input));
 console.log("Saved clock schema and calendar controls passed",4+errors.length);
+// Exercise the actual parser without pairing, private records or vault traffic.
+const vault=fs.readFileSync("research/vault.js","utf8");
+const validate=vm.runInNewContext(vault.slice(0,vault.indexOf("function mergeWorkspaces("))+";checkVaultTemplates",{
+  ...api, report:{rows:[],as_of:"2026-12-31"}, securityKey:()=>null, viewNames:{desk:"Desk"},
+  document:{querySelectorAll:()=>[]},researchDestinations:()=>[],$:()=>({options:[{value:"revenue"}]})
+});
+const original={research:"",inspector:"",entities:{},open:false,metric:"revenue"};
+const encode=layout=>JSON.stringify([{name:"Day",target:{route:"desk",tab:null,key:null},layout}]);
+validate(encode(original));
+validate(encode({...original,clocks:valid}));
+for (const clocks of [...errors.filter(x=>x?.publications!==undefined),empty,
+  {...valid,unexpected:true},{...valid,publications:{...pub,extra:"unknown"}}]) {
+  assert.throws(()=>validate(encode({...original,clocks})),/incompatible/);
+}
+assert.throws(()=>validate(encode({...original,unknown:true})),/incompatible/);
+console.log("Legacy, linked, unknown-key and invalid nested date template checks passed");

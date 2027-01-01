@@ -15,7 +15,7 @@
 +          return status("This workspace needs a valid date and the same linked archives. It was not opened.");
 +        }
 +      } else {
-+        status("Older workspace without saved dates. Review the current cutoffs.");
++        status("No public date links saved. Review the current cutoffs.");
 +      }
 +      layout = loadLayout(savedLayout);
 +    }
@@ -34,8 +34,8 @@
 -    status("Saved workspace " + name + ".");
 -    saveList("templates", [{name, target: current(), layout: structuredClone(layout)}, ...lists.templates]);
 +    const saved=structuredClone(layout);
-+    saved.clocks={version:1,basis:"public",sec:filingDates?.snapshot()??null,
-+      publications:publicationDates?.snapshot()??null};
++    const sec=filingDates?.snapshot()??null, publications=publicationDates?.snapshot()??null;
++    if (sec || publications) saved.clocks={version:1,basis:"public",sec,publications};
 +    status("Saved workspace " + name + ". Only applied public date links are saved.");
 +    saveList("templates", [{name, target: current(), layout:saved}, ...lists.templates]);
      input.value = "";
@@ -104,3 +104,25 @@
 +    }
 +  };
  }
+--- a/research/vault.js
++++ b/research/vault.js
+@@ -31,3 +31,3 @@
+     if(Object.hasOwn(t,"issuerFilter")&&(t.panel!=="filing-monitor"||t.issuerFilter!==true||!t.key)) invalid();
+-    if(!shape(l,["research","inspector","entities","open","metric"],["dock","releases"])||
++    if(!shape(l,["research","inspector","entities","open","metric"],["dock","releases","clocks"])||
+         !["","A","B"].includes(l.research)||!["","A","B"].includes(l.inspector)||
+@@ -35,2 +35,14 @@
+         !shape(l.entities,[],["research","inspector","A","B"])||!Object.values(l.entities).every(issuer)) invalid();
++    if(Object.hasOwn(l,"clocks")) {
++      const c=l.clocks;
++      // Only explicitly linked public dates may travel with an opted-in
++      // named layout. Validate nested keys before accepting any vault data.
++      if(!shape(c,["version","basis","sec","publications"]) ||
++          (c.sec===null && c.publications===null) ||
++          (c.publications!==null && !shape(c.publications,["through","ids"]))) invalid();
++      try {
++        workspaceClocks(c,report.as_of,["bank-stress-history","bank-credit-history",
++          "bea-payments","official-fx-reference"]);
++      } catch { invalid(); }
++    }
+     if(Object.hasOwn(l,"dock")) {
