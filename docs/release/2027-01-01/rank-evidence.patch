@@ -1,0 +1,63 @@
+--- a/research/report.py
++++ b/research/report.py
+@@ -769,3 +769,6 @@
+         config = json.loads(run["config_json"])
+-        screen_configs[name] = config["strategy"]
++        # Bind the browser's peer floor to this run, never to today's defaults.
++        floor = config.get("min_peers")
++        screen_configs[name] = dict(config["strategy"], run_id=run["run_id"],
++                                    min_peers=floor if type(floor) is int and floor >= 5 else None)
+         unavailable_strategies.update(config.get("unavailable_strategies", {}))
+@@ -873,2 +876,3 @@
+                                   "components": components,
++                                  "min_peers": screen_configs[name]["min_peers"],
+                                   "run_id": run_ids[name]})
+--- a/research/workbench.js
++++ b/research/workbench.js
+@@ -62,6 +62,30 @@
+ }
+-function weightedScenario(screen,weights,minimum){
++// A stored rank cannot authorize a new scenario on its own. Validate the
++// complete supplied cohort evidence before applying any analyst weights.
++function scenarioEvidence(screen,spec) {
++  if (!screen || !screen.components || typeof screen.components!=="object" ||
++      Array.isArray(screen.components)) return false;
++  const entries=Object.entries(screen.components);
++  // The numeric helper also accepts standalone, unattributed percentile
++  // vectors. Published runs are bound to both the row and the strategy.
++  const attributed=Object.hasOwn(screen,"run_id") || Object.hasOwn(screen,"peer_cohort") ||
++    Object.hasOwn(screen,"min_peers") || spec?.run_id!==undefined || spec?.score_version!==undefined ||
++    entries.some(([,c])=>c && ["value","weight","peers"].some(key=>Object.hasOwn(c,key)));
++  if (!attributed) return true;
++  if (typeof screen.run_id!=="string" || !screen.run_id.trim() ||
++      !Number.isSafeInteger(screen.min_peers) || screen.min_peers<5 ||
++      typeof screen.peer_cohort!=="string" || !screen.peer_cohort.trim() ||
++      screen.score<0 || screen.score>100 || !entries.length) return false;
++  if (spec && (screen.run_id!==spec.run_id || screen.min_peers!==spec.min_peers || !spec.weights)) return false;
++  return entries.every(([factor,c])=>c && Number.isFinite(c.value) &&
++    Number.isSafeInteger(c.peers) && c.peers>=screen.min_peers &&
++    Number.isFinite(c.weight) && c.weight>0 && c.weight<=1 &&
++    Number.isFinite(c.percentile) && c.percentile>=0 && c.percentile<=100 &&
++    (!spec || Object.hasOwn(spec.weights,factor) && c.weight===spec.weights[factor]));
++}
++
++function weightedScenario(screen,weights,minimum,spec){
+   // Reweight saved percentiles only. An absent observation contributes to
+   // the configured denominator, but never to covered weight or score.
+-  if(!Number.isFinite(screen?.score) || !Number.isFinite(minimum) || minimum<0 || minimum>1)
++  if(!Number.isFinite(screen?.score) || !scenarioEvidence(screen,spec) || !Number.isFinite(minimum) || minimum<0 || minimum>1)
+     return null;
+--- a/research/scan.js
++++ b/research/scan.js
+@@ -85,3 +85,3 @@
+     const score = config.weights
+-      ? weightedScenario(source, config.weights, spec.min_weight_coverage ?? 1)
++      ? weightedScenario(source, config.weights, spec.min_weight_coverage ?? 1, spec)
+       : source.score;
+--- a/research/terminal.js
++++ b/research/terminal.js
+@@ -1933,3 +1933,3 @@
+     config.weights && source
+-      ? weightedScenario(source, config.weights, spec.min_weight_coverage ?? 1)
++      ? weightedScenario(source, config.weights, spec.min_weight_coverage ?? 1, spec)
+       : source?.score;
