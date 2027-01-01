@@ -1,0 +1,8 @@
+--- a/research/design.css
++++ b/research/design.css
+@@ -3925,4 +3925,5 @@
+ [data-graphite] .main :is(#issuer-monitor,.terminal-table,#gp-history) th button {color:inherit}
+ [data-graphite] .main #issuer-monitor td {padding-block:var(--cell-y)}
++[data-graphite][data-density=compact] .main #issuer-monitor :is(th,td) {padding-block:0}
+ [data-graphite] .main #issuer-monitor td button {min-height:20px;padding-block:0;line-height:16px}
+ [data-graphite] .main #issuer-monitor tr:focus-within td:first-child {
