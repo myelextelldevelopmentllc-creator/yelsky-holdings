@@ -932,7 +932,11 @@ function activityRows(rows,cutoff) {
     check(r && day(r.end) && day(r.published) && day(r.known) && r.end<=r.published && r.published<=r.known);
     if (r.known>cutoff) continue;
     check(Object.hasOwn(result,r.kind) && [r.kind,r.source,r.id,r.universe].every(text));
-    const key=JSON.stringify([r.kind,r.source,r.id,r.universe,r.end,r.known]);
+    // The availability day alone cannot identify a backfilled publication
+    // or distinguish two lookback windows ending on the same session.
+    const key=JSON.stringify(r.kind==="short" ?
+      [r.kind,r.source,r.id,r.universe,r.start,r.end,r.published,r.known] :
+      [r.kind,r.source,r.id,r.universe,r.end,r.known]);
     check(!seen.has(key));
     seen.add(key);
     const base=[r.id,r.universe,r.end,r.published,r.known,r.source];

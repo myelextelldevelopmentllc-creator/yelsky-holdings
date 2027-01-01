@@ -115,3 +115,15 @@ for(const row of collision){
   assert.equal(row.at(-2),"—");
   assert.match(row.at(-1),/Unresolved publication/);
 }
+// Two windows or publications can enter the research system on one day.
+const backfill={...short,known:revision.known};
+const shorter={...revision,start:short.end,sessions:1,volumes:short.volumes.slice(-1),
+  sessionEvidence:{...calendar,start:short.end,dates:[short.end]},
+  splitEvidence:{...splits,start:short.end,events:[]}};
+for(const rows of [[revision,backfill,shorter],[shorter,backfill,revision]]){
+  const arriving=parse(rows,revision.known).short;
+  assert.equal(arriving.length,3);
+  assert.deepEqual(Array.from(arriving,r=>r.at(-2)).sort(),["3","4","6"]);
+  assert.equal(parse(rows,short.known).short.length,0);
+}
+assert.throws(()=>parse([backfill,{...backfill,interest:200}],backfill.known),/duplicates/);
