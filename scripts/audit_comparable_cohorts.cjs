@@ -29,4 +29,22 @@ check("bad cutoff",()=>assert.equal(run([peer],"2026-02-29").medians.pe.value,nu
 check("inclusive 30",()=>assert.equal(run([{...peer,market_cap_date:"2026-12-01",market_price:null}]).medians.pe.value,20));
 check("specialist",()=>assert.equal(run([{...peer,category:"bank"}]).peers.length,0));
 check("subject mark",()=>assert.equal(compare({...peer,market_cap_date:null},[],cutoff).subject.selection.values.pe,null));
+const facts={net_income:10,revenue:100,operating_income:15,depreciation_amortization:5,
+  debt_current:2,debt_noncurrent:1,cash:3};
+const evidence=Object.fromEntries(Object.entries(facts).map(([key,value])=>
+  [key,{filed:"2026-08-01",end:peer.period_end,value,currency:"USD",cik:peer.cik}]));
+const complete={...peer,metrics:facts,evidence};
+for(const key of ["pe","ev_sales","ev_ebitda"])
+  check("bound "+key,()=>assert.equal(run([complete]).medians[key].value,peer.selection.values[key]));
+for(const change of [{market_price:{as_of:mark,close:0}},{market_price:{as_of:mark,close:null}},
+   ...["shares_filed","shares_date","price_date"].map(k=>({market_cap_provenance:{estimated:true,[k]:"2026-12-30"}}))])
+  check("invalid mark",()=>assert.equal(run([{...complete,...change}]).medians.pe.count,0));
+for(const [key,k] of [["pe","net_income"],["ev_sales","revenue"],["ev_ebitda","depreciation_amortization"],
+  ["ev_sales","debt_current"],["ev_ebitda","cash"]]){
+  for(const patch of [{filed:cutoff},{filed:"2027-01-01"},{currency:"EUR"},{value:facts[k]+1},{cik:"3"}])
+    check("receipt "+key,()=>assert.equal(run([{...complete,evidence:{...evidence,[k]:{...evidence[k],...patch}}}]).medians[key].count,0));
+  check("amount "+key,()=>assert.equal(run([{...complete,metrics:{...facts,[k]:facts[k]+1}}]).medians[key].count,0));
+}
+check("unrelated source",()=>assert.equal(run([{...complete,evidence:{...evidence,revenue:{filed:cutoff}}}]).medians.pe.value,20));
+check("unbound contradiction",()=>assert.equal(run([{...peer,metrics:{net_income:5}}]).medians.pe.count,0));
 console.log(JSON.stringify({synthetic:true,passed,failed}));if(failed.length)process.exitCode=1;

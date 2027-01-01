@@ -1,6 +1,6 @@
 --- a/research/model_suite.js
 +++ b/research/model_suite.js
-@@ -121,36 +121,51 @@
+@@ -121,36 +121,87 @@
  }
 -function comparableCompanies(subject, rows) {
 -  const seen = new Set([subject.cik]);
@@ -14,7 +14,25 @@
 -    )
 -      return false;
 -    seen.add(row.cik);
--    return true;
++function comparableCompanies(subject, rows, asOf) {
++  const keys = ["pe", "ev_ebitda", "ev_sales"];
++  const day = s => typeof s === "string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
++    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10) === s;
++  const recent = (s, days) => day(asOf) && day(s) && s <= asOf &&
++    Date.parse(asOf) - Date.parse(s) <= days * 86400000;
++  const cik = row => typeof row.cik === "string" && /^[0-9]{1,10}$/.test(row.cik) &&
++    Number(row.cik) > 0 ? row.cik.padStart(10, "0") : null;
++  const capEvidence = row => {
++    const proof=row.market_cap_provenance, quote=row.market_price;
++    if (quote!=null && (!day(quote.as_of) || quote.as_of!==row.market_cap_date ||
++        (quote.close!==undefined && !(Number.isFinite(quote.close) && quote.close>0)))) return false;
++    if (proof==null) return true;
++    if (typeof proof!=="object" || Array.isArray(proof)) return false;
++    const dates=[proof.shares_date,proof.shares_filed,proof.price_date];
++    if (dates.some(d=>d!=null && (!day(d) || d>row.market_cap_date))) return false;
++    if (proof.shares_date && proof.shares_filed && proof.shares_date>proof.shares_filed) return false;
++    if (proof.estimated===true && dates.some(d=>d!=null) && dates.some(d=>d==null)) return false;
+     return true;
 -  });
 -  const median = (key) => {
 -    const values = peers
@@ -29,20 +47,42 @@
 -          2
 -        : null,
 -    };
-+function comparableCompanies(subject, rows, asOf) {
-+  const keys = ["pe", "ev_ebitda", "ev_sales"];
-+  const day = s => typeof s === "string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
-+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10) === s;
-+  const recent = (s, days) => day(asOf) && day(s) && s <= asOf &&
-+    Date.parse(asOf) - Date.parse(s) <= days * 86400000;
-+  const cik = row => typeof row.cik === "string" && /^[0-9]{1,10}$/.test(row.cik) &&
-+    Number(row.cik) > 0 ? row.cik.padStart(10, "0") : null;
-+  const valid = row => recent(row.period_end, 540) && recent(row.market_cap_date, 30) &&
-+    row.selection?.fresh === true && Number.isFinite(row.market_cap_usd) && row.market_cap_usd > 0 &&
-+    (row.market_price == null || (day(row.market_price.as_of) && row.market_price.as_of === row.market_cap_date));
+   };
+-  return {
+-    peers,
+-    medians: Object.fromEntries(
+-      ["pe", "ev_ebitda", "ev_sales"].map((key) => [key, median(key)]),
+-    ),
++  const valid = row => recent(row.period_end,540) && recent(row.market_cap_date,30) &&
++    row.selection?.fresh===true && Number.isFinite(row.market_cap_usd) && row.market_cap_usd>0 && capEvidence(row);
++  function reconciles(row,key,multiple) {
++    const input=row.metrics, proofs=row.evidence;
++    // A compact selection has no annual lines. If supplied, require all
++    // constituents of this multiple and withhold only the affected ratio.
++    if (input===undefined && proofs===undefined && !row.history_path) return true;
++    if (!input || !proofs) return false;
++    const fields=key==="pe"?["net_income"]:["debt_current","debt_noncurrent","cash",
++      ...(key==="ev_sales"?["revenue"]:["operating_income","depreciation_amortization"])];
++    for(const k of fields) {
++      const value=input[k], p=proofs[k];
++      if (!Number.isFinite(value) || !p || !day(p.filed) || p.filed<row.period_end ||
++          p.filed>=asOf || Object.hasOwn(row.annual_exclusions||{},k) ||
++          (p.value!==undefined && p.value!==value) || (p.cik!==undefined && cik(p)!==cik(row)) ||
++          (p.end!==undefined && p.end!==row.period_end) || (p.currency!==undefined && p.currency!=="USD") ||
++          (p.unit!==undefined && p.unit!=="USD") ||
++          (k!=="operating_income" && value<0)) return false;
++    }
++    const numerator=key==="pe"?row.market_cap_usd:
++      row.market_cap_usd+(input.debt_current+input.debt_noncurrent)-input.cash;
++    const denominator=key==="pe"?input.net_income:key==="ev_sales"?input.revenue:
++      input.operating_income+input.depreciation_amortization;
++    const ratio=numerator/denominator;
++    return numerator>0 && denominator>0 && Number.isFinite(ratio) &&
++      Math.abs(ratio-multiple)<=Number.EPSILON*4*Math.max(ratio,multiple);
++  }
 +  const project = row => ({...row, selection:{values:Object.fromEntries(keys.map(k => {
 +    const x = row.selection?.values?.[k];
-+    return [k, valid(row) && Number.isFinite(x) && x > 0 ? x : null];
++    return [k, valid(row) && Number.isFinite(x) && x > 0 && reconciles(row,k,x) ? x : null];
 +  }))}});
 +  const groups = new Map(), focal = cik(subject);
 +  for (const row of rows) {
@@ -76,12 +116,6 @@
 +    const lo=values[Math.floor((count-1)/2)], hi=values[Math.floor(count/2)];
 +    return {count,value:lo+(hi-lo)/2};
    };
--  return {
--    peers,
--    medians: Object.fromEntries(
--      ["pe", "ev_ebitda", "ev_sales"].map((key) => [key, median(key)]),
--    ),
--  };
 +  return {subject:project(subject),peers,conflicts,unavailable,
 +    medians:Object.fromEntries(keys.map(key => [key,median(key)]))};
  }
