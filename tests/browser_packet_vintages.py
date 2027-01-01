@@ -49,16 +49,26 @@ with sync_playwright() as engine:
             page.get_by_role("searchbox", name="Find company for financial model").fill(name)
             page.get_by_role("button", name="Open model", exact=True).click()
 
+        warnings = ("Historical detail could not be loaded", "Embedded summary only", "DCF withheld")
         for mode in ("second", "missing"):
+            before = len(seen)
             choose("AAPL")
-            expect(panel).to_contain_text("Showing the latest embedded annual figures only")
+            for warning in warnings:
+                expect(panel).to_contain_text(warning)
+            assert len(seen) > before
+            page.get_by_role("tab", name="Historical statements", exact=True).click()
+            summary = panel.locator("table.val-table").filter(has=page.get_by_text("Income statement", exact=True))
+            expect(summary.locator("th")).to_have_count(2)
+            expect(summary.locator("th").last).to_have_text("2026-09-30")
             choose("MSFT")
         mode = "current"
         choose("AAPL")
         page.get_by_role("tab", name="Historical statements", exact=True).click()
         income = panel.locator("table.val-table").filter(has=page.get_by_text("Income statement", exact=True))
         expect(income.locator("th")).to_have_count(6)
-        expect(panel).not_to_contain_text("Showing the latest embedded annual figures only")
+        expect(income.locator("th").last).to_have_text("2026-09-30")
+        for warning in warnings:
+            expect(panel).not_to_contain_text(warning)
         page.get_by_role("tab", name="Extended research").click()
         desk = page.locator("#public-filing-desk")
         compare = desk.get_by_text("Compare with published annual data")
