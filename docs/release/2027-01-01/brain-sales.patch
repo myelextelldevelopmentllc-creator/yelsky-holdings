@@ -1,0 +1,27 @@
+--- a/research/brain.js
++++ b/research/brain.js
+@@ -306,2 +306,3 @@
+   ["revenue","revenues","sales","top line","topline"],
++  ["cost of revenue","cost of revenues","cost of sales","cost of goods sold","cogs"],
+   ["net income","net profit","net earnings","bottom line"],
+@@ -361,2 +362,7 @@
+         (p.publication_year!=null && p.publication_year!==Number(date.slice(0,4)))) continue;
++    // The label "cost of revenue" contains a sales synonym. Match a
++    // structured annual amount to its actual field before lexical scoring.
++    if (p.annualField && terms.some(({phrases}) =>
++        (phrases[0] === "revenue" && p.annualField !== "revenue") ||
++        (phrases[0] === "cost of revenue" && p.annualField !== "cost_of_revenue"))) continue;
+     const body=" "+brainConceptWords(p.text).join(" ")+" ";
+@@ -479,3 +485,3 @@
+         row.ticker+" · "+row.name+" · "+(r.instant?"Balance at ":"Annual period ended ")+
+-        r.end+" · "+measure+" · USD "+r.value.toLocaleString("en-US",{maximumFractionDigits:6}));
++        r.end+" · "+measure+" · USD "+r.value.toLocaleString("en-US",{maximumFractionDigits:6}),r.end,r.key);
+     }
+@@ -490,5 +496,6 @@
+   const docs=[],conflicts=brainFilingConflicts(snapshot);
+-  function add(r,title,section,text,period=r.period) {
++  function add(r,title,section,text,period=r.period,annualField) {
+     if(conflicts.has(r.accession)) return;
+     docs.push({title,text,publication_date:r.filed,section,document_id:r.accession,cik:r.cik,period,
++      ...(annualField ? {annualField} : {}),
+       chunk_id:[r.cik,r.accession,section].join(":"),source_path:r.source,index:r.index});
