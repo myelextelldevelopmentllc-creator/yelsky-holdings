@@ -1,0 +1,52 @@
+--- a/research/terminal_shell.js
++++ b/research/terminal_shell.js
+@@ -1336,5 +1336,26 @@
+     const accession=proof.accession;
++    const index="https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm";
++    if(Object.hasOwn(row.annual_exclusions||{},metric) ||
++       (proof.key!==undefined && proof.key!==metric) ||
++       (proof.period_end!==undefined && proof.period_end!==period) ||
++       (proof.basis!==undefined && !(instant?["instant","point_in_time"]:["annual"]).includes(proof.basis)) ||
++       (proof.source_url!==undefined && ![index,index+"l"].includes(proof.source_url))) return invalid;
++    // Reuse exactly the same validation for an attached historical line.
++    // An older or contradictory year must not authorize a current amount.
++    if(Object.hasOwn(row,"history")) {
++      if(!Array.isArray(row.history) || row.history.length>30 ||
++         row.history[0]?.period_end!==period ||
++         row.history.filter(y=>y?.period_end===period).length!==1) return invalid;
++      const h=row.history[0];
++      if(h.cik!==undefined && h.cik!==cik || h.currency!==undefined && h.currency!=="USD") return invalid;
++      const sibling={period_end:period,metrics:h.values,evidence:h.evidence,annual_exclusions:h.annual_exclusions};
++      if(Object.hasOwn(h,"period_starts")) sibling.period_starts=h.period_starts;
++      const other=one(sibling,cik,metric).fact;
++      if(!other || other.value!==value || other.accession!==accession || other.tag!==proof.tag ||
++         other.filed!==proof.filed || (other.form && proof.form && other.form!==proof.form) ||
++         (start!==null && other.start!==start)) return invalid;
++    }
+     return {status:"available",fact:{cik,metric,period,value,unit:"USD",filed:proof.filed,tag:proof.tag,
+       accession,start,basis:instant?"instant":"annual",form:proof.form??null,
+-      index:"https://www.sec.gov/Archives/edgar/data/"+Number(cik)+"/"+accession.replaceAll("-","")+"/"+accession+"-index.htm"}};
++      index}};
+   }
+--- a/research/market_questions.js
++++ b/research/market_questions.js
+@@ -231,3 +231,5 @@
+     const tickers = [...new Set(rows.map(r => r.ticker).filter(t => typeof t === "string" && t))].sort();
+-    results.push({cik, tickers:tickers.join(", "), name:first.name, period:first.period_end, facts});
++    const summaryOnly=rows.some(r=>!Array.isArray(r.history) &&
++      rules.some(rule=>!Object.hasOwn(r.evidence[rule.metric],"value")));
++    results.push({cik, summaryOnly, tickers:tickers.join(", "), name:first.name, period:first.period_end, facts});
+   }
+@@ -275,2 +277,3 @@
+       " missing eligible receipts, " + conflicts + " conflicting listings or filing periods." +
++      (results.some(r=>r.summaryOnly) ? " Summary-only matches require an amount check against the filing." : "") +
+       (screen.invalidIdentifiers ? " Also excluded "+screen.invalidIdentifiers+" rows without a valid CIK." : "");
+@@ -286,2 +289,3 @@
+         cutoff + " · Verify each threshold in the indexed filing.", "val-note"));
++      if(issuer.summaryOnly) plan.append(tn("p","Summary only · amounts unconfirmed. Check the original filing before relying on this plan.","val-note"));
+       const evidence = issuer.facts.map((f,i) => {
+@@ -330,3 +334,3 @@
+           tb("Plan · " + (issuer.tickers || issuer.cik), () => review(issuer)),
+-          issuer.name, issuer.period, ...issuer.facts.map(f => number(f.value))
++          issuer.name + (issuer.summaryOnly ? " · Summary only" : ""), issuer.period, ...issuer.facts.map(f => number(f.value))
+         ])));
