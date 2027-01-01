@@ -1,0 +1,32 @@
+--- a/research/terminal.js
++++ b/research/terminal.js
+@@ -3723,2 +3723,15 @@
+   const percent=x=>Number.isFinite(x) && x>=0 && x<=100;
++  // Reviewed document identities in issuer_relationships.json. The filing
++  // agent is not the issuer. Joint filings can include multiple documents,
++  // so never assign a document on the basis of an accession prefix alone.
++  const owners=new Map([
++    ["0001628280-26-010047/ko-20251231.htm","0000021344"],
++    ["0000077476-26-000007/pep-20251227.htm","0000077476"],
++    ["0001490281-17-000081/form8-kxauditorchange.htm","0001490281"],
++    ["0001490281-18-000018/groupon201710-k.htm","0001490281"],
++    ["0000950170-25-021272/pld-ex21_1.htm","0001045609"],
++    ["0001193125-26-051453/pld-ex21_1.htm","0001045609"],
++    ["0001193125-26-051453/R17.htm","0001045609"]
++  ]);
++  const legalName=value=>value.normalize("NFKC").toLowerCase().replace(/[.,\s]+/g,"");
+   const unique=new Set(), prior=new Map();
+@@ -3729,2 +3742,4 @@
+       day(period) && period<=r.filed && (r.form==="10-K" || (kind==="auditor" && r.form==="8-K")));
++    const owner=owners.get(r.accession+"/"+r.document);
++    valid(!owner || owner===cik);
+     const key=[cik,kind,period].join("/");
+@@ -3778,3 +3793,3 @@
+     } else if(kind==="subsidiaries") {
+-      valid(text(r.direct) && r.direct!==item.issuer && count(r.domestic) && count(r.foreign) &&
++      valid(text(r.direct) && legalName(r.direct)!==legalName(item.issuer) && count(r.domestic) && count(r.foreign) &&
+         Array.isArray(r.entities) && r.entities.length>0);
+@@ -3784,2 +3799,3 @@
+           (e.length===4 && ["domestic","foreign","all"].includes(e[2]) && count(e[3]))));
++        valid(![r.direct,item.issuer].some(parent=>legalName(parent)===legalName(e[0])));
+         const group=e[2]||"named",old=groups.get(e[0]);
