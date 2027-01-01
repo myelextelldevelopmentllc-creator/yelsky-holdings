@@ -104,22 +104,25 @@
 -    if (row.valid_from && row.valid_until && Date.parse(row.valid_from) >= Date.parse(row.valid_until))
 +    if (row.valid_from && row.valid_until && timeOrder(row.valid_from, row.valid_until) >= 0)
        throw new Error("invalid_relationship_interval");
-@@ -174,3 +185,3 @@
+@@ -174,3 +185,6 @@
    function reviewedDecision(row) {
 -    try { if (instant(row.reviewed_at) < instant(row.observed_at)) return false; }
++    if (!row || typeof row.reviewed_at !== "string" || typeof row.observed_at !== "string" ||
++        (row.valid_from != null && typeof row.valid_from !== "string") ||
++        (row.valid_until != null && typeof row.valid_until !== "string")) return false;
 +    try { if (timeOrder(row.reviewed_at, row.observed_at) < 0) return false; }
      catch { return false; }
-@@ -574,3 +585,3 @@
+@@ -574,3 +588,3 @@
      const saved = decisions.get(edge.candidate_id);
 -    return saved && reviewedDecision(saved) && instant(saved.reviewed_at) <= Date.now() &&
 +    return saved && reviewedDecision(saved) && timeOrder(saved.reviewed_at, Date.now()) <= 0 &&
        evidenceKey(saved) === evidenceKey(edge) ? saved : null;
-@@ -1314,3 +1325,3 @@
+@@ -1314,3 +1328,3 @@
      const list = rows.filter(r=>(label(r.party)+" "+r.lane+" "+r.edge.evidence_label).toLowerCase().includes(needle));
 -    list.sort((a,b)=>sort.value==="recent" ? instant(b.edge.observed_at)-instant(a.edge.observed_at) :
 +    list.sort((a,b)=>sort.value==="recent" ? timeOrder(b.edge.observed_at, a.edge.observed_at) :
        sort.value==="share" ? (b.measure?.ratio??-1)-(a.measure?.ratio??-1) : partyName(a.party).localeCompare(partyName(b.party)));
-@@ -1508,3 +1519,3 @@
+@@ -1508,3 +1522,3 @@
      }
 -    if (instant(edge.observed_at) > Date.now()) {
 +    if (timeOrder(edge.observed_at, Date.now()) > 0) {
