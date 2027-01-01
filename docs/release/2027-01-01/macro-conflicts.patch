@@ -1,0 +1,25 @@
+--- a/research/connected.js
++++ b/research/connected.js
+@@ -1116,2 +1116,6 @@
+     if (r.vintage>cutoff) continue;
++    requireRow(["source","unit","scope","series","adjustment"].every(key=>
++      !Object.hasOwn(r,key) || r[key]===packet[key]) &&
++      (!Object.hasOwn(r,"currency") || (!listed && r.currency===unit.slice(0,3))),
++      "Row conflicts with source, series, units, currency, scope or adjustment.");
+     requireRow(label(r.region)&&label(r.citation)&&label(r.period)&&day(r.period+"-01")&&r.period<r.release.slice(0,7)
+@@ -1197,2 +1201,7 @@
+     if (r.vintage>cutoff) continue;
++    const repeated=area?["source","naicsEdition","geographyVintage","coverage"]:
++      source==="PSEO"?["source","dollarYear","coverage"]:["source","adjustment"];
++    requireRow(repeated.every(key=>!Object.hasOwn(r,key) || r[key]===packet[key]) &&
++      !(source==="PSEO" && Object.hasOwn(r,"currency") && r.currency!=="USD"),
++      "Row conflicts with the declared source, adjustment, coverage, currency or edition.");
+     requireRow(label(r.citation),"Include each source reference.");
+--- a/research/global_economy.js
++++ b/research/global_economy.js
+@@ -697,2 +697,5 @@
+     if (row.known>through) continue;
++    if (Object.hasOwn(row,"release") && (!valid(row.release) || row.release>row.known ||
++        typeof row.month!=="string" || row.month>=row.release.slice(0,7)))
++      throw Error("Trade release must follow the reported month and cannot postdate knowledge.");
+     // Retain one consistent definition for every eligible vintage. A source
