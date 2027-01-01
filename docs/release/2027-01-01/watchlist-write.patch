@@ -1,0 +1,36 @@
+--- a/research/interface.js
++++ b/research/interface.js
+@@ -39,5 +39,30 @@
+   const key = securityKey(row);
+-  if (watched.has(key)) watched.delete(key);
+-  else watched.add(key);
+-  writePreference("yelsky.watchlist.v1", JSON.stringify([...watched]));
++  const storageKey="yelsky.watchlist.v1";
++  const message=$("shell-status");
++  const failure="Watchlist unchanged. Browser storage failed. Check storage space and try again.";
++  const conflict="Watchlist unchanged. Saved items differ from this tab. Reload before editing.";
++  // Never mutate the displayed selection before the browser accepts it.
++  // An unreadable or newer list must not be replaced by this tab's copy.
++  const next=new Set(watched);
++  if (next.has(key)) next.delete(key);
++  else next.add(key);
++  try {
++    const saved=JSON.parse(localStorage.getItem(storageKey) ?? "[]");
++    if (!Array.isArray(saved) || saved.some(v=>typeof v!=="string" || !watched.has(v)) ||
++        new Set(saved).size!==watched.size) {
++      message.textContent=conflict;
++      return;
++    }
++    const encoded=JSON.stringify([...next]);
++    localStorage.setItem(storageKey,encoded);
++    if(localStorage.getItem(storageKey)!==encoded) {
++      message.textContent=conflict;
++      return;
++    }
++  } catch {
++    message.textContent=failure;
++    return;
++  }
++  if([failure,conflict].includes(message.textContent)) message.textContent="";
++  watched=next;
+   updateWatchlistBadge();
