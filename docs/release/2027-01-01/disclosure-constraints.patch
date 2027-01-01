@@ -1,0 +1,24 @@
+--- a/research/investments.js
++++ b/research/investments.js
+@@ -1216,2 +1216,7 @@
+   const local=["Appointments","Workforce","Interests","Procurement","Public affairs"].includes(analysis);
++  // A public row cannot override an explicit processing restriction.
++  function allowed(r) {
++    return ["permitted","publicOnly"].every(k=>!Object.hasOwn(r,k) || r[k]===true);
++  }
++  check(allowed(data),"This disclosure is not cleared for local public-only analysis.");
+   if(local) check(data.permitted===true && data.publicOnly===true,
+@@ -1222,2 +1227,3 @@
+     if (r.known>through) continue;
++    check(allowed(r),"Check the use restrictions on this disclosure.");
+     fields(r,"id version source");
+@@ -1279,2 +1285,4 @@
+         if(congress) {
++          check(text(r.currency) && /^[A-Z]{3}$/.test(r.currency) && (!prev || prev.currency===r.currency),
++            "Supply a consistent three-letter currency for disclosed bounds.");
+           check(["House","Senate"].includes(r.chamber) && money(r.low) && money(r.high) &&
+@@ -1344,3 +1352,3 @@
+         for(const h of r.positions) {
+-          check(++count<=25000 && text(h?.security) && !weights.has(h.security) &&
++          check(h && allowed(h) && ++count<=25000 && text(h?.security) && !weights.has(h.security) &&
+             Number.isFinite(h.weightPct) && h.weightPct>=0 && h.weightPct<=100 && money(h.shares),
