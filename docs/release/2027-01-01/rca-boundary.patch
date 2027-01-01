@@ -1,0 +1,41 @@
+--- a/research/global_economy.js
++++ b/research/global_economy.js
+@@ -4482,6 +4482,16 @@
+     const sum=new Map(), productSum=new Map(), diversity=new Map(), ubiquity=new Map(), complexity=new Map();
+-    let total=0;
+-    const add=(map,key,value)=>map.set(key,(map.get(key)||0)+value);
++    // Compare decimal trade amounts by exact cross-products. Rounding
++    // either share before thresholding changes proportional cohorts.
++    let total=0n;
++    const add=(map,key,value)=>map.set(key,(map.get(key)??(typeof value==="bigint"?0n:0))+value);
++    const units=value=>{
++      const [sig,e="0"]=String(value).split("e");
++      const [whole,tail=""]=sig.split(".");
++      return BigInt(whole+tail)*10n**BigInt(324+Number(e)-tail.length);
++    };
++    const amounts=new Map();
+     if(complete) for(const r of matrix) {
+-      add(sum,r.reporter,r.exports); add(productSum,r.product,r.exports); total+=r.exports;
++      const amount=units(r.exports);
++      amounts.set(r,amount);
++      add(sum,r.reporter,amount); add(productSum,r.product,amount); total+=amount;
+     }
+@@ -4489,8 +4499,14 @@
+       const country=sum.get(r.reporter), product=productSum.get(r.product);
+-      const rca=country>0 && product>0?(r.exports/country)/(product/total):null;
+-      if(rca>=1) {add(diversity,r.reporter,1);add(ubiquity,r.product,1);}
+-      return {r,rca};
++      if(!country || !product) return {r,rca:null,qualifies:false};
++      const numerator=amounts.get(r)*total, denominator=country*product;
++      const qualifies=numerator>=denominator;
++      if(qualifies) {add(diversity,r.reporter,1);add(ubiquity,r.product,1);}
++      // Convert only for display, without overflowing large integer operands.
++      const places=Math.max(0,22+String(denominator).length-String(numerator).length);
++      const ratio=Number(String(numerator*10n**BigInt(places)/denominator)+"e-"+places);
++      const rca=Number.isFinite(ratio) && (ratio!==0 || numerator===0n)?ratio:null;
++      return {r,rca,qualifies};
+     });
+     // First method-of-reflections step. No spectral or global ECI ranking.
+-    for (const {r,rca} of cells) if(rca>=1) add(complexity,r.reporter,ubiquity.get(r.product));
++    for (const {r,qualifies} of cells) if(qualifies) add(complexity,r.reporter,ubiquity.get(r.product));
+     return table(["Reporter","Product","Exports","Cohort RCA","Diversity","Ubiquity","Mean ubiquity","Published / known / source"],
