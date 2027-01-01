@@ -12,11 +12,13 @@ import json
 import math
 from pathlib import Path
 import time
+import sqlite3
+from uuid import uuid4
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from research.provider_control import ProviderBlocked, defer_requests, reserve_request
+from research.provider_control import ProviderBlocked, defer_requests, finish_shared_request, reserve_request
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -76,6 +78,28 @@ def _retry_deadline(headers, observed):
     except (OverflowError, TypeError, ValueError):
         pass
     return now + timedelta(minutes=1)
+
+
+def _record_headers(db, policy, shared, request_id, status, headers, clock):
+    # HTTPMessage.items() preserves duplicate fields. Never shorten the
+    # longest explicit hold. RateLimit-Reset is a delay in seconds here.
+    fields = [(k.lower(), v) for k, v in (headers or {}).items() if isinstance(k, str)]
+    exhausted = any(k == 'ratelimit-remaining' and str(v).strip() == '0' for k, v in fields)
+    busy = status == 503 and any(k == 'retry-after' for k, v in fields)
+    deadline = None
+    if status == 429 or busy or exhausted:
+        observed = clock()
+        hints = [v for k, v in fields if k in ('retry-after', 'ratelimit-reset')]
+        deadline = max(_retry_deadline({'Retry-After': v}, observed) for v in hints or [''])
+    # The client store may have closed since dispatch. Always record the
+    # response at the authority first, independent of local availability.
+    if shared is not None:
+        finish_shared_request(shared, request_id, deadline)
+    if deadline is not None:
+        try:
+            defer_requests(db, policy.policy_id, deadline)
+        except sqlite3.Error:
+            raise ProviderBlocked('local_budget_unavailable') from None
 
 
 def _unique_fields(pairs):
@@ -175,8 +199,14 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
     pause = pause or time.sleep
     for attempt in range(review.max_attempts):
         observed = clock()
-        reserve_request(db, policy, url=policy.url, purpose=purpose or policy.purpose,
-                        method=method, request_hash=body_hash, now=observed, shared_budget=shared_budget)
+        request_id = uuid4().hex if shared_budget is not None else None
+        try:
+            reserve_request(db, policy, url=policy.url, purpose=purpose or policy.purpose,
+                            method=method, request_hash=body_hash, now=observed,
+                            shared_budget=shared_budget, request_id=request_id)
+        except sqlite3.Error:
+            raise ProviderBlocked('local_budget_unavailable') from None
+        recorded = False
         try:
             headers = {'Accept': 'application/json'}
             if body_bytes is not None:
@@ -184,9 +214,9 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
             with opener(Request(url, data=body_bytes, headers=headers, method=method),
                         timeout=timeout) as response:
                 status = response.getcode()
+                _record_headers(db, policy, shared_budget, request_id, status, response.headers, clock)
+                recorded = True
                 if status == 429:
-                    defer_requests(db, policy.policy_id, _retry_deadline(response.headers, clock()),
-                                   shared_budget=shared_budget)
                     raise TransportFailure('rate_limited')
                 if status != 200:
                     raise TransportFailure('http_status')
@@ -207,9 +237,9 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
                         'bytes': len(body)}
         except HTTPError as error:
             try:
+                if not recorded:
+                    _record_headers(db, policy, shared_budget, request_id, error.code, error.headers, clock)
                 if error.code == 429:
-                    defer_requests(db, policy.policy_id, _retry_deadline(error.headers, clock()),
-                                   shared_budget=shared_budget)
                     raise TransportFailure('rate_limited') from None
                 reason = 'payload_too_large' if error.code == 413 else 'http_status'
                 raise TransportFailure(reason) from None
@@ -217,6 +247,8 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
                 error.close()
         except (URLError, TimeoutError, OSError, UnicodeError,
                 json.JSONDecodeError, TransportFailure) as error:
+            if shared_budget is not None and not recorded:
+                finish_shared_request(shared_budget, request_id, None)
             reason = error.args[0] if isinstance(error, TransportFailure) else 'request_failed'
             if attempt + 1 == review.max_attempts or reason != 'request_failed':
                 raise TransportFailure(reason) from None

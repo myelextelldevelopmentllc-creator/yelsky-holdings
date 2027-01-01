@@ -132,7 +132,7 @@ class SharedBudget:
 
 
 @contextmanager
-def _account_transaction(shared, local):
+def _account_transaction(shared, local=None):
     if (not isinstance(shared, SharedBudget)
             or not isinstance(shared.connection, sqlite3.Connection)
             or not isinstance(shared.account_id, str)
@@ -145,7 +145,7 @@ def _account_transaction(shared, local):
         if meter is local or meter.in_transaction:
             raise ProviderBlocked('dedicated_connection_required')
         path = meter.execute('PRAGMA database_list').fetchone()[2]
-        if not path or path == local.execute('PRAGMA database_list').fetchone()[2]:
+        if not path or (local is not None and path == local.execute('PRAGMA database_list').fetchone()[2]):
             raise ProviderBlocked('invalid_shared_budget')
         meter.execute('BEGIN IMMEDIATE')
         try:
@@ -155,6 +155,8 @@ def _account_transaction(shared, local):
                           'account TEXT NOT NULL, day TEXT NOT NULL, policy TEXT NOT NULL, '
                           'ceiling INTEGER NOT NULL, used INTEGER NOT NULL, '
                           'PRIMARY KEY(account,day,policy))')
+            meter.execute('CREATE TABLE IF NOT EXISTS provider_account_pending ('
+                          'account TEXT PRIMARY KEY, request_id TEXT NOT NULL, started_utc TEXT NOT NULL)')
             yield meter
             meter.commit()
         except BaseException:
@@ -164,10 +166,12 @@ def _account_transaction(shared, local):
         raise ProviderBlocked('shared_budget_unavailable') from None
 
 
-def _reserve_shared(shared, local, policy, now):
+def _reserve_shared(shared, local, policy, now, request_id):
     stamp, day = now.isoformat(timespec='microseconds'), now.date().isoformat()
     with _account_transaction(shared, local) as meter:
         key = shared.account_id
+        if meter.execute('SELECT 1 FROM provider_account_pending WHERE account=?', (key,)).fetchone():
+            raise ProviderBlocked('request_pending')
         gate = meter.execute('SELECT until_utc,last_utc FROM provider_account_gate '
                              'WHERE account=?', (key,)).fetchone()
         if gate:
@@ -191,13 +195,26 @@ def _reserve_shared(shared, local, policy, now):
                           'WHERE account=? AND day=? AND policy=?', (key, day, code))
         meter.execute('INSERT INTO provider_account_gate(account,last_utc) VALUES (?,?) '
                       'ON CONFLICT(account) DO UPDATE SET last_utc=excluded.last_utc', (key, stamp))
+        if request_id is not None:
+            meter.execute('INSERT INTO provider_account_pending VALUES (?,?,?)', (key, request_id, stamp))
 
 
-def _defer_shared(shared, local, deadline):
-    with _account_transaction(shared, local) as meter:
-        meter.execute("INSERT INTO provider_account_gate(account,until_utc) VALUES (?,?) "
-                      "ON CONFLICT(account) DO UPDATE SET until_utc="
-                      "max(coalesce(until_utc,''),excluded.until_utc)", (shared.account_id, deadline))
+def finish_shared_request(shared, request_id, until):
+    """Atomically publish a hold and release exactly this reservation.
+
+    A crash, missing response or failed commit leaves the guard in place.
+    Do not expire it automatically, including at midnight. A custodian must
+    reconcile the actual reset window before any manual recovery.
+    """
+    with _account_transaction(shared) as meter:
+        released = meter.execute('DELETE FROM provider_account_pending WHERE account=? AND request_id=?',
+                                 (shared.account_id, request_id)).rowcount
+        if released != 1:
+            raise ProviderBlocked('reservation_mismatch')
+        if until is not None:
+            deadline = _utc(until).isoformat(timespec='microseconds')
+            meter.execute("UPDATE provider_account_gate SET until_utc=max(coalesce(until_utc,''),?) "
+                          "WHERE account=?", (deadline, shared.account_id))
 
 
 def _cooldown_table(db):
@@ -205,13 +222,11 @@ def _cooldown_table(db):
                'policy_id TEXT PRIMARY KEY, until_utc TEXT NOT NULL)')
 
 
-def defer_requests(db, policy_id, until, *, shared_budget=None):
+def defer_requests(db, policy_id, until):
     """Share the longest known cooldown with all callers on this budget DB."""
     if db.in_transaction:
         raise ProviderBlocked('dedicated_connection_required')
     deadline = _utc(until).isoformat(timespec='microseconds')
-    if shared_budget is not None:
-        _defer_shared(shared_budget, db, deadline)
     db.execute('BEGIN IMMEDIATE')
     try:
         _cooldown_table(db)
@@ -225,7 +240,7 @@ def defer_requests(db, policy_id, until, *, shared_budget=None):
 
 
 def reserve_request(db, policy, *, url, purpose, method='GET', request_hash=None, now=None,
-                    shared_budget=None):
+                    shared_budget=None, request_id=None):
     """Reserve one exact GET or reviewed POST request before any provider call.
 
     Endpoint URL includes no query or credentials. A future transport must build
@@ -288,7 +303,7 @@ def reserve_request(db, policy, *, url, purpose, method='GET', request_hash=None
         # Denials undo the provisional local charge. Commit the shared meter
         # first so a subsequent local disk failure cannot refund quota.
         if shared_budget is not None:
-            _reserve_shared(shared_budget, db, policy, now)
+            _reserve_shared(shared_budget, db, policy, now, request_id)
         db.commit()
         return {'status': 'reserved', 'used': used, 'remaining': policy.daily_requests-used}
     except BaseException:

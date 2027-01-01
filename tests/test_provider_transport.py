@@ -359,6 +359,58 @@ class SharedBudgetTests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderBlocked, 'daily_budget_exhausted'):
             self.dispatch(self.first, self.a, self.never)
 
+    def test_interrupted_hold_stops_other_stores_across_midnight(self):
+        def break_ledger(request, timeout):
+            self.a.connection.execute('PRAGMA query_only=ON')
+            raise HTTPError(request.full_url, 429, 'hidden', {'Retry-After': '120'}, None)
+        policy = replace(POLICY, expires_at=NOW + timedelta(days=4))
+        with self.assertRaisesRegex(ProviderBlocked, 'shared_budget_unavailable'):
+            self.dispatch(self.first, self.a, break_ledger, policy)
+        self.a.connection.close()
+        self.clock += timedelta(days=2)
+        with self.assertRaisesRegex(ProviderBlocked, 'request_pending'):
+            self.dispatch(self.other, self.b, self.never, policy)
+        self.dispatch(self.other, replace(self.b, account_id='group-b'), self.ok, policy)
+
+    def test_outstanding_request_blocks_reentrant_caller_without_charging(self):
+        def dispatching(*args, **kwargs):
+            with self.assertRaisesRegex(ProviderBlocked, 'request_pending'):
+                self.dispatch(self.other, self.b, self.never)
+            return Response()
+        self.dispatch(self.first, self.a, dispatching)
+        self.dispatch(self.other, self.b, self.ok)
+        self.assertEqual(self.other.execute('SELECT count(*) FROM provider_request_audit').fetchone()[0], 1)
+
+    def test_reset_503_and_case_insensitive_repeated_hints(self):
+        from email.message import Message
+        def busy(*args, **kwargs):
+            headers = Message()
+            headers['Retry-After'] = '1'
+            headers['retry-after'] = '50'
+            headers['RateLimit-Reset'] = '100'
+            raise HTTPError(POLICY.url, 503, 'hidden', headers, None)
+        with self.assertRaisesRegex(TransportFailure, 'http_status'):
+            self.dispatch(self.first, self.a, busy)
+        self.clock += timedelta(seconds=99)
+        with self.assertRaisesRegex(ProviderBlocked, 'retry_after'):
+            self.dispatch(self.other, self.b, self.never)
+        self.clock += timedelta(seconds=1)
+        self.dispatch(self.other, self.b, self.ok)
+
+    def test_remaining_zero_on_success_and_response_clock(self):
+        def last(*args, **kwargs):
+            self.clock += timedelta(seconds=6)
+            response = Response()
+            response.headers = {'Content-Type': 'application/json', 'ratelimit-remaining': '0',
+                                'RateLimit-Reset': '15'}
+            return response
+        self.assertEqual(self.dispatch(self.first, self.a, last)['data'], {'value': 1})
+        self.clock = NOW + timedelta(seconds=20)
+        with self.assertRaisesRegex(ProviderBlocked, 'retry_after'):
+            self.dispatch(self.other, self.b, self.never)
+        self.clock += timedelta(seconds=1)
+        self.dispatch(self.other, self.b, self.ok)
+
     def test_no_default_network_path_without_meter(self):
         from unittest.mock import patch
         with patch('research.provider_transport.build_opener', side_effect=self.never):
