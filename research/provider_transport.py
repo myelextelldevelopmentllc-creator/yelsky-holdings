@@ -212,17 +212,20 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
         except sqlite3.Error:
             raise ProviderBlocked('local_budget_unavailable') from None
         received = False
+        processed = False
         try:
             headers = {'Accept': 'application/json'}
             if body_bytes is not None:
                 headers['Content-Type'] = 'application/json'
-            with opener(Request(url, data=body_bytes, headers=headers, method=method),
-                        timeout=timeout) as response:
-                # From this point even a failed status/header read might
-                # conceal a hold. Leave the shared guard until reconciled.
-                received = True
+            handle = opener(Request(url, data=body_bytes, headers=headers, method=method),
+                            timeout=timeout)
+            # Once a response exists, even a failed __enter__ or header
+            # read might conceal a hold. Never clear the guard on that path.
+            received = True
+            with handle as response:
                 status = response.getcode()
                 _record_headers(db, policy, shared_budget, request_id, status, response.headers, clock, observed)
+                processed = True
                 if status == 429:
                     raise TransportFailure('rate_limited')
                 if status != 200:
@@ -254,6 +257,8 @@ def fetch_json(db, policy, review, *, query=None, json_body=None, method='GET', 
                 error.close()
         except (URLError, TimeoutError, OSError, UnicodeError,
                 json.JSONDecodeError, TransportFailure) as error:
+            if shared_budget is not None and received and not processed:
+                raise ProviderBlocked('response_incomplete') from None
             if shared_budget is not None and not received:
                 finish_shared_request(shared_budget, request_id, None)
             reason = error.args[0] if isinstance(error, TransportFailure) else 'request_failed'

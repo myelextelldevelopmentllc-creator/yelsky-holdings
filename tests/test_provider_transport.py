@@ -367,6 +367,15 @@ class SharedBudgetTests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderBlocked, 'request_pending'):
             self.dispatch(self.other, self.b, self.never)
 
+    def test_interrupted_response_enter_never_releases_account(self):
+        class Fault(Response):
+            def __enter__(self):
+                raise TimeoutError()
+        with self.assertRaisesRegex(ProviderBlocked, 'response_incomplete'):
+            self.dispatch(self.first, self.a, lambda *a, **kw: Fault(status=429))
+        with self.assertRaisesRegex(ProviderBlocked, 'request_pending'):
+            self.dispatch(self.other, self.b, self.never)
+
     def test_failed_response_clock_cannot_trigger_retry(self):
         def throttle(request, timeout):
             return Response(status=429)
