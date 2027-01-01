@@ -1,0 +1,120 @@
+--- a/research/brain.js
++++ b/research/brain.js
+@@ -662,6 +662,53 @@
+ }
+
++// Search passages are candidates. A legacy annual summary cannot establish
++// its own dollar amount. Match it to the same issuer and publication before
++// it reaches the public results list or the read-only tool's facts.
++function brainAnnualConfirmed(snapshot,p,packets) {
++  if(!p.annualField) return true;
++  const k=p.annualField;
++  const rows=snapshot.rows.filter(r=>typeof r.cik==="string" && r.cik.padStart(10,"0")===p.cik);
++  if(!rows.length) return false;
++  return rows.every(row=>{
++    const source=row.evidence?.[k];
++    if(!source || !Number.isFinite(row.metrics?.[k])) return false;
++    if(Object.hasOwn(source,"value")) return source.value===row.metrics[k];
++    const packet=packets?.get(p.cik);
++    if(!packet || !snapshot.snapshot_id || snapshot.snapshot_id!==packet.snapshot_id ||
++       snapshot.as_of!==packet.as_of || row.history_path!=="index-financials/"+p.cik+".json" ||
++       snapshot.financial_history_root!==undefined || packet.build_id!==undefined ||
++       (packet.cik!==undefined && packet.cik!==p.cik) || !Array.isArray(packet.history)) return false;
++    const matches=packet.history.filter(y=>y?.period_end===p.period);
++    if(matches.length!==1 || matches[0]!==packet.history[0]) return false;
++    const year=matches[0], other=year.evidence?.[k];
++    return other && year.values?.[k]===row.metrics[k] &&
++      !Object.hasOwn(year.annual_exclusions||{},k) &&
++      [year,other].every(r=>r.cik===undefined || r.cik===p.cik) &&
++      ["tag","accession","filed"].every(key=>other[key]===source[key]) &&
++      (other.end===undefined || other.end===p.period) &&
++      (other.value===undefined || other.value===row.metrics[k]) &&
++      (other.unit===undefined || other.unit==="USD") &&
++      (other.currency===undefined || other.currency==="USD") &&
++      (other.form===undefined || ["10-K","10-K/A"].includes(other.form));
++  });
++}
++async function brainAnnualPackets(snapshot,hits) {
++  const packets=new Map(), needed=new Set();
++  for(const {passage:p} of hits) {
++    if(p.annualField && !brainAnnualConfirmed(snapshot,p,null)) needed.add(p.cik);
++  }
++  // Use the terminal's existing same-origin allowlist, never a query URL.
++  if(needed.size>10 || typeof report==="undefined" || snapshot!==report) return packets;
++  for(const cik of needed) {
++    const row=snapshot.rows.find(r=>r.cik===cik);
++    if(!row || row.history_path!=="index-financials/"+cik+".json") continue;
++    try { packets.set(cik,await verifiedAnnualHistory(row)); }
++    catch { /* Refuse this issuer only. Other eligible citations remain usable. */ }
++  }
++  return packets;
++}
++
+ /** @param {BrainToolRequest|null} request */
+-function runBrainTool(snapshot,request) {
++function runBrainTool(snapshot,request,packets=null) {
+   const empty=()=>({facts:[],assumptions:[],calculations:[],inferences:[]});
+   const finish=(status,tool="denied",out=empty())=>({status,...out,
+@@ -675,4 +722,5 @@
+         const docs=brainFiledEvidence(snapshot,null,request.query,before);
+         for(const {passage:p,date} of brainConceptRetrieve(request.query,docs,before)) {
++          if(!brainAnnualConfirmed(snapshot,p,packets)) continue;
+           out.facts.push({id:"F"+(out.facts.length+1),period:p.period,text:p.text,
+             citation:brainSecCitation(p.cik,p.document_id,date,p.section,p.source_path,before)});
+@@ -726,5 +774,7 @@
+   }
+ }
+-function renderBrainSearch() {
++let brainSearchEpoch=0;
++async function renderBrainSearch() {
++  const epoch=++brainSearchEpoch;
+   enforceBrainEligibility();
+   const host = $("brain-results");
+@@ -747,4 +797,14 @@
+       const passages=filings?brainFiledEvidence(report,terminalState.selected,query,before):brainPassages;
+       evidence=brainConceptRetrieve(query,passages,before,filings?"":brainSource);
++      if(filings && evidence.some(({passage:p})=>p.annualField)) {
++        const issuer=terminalState.selected;
++        host.append(tn("p","Checking annual amounts against filing history…"));
++        const packets=await brainAnnualPackets(report,evidence);
++        if(epoch!==brainSearchEpoch || issuer!==terminalState.selected) return;
++        host.replaceChildren();
++        const count=evidence.length;
++        evidence=evidence.filter(({passage:p})=>brainAnnualConfirmed(report,p,packets));
++        if(evidence.length<count) host.append(tn("p","Unconfirmed annual amounts withheld. Check filing history.","val-note"));
++      }
+     } catch {
+       host.append(tn("p","Source verification failed. Check the selected records and cutoff."));
+@@ -1193,5 +1253,7 @@
+   market.closest(".terminal-actions").nextElementSibling.textContent=
+     "Hosted AI disabled. This separate market review searches the library in this tab. Source passages are untrusted text. Nothing is sent to a model.";
++  let toolEpoch=0;
+   function clear() {
++    ++toolEpoch;
+     result.replaceChildren();
+     status.textContent="";
+@@ -1199,8 +1261,21 @@
+   input.oninput=day.oninput=clear;
+   window.addEventListener("pagehide",()=>{input.value="";clear();});
+-  button.onclick=()=>{
++  button.onclick=async()=>{
+     clear();
+-    const request=brainToolRequest(input.value,day.value,terminalState.selected?.cik);
+-    const out=runBrainTool(report,request);
++    const epoch=toolEpoch, issuer=terminalState.selected;
++    const request=brainToolRequest(input.value,day.value,issuer?.cik);
++    let packets=null;
++    if(request?.tool==="search" && validBrainTool(request,report.as_of)) {
++      try {
++        const docs=brainFiledEvidence(report,null,request.query,request.before);
++        const hits=brainConceptRetrieve(request.query,docs,request.before);
++        if(hits.some(({passage:p})=>p.annualField)) {
++          status.textContent="Checking annual amounts against filing history…";
++          packets=await brainAnnualPackets(report,hits);
++          if(epoch!==toolEpoch || issuer!==terminalState.selected) return;
++        }
++      } catch { /* The dispatcher independently rejects unsupported source inputs. */ }
++    }
++    const out=runBrainTool(report,request,packets);
+     const messages={
+       unsupported:"Unsupported question or cutoff. Choose an example and check the issuer or CIK.",
