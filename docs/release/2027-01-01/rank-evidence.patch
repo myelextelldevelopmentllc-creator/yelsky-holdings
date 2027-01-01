@@ -61,3 +61,47 @@
 -      ? weightedScenario(source, config.weights, spec.min_weight_coverage ?? 1)
 +      ? weightedScenario(source, config.weights, spec.min_weight_coverage ?? 1, spec)
        : source?.score;
+--- a/tests/test_screen_recast.cjs
++++ b/tests/test_screen_recast.cjs
+@@ -19,4 +19,5 @@
+       revenue_cagr_5y:-.049666334103652954,revenue_growth_consistency:.4},notes:{existing:"Prior evidence"}},
+-    screens:{quality:{score:41.39,rank:680,run_id:99,components:{
+-      operating_margin_stability:{value:-.24982423192617467,percentile:26.08},cash_conversion:{value:.71}}},
++    screens:{quality:{score:41.39,rank:680,run_id:"quality-99",peer_cohort:"synthetic",min_peers:5,components:{
++      operating_margin_stability:{value:-.24982423192617467,percentile:26.08,weight:.75,peers:12},
++      cash_conversion:{value:.71,percentile:87.32,weight:.25,peers:10}}},
+       growth:{score:41.57,rank:1337,components:{revenue_cagr_3y:{value:g3}},signals:{revenue_growth:g}},
+@@ -28,4 +29,12 @@
+ function scan(r,strategy,weights,indicators) {
+-  return core.localScan([r],{strategy,weights,indicators,minScore:0,limit:5},{min_weight_coverage:.6,weights:{operating_margin_stability:1}});
++  return core.localScan([r],{strategy,weights,indicators,minScore:0,limit:5},{min_weight_coverage:.6,run_id:"quality-99",min_peers:5,
++    weights:{operating_margin_stability:.75,cash_conversion:.25}});
+ }
++test("a saved legacy rank alone cannot authorize a custom score",()=>{
++  const r=row();
++  r.screens.quality.run_id=99;
++  delete r.screens.quality.min_peers;
++  assert.equal(scan(r,"quality",{operating_margin_stability:1}).totalMatches,0);
++  assert.equal(r.screens.quality.score,41.39);
++});
+ test("2025 continuing sales exclude five years, preserve three, and remove both screens' incompatible evidence",()=>{
+@@ -46,3 +55,3 @@
+     assert.equal(view.quality.reason,"changed_statement_scope");
+-    assert.equal(view.quality.run_id,99);
++    assert.equal(view.quality.run_id,"quality-99");
+     assert.ok(!("operating_margin_stability" in view.quality.components));
+--- a/tests/test_issuer_revenue_scope.cjs
++++ b/tests/test_issuer_revenue_scope.cjs
+@@ -221,4 +221,5 @@
+         components:{operating_margin_stability:{value:fresh?-.009848507467277447:-.05434731403613649,percentile:62.93}}},
+-      growth:{reason:"screened",run_id:"growth-run",score:62.73,rank:571,signals:{revenue_growth:growth},
+-        components:{revenue_cagr_3y:{value:values.revenue_cagr_3y,percentile:80.83},revenue_growth_1y:{value:growth,percentile:91.54}}},
++      growth:{reason:"screened",run_id:"growth-run",peer_cohort:"synthetic",min_peers:5,score:62.73,rank:571,signals:{revenue_growth:growth},
++        components:{revenue_cagr_3y:{value:values.revenue_cagr_3y,percentile:80.83,peers:12,weight:.5},
++          revenue_growth_1y:{value:growth,percentile:91.54,peers:10,weight:.5}}},
+       event_driven:{reason:"screened",run_id:"event-run",score:2.08,rank:5117}
+@@ -244,3 +245,3 @@
+       const scan=weights=>desk.localScan([{...r,screens:shown}],{strategy:"growth",minScore:0,limit:10,weights},
+-        {weights:{revenue_growth_1y:1}}).matches[0]?.score;
++        {run_id:"growth-run",min_peers:5,weights:{revenue_growth_1y:.5,revenue_cagr_3y:.5}}).matches[0]?.score;
+       assert.equal(scan(null),fresh?62.73:undefined);
