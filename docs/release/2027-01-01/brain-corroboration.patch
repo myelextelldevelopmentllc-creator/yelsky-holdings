@@ -1,6 +1,13 @@
 --- a/research/brain.js
 +++ b/research/brain.js
-@@ -662,6 +662,53 @@
+@@ -498,5 +498,5 @@
+     if(conflicts.has(r.accession)) return;
+     docs.push({title,text,publication_date:r.filed,section,document_id:r.accession,cik:r.cik,period,
+-      ...(annualField ? {annualField} : {}),
++      ...(annualField ? {annualField,annualInstant:r.instant} : {}),
+       chunk_id:[r.cik,r.accession,section].join(":"),source_path:r.source,index:r.index});
+   }
+@@ -662,6 +662,66 @@
  }
 
 +// Search passages are candidates. A legacy annual summary cannot establish
@@ -23,14 +30,27 @@
 +    const matches=packet.history.filter(y=>y?.period_end===p.period);
 +    if(matches.length!==1 || matches[0]!==packet.history[0]) return false;
 +    const year=matches[0], other=year.evidence?.[k];
++    const start=year.period_starts?.[k];
++    const first=other?.start===undefined?start:other.start;
++    const duration=1+(Date.parse(p.period)-Date.parse(first))/86400000;
 +    return other && year.values?.[k]===row.metrics[k] &&
 +      !Object.hasOwn(year.annual_exclusions||{},k) &&
-+      [year,other].every(r=>r.cik===undefined || r.cik===p.cik) &&
++      [packet,year,other,source].every(r=>r && typeof r==="object" && !Array.isArray(r) &&
++        (r.cik===undefined || r.cik===p.cik) && (r.currency===undefined || r.currency==="USD") &&
++        ["ticker","symbol"].every(key=>r[key]===undefined || r[key]===row.ticker)) &&
++      (other.key===undefined || other.key===k) &&
++      (other.period_end===undefined || other.period_end===p.period) &&
++      (other.basis===undefined || other.basis===(p.annualInstant?"point_in_time":"annual")) &&
++      (other.taxonomy===undefined || other.taxonomy==="us-gaap") &&
++      (other.source_url===undefined || [p.source_path,p.source_path+"l"].includes(other.source_url)) &&
++      (start===undefined || first===start) &&
++      (source.start===undefined || source.start===first) &&
++      (first===undefined || (!p.annualInstant && validBrainReviewDate(first) &&
++        duration>=(start===undefined?350:331) && duration<=(start===undefined?380:381))) &&
 +      ["tag","accession","filed"].every(key=>other[key]===source[key]) &&
 +      (other.end===undefined || other.end===p.period) &&
 +      (other.value===undefined || other.value===row.metrics[k]) &&
 +      (other.unit===undefined || other.unit==="USD") &&
-+      (other.currency===undefined || other.currency==="USD") &&
 +      (other.form===undefined || ["10-K","10-K/A"].includes(other.form));
 +  });
 +}
@@ -55,22 +75,22 @@
 +function runBrainTool(snapshot,request,packets=null) {
    const empty=()=>({facts:[],assumptions:[],calculations:[],inferences:[]});
    const finish=(status,tool="denied",out=empty())=>({status,...out,
-@@ -675,4 +722,5 @@
+@@ -675,4 +735,5 @@
          const docs=brainFiledEvidence(snapshot,null,request.query,before);
          for(const {passage:p,date} of brainConceptRetrieve(request.query,docs,before)) {
 +          if(!brainAnnualConfirmed(snapshot,p,packets)) continue;
            out.facts.push({id:"F"+(out.facts.length+1),period:p.period,text:p.text,
              citation:brainSecCitation(p.cik,p.document_id,date,p.section,p.source_path,before)});
-@@ -726,5 +774,7 @@
+@@ -726,5 +787,7 @@
    }
  }
 -function renderBrainSearch() {
-+let brainSearchEpoch=0;
++let brainSearchEpoch=0,toolEpoch=0;
 +async function renderBrainSearch() {
 +  const epoch=++brainSearchEpoch;
    enforceBrainEligibility();
    const host = $("brain-results");
-@@ -747,4 +797,14 @@
+@@ -747,4 +810,14 @@
        const passages=filings?brainFiledEvidence(report,terminalState.selected,query,before):brainPassages;
        evidence=brainConceptRetrieve(query,passages,before,filings?"":brainSource);
 +      if(filings && evidence.some(({passage:p})=>p.annualField)) {
@@ -85,15 +105,21 @@
 +      }
      } catch {
        host.append(tn("p","Source verification failed. Check the selected records and cutoff."));
-@@ -1193,5 +1253,7 @@
-   market.closest(".terminal-actions").nextElementSibling.textContent=
+@@ -880,4 +953,7 @@
+
+ function renderBrainCompany() {
++  // Selection can return to the same object before the old request resolves.
++  ++toolEpoch;
++  ++brainSearchEpoch;
+   $("brain-ai-status").textContent="";
+   $("brain-ai-result").replaceChildren();
+@@ -1194,4 +1270,5 @@
      "Hosted AI disabled. This separate market review searches the library in this tab. Source passages are untrusted text. Nothing is sent to a model.";
-+  let toolEpoch=0;
    function clear() {
 +    ++toolEpoch;
      result.replaceChildren();
      status.textContent="";
-@@ -1199,8 +1261,21 @@
+@@ -1199,8 +1276,21 @@
    input.oninput=day.oninput=clear;
    window.addEventListener("pagehide",()=>{input.value="";clear();});
 -  button.onclick=()=>{

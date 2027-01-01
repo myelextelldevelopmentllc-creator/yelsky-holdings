@@ -46,6 +46,13 @@ for(const r of rows){
     probe("accession",(x,p,y)=>y.evidence[field].accession="0000000001-26-000003");
     probe("amount",(x,p,y)=>y.values[field]++);
     probe("currency",(x,p,y)=>y.evidence[field].currency="EUR");
+    for(const [key,v] of Object.entries({key:"other",period_end:"2022-01-01",taxonomy:"ifrs",
+        basis:"quarterly",source_url:"https://example.invalid/",ticker:"OTHER",symbol:"OTHER",
+        start:"2025-02-30",unit:"shares",form:"10-Q"}))
+      probe("contrary "+key,(x,p,y)=>y.evidence[field][key]=v);
+    probe("packet currency",(x,p)=>p.currency="EUR");
+    probe("year currency",(x,p,y)=>y.currency="EUR");
+    probe("packet ticker",(x,p)=>p.ticker="OTHER");
     probe("sibling",(x,p,y)=>y.values[field==="capex"?"revenue":"capex"]++,true);
   }
 }
