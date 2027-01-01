@@ -1,0 +1,106 @@
+--- a/research/terminal_shell.js
++++ b/research/terminal_shell.js
+@@ -438,3 +438,18 @@
+     }
+-    if (savedLayout) layout = loadLayout(savedLayout);
++    if (savedLayout) {
++      if (Object.hasOwn(savedLayout,"clocks")) {
++        try {
++          // Validate the complete stored scope before changing any clock or issuer.
++          const value=workspaceClocks(savedLayout.clocks,report.as_of,publicationDates?.available() || []);
++          if (value.sec && !filingDates) throw Error("No filing panel");
++          filingDates?.restore(value.sec);
++          publicationDates?.restore(value.publications);
++        } catch {
++          return status("This workspace needs a valid date and the same linked archives. It was not opened.");
++        }
++      } else {
++        status("Older workspace without saved dates. Review the current cutoffs.");
++      }
++      layout = loadLayout(savedLayout);
++    }
+     // Entering the journal renders its form immediately for the selected issuer.
+@@ -537,6 +552,4 @@
+   const catalog=report.sec_issuers ? mountPublicFields(window.YelskySEC) : null;
+-  if (report.sec_issuers) {
+-    mountFilingClock(report.as_of, catalog.refresh);
+-    mountPublishedDates(report);
+-  }
++  const filingDates=report.sec_issuers ? mountFilingClock(report.as_of,catalog.refresh) : null;
++  const publicationDates=report.sec_issuers ? mountPublishedDates(report) : null;
+   const showLab=report.sec_issuers ? mountEvidenceLab(window.YelskySEC) : null;
+@@ -1159,4 +1172,7 @@
+     if (lists.templates.length >= limits.templates) return status("Remove a workspace before adding another.");
+-    status("Saved workspace " + name + ".");
+-    saveList("templates", [{name, target: current(), layout: structuredClone(layout)}, ...lists.templates]);
++    const saved=structuredClone(layout);
++    saved.clocks={version:1,basis:"public",sec:filingDates?.snapshot()??null,
++      publications:publicationDates?.snapshot()??null};
++    status("Saved workspace " + name + ". Only applied public date links are saved.");
++    saveList("templates", [{name, target: current(), layout:saved}, ...lists.templates]);
+     input.value = "";
+@@ -1549,2 +1565,18 @@
+
++// Only public cutoffs are available. Do not treat a saved view as a
++// historical reconstruction of the information in a prior database.
++function workspaceClocks(value,cutoff,available) {
++  function invalid() { throw Error("Invalid workspace date links"); }
++  if (!value || value.version!==1 || value.basis!=="public") invalid();
++  if (value.sec!==null) linkedFilingDates(value.sec,cutoff);
++  const pub=value.publications;
++  if (pub!==null) {
++    if (!pub || !Array.isArray(pub.ids) || !pub.ids.length ||
++        pub.ids.length>available.length || new Set(pub.ids).size!==pub.ids.length ||
++        pub.ids.some(id=>!available.includes(id))) invalid();
++    publishedBoundaries(pub.through,cutoff);
++  }
++  return value;
++}
++
+ function mountFilingClock(cutoff, refreshFields) {
+@@ -1642,4 +1674,12 @@
+   hub.append(tn("summary","Link SEC filing dates"),label,apply,clear,status,
+-    tn("p","This tab only. Linked filing filters exclude later filings. The rest of the workstation stays at its own dates. Earlier versions are not reconstructed.","val-note"));
++    tn("p","Linked filters exclude later filings. Saved workspaces recall applied public cutoffs only. Unlinked panels retain independent dates. Earlier database versions are not reconstructed.","val-note"));
+   $("shell-evidence").before(hub);
++  return {
++    snapshot:()=>linked?.through??null,
++    restore(value) {
++      if (value===null) { if (linked) clear.click(); return; }
++      day.value=value;
++      apply.click();
++    }
++  };
+ }
+@@ -1705,2 +1745,10 @@
+   const linked=new Map();
++  let applied=null;
++  function available() {
++    return items.filter(item=>{
++      const el=$(item.id)?.querySelector('input[aria-label="'+item.aria+'"]');
++      const type=item.id==="bea-payments"?"datetime-local":"date";
++      return el && el.type===type && el.max===publishedBoundaries(data.as_of,data.as_of)[type];
++    }).map(item=>item.id);
++  }
+   function unlink(item) {
+@@ -1711,2 +1759,3 @@
+     for(const item of items) unlink(item);
++    applied=null;
+     field.value=data.as_of;
+@@ -1741,2 +1790,3 @@
+     }
++    applied=linked.size?bounds.date:null;
+     clear.disabled=!linked.size;
+@@ -1749,2 +1799,12 @@
+   $("shell-evidence").before(hub);
++  return {
++    available,
++    snapshot:()=>applied?{through:applied,ids:Array.from(linked.keys(),item=>item.id)}:null,
++    restore(value) {
++      if (!value) { if (linked.size) clear.click(); return; }
++      field.value=value.through;
++      for (const item of items) item.check.checked=value.ids.includes(item.id);
++      apply.click();
++    }
++  };
+ }
