@@ -1,6 +1,6 @@
 const assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs");
-const {evaluateBrainEvidence:check,brainOutcome:outcome}=vm.runInNewContext(
-  fs.readFileSync("research/brain_decision.js","utf8")+";({evaluateBrainEvidence,brainOutcome})",
+const {evaluateBrainEvidence:check,brainOutcome:outcome,decisionPercent}=vm.runInNewContext(
+  fs.readFileSync("research/brain_decision.js","utf8")+";({evaluateBrainEvidence,brainOutcome,decisionPercent})",
   {$:()=>({addEventListener(){}})});
 const date="2026-12-31", snapshot={as_of:date,snapshot_id:"control"};
 const price={as_of:"2026-12-30",close:80,adjustment_policy:"raw",source:"Synthetic"};
@@ -29,4 +29,13 @@ const note={review_date:"2026-12-10",evaluation:{facts:[{label:"Dated close",val
 for(const [as_of,expected] of [[date,"observed"],["2026-12-29","pending"],[undefined,"pending"],["2026-02-30","pending"]]){
   assert.equal(outcome(note,row,{as_of}).status,expected);count++;
 }
+for(const base of [100,127,12500]) for(let p=1;p<1000;p++){
+  const close=base*(1000-p)/1000;
+  const minimumMargin=decisionPercent(String(p/10));
+  const r=check({...row,market_price:{...price,close}},snapshot,{...inputs,base,bear:0,minimumMargin});
+  assert.equal(r.calculations.maximumEntryPrice,close);assert.equal(r.state,"LONG_CANDIDATE");
+  count++;
+}
+assert.equal(decisionPercent("1.76e1"),.176);
+for(const s of ["","-1","101","0x17","1e-999","foo"]) assert.ok(Number.isNaN(decisionPercent(s)));
 console.log(JSON.stringify({count,failed:0}));
